@@ -300,9 +300,12 @@ stage() { # <host> [setup-command]
         copy_to "$h" "$scratch" "${files[@]}" || die "copy into $scratch failed"
         run bash "$scratch/dispatch-ctl" init "$repo" "$base" "$repo_root" "$(dirname "$repo_root")" "$agent_top" "$agent_base" || die "init failed"
     else
-        host_gap "$h"
-        [ $? -ne 3 ] || die "$h: $(locked_said "$h")"
-        run on_host "$h" mkdir -p "$scratch" || die "cannot reach $h"
+        # A locked host fails here, before anything is written: its login lands in `/`.
+        if ! run on_host "$h" mkdir -p "$scratch"; then
+            host_gap "$h"
+            [ $? -ne 3 ] || die "$h: $(locked_said "$h")"
+            die "cannot reach $h"
+        fi
         copy_to "$h" "$scratch" "${files[@]}" || die "copy to $h:$scratch failed"
         # The empty three take the host's defaults for its bare repos and worktree dir.
         run on_host "$h" bash "$scratch/dispatch-ctl" init "$repo" "$base" "" "" "" "$agent_base" || die "init on $h failed"
@@ -704,10 +707,10 @@ fetch_round() { # <slug>
 fetched_over() { # <branch> <repo name...>
     local branch=$1 at top mark tip made lost=
     shift
-    local -A last=() fetched=() onto=()
+    local -A last=() fetched=() onto=() had=()
     for at; do
         top=$(repo_at "$at") mark=refs/remotes/$(remote_of "$at" "$host")/$branch
-        # Checked first, as `git branch -f` refuses it once the other refs have moved.
+        # Before any ref moves, as `git branch -f` cannot move a branch out in a worktree.
         ! git -C "$top" worktree list --porcelain | grep -qxF "branch refs/heads/$branch" ||
             { put_back; die "$branch is out in a worktree of $top here, so no branch was fetched; \`git worktree list\` there names it"; }
         last[$at]=$(git -C "$top" rev-parse -q --verify "$mark")
@@ -715,11 +718,11 @@ fetched_over() { # <branch> <repo name...>
             { put_back; die "fetching $branch from $host into $top failed"; }
         fetched[$at]=$(git -C "$top" rev-parse "$mark")
         if ! tip=$(git -C "$top" rev-parse -q --verify "refs/heads/$branch"); then
-            onto[$at]=${fetched[$at]}
+            onto[$at]=${fetched[$at]} had[$at]=
         elif git -C "$top" merge-base --is-ancestor "${fetched[$at]}" "$tip"; then
             [ "$tip" = "${fetched[$at]}" ] || echo "dispatch: $branch in $top is ahead of $host's, which lacks what was committed here, so it stays" >&2
         else
-            onto[$at]=${fetched[$at]}
+            onto[$at]=${fetched[$at]} had[$at]=$tip
             made=$(git -C "$top" log --format='    %h %s' "$tip" "^${fetched[$at]}" ${last[$at]:+"^${last[$at]}"})
             [ -z "$made" ] || lost+="  in $top, whose branch on $host is at $(git -C "$top" rev-parse --short "${fetched[$at]}"):"$'\n'"$made"$'\n'
         fi
@@ -729,17 +732,27 @@ fetched_over() { # <branch> <repo name...>
         die "$branch on $host lacks commits made here since its last fetch, so no branch moved:
 $lost""keep them by merging the host's tip into $branch here, then \`dispatch ctl cleanup\` there and a spawn, which pushes it; or let them go with \`git branch -f $branch <the host's tip>\` in that repo"
     fi
+    local -a moved=()
     for at in "${!onto[@]}"; do
-        run git -C "$(repo_at "$at")" branch -q -f "$branch" "${onto[$at]}" || die "moving $branch in $(repo_at "$at") to ${onto[$at]} failed"
+        if ! run git -C "$(repo_at "$at")" branch -q -f "$branch" "${onto[$at]}"; then
+            put_back "${moved[@]}"
+            die "moving $branch in $(repo_at "$at") to ${onto[$at]} failed, so every branch and ref is back where it was"
+        fi
+        moved+=("$at")
     done
 }
 
-# Puts back each remote-tracking ref `fetched_over` moved, as it was before.
-put_back() {
+# Puts back each remote-tracking ref `fetched_over` moved, and each local branch named, as they were
+# before. Reads `fetched_over`'s `fetched`, `last`, `had`, `branch` and `host`, its one caller.
+put_back() { # [<repo name whose branch moved>...]
     local at top mark
     for at in "${!fetched[@]}"; do
         top=$(repo_at "$at") mark=refs/remotes/$(remote_of "$at" "$host")/$branch
         if [ -n "${last[$at]}" ]; then git -C "$top" update-ref "$mark" "${last[$at]}"; else git -C "$top" update-ref -d "$mark"; fi
+    done
+    for at; do
+        top=$(repo_at "$at")
+        if [ -n "${had[$at]}" ]; then git -C "$top" branch -q -f "$branch" "${had[$at]}"; else git -C "$top" branch -q -D "$branch"; fi
     done
 }
 

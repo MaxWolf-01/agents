@@ -590,8 +590,8 @@ drop_listed() { # <git dir> <worktree>
 }
 
 # Removes the ticket's worktrees and branches (`drop_branch`), nested ones first; the bare repos
-# stay. --force, for the setup's untracked files. -D, as a ticket branch never merges on this host:
-# safe only because the orchestrator has fetched both branches before a cleanup runs.
+# stay. --force, for the setup's untracked files. -D, as a ticket branch never merges on this host
+# and only a host's bare copy is deleted: what it holds that the orchestrator never fetched goes too.
 remove_worktrees() {
     if [ -f "$repos_record" ]; then
         while IFS=$'\t' read -r -u 3 _ dir _ at; do drop_listed "$dir" "$at"; done 3< "$repos_record"

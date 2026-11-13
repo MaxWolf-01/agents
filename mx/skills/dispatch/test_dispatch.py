@@ -3390,11 +3390,24 @@ def test_a_fetch_brings_a_workers_rebase_and_moves_no_branch_that_would_drop_a_c
     committed here since the last fetch, so a worker's rebase comes through, and leaves one alone
     that the host's tip is behind. One that would drop a commit made here names it and moves no
     branch, in any repo, and says the same at the next fetch, naming none of the host's own
-    commits it rebased away; so does one whose branch is out in a worktree here."""
+    commits it rebased away; so does one whose branch is out in a worktree here, and one git will
+    not move, every branch and ref put back."""
     env, worktree = built_on_host(toy, staged, "agent@far")
     assert dispatched(toy, staged, env, "fetch", "warm-preset").returncode == 0
     for at in (worktree, worktree / "agent"):
         git(at, "commit", "-q", "--amend", "-m", "warm-preset: rebased")
+    # A branch git will not move, its ref held by another writer, puts every one back as it was.
+    refs = {at: [git(at, "rev-parse", ref) for ref in ("ticket/warm-preset", "refs/remotes/agent-far/ticket/warm-preset")]
+            for at in (toy, toy / "agent")}
+    lock = toy / "agent" / ".git" / "refs" / "heads" / "ticket" / "warm-preset.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.touch()
+    stuck = dispatched(toy, staged, env, "fetch", "warm-preset")
+    lock.unlink()
+    assert stuck.returncode == 1
+    assert "every branch and ref is back where it was" in stuck.stderr, stuck.stderr
+    assert {at: [git(at, "rev-parse", ref) for ref in ("ticket/warm-preset", "refs/remotes/agent-far/ticket/warm-preset")]
+            for at in refs} == refs
     rebased = dispatched(toy, staged, env, "fetch", "warm-preset")
     assert rebased.returncode == 0, rebased.stderr
     for here, there in ((toy, worktree), (toy / "agent", worktree / "agent")):
@@ -3404,6 +3417,7 @@ def test_a_fetch_brings_a_workers_rebase_and_moves_no_branch_that_would_drop_a_c
     ahead = dispatched(toy, staged, env, "fetch", "warm-preset")
     assert ahead.returncode == 0, ahead.stderr
     assert git(toy, "rev-parse", "ticket/warm-preset").strip() == mine, "the host had nothing new"
+    assert f"ticket/warm-preset in {toy} is ahead of agent@far's" in ahead.stderr, "a resumed worker would not see it"
     for at in (worktree, worktree / "agent"):
         git(at, "commit", "-q", "--amend", "-m", "warm-preset: rebased again")
     held = {at: git(at, "rev-parse", "ticket/warm-preset") for at in (toy, toy / "agent")}
@@ -3457,9 +3471,9 @@ def test_a_host_that_lost_its_home_probes_each_run_it_held_gone_until_a_cleanup_
         toy: Path, staged: Path) -> None:
     """The host's home emptied between a spawn and a probe, as a host reinstalled or lost outright
     leaves it: the run the record names there probes as `gone`, so the skill's way with a run that is
-    gone applies. It still does once a resume has staged the scratch dir again with no run in it, as
-    the resume after xmg19's reset did before dying on the branch the host no longer had; and the
-    cleanup that way runs forgets it."""
+    gone applies. It still does once a resume, which starts nothing, has staged the scratch dir again
+    with no run in it, as the resume after xmg19's reset did; and the cleanup that way runs forgets
+    it."""
     remote, env = fake_remote(toy)
     run(toy, "claim", "warm-preset")
     assert spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env).returncode == 0
@@ -3473,8 +3487,9 @@ def test_a_host_that_lost_its_home_probes_each_run_it_held_gone_until_a_cleanup_
         assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset gone  ("), probed.stdout + probed.stderr
         assert len(probed.stdout.splitlines()) == 1, probed.stdout
         resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message=("warm-preset", "continue\n"))
-        assert resumed.returncode == 1
-        assert "fetching ticket/warm-preset from agent@far" in resumed.stderr, resumed.stderr
+        assert resumed.returncode == 1, "a run gone with its host's home is resumed nowhere"
+        assert not (remote / "repos" / "dispatch" / "lamp-warm-preset").exists()
+        assert not (remote / ".local" / "state" / "dispatch" / "lamp-main" / "manifest").exists()
 
     cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset")
     assert cleaned.returncode == 0, cleaned.stderr
@@ -3491,6 +3506,26 @@ for at in . agent Backend "../jarvis-$slug"; do
     git -C "$at" commit -q -m "$slug: round two"
 done
 printf 'stub: built""")
+
+
+@pytest.mark.full_path
+def test_a_respawn_onto_a_host_whose_branch_has_moved_past_this_machines_starts_no_worker(
+        toy: Path, staged: Path) -> None:
+    """The spawn's push of the ticket branches is never forced (A7): a host holding a commit this
+    machine never fetched refuses it, and the respawn stops, naming the fetch, rather than starting
+    a worker on a branch that is not this machine's. The host's commit stays."""
+    env, worktree = built_on_host(toy, staged, "agent@far")
+    assert dispatched(toy, staged, env, "fetch", "warm-preset").returncode == 0
+    _, unfetched = built_on(worktree, "ticket/warm-preset", "", "later.txt")
+    manifest = toy.parent / "remote" / ".local" / "state" / "dispatch" / "lamp-main" / "manifest"
+    runs = manifest.read_text()
+
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env)
+
+    assert said.returncode == 1
+    assert "`dispatch fetch warm-preset` first" in said.stderr, said.stderr
+    assert manifest.read_text() == runs, "no run started"
+    assert git(worktree, "rev-parse", "HEAD").strip() == unfetched
 
 
 @pytest.mark.full_path
