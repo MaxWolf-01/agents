@@ -46,8 +46,9 @@
 # git commands the `git_reads` list at the top of this script names, and writes
 # inside its report directory. The Tests reviewer works in <range>/checkout, a
 # worktree of the pinned tip this script adds before it starts and removes when
-# it ends; the next review removes one a killed review left. The code it
-# mutates to see what the tests catch is its own. The
+# it ends; the next review removes one a killed review left. It writes its
+# mutations as patches under <range>/mutations and runs them through `mutate`,
+# beside this script, which tries each in a copy of the tip of its own. The
 # same one Edit rule covers that checkout and its report, and it may run the
 # test commands the `runners` list at the top of this script names, in a tree
 # that holds what the commit holds and nothing an install would add. Running a
@@ -78,15 +79,15 @@ git_reads=("Bash(git status)" "Bash(git status *)" "Bash(git log)" "Bash(git log
 # so the reviewer handed that format runs it.
 linters=("Bash(glossary-lint)" "Bash(glossary-lint *)")
 # The project's test command, by the test target and not by the tool, and
-# `git restore` to undo a mutation, which reaches only the checkout the Tests
-# reviewer stands in. A command this project needs that is missing here is a
-# denial the reviewer reports, never a workaround it finds.
+# `mutate`, which runs one of them under the reviewer's mutations. A command
+# this project needs that is missing here is a denial the reviewer reports,
+# never a workaround it finds.
 runners=("Bash(make test)" "Bash(make check)"
          "Bash(nix develop -c make test)" "Bash(nix develop -c make check)"
          "Bash(uv run *)" "Bash(uvx *)" "Bash(pytest)" "Bash(pytest *)"
          "Bash(npm test)" "Bash(npm test *)" "Bash(node --test *)"
          "Bash(cargo test)" "Bash(cargo test *)" "Bash(go test)" "Bash(go test *)"
-         "Bash(git restore *)")
+         "Bash($skill/mutate *)")
 
 die() { echo "review: $1" >&2; exit 1; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
@@ -219,9 +220,9 @@ case " $reviewer_list " in
 esac
 
 # The Tests reviewer is the one that runs what it reads, so it gets a checkout
-# of the pinned tip to itself, inside its report directory: it mutates code
-# there to find out what the suite catches, and the tree the caller works in
-# and the one the read reviewer reads stay as they are.
+# of the pinned tip to itself, inside its report directory: `mutate` runs
+# from there, so the tip it copies holds still, and the tree the caller works
+# in and the one the read reviewer reads stay as they are.
 checkout=$dir/checkout
 
 # A Tests reviewer's checkout, removed when its reviewer ends or when a later
@@ -299,6 +300,8 @@ render() { # <reviewer>
         one=${one//'{{STANDARDS}}'/$sources_block}
         one=${one//'{{SPEC}}'/$spec}
         one=${one//'{{CHECKOUT}}'/$checkout}
+        one=${one//'{{MUTATE}}'/$skill/mutate}
+        one=${one//'{{MUTATIONS}}'/$dir/mutations}
         one=${one//'{{MINUTES}}'/$minutes}
         one=${one//'{{ID}}'/$id}
         left=$(printf '%s' "$one" | grep -o '{{[A-Z_]*}}' | sort -u | grep -v '^{{COMMITS}}$' | tr '\n' ' ')
@@ -327,6 +330,8 @@ case " $reviewer_list " in *" tests "*)
     echo "+ git worktree add --detach $checkout $head" >&2
     git worktree add --quiet --detach "$checkout" "$head" ||
         die "cannot give the Tests reviewer a checkout at $checkout"
+    # An earlier run's patches, which would read as this run's mutations.
+    rm -rf "$dir/mutations"
     ;;
 esac
 
