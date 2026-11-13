@@ -2431,31 +2431,29 @@ def test_the_page_over_a_listed_repo_cut_from_origin_is_rendered_again_once_its_
 
 
 @pytest.mark.full_path
-def test_a_spawn_that_finds_its_branch_in_a_listed_repo_already_cuts_nothing_and_keeps_it(
+def test_a_spawn_that_finds_its_branch_in_a_listed_repo_starts_on_it_and_one_unwound_keeps_it(
         toy: Path, staged: Path) -> None:
-    """On a local host a listed repo is the user's own checkout, and a `ticket/<slug>` there that
-    this spawn did not cut is somebody's work: the spawn stops before cutting anything, and that
-    branch keeps its commit, through the next spawn once `repos:` drops the repo and through the
-    cleanup after it."""
+    """On a local host a listed repo is the user's own checkout, and a `ticket/<slug>` there is the
+    ticket's work, fetched from the host of an earlier round or committed here. A spawn whose setup
+    fails unwinds the worktrees and the branches it cut, and keeps that one with its commit; the
+    next spawn starts the worker on it."""
     repos = staged_listed(toy)
     _, theirs = built_on(repos["jarvis"], "ticket/warm-preset", "main", "theirs.rs")
+    env = environment(toy)
+    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", text=True, check=True, env=env)
 
-    said = spawn(toy, staged, "warm-preset", "Work it.\n")
-    assert said.returncode != 0
-    assert "jarvis already has ticket/warm-preset" in said.stderr, said.stderr
+    failed = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "false", "spawn", "warm-preset", "sonnet")
+    assert failed.returncode != 0
+    assert "setup command failed" in failed.stderr, failed.stderr
     assert git(repos["jarvis"], "rev-parse", "ticket/warm-preset").strip() == theirs
     assert not (toy.parent / "lamp-warm-preset").exists()
-    assert not git(repos["Backend"], "branch", "--list", "ticket/warm-preset")
+    for top in (toy, toy / "agent", repos["Backend"]):
+        assert not git(top, "branch", "--list", "ticket/warm-preset"), top
 
-    path = tracked(toy) / "warm-preset.md"
-    path.write_text(path.read_text().replace("repos: [Backend, jarvis]", "repos: [Backend]"))
-    git(toy / "agent", "commit", "-q", "-am", "warm-preset names Backend alone")
     again = spawn(toy, staged, "warm-preset", "Work it.\n")
     assert again.returncode == 0, again.stderr
-    cleaned = subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, capture_output=True, text=True,
-                             env=environment(toy), timeout=180)
-    assert cleaned.returncode == 0, cleaned.stderr
-    assert git(repos["jarvis"], "rev-parse", "ticket/warm-preset").strip() == theirs
+    waited(toy)
+    assert git(toy.parent / "jarvis-warm-preset", "rev-parse", "HEAD").strip() == theirs
 
 
 def test_a_parents_accept_deletes_its_childs_branch_in_a_listed_repo_once_merged_there(toy: Path) -> None:
@@ -3463,6 +3461,64 @@ def test_a_host_that_lost_its_home_probes_each_run_it_held_gone_until_a_cleanup_
     cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset")
     assert cleaned.returncode == 0, cleaned.stderr
     assert "no run recorded for main" in dispatched(toy, staged, env, "ctl", "probe").stderr
+
+
+# A second round in every repo of a listed ticket: the commit each worktree was on when it started,
+# a line per repo in `<run>.heads`, then a commit of its own on each.
+ROUND_TWO = RUNNER.replace("printf 'stub: built", """git() { command git -c user.email=stub@toy -c user.name=stub -c commit.gpgsign=false "$@"; }
+for at in . agent Backend "../jarvis-$slug"; do
+    git -C "$at" rev-parse HEAD >> "$state/$run_id.heads"
+    printf 'round two\\n' > "$at/two.txt"
+    git -C "$at" add two.txt
+    git -C "$at" commit -q -m "$slug: round two"
+done
+printf 'stub: built""")
+
+
+@pytest.mark.full_path
+@pytest.mark.parametrize("respawn", ["on the host that lost its home", "on another host"])
+def test_a_respawn_starts_the_worker_on_the_tickets_branches_here_in_every_repo(
+        toy: Path, staged: Path, respawn: str) -> None:
+    """The ticket branches here are the truth and a host holds a cache of them. A round built on
+    agent@far and fetched, with a commit of the orchestrator's on it here; then either far's home
+    is emptied, its run read `gone` and cleaned up as the skill does with one, or the ticket moves to
+    another host, as one did when agent@pc's login expired mid-wave. The respawn starts the worker on
+    this machine's tips in the code, agent and listed repos, and the fetch after its round moves
+    each branch forward, every commit made before it kept."""
+    repos = staged_listed(toy)
+    (staged.parent / "run-worker.sh").write_text(BUILDING_LISTED)
+    remote, env = fake_remote(toy)
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env).returncode == 0
+    waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
+    assert dispatched(toy, staged, env, "fetch", "warm-preset").returncode == 0
+    built_on(toy, "ticket/warm-preset", "", "orchestrator.txt")
+    tops = (toy, toy / "agent", repos["Backend"], repos["jarvis"])
+    tips = [git(top, "rev-parse", "ticket/warm-preset").strip() for top in tops]
+
+    host = "agent@far"
+    if respawn == "on another host":
+        host, remote = "agent@near", toy.parent / "near"
+        remote.mkdir()
+        # The two fake hosts share this check's tmux server, where far's pane would take near's worker.
+        subprocess.run(["tmux", "kill-session", "-t", "=dispatch-lamp-warm-preset:"], env=env, check=True)
+        env = {**env, "REMOTE_HOME": str(remote)}
+    else:
+        shutil.rmtree(remote)
+        remote.mkdir()
+        assert " gone  " in dispatched(toy, staged, env, "ctl", "probe").stdout
+        assert dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset").returncode == 0
+    (staged.parent / "run-worker.sh").write_text(ROUND_TWO)
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", host=host, env=env)
+    assert said.returncode == 0, said.stdout + said.stderr
+    waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
+    (heads,) = (remote / ".local" / "state" / "dispatch" / "lamp-main").glob("*.heads")
+    assert heads.read_text().split() == tips
+
+    fetched = dispatched(toy, staged, env, "fetch", "warm-preset")
+    assert fetched.returncode == 0, fetched.stderr
+    for top, tip in zip(tops, tips):
+        assert git(top, "log", "-1", "--format=%s", "ticket/warm-preset").strip() == "warm-preset: round two", top
+        assert git(top, "rev-parse", "ticket/warm-preset~1").strip() == tip, top
 
 
 def sourced(body: str, *args: str, **env: str) -> subprocess.CompletedProcess:
