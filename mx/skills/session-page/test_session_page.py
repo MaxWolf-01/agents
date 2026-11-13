@@ -35,8 +35,8 @@ from session_checks import (
     DRAWN, SESSION, TURN_ANCHOR, anchors, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
-    ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block, chat_path,
-    RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
+    ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
+    chat_path, RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
 NOW = datetime(2026, 9, 23, 2, 30)  # the clock the page is rendered against, so two renders compare
@@ -475,6 +475,28 @@ def test_the_page_regenerates_from_the_records_and_the_transcript_alone(
         shutil.copy(source, elsewhere / "turns")
     again = render_session(elsewhere, Path(shutil.copy(transcript, tmp_path)), now=NOW)
     assert again == page
+
+
+FORKED = "7c1d4f0e-2b6a-4e19-9a53-0d8e6f2c4b71"  # the session the worked example forks, which ran on another host
+
+
+@pytest.mark.parametrize("named", ["by its file", "by its directory"])
+def test_a_session_that_forks_another_hosts_session_links_to_the_copy_of_its_page(
+    worked_example: Path, transcript: Path, tmp_path: Path, named: str,
+) -> None:
+    """session-page-shows-its-fork: a session whose directory holds `forked-from.json` renders, under
+    its title, the line naming the session it forks and that session's host, linked to the copy of
+    that session's page the forking host keeps, so the page opened from disk carries it."""
+    copy = tmp_path / "copies" / "pc" / FORKED
+    copy.mkdir(parents=True)
+    (copy / "session.md").write_text("# Grill the saved views\n")
+    (copy / PAGE).write_text("<html></html>")
+    record = {"host": "pc", "session": FORKED, "point": "t03", "pulled": "2026-10-23T09:12:00Z",
+              "at": "2026-10-23T09:14:00Z", "on": "xmg19", "page": str(copy / PAGE if named == "by its file" else copy)}
+    (worked_example / FORKED_FROM).write_text(json.dumps(record))
+    line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
+    assert text_of(line) == "forks Grill the saved views on pc"
+    assert f'href="{(copy / PAGE).as_uri()}"' in line
 
 
 @settings(deadline=None)
