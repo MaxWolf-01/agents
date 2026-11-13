@@ -6,7 +6,7 @@ The records sit in the directory `session-page` prints, the same from every work
 
 A turn that delivers something, in order:
 
-1. **Its artifacts**, each built by a subagent or a fork (`/mx:show`'s `WORKFLOW.md`, Who builds it), since the session writes no HTML. The turn waits for them, so every link in its record points at a page that exists.
+1. **Its artifacts**, each built by a subagent or a fork (`/mx:show`'s `WORKFLOW.md`, Who builds it), since the session writes no HTML. A turn that changes or explains something has one wherever a render shows it better than its prose. The turn waits for them, so every link in its record points at a page that exists.
 2. **The session record**, with the first turn record: `session.md`, its H1 alone, naming the session's subject as an email subject line does (the area of the project and the things worked on, by name). Rewrite the H1 when the session's scope moves; it is reviewed with that turn's record.
 3. **The turn record**, below, written with the Write tool, since the page pairs the record with the user's message by that call. Revise it where a finding holds, and end the turn once it is final, with nothing after it in the chat: the record carries everything the user needs, a call under Questions, a thing to do under To do, an artifact under Links, and the page's tasks hold what waits on the user until it clears.
 
