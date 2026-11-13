@@ -19,8 +19,9 @@
 # and nothing an install would add or the working tree has uncommitted, and is
 # deleted when the run ends. One run is of HEAD unmutated, the baseline: a
 # patch's failure is evidence only while the baseline passes. Every run's
-# output lands beside its patch as <patch>.log, the baseline's as
-# baseline.log beside the first patch. One line per patch on stdout, in the
+# output lands beside its patch as <patch>.log, the baseline's beside the
+# first patch as <patch>.baseline.log, so calls with their patches in one
+# directory keep a baseline each. One line per patch on stdout, in the
 # order given:
 #   <patch>: killed: <the failure lines of its log>
 #   <patch>: survived            the command passed under the mutation
@@ -84,7 +85,7 @@ one() { # <n> <patch or empty> <log>
 }
 
 runs=("" "${patches[@]}")
-logs=("$(dirname "${patches[0]}")/baseline.log")
+logs=("${patches[0]}.baseline.log")
 for p in "${patches[@]}"; do logs+=("$p.log"); done
 for i in "${!runs[@]}"; do
     while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n; done

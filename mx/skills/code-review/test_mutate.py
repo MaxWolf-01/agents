@@ -74,6 +74,18 @@ def test_a_baseline_that_fails_says_no_failure_under_a_patch_is_evidence(repo):
     assert done.returncode == 1
 
 
+def test_two_calls_with_their_patches_in_one_directory_keep_a_baseline_each(repo):
+    """A reviewer ran two batches at once from one mutations directory, and the second
+    batch's baseline overwrote the first's."""
+    one, two = (patch(repo, n, "return a + b", "return b + a") for n in ("one", "two"))
+
+    mutate(repo, one, "--", "echo", "the first call")
+    mutate(repo, two, "--", "echo", "the second call")
+
+    assert Path(f"{one}.baseline.log").read_text() == "the first call\n"
+    assert Path(f"{two}.baseline.log").read_text() == "the second call\n"
+
+
 def test_the_runs_go_at_once(repo, tmp_path):
     """Each run waits until all three, the baseline and two patches, have started; run one after
     another, the first never sees the others and times out."""
