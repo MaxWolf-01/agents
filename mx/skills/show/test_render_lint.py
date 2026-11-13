@@ -14,9 +14,10 @@ its title off, which is a finding that never fails a run; and text a clip leaves
 like the text a folded disclosure holds, is hidden on purpose. An element with no box of its own
 hides its text by visibility, and not by opacity, which has no box to act on. Text the browser
 renders late, or lays out below the first screen of a page that scrolls, is measured. A box cuts
-off only what it is the containing block of, the page itself included. Board rows whose marks
-each sit at their own offset collide wherever a long title runs under its badge, and the same marks
-on a grid collide nowhere.
+off only what it is the containing block of, the page itself included, and a box whose clip
+margin paints past its edge cuts nothing there; text the pointer passes through is still text.
+Board rows whose marks each sit at their own offset collide wherever a long title runs under its
+badge, and the same marks on a grid collide nowhere.
 
 What the reader sees also depends on when and where the page is read: a page still moving once its
 requests are done is measured once it stops and reported unmeasurable when it never does; what an
@@ -220,6 +221,28 @@ def test_a_row_too_wide_at_zoom_is_reported_once_at_the_first_width_it_escapes(t
     """1000px escapes 933px and 700px alike, and is one finding."""
     code, findings = lint(tmp_path, row(1000), "--narrow")
     assert [(f["kind"], f["width"]) for f in findings] == [("escapes", 933)]
+    assert code == 1
+
+
+def test_labels_that_take_no_pointer_still_collide(tmp_path):
+    """The reader sees text the pointer passes through, so hit-testing it must not lose it."""
+    code, findings = lint(tmp_path, f'<div style="pointer-events:none">{TWO_LABELS.format(one=10, two=12)}</div>')
+    assert kinds(findings) == ["overlap"]
+    assert code == 1
+
+
+def test_labels_a_box_paints_past_its_edge_collide(tmp_path):
+    """overflow-clip-margin paints what a box holds past its own edge, which only the engine knows."""
+    code, findings = lint(
+        tmp_path,
+        """
+        <div style="position:relative;width:100px;height:40px;overflow:clip;overflow-clip-margin:60px">
+          <span style="position:absolute;left:20px;top:50px">Row label one</span>
+          <span style="position:absolute;left:20px;top:52px">Row label two</span>
+        </div>
+        """,
+    )
+    assert kinds(findings) == ["overlap"]
     assert code == 1
 
 

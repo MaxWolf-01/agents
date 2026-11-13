@@ -43,8 +43,11 @@ as cutting, even on an axis whose overflow it hides; a box around it still cuts 
 
 How far the paint-over rule reaches: a surface counts as covering a text when its background
 resolves to an opaque colour, so a card drawn as an image or a gradient does not, and neither
-does an SVG shape, whose fill is not a background. Where the two texts meet outside the window
-the engine cannot be asked and the finding stands.
+does an SVG shape, whose fill is not a background.
+
+What a reader sees of a text is the browser's answer, asked by hit-testing points over it, the
+window scrolled to any of them past its edge on an axis the reader can scroll. It reads every clip
+as a rectangle, and text the page makes inert, or a modal dialog leaves behind it, as hidden.
 
 Exit codes: 0 nothing found, 1 an escape or an overlap, 2 a page that never loaded or stopped moving,
 3 the run itself failed, a usage error among them. A page that could not be measured outranks a
@@ -130,50 +133,124 @@ MEASURE = r"""
     if (el.scrollWidth > el.clientWidth + 2)
       out.push({ kind: 'escapes', where: 'html', el: at(el), text: snip(el.textContent), by: el.scrollWidth - el.clientWidth, box: box(el.getBoundingClientRect()) })
   }
-  // Whether an ancestor's clip reaches a box positioned this way: an absolute box is cut only
-  // by its containing-block chain, a fixed one only by an ancestor that takes it out of the
-  // viewport's frame. The properties are the ones Chrome answers yes for, probed one at a time;
-  // container-type, will-change: opacity and will-change: content-visibility read like they
-  // belong and do not, and will-change is matched whole, since transform-origin is not transform.
-  const WILL_HOLD = ['transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdrop-filter', 'contain', 'transform-style', 'offset-path']
-  const wants = (cs, ...names) => cs.willChange.toLowerCase().split(',').some((w) => names.includes(w.trim()))
-  const holds = (cs, pos) =>
-    (pos === 'absolute' && (cs.position !== 'static' || wants(cs, 'position'))) ||
-    cs.transform !== 'none' || cs.translate !== 'none' || cs.rotate !== 'none' || cs.scale !== 'none' ||
-    cs.perspective !== 'none' || cs.filter !== 'none' || cs.backdropFilter !== 'none' || cs.offsetPath !== 'none' ||
-    cs.transformStyle === 'preserve-3d' || cs.contentVisibility !== 'visible' ||
-    /paint|layout|strict|content/.test(cs.contain) || wants(cs, ...WILL_HOLD)
-  // How far a clipping edge reaches: a box the reader can scroll shows everything inside it, one
-  // that cannot stops at its own frame.
-  const far = (overflow, frame, whole) => (['hidden', 'clip'].includes(overflow) ? frame : Math.max(frame, whole))
-  // What a reader sees of one text rect: every ancestor that clips it narrows it, and the ones
-  // it cannot scroll cut off what the boxes inside them left showing, which says how much was
-  // cut and by which of them.
-  const clip = (el, r) => {
-    let seen = { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, cut = 0, pos = 'static'
-    const by = []
-    for (let a = el; a; a = a.parentElement) {
-      const cs = getComputedStyle(a)
-      // Overflow on the root elements is the viewport's, which cuts every box on the page rather
-      // than only what its own border box holds; body hands its overflow up only while html has
-      // none. The viewport was resized to the page's height, and a page whose own height follows
-      // the viewport's outgrows that, so the clip reaches the rest only where the root scrolls.
-      const root = a === document.documentElement || (a === document.body && getComputedStyle(document.documentElement).overflowX === 'visible')
-      if (a !== el && !root && (pos === 'absolute' || pos === 'fixed') && !holds(cs, pos)) continue
-      pos = cs.position
-      if (cs.overflowX === 'visible' || cs.display === 'inline') continue
-      const ab = a.getBoundingClientRect()
-      const c = root
-        ? { left: 0, top: 0, right: far(cs.overflowX, innerWidth, document.documentElement.scrollWidth), bottom: far(cs.overflowY, innerHeight, document.documentElement.scrollHeight) }
-        : { left: ab.left + parseFloat(cs.borderLeftWidth), top: ab.top + parseFloat(cs.borderTopWidth), right: ab.right - parseFloat(cs.borderRightWidth), bottom: ab.bottom - parseFloat(cs.borderBottomWidth) }
-      if (!['auto', 'scroll'].includes(cs.overflowX) && !['auto', 'scroll'].includes(cs.overflowY)) {
-        const here = Math.max(c.left - seen.left, seen.right - c.right, c.top - seen.top, seen.bottom - c.bottom)
-        cut = Math.max(cut, here)
-        if (here > 2) by.push(a)
-      }
-      seen = { left: Math.max(seen.left, c.left), top: Math.max(seen.top, c.top), right: Math.min(seen.right, c.right), bottom: Math.min(seen.bottom, c.bottom) }
+  // What a reader can see of a text is asked of the engine: with every element but the text's own
+  // made transparent to the pointer, elementFromPoint answers whether the browser paints that
+  // element at a point, which takes in every clip on the page, whatever a position escapes. A
+  // point off the window is brought into it by scrolling the window, on an axis the reader can
+  // scroll; on one they cannot, it is off the page.
+  const only = document.createElement('style')
+  only.textContent = '*, *::before, *::after, *::marker { pointer-events: none !important } [data-mx-reach] { pointer-events: auto !important }'
+  document.head.append(only)
+  const doc = document.documentElement
+  // Overflow on the root elements is the viewport's: html's, or body's while html has none.
+  const viewport = getComputedStyle(doc).overflowX === 'visible' && getComputedStyle(doc).overflowY === 'visible' ? document.body : doc
+  const rolls = { x: !['hidden', 'clip'].includes(getComputedStyle(viewport).overflowX), y: !['hidden', 'clip'].includes(getComputedStyle(viewport).overflowY) }
+  const home = () => { if (scrollX || scrollY) scrollTo({ left: 0, top: 0, behavior: 'instant' }) }
+  const look = (x, y, ask) => {
+    const w = doc.clientWidth, h = doc.clientHeight
+    if (x < 0 || y < 0 || (x >= w && !rolls.x) || (y >= h && !rolls.y)) return undefined
+    const left = Math.floor(x / w) * w, top = Math.floor(y / h) * h
+    if (left !== scrollX || top !== scrollY) scrollTo({ left, top, behavior: 'instant' })
+    const [cx, cy] = [x - scrollX, y - scrollY]
+    return cx < w && cy < h ? ask(cx, cy) : undefined
+  }
+  // The engine lays out on a grid of 1/64px, so an edge found on it is the edge to the pixel.
+  const G = 64
+  // Of two grid steps, one where `on` holds and one where it does not, the step nearest the
+  // other where it still holds.
+  const flip = (on, yes, no) => {
+    while (Math.abs(yes - no) > 1) { const m = Math.round((yes + no) / 2); if (on(m)) yes = m; else no = m }
+    return yes
+  }
+  // The part of one text rect the engine paints, on the assumption every clip is a rectangle: a
+  // point it paints, then each edge walked out from that point. Null when no point 3.5px apart
+  // over the rect is painted, which leaves less than 4px. The window ends at the top.
+  const painted = (el, r) => {
+    const on = (x, y) => look(x / G, y / G, (cx, cy) => document.elementFromPoint(cx, cy) === el) === true
+    const [L, R, T, B] = [Math.ceil(r.left * G), Math.ceil(r.right * G) - 1, Math.ceil(r.top * G), Math.ceil(r.bottom * G) - 1]
+    let p = [Math.round((L + R) / 2), Math.round((T + B) / 2)]
+    if (!on(...p)) {
+      p = null
+      const S = 3.5 * G
+      grid: for (let y = T + S / 2; y <= B; y += S) for (let x = L + S / 2; x <= R; x += S)
+        if (on(Math.round(x), Math.round(y))) { p = [Math.round(x), Math.round(y)]; break grid }
     }
-    return { seen, cut, by }
+    if (!p) return home(), null
+    const row = (x) => on(x, p[1]), col = (y) => on(p[0], y)
+    const seen = {
+      left: row(L) ? r.left : flip(row, p[0], L) / G, right: row(R) ? r.right : (flip(row, p[0], R) + 1) / G,
+      top: col(T) ? r.top : flip(col, p[1], T) / G, bottom: col(B) ? r.bottom : (flip(col, p[1], B) + 1) / G,
+    }
+    return home(), seen
+  }
+  const SIDES = { left: ['overflowX', 1], right: ['overflowX', -1], top: ['overflowY', 1], bottom: ['overflowY', -1] }
+  const clips = (cs, axis) => cs[axis] !== 'visible' && cs.display !== 'inline' && cs.display !== 'contents'
+  const scroller = (cs) => ['auto', 'scroll'].includes(cs.overflowX) || ['auto', 'scroll'].includes(cs.overflowY)
+  // Where a box's clip runs on one side: inside its border, or for the viewport, its frame, and on
+  // an axis the reader scrolls the whole page.
+  const frame = (a, side) => {
+    if (a === viewport) return { left: 0, top: 0, right: rolls.x ? doc.scrollWidth : doc.clientWidth, bottom: rolls.y ? doc.scrollHeight : doc.clientHeight }[side]
+    const b = a.getBoundingClientRect(), cs = getComputedStyle(a), w = (s) => parseFloat(cs[`border${s[0].toUpperCase()}${s.slice(1)}Width`])
+    return { left: b.left + w('left'), top: b.top + w('top'), right: b.right - w('right'), bottom: b.bottom - w('bottom') }[side]
+  }
+  // Hit-testing answers for the element's whole box, its border included, where its own overflow
+  // cuts its text at the padding edge: that one clip is the box's own, so it is applied here.
+  const own = (el, seen) => {
+    if (!seen) return null
+    const cs = getComputedStyle(el)
+    for (const [side, [axis, sign]] of Object.entries(SIDES))
+      if (clips(cs, axis)) seen[side] = sign > 0 ? Math.max(seen[side], frame(el, side)) : Math.min(seen[side], frame(el, side))
+    return seen.right > seen.left && seen.bottom > seen.top ? seen : null
+  }
+  // Whether a text scrolls with a box, asked by scrolling the box a pixel and back.
+  const rides = (s, range, axis) => {
+    const [key, side] = axis === 'overflowX' ? ['scrollLeft', 'left'] : ['scrollTop', 'top']
+    const was = s[key], before = range.getBoundingClientRect()[side]
+    s[key] = was + (was > 0 ? -1 : 1)
+    const moved = s[key] !== was && range.getBoundingClientRect()[side] !== before
+    s[key] = was
+    return moved
+  }
+  // What one text loses on each side and to which box. The engine says where each of its rects
+  // stops showing; the box whose clip edge lies there, nearest the text first, cut it, and a line
+  // the engine shows none of is cut by the nearest box it lies wholly past. An edge no clip
+  // explains is the text's own shape, not a cut. A box the reader scrolls cuts nothing that
+  // scrolls in it, and what lies past its edge is the reader's to scroll to, so a box around it
+  // cuts only what the scroller shows.
+  const OPPOSITE = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' }
+  const cuts = (el, range, parts) => {
+    let cut = 0
+    const by = []
+    for (const [side, [axis, sign]] of Object.entries(SIDES)) {
+      const stops = parts.filter((p) => p.seen && sign * (p.seen[side] - p.r[side]) > 0.5)
+      const gone = parts.filter((p) => !p.seen)
+      if (!stops.length && !gone.length) continue
+      // the edge of the scroller the text scrolls in that shows least of it on this side
+      let shown = null
+      const from = (r) => (shown === null ? r[side] : sign > 0 ? Math.max(r[side], shown) : Math.min(r[side], shown))
+      for (let a = el; a; a = a === viewport ? null : a.parentElement) {
+        const cs = getComputedStyle(a)
+        if (a !== viewport && !clips(cs, axis)) continue
+        const edge = frame(a, side), scrolls = a === viewport ? rolls[axis === 'overflowX' ? 'x' : 'y'] : scroller(cs)
+        const past = (r) => sign * (r[OPPOSITE[side]] - edge) <= 0.5
+        const there = stops.length ? stops.some((p) => Math.abs(p.seen[side] - edge) < 0.5) : gone.some((p) => past(p.r))
+        // A box's own clip reaches its own text wherever it sits, so it cuts even where a box
+        // around it cuts more, and the box around it cuts from its edge on.
+        const mine = a === el && a !== viewport && !scrolls
+        if (there || mine) {
+          if (scrolls && (a === viewport || rides(a, range, axis))) break
+          if (scrolls) continue
+          const here = Math.max(...parts.map((p) => sign * (edge - from(p.r))))
+          cut = Math.max(cut, here)
+          if (here > 2) by.push(a)
+          if (there) break
+          if (here > 0) shown = from({ [side]: edge })
+          continue
+        }
+        if (scrolls && a !== viewport && rides(a, range, axis)) shown = from({ [side]: edge })
+      }
+    }
+    return { cut, by }
   }
   // display: contents leaves an element with no box, and checkVisibility calls a box-less element
   // hidden; its text is laid out and painted by the formatting context above it.
@@ -186,20 +263,17 @@ MEASURE = r"""
     if (!shown(el)) continue
     const range = document.createRange()
     range.selectNodeContents(n)
-    const seen = []
-    let cut = 0
-    const by = new Set()
-    for (const r of [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0)) {
-      const c = clip(el, r)
-      cut = Math.max(cut, c.cut)
-      c.by.forEach((a) => by.add(a))
-      if (c.seen.right - c.seen.left >= 4 && c.seen.bottom - c.seen.top >= 4) seen.push(c.seen)
-    }
+    el.setAttribute('data-mx-reach', '')
+    const parts = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).map((r) => ({ r, seen: own(el, painted(el, r)) }))
+    const seen = parts.map((p) => p.seen).filter((s) => s && s.right - s.left >= 4 && s.bottom - s.top >= 4)
+    const { cut, by } = seen.length ? cuts(el, range, parts) : { cut: 0, by: [] }
+    el.removeAttribute('data-mx-reach')
     if (!seen.length) continue
     const text = snip(n.nodeValue)
-    if (cut > 2) out.push({ kind: 'clipped', where: 'html', el: at(el), text, by: round(cut), box: box(span(seen)), cutters: [...by].map(at) })
+    if (cut > 2) out.push({ kind: 'clipped', where: 'html', el: at(el), text, by: round(cut), box: box(span(seen)), cutters: [...new Set(by)].map(at) })
     runs.push({ el, text, rects: seen })
   }
+  only.remove()
   // An overlap is a collision only where the browser paints both texts. At the point the two
   // meet, elementsFromPoint says what the browser draws there: a card over the page hides the
   // text under it, and two texts nothing covers still collide.
@@ -220,19 +294,19 @@ MEASURE = r"""
     const i = stack.findIndex((e) => e === el || e.contains(el))
     return i >= 0 && !stack.slice(0, i).some(covers)
   }
-  // Nine points across the rectangle the two share. A point outside the window cannot be asked
-  // about, and a pair with no point inside it keeps its finding rather than losing it unseen.
+  // Nine points across the rectangle the two share, each brought into the window. A pair with no
+  // point the window can be scrolled to keeps its finding rather than losing it unseen.
   const collide = (ea, eb, p, q) => {
     const x0 = Math.max(p.left, q.left), x1 = Math.min(p.right, q.right)
     const y0 = Math.max(p.top, q.top), y1 = Math.min(p.bottom, q.bottom)
-    let asked = false
-    for (let i = 1; i < 4; i++) for (let j = 1; j < 4; j++) {
-      const x = x0 + (x1 - x0) * i / 4, y = y0 + (y1 - y0) * j / 4
-      if (x < 0 || y < 0 || x > innerWidth - 1 || y > innerHeight - 1) continue
-      asked = true
-      if (drawn(ea, x, y) && drawn(eb, x, y)) return true
+    let asked = false, both = false
+    for (let i = 1; i < 4 && !both; i++) for (let j = 1; j < 4 && !both; j++) {
+      const here = look(x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * j / 4, (x, y) => drawn(ea, x, y) && drawn(eb, x, y))
+      asked ||= here !== undefined
+      both = here === true
     }
-    return !asked
+    home()
+    return both || !asked
   }
   const flat = []
   runs.forEach((run, i) => run.rects.forEach((r) => flat.push({ i, r })))
