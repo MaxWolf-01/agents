@@ -161,7 +161,7 @@ def alive(pid: int) -> bool:
     """A process killed but not yet reaped is a zombie, already gone."""
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # the second when it goes mid-read
         return False
 
 
