@@ -533,8 +533,9 @@ def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_ru
     runs in, in the agent repo, and in each listed repo its `repos:` names; a branch deleted after
     its merge is read off that merge, on the branch it merged into, by its `Ticket: <slug>` trailer
     or a subject naming a branch that ends in `/<slug>`, as git's own `Merge branch
-    'ticket/<slug>'` and GitHub's `Merge pull request #7 from owner/feature/<slug>` do. A range the ticket records that its branch in that
-    repo no longer holds, from a round since reset, is replaced by the round's own.
+    'ticket/<slug>'` and GitHub's `Merge pull request #7 from owner/feature/<slug>` do. A range
+    the ticket records that its branch in that repo no longer holds, from a round since reset, is
+    replaced by the round's own.
 
     The agent branch merges --no-ff into the branch the agent repo has out, under git's own subject,
     once the round's other branches have all merged and one of them carries a commit: the code

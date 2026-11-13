@@ -3395,14 +3395,21 @@ def test_a_round_merged_through_a_pull_request_from_a_branch_of_the_teams_own_la
 
 def test_a_round_whose_merge_says_what_it_delivered_lands_from_its_ticket_trailer(split: Path) -> None:
     """A merge shaped like `9c5a0f38`: a subject saying what the branch delivered, naming no
-    branch, and the ticket in a `Ticket:` trailer among the body's others."""
+    branch, and the ticket in a `Ticket:` trailer among the body's others. A newer merge whose
+    trailer names a ticket the slug is a prefix of, and whose body names the slug, is not its."""
     agent = split / "agent"
     in_review(split, "one-flow")
     code = built(split, "ticket/one-flow", "main", "the flow")
-    message = ("docs(flow): each step of the flow says what it does\n\nThe flow reads as a reference now.\n\n"
-               "Ticket: one-flow\nWorkflow-stage: implement\nCo-Authored-By: Claude <noreply@anthropic.com>\n")
-    git(split, "merge", "-q", "--no-ff", "-m", message, "ticket/one-flow")
-    git(split, "branch", "-q", "-D", "ticket/one-flow")
+
+    def delivered(branch: str, ticket: str) -> None:
+        message = (f"docs(flow): each step of the flow says what it does\n\nFollows one-flow.\n\n"
+                   f"Ticket: {ticket}\nWorkflow-stage: implement\nCo-Authored-By: Claude <noreply@anthropic.com>\n")
+        git(split, "merge", "-q", "--no-ff", "-m", message, branch)
+        git(split, "branch", "-q", "-D", branch)
+
+    delivered("ticket/one-flow", "one-flow")
+    built(split, "ticket/one-flow-extra", "main", "the flow's sequel")
+    delivered("ticket/one-flow-extra", "one-flow-extra")
     built(agent, "ticket/one-flow", "main", "the report")
     said, read = printed(split, "land", "one-flow")
     assert said.code == 0, said.said
