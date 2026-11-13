@@ -113,7 +113,7 @@ def test_a_session_that_forks_another_hosts_session_commits_the_record_of_it(
     agent: Path, worked_example: Path, end: Callable[[], list[dict]],
 ) -> None:
     """session-page-shows-its-fork: the record of the session a session forks reaches history with
-    its other records, so the committed copy renders the line back to it."""
+    its other records."""
     (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
     end()
     assert sorted(committed(agent)) == sorted(f"sessions/{worked_example.name}/{path}" for path in [*RECORDS, FORKED_FROM])
@@ -328,6 +328,20 @@ def test_a_session_whose_turns_directory_is_empty_commits_nothing_and_leaves_wha
     end_hook.commit_records(worked_example)
     assert git(agent, "rev-parse", "HEAD") == head
     assert git(agent, "status", "--porcelain").splitlines() == ["A  tickets/other.md"]
+
+
+def test_a_fork_that_ends_before_its_first_record_commits_nothing(
+    agent: Path, worked_example: Path, end: Callable[[], list[dict]],
+) -> None:
+    """A fork opened and quit before any turn: its directory holds the record of the session it
+    forks, which the hub wrote, and nothing of its own."""
+    (worked_example / "session.md").unlink()
+    (worked_example / "plan").unlink()
+    shutil.rmtree(worked_example / "turns")
+    (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
+    head = git(agent, "rev-parse", "HEAD")
+    assert [entry["why"] for entry in end()] == ["no records"]
+    assert git(agent, "rev-parse", "HEAD") == head
 
 
 if __name__ == "__main__":

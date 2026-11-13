@@ -40,7 +40,8 @@ import turn_review  # noqa: E402
 from session_page import ARTEFACTS, FORKED_FROM, SESSIONS, agent_repo_of, left_alone, session_directory  # noqa: E402
 from session_plan import PLAN  # noqa: E402
 
-RECORDS = ("session.md", "turns", PLAN, FORKED_FROM)  # what a session's directory holds that its history keeps
+OWN = ("session.md", "turns", PLAN)  # what the session itself writes, without which there is nothing to commit
+RECORDS = (*OWN, FORKED_FROM)  # what a session's directory holds that its history keeps
 LOCK_WAIT = 5.0  # seconds the child waits out another process holding the agent repo's index lock
 
 
@@ -60,7 +61,7 @@ def main() -> None:
         why = unread
     elif directory is None:
         why = "no project with an agent repo"
-    elif not any((directory / name).exists() for name in RECORDS):
+    elif not any((directory / name).exists() for name in OWN):
         why = "no records"
     else:
         subprocess.Popen([sys.executable, __file__, "commit", str(directory), str(turn_review.LOG)],
