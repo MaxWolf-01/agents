@@ -81,7 +81,8 @@ linters=("Bash(glossary-lint)" "Bash(glossary-lint *)")
 # The project's test command, by the test target and not by the tool, and
 # `mutate`, which runs one of them under the reviewer's mutations. A command
 # this project needs that is missing here is a denial the reviewer reports,
-# never a workaround it finds.
+# never a workaround it finds. The list steers rather than bounds: `uv run`,
+# a test file and `mutate`'s command each run whatever code they are given.
 runners=("Bash(make test)" "Bash(make check)"
          "Bash(nix develop -c make test)" "Bash(nix develop -c make check)"
          "Bash(uv run *)" "Bash(uvx *)" "Bash(pytest)" "Bash(pytest *)"

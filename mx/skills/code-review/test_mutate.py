@@ -7,8 +7,11 @@ named tests there, and reports per patch whether a test failed and which; and th
 the retro of 2026-11-02 names, a reviewer's mutation loop reverting edits in the tree it stood in.
 """
 
+import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -25,7 +28,9 @@ def git(repo: Path, *args: str) -> str:
 def repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     git(tmp_path, "init", "-q", str(repo))
-    (repo / "m.py").write_text("def add(a, b):\n    return a + b\n")
+    # A line after the one the patches mutate: git apply pins a hunk with no context below it to
+    # the end of the file unless it is told otherwise.
+    (repo / "m.py").write_text("def add(a, b):\n    return a + b\n\nNAME = 'm'\n")
     (repo / "test_m.py").write_text("from m import add\n\ndef test_add():\n    assert add(2, 3) == 5\n")
     git(repo, "add", ".")
     git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "add")
@@ -49,13 +54,17 @@ def verdicts(done: subprocess.CompletedProcess) -> dict[str, str]:
                                         if not line.startswith("baseline:"))}
 
 
-def test_each_patch_reads_killed_naming_its_failed_test_survived_or_not_applied(repo):
+def test_each_patch_reads_killed_naming_its_failed_test_survived_or_not_applied_in_the_order_given(repo):
+    """Run, as the Tests reviewer runs it, from a worktree of the tip on no branch."""
     minus = patch(repo, "minus", "return a + b", "return a - b")
     swapped = patch(repo, "swapped", "return a + b", "return b + a")
     stale = patch(repo, "stale", "return a * b", "return a / b")
+    checkout = repo.parent / "checkout"
+    git(repo, "worktree", "add", "-q", "--detach", str(checkout), "HEAD")
 
-    done = mutate(repo, minus, swapped, stale, "--", *PYTEST)
+    done = mutate(checkout, minus, swapped, stale, "--", *PYTEST)
 
+    assert [Path(line.split(": ")[0]).stem for line in done.stdout.splitlines()] == ["minus", "swapped", "stale"]
     found = verdicts(done)
     assert found["minus"].startswith("killed:") and "test_m.py::test_add" in found["minus"], done.stdout
     assert found["swapped"] == "survived"
@@ -75,8 +84,7 @@ def test_a_baseline_that_fails_says_no_failure_under_a_patch_is_evidence(repo):
 
 
 def test_two_calls_with_their_patches_in_one_directory_keep_a_baseline_each(repo):
-    """A reviewer ran two batches at once from one mutations directory, and the second
-    batch's baseline overwrote the first's."""
+    """Two calls whose patches share a directory each write a baseline log of their own."""
     one, two = (patch(repo, n, "return a + b", "return b + a") for n in ("one", "two"))
 
     mutate(repo, one, "--", "echo", "the first call")
@@ -94,7 +102,7 @@ def test_the_runs_go_at_once(repo, tmp_path):
     barrier = f"touch {started}/$$; until [ $(ls {started} | wc -l) -ge 3 ]; do sleep 0.05; done"
     patches = [patch(repo, n, "return a + b", new) for n, new in (("one", "return b + a"), ("two", "return a+b"))]
 
-    done = mutate(repo, "--timeout", "20", *patches, "--", "bash", "-c", barrier)
+    done = mutate(repo, "--jobs", "3", "--timeout", "20", *patches, "--", "bash", "-c", barrier)
 
     assert done.returncode == 0, done.stdout
     assert verdicts(done) == {"one": "survived", "two": "survived"}
@@ -116,3 +124,42 @@ def test_the_tree_it_runs_from_keeps_its_uncommitted_edits_and_they_are_not_what
     assert verdicts(done)["minus"].startswith("killed:"), done.stdout
     assert (repo / "m.py").read_text() == edited
     assert git(repo, "status", "--porcelain") == " M m.py\n"
+
+
+@pytest.mark.parametrize("failed", [
+    "FAILED tests/test_parse.py::test_empty - assert 0 == 1",  # pytest
+    "--- FAIL: TestEmpty (0.00s)",  # go test
+    "test parse::empty ... FAILED",  # cargo test
+    "not ok 1 - empty input",  # TAP
+    "✖ empty input (1.2ms)",  # node --test
+])
+def test_a_killed_patch_names_the_failed_test_in_each_runners_words(repo, failed):
+    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--",
+                  "bash", "-c", f"git diff --quiet || {{ echo ok; echo {failed!r}; echo done; exit 1; }}")
+
+    assert verdicts(done) == {"minus": f"killed: {failed}"}
+
+
+def test_a_mutate_stopped_mid_run_leaves_none_of_its_runs_going(repo, tmp_path):
+    """A tool call that times out stops mutate with a TERM to its process group."""
+    started = tmp_path / "started"
+    started.mkdir()
+    proc = subprocess.Popen([str(MUTATE), str(patch(repo, "minus", "return a + b", "return a - b")), "--",
+                             "bash", "-c", f"echo > {started}/$$; exec sleep 60"],
+                            cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + 30
+    while len(list(started.iterdir())) < 2:
+        assert time.monotonic() < deadline, "the runs never started"
+        time.sleep(0.05)
+
+    os.killpg(proc.pid, signal.SIGTERM)
+    proc.wait(timeout=30)
+
+    left = []
+    for run in started.iterdir():
+        try:
+            os.kill(int(run.name), signal.SIGKILL)
+            left.append(run.name)
+        except ProcessLookupError:
+            pass
+    assert not left, f"runs still going after mutate stopped: {left}"

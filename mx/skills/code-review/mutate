@@ -8,7 +8,9 @@
 #               written by hand: a hunk lands where its context and removed
 #               lines match, whatever its header's counts, and needs no
 #               context at all; the header's start line only picks among
-#               matches, the nearest one winning.
+#               matches, the nearest one winning. A hunk that only adds
+#               lines matches nothing, so it lands at its header's start line,
+#               which must then be right.
 #   <command>   the tests that reach the mutated code, run from the root of
 #               each copy, e.g. `uv run pytest -q tests/test_parse.py`.
 #   --jobs      how many runs go at once; one per core by default.
@@ -51,8 +53,11 @@ cmd=("$@")
 root=$(git rev-parse --show-toplevel 2>/dev/null) || die "not in a git worktree"
 head=$(git -C "$root" rev-parse HEAD) || die "HEAD of $root does not resolve"
 scratch=$(mktemp -d) || die "cannot make a scratch directory"
-# Every run's process and copy goes with this script, however it ends.
-trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$scratch"' EXIT
+# Every run's process and copy goes with this script, however it ends short of
+# a kill -9. `timeout` puts itself in a process group of its own, out of reach
+# of a signal to this script's group, so each one is stopped by its pid, and
+# stops the test command under it.
+trap 'kill $(cat "$scratch"/*.pid 2>/dev/null) 2>/dev/null; wait; rm -rf "$scratch"' EXIT
 trap 'exit 130' INT TERM
 
 # The lines of a log that name what failed, in the forms pytest, go test,
@@ -74,7 +79,9 @@ one() { # <n> <patch or empty> <log>
         echo "does not apply: $(printf '%s' "$out" | paste -sd ';')" > "$scratch/$n.verdict"
         rm -rf "$tree"; return
     fi
-    ( cd "$tree" && timeout --kill-after=10 "$timeout" "${cmd[@]}" ) > "$log" 2>&1
+    ( cd "$tree" && exec timeout --kill-after=10 "$timeout" "${cmd[@]}" ) > "$log" 2>&1 &
+    echo $! > "$scratch/$n.pid"
+    wait $!
     rc=$?
     rm -rf "$tree"
     case $rc in
