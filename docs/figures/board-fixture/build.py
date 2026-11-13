@@ -6,14 +6,15 @@
 """Lay down the demo project, render its board and one review page, and shoot both into mx/assets.
 
 The screenshots in the mx README are of a real render, not a mockup: this builds a throwaway
-project under /var/tmp from `fixture.py` (its code, branch by branch) and `tracker/` (its ticket
+project in a fresh directory under /var/tmp from `fixture.py` (its code, branch by branch) and `tracker/` (its ticket
 files as they end up), with the agent repo at `agent/` holding the tickets, the show directories,
 a prototype and the sessions' commits, and a CLAUDE_CONFIG_DIR beside it holding those sessions'
 transcripts. It then runs `board` and `diffview` against it, screenshots what they produce, and
-puts every PNG through `compress.py`. Re-run it whenever either tool's output changes.
+puts every PNG through `compress.py`. Re-run it whenever either tool's output changes. The
+project is left where it was built, and its path printed last.
 
-`diffview` comes from PATH; without it the board shots still build, with no review links on the
-rows, and review-page.png is removed rather than left stale.
+`diffview` comes from PATH; without it nothing is built and the script exits 1, since
+review-page.png is its render and the board's rows link to its review pages.
 """
 
 import functools
@@ -23,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,7 +40,8 @@ HERE = Path(__file__).parent
 ASSETS = HERE.parents[2] / "mx" / "assets"
 COMPRESS = HERE.parent / "compress.py"
 BIN = HERE.parents[2] / "mx" / "bin"  # this checkout's board and tracker, not whichever is on PATH
-DEMO = Path("/var/tmp/mx-demo")
+DIFFVIEW = shutil.which("diffview")
+DEMO = Path(tempfile.mkdtemp(prefix="mx-demo-", dir="/var/tmp"))
 REPO = DEMO / "ledger"
 AGENT = REPO / "agent"
 CLAUDE = DEMO / "claude"  # the CLAUDE_CONFIG_DIR the sessions' transcripts are in
@@ -299,7 +302,6 @@ def transcripts() -> None:
 
 
 def build_repo() -> None:
-    shutil.rmtree(DEMO, ignore_errors=True)
     AGENT.mkdir(parents=True)
     ranges = build_code()
     build_agent(ranges)
@@ -309,27 +311,21 @@ def build_repo() -> None:
 # ---- render and shoot ------------------------------------------------------
 
 
-def render() -> tuple[Path, Path | None]:
-    """The board, and the review pages where `diffview` is installed."""
-    review = None
-    if shutil.which("diffview"):
-        for slug, (title, summary) in REVIEWS.items():
-            ranges = [r.removeprefix("code@") for r in ticket_meta(slug) if r.startswith("code@")]
-            page = AGENT / "diffviews" / f"{slug}.html"
-            page.parent.mkdir(parents=True, exist_ok=True)
-            notes = []
-            if slug == "upload-and-parse-report":
-                (DEMO / "notes.json").write_text(json.dumps(F.NOTES))
-                notes = ["--notes", str(DEMO / "notes.json")]
-                review = page
-            run("diffview", *(f"{REPO}@{r}" for r in ranges), "-o", str(page), "--no-open", "--no-auto-summary",
-                *notes, "--title", title, "--summary", summary,
-                # rendered for the demo's orchestrator, so its resume button names none of this host's sessions
-                env=os.environ | {"MX_ORIGIN_SESSION": ORCH_CSV, "CLAUDE_CONFIG_DIR": str(CLAUDE)})
-    else:
-        (ASSETS / "review-page.png").unlink(missing_ok=True)  # gone reads as not shot; stale reads as fresh
-        (ASSETS / f"review-page{rendered_from.SUFFIX}").unlink(missing_ok=True)
-        print("no diffview on PATH: skipping review-page.png, and the board's review links stay bare")
+def render() -> tuple[Path, Path]:
+    """The board, and the review page shot from the ones `diffview` renders."""
+    for slug, (title, summary) in REVIEWS.items():
+        ranges = [r.removeprefix("code@") for r in ticket_meta(slug) if r.startswith("code@")]
+        page = AGENT / "diffviews" / f"{slug}.html"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        notes = []
+        if slug == "upload-and-parse-report":
+            (DEMO / "notes.json").write_text(json.dumps(F.NOTES))
+            notes = ["--notes", str(DEMO / "notes.json")]
+            review = page
+        run(DIFFVIEW, *(f"{REPO}@{r}" for r in ranges), "-o", str(page), "--no-open", "--no-auto-summary",
+            *notes, "--title", title, "--summary", summary,
+            # rendered for the demo's orchestrator, so its resume button names none of this host's sessions
+            env=os.environ | {"MX_ORIGIN_SESSION": ORCH_CSV, "CLAUDE_CONFIG_DIR": str(CLAUDE)})
     board = AGENT / "board.html"
     # one render, so no briefing session runs: the answer one really gave on this tracker stands in
     # for it, which is the column a reader's own board has and the README's prose describes
@@ -355,7 +351,7 @@ def serve(root: Path) -> ThreadingHTTPServer:
     return server
 
 
-def shoot(board: Path, review: Path | None) -> list[Path]:
+def shoot(board: Path, review: Path) -> list[Path]:
     from playwright.sync_api import sync_playwright
 
     server = serve(AGENT)
@@ -398,19 +394,18 @@ def shoot(board: Path, review: Path | None) -> list[Path]:
             shot.append(band(page, f"board-feature{suffix}", "#grp-proposed", "#side"))
             page.context.close()
 
-        if review:
-            context = browser.new_context(viewport={"width": 1280, "height": 1020}, device_scale_factor=2,
-                                          color_scheme="dark")
-            page = context.new_page()
-            page.goto(url(review))
-            page.wait_for_timeout(1500)
-            page.evaluate(DISMISS_BANNER)
-            page.evaluate(SCROLL_TO_NOTE)
-            page.wait_for_timeout(600)
-            out = ASSETS / "review-page.png"
-            page.screenshot(path=str(out))
-            shot.append(out)
-            print(out.name)
+        context = browser.new_context(viewport={"width": 1280, "height": 1020}, device_scale_factor=2,
+                                      color_scheme="dark")
+        page = context.new_page()
+        page.goto(url(review))
+        page.wait_for_timeout(1500)
+        page.evaluate(DISMISS_BANNER)
+        page.evaluate(SCROLL_TO_NOTE)
+        page.wait_for_timeout(600)
+        out = ASSETS / "review-page.png"
+        page.screenshot(path=str(out))
+        shot.append(out)
+        print(out.name)
         browser.close()
     server.shutdown()
     return shot
@@ -485,6 +480,10 @@ PROTOTYPE = """<!doctype html>
 
 
 if __name__ == "__main__":
+    if not DIFFVIEW:
+        DEMO.rmdir()
+        sys.exit("no diffview on PATH: mx/assets/review-page.png is shot from its render, and the board's rows "
+                 "link to its review pages, so nothing was built")
     build_repo()
     board, review = render()
     written = shoot(board, review)
