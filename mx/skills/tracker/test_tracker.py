@@ -2792,8 +2792,12 @@ def test_a_parents_accept_records_its_branch_in_a_listed_repo_a_child_of_it_name
 def test_a_parents_accept_takes_a_tree_built_only_in_listed_repos_once_every_branch_has_merged(listed: Path) -> None:
     """The dotfiles' jarvis tree of 2026-10-23: the parent and its children built in two listed
     repos, nothing in the code repo, and a child's branch deleted after its merge into the parent's,
-    its range recorded by its landing."""
+    its range recorded by its landing, which names its repo by that range alone."""
     backend, quartz = listed / "Backend", listed.parent / "quartz"
+    in_review(listed, "nps")
+    in_review(listed, "nps-shape", parent="nps", repos="[Backend]")
+    said = run(listed, "accept", "nps")
+    assert said.code == 1 and "no branch nps in" in said.err and str(backend.resolve()) in said.err, said.said
     for top, trunk in ((backend, "development"), (quartz, "main")):
         git(top, "checkout", "-q", "-b", "nps", trunk)
     shape = built(backend, "ticket/nps-shape", "nps", "nps shape")
@@ -2801,9 +2805,8 @@ def test_a_parents_accept_takes_a_tree_built_only_in_listed_repos_once_every_bra
     site = built(quartz, "ticket/nps-site", "nps", "nps site")
     merged(quartz, "ticket/nps-site")
     git(quartz, "branch", "-q", "-D", "ticket/nps-site")
-    in_review(listed, "nps")
     in_review(listed, "nps-shape", parent="nps", repos="[Backend]", diff=f"[Backend@{shape}]")
-    in_review(listed, "nps-site", parent="nps", repos="[quartz]", diff=f"[quartz@{site}]")
+    in_review(listed, "nps-site", parent="nps", diff=f"[quartz@{site}]")
     git(backend, "checkout", "-q", "development")
     merged(backend, "nps")
     git(quartz, "checkout", "-q", "main")
