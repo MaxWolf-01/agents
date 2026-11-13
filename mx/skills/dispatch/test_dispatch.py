@@ -113,7 +113,7 @@ printf 'attempts=1 exit=0 report=yes""",
 )
 
 # ssh as the real one behaves: every argument after the host joined with spaces into one line for
-# the remote shell, run in the remote user's home, without the settings dispatch forwards on that
+# the remote shell, run in the remote user's home, or in `/` where that home is not there, without the settings dispatch forwards on that
 # line, which the caller's environment never carries across. scp copies into that home the same way.
 # A host's login shell may be zsh, which reads some words apart from bash (`remote_line`), so where
 # zsh is installed a line the two read as different words is refused, as one of the two hosts would
@@ -128,7 +128,8 @@ if command -v zsh > /dev/null && ! cmp -s <(words bash -c) <(words zsh -f -c); t
     echo "ssh: a zsh login shell reads this line as other words than bash does: $line" >&2
     exit 255
 fi
-cd "$REMOTE_HOME" && HOME=$REMOTE_HOME exec bash -c "$*"
+cd "$REMOTE_HOME" 2> /dev/null || cd /
+HOME=$REMOTE_HOME exec bash -c "$*"
 """
 FAKE_SCP = """#!/usr/bin/env bash
 files=(); for a; do [[ $a == -* ]] || files+=("$a"); done
@@ -3365,6 +3366,70 @@ def test_a_fetch_whose_branch_one_of_the_hosts_repos_lacks_names_that_repo(toy: 
 
     assert fetched.returncode == 1, fetched.stderr
     assert f"fetching ticket/warm-preset from agent@far into {toy / 'agent'} failed" in fetched.stderr, fetched.stderr
+
+
+def dispatched(toy: Path, staged: Path, env: dict[str, str], *args: str, message: str = "") -> subprocess.CompletedProcess:
+    """`dispatch <args>` from the toy, the staged copy, in `env`; `message` first stored as the
+    ticket's next round's (`dispatch prompt`)."""
+    if message:
+        subprocess.run([str(staged), "prompt", args[-2]], cwd=toy, input=message, text=True, check=True, env=env)
+    return subprocess.run([str(staged), *args], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+
+
+@pytest.mark.full_path
+def test_a_host_whose_home_is_locked_probes_each_run_locked_and_takes_no_round_until_unlocked(
+        toy: Path, staged: Path) -> None:
+    """xmg19 after a boot: its encrypted /home stays locked until `hosts unlock xmg19`, and a login
+    lands in `/` with no home. Each run the record names there probes as `locked`, naming that
+    command; a resume is refused in the same words before anything is written there. Unlocked, the
+    run reads as it did before."""
+    remote, env = fake_remote(toy)
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env).returncode == 0
+    waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
+    unlocked = remote.rename(remote.with_name("unlocked"))
+
+    probed = dispatched(toy, staged, env, "ctl", "probe")
+    assert probed.returncode == 0, probed.stderr
+    assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset locked  ("), probed.stdout
+    assert "`hosts unlock far`" in probed.stdout, probed.stdout
+    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message="continue\n")
+    assert resumed.returncode == 1
+    assert "`hosts unlock far`" in resumed.stderr, resumed.stderr
+    assert not remote.exists(), "a locked host is written nothing"
+
+    unlocked.rename(remote)
+    probed = dispatched(toy, staged, env, "ctl", "probe")
+    assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset exited  "), probed.stdout
+
+
+@pytest.mark.full_path
+def test_a_host_that_lost_its_home_probes_each_run_it_held_gone_until_a_cleanup_forgets_it(
+        toy: Path, staged: Path) -> None:
+    """The host's home emptied between a spawn and a probe, as a host reinstalled or lost outright
+    leaves it: the run the record names there probes as `gone`, so the skill's way with a run that is
+    gone applies. It still does once a resume has staged the scratch dir again with no run in it, as
+    the resume after xmg19's reset did before dying on the branch the host no longer had; and the
+    cleanup that way runs forgets it."""
+    remote, env = fake_remote(toy)
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env).returncode == 0
+    waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
+    shutil.rmtree(remote)
+    remote.mkdir()
+
+    for _ in ("lost", "staged again"):
+        probed = dispatched(toy, staged, env, "ctl", "probe")
+        assert probed.returncode == 0, probed.stderr
+        assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset gone  ("), probed.stdout + probed.stderr
+        assert len(probed.stdout.splitlines()) == 1, probed.stdout
+        resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message="continue\n")
+        assert resumed.returncode == 1
+        assert "fetching ticket/warm-preset from agent@far" in resumed.stderr, resumed.stderr
+
+    cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset")
+    assert cleaned.returncode == 0, cleaned.stderr
+    assert "no run recorded for main" in dispatched(toy, staged, env, "ctl", "probe").stderr
 
 
 def sourced(body: str, *args: str, **env: str) -> subprocess.CompletedProcess:

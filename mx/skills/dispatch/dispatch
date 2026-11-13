@@ -300,6 +300,8 @@ stage() { # <host> [setup-command]
         copy_to "$h" "$scratch" "${files[@]}" || die "copy into $scratch failed"
         run bash "$scratch/dispatch-ctl" init "$repo" "$base" "$repo_root" "$(dirname "$repo_root")" "$agent_top" "$agent_base" || die "init failed"
     else
+        host_gap "$h"
+        [ $? -ne 3 ] || die "$h: $(locked_said "$h")"
         run on_host "$h" mkdir -p "$scratch" || die "cannot reach $h"
         copy_to "$h" "$scratch" "${files[@]}" || die "copy to $h:$scratch failed"
         # The empty three take the host's defaults for its bare repos and worktree dir.
@@ -456,23 +458,44 @@ prompt() {
 
 message_of() { echo "$state/prompts/$base/prompt-$1.md"; } # <name>
 
-# The probe of every host this branch has a run on, each line prefixed with its host; a host
-# that does not answer is said on stderr. The sweep's lines go to stderr too.
+# The probe of every host this branch has a run on, each line prefixed with its host: a line per run
+# the record names there: `locked` for each on a host whose home is locked (`host_gap`), `gone` for
+# each the host holds no trace of. A host that does not answer is said on stderr, as are the sweep's lines.
 probe_all() {
+    local h out said gap slug
     sweep >&2
     hosts=$(hosts_used)
     [ -n "$hosts" ] || die "no run recorded for $base; nothing has been spawned from here"
     rc=0
     for h in $hosts; do
-        if out=$(on_host "$h" bash "$(scratch_dir "$h")/dispatch-ctl" probe 2>&1); then
-            printf '%s\n' "$out" | sed "s|^|$h  |"
-        else
-            echo "$h  unreachable, or dispatch-ctl failed there: $out" >&2
-            rc=1
+        out=$(on_host "$h" bash "$(scratch_dir "$h")/dispatch-ctl" probe 2>&1)
+        said=$? gap=0
+        if [ "$said" -ne 0 ]; then
+            [ "$said" -eq 255 ] || { host_gap "$h"; gap=$?; }
+            case $gap in
+                3) for slug in $(runs_on "$h"); do echo "$h  dispatch-$repo-$slug locked  ($(locked_said "$h"))"; done
+                   continue ;;
+                4) out= ;;
+                *) echo "$h  unreachable, or dispatch-ctl failed there: $out" >&2; rc=1; continue ;;
+            esac
         fi
+        [ -z "$out" ] || printf '%s\n' "$out" | sed "s|^|$h  |"
+        for slug in $(runs_on "$h"); do
+            grep -q "^dispatch-$repo-$slug " <<< "$out" ||
+                echo "$h  dispatch-$repo-$slug gone  ($h holds no trace of the run: its home was emptied or lost)"
+        done
     done
     return $rc
 }
+
+# Why a host that answers ssh has no probe to give: 3 its home is not there, which is how a host
+# whose /home stays encrypted after a boot reads until it is unlocked; 4 its scratch dir holds no
+# dispatch-ctl, its home emptied or lost since the run was spawned; 0 neither, the probe itself
+# failed. Anything else is ssh's own exit.
+host_gap() { # <host>
+    on_host "$1" sh -c 'test -d "$HOME" || exit 3; test -f "$1" || exit 4' sh "$(scratch_dir "$1")/dispatch-ctl"
+}
+locked_said() { echo "its /home is locked: \`hosts unlock ${1#*@}\` opens it, and nothing is spawned or resumed there till then"; } # <host>
 
 ctl() {
     case ${1:-} in -h|--help|"") exec bash "$skill/dispatch-ctl" --help ;; esac
@@ -499,7 +522,8 @@ ctl() {
                 spawn)   stages=1 pushes=1 carries=1 ;;
                 # Staged too, so the round runs this version's scripts.
                 resume)  stages=1 carries=1 ;;
-                cleanup) forgets=1 ;;
+                # Staged, so a host that lost its scratch dir with the run can still forget it.
+                cleanup) stages=1 forgets=1 ;;
             esac ;;
     esac
     # A `needs-user` ticket is refused here, as the host reads no ticket.

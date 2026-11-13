@@ -428,7 +428,8 @@ wait_() {
 }
 
 probe() {
-    [ -f "$manifest" ] || die "no manifest; nothing spawned from $here"
+    # No manifest is no run: a scratch dir staged again after its host lost it.
+    [ -f "$manifest" ] || return 0
     # The last manifest line per name is its current run.
     tac "$manifest" | awk -F'\t' '!seen[$1]++' | while IFS=$'\t' read -r name run_id worktree run_runner _; do
         state_line "$name" "$run_id" "${run_runner:-$runner}"
