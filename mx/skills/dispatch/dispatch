@@ -332,8 +332,6 @@ push_to() { # <host>
         # ` ! [remote rejected] main -> main (branch is currently checked out)`
         why=$(sed -n 's/^ ! \[[^]]*\] .* (\(.*\))$/\1/p' <<< "$said" | head -1)
         echo "dispatch: pushing $(base_at "$at") of the $at repo to $1 failed: ${why:-the lines above say why}" >&2
-        [ "$why" != "branch is currently checked out" ] ||
-            echo "dispatch: a worktree of $1's bare $at repo has $(base_at "$at") checked out, and no push of it lands there until that worktree goes" >&2
     done
     return $rc
 }
