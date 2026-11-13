@@ -48,12 +48,12 @@
 # worktree of the pinned tip this script adds before it starts and removes when
 # it ends; the next review removes one a killed review left. It writes its
 # mutations as patches under <range>/mutations and runs them through `mutate`,
-# beside this script, which tries each in a copy of the tip of its own. The
-# same one Edit rule covers that checkout and its report, and it may run the
-# test commands the `runners` list at the top of this script names, in a tree
-# that holds what the commit holds and nothing an install would add. Running a
-# suite runs the tree's own test files and build recipes, which makes the Tests
-# reviewer one to point at a tip you would run tests from anyway.
+# beside this script. The same one Edit rule covers that checkout and its
+# report, and it may run the test commands the `runners` list at the top of
+# this script names, in a tree that holds what the commit holds and nothing an
+# install would add. Running a suite runs the tree's own test files and build
+# recipes, which makes the Tests reviewer one to point at a tip you would run
+# tests from anyway.
 set -u
 
 skill=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

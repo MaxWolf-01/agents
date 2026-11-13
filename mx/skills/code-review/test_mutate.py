@@ -7,6 +7,7 @@ named tests there, and reports per patch whether a test failed and which; and th
 the retro of 2026-11-02 names, a reviewer's mutation loop reverting edits in the tree it stood in.
 """
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -85,12 +86,13 @@ def test_a_baseline_that_fails_says_no_failure_under_a_patch_is_evidence(repo):
 
 def test_two_calls_with_their_patches_in_one_directory_keep_a_baseline_each(repo):
     """Two calls whose patches share a directory each write a baseline log of their own."""
-    one, two = (patch(repo, n, "return a + b", "return b + a") for n in ("one", "two"))
+    one, more, two = (patch(repo, n, "return a + b", "return b + a") for n in ("one", "more", "two"))
 
-    mutate(repo, one, "--", "echo", "the first call")
+    mutate(repo, one, more, "--", "echo", "the first call")
     mutate(repo, two, "--", "echo", "the second call")
 
     assert Path(f"{one}.baseline.log").read_text() == "the first call\n"
+    assert not Path(f"{more}.baseline.log").exists(), "the baseline log goes beside the first patch alone"
     assert Path(f"{two}.baseline.log").read_text() == "the second call\n"
 
 
@@ -104,7 +106,7 @@ def test_the_runs_go_at_once(repo, tmp_path):
 
     done = mutate(repo, "--jobs", "3", "--timeout", "20", *patches, "--", "bash", "-c", barrier)
 
-    assert done.returncode == 0, done.stdout
+    assert done.returncode == 0, f"timed out runs went one after another, not at once: {done.stdout}"
     assert verdicts(done) == {"one": "survived", "two": "survived"}
 
 
@@ -113,6 +115,14 @@ def test_a_run_past_its_timeout_reads_as_timed_out(repo):
                   "--", "sleep", "30")
 
     assert verdicts(done) == {"minus": "timed out after 1s"}
+
+
+def test_a_run_killed_before_its_timeout_reads_as_killed_not_timed_out(repo):
+    """An OOM kill is a SIGKILL, the signal timeout's own --kill-after sends."""
+    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"),
+                  "--", "bash", "-c", "git diff --quiet || kill -9 $$")
+
+    assert verdicts(done) == {"minus": "killed: died of SIGKILL after 0s"}
 
 
 def test_the_tree_it_runs_from_keeps_its_uncommitted_edits_and_they_are_not_what_is_mutated(repo):
@@ -140,26 +150,51 @@ def test_a_killed_patch_names_the_failed_test_in_each_runners_words(repo, failed
     assert verdicts(done) == {"minus": f"killed: {failed}"}
 
 
-def test_a_mutate_stopped_mid_run_leaves_none_of_its_runs_going(repo, tmp_path):
-    """A tool call that times out stops mutate with a TERM to its process group."""
+def test_a_killed_patch_whose_log_is_in_no_runners_words_reads_as_its_last_line(repo):
+    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--", "bash", "-c",
+                  "git diff --quiet || { echo ok; echo 'make: *** [Makefile:3: test] Error 1'; echo; exit 1; }")
+
+    assert verdicts(done) == {"minus": "killed: make: *** [Makefile:3: test] Error 1"}
+
+
+def alive(pid: int) -> bool:
+    """A process killed but not yet reaped is a zombie, already gone."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+@pytest.mark.parametrize(("how", "sig", "deaf"), [
+    ("a TERM to its process group, as a tool call's timeout sends", signal.SIGTERM, False),
+    ("that TERM, to a mutate started with TERM ignored", signal.SIGTERM, True),
+    ("a kill -9 to its process group", signal.SIGKILL, False),
+])
+def test_a_mutate_stopped_mid_run_leaves_none_of_its_runs_going(repo, tmp_path, how, sig, deaf):
     started = tmp_path / "started"
     started.mkdir()
+    ignore = (lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN)) if deaf else None
     proc = subprocess.Popen([str(MUTATE), str(patch(repo, "minus", "return a + b", "return a - b")), "--",
                              "bash", "-c", f"echo > {started}/$$; exec sleep 60"],
-                            cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    deadline = time.monotonic() + 30
-    while len(list(started.iterdir())) < 2:
-        assert time.monotonic() < deadline, "the runs never started"
-        time.sleep(0.05)
+                            cwd=repo, env={**os.environ, "TMPDIR": str(tmp_path)}, preexec_fn=ignore,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    runs = []
+    try:
+        deadline = time.monotonic() + 30
+        while len(runs := [int(run.name) for run in started.iterdir()]) < 2:
+            assert time.monotonic() < deadline, "the runs never started"
+            time.sleep(0.05)
 
-    os.killpg(proc.pid, signal.SIGTERM)
-    proc.wait(timeout=30)
+        os.killpg(proc.pid, sig)
+        proc.wait(timeout=30)
+        # A signal reaches a process when it is next scheduled, a moment after the kill.
+        deadline = time.monotonic() + 5
+        while [pid for pid in runs if alive(pid)] and time.monotonic() < deadline:
+            time.sleep(0.05)
 
-    left = []
-    for run in started.iterdir():
-        try:
-            os.kill(int(run.name), signal.SIGKILL)
-            left.append(run.name)
-        except ProcessLookupError:
-            pass
-    assert not left, f"runs still going after mutate stopped: {left}"
+        assert not [pid for pid in runs if alive(pid)], f"runs still going after {how}"
+    finally:
+        proc.kill()
+        for pid in runs:
+            with contextlib.suppress(ProcessLookupError):  # it ended between the look and the kill
+                os.kill(pid, signal.SIGKILL)
