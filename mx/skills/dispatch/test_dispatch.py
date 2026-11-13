@@ -3125,7 +3125,8 @@ def test_push_that_a_host_refuses_for_one_repo_names_it_and_brings_the_other_the
     pushed = subprocess.run([str(staged), "push"], cwd=toy, capture_output=True, text=True, env=env, timeout=120)
 
     assert pushed.returncode == 1, pushed.stderr
-    assert "pushing main of the agent repo to agent@far failed" in pushed.stderr, pushed.stderr
+    assert "pushing main of the agent repo to agent@far failed: pre-receive hook declined" in pushed.stderr, pushed.stderr
+    assert "refused: the disk is full" in pushed.stderr, "the host's own lines reach the orchestrator"
     assert "of the code repo" not in pushed.stderr, pushed.stderr
     assert git(bare / "lamp.git", "rev-parse", "main") == git(toy, "rev-parse", "main")
     assert git(bare / "lamp-agent.git", "rev-parse", "main") != git(toy / "agent", "rev-parse", "main")
