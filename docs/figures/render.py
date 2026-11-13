@@ -3,13 +3,14 @@
 # requires-python = ">=3.12"
 # dependencies = ["playwright", "tyro"]
 # ///
-"""Render every figure the mx README embeds to PNG, both color schemes, at 2x, into mx/assets/.
+"""Render each figure the mx README embeds to PNG, both color schemes, at 2x, into mx/assets/.
 
 `<name>.html` -> `<name>-light.png` and `<name>.png` (dark), for each `<name>` the README embeds as
 `assets/<name>.png`. The scheme arrives as the emulated system preference, the way a reader's does;
 the toggle button is hidden for the shot. The shot is of the body element, so the image is the
 figure's own height whatever the viewport. Each PNG goes through `compress.py` once written, and
-each figure's HTML is recorded beside its PNGs (`rendered_from.py`).
+each figure's HTML is recorded beside its PNGs (`rendered_from.py`), with this script. A run renders
+only the figures `due()` names, so it rewrites only those an edit reached.
 
 Examples:
 
@@ -26,7 +27,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import tyro
-from playwright.sync_api import sync_playwright
 
 import rendered_from
 
@@ -52,7 +52,7 @@ class Args:
 
 
 def check() -> list[str]:
-    problems = rendered_from.stale()
+    problems = [line for lines in rendered_from.stale().values() for line in lines]
     for html in sorted(HERE.glob("*.html")):
         light, dark = (ASSETS / (html.stem + suffix) for suffix in SCHEMES.values())
         if light.is_file() != dark.is_file():
@@ -61,14 +61,26 @@ def check() -> list[str]:
     return problems
 
 
+def due() -> list[Path]:
+    """The embedded figures to render: those with a PNG missing, no record, or a source moved since their render."""
+    stale = rendered_from.stale()
+    return [html for html in embedded()
+            if html.stem in stale or not all((ASSETS / (html.stem + suffix)).is_file() for suffix in SCHEMES.values())]
+
+
 def render() -> None:
+    from playwright.sync_api import sync_playwright
+
+    figures = due()
+    if not figures:
+        return
     written = []
     with sync_playwright() as p:
         # the run it belongs to, as `browsers --help` defines it
         browser = p.chromium.launch(executable_path=CHROMIUM,
                                     args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
         page = browser.new_page(viewport={"width": 1312, "height": 400}, device_scale_factor=2)
-        for html in embedded():
+        for html in figures:
             for scheme, suffix in SCHEMES.items():
                 page.emulate_media(color_scheme=scheme)
                 page.goto(html.resolve().as_uri())
@@ -77,7 +89,7 @@ def render() -> None:
                 out = ASSETS / (html.stem + suffix)
                 page.locator("body").screenshot(path=str(out))
                 written.append(str(out))
-            rendered_from.record(html.stem, Path(__file__), html)
+            rendered_from.record(html.stem, Path(__file__), Path(__file__), html)
         browser.close()
     subprocess.run([str(HERE / "compress.py"), *written], check=True)
 
