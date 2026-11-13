@@ -3393,6 +3393,23 @@ def test_a_round_merged_through_a_pull_request_from_a_branch_of_the_teams_own_la
     assert read["tickets"][0]["diff"][0] == f"code@{code}"
 
 
+def test_a_round_whose_merge_says_what_it_delivered_lands_from_its_ticket_trailer(split: Path) -> None:
+    """A merge shaped like `9c5a0f38`: a subject saying what the branch delivered, naming no
+    branch, and the ticket in a `Ticket:` trailer among the body's others."""
+    agent = split / "agent"
+    in_review(split, "one-flow")
+    code = built(split, "ticket/one-flow", "main", "the flow")
+    message = ("docs(flow): each step of the flow says what it does\n\nThe flow reads as a reference now.\n\n"
+               "Ticket: one-flow\nWorkflow-stage: implement\nCo-Authored-By: Claude <noreply@anthropic.com>\n")
+    git(split, "merge", "-q", "--no-ff", "-m", message, "ticket/one-flow")
+    git(split, "branch", "-q", "-D", "ticket/one-flow")
+    built(agent, "ticket/one-flow", "main", "the report")
+    said, read = printed(split, "land", "one-flow")
+    assert said.code == 0, said.said
+    assert [(one["repo"], one["merged"]) for one in read["round"]] == [("code", True), ("agent", True)]
+    assert read["tickets"][0]["diff"][0] == f"code@{code}"
+
+
 def test_an_empty_assignment_drops_the_field(tickets: Path, repo: Path) -> None:
     ticket(tickets, "lamp", status="open")
     ticket(tickets, "warm", parent="lamp", status="open")

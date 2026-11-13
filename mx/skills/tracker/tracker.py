@@ -531,9 +531,9 @@ def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_ru
     committed that the ticket lacks (as `import` brings it), the merge of its agent branch, its
     status and its ranges. The round is the ticket's `ticket/<slug>` branch in the code repo this
     runs in, in the agent repo, and in each listed repo its `repos:` names; a branch deleted after
-    its merge is read off that merge, on the branch it merged into, by a subject naming a branch
-    that ends in `/<slug>`, as git's own `Merge branch 'ticket/<slug>'` and GitHub's `Merge pull
-    request #7 from owner/feature/<slug>` do. A range the ticket records that its branch in that
+    its merge is read off that merge, on the branch it merged into, by its `Ticket: <slug>` trailer
+    or a subject naming a branch that ends in `/<slug>`, as git's own `Merge branch
+    'ticket/<slug>'` and GitHub's `Merge pull request #7 from owner/feature/<slug>` do. A range the ticket records that its branch in that
     repo no longer holds, from a round since reset, is replaced by the round's own.
 
     The agent branch merges --no-ff into the branch the agent repo has out, under git's own subject,
@@ -804,16 +804,18 @@ def round_tip(top: Path, slug: str, bases: Sequence[str]) -> str | None:
 
 
 def merged_tip(top: Path, slug: str, bases: Sequence[str]) -> str | None:
-    """The second parent of the newest merge on one of `bases`' first-parent lines whose subject
-    names a branch ending in `/<slug>`, as git's own `Merge branch 'ticket/<slug>'` and GitHub's
-    `Merge pull request #7 from owner/ticket/<slug>` do, and a pull request a team opened from its
-    own `feature/<slug>`: the tip a deleted ticket branch had when it merged. None where no merge
+    """The second parent of the newest merge on one of `bases`' first-parent lines that names the
+    ticket, by a `Ticket: <slug>` trailer whatever its subject, or by a subject naming a branch
+    ending in `/<slug>`, as git's own `Merge branch 'ticket/<slug>'` and GitHub's `Merge pull
+    request #7 from owner/ticket/<slug>` do, and a pull request a team opened from its own
+    `feature/<slug>`: the tip a deleted ticket branch had when it merged. None where no merge
     names it."""
     named = re.compile(rf"(?<=/){re.escape(slug)}(?![\w-])")
+    shape = "--format=%P%x1f%s%x1f%(trailers:key=Ticket,valueonly,separator=%x1f)"
     for onto in bases:
-        for line in tried(top, "log", "--first-parent", "--merges", "--format=%P%x09%s", onto, "--").stdout.splitlines():
-            parents, _, subject = line.partition("\t")
-            if named.search(subject):
+        for line in tried(top, "log", "--first-parent", "--merges", shape, onto, "--").stdout.splitlines():
+            parents, subject, *trailers = line.split("\x1f")
+            if slug in trailers or named.search(subject):
                 return parents.split()[1]
     return None
 
