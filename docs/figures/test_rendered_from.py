@@ -22,6 +22,7 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (figures / "render.py").write_text("# the renderer\n")
     for stem in FIGURES:
         (figures / f"{stem}.html").write_text(f"<p>{stem}</p>\n")
+    monkeypatch.setattr(render, "RENDERER", figures / "render.py")
     monkeypatch.setattr(render, "HERE", figures)
     monkeypatch.setattr(render, "README", tmp_path / "mx" / "README.md")
     monkeypatch.setattr(render, "ASSETS", assets)
@@ -30,7 +31,7 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for stem in FIGURES:
         (assets / f"{stem}.png").write_bytes(b"dark")
         (assets / f"{stem}-light.png").write_bytes(b"light")
-        rendered_from.record(stem, figures / "render.py", figures / "render.py", figures / f"{stem}.html")
+        render.record(figures / f"{stem}.html")
     return tmp_path
 
 
@@ -54,8 +55,9 @@ def test_an_edit_to_the_renderer_rewrites_every_figure_it_rendered(checkout: Pat
     assert due(checkout) == sorted(FIGURES)
 
 
-def test_a_figure_missing_a_png_or_its_record_is_rendered(checkout: Path) -> None:
-    (checkout / "mx/assets/landing-light.png").unlink()
+@pytest.mark.parametrize("missing", ["landing-light.png", "landing.png"])
+def test_a_figure_missing_a_png_or_its_record_is_rendered(checkout: Path, missing: str) -> None:
+    (checkout / "mx/assets" / missing).unlink()
     (checkout / "mx/assets/workflow-map.rendered-from.json").unlink()
     for png in ("session-boundary.png", "session-boundary-light.png"):
         (checkout / "mx/assets" / png).unlink()

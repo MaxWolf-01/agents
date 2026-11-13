@@ -30,7 +30,8 @@ import tyro
 
 import rendered_from
 
-HERE = Path(__file__).parent
+RENDERER = Path(__file__)
+HERE = RENDERER.parent
 README = HERE.parents[1] / "mx" / "README.md"
 ASSETS = README.parent / "assets"
 CHROMIUM = shutil.which("chromium")
@@ -89,9 +90,14 @@ def render() -> None:
                 out = ASSETS / (html.stem + suffix)
                 page.locator("body").screenshot(path=str(out))
                 written.append(str(out))
-            rendered_from.record(html.stem, Path(__file__), Path(__file__), html)
+            record(html)
         browser.close()
     subprocess.run([str(HERE / "compress.py"), *written], check=True)
+
+
+def record(html: Path) -> None:
+    """Record `html`'s figure as rendered from it and from this script, so an edit to either redraws it."""
+    rendered_from.record(html.stem, RENDERER, RENDERER, html)
 
 
 def main(args: Args) -> None:
