@@ -371,7 +371,7 @@ push_branches() { # <host> <slug>
         top=$(repo_at "$at")
         git -C "$top" show-ref --verify -q "refs/heads/$branch" || continue
         push_named "$1" "$branch of the $at repo" "$top" "$(remote_of "$at" "$1")" "$branch:refs/heads/$branch" && continue
-        echo "dispatch: a host whose branch is ahead wants \`dispatch fetch $2\` first; one with it out in a worktree at another tip wants \`dispatch ctl cleanup $2\`, once fetched" >&2
+        echo "dispatch: a host whose branch is ahead wants \`dispatch fetch $2\` first. One with it out in a worktree at another tip wants \`dispatch ctl cleanup $2\`, once fetched." >&2
         return 1
     done
 }
@@ -707,6 +707,9 @@ fetched_over() { # <branch> <repo name...>
     local -A last=() fetched=() onto=()
     for at; do
         top=$(repo_at "$at") mark=refs/remotes/$(remote_of "$at" "$host")/$branch
+        # Checked first, as `git branch -f` refuses it once the other refs have moved.
+        ! git -C "$top" worktree list --porcelain | grep -qxF "branch refs/heads/$branch" ||
+            { put_back; die "$branch is out in a worktree of $top here, so no branch was fetched; \`git worktree list\` there names it"; }
         last[$at]=$(git -C "$top" rev-parse -q --verify "$mark")
         run git -C "$top" fetch -q "$(remote_of "$at" "$host")" "+$branch:$mark" ||
             { put_back; die "fetching $branch from $host into $top failed"; }
@@ -724,7 +727,7 @@ fetched_over() { # <branch> <repo name...>
     if [ -n "$lost" ]; then
         put_back
         die "$branch on $host lacks commits made here since its last fetch, so no branch moved:
-$lost""keep them by merging the host's tip into $branch here, which \`dispatch ctl cleanup\` and a spawn then carry to the host; or let them go with \`git branch -f $branch <the host's tip>\` in that repo"
+$lost""keep them by merging the host's tip into $branch here, then \`dispatch ctl cleanup\` there and a spawn, which pushes it; or let them go with \`git branch -f $branch <the host's tip>\` in that repo"
     fi
     for at in "${!onto[@]}"; do
         run git -C "$(repo_at "$at")" branch -q -f "$branch" "${onto[$at]}" || die "moving $branch in $(repo_at "$at") to ${onto[$at]} failed"
@@ -938,7 +941,6 @@ retire() { # <slug> <its parent ticket, or nothing> [<listed repo its repos: nam
         pull_runs "$h"
         forget_run "$1"
     fi
-    # A cleanup on this machine has deleted these already.
     for at in code agent; do
         tip=$(git -C "$(repo_at "$at")" rev-parse -q --verify "refs/heads/ticket/$1") || continue
         landed "$at" "$tip" ||

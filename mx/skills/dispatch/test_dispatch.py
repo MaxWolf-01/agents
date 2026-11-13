@@ -113,8 +113,9 @@ printf 'attempts=1 exit=0 report=yes""",
 )
 
 # ssh as the real one behaves: every argument after the host joined with spaces into one line for
-# the remote shell, run in the remote user's home, or in `/` where that home is not there, without the settings dispatch forwards on that
-# line, which the caller's environment never carries across. scp copies into that home the same way.
+# the remote shell, run in the remote user's home, or in `/` where that home is not there, without
+# the settings dispatch forwards on that line, which the caller's environment never carries across.
+# scp copies into that home the same way.
 # A host's login shell may be zsh, which reads some words apart from bash (`remote_line`), so where
 # zsh is installed a line the two read as different words is refused, as one of the two hosts would
 # fail it; where zsh is not, `test_a_remote_line_reaches_the_command_as_the_words_sent` says so.
@@ -1496,7 +1497,7 @@ def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_dele
     cleanup deleted them with everything in them. Such a worktree, and a change not committed, stop
     the cleanup before it touches anything, each named; what the setup left does not, a repo it
     checked out included, though a file written into a directory it left does; --force deletes the
-    lot, and the mirror's branch survives it."""
+    lot, and the mirror's branch and the ticket's branch here survive it."""
     env = environment(toy)
     run(toy, "claim", "warm-preset")
     subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", text=True, check=True, env=env)
@@ -1526,7 +1527,7 @@ def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_dele
                             capture_output=True, text=True, env=env, timeout=180)
     assert forced.returncode == 0, forced.stderr
     assert not worktree.exists()
-    assert not git(toy, "branch", "--list", "ticket/warm-preset")
+    assert git(toy, "branch", "--list", "ticket/warm-preset"), "the ticket's branch here is its work"
     assert git(mirror, "branch", "--list", "pr-1")
 
 
@@ -2323,8 +2324,8 @@ def test_a_local_host_cuts_the_listed_repos_from_their_checkouts_here(toy: Path,
     """A child of lamp-ui, dispatched from lamp-ui's worktree onto this machine: `Backend` is cut
     from lamp-ui's branch there, which is ahead of its trunk, into the ticket worktree,
     and `jarvis` from origin's `main` beside it, each from the checkout the repo list names. The
-    fetch finds every branch here already, and the cleanup takes the worktrees and the branches out
-    of those checkouts."""
+    fetch finds every branch here already, and the cleanup takes the worktrees out of those
+    checkouts and leaves their branches, the only copy of the round."""
     repos = staged_listed(toy)
     _, parents = built_on(repos["Backend"], "lamp-ui", "development", "ui.py")
     worktree = toy.parent / "lamp-lamp-ui"
@@ -2353,8 +2354,9 @@ def test_a_local_host_cuts_the_listed_repos_from_their_checkouts_here(toy: Path,
     assert cleaned.returncode == 0, cleaned.stderr
     assert not any(at.exists() for at in held.values())
     assert not (toy.parent / "lamp-warm-preset").exists()
-    for name in ("Backend", "jarvis", "secrets"):
-        assert not git(repos[name], "branch", "--list", "ticket/warm-preset"), name
+    for name in ("Backend", "jarvis"):
+        assert git(repos[name], "log", "-1", "--format=%s", "ticket/warm-preset").startswith("warm-preset: warm in"), name
+    assert not git(repos["secrets"], "branch", "--list", "ticket/warm-preset")
 
 
 @pytest.mark.full_path
@@ -2434,9 +2436,9 @@ def test_the_page_over_a_listed_repo_cut_from_origin_is_rendered_again_once_its_
 def test_a_spawn_that_finds_its_branch_in_a_listed_repo_starts_on_it_and_one_unwound_keeps_it(
         toy: Path, staged: Path) -> None:
     """On a local host a listed repo is the user's own checkout, and a `ticket/<slug>` there is the
-    ticket's work, fetched from the host of an earlier round or committed here. A spawn whose setup
-    fails unwinds the worktrees and the branches it cut, and keeps that one with its commit; the
-    next spawn starts the worker on it."""
+    ticket's work, fetched from the host of an earlier round or committed here, and its only copy.
+    A spawn whose setup fails unwinds its worktrees and keeps that branch with its commit; the next
+    spawn starts the worker on it, and the cleanup after that run keeps it too."""
     repos = staged_listed(toy)
     _, theirs = built_on(repos["jarvis"], "ticket/warm-preset", "main", "theirs.rs")
     env = environment(toy)
@@ -2447,13 +2449,16 @@ def test_a_spawn_that_finds_its_branch_in_a_listed_repo_starts_on_it_and_one_unw
     assert "setup command failed" in failed.stderr, failed.stderr
     assert git(repos["jarvis"], "rev-parse", "ticket/warm-preset").strip() == theirs
     assert not (toy.parent / "lamp-warm-preset").exists()
-    for top in (toy, toy / "agent", repos["Backend"]):
-        assert not git(top, "branch", "--list", "ticket/warm-preset"), top
+    assert not (toy.parent / "jarvis-warm-preset").exists()
 
     again = spawn(toy, staged, "warm-preset", "Work it.\n")
     assert again.returncode == 0, again.stderr
     waited(toy)
     assert git(toy.parent / "jarvis-warm-preset", "rev-parse", "HEAD").strip() == theirs
+    cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset")
+    assert cleaned.returncode == 0, cleaned.stderr
+    assert not (toy.parent / "jarvis-warm-preset").exists()
+    assert git(repos["jarvis"], "rev-parse", "ticket/warm-preset").strip() == theirs
 
 
 def test_a_parents_accept_deletes_its_childs_branch_in_a_listed_repo_once_merged_there(toy: Path) -> None:
@@ -3364,13 +3369,17 @@ def test_a_fetch_whose_branch_one_of_the_hosts_repos_lacks_names_that_repo(toy: 
 
     assert fetched.returncode == 1, fetched.stderr
     assert f"fetching ticket/warm-preset from agent@far into {toy / 'agent'} failed" in fetched.stderr, fetched.stderr
+    unmoved = subprocess.run(["git", "-C", str(toy), "rev-parse", "-q", "--verify", "refs/remotes/agent-far/ticket/warm-preset"],
+                             capture_output=True, env=HERMETIC_GIT)
+    assert unmoved.returncode == 1, "the code repo's fetch, which came, is put back with the one that did not"
 
 
-def dispatched(toy: Path, staged: Path, env: dict[str, str], *args: str, message: str = "") -> subprocess.CompletedProcess:
-    """`dispatch <args>` from the toy, the staged copy, in `env`; `message` first stored as the
-    ticket's next round's (`dispatch prompt`)."""
+def dispatched(toy: Path, staged: Path, env: dict[str, str], *args: str, message: tuple[str, str] | None = None
+               ) -> subprocess.CompletedProcess:
+    """`dispatch <args>` from the toy, the staged copy, in `env`; `message`, a slug and its text,
+    first stored as that ticket's next round's (`dispatch prompt`)."""
     if message:
-        subprocess.run([str(staged), "prompt", args[-2]], cwd=toy, input=message, text=True, check=True, env=env)
+        subprocess.run([str(staged), "prompt", message[0]], cwd=toy, input=message[1], text=True, check=True, env=env)
     return subprocess.run([str(staged), *args], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
 
 
@@ -3381,7 +3390,7 @@ def test_a_fetch_brings_a_workers_rebase_and_moves_no_branch_that_would_drop_a_c
     committed here since the last fetch, so a worker's rebase comes through, and leaves one alone
     that the host's tip is behind. One that would drop a commit made here names it and moves no
     branch, in any repo, and says the same at the next fetch, naming none of the host's own
-    commits it rebased away."""
+    commits it rebased away; so does one whose branch is out in a worktree here."""
     env, worktree = built_on_host(toy, staged, "agent@far")
     assert dispatched(toy, staged, env, "fetch", "warm-preset").returncode == 0
     for at in (worktree, worktree / "agent"):
@@ -3406,6 +3415,14 @@ def test_a_fetch_brings_a_workers_rebase_and_moves_no_branch_that_would_drop_a_c
         assert "warm-preset: rebased\n" not in refused.stderr, refused.stderr
         assert {at: git(at, "rev-parse", "ticket/warm-preset") for at in held} == held
 
+    # A branch out in a worktree here is refused before any ref has moved, the code repo's included.
+    marked = git(toy, "rev-parse", "refs/remotes/agent-far/ticket/warm-preset")
+    git(toy / "agent", "worktree", "add", "-q", str(toy.parent / "agent-out"), "ticket/warm-preset")
+    out = dispatched(toy, staged, env, "fetch", "warm-preset")
+    assert out.returncode == 1
+    assert "ticket/warm-preset is out in a worktree of" in out.stderr, out.stderr
+    assert git(toy, "rev-parse", "refs/remotes/agent-far/ticket/warm-preset") == marked
+
 
 @pytest.mark.full_path
 def test_a_host_whose_home_is_locked_probes_each_run_locked_and_takes_no_round_until_unlocked(
@@ -3423,8 +3440,9 @@ def test_a_host_whose_home_is_locked_probes_each_run_locked_and_takes_no_round_u
     probed = dispatched(toy, staged, env, "ctl", "probe")
     assert probed.returncode == 0, probed.stderr
     assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset locked  ("), probed.stdout
+    assert len(probed.stdout.splitlines()) == 1, "locked, and not gone besides: " + probed.stdout
     assert "`hosts unlock far`" in probed.stdout, probed.stdout
-    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message="continue\n")
+    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message=("warm-preset", "continue\n"))
     assert resumed.returncode == 1
     assert "`hosts unlock far`" in resumed.stderr, resumed.stderr
     assert not remote.exists(), "a locked host is written nothing"
@@ -3454,7 +3472,7 @@ def test_a_host_that_lost_its_home_probes_each_run_it_held_gone_until_a_cleanup_
         assert probed.returncode == 0, probed.stderr
         assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset gone  ("), probed.stdout + probed.stderr
         assert len(probed.stdout.splitlines()) == 1, probed.stdout
-        resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message="continue\n")
+        resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message=("warm-preset", "continue\n"))
         assert resumed.returncode == 1
         assert "fetching ticket/warm-preset from agent@far" in resumed.stderr, resumed.stderr
 
@@ -3484,7 +3502,8 @@ def test_a_respawn_starts_the_worker_on_the_tickets_branches_here_in_every_repo(
     is emptied, its run read `gone` and cleaned up as the skill does with one, or the ticket moves to
     another host, as one did when agent@pc's login expired mid-wave. The respawn starts the worker on
     this machine's tips in the code, agent and listed repos, and the fetch after its round moves
-    each branch forward, every commit made before it kept."""
+    each branch to the host's tip, every commit made before it kept, even where the worker rewrote
+    the one the spawn carried there."""
     repos = staged_listed(toy)
     (staged.parent / "run-worker.sh").write_text(BUILDING_LISTED)
     remote, env = fake_remote(toy)
@@ -3514,9 +3533,15 @@ def test_a_respawn_starts_the_worker_on_the_tickets_branches_here_in_every_repo(
     (heads,) = (remote / ".local" / "state" / "dispatch" / "lamp-main").glob("*.heads")
     assert heads.read_text().split() == tips
 
+    # The worker folds its round into the orchestrator's commit, which the spawn carried there.
+    there = remote / "repos" / "dispatch" / "lamp-warm-preset"
+    git(there, "reset", "-q", "--soft", "HEAD~2")
+    git(there, "commit", "-q", "-m", "warm-preset: round two, over the orchestrator's")
     fetched = dispatched(toy, staged, env, "fetch", "warm-preset")
     assert fetched.returncode == 0, fetched.stderr
-    for top, tip in zip(tops, tips):
+    assert git(toy, "rev-parse", "ticket/warm-preset") == git(there, "rev-parse", "HEAD")
+    assert {"orchestrator.txt", "two.txt"} <= set(git(toy, "ls-tree", "--name-only", "ticket/warm-preset").split())
+    for top, tip in zip(tops[1:], tips[1:]):
         assert git(top, "log", "-1", "--format=%s", "ticket/warm-preset").strip() == "warm-preset: round two", top
         assert git(top, "rev-parse", "ticket/warm-preset~1").strip() == tip, top
 

@@ -6,8 +6,8 @@
 #
 # spawn <slug> <model> [session-id] [--effort <level>] [--cpu-weight <n>]
 #       [--repo <name> <base> <place> <git-dir>]...
-#                 checks out the ticket's branches, cutting any missing, sets
-#                 a new worktree up, updates claude, and starts the worker in the
+#                 checks out or cuts the ticket's branches, sets a new
+#                 worktree up, updates claude, and starts the worker in the
 #                 tmux session dispatch-<repo>-<slug> on `dispatch prompt`'s
 #                 message. --cpu-weight, 100 to 10000, weighs the worker
 #                 among its user's workers. A --repo sits at <place> inside
@@ -32,9 +32,9 @@
 #                 the status line and the worklog's last lines, default 20.
 # cleanup <slug> [--force]
 #                 kills the pane and the worker's `job`s, removes the ticket's
-#                 worktrees and branches, forgets the run. Exit 1, nothing
-#                 touched: the worktree holds a repo no spawn cut or an
-#                 uncommitted change; --force deletes them.
+#                 worktrees and bare-repo branches, forgets the run. Exit 1,
+#                 nothing touched: the worktree holds a repo no spawn cut or
+#                 an uncommitted change; --force deletes them.
 # init, bare      staging, which `dispatch` runs.
 # A host needs git, tmux and jq; init also curl, and spawn a logged-in claude.
 #
@@ -197,25 +197,22 @@ checkout() {
     deletable > "$set_up_record"
 }
 
-# Each git dir whose <branch> this spawn found rather than cut: the ticket's work, which the
-# orchestrator pushed here or, on its own machine, holds in its checkout. An unwound spawn keeps it.
-found=
-
 # A worktree of <git dir> at <worktree> on <branch>: the branch where it exists, else cut from
 # <base>. --no-track keeps a branch cut from origin/<base> off the project's remote.
 worktree_on() { # <git dir> <worktree> <base>
     if git -C "$1" show-ref --verify -q "refs/heads/$branch"; then
-        found+="$(realpath -m "$1")"$'\n'
         run git -C "$1" worktree add "$2" "$branch"
     else
         run git -C "$1" worktree add --no-track "$2" -b "$branch" "$3"
     fi
 }
 
-# Deletes <branch> in <git dir> where it is there and this spawn did not find it (`found`).
+# Deletes <branch> in <git dir> where that is a bare repo, a copy the orchestrator pushes and
+# fetches. A checkout's is the orchestrator's own, on its machine, and the only copy: it stays.
 drop_branch() { # <git dir>
+    [ "$(git -C "$1" rev-parse --is-bare-repository)" = true ] || return 0
     git -C "$1" show-ref --verify -q "refs/heads/$branch" || return 0
-    grep -qxF -- "$(realpath -m "$1")" <<< "$found" || run git -C "$1" branch -D "$branch"
+    run git -C "$1" branch -D "$branch"
 }
 
 # Gives each listed repo the record names a worktree, where it has none yet.
@@ -584,17 +581,17 @@ remove_jobs() {
     done
 }
 
-# Removes a listed repo's worktree and branch where this host cut them; with no worktree the
-# branch was never in this run, and stays.
+# Removes a listed repo's worktree where this host cut it, and its branch (`drop_branch`); with no
+# worktree the branch was never in this run, and stays.
 drop_listed() { # <git dir> <worktree>
     cut_at "$1" "$2" || return 0
     run git -C "$1" worktree remove --force "$2"
     drop_branch "$1"
 }
 
-# Removes the ticket's worktrees and branches, nested ones first; the bare repos stay. --force,
-# for the setup's untracked files. -D, as a ticket branch never merges on this host: safe only
-# because the orchestrator has fetched both branches before a cleanup runs.
+# Removes the ticket's worktrees and branches (`drop_branch`), nested ones first; the bare repos
+# stay. --force, for the setup's untracked files. -D, as a ticket branch never merges on this host:
+# safe only because the orchestrator has fetched both branches before a cleanup runs.
 remove_worktrees() {
     if [ -f "$repos_record" ]; then
         while IFS=$'\t' read -r -u 3 _ dir _ at; do drop_listed "$dir" "$at"; done 3< "$repos_record"
