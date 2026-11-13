@@ -15,7 +15,7 @@ like the text a folded disclosure holds, is hidden on purpose. An element with n
 hides its text by visibility, and not by opacity, which has no box to act on. Text the browser
 renders late, or lays out below the first screen of a page that scrolls, is measured. A box cuts
 off only what it is the containing block of, the page itself included, and a box whose clip
-margin paints past its edge cuts nothing there; text the pointer passes through is still text.
+margin paints past its edge cuts nothing there; text under pointer-events: none is measured.
 Board rows whose marks each sit at their own offset collide wherever a long title runs under its
 badge, and the same marks on a grid collide nowhere.
 
@@ -225,9 +225,11 @@ def test_a_row_too_wide_at_zoom_is_reported_once_at_the_first_width_it_escapes(t
 
 
 def test_labels_that_take_no_pointer_still_collide(tmp_path):
-    """The reader sees text the pointer passes through, so hit-testing it must not lose it."""
-    code, findings = lint(tmp_path, f'<div style="pointer-events:none">{TWO_LABELS.format(one=10, two=12)}</div>')
-    assert kinds(findings) == ["overlap"]
+    """The reader sees text the pointer passes through, so hit-testing it must not lose it, however
+    firmly the page says so."""
+    labels = TWO_LABELS.format(one=10, two=12).replace("top:10px", "top:10px;pointer-events:none !important")
+    code, findings = lint(tmp_path, f'<div style="pointer-events:none">{labels}</div>')
+    assert [f["text"] for f in findings] == ["Row label one | Row label two"]
     assert code == 1
 
 
@@ -242,7 +244,7 @@ def test_labels_a_box_paints_past_its_edge_collide(tmp_path):
         </div>
         """,
     )
-    assert kinds(findings) == ["overlap"]
+    assert [f["text"] for f in findings] == ["Row label one | Row label two"]
     assert code == 1
 
 
@@ -305,6 +307,43 @@ def test_a_clipped_text_names_every_box_that_cuts_it(tmp_path):
         ("Its o", ["span.clip"]), ("Short", ["div.card"]), ("Long ", ["div.row", "span.clip"]), ("Wider", ["span.clip"]),
         ("In a ", ["div.card"]),
     ]
+
+
+def monospace(chars: int, box: str) -> str:
+    """A line of `chars` monospace characters in a box 80px wide styled `box`, clipping it."""
+    return f'<div style="width:80px;overflow:hidden;white-space:nowrap;font-family:monospace;{box}"><span>{"x" * chars}</span></div>'
+
+
+def test_a_clipped_finding_measures_its_cut_to_the_pixel(tmp_path):
+    """A monospace line twice as long runs exactly one line's width further, so the longer one is
+    cut by twice the shorter one's cut plus the 80px of box the shorter one filled. A border on the
+    box moves its clip edge with it and cuts the same."""
+    _, findings = lint(tmp_path, monospace(30, "") + monospace(60, "") + monospace(30, "border:3px solid"))
+    one, two, bordered = (f["by"] for f in findings)
+    assert abs(two - (2 * one + 80)) <= 0.2, (one, two)
+    assert bordered == one
+
+
+def test_a_text_in_two_boxes_that_cut_the_same_side_names_both(tmp_path):
+    """The inner box cuts the line where it ends, and the narrower box around it cuts 20px more of
+    what that left showing: the size is the most either cut, the inner one's, the same as without
+    the box around it."""
+    _, findings = lint(
+        tmp_path,
+        """
+        <div class="outer" style="width:80px;overflow:hidden"><div class="inner" style="width:100px;overflow:hidden;white-space:nowrap"><a>A link far longer than either box</a></div></div>
+        <div class="inner" style="width:100px;overflow:hidden;white-space:nowrap"><a>A link far longer than either box</a></div>
+        """,
+    )
+    nested, alone = findings
+    assert sorted(c.split()[-1] for c in nested["cutters"]) == ["div.inner", "div.outer"]
+    assert nested["by"] == alone["by"]
+
+
+def test_a_box_whose_clip_margin_holds_its_line_cuts_none_of_it(tmp_path):
+    code, findings = lint(tmp_path, '<div style="width:80px;overflow:clip;overflow-clip-margin:200px;white-space:nowrap">A line past its box</div>')
+    assert findings == []
+    assert code == 0
 
 
 def test_text_a_clip_leaves_nothing_of_is_hidden_rather_than_clipped(tmp_path):
