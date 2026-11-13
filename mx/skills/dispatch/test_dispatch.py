@@ -3377,6 +3377,39 @@ def dispatched(toy: Path, staged: Path, env: dict[str, str], *args: str, message
 
 
 @pytest.mark.full_path
+def test_a_fetch_brings_a_workers_rebase_and_moves_no_branch_that_would_drop_a_commit_made_here(
+        toy: Path, staged: Path) -> None:
+    """The retro's A28: a fetch moves a local ticket branch to the host's tip wherever nothing was
+    committed here since the last fetch, so a worker's rebase comes through, and leaves one alone
+    that the host's tip is behind. One that would drop a commit made here names it and moves no
+    branch, in any repo, and says the same at the next fetch, naming none of the host's own
+    commits it rebased away."""
+    env, worktree = built_on_host(toy, staged, "agent@far")
+    assert dispatched(toy, staged, env, "fetch", "warm-preset").returncode == 0
+    for at in (worktree, worktree / "agent"):
+        git(at, "commit", "-q", "--amend", "-m", "warm-preset: rebased")
+    rebased = dispatched(toy, staged, env, "fetch", "warm-preset")
+    assert rebased.returncode == 0, rebased.stderr
+    for here, there in ((toy, worktree), (toy / "agent", worktree / "agent")):
+        assert git(here, "rev-parse", "ticket/warm-preset") == git(there, "rev-parse", "HEAD"), here
+
+    _, mine = built_on(toy, "ticket/warm-preset", "", "mine.txt")
+    ahead = dispatched(toy, staged, env, "fetch", "warm-preset")
+    assert ahead.returncode == 0, ahead.stderr
+    assert git(toy, "rev-parse", "ticket/warm-preset").strip() == mine, "the host had nothing new"
+    for at in (worktree, worktree / "agent"):
+        git(at, "commit", "-q", "--amend", "-m", "warm-preset: rebased again")
+    held = {at: git(at, "rev-parse", "ticket/warm-preset") for at in (toy, toy / "agent")}
+    for _ in ("refused", "refused again"):
+        refused = dispatched(toy, staged, env, "fetch", "warm-preset")
+        assert refused.returncode == 1
+        assert f"in {toy}, whose branch on agent@far is at" in refused.stderr, refused.stderr
+        assert "ticket/warm-preset: mine.txt" in refused.stderr, refused.stderr
+        assert "warm-preset: rebased\n" not in refused.stderr, refused.stderr
+        assert {at: git(at, "rev-parse", "ticket/warm-preset") for at in held} == held
+
+
+@pytest.mark.full_path
 def test_a_host_whose_home_is_locked_probes_each_run_locked_and_takes_no_round_until_unlocked(
         toy: Path, staged: Path) -> None:
     """xmg19 after a boot: its encrypted /home stays locked until `hosts unlock xmg19`, and a login

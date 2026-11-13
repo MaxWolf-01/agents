@@ -31,8 +31,8 @@
 #                 prints the run's probe line once it ends. Exit 0 exited; 1
 #                 gone, or the host unreachable for two minutes; 2 worklog
 #                 silent for --stall; 5 --deadline passed. The worker runs on.
-# fetch <slug>    brings every ticket/<slug> branch of the run here, over an
-#                 earlier fetch. Exit 1: a branch did not come (named).
+# fetch <slug>    brings every ticket/<slug> branch of the run here. Exit 1,
+#                 none moved: one did not come, or drops a commit made here.
 # push            pushes this branch, and each run's listed bases, to every host
 #                 with a run of it. Exit 1: a host refused (named); the rest
 #                 have it.
@@ -652,8 +652,9 @@ fetch() {
     fetch_round "$1"
 }
 
-# Force-fetches every ticket/<slug> branch of the run on `host`, since a resumed worker may rebase
-# them; reads <slug> from `tracked`.
+# Fetches every ticket/<slug> branch of the run on `host`, moving each local one to the host's tip,
+# rebased or not, unless that drops a commit made here since the last fetch (`fetched_over`), when
+# none moves. Reads <slug> from `tracked`.
 fetch_round() { # <slug>
     local branch=ticket/$1 names at name
     ticket_listed "$1"
@@ -673,12 +674,53 @@ fetch_round() { # <slug>
             echo "dispatch: $1's repos: no longer names $name, whose $branch $host still holds, so it is fetched too" >&2
             names+=("$name")
         done
-        for at in "${names[@]}"; do
-            run git -C "$(repo_at "$at")" fetch -q "$(remote_of "$at" "$host")" "+$branch:$branch" ||
-                die "fetching $branch from $host into $(repo_at "$at") failed"
-        done
+        fetched_over "$branch" "${names[@]}"
     fi
     pull_runs "$host"
+}
+
+# The fetch of <branch> from `host` into each repo named. The host's tip lands at the remote-tracking
+# ref, which records the tip last fetched. A local branch the host's tip
+# is behind stays where it is; any other moves to that tip, unless it holds a commit neither the tip
+# nor the last one holds, which was made here and would be dropped. Any such: every ref is put back,
+# the commits named, exit 1.
+fetched_over() { # <branch> <repo name...>
+    local branch=$1 at top mark tip made lost=
+    shift
+    local -A last=() fetched=() onto=()
+    for at; do
+        top=$(repo_at "$at") mark=refs/remotes/$(remote_of "$at" "$host")/$branch
+        last[$at]=$(git -C "$top" rev-parse -q --verify "$mark")
+        run git -C "$top" fetch -q "$(remote_of "$at" "$host")" "+$branch:$mark" ||
+            { put_back; die "fetching $branch from $host into $top failed"; }
+        fetched[$at]=$(git -C "$top" rev-parse "$mark")
+        if ! tip=$(git -C "$top" rev-parse -q --verify "refs/heads/$branch"); then
+            onto[$at]=${fetched[$at]}
+        elif git -C "$top" merge-base --is-ancestor "${fetched[$at]}" "$tip"; then
+            [ "$tip" = "${fetched[$at]}" ] || echo "dispatch: $branch in $top is ahead of $host's, which lacks what was committed here, so it stays" >&2
+        else
+            onto[$at]=${fetched[$at]}
+            made=$(git -C "$top" log --format='    %h %s' "$tip" "^${fetched[$at]}" ${last[$at]:+"^${last[$at]}"})
+            [ -z "$made" ] || lost+="  in $top, whose branch on $host is at $(git -C "$top" rev-parse --short "${fetched[$at]}"):"$'\n'"$made"$'\n'
+        fi
+    done
+    if [ -n "$lost" ]; then
+        put_back
+        die "$branch on $host lacks commits made here since its last fetch, so no branch moved:
+$lost""keep them by merging the host's tip into $branch here, which \`dispatch ctl cleanup\` and a spawn then carry to the host; or let them go with \`git branch -f $branch <the host's tip>\` in that repo"
+    fi
+    for at in "${!onto[@]}"; do
+        run git -C "$(repo_at "$at")" branch -q -f "$branch" "${onto[$at]}" || die "moving $branch in $(repo_at "$at") to ${onto[$at]} failed"
+    done
+}
+
+# Puts back each remote-tracking ref `fetched_over` moved, as it was before.
+put_back() {
+    local at top mark
+    for at in "${!fetched[@]}"; do
+        top=$(repo_at "$at") mark=refs/remotes/$(remote_of "$at" "$host")/$branch
+        if [ -n "${last[$at]}" ]; then git -C "$top" update-ref "$mark" "${last[$at]}"; else git -C "$top" update-ref -d "$mark"; fi
+    done
 }
 
 # Appends a remote host's new model-runs lines here; a run on this machine already writes its own.
