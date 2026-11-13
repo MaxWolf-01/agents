@@ -30,13 +30,19 @@ def refusal(command: str) -> str | None:
     "sudo pkill -TERM -f python.*server",
     "pgrep -af -u agent container-hub",
     "pids=$(/usr/bin/pgrep --full container-hub)",
+    "pkill -HUP -f container-hub",
+    "pkill -f 'a(b'",
 ])
 def test_a_pattern_that_matches_its_own_command_line_is_refused(command: str) -> None:
     assert refusal(command) is not None
 
 
-def test_the_refusal_gives_the_bracket_form() -> None:
-    assert "`pkill -f '[c]ontainer-hub'`" in refusal("pkill -f container-hub")
+@pytest.mark.parametrize("command, suggested", [
+    ("pkill -f container-hub", "pkill -f '[c]ontainer-hub'"),
+    (r"pgrep -f '\d*hub.*'", r"pgrep -f '\d*[h]ub.*'"),
+])
+def test_the_refusal_gives_the_bracket_form(command: str, suggested: str) -> None:
+    assert f"`{suggested}`" in refusal(command)
 
 
 @pytest.mark.parametrize("command", [
@@ -49,6 +55,9 @@ def test_the_refusal_gives_the_bracket_form() -> None:
     "kill $(cat hub.pid)",
     "pkill -f \"$PATTERN\"",
     "echo pkill -f",
+    "pgrep -f -u pgrep '[c]ontainer-hub'",
+    "pgrep '[x]' ; true -f pgrep",
+    "pkill -f '[a](b'",
 ])
 def test_a_pattern_that_cannot_match_itself_passes(command: str) -> None:
     assert refusal(command) is None

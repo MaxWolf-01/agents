@@ -9,8 +9,9 @@ pattern too, and `-f` matches against whole command lines. A `pkill -f` then kil
 every step chained after it; a loop waiting on `pgrep -f` never ends. A pattern that cannot match its own
 text, `[c]ontainer-hub`, finds the process and not the shell.
 
-The test is the pattern, read as the regular expression pgrep reads it, searched in the command text. A
-pattern Python cannot compile is refused unless it holds a bracket class. A script file that runs `pgrep -f`
+The test is the pattern, searched in the command text as a Python regular expression, which agrees with
+pgrep's POSIX one on the patterns written in practice. A pattern Python cannot compile is refused unless it
+holds a bracket class. A script file that runs `pgrep -f`
 passes: its pattern is not on the shell's command line.
 """
 
@@ -68,14 +69,25 @@ def matches_itself(pattern: str, command: str) -> bool:
 
 
 def bracketed(pattern: str) -> str:
-    """`pattern` with its first letter or digit in a bracket class, which no longer matches its own text."""
-    return re.sub(r"[A-Za-z0-9]", lambda m: f"[{m[0]}]", pattern, count=1)
+    """`pattern` with its first literal letter or digit, one neither escaped nor in a class already, in a bracket
+    class, which no longer matches its own text."""
+    escaped = in_class = False
+    for i, char in enumerate(pattern):
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif in_class:
+            in_class = char != "]"
+        elif char == "[":
+            in_class = True
+        elif char.isalnum():
+            return f"{pattern[:i]}[{char}]{pattern[i + 1:]}"
+    return pattern
 
 
 def main() -> None:
     command = json.load(sys.stdin).get("tool_input", {}).get("command", "")
-    if not TOOLS & set(re.findall(r"\w+", command)):
-        return
     hits = [(tool, pattern) for tool, pattern in full_patterns(command) if matches_itself(pattern, command)]
     if not hits:
         return
