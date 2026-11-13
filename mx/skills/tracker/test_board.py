@@ -2609,9 +2609,9 @@ def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
 ) -> None:
     """`job stop` sends TERM to the group the job's command leads, the way Ctrl-C reaches a
-    terminal's. The briefing's model run is the child most likely to be left behind, since
-    `timeout` gives it a process group of its own; one left running on a shared host keeps a
-    session alive for nobody."""
+    terminal's. Nothing the watcher started may outlive it, model-runs included. The briefing's
+    model run is the child most likely to be left behind, since `timeout` gives it a process
+    group of its own; one left running on a shared host keeps a session alive for nobody."""
     if not shutil.which("uv"):
         pytest.skip("no uv to run the board's script with")
     model = tmp_path / "model.pid"
@@ -2620,24 +2620,27 @@ def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_
     with said.open("w") as log:
         watcher = subprocess.Popen(
             [str(Path(board.__file__).resolve()), str(tracker), "--no-open"], stdout=log, stderr=subprocess.STDOUT,
-            env=os.environ | {"MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")}, start_new_session=True,
+            start_new_session=True,
         )
+    groups = [watcher.pid]
     try:
         assert until(lambda: model.exists() and model.read_text().strip() != ""), said.read_text()
-        briefing_run = int(model.read_text())
+        # the fields after the command's closing parenthesis: state, parent, process group
+        groups.append(int(Path(f"/proc/{model.read_text().strip()}/stat").read_text().rsplit(")", 1)[1].split()[2]))
         os.killpg(watcher.pid, signal.SIGTERM)
-        assert until(lambda: watcher.poll() is not None, 5), said.read_text()
-        assert until(lambda: not alive(briefing_run), 5), "the briefing run outlived the watcher"
+        try:
+            watcher.wait(5)
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"the watcher outlived its group's TERM:\n{said.read_text()}")
+        assert until(lambda: not any(map(occupied, groups)), 5), f"a process the watcher started outlived it:\n{said.read_text()}"
     finally:
-        if watcher.poll() is None:
-            os.killpg(watcher.pid, signal.SIGKILL)
-        if model.exists() and alive(pid := int(model.read_text())):
-            os.kill(pid, signal.SIGKILL)
+        for group in filter(occupied, groups):
+            os.killpg(group, signal.SIGKILL)
 
 
-def alive(pid: int) -> bool:
+def occupied(group: int) -> bool:
     try:
-        os.kill(pid, 0)
+        os.killpg(group, 0)
     except ProcessLookupError:
         return False
     return True
