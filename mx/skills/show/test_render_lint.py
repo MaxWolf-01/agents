@@ -120,7 +120,6 @@ TWO_SCREENS = """
 # on the grid fits its track, while the long tag overruns its box and the short ones fit theirs.
 BOARD_ROWS = """
 <style>
-  body { font-family: "FACE" }
   .rows { width: 56rem; margin: 2rem }
   .row { position: relative; height: 2.2rem }
   .row > * { position: absolute; top: 0.45rem }
@@ -160,6 +159,11 @@ def lint(tmp_path: Path, body: str, *flags: str, crops: Path | None = None, at: 
     return run.returncode, json.loads(run.stdout)
 
 
+def in_face(face: str, body: str) -> str:
+    """`body` set in one of the faces the checks bring."""
+    return f'<style>body {{ font-family: "{face}" }}</style>{body}'
+
+
 def kinds(findings: list[dict]) -> list[str]:
     return [f["kind"] for f in findings]
 
@@ -174,7 +178,7 @@ def png_size(path: Path) -> tuple[int, int]:
 def test_board_row_marks_at_their_own_offsets_collide_and_the_tag_box_cuts_its_tag_off(tmp_path, face):
     """Each long title runs under the badge in its row, and the feature tag too long for its box is
     cut off by that box."""
-    code, findings = lint(tmp_path, BOARD_ROWS.replace("FACE", face))
+    code, findings = lint(tmp_path, in_face(face, BOARD_ROWS))
     assert {(f["kind"], frozenset(f["text"].split(" | "))) for f in findings} == {
         ("clipped", frozenset({"render-lint-html-overlap"})),
         ("overlap", frozenset({"open", "Open questions on a ticket, and the needs-me group they put it into"})),
@@ -188,20 +192,20 @@ def test_board_row_marks_at_their_own_offsets_collide_and_the_tag_box_cuts_its_t
 @pytest.mark.parametrize("face", [NARROW, WIDE])
 def test_the_same_board_row_marks_on_a_grid_collide_nowhere(tmp_path, face):
     """The tag its box still cuts off is truncated by design, which never fails a run."""
-    code, findings = lint(tmp_path, BOARD_ROWS.replace("FACE", face), at="?fixed")
+    code, findings = lint(tmp_path, in_face(face, BOARD_ROWS), at="?fixed")
     assert set(kinds(findings)) <= {"clipped"}
     assert code == 0
 
 
-@pytest.mark.parametrize("face, advance, size", [(NARROW, 965 / 2000, 18), (WIDE, 600 / 1000, 16)])
-def test_a_check_measures_the_face_it_brings_and_not_the_hosts(tmp_path, face, advance, size):
-    """Thirty x's run thirty of the face's own advances, read from the font file: 965 of
-    Newsreader's 2000 units at the 18px its default optical size is drawn at, 600 of IBM Plex
-    Mono's 1000. A face that failed to load falls back to one of the host's, whose x is some other
-    width."""
-    _, findings = lint(tmp_path, f'<div style="width:80px;overflow:hidden;white-space:nowrap;font:{size}px \'{face}\'"><span>{"x" * 30}</span></div>')
+@pytest.mark.parametrize("face, advance", [(NARROW, 965 / 2000), (WIDE, 600 / 1000)])
+def test_a_check_measures_the_face_it_brings_and_not_the_hosts(tmp_path, face, advance):
+    """Thirty 16px x's run thirty of the face's own advances, read from the font file: 965 of
+    Newsreader's 2000 units at its default optical size, 600 of IBM Plex Mono's 1000. A face that
+    failed to load falls back to one of the host's, whose x is some other width."""
+    line = f'<div style="width:80px;overflow:hidden;white-space:nowrap;font-size:16px;font-optical-sizing:none"><span>{"x" * 30}</span></div>'
+    _, findings = lint(tmp_path, in_face(face, line))
     assert [f["kind"] for f in findings] == ["clipped"]
-    assert abs(findings[0]["by"] - (30 * advance * size - 80)) <= 0.2, findings[0]["by"]
+    assert abs(findings[0]["by"] - (30 * advance * 16 - 80)) <= 0.2, findings[0]["by"]
 
 
 def test_a_line_wider_than_its_box_escapes_it(tmp_path):
