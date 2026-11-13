@@ -577,11 +577,12 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     ticket the user is in the loop for, with no round at all, is `done` at the ruling.
     A parent ticket ruled whole is accepted on the branch above it once the parent's branch has
     merged there --no-ff: `done` on the parent and on every child of it in `review`, and the merge
-    of its own `ticket/<slug>` agent branch, where it ran a round before it had children. The parent's
-    branch, named by its slug alone, is read in the code repo and in each listed repo a ticket of the
-    tree names (`tree_repos`), wherever it is, and has to have merged in every one of them; one of
-    them has to hold it. The parent's ranges are that branch measured against the branch above it. Where the rules refuse any one of them `done`, the whole is refused: a child in review
-    that never merged into the parent's branch is one.
+    of its own `ticket/<slug>` agent branch, where it ran a round before it had children. The
+    parent's branch, named by its slug alone, is read in the code repo and in each listed repo a
+    ticket of the tree names (`tree_repos`): at least one of them holds it, and each that does has
+    merged it. The parent's ranges are that branch measured against the branch above it. Where the
+    rules refuse any one of them `done`, the whole is refused: a child in review that never merged
+    into the parent's branch is one.
 
     Prints the tickets it wrote as `data` does; a ticket ruled alone, as `land` prints it.
 
