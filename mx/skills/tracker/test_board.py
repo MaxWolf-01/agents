@@ -2626,7 +2626,7 @@ def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_
         assert until(lambda: model.exists() and model.read_text().strip() != ""), said.read_text()
         briefing_run = int(model.read_text())
         os.killpg(watcher.pid, signal.SIGTERM)
-        watcher.wait(5)
+        assert until(lambda: watcher.poll() is not None, 5), said.read_text()
         assert until(lambda: not alive(briefing_run), 5), "the briefing run outlived the watcher"
     finally:
         if watcher.poll() is None:
