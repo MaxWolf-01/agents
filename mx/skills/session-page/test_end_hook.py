@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import end_hook
 from session_checks import project_of
-from session_page import PAGE, agent_repo_of
+from session_page import FORKED_FROM, PAGE, agent_repo_of
 
 RECORDS = ["plan", "session.md", "turns/01.md", "turns/02.md", "turns/03.md", "turns/04.md"]  # the worked example's
 
@@ -107,6 +107,16 @@ def test_a_session_that_ends_commits_its_records_and_nothing_else(
     assert not (kept / PAGE).exists()
     assert git(agent, "log", "-1", "--format=%(trailers:key=Session,valueonly)").strip() == worked_example.name
     assert git(agent, "status", "--porcelain").splitlines() == ["A  tickets/other.md"]
+
+
+def test_a_session_that_forks_another_hosts_session_commits_the_record_of_it(
+    agent: Path, worked_example: Path, end: Callable[[], list[dict]],
+) -> None:
+    """session-page-shows-its-fork: the record of the session a session forks reaches history with
+    its other records, so the committed copy renders the line back to it."""
+    (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
+    end()
+    assert sorted(committed(agent)) == sorted(f"sessions/{worked_example.name}/{path}" for path in [*RECORDS, FORKED_FROM])
 
 
 def test_a_session_commits_its_artefacts_with_its_records_less_what_a_show_directory_ignores(
