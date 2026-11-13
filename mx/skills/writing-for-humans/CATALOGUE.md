@@ -78,6 +78,9 @@ awk '/^#/{k=0} /^- `/{k=($3=="`chat`"||$3=="`both`")} k' CATALOGUE.md
 
 - `53` `chat` **A thing to open, named but not reachable.** A reply that sends the reader to a ticket, a file, a draft or a page by its name alone ("the draft is in `model-effort-defaults`", "see the review page"), leaving them to find it. Give its absolute path on this machine or its URL, one the reader can copy as it stands, link it from the turn record on the session page, or open it for them and say so.
 
+- `57` `chat` **Told where a render would show it.** "now opens on", "now reads", "now shows", "the hub shows", "the page puts": the record tells the reader what a page, the hub, a status line or a command's output looks like after its change, and links no render of it, so the reader has to picture what one look would have shown. The same goes for paragraphs on how parts fit or how a flow runs with no figure linked. Link the render (`/mx:show`, What a reader can be shown): the output on the old and the new side by side, or a concept figure; a review page shows only the code. Not a hit where the record links a render or a running preview, where an earlier turn showed the same change, or where the change is a typo, a rename or a keybinding the record states with what it does.
+  Before: "Merged: `job ls` now prints each job's exit code beside its name." After: the same line, linking `job ls` run on the old and the new.
+
 - `51` `artifact` **Unfilled placeholders.** "[Your Name]", "2025-XX-XX", "PASTE_URL_HERE": template blanks that shipped. Sweep for brackets and XX before delivering.
 
 ## Filler
