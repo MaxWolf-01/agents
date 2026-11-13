@@ -370,8 +370,8 @@ def predecessor(directory: str | os.PathLike) -> str:
 
 def fork_of(directory: Path) -> "Fork | None":
     """The session `directory`'s session forks, from its `FORKED_FROM`; None where it has none, or
-    one that does not parse or names the copy's page by a relative path, which has no file URL. The
-    copy's page may be named by its file or by its directory."""
+    one that does not parse or names the copy's directory by a relative path, which has no file
+    URL. The copy need not be on this host: the record travels with the fork's directory."""
     try:
         record = json.loads((directory / FORKED_FROM).read_text())
         host, session, page = str(record["host"]), str(record["session"]), Path(record["page"])
@@ -379,8 +379,7 @@ def fork_of(directory: Path) -> "Fork | None":
         return None
     if not page.is_absolute():
         return None
-    page = page / PAGE if page.is_dir() else page
-    return Fork(host=host, session=session, page=page, title=title_of(page.parent))
+    return Fork(host=host, session=session, page=page / PAGE, title=title_of(page))
 
 
 def successors(directory: Path) -> dict[str, Path]:
@@ -1725,7 +1724,9 @@ def handoffs(session: Session) -> str:
         return line(label, other, session.others[other] / PAGE, session.titles.get(other, ""))
     lines = ([handoff("previous", session.previous)] if session.previous else []) + [handoff("next", s) for s in session.following]
     if fork := session.forked:
-        lines.append(line("forks", fork.session, fork.page, fork.title, f' <span class="v-meta">on {esc(fork.host)}</span>'))
+        # worded as the container hub's own line, which this one takes over
+        title = fork.title or f"session {fork.session[:8]}"
+        lines.append(line("forks", fork.session, fork.page, title, f' <span class="v-meta">of {esc(fork.host)}</span>'))
     return f'\n      <p class="handoffs" id="handoffs">{"".join(lines)}</p>' if lines else ""
 
 
