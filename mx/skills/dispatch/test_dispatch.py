@@ -438,8 +438,10 @@ def skill_copy(toy: Path) -> Path:
     (skill / "tracker").mkdir()
     for name in ("dispatch", "dispatch-ctl", "worker-prompt.md"):
         shutil.copy(SKILL / name, skill / "dispatch" / name)
-    for name in ("tracker.py", "in_step.py", "pre-commit"):
-        shutil.copy(SKILL.parent / "tracker" / name, skill / "tracker" / name)
+    # uv keys a script's environment by its path, so a copy of tracker.py would install one per test.
+    (skill / "tracker" / "tracker.py").write_text(f'#!/bin/sh\nexec "{SKILL.parent / "tracker" / "tracker.py"}" "$@"\n')
+    (skill / "tracker" / "tracker.py").chmod(0o755)
+    shutil.copy(SKILL.parent / "tracker" / "pre-commit", skill / "tracker" / "pre-commit")
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
     (skill / "dispatch" / "run-worker.sh").write_text(RUNNER)
