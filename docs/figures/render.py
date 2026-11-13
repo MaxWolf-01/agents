@@ -23,6 +23,8 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager as ContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,35 +71,46 @@ def due() -> list[Path]:
             if html.stem in stale or not all((ASSETS / (html.stem + suffix)).is_file() for suffix in SCHEMES.values())]
 
 
-def render() -> None:
-    from playwright.sync_api import sync_playwright
+Shoot = Callable[[Path, str, Path], None]  # (figure's HTML, color scheme, PNG to write)
 
+
+def render(camera: Callable[[], ContextManager[Shoot]] | None = None) -> None:
+    """Shoot each figure `due()` names in both schemes, then record it once its PNGs are final, so a run that
+    dies partway leaves its figures due for the next one."""
     figures = due()
     if not figures:
         return
+    with (camera or chromium)() as shoot:
+        for html in figures:
+            for scheme, suffix in SCHEMES.items():
+                shoot(html, scheme, ASSETS / (html.stem + suffix))
+    for html in figures:
+        rendered_from.record(html.stem, RENDERER, RENDERER, html)  # an edit to this script redraws it too
+
+
+@contextmanager
+def chromium() -> Iterator[Shoot]:
+    """Chromium shooting each figure's body, and every PNG it wrote put through `compress.py` on a clean exit."""
+    from playwright.sync_api import sync_playwright
+
     written = []
     with sync_playwright() as p:
         # the run it belongs to, as `browsers --help` defines it
         browser = p.chromium.launch(executable_path=CHROMIUM,
                                     args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
         page = browser.new_page(viewport={"width": 1312, "height": 400}, device_scale_factor=2)
-        for html in figures:
-            for scheme, suffix in SCHEMES.items():
-                page.emulate_media(color_scheme=scheme)
-                page.goto(html.resolve().as_uri())
-                page.add_style_tag(content=".scheme{display:none}")
-                page.wait_for_load_state("networkidle")
-                out = ASSETS / (html.stem + suffix)
-                page.locator("body").screenshot(path=str(out))
-                written.append(str(out))
-            record(html)
+
+        def shoot(html: Path, scheme: str, out: Path) -> None:
+            page.emulate_media(color_scheme=scheme)
+            page.goto(html.resolve().as_uri())
+            page.add_style_tag(content=".scheme{display:none}")
+            page.wait_for_load_state("networkidle")
+            page.locator("body").screenshot(path=str(out))
+            written.append(str(out))
+
+        yield shoot
         browser.close()
     subprocess.run([str(HERE / "compress.py"), *written], check=True)
-
-
-def record(html: Path) -> None:
-    """Record `html`'s figure as rendered from it and from this script, so an edit to either redraws it."""
-    rendered_from.record(html.stem, RENDERER, RENDERER, html)
 
 
 def main(args: Args) -> None:
