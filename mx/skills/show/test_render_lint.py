@@ -233,6 +233,17 @@ def test_labels_that_take_no_pointer_still_collide(tmp_path):
     assert code == 1
 
 
+def test_labels_under_a_pseudo_element_that_takes_the_pointer_still_collide(tmp_path):
+    """A transparent layer a page draws as ::after over its labels hides none of them."""
+    code, findings = lint(
+        tmp_path,
+        "<style>.layer::after { content: ''; position: absolute; inset: 0; pointer-events: auto }</style>"
+        + TWO_LABELS.format(one=10, two=12).replace('style="position:relative', 'class="layer" style="position:relative'),
+    )
+    assert [f["text"] for f in findings] == ["Row label one | Row label two"]
+    assert code == 1
+
+
 def test_labels_a_box_paints_past_its_edge_collide(tmp_path):
     """overflow-clip-margin paints what a box holds past its own edge, which only the engine knows."""
     code, findings = lint(

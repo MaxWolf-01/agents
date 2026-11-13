@@ -45,9 +45,11 @@ How far the paint-over rule reaches: a surface counts as covering a text when it
 resolves to an opaque colour, so a card drawn as an image or a gradient does not, and neither
 does an SVG shape, whose fill is not a background.
 
-What a reader sees of a text is the browser's answer, asked by hit-testing points over it, the
-window scrolled to any of them past its edge on an axis the reader can scroll. It reads every clip
-as a rectangle, and text the page makes inert, or a modal dialog leaves behind it, as hidden.
+render-lint asks the browser what a reader sees of a text, by hit-testing points over it. A point
+past the window's edge is reached by scrolling the window, on an axis the reader can scroll. Every
+clip is read as a rectangle, and text the page makes inert, or a modal dialog leaves behind it, as
+hidden. The paint-over check asks only inside the window, and a pair that meets outside it keeps
+its finding.
 
 Exit codes: 0 nothing found, 1 an escape or an overlap, 2 a page that never loaded or stopped moving,
 3 the run itself failed, a usage error among them. A page that could not be measured outranks a
@@ -139,7 +141,7 @@ MEASURE = r"""
   // point off the window is brought into it by scrolling the window, on an axis the reader can
   // scroll; on one they cannot, it is off the page.
   const passThrough = document.createElement('style')
-  passThrough.textContent = '*, *::before, *::after, *::marker { pointer-events: none !important }'
+  passThrough.textContent = '*, *::before, *::after { pointer-events: none !important }'
   document.head.append(passThrough)
   // Takes the pointer back for one element, as an inline !important style, which outranks any the
   // page sets on it but its own inline !important one. Gives back the function that undoes it.
@@ -172,8 +174,12 @@ MEASURE = r"""
     const axis = SIDES[side][0]
     if (a === viewport) return { left: 0, top: 0, right: rolls.overflowX ? doc.scrollWidth : doc.clientWidth, bottom: rolls.overflowY ? doc.scrollHeight : doc.clientHeight }[side]
     const b = a.getBoundingClientRect(), cs = getComputedStyle(a)
-    const inset = parseFloat(cs[`border${side[0].toUpperCase()}${side.slice(1)}Width`]) - (cs[axis] === 'clip' ? parseFloat(cs.overflowClipMargin.split(' ').pop()) || 0 : 0)
-    return b[side] + SIDES[side][1] * inset
+    const Side = side[0].toUpperCase() + side.slice(1), border = parseFloat(cs[`border${Side}Width`])
+    if (cs[axis] !== 'clip') return b[side] + SIDES[side][1] * border
+    // A clip margin is measured out from the box it names, the padding box unless it says otherwise.
+    const margin = cs.overflowClipMargin
+    const base = margin.includes('border-box') ? 0 : margin.includes('content-box') ? border + parseFloat(cs[`padding${Side}`]) : border
+    return b[side] + SIDES[side][1] * (base - (parseFloat(margin.split(' ').find((w) => /\d/.test(w))) || 0))
   }
   // The boxes whose clip reaches a text whatever the engine says, nearest first: those it sits in
   // the flow of, up to the first box positioned out of it.
@@ -188,7 +194,7 @@ MEASURE = r"""
   }
   const past = (r, side, edge) => SIDES[side][1] * (r[OPPOSITE[side]] - edge) <= 0
   // The engine lays out on a grid of 1/64px, so an edge found on it is the edge to the pixel.
-  const G = 64
+  const GRID = 64
   // Of two grid steps, one where `on` holds and one where it does not, the step nearest the
   // other where it still holds.
   const flip = (on, yes, no) => {
@@ -201,20 +207,20 @@ MEASURE = r"""
   // less than 4px. Scrolls the window back to the top before it returns.
   const painted = (el, r, flowClips) => {
     if (flowClips.some((a) => Object.entries(SIDES).some(([side, [axis]]) => clips(getComputedStyle(a), axis) && past(r, side, frame(a, side))))) return null
-    const on = (x, y) => probe(x / G, y / G, (cx, cy) => document.elementFromPoint(cx, cy) === el) === true
-    const [L, R, T, B] = [Math.ceil(r.left * G), Math.ceil(r.right * G) - 1, Math.ceil(r.top * G), Math.ceil(r.bottom * G) - 1]
+    const on = (x, y) => probe(x / GRID, y / GRID, (cx, cy) => document.elementFromPoint(cx, cy) === el) === true
+    const [L, R, T, B] = [Math.ceil(r.left * GRID), Math.ceil(r.right * GRID) - 1, Math.ceil(r.top * GRID), Math.ceil(r.bottom * GRID) - 1]
     let p = [Math.round((L + R) / 2), Math.round((T + B) / 2)]
     if (!on(...p)) {
       p = null
-      const S = 3.5 * G
-      grid: for (let y = T + S / 2; y <= B; y += S) for (let x = L + S / 2; x <= R; x += S)
+      const STEP = 3.5 * GRID
+      grid: for (let y = T + STEP / 2; y <= B; y += STEP) for (let x = L + STEP / 2; x <= R; x += STEP)
         if (on(Math.round(x), Math.round(y))) { p = [Math.round(x), Math.round(y)]; break grid }
     }
     if (!p) return backToTop(), null
     const row = (x) => on(x, p[1]), col = (y) => on(p[0], y)
     const seen = {
-      left: row(L) ? r.left : flip(row, p[0], L) / G, right: row(R) ? r.right : (flip(row, p[0], R) + 1) / G,
-      top: col(T) ? r.top : flip(col, p[1], T) / G, bottom: col(B) ? r.bottom : (flip(col, p[1], B) + 1) / G,
+      left: row(L) ? r.left : flip(row, p[0], L) / GRID, right: row(R) ? r.right : (flip(row, p[0], R) + 1) / GRID,
+      top: col(T) ? r.top : flip(col, p[1], T) / GRID, bottom: col(B) ? r.bottom : (flip(col, p[1], B) + 1) / GRID,
     }
     return backToTop(), seen
   }
@@ -239,13 +245,14 @@ MEASURE = r"""
     s[key] = was
     return moved
   }
-  // What one text loses on each side and to which boxes. The engine says where each of its rects
-  // stops showing: the box whose clip edge lies there cut it, and a line it shows none of is cut
-  // by the nearest box it lies wholly past. A box the text sits in the flow of cuts it too, where
-  // the engine shows nothing of it past that box's edge, and the box around it cuts from that edge
-  // on. An edge no clip explains is the text's own shape, not a cut. A box the reader scrolls cuts
-  // nothing that scrolls in it, and what lies past its edge is the reader's to scroll to, so a box
-  // around it cuts only what the scroller shows.
+  // What one text loses on each side, and to which boxes:
+  // - The box whose clip edge lies where the engine says a rect stops showing cut it there.
+  // - A line the engine shows none of is cut by the nearest box it lies wholly past.
+  // - A box the text sits in the flow of cuts it too, where the engine shows nothing of it past
+  //   that box's edge; a box around it then cuts only from that edge on.
+  // - A box the reader scrolls cuts nothing that scrolls in it, and a box around it cuts only what
+  //   the scroller shows, since the rest is the reader's to scroll to.
+  // - An edge no clip explains is the text's own shape, not a cut.
   const cuts = (el, range, parts, flowClips) => {
     let cut = 0
     const by = []
@@ -255,35 +262,34 @@ MEASURE = r"""
       if (!stops.length && !gone.length) continue
       // how far the text reaches on this side within what the boxes inside the current one show
       let limit = null
-      const from = (v) => (limit === null ? v : sign > 0 ? Math.max(v, limit) : Math.min(v, limit))
+      const within = (v) => (limit === null ? v : sign > 0 ? Math.max(v, limit) : Math.min(v, limit))
+      const charge = (a, edge) => {
+        const here = Math.max(...parts.map((p) => sign * (edge - within(p.r[side]))))
+        cut = Math.max(cut, here)
+        if (here > 2) by.push(a)
+      }
       for (let a = el; a; a = a === viewport ? null : a.parentElement) {
         const cs = getComputedStyle(a)
         if (a !== viewport && !clips(cs, axis)) continue
         const edge = frame(a, side)
-        const there = stops.length ? stops.some((p) => Math.abs(p.seen[side] - edge) < 0.5) : gone.some((p) => past(p.r, side, edge))
-        const crosses = parts.some((p) => sign * (edge - from(p.r[side])) > 0)
+        const stopsHere = stops.length ? stops.some((p) => Math.abs(p.seen[side] - edge) < 0.5) : gone.some((p) => past(p.r, side, edge))
+        const crosses = parts.some((p) => sign * (edge - within(p.r[side])) > 0)
         if (a === viewport) {
-          if (there && !rolls[axis]) {
-            const here = Math.max(...parts.map((p) => sign * (edge - from(p.r[side]))))
-            cut = Math.max(cut, here)
-            if (here > 2) by.push(a)
-          }
+          if (stopsHere && !rolls[axis]) charge(a, edge)
           break
         }
         if (scroller(cs)) {
           if (crosses && scrollsWith(a, range, axis)) {
-            if (there) break
-            limit = from(edge)
+            if (stopsHere) break
+            limit = within(edge)
           }
           continue
         }
-        const dark = parts.every((p) => !p.seen || sign * (p.seen[side] - edge) >= -0.5)
-        if (there || (crosses && dark && flowClips.includes(a))) {
-          const here = Math.max(...parts.map((p) => sign * (edge - from(p.r[side]))))
-          cut = Math.max(cut, here)
-          if (here > 2) by.push(a)
-          if (there) break
-          limit = from(edge)
+        const nothingPast = parts.every((p) => !p.seen || sign * (p.seen[side] - edge) >= -0.5)
+        if (stopsHere || (crosses && nothingPast && flowClips.includes(a))) {
+          charge(a, edge)
+          if (stopsHere) break
+          limit = within(edge)
         }
       }
     }
@@ -331,20 +337,19 @@ MEASURE = r"""
     const i = stack.findIndex((e) => e === el || e.contains(el))
     return i >= 0 && !stack.slice(0, i).some(covers)
   }
-  // Nine points across the rectangle the two share, each brought into the window. A pair with no
-  // point the window can be scrolled to keeps its finding rather than losing it unseen.
+  // Nine points across the rectangle the two share. A point outside the window cannot be asked
+  // about, and a pair with no point inside it keeps its finding rather than losing it unseen:
+  // scrolled to, the point would sit under whatever chrome the page pins to the window.
   const collide = (ea, eb, p, q) => {
     const x0 = Math.max(p.left, q.left), x1 = Math.min(p.right, q.right)
     const y0 = Math.max(p.top, q.top), y1 = Math.min(p.bottom, q.bottom)
     let asked = false, both = false
-    const drops = [lift(ea), lift(eb)]
     for (let i = 1; i < 4 && !both; i++) for (let j = 1; j < 4 && !both; j++) {
-      const here = probe(x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * j / 4, (x, y) => drawn(ea, x, y) && drawn(eb, x, y))
-      asked ||= here !== undefined
-      both = here === true
+      const x = x0 + (x1 - x0) * i / 4, y = y0 + (y1 - y0) * j / 4
+      if (x < 0 || y < 0 || x >= doc.clientWidth || y >= doc.clientHeight) continue
+      asked = true
+      both = drawn(ea, x, y) && drawn(eb, x, y)
     }
-    drops.reverse().forEach((drop) => drop())
-    backToTop()
     return both || !asked
   }
   const flat = []
