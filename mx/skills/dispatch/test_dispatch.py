@@ -3132,6 +3132,31 @@ def test_push_that_a_host_refuses_for_one_repo_names_it_and_brings_the_other_the
 
 
 @pytest.mark.full_path
+def test_a_spawn_on_a_host_whose_worker_checked_out_the_base_says_the_push_was_refused_for_it(
+        toy: Path, staged: Path) -> None:
+    """A worker on the host made a worktree of the bare code repo on `main` for a baseline run;
+    the next spawn there finds `main` moved and its push refused, and says why, not that the
+    host lacks `main`."""
+    remote, env = fake_remote(toy)
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env).returncode == 0
+    waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
+    git(remote / "repos" / "dispatch" / "lamp.git", "worktree", "add", "-q", str(remote / "baseline"), "main")
+    agent = toy / "agent"
+    ticket(agent / "tickets", "cool-preset", parent="lamp-ui")
+    git(agent, "add", "tickets/cool-preset.md")
+    git(agent, "commit", "-q", "-m", "cool-preset")
+    run(toy, "claim", "cool-preset")
+    git(toy, "commit", "-q", "--allow-empty", "-m", "the branch moved")
+
+    said = spawn(toy, staged, "cool-preset", "Work it.\n", host="agent@far", env=env)
+
+    assert said.returncode != 0
+    assert "pushing main of the code repo to agent@far failed: branch is currently checked out" in said.stderr, said.stderr
+    assert "has no main" not in said.stderr, said.stderr
+
+
+@pytest.mark.full_path
 def test_a_fetch_whose_branch_one_of_the_hosts_repos_lacks_names_that_repo(toy: Path, staged: Path) -> None:
     """`dispatch fetch`'s exit 1: a branch did not come (named). The agent repo's ticket branch is
     gone from the host, as a cleanup run there by hand would leave it."""
