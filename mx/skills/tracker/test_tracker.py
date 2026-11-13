@@ -2789,6 +2789,37 @@ def test_a_parents_accept_records_its_branch_in_a_listed_repo_a_child_of_it_name
     assert read["tickets"][1]["status"] == "done"
 
 
+def test_a_parents_accept_takes_a_tree_built_only_in_listed_repos_once_every_branch_has_merged(listed: Path) -> None:
+    """The dotfiles' jarvis tree of 2026-10-23: the parent and its children built in two listed
+    repos, nothing in the code repo, and a child's branch deleted after its merge into the parent's,
+    its range recorded by its landing."""
+    backend, quartz = listed / "Backend", listed.parent / "quartz"
+    for top, trunk in ((backend, "development"), (quartz, "main")):
+        git(top, "checkout", "-q", "-b", "nps", trunk)
+    shape = built(backend, "ticket/nps-shape", "nps", "nps shape")
+    merged(backend, "ticket/nps-shape")
+    site = built(quartz, "ticket/nps-site", "nps", "nps site")
+    merged(quartz, "ticket/nps-site")
+    git(quartz, "branch", "-q", "-D", "ticket/nps-site")
+    in_review(listed, "nps")
+    in_review(listed, "nps-shape", parent="nps", repos="[Backend]", diff=f"[Backend@{shape}]")
+    in_review(listed, "nps-site", parent="nps", repos="[quartz]", diff=f"[quartz@{site}]")
+    git(backend, "checkout", "-q", "development")
+    merged(backend, "nps")
+    git(quartz, "checkout", "-q", "main")
+    tree = {one.name: one.read_text() for one in (listed / "agent" / "tickets").glob("*.md")}
+
+    said = run(listed, "accept", "nps")
+    assert said.code == 1 and "nps is not merged into main or origin/main in quartz" in said.err, said.said
+    assert {one.name: one.read_text() for one in (listed / "agent" / "tickets").glob("*.md")} == tree
+    merged(quartz, "nps")
+    said, read = printed(listed, "accept", "nps")
+    assert said.code == 0, said.said
+    assert {one["slug"]: one["status"] for one in read["tickets"]} == {"nps": "done", "nps-shape": "done", "nps-site": "done"}
+    assert read["tickets"][0]["diff"] == [f"Backend@{tip(backend, 'development~1')}..{tip(backend, 'nps')}",
+                                          f"quartz@{tip(quartz, 'main~1')}..{tip(quartz, 'nps')}"]
+
+
 # ---- two main checkouts ----------------------------------------------------
 # The oracle is `two-main-checkouts-synced-by-git` in the dotfiles tracker and its parent's ruling of
 # 2026-10-23: two clones of one project, each writing tickets, end with the same tracker with no

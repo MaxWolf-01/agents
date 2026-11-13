@@ -2488,6 +2488,40 @@ def test_a_parents_accept_deletes_its_childs_branch_in_a_listed_repo_once_merged
         f"diff: [code@{code[0]}..{code[1]}, Backend@{fork}..{git(backend, 'rev-parse', 'lamp-ui').strip()}]") == 1
 
 
+def test_a_parents_accept_takes_a_tree_built_in_a_listed_repo_alone_with_the_parents_own_first_round(toy: Path) -> None:
+    """lamp-ui and its child built in `Backend` alone, the code repo holding no branch of the tree,
+    and lamp-ui's own first round, from before it had a child, on its agent branch: the accept is
+    refused while lamp-ui's branch is short of Backend's trunk, and once it has merged there takes
+    the tree and merges that round's agent branch."""
+    tickets = tracked(toy)
+    (toy / ".gitignore").write_text("/agent/\n/Backend/\n")
+    git(toy, "commit", "-q", "-am", "Backend is a repo of its own")
+    backend = listed_repo(toy / "Backend", "development").resolve()
+    (toy / "agent" / "repos.toml").write_text('[Backend]\npath = "Backend"\nintegration = "development"\n')
+    for slug, parent in (("lamp-ui", ""), ("warm-preset", "lamp-ui")):
+        path = ticket(tickets, slug, status="review", parent=parent)
+        if parent:
+            path.write_text(path.read_text().replace("status: review", "status: review\nrepos: [Backend]", 1))
+    git(toy / "agent", "add", "-A")
+    git(toy / "agent", "commit", "-q", "-m", "the tree, for its ruling")
+    built_on(backend, "lamp-ui", "development", "ui.py")
+    built_on(backend, "ticket/warm-preset", "lamp-ui", "warm.py")
+    merged_in(backend, "lamp-ui", "ticket/warm-preset")
+    built_on(toy / "agent", "ticket/lamp-ui", "main", "first-round.md")
+
+    refused = run(toy, "accept", "lamp-ui")
+    assert refused.returncode != 0 and "lamp-ui is not merged into development in Backend" in refused.stderr, refused.stderr
+    assert status_of(toy, "lamp-ui") == "review"
+    merged_in(backend, "development", "lamp-ui")
+    accepted = run(toy, "accept", "lamp-ui")
+    assert accepted.returncode == 0, accepted.stderr
+    landed = git(toy / "agent", "log", "-1", "--format=%H", "--grep=lamp-ui landed, ruled whole").strip()
+    for slug in ("lamp-ui", "warm-preset"):
+        assert "status: done" in git(toy / "agent", "show", f"{landed}:tickets/{slug}.md"), slug
+    assert not git(backend, "branch", "--list", "ticket/warm-preset")
+    assert git(toy / "agent", "merge-base", "--is-ancestor", "ticket/lamp-ui", "main") == ""
+
+
 @pytest.mark.full_path
 def test_a_listed_repo_dropped_from_repos_after_the_spawn_is_fetched_and_its_run_kept_until_merged(
         toy: Path, staged: Path) -> None:
