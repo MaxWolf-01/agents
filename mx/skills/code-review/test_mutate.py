@@ -1,0 +1,106 @@
+"""Checks for `mutate`, the Tests reviewer's mutation runner. Run: uv run --with pytest pytest test_mutate.py
+
+The seam is the script itself, run in a scratch repo whose one function has one test. The oracle
+is the user's ruling D1 in `agent/tickets/tests-review-under-ten-minutes.md`: the reviewer writes
+each mutation as a patch, and the script applies each in its own copy of the pinned tip, runs the
+named tests there, and reports per patch whether a test failed and which; and the lost-work case
+the retro of 2026-11-02 names, a reviewer's mutation loop reverting edits in the tree it stood in.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+MUTATE = Path(__file__).parent / "mutate"
+PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_m.py"]
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    git(tmp_path, "init", "-q", str(repo))
+    (repo / "m.py").write_text("def add(a, b):\n    return a + b\n")
+    (repo / "test_m.py").write_text("from m import add\n\ndef test_add():\n    assert add(2, 3) == 5\n")
+    git(repo, "add", ".")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "add")
+    return repo
+
+
+def patch(repo: Path, name: str, old: str, new: str) -> Path:
+    """A mutation of m.py's return line, written as a reviewer writes one: by hand, with no
+    context, its header's line and counts wrong."""
+    path = repo.parent / f"{name}.patch"
+    path.write_text(f"--- a/m.py\n+++ b/m.py\n@@ -7,9 +7,9 @@\n-    {old}\n+    {new}\n")
+    return path
+
+
+def mutate(repo: Path, *args: str | Path) -> subprocess.CompletedProcess:
+    return subprocess.run([str(MUTATE), *map(str, args)], cwd=repo, capture_output=True, text=True, timeout=120)
+
+
+def verdicts(done: subprocess.CompletedProcess) -> dict[str, str]:
+    return {Path(p).stem: v for p, v in (line.split(": ", 1) for line in done.stdout.splitlines()
+                                        if not line.startswith("baseline:"))}
+
+
+def test_each_patch_reads_killed_naming_its_failed_test_survived_or_not_applied(repo):
+    minus = patch(repo, "minus", "return a + b", "return a - b")
+    swapped = patch(repo, "swapped", "return a + b", "return b + a")
+    stale = patch(repo, "stale", "return a * b", "return a / b")
+
+    done = mutate(repo, minus, swapped, stale, "--", *PYTEST)
+
+    found = verdicts(done)
+    assert found["minus"].startswith("killed:") and "test_m.py::test_add" in found["minus"], done.stdout
+    assert found["swapped"] == "survived"
+    assert found["stale"].startswith("does not apply"), done.stdout
+    assert done.returncode == 1, "a patch that did not apply is no clean run"
+    assert "assert -1 == 5" in Path(f"{minus}.log").read_text()
+
+
+def test_a_baseline_that_fails_says_no_failure_under_a_patch_is_evidence(repo):
+    (repo / "test_m.py").write_text("def test_add():\n    assert False\n")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "break")
+
+    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--", *PYTEST)
+
+    assert done.stdout.startswith("baseline: HEAD unmutated failed"), done.stdout
+    assert done.returncode == 1
+
+
+def test_the_runs_go_at_once(repo, tmp_path):
+    """Each run waits until all three, the baseline and two patches, have started; run one after
+    another, the first never sees the others and times out."""
+    started = tmp_path / "started"
+    started.mkdir()
+    barrier = f"touch {started}/$$; until [ $(ls {started} | wc -l) -ge 3 ]; do sleep 0.05; done"
+    patches = [patch(repo, n, "return a + b", new) for n, new in (("one", "return b + a"), ("two", "return a+b"))]
+
+    done = mutate(repo, "--timeout", "20", *patches, "--", "bash", "-c", barrier)
+
+    assert done.returncode == 0, done.stdout
+    assert verdicts(done) == {"one": "survived", "two": "survived"}
+
+
+def test_a_run_past_its_timeout_reads_as_timed_out(repo):
+    done = mutate(repo, "--timeout", "1", patch(repo, "minus", "return a + b", "return a - b"),
+                  "--", "sleep", "30")
+
+    assert verdicts(done) == {"minus": "timed out after 1s"}
+
+
+def test_the_tree_it_runs_from_keeps_its_uncommitted_edits_and_they_are_not_what_is_mutated(repo):
+    edited = "def add(a, b):\n    return a + b  # an edit not yet committed\n"
+    (repo / "m.py").write_text(edited)
+
+    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--", *PYTEST)
+
+    assert verdicts(done)["minus"].startswith("killed:"), done.stdout
+    assert (repo / "m.py").read_text() == edited
+    assert git(repo, "status", "--porcelain") == " M m.py\n"

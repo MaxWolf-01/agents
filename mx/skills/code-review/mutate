@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Runs a test command against mutations of HEAD, all at once: the Tests
+# reviewer's mutation loop, with the applying, running and restoring done here
+# and the choice of mutation left to the reviewer.
+#
+# Usage: mutate [--jobs <n>] [--timeout <secs>] <patch>... -- <command>...
+#   <patch>     a mutation as a diff against HEAD of the repo this runs in,
+#               written by hand: a hunk lands where its context and removed
+#               lines match, whatever its header's counts, and needs no
+#               context at all; the header's start line only picks among
+#               matches, the nearest one winning.
+#   <command>   the tests that reach the mutated code, run from the root of
+#               each copy, e.g. `uv run pytest -q tests/test_parse.py`.
+#   --jobs      how many runs go at once; one per core by default.
+#   --timeout   a run still going after this many seconds is stopped and
+#               reads as timed out; 300 by default.
+#
+# Each run gets a clone of HEAD of its own, which holds what the commit holds
+# and nothing an install would add or the working tree has uncommitted, and is
+# deleted when the run ends. One run is of HEAD unmutated, the baseline: a
+# patch's failure is evidence only while the baseline passes. Every run's
+# output lands beside its patch as <patch>.log, the baseline's as
+# baseline.log beside the first patch. One line per patch on stdout, in the
+# order given:
+#   <patch>: killed: <the failure lines of its log>
+#   <patch>: survived            the command passed under the mutation
+#   <patch>: timed out after <secs>s
+#   <patch>: does not apply: <what git apply said>
+# Exit 0 when the baseline passed and every patch ran; 1 when it failed or a
+# patch did not apply; 2 on a usage error.
+set -u
+
+die() { echo "mutate: $1" >&2; exit 2; }
+help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
+
+jobs=$(nproc) timeout=300 patches=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        -h|--help) help; exit 0 ;;
+        --jobs) jobs=${2:-}; [[ $jobs =~ ^[1-9][0-9]*$ ]] || die "--jobs takes a whole number"; shift 2 ;;
+        --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
+        --) shift; break ;;
+        *) [ -f "$1" ] || die "$1 is no patch file"; patches+=("$(realpath "$1")"); shift ;;
+    esac
+done
+[ ${#patches[@]} -gt 0 ] || die "no patch given: mutate <patch>... -- <command>..."
+[ $# -gt 0 ] || die "no test command given after --: mutate <patch>... -- <command>..."
+cmd=("$@")
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || die "not in a git worktree"
+head=$(git -C "$root" rev-parse HEAD) || die "HEAD of $root does not resolve"
+scratch=$(mktemp -d) || die "cannot make a scratch directory"
+# Every run's process and copy goes with this script, however it ends.
+trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$scratch"' EXIT
+trap 'exit 130' INT TERM
+
+# The lines of a log that name what failed, in the forms pytest, go test,
+# cargo test, TAP and node --test print them; the last line of the log where
+# none does.
+failures() { # <log>
+    { grep -E '^(FAILED|ERROR) |--- FAIL|^test .* FAILED$|^not ok|✖' "$1" || grep -v '^[[:space:]]*$' "$1" | tail -n 1; } |
+        awk '!seen[$0]++' | head -n 5 | paste -sd ';' | cut -c 1-400
+}
+
+# One run: a clone of HEAD, the patch applied unless this is the baseline, the
+# command; its verdict goes to <n>.verdict, which the report reads.
+one() { # <n> <patch or empty> <log>
+    local n=$1 patch=$2 log=$3 tree=$scratch/$1 rc out
+    if ! out=$(git clone -q --shared --no-checkout "$root" "$tree" 2>&1 && git -C "$tree" checkout -q --detach "$head" 2>&1); then
+        echo "error: cannot copy HEAD: $out" > "$scratch/$n.verdict"; return
+    fi
+    if [ -n "$patch" ] && ! out=$(git -C "$tree" apply --recount --unidiff-zero "$patch" 2>&1); then
+        echo "does not apply: $(printf '%s' "$out" | paste -sd ';')" > "$scratch/$n.verdict"
+        rm -rf "$tree"; return
+    fi
+    ( cd "$tree" && timeout --kill-after=10 "$timeout" "${cmd[@]}" ) > "$log" 2>&1
+    rc=$?
+    rm -rf "$tree"
+    case $rc in
+        0) echo passed ;;
+        124|137) echo "timed out after ${timeout}s" ;;
+        *) echo "failed: $(failures "$log")" ;;
+    esac > "$scratch/$n.verdict"
+}
+
+runs=("" "${patches[@]}")
+logs=("$(dirname "${patches[0]}")/baseline.log")
+for p in "${patches[@]}"; do logs+=("$p.log"); done
+for i in "${!runs[@]}"; do
+    while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n; done
+    one "$i" "${runs[$i]}" "${logs[$i]}" &
+done
+wait
+
+baseline=$(cat "$scratch/0.verdict")
+status=0
+if [ "$baseline" != passed ]; then
+    echo "baseline: HEAD unmutated $baseline (${logs[0]}); a failure under a patch below is no evidence"
+    status=1
+fi
+for i in "${!patches[@]}"; do
+    verdict=$(cat "$scratch/$((i + 1)).verdict")
+    case $verdict in
+        passed) verdict=survived ;;
+        failed:*) verdict="killed:${verdict#failed:}" ;;
+        "does not apply"*|error:*) status=1 ;;
+    esac
+    echo "${patches[$i]}: $verdict"
+done
+exit "$status"
