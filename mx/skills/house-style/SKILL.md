@@ -9,7 +9,7 @@ The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated b
 
 ## Colour
 
-`tokens.css` holds sixteen tokens, each colour a `light-dark()` pair. The page follows the system scheme; `data-theme="day"` or `"night"` on the root pins it, and that attribute is the whole toggle. Every page built on this sets the attribute from `?theme=day|night`, so a screenshot can pin a scheme.
+`tokens.css` holds sixteen tokens, each colour a `light-dark()` pair. The page follows the system scheme; `data-theme="day"` or `"night"` on the root pins it, and that attribute is the whole toggle. Every page built on this carries the scheme toggle (`PARTS.md`) and sets the attribute from `?theme=day|night`, so a screenshot can pin a scheme.
 
 | token | job |
 | --- | --- |

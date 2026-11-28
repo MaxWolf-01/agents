@@ -6,7 +6,8 @@ The house worn by a figure whose coordinates are placed by hand: its tokens and 
 
 | Figure role | House token |
 |---|---|
-| page background, mask rects | `ground` |
+| page background | `ground` |
+| mask rects | the surface the figure sits on: `ground`, or `ground-2` inside a framed figure |
 | default node fill, code and figure surfaces | `ground-2` |
 | primary text and the strongest stroke | `body` |
 | secondary text, default arrows, zone and legend labels | `muted` |
@@ -16,7 +17,7 @@ The house worn by a figure whose coordinates are placed by hand: its tokens and 
 | zone fill, a phase banner's ramp | `wash-ink` |
 | a security boundary, a caution | `accent-2` |
 
-The scheme, its `?theme=` reading and the toggle are the house's, copied from `demo.html`. A standalone `.svg` has no script, so it gets both renders and no toggle.
+The scheme, its `?theme=` reading and the toggle are the house's, copied from `demo.html`; on a figure's own page the toggle sits at the right of the title. A standalone `.svg` has no script, so it gets both renders and no toggle.
 
 **The accent goes on the thing the reader should look at first.**
 
