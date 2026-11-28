@@ -2729,6 +2729,7 @@ def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watc
     board.watch(watching, tracker, repo, out)
     assert tried == ["FIELDS = ('status',)\n", "FIELDS = ('status', 'repos')\n"]
 
+
 def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing_schedule(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
     listening: str,

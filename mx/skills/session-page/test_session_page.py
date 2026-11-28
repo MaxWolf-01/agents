@@ -872,6 +872,7 @@ def test_a_write_call_that_names_no_path_writes_no_file() -> None:
     entries = [{"type": "assistant", "timestamp": "2026-09-23T01:30:00.000Z", "message": {"content": calls}}]
     assert [str(path) for _, path in writes(entries)] == ["/s/turns/01.md"]
 
+
 def test_a_to_do_waits_at_the_top_until_a_later_record_clears_it(tmp_path: Path) -> None:
     """P1: A1, answered done, and A2, superseded by A3, leave the top; A3 waits there, with the
     question beside it, and the turn that listed the two shows how each left."""
