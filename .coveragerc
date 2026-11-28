@@ -2,6 +2,7 @@
 source = mx
 patch = subprocess
 parallel = true
+branch = true
 
 [report]
 omit =
@@ -11,6 +12,9 @@ omit =
     */*_checks.py
     # The board's browser probes: test code of test_board_layout.py's full-path checks, run by Playwright.
     mx/skills/tracker/board_probe_*.py
+# A script the tests only run never sees its guard false: nothing imports it.
+partial_also =
+    if __name__ == .__main__.:
 include_namespace_packages = true
 fail_under = 100
 show_missing = true
