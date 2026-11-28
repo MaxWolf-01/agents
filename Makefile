@@ -79,9 +79,9 @@ test-affected:
 	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""; \
 	exit $$s
 
-# The fast suite's line and branch coverage of mx's Python, against .coveragerc. The scripts the tests start run in environments
-# `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py and a directory
-# holding coverage alone into them.
+# The fast suite's line and branch coverage of mx's Python, against .coveragerc. The scripts the tests start run in
+# environments `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py
+# and a directory holding coverage alone into them.
 coverage:
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_RUN) --with pytest-cov python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
