@@ -133,7 +133,7 @@ These compose freely over any node-and-arrow layout, and most good figures are t
 
 **Boundary box**: a rounded rect with a hairline stroke and a `wash-ink` fill enclosing what is inside one cluster, VPC, process, or trust zone, with a zone label (see Type) sitting in a `ground` mask on the top edge. Leave ≥16px between the label and the first enclosed node. Three per figure at most; past that you wanted lanes.
 
-**Cross-cutting bar**: a full-width bar for something everything depends on: auth, logging, orchestration, a scheduler. Inside a boundary box it spans the interior; outside and below, it reads as ambient infrastructure. Connect it with dashed arrows, since its relationship to each node is the same and drawing all of them would be noise.
+**Cross-cutting bar**: a full-width bar for something everything depends on: auth, logging, orchestration, a scheduler. Inside a boundary box it spans the interior; outside and below, it reads as ambient infrastructure. One dashed arrow from the bar stands for its tie to every node, since that tie is the same for each and an arrow per node would be noise.
 
 **Step axis × actor lanes**: horizontal lanes for actors, a numbered step axis across the top, each card placed at one (actor, step) cell. Handoffs show as vertical jumps between lanes; it answers *who does what, in what order* in one read.
 
