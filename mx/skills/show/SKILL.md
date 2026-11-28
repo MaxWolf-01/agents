@@ -58,7 +58,7 @@ What a show runs (a walkthrough that drives the tool, a script that renders a sa
 
 ## Register
 
-Every artifact, in every medium, reads like a good README: it states, it never sells. A title, if any, names what is shown; a subtitle, if any, is one factual sentence. Every line of chrome and every aside carries a fact or is deleted. No slogans, no taglines, no coined phrases, no pitch-deck cadence; no display serif, no italics as decoration, no type chosen to look distinctive. This is the direction, not a starting point to improve on: a punchier title or a more striking look is the failure mode, rewritten to plain on sight. Where `dataviz` taste disagrees, this wins.
+Every artifact, in every medium, reads like a good README: it states, it never sells. A title, if any, names what is shown; a subtitle, if any, is one factual sentence. Every line of chrome and every aside carries a fact or is deleted. No slogans, no taglines, no coined phrases, no pitch-deck cadence. This is the direction, not a starting point to improve on: a punchier title or a more striking look is the failure mode, rewritten to plain on sight, and the look itself is `/mx:house-style`'s. Where `dataviz` taste disagrees, this wins.
 
 ## Media craft
 
@@ -73,7 +73,7 @@ Every artifact, in every medium, reads like a good README: it states, it never s
 ## Produce and present
 
 - Facts in an artifact come from primary sources (the config, the code, the live system), never from prose docs alone: a figure repeats a doc's drift with more authority than the doc had.
-- Anything opened in a browser wears the house style (`/mx:house-style`: tokens, type, parts, and the scheme toggle) unless the artifact has a reason to look otherwise, and ships both color schemes; the reader's system setting is the default, not a constraint. Look at both before presenting.
+- Anything opened in a browser wears `/mx:house-style` unless the artifact has a reason to look otherwise. Look at both its schemes before presenting.
 - A script a page loads from outside itself names an exact version (`pele@1.13.0`, never `@1`) and carries its `integrity` hash: a classic script in its `<script src integrity crossorigin>`, a module and every chunk it imports in an import map's `integrity` entries. Where a package ships a one-file classic build, load that: it needs one pin. Every page an agent opens is served from one local origin together with every agent directory, so a script changed at its CDN could read them all and send them off. jsDelivr lists each file's hash, which goes after `sha256-`, at `https://data.jsdelivr.com/v1/packages/npm/<package>@<version>?structure=flat`. An update is a deliberate edit of version and hash together.
 - Look at your own render before presenting: `render-lint` an HTML page first (its `--help` says what it reports; `--narrow` for an app or a page read in a narrow window or zoomed in) and fix every fatal finding, then Read the PNG, run what runs, open the page. Drive a page or a UI the user will use as they will, in a browser you script: through the task it is for, by keyboard and by pointer, hovering what they would hover, and fix the friction and the ugliness met on the way before showing it. Done means you have seen it explain the thing *and* look good; an ugly artifact obscures what it was meant to clarify.
 - Run one `/mx:writing-for-humans` pass over the artifact's text and fix what it finds.

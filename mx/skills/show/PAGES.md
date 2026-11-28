@@ -1,24 +1,15 @@
 # Explainer pages
 
-An HTML page as the artifact: side-by-side panels, an interactive figure, prose interleaved with figures the reader can poke at. One self-contained file, inline CSS, JS only where the reader interacts. The register in `SKILL.md` binds; the tokens, type roles, parts and toggle are `/mx:house-style`, inlined; a figure on the page wears the skin in `SVG-FIGURES.md`.
+An HTML page as the artifact: side-by-side panels, an interactive figure, prose interleaved with figures the reader can poke at. One self-contained file, inline CSS with `/mx:house-style`'s `tokens.css` inlined, JS only where the reader interacts. The register in `SKILL.md` binds, and the look is the house's, a figure on the page included.
 
-## Page-level additions to the skin
+## Every page
 
-- Body text is the house body role at the measure; a dense comparison page may set `--size-body` down, as the skill allows. Headings are `v-h2` and `v-h3`.
-- One content column, `--page` wide, left-aligned. Everything on the 4px grid. A table wider than the measure takes the page width.
-- Structure encodes information: a border, a rule, a number or a label exists only where it separates or orders something the reader needs told apart, and numbering (`01 / 02`) only where the content is a sequence.
-- Motion answers the reader's action (open, expand, confirm) and shows what changed; no entrance animations, no hover transitions on every card.
-- Quality floor: usable at 700px wide, visible keyboard focus, `prefers-reduced-motion` honoured, both schemes with the toggle.
 - Selector specificity: one class per block, no element selectors that can cancel a class's spacing.
 - A page names the session the reader resumes to get back to the conversation behind it: `session <first 8 of the id>` in its `v-meta` line, as a button that copies `claude --resume <id>`, the id being `${MX_ORIGIN_SESSION:-$CLAUDE_CODE_SESSION_ID}` read in the shell.
 
 ## Layouts that have worked
 
-**Candidates to rule on** (`/mx:improve-codebase-architecture`): a legend for the figure marks, then one card per candidate, titled with what it proposes. Impact as one line, strength and category as badges, the files, problem and solution in a sentence each, benefits as bullets of six words or fewer, an ADR conflict as a callout. The before and after figure is the card's centrepiece.
-
-## Ruled out
-
-The default-page kit: a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow, `→` appended to links, tinted near-black standing in for black, entrance fades on every section. The house's mono meta lines and legend strip are not on this list: they are the skin, chosen, and they stay.
+**Candidates to rule on** (`/mx:improve-codebase-architecture`): a legend for the figure marks, then one card per candidate, titled with what it proposes. Impact as one line, strength and category as pills, the files, problem and solution in a sentence each, benefits as bullets of six words or fewer, an ADR conflict as a note. The before and after figure is the card's centrepiece.
 
 ## Build
 

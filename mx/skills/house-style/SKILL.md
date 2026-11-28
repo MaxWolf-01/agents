@@ -1,6 +1,6 @@
 ---
 name: house-style
-description: "House style for max's own sites and tools: parchment over brown ink by day, charcoal and sand by night, one moss accent, serif text, mono for data. Load before building or styling any page, app, report, board or HTML artefact that is max's own, and when asked for the house style, the palette, or to make something look like mwolf.dev."
+description: "House style for max's own sites and tools: parchment over brown ink by day, charcoal and sand by night, one moss accent, serif text, mono for data. Load before building or styling any page, app, report, board, figure or HTML artefact that is max's own, and when asked for the house style, the palette, or to make something look like mwolf.dev."
 ---
 
 # House style
@@ -30,7 +30,7 @@ A colour the tokens lack (a status, a variant, a code token) comes from [Flexoki
 
 ## Type
 
-Newsreader for text; Literata, EB Garamond and Source Serif 4 fit too; a grotesk over a sans reads as a generated page. Sizes are set per family, because x-heights differ by more than a point: a project that swaps the serif re-sets `--size-body` and `--leading-body` in `tokens.css`, and re-measures small text ported from a grotesk downward, since Newsreader runs wider at the same size. IBM Plex Mono is for content that is data (dates, numbers, field labels, table heads, code) and nothing else; as texture it reads cheap.
+Newsreader for text; Literata, EB Garamond and Source Serif 4 fit too; a grotesk over a sans reads as a generated page. Sizes are set per family, because x-heights differ by more than a point: a project that swaps the serif re-sets `--size-body` and `--leading-body` in `tokens.css`, and re-measures small text ported from a grotesk downward, since Newsreader runs wider at the same size. IBM Plex Mono is for content that is data (dates, numbers, field labels, table heads, code) and nothing else; as texture it reads cheap. No display serif, no italics as decoration, no type chosen to look distinctive.
 
 Roles, so a page asks for a heading rather than a size:
 
@@ -46,7 +46,7 @@ Roles, so a page asks for a heading rather than a size:
 
 ## Habits
 
-1. **Separate with space, not with boxes.** A hairline only where two things would otherwise touch; a filled block only where something must be found. A hairline does what a shadow would, and the dimmed backdrop says which layer is in front.
+1. **Separate with space, not with boxes.** A hairline only where two things would otherwise touch; a filled block only where something must be found. A number only where the content is a sequence. A hairline does what a shadow would, and the dimmed backdrop says which layer is in front.
 2. **Labels in sentence case, never small caps.** Small type in capitals shouts, and one shouting label makes the whole palette loud.
 3. **One accent, one job.** Links and the primary action wear it and nothing else does, so the eye can trust it: one meaning, however many marks carry it.
 4. **The screen holds what is read every time.** An explanation, a rare detail, a label the styling already carries: each sits one hover, click or key away, where the reader is. Decluttering moves a needed fact to a better place rather than deleting it.
@@ -60,9 +60,14 @@ Roles, so a page asks for a heading rather than a size:
 
 Copy on the page is artefact text: `/mx:writing-for-humans` binds every label and every line of chrome.
 
+## Ruled out
+
+The default-page kit: a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow (three of equal width the commonest), `→` appended to links, tinted near-black standing in for black, dark backgrounds with a cyan or purple glow, entrance fades on every section; in a figure, an identical box for every node, which erases its hierarchy. The mono meta lines and the legend strip are not on this list: they are the house, chosen, and they stay.
+
 ## Companions
 
 - `PARTS.md`: one line per part (button, icon, tooltip, keys, input, table, note, overlay, chart, motion), and the Tailwind v4 mapping. Read it before building anything the user clicks or types into.
+- `FIGURES.md`: the house worn by a figure whose coordinates are placed by hand, and by one GitHub renders. Read it before drawing one.
 - `demo.html`: every token, role and part rendered, with the toggle and the `?theme=` reading to copy.
 
 Before presenting anything built on this, lint it, look at both schemes and drive it, as `/mx:show` says under Produce and present.
