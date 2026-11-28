@@ -380,19 +380,16 @@ def sources(prompt: Path) -> list[Path]:
     return [Path(line[2:]) for line in prompt.read_text().splitlines() if line.startswith("- /")]
 
 
-def test_the_tests_reviewer_reads_the_test_smells_and_the_three_jobs_and_no_more_of_testing(repo):
-    """The rest of /mx:testing restates the test-smell baseline for whoever writes a test, so the
-    reviewer of one is handed the baseline and the three jobs its prompt asks about: the skill's
-    body above its first section, which a heading put above the jobs would cut short."""
+def test_the_tests_reviewer_reads_the_test_smells_and_the_testing_skill(repo):
+    """The test-smell baseline names only what /mx:testing does not state, so whoever reviews a test
+    is handed both, and each rule has one home."""
     assert run(repo, "--reviewers", "tests").returncode == 0
 
     given = sources(review_dir(repo) / "prompts" / "tests.md")
-    assert [path.name for path in given] == ["TEST-SMELLS.md", "testing-jobs.md"]
-    body = (REVIEW.parent.parent / "testing" / "SKILL.md").read_text().split("---\n", 2)[2]
-    jobs = given[1].read_text()
-    assert jobs.strip() and body.startswith(jobs) and "\n## " not in jobs
-    numbered = [line[:3] for line in jobs.splitlines() if line[:1].isdigit()]
-    assert numbered == ["1. ", "2. ", "3. "], "the three jobs are not all above the skill's first section"
+    assert [(path.parent.name, path.name) for path in given] == [("code-review", "TEST-SMELLS.md"), ("testing", "SKILL.md")]
+    skill, smells = given[1].read_text(), given[0].read_text()
+    named = re.findall(r"\*\*([A-Z][A-Za-z-]+(?: [A-Za-z-]+)+)\*\*", skill)
+    assert named and not [name for name in named if f"**{name}**" in smells], "a smell is stated in both files"
 
 
 @pytest.mark.parametrize(("touches_tests", "args", "handed"), [
@@ -411,10 +408,9 @@ def test_the_test_sources_go_to_read_when_no_tests_reviewer_runs(repo, touches_t
 
     given = sources(review_dir(repo) / "prompts" / "read.md")
     if handed:
-        assert [path.name for path in given[-2:]] == ["TEST-SMELLS.md", "testing-jobs.md"]
-        assert not any(path.parent.name == "testing" for path in given), "the whole testing skill was handed over"
+        assert [(path.parent.name, path.name) for path in given[-2:]] == [("code-review", "TEST-SMELLS.md"), ("testing", "SKILL.md")]
     else:
-        assert not {"TEST-SMELLS.md", "testing-jobs.md"} & {path.name for path in given}
+        assert not [path for path in given if path.name == "TEST-SMELLS.md" or path.parent.name == "testing"]
 
 
 # What `review` takes a changed file for, by the conventions of the languages this workflow meets
