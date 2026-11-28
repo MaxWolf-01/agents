@@ -100,6 +100,7 @@ def opened(record: Path, count: int) -> list[str]:
             os.read(pipe, 4096)
     finally:
         os.close(pipe)
+    assert len(landed()) >= count, f"{count} opens were waited for and {len(landed())} landed before the deadline: {landed()}"
     return landed()
 
 
@@ -521,7 +522,7 @@ def test_a_session_whose_records_sit_in_the_agent_repo_keeps_its_turns_on_its_ne
     assert (worked_example / AGENT_REPO).read_text() == f"{earlier.parents[1]}\n"
     assert {"t01", "t02", "t03", "t04"} <= set(rows((worked_example / PAGE).read_text()))
     assert sorted(p.name for p in (earlier / "turns").iterdir()) == ["01.md", "02.md", "03.md", "04.md"]
-    assert str(worked_example / PAGE) in opened(browser, 3), "its first render under the account opens it"
+    assert str(worked_example / PAGE) in opened(browser, 1), "its first render under the account opens it"
 
 
 def test_the_page_names_the_account_the_session_runs_on_as_its_turn_ends(
