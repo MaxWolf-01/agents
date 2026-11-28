@@ -36,23 +36,22 @@
 # push            pushes this branch, and each run's listed bases, to every host
 #                 with a run of it. Exit 1: a host refused (named); the rest
 #                 have it.
-# review <slug> [--merge]
+# review <slug> [--merge [--verify <cmd>]]
 #                 lands the round (`tracker land --help` says what it gives the
 #                 ticket), a squashed or rebased PR read from GitHub first, then
 #                 renders agent/diffviews/<slug>.html; a `done` retires the run.
 #                 An unmerged branch leaves the ticket in `review`, waiting for a
-#                 ruling; a merged one is found by its --no-ff merge commit,
-#                 which is how its range is read once the branch is gone.
-#                 Exit 1: a page it didn't render is in the way (named); a PR
-#                 it could not read, or a branch holding commits its PR did
-#                 not carry; the tracker refused, or the run did not retire.
+#                 ruling; a merged one is found by its --no-ff merge commit.
+#                 --merge first merges each unmerged branch, here and in listed
+#                 repos with no `gh:` PR, checked by <cmd> or make check|test.
+#                 Exit 1, nothing merged: a conflict, red check, or a ticket
+#                 not in review; also a page in the way (named), an unread PR
+#                 or one missing a commit, a tracker refusal, an unretired run.
 # accept <slug> [--verify <cmd>]
-#                 a childless ticket's branches merge, checked by <cmd> or make
-#                 check|test, and land as `review --merge`, refused short of
-#                 `done`; a parent and its children in `review` get `done`, one
-#                 commit, squashed or rebased PRs read as `review` does.
-#                 Exit 1, nothing written: a conflict, red check, unmerged
-#                 parent, or tracker refusal.
+#                 a childless ticket merges as with `review --merge` and must
+#                 land `done`; a parent and its children in `review` get `done`,
+#                 one commit, squashed or rebased PRs read as `review` does.
+#                 Exit 1, nothing written: as for review, or an unmerged parent.
 # ps [--color] [--follow]
 #                 every worker on every host, as a table; --follow redraws it
 #                 as the hosts change, until Ctrl-C. Exit 1: a host or a
@@ -759,12 +758,15 @@ render_page() { # <slug> [<spec the page may show>...]
     fi
 }
 
-review() { # <slug> [--merge]
-    case ${2:-} in
-        "" | --merge) ;;
-        *) die "review takes --merge after the slug, or nothing" ;;
+review() { # <slug> [--merge [--verify <cmd>]]
+    local verify=
+    case ${2:-}:${3:-} in
+        : | --merge:) ;;
+        --merge:--verify) verify=${4:-}; [ -n "$verify" ] || die "--verify takes the command that checks a merge" ;;
+        *) die "review takes --merge, then --verify <cmd>, after the slug, or nothing" ;;
     esac
     locate --read "$1"
+    [ -z "${2:-}" ] || merge_ticket "$1" "$verify"
     landed_round "$1" land "$1" ${2:+"$2"}
 }
 
@@ -958,9 +960,6 @@ check_of() { # <top> [<cmd>]
 merge_ticket() { # <slug> [<check cmd for the code repo>]
     local id=$1 name top tip out url at check named status
     local -a repos=(code) merged=() committed=()
-    # The refusals `landed_round` would meet after the commit, met before the first merge.
-    status=$(field "$id" status)
-    [ "$status" = review ] || die "$id is $status, not in review, so nothing is merged"
     named=$(field "$id" repos)
     [ -z "$named" ] || listed "$(field "$id" parent)"
     for name in $named; do
@@ -974,6 +973,9 @@ merge_ticket() { # <slug> [<check cmd for the code repo>]
         top=$(repo_at "$name")
         tip=$(git -C "$top" rev-parse -q --verify "refs/heads/ticket/$id") || continue
         landed "$name" "$tip" && continue
+        # The refusal `landed_round` would meet after the commit, met before the first merge.
+        status=$(field "$id" status)
+        [ "$status" = review ] || { unmerge; die "$id is $status, not in review, so nothing is merged"; }
         out=$(git -C "$top" branch --show-current)
         [[ " $(base_at "$name") " == *" $out "* ]] ||
             { unmerge; die "$name has $out out, not $(base_at "$name"), which ticket/$id merges into; nothing is merged"; }
