@@ -11,6 +11,7 @@ On a fresh project, build all of it; on an existing repo, build what the user as
 
 - **Reproducible install is the one hard requirement.** One documented command takes a clean checkout to a working environment. Everything else here is preference.
 - **Make targets are the convention**: `install`, `check`, `test`, and where they apply `test-full-path` (`/mx:testing`), `run`, `format`, `fix`, `release-patch|minor|major`. Agents and humans alike answer "how do I check this project" by reading the Makefile.
+- **`test` runs the whole fast suite**; a quicker part of it (the tests a change reaches, a sample) is a target of its own beside it, so a green `make test` always means the whole suite passed. Its output is read by an agent, which pays for every line: a run prints a few lines and writes the rest to a log file it names, and a failing run ends with one line per failure that opens with `ERROR` and names the test and the reason, so a grep for `ERROR` finds every one.
 - **Git + GitHub**: `gh repo create --private` (always private; the user makes a repo public themselves). The repo's `.gitignore` carries only project-specific entries; the global gitignore covers editors, caches and build junk.
 - **MIT license** unless the user says otherwise.
 - **README stub**: what it is, install, usage. No aspirational sections.
