@@ -953,10 +953,12 @@ check_of() { # <top> [<cmd>]
 
 # Merges <slug>'s unmerged ticket branches --no-ff --no-commit into the branch out in the code repo
 # and each listed repo whose work is no `gh:` PR (merged on GitHub, which `landed_round` reads),
-# runs each repo's check on the result, and commits each under git's own subject. A conflict, a
-# branch out that is not the base, or a red check aborts every merge made here and exits 1.
+# runs each repo's check on the result, and commits each with the ticket's H1 as its subject and a
+# `Ticket: <slug>` trailer, by which the tracker finds the merge once the branch is gone. A
+# conflict, a branch out that is not the base, or a red check aborts every merge made here and
+# exits 1.
 merge_ticket() { # <slug> [<check cmd for the code repo>]
-    local id=$1 name top tip out url at check named status
+    local id=$1 name top tip out url at check named status message
     local -a repos=(code) merged=() committed=()
     # The refusals `landed_round` would meet after the commit, met before the first merge.
     status=$(field "$id" status)
@@ -994,8 +996,9 @@ merge_ticket() { # <slug> [<check cmd for the code repo>]
             die "\`$check\` went red on ticket/$id merged into $name, so nothing is merged: fix it on the ticket's branch, by a resume of its worker"
         fi
     done
+    message=$(printf '%s\n\nTicket: %s\n' "$(field "$id" title)" "$id")
     for name in "${merged[@]}"; do
-        if ! run git -C "$(repo_at "$name")" commit -q --no-edit; then
+        if ! run git -C "$(repo_at "$name")" commit -q -m "$message"; then
             merged=("${merged[@]:${#committed[@]}}")
             unmerge
             die "the merge in $name did not commit, so it and those after it are aborted${committed[*]:+; committed already, in ${committed[*]}: undo with \`git revert -m 1 HEAD\` there}"

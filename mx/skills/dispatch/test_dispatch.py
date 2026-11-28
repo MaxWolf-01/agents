@@ -1898,8 +1898,19 @@ def test_an_accept_merges_the_ticket_branch_after_its_check_goes_green(toy: Path
     assert accepted.returncode == 0, accepted.stderr
     assert (toy / "checked").exists(), "the Makefile's check ran on the merge"
     assert git(toy, "log", "-1", "--format=%P", "main").split() == [main, tip], "one --no-ff merge onto main"
-    assert git(toy, "log", "-1", "--format=%s", "main").strip() == "Merge branch 'ticket/warm-preset'"
+    assert git(toy, "log", "-1", "--format=%s", "main").strip() == "Warm preset", "the ticket's H1"
     assert status_of(toy, "warm-preset") == "done"
+
+
+def test_an_accepted_ticket_is_found_by_its_merge_once_its_branch_is_gone(toy: Path) -> None:
+    """The accept's merge names its ticket in a `Ticket:` trailer, so the tracker reads the tip the
+    branch had off that merge once the accept has deleted the branch."""
+    _, tip = reviewed_unmerged(toy, "check:\n\ttrue\n")
+    assert run(toy, "accept", "warm-preset").returncode == 0
+    assert not git(toy, "branch", "--list", "ticket/warm-preset").strip()
+
+    assert git(toy, "log", "-1", "--format=%(trailers:key=Ticket,valueonly)", "main").strip() == "warm-preset"
+    assert tracker.merged_tip(toy, "warm-preset", ("main",)) == tip
 
 
 def test_an_accept_checks_with_the_command_it_is_given_in_place_of_the_makefile(toy: Path) -> None:
