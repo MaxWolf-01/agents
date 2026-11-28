@@ -1,9 +1,9 @@
 """The house tokens are declared in one file, `mx/skills/house-style/tokens.css`, which every page
 this repo renders reads. Run: pytest test_house_tokens.py, or `make check`.
 
-A copy of the tokens drifts from them: the board and the retro's report page each carried one, and
-the README's figures carried one the tokens had since moved past. Every copy declares `--ground`,
-and nothing has reason to override it, so its declaration is what marks a copy.
+A copy of the tokens drifts from them, whole or in part. A colour token is a light-dark() pair of
+values, and a pair of the house's own anywhere else is a copy of that token, however it is spaced
+or minified; an override that changes either value is the page's own colour.
 """
 
 import re
@@ -12,12 +12,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TOKENS = Path("mx/skills/house-style/tokens.css")
-DECLARES_GROUND = re.compile(r"--ground\s*:")
+PAIR = re.compile(r"light-dark\(((?:[^()]|\([^()]*\))*)\)")
+
+
+def pairs(css: str) -> set[str]:
+    return {re.sub(r"\b0\.", ".", re.sub(r"\s+", "", pair)).lower() for pair in PAIR.findall(css) if "," in pair}
 
 
 def test_only_tokens_css_declares_the_house_tokens() -> None:
+    house = pairs((ROOT / TOKENS).read_text())
     tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True,
                              check=True).stdout.split("\0")
-    copies = [name for name in tracked if name and Path(name) != TOKENS and (ROOT / name).is_file()
-              and DECLARES_GROUND.search((ROOT / name).read_bytes().decode(errors="ignore"))]
-    assert copies == [], "these declare the house tokens: read tokens.css instead"
+    copies = {name: sorted(found) for name in tracked if name and Path(name) != TOKENS and (ROOT / name).is_file()
+              if (found := house & pairs((ROOT / name).read_bytes().decode(errors="ignore")))}
+    assert copies == {}, "these copy the house tokens: read tokens.css instead"
