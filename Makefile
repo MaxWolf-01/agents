@@ -41,7 +41,8 @@ EXTENSION := hypervisor/extension
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
 
 # A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
-# `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Each *_ERRORS script makes those
+# `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Every stage runs, so one run names
+# every failure, and the run fails if any stage did. Each *_ERRORS script makes those
 # lines from its tool's output: pytest's -rfE summary, which -vv keeps whole; tsc's error lines; and
 # tools/node_test_reporter.mjs's own.
 TEST_LOG := .test.log
@@ -50,31 +51,33 @@ PYTEST_ERRORS := 's/^(FAILED|ERROR) /ERROR /p'
 TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
 NODE_ERRORS := '/^ERROR /p'
 PYTEST_REPORT := -vv -rfE --tb=short
-PYTEST_STAGE = $(STAGE) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
+PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) node --test --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 
 # The whole fast suite.
 test: $(EXTENSION)/node_modules
-	@: >$(TEST_LOG)
-	@$(PYTEST_STAGE) -m 'not full_path' mx/
-	@$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false
-	@$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts"
+	@: >$(TEST_LOG); s=0; \
+	$(PYTEST_STAGE) -m 'not full_path' mx/ || s=1; \
+	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false || s=1; \
+	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; exit $$s
 
 # The fast tests in the files this tree's changes since BASE reach (tools/affected_tests.py says how).
 # The recipe then prints the test-full-path command that runs those files' full-path checks.
 # pytest exits 5 when it ran nothing: every test it collected was a full-path check.
+test-affected: PYTEST_PASSING = --passing 5
 test-affected:
-	@: >$(TEST_LOG); tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
+	@: >$(TEST_LOG); s=0; tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
 	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
 	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '\.ts$$'); full=; \
 	if [ -n "$$py" ]; then \
-	  $(STAGE) --passing 5 pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT) -m 'not full_path' $$py || exit 1; \
+	  $(PYTEST_STAGE) -m 'not full_path' $$py || s=1; \
 	  full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); fi; \
 	if [ -n "$$ts" ]; then \
-	  $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts || exit 1; \
+	  { $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts; } || s=1; \
 	  full="$$full $(EXTENSION_FULL_PATH)"; fi; \
-	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""
+	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""; \
+	exit $$s
 
 # The fast suite's line coverage of mx's Python, against .coveragerc. The scripts the tests start run in environments
 # `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py and a directory
@@ -88,7 +91,7 @@ coverage:
 # A .ts file in TESTS is one of the extension's full-path checks, which node runs; the rest go to pytest.
 test-full-path: $(EXTENSION)/node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '\.ts$$'); \
-	{ [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } && { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; }
+	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; exit $$s
 
 $(EXTENSION)/node_modules: $(EXTENSION)/package-lock.json
 	cd $(EXTENSION) && npm ci --no-audit --no-fund
