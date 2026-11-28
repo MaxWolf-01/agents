@@ -1905,15 +1905,30 @@ def test_a_childs_review_with_merge_merges_it_into_its_parents_branch_and_leaves
     assert run(worktree, "review", "warm-preset").returncode == 0
     parent, main = git(toy, "rev-parse", "lamp-ui").strip(), git(toy, "rev-parse", "main").strip()
 
-    merged = run(worktree, "review", "warm-preset", "--merge")
+    merged = run(worktree, "review", "warm-preset", "--merge", "--verify", "touch verified")
 
     assert merged.returncode == 0, merged.stderr
-    assert (worktree / "checked").exists(), "the parent branch's check ran on the merge"
+    assert (worktree / "verified").exists() and not (worktree / "checked").exists(), \
+        "the command given checked the merge, in place of the Makefile's"
     assert git(toy, "log", "-1", "--format=%P", "lamp-ui").split() == [parent, tip]
     assert git(toy, "log", "-1", "--format=%s", "lamp-ui").strip() == "Merge branch 'ticket/warm-preset' into lamp-ui"
     assert git(toy, "rev-parse", "main").strip() == main
     assert git(agent, "merge-base", "--is-ancestor", "ticket/warm-preset", "main") == ""
     assert status_of(toy, "warm-preset") == "review"
+
+
+def test_a_childs_review_with_merge_before_its_review_merges_nothing(toy: Path) -> None:
+    worktree = toy.parent / "lamp-lamp-ui"
+    git(toy, "worktree", "add", "-q", str(worktree), "-b", "lamp-ui")
+    assert run(worktree, "claim", "warm-preset").returncode == 0
+    built_on(toy, "ticket/warm-preset", "lamp-ui", "warm.txt")
+    parent = git(toy, "rev-parse", "lamp-ui").strip()
+
+    merged = run(worktree, "review", "warm-preset", "--merge")
+
+    assert merged.returncode == 1
+    assert "warm-preset is claimed, not in review, so nothing is merged" in merged.stderr
+    assert git(toy, "rev-parse", "lamp-ui").strip() == parent
 
 
 def test_an_accept_merges_the_ticket_branch_after_its_check_goes_green(toy: Path) -> None:
