@@ -42,11 +42,11 @@ beside it the same name ending `.body.md`, holding the body alone, written per
 
 The main session then **sanity checks** the body against what the session knows,
 since the subagent worked from a prompt and can have drifted, and takes it
-through the skill's publishing gate. After max's yes: `gh issue create -R <repo>
+through the skill's publishing gate, then files it: `gh issue create -R <repo>
 --title <title> --body-file <body file>` with the label the template assigns.
 
 A gate that does not pass sends it round again: another subagent round when the
-gap is real work, a direct edit and a fresh yes when it is wording. A finding the
+gap is real work, a direct edit when it is wording. A finding the
 session later invalidates, or max judges not worth filing, is dropped.
 
 ## Title
