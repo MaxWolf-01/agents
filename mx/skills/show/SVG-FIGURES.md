@@ -96,8 +96,8 @@ The house roles, at figure sizes. Mono is for content that *is* technical (ports
 | Node name | serif 600, `body` (`accent` on the focal node) | 14px |
 | Node role | serif 400, `body` | 13px |
 | Node detail | mono, `muted`, only when the content is technical; else serif 400 `muted` | 12px / 13px |
-| Arrow label | serif 400, `muted`, lowercase | 12px, ≤14 chars |
-| Zone label / tag / eyebrow | `v-meta`, lowercase | 13px |
+| Arrow label | serif 400, `muted` | 12px, ≤14 chars |
+| Zone label / tag / eyebrow | `v-meta` | 13px |
 | Legend | `v-meta` | 13px |
 | Aside | serif 400, `muted` | 13px |
 

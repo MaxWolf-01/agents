@@ -47,7 +47,7 @@ Roles, so a page asks for a heading rather than a size:
 ## Habits
 
 1. **Separate with space, not with boxes.** A hairline only where two things would otherwise touch; a filled block only where something must be found. A hairline does what a shadow would, and the dimmed backdrop says which layer is in front.
-2. **Labels in sentence case, never small caps.** Small type in capitals shouts, and one shouting label makes the whole palette loud. A figure's labels may go lowercase.
+2. **Labels in sentence case, never small caps.** Small type in capitals shouts, and one shouting label makes the whole palette loud.
 3. **One accent, one job.** Links and the primary action wear it and nothing else does, so the eye can trust it: one meaning, however many marks carry it.
 4. **The screen holds what is read every time.** An explanation, a rare detail, a label the styling already carries: each sits one hover, click or key away, where the reader is. Decluttering moves a needed fact to a better place rather than deleting it.
 5. **Show a state rather than label it, and show each fact once.** A mark that says it needs no word beside it, and the good state needs no mark at all.
