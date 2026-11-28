@@ -1,3 +1,8 @@
+## 1.0.148
+
+- The tracker finds a merge by its Ticket trailer, and dispatch accept writes the subject that says what landed
+  Once a ticket branch is deleted, the tracker found the merge that brought it in only by a subject naming ticket/<slug>, which is git's own "Merge branch" subject. It now also takes a first-parent merge whose body carries `Ticket: <slug>`, whatever the subject says. `dispatch accept` commits its merge with the ticket's H1 as the subject and that trailer in the body, and dispatch's skill asks for the same of a child's merge and of a parent's close-out merge. So the merge subject can follow the global git rule (what the branch delivered, no "Merge branch" marker) without the tracker losing the merge, which settles the contradiction between dispatch's "git's own subject" and claude/CLAUDE.md.
+
 ## 1.0.147
 
 - Skill texts stop contradicting themselves in fourteen places
