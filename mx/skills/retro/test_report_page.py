@@ -163,6 +163,17 @@ def test_a_grouped_block_in_the_one_list_keeps_the_rank_and_takes_each_kind_from
     assert 'id="full-a27"' in page and 'id="full-f9"' in page
 
 
+def test_the_page_declares_every_house_token_its_stylesheet_paints_with(agent: Path) -> None:
+    """The tokens arrive from house-style's tokens.css when the page renders, so a page that lost
+    them would paint with nothing: no ground, no accent, no scheme."""
+    page, _ = rendered(agent)
+    style = page.split("<style>")[1].split("</style>")[0]
+    used = set(re.findall(r"var\((--[\w-]+)", style))
+    declared = set(re.findall(r"(--[\w-]+)\s*:", style))
+    assert {"--ground", "--accent", "--muted"} <= used
+    assert used - declared == set()
+
+
 def test_what_changed_is_derived_entry_by_entry_against_the_previous_committed_version(agent: Path) -> None:
     page, data = rendered(agent)
     assert changes(page) == {"new": ["F3"], "moved": ["F1"], "reworked": ["A1"], "dropped": ["F2"], "unchanged": ["A2"]}
