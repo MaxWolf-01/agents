@@ -20,7 +20,7 @@ Headings are available, not owed.
 
 ## Publishing
 
-Once the text passes the skill's publishing gate, the title and file become the PR's: `gh pr create --title <title> --body-file <file>` for a new PR, `gh pr edit <n> --title <title> --body-file <file>` for one that exists, each PR `gh stack submit` opened included.
+Once the text passes the skill's publishing gate, the title and file become the PR's: `gh pr create --title <title> --body-file <file>` for a new PR, with `--draft` where the gate files it without asking, `gh pr edit <n> --title <title> --body-file <file>` for one that exists, each PR `gh stack submit` opened included.
 
 ## Closing out a review
 
