@@ -5,7 +5,7 @@ HOOKS := mx/hooks/hooks.json
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
 
-.PHONY: check test test-all test-full-path coverage version release-patch release-minor release-major
+.PHONY: check test test-affected test-full-path coverage version release-patch release-minor release-major
 
 check:
 	@jq -e . $(PLUGIN) >/dev/null
@@ -26,7 +26,7 @@ check:
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
 # has cpu_core; on any other, auto gives one per thread.
 JOBS ?= $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
-# What `make test` measures the change from: the merge-base of this tree with BASE.
+# What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
 UV_RUN = PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
@@ -40,12 +40,18 @@ EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
 
+# The whole fast suite.
+test: $(EXTENSION)/node_modules
+	$(PYTEST) -m 'not full_path' mx/
+	cd $(EXTENSION) && npm run -s typecheck
+	node --test "$(EXTENSION)/tests/**/*.test.ts"
+
 # The test files this tree's changes since BASE reach (tools/affected_tests.py says how), less
 # their full-path checks. The recipe then prints the test-full-path command that runs those.
 # pytest exits 5 when it ran nothing: every test it collected was a full-path check.
-test:
+test-affected:
 	@tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
-	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test-all runs every one"; exit 0; fi; \
+	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
 	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '\.ts$$'); full=; \
 	if [ -n "$$py" ]; then \
@@ -55,11 +61,6 @@ test:
 	  $(MAKE) -s $(EXTENSION)/node_modules && node --test $$ts || exit 1; \
 	  full="$$full $(EXTENSION_FULL_PATH)"; fi; \
 	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""
-
-test-all: $(EXTENSION)/node_modules
-	$(PYTEST) -m 'not full_path' mx/
-	cd $(EXTENSION) && npm run -s typecheck
-	node --test "$(EXTENSION)/tests/**/*.test.ts"
 
 # The fast suite's line coverage of mx's Python, against .coveragerc. The scripts the tests start run in environments
 # `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py and a directory
@@ -86,7 +87,7 @@ release-patch: PART = patch
 release-minor: PART = minor
 release-major: PART = major
 
-release-patch release-minor release-major: check test-all test-full-path
+release-patch release-minor release-major: check test test-full-path
 	@set -e; V=$$(jq -r .version $(PLUGIN)); \
 	NEW=$$(echo $$V | awk -F. -v part=$(PART) '{ \
 	  if (part == "major") { printf "%d.0.0", $$1+1 } \
