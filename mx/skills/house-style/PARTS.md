@@ -31,27 +31,11 @@ How each part wears the tokens; `demo.html` renders every part that has a look, 
 
 ## Tailwind v4
 
-`@import "tailwindcss"; @import "./tokens.css";` in that order, so the token rules land after preflight in the same layers, then expose the tokens as utilities:
+`@import "tailwindcss"; @import "./tokens.css";` in that order, so the token rules land after preflight in the same layers, then expose the tokens as utilities in one `@theme inline` block: each colour token `--x` in `tokens.css` as `--color-x: var(--x)`, each font token under its own name (`--font-body: var(--font-body)`), and the three whose Tailwind name differs:
 
 ```css
 @theme inline {
-  --color-ground: var(--ground);
-  --color-ground-2: var(--ground-2);
-  --color-edge: var(--edge);
-  --color-muted: var(--muted);
-  --color-body: var(--body);
-  --color-strong: var(--strong);
-  --color-accent: var(--accent);
-  --color-accent-2: var(--accent-2);
-  --color-wash: var(--wash);
-  --color-mark: var(--mark);
-  --color-series-1: var(--series-1);
-  --color-series-2: var(--series-2);
-  --color-series-3: var(--series-3);
-  --color-series-4: var(--series-4);
-  --color-series-5: var(--series-5);
-  --font-body: var(--font-body);
-  --font-mono: var(--font-mono);
+  /* the colour and font lines */
   --spacing-measure: var(--measure);
   --spacing-page: var(--page);
   --radius-soft: var(--radius);
