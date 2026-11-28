@@ -153,7 +153,7 @@ _Avoid_: expected value, ground truth, reference (an oracle may be one)
 **Fast suite**:
 The tests that run on every change: nothing outside the checkout and a scratch directory, with no browser, desktop, network or sleeps. A test that runs a project script as a subprocess in the scratch directory is one.
 _Avoid_: unit tests (a fast test may enter at any seam)
-_In code_: `make test`, `make test-all`
+_In code_: `make test`, `make test-affected`
 
 **Full-path check**:
 A check that drives the real thing end to end (a browser on the page, tmux, a paid API), kept out of the fast suite.
