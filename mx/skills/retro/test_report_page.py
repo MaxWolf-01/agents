@@ -136,6 +136,25 @@ def test_findings_and_candidates_are_listed_in_one_weighing_order_and_grouped_by
     assert grouped.index('id="f3"') < grouped.index('id="a1"')
 
 
+def test_a_grouped_block_in_the_one_list_keeps_the_rank_and_takes_each_kind_from_its_id() -> None:
+    report = """# Workflow retro: agents
+
+## Findings and candidates
+
+### F1 The suite is slow
+
+- **State**: live
+
+### A27, F9: unchanged, low
+
+- **A27** Drop the board's dead flag (bloat). Still holds.
+- **F9** Workers miss the worklog (agents). Seen once more.
+"""
+    *_, entries = report_page.parse(report)
+    assert [(e.id, e.kind, e.rank) for e in entries] == [("F1", "finding", 1), ("A27", "candidate", 2), ("F9", "finding", 3)]
+    assert report_page.full_report("", "", "", report_page.split_sections(report)[1], entries, {"F1", "A27", "F9"}).count('class="entry"') == 3
+
+
 def test_what_changed_is_derived_entry_by_entry_against_the_previous_committed_version(agent: Path) -> None:
     page, data = rendered(agent)
     assert changes(page) == {"new": ["F3"], "moved": ["F1"], "reworked": ["A1"], "dropped": ["F2"], "unchanged": ["A2"]}
