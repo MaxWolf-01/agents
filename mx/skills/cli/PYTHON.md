@@ -62,6 +62,19 @@ if __name__ == "__main__":
 
 Subcommands, nested configs, positional or repeated args, a flag whose value is optional (`--image` or `--image FILE`), short aliases, the rest of `tyro.conf`: [PYTHON-PATTERNS.md](PYTHON-PATTERNS.md).
 
+### Output flags
+
+`--plain` and `--json` ([SKILL.md](SKILL.md)) are bool fields with defaults:
+
+```python
+plain: bool = False
+"""Terse output: no bars, no unicode, no color. For piping to LLMs or scripts."""
+json: bool = False
+"""Emit JSON to stdout. Pipe to jq for filtering."""
+```
+
+A `--json` command's schema goes in the module docstring, before `Examples:`.
+
 ## Documenting --help
 
 ### Module Docstring → Program Description
