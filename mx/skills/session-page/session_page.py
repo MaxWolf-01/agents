@@ -182,8 +182,7 @@ def account_name(directory: Path) -> str:
     `<x>` for ~/.claude-<x>. Empty for a directory under neither (a session's directory still in
     its agent repo)."""
     try:
-        if held := (directory / ACCOUNT).read_text().strip():
-            return held
+        return (directory / ACCOUNT).read_text().strip()
     except FileNotFoundError:
         pass
     if directory.parent.name != PAGES:
@@ -1244,8 +1243,7 @@ def prompts(entries: list[dict]) -> list[tuple[datetime, str, object]]:
             content = entry["attachment"].get("prompt")
         else:
             continue
-        if "timestamp" in entry:
-            out.append((datetime.fromisoformat(entry["timestamp"]), entry.get("origin", {}).get("kind", "human"), content))
+        out.append((datetime.fromisoformat(entry["timestamp"]), entry.get("origin", {}).get("kind", "human"), content))
     return out
 
 

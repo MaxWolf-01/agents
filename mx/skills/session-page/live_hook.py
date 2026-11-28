@@ -85,7 +85,7 @@ def update(path: Path, hook: dict, now: datetime) -> None:
     elif event == "PostToolBatch":
         for c in hook.get("tool_calls", []):
             call(c).update(output=result_text(c.get("tool_response")), done=now.isoformat())
-    elif event == "PostToolUseFailure":
+    else:  # PostToolUseFailure, the last of the four events hooks.json runs this on
         step = call(hook)
         step.update(failed=True, done=step["done"] or now.isoformat(), output=step["output"] or str(hook.get("error", "")))
     write(path, live)
