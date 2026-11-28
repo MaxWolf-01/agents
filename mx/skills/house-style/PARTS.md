@@ -2,7 +2,7 @@
 
 How each part wears the tokens; `demo.html` renders every part that has a look, and its stylesheet carries the heights and paddings, which are the project's to change.
 
-- **Page**: one column, `--page` wide, air at the sides. The header is a row with a hairline under it. A page opens with `v-title`, a `v-meta` line, and a `v-lead` in muted.
+- **Page**: one column, `--page` wide, air at the sides. The header is a row with a hairline under it.
 - **Divider**: a hairline, or a `v-meta` word with the hairline running on from it.
 - **Link**: in running text, accent with a 1px underline at 40% accent that fills on hover; in chrome (nav, back, next), muted text that turns accent on hover.
 - **Control**: anything clickable looks and behaves like a control. It answers hover, its on and off states differ at a glance, and an action is a button rather than a bare click zone.
