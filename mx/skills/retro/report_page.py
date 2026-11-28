@@ -82,7 +82,6 @@ BARE_NAMES: dict[str, str] = {
     "auto_mode_critique.py": "retro",
     "build.py": "docs",
     "plugin_updates.py": "mx hooks",
-    "scan_sessions.py": "restore-sessions",
     "change_summary.py": "github",
     "model-runs": "model-runs",
     "rendered_from.py": "docs",

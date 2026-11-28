@@ -2,7 +2,7 @@
 
 How each part wears the tokens; `demo.html` renders every part that has a look, and its stylesheet carries the heights and paddings, which are the project's to change.
 
-- **Page**: one column, `--page` wide, air at the sides. The header is a row with a hairline under it. A page opens with `v-title`, a `v-meta` line, and a `v-lead` in muted.
+- **Page**: one column, `--page` wide, air at the sides. The header is a row with a hairline under it.
 - **Divider**: a hairline, or a `v-meta` word with the hairline running on from it.
 - **Link**: in running text, accent with a 1px underline at 40% accent that fills on hover; in chrome (nav, back, next), muted text that turns accent on hover.
 - **Control**: anything clickable looks and behaves like a control. It answers hover, its on and off states differ at a glance, and an action is a button rather than a bare click zone.
@@ -31,27 +31,11 @@ How each part wears the tokens; `demo.html` renders every part that has a look, 
 
 ## Tailwind v4
 
-`@import "tailwindcss"; @import "./tokens.css";` in that order, so the token rules land after preflight in the same layers, then expose the tokens as utilities:
+`@import "tailwindcss"; @import "./tokens.css";` in that order, so the token rules land after preflight in the same layers, then expose the tokens as utilities in one `@theme inline` block: each colour token `--x` in `tokens.css` as `--color-x: var(--x)`, each font token under its own name (`--font-body: var(--font-body)`), and the three whose Tailwind name differs:
 
 ```css
 @theme inline {
-  --color-ground: var(--ground);
-  --color-ground-2: var(--ground-2);
-  --color-edge: var(--edge);
-  --color-muted: var(--muted);
-  --color-body: var(--body);
-  --color-strong: var(--strong);
-  --color-accent: var(--accent);
-  --color-accent-2: var(--accent-2);
-  --color-wash: var(--wash);
-  --color-mark: var(--mark);
-  --color-series-1: var(--series-1);
-  --color-series-2: var(--series-2);
-  --color-series-3: var(--series-3);
-  --color-series-4: var(--series-4);
-  --color-series-5: var(--series-5);
-  --font-body: var(--font-body);
-  --font-mono: var(--font-mono);
+  /* the colour and font lines */
   --spacing-measure: var(--measure);
   --spacing-page: var(--page);
   --radius-soft: var(--radius);

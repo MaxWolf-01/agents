@@ -35,9 +35,9 @@ Each of its three claims is load-bearing: where the text came from, that its con
 
 ## Publishing
 
-For most routine work filing an issue or PR is absolutely fine to do without the user's explicit yes beforehand; preferrably create draft PRs/issues on the remote and set them to ready once the user has seen them. Only irreversible actions like tagging someone in a PR, or putting sensitive information on a PR, require the user's explicit yes.
+Who reads the repo decides whether the text waits for max's yes. On a repo the disclaimer goes on, whose readers are outside his own projects and team, it waits: a text filed there spends a stranger's attention and his credibility, so he reads it before it goes up. On his own repos and his organizations' it is filed without asking, a PR as a draft that he marks ready once he has seen it. Tagging someone, or putting anything sensitive in the text, waits for his yes on any repo.
+
 1. **Read the body as a stranger would, for what it discloses**, on any repo others can read. Hostnames, paths, usernames, tokens, internal URLs, a stack trace carrying any of those, and the subtler kind, where the shape of a setup or the reason for a question says more about the user than they'd choose to publish. Redact to the minimum that still makes the point.
-2. **Show the user** by opening the draft PR/issue
-   Alternatively, for edge cases / uncertain issues: `gh api -X POST /markdown -f mode=gfm -f context=<owner/repo> -f text="$(cat <file>)" > <file>.html`; `mode=gfm` with the repo as `context` is what resolves `#123` and `@name`; the default mode leaves them as text.
+2. **Show max the text.** Where it waits for his yes, render it and open the render: `gh api -X POST /markdown -f mode=gfm -f context=<owner/repo> -f text="$(cat <file>)" > <file>.html`; `mode=gfm` with the repo as `context` is what resolves `#123` and `@name`; the default mode leaves them as text. Where it was filed without asking, open what was filed.
 
 A wording change after the yes is a new text, and it goes through the gate again.

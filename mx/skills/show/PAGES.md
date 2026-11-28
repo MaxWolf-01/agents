@@ -4,7 +4,7 @@ An HTML page as the artifact: side-by-side panels, an interactive figure, prose 
 
 ## Page-level additions to the skin
 
-- Body text is the house body role at the measure; a dense comparison page may set `--size-body` down, as the skill allows. Headings are `v-h2` and `v-h3`. Sentence case in prose.
+- Body text is the house body role at the measure; a dense comparison page may set `--size-body` down, as the skill allows. Headings are `v-h2` and `v-h3`.
 - One content column, `--page` wide, left-aligned. Everything on the 4px grid. A table wider than the measure takes the page width.
 - Structure encodes information: a border, a rule, a number or a label exists only where it separates or orders something the reader needs told apart, and numbering (`01 / 02`) only where the content is a sequence.
 - Motion answers the reader's action (open, expand, confirm) and shows what changed; no entrance animations, no hover transitions on every card.
@@ -18,7 +18,7 @@ An HTML page as the artifact: side-by-side panels, an interactive figure, prose 
 
 ## Ruled out
 
-The default-page kit: a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow, `→` appended to links, tinted near-black standing in for black, entrance fades on every section. The house's mono meta lines, lowercase labels and legend strip are not on this list: they are the skin, chosen, and they stay.
+The default-page kit: a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow, `→` appended to links, tinted near-black standing in for black, entrance fades on every section. The house's mono meta lines and legend strip are not on this list: they are the skin, chosen, and they stay.
 
 ## Build
 

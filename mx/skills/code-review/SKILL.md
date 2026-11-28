@@ -56,7 +56,7 @@ Two callers hold no ticket. A bare "review this branch" anchors its declines and
 
 Where a ticket holds the work, its closing comment carries a **finding index** under the review range: one line per finding, cited by its id qualified with the range (`review 2339177..8424220 R3`): fixed → the commit, filed → the ticket, declined → the assumption id. The agent that merges the branch reads that index, never the reports.
 
-A review's reader is the agent that owns the branch, never the user. What it cannot dispose of alone (a declined finding worth a ruling, a question the review raised) it escalates through its own closing comment, under the worker contract. Fixed findings, per-pass summaries and verification lists stay in the reports, which die with the worktree.
+A review's reader is the agent that owns the branch, never the user. What it cannot dispose of alone (a declined finding worth a ruling, a question the review raised) it escalates through its own closing comment, under the worker contract. Fixed findings, per-pass summaries and verification lists stay in the reports.
 
 A clean diff gets one line: the range, and that the reviewers came back empty.
 
