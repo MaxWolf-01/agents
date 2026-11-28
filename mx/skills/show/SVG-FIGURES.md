@@ -7,7 +7,7 @@ A figure whose coordinates you place yourself: one self-contained HTML file, inl
 This file has two layers and they do not bind equally.
 
 - **Mechanics** are properties of the medium. They hold for any hand-placed SVG, including a deliberately strange one.
-- **The skin** is the house worn by a figure: `/mx:house-style`'s `FIGURES.md`, its GitHub skin for a figure embedded in a markdown file GitHub renders (a README, a doc page, an issue), built as [`GITHUB-FIGURES.md`](GITHUB-FIGURES.md) says. When the figure should look nothing like a systems diagram, keep the mechanics and drop the skin; the register in `SKILL.md` stays either way.
+- **The skin** is the house worn by a figure, in `/mx:house-style`'s `FIGURES.md`; its On GitHub section is the skin for a figure in a markdown file GitHub renders (a README, a doc page, an issue), and [`GITHUB-FIGURES.md`](GITHUB-FIGURES.md) says how such a figure is built and rendered. When the figure should look nothing like a systems diagram, keep the mechanics and drop the skin; the register in `SKILL.md` stays either way.
 
 ---
 
