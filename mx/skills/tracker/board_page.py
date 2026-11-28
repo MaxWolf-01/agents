@@ -475,11 +475,13 @@ VIEW_JS = r"""
 # of a row's fixed columns (board.columns).
 TOKENS = Path(__file__).resolve().parent.parent / "house-style" / "tokens.css"
 STYLE = TOKENS.read_text() + r"""
-  /* The type roles in tokens.css are for a page of prose; a board sets its own below. --muted goes
-     darker than the house value, which is a day-scheme readability fix: the board's small text is
-     read on parchment at 100% zoom. */
+  /* The type roles in tokens.css are for a page of prose; a board sets its own below, on a smaller
+     body. --muted goes darker than the house value, which is a day-scheme readability fix: the
+     board's small text is read on parchment at 100% zoom. */
   :root {
     --muted: light-dark(#4c443c, #b0a89e);
+    --size-body: 15.5px;
+    --leading-body: 1.5;
     --topbar-h: 52px;  /* measured once the bar is laid out, since it wraps on a narrow window */
     /* one character of a mark: the marks are monospace at .78rem, and IBM Plex Mono advances .6em,
        with the rest the slack a fallback mono needs */
@@ -503,14 +505,7 @@ ${columns}
 
   * { box-sizing: border-box; }
   html { scrollbar-color: var(--edge) var(--ground); }
-  body { margin: 0; background: var(--ground); color: var(--body);
-    font: 400 15.5px/1.5 var(--font-body); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
   p { margin: 0; }
-  a { color: inherit; text-decoration: none; transition: color 150ms; }
-  a:hover { color: var(--accent); }
-  ::selection { background: var(--mark); }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
-  code, kbd, pre { font-family: var(--font-mono); }
   .tree, .slug, .asks, .pri, .time, .chip, .rp, .gh, .label, .n, .treechip, .search,
     .btn, .gname, .log, .footmeta, kbd { font-family: var(--font-mono); }
 
