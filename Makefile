@@ -17,7 +17,7 @@ check:
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_run_stage.py
+	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_run_stage.py tools/test_coverage_target.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@uv run --quiet tools/show_conventions.py
 	@echo "manifests parse, hooks point at executables, bin/ answers --help, every claude launch names what it inherits, every skill approves its own ! lines, CLAUDE.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no model-invoked one but dispatch carries allowed-tools, no two scripts under mx share a name and no check imports another, no file under mx defines one name twice, every README image was rendered from its sources as they are now, every show directory belongs to live work, no render is tracked beside its source"
@@ -81,12 +81,14 @@ test-affected:
 
 # The fast suite's line and branch coverage of mx's Python, against .coveragerc. The scripts the tests start run in
 # environments `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py
-# and a directory holding coverage alone into them.
+# and a directory holding coverage alone into them. TESTS on the command line names the test files to run instead, and
+# the report then holds no threshold, since a part of the suite runs a part of the code.
+coverage: COVERED = $(if $(filter command line,$(origin TESTS)),$(TESTS) --cov-fail-under=0,mx/)
 coverage:
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_RUN) --with pytest-cov python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
 	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
-	  -q -m 'not full_path' --cov --cov-report=term mx/
+	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # A .ts file in TESTS is one of the extension's full-path checks, which node runs; the rest go to pytest.
 test-full-path: $(EXTENSION)/node_modules
