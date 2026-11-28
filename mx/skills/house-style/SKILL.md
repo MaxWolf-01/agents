@@ -62,7 +62,7 @@ Copy on the page is artefact text: `/mx:writing-for-humans` binds every label an
 
 ## Ruled out
 
-The default-page kit: a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow (three of equal width the commonest), `→` appended to links, tinted near-black standing in for black, dark backgrounds with a cyan or purple glow, entrance fades on every section; in a figure, an identical box for every node, which erases its hierarchy. The mono meta lines and the legend strip are not on this list: they are the house, chosen, and they stay.
+The default-page kit: a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow (three of equal width the commonest), `→` appended to links, dark backgrounds with a cyan or purple glow, entrance fades on every section; in a figure, an identical box for every node, which erases its hierarchy. The mono meta lines and the legend strip are not on this list: they are the house, chosen, and they stay.
 
 ## Companions
 
