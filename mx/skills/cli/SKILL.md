@@ -28,7 +28,7 @@ The second half of BAD is a process rule owned by the workflow doc; GOOD keeps w
 
 ## Machine-consumable output
 
-A CLI emits JSON and leaves other formats to the consumer's `jq` (`@csv`, `@tsv`), rather than building in converters.
+A CLI emits JSON and leaves other formats to the consumer's `jq` (`@csv`, `@tsv`), rather than building in converters. Its consumers are callers the repo cannot see, so an output flag stays whether or not anything in the tree passes it today.
 
 ### `--plain`: terse, undecorated text
 
