@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Usage: tools/run_stage [--passing <status>] <name> <log> <sed -E script> <command>...
+#
+# Runs <command> with its whole output appended to <log> and prints a few lines of its own, shaped for
+# an agent reading them. A pass prints `<name>: ` and the output's last line. A failure prints where
+# the output is, then one `ERROR <test> - <reason>` line per failure, which `sed -nE <sed script>`
+# makes from the output, or a single ERROR line naming <name> when the script makes none. Exits with
+# the command's status. --passing names one more exit status that counts as a pass, and exits 0 on it.
+set -u
+passing=0
+[ "${1:-}" = --passing ] && { passing=$2; shift 2; }
+[ $# -ge 4 ] || { sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; [ "${1:-}" = --help ] && exit 0; exit 2; }
+name=$1 log=$2 errors=$3
+shift 3
+from=$(($(wc -l <"$log" 2>/dev/null || echo 0) + 1))
+"$@" >>"$log" 2>&1
+status=$?
+out=$(tail -n "+$from" "$log")
+if [ $status -eq 0 ] || [ $status -eq "$passing" ]; then
+    echo "$name: $(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1 | sed -E 's/^=+ (.*) =+$/\1/' | grep . || echo passed)"
+    exit 0
+fi
+lines=$(printf '%s\n' "$out" | sed -nE "$errors")
+echo "$name failed with exit $status, its output from line $from of $log:"
+printf '%s\n' "${lines:-ERROR $name - exited $status without naming a failing test; the end of $log says why}"
+exit $status

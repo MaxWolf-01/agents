@@ -17,7 +17,7 @@ check:
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py tools/test_show_conventions.py tools/test_changelog_section.py
+	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_run_stage.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@uv run --quiet tools/show_conventions.py
 	@echo "manifests parse, hooks point at executables, bin/ answers --help, every claude launch names what it inherits, every skill approves its own ! lines, CLAUDE.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no model-invoked one but dispatch carries allowed-tools, no two scripts under mx share a name and no check imports another, no file under mx defines one name twice, every README image was rendered from its sources as they are now, every show directory belongs to live work, no render is tracked beside its source"
@@ -29,7 +29,7 @@ JOBS ?= $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" npro
 # What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
-UV_RUN = PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
+UV_RUN = env PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
 PYTEST = $(UV_PYTEST) -n $(JOBS)
 # The full-path checks test-full-path runs: every one, or those in the test files TESTS names on
@@ -40,25 +40,39 @@ EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
 
+# A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
+# `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Each *_ERRORS script makes those
+# lines from its tool's output: pytest's -rfE summary, which -vv keeps whole; tsc's error lines; and
+# tools/node_test_reporter.mjs's own.
+TEST_LOG := .test.log
+STAGE := $(CURDIR)/tools/run_stage
+PYTEST_ERRORS := 's/^(FAILED|ERROR) /ERROR /p'
+TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
+NODE_ERRORS := '/^ERROR /p'
+PYTEST_REPORT := -vv -rfE --tb=short
+PYTEST_STAGE = $(STAGE) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
+NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) node --test --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
+
 # The whole fast suite.
 test: $(EXTENSION)/node_modules
-	$(PYTEST) -m 'not full_path' mx/
-	cd $(EXTENSION) && npm run -s typecheck
-	node --test "$(EXTENSION)/tests/**/*.test.ts"
+	@: >$(TEST_LOG)
+	@$(PYTEST_STAGE) -m 'not full_path' mx/
+	@$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false
+	@$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts"
 
-# The test files this tree's changes since BASE reach (tools/affected_tests.py says how), less
-# their full-path checks. The recipe then prints the test-full-path command that runs those.
+# The fast tests in the files this tree's changes since BASE reach (tools/affected_tests.py says how).
+# The recipe then prints the test-full-path command that runs those files' full-path checks.
 # pytest exits 5 when it ran nothing: every test it collected was a full-path check.
 test-affected:
-	@tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
+	@: >$(TEST_LOG); tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
 	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
 	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '\.ts$$'); full=; \
 	if [ -n "$$py" ]; then \
-	  $(PYTEST) -m 'not full_path' $$py || [ $$? -eq 5 ] || exit 1; \
+	  $(STAGE) --passing 5 pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT) -m 'not full_path' $$py || exit 1; \
 	  full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); fi; \
 	if [ -n "$$ts" ]; then \
-	  $(MAKE) -s $(EXTENSION)/node_modules && node --test $$ts || exit 1; \
+	  $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts || exit 1; \
 	  full="$$full $(EXTENSION_FULL_PATH)"; fi; \
 	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""
 
@@ -73,8 +87,8 @@ coverage:
 
 # A .ts file in TESTS is one of the extension's full-path checks, which node runs; the rest go to pytest.
 test-full-path: $(EXTENSION)/node_modules
-	@py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '\.ts$$'); \
-	{ [ -z "$$py" ] || $(PYTEST) -m full_path $$py; } && { [ -z "$$ts" ] || node --test $$ts; }
+	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '\.ts$$'); \
+	{ [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } && { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; }
 
 $(EXTENSION)/node_modules: $(EXTENSION)/package-lock.json
 	cd $(EXTENSION) && npm ci --no-audit --no-fund

@@ -1,0 +1,90 @@
+"""What a test stage prints, run as `make test` runs it: a few lines on a pass, and on a failure one
+greppable `ERROR <test> - <reason>` line per failing test, each stage's sed script and flags read from
+the Makefile."""
+
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+STAGE = ROOT / "tools" / "run_stage"
+REPORTER = ROOT / "tools" / "node_test_reporter.mjs"
+
+FAILING = '''
+import pytest
+
+def test_passes():
+    pass
+
+def test_compares():
+    assert {"a": 1} == {"a": 2}, "a reason long enough that a terminal eighty columns wide would have cut it off before its end"
+
+@pytest.fixture
+def broken():
+    raise RuntimeError("the fixture broke\\non two lines")
+
+def test_needs_the_fixture(broken):
+    pass
+'''
+
+
+def test_a_failing_pytest_stage_ends_with_one_error_line_per_failure_carrying_its_whole_reason(tmp_path: Path) -> None:
+    (tmp_path / "test_scratch.py").write_text(FAILING)
+
+    run = stage(tmp_path, "pytest", make_var("PYTEST_ERRORS"), *pytest(), "test_scratch.py")
+
+    assert run.returncode == 1
+    assert run.stdout.splitlines()[1:] == [
+        "ERROR test_scratch.py::test_compares - AssertionError: a reason long enough that a terminal eighty columns"
+        " wide would have cut it off before its end",
+        "ERROR test_scratch.py::test_needs_the_fixture - RuntimeError: the fixture broke",
+    ]
+    assert "on two lines" in (tmp_path / "log").read_text(), "the whole output stays in the log"
+
+
+def test_a_passing_stage_prints_one_line_with_its_counts(tmp_path: Path) -> None:
+    (tmp_path / "test_scratch.py").write_text("def test_passes():\n    pass\n")
+
+    run = stage(tmp_path, "pytest", make_var("PYTEST_ERRORS"), *pytest(), "test_scratch.py")
+
+    assert (run.returncode, run.stdout.splitlines()) == (0, [run.stdout.strip()])
+    assert run.stdout.startswith("pytest: 1 passed in ")
+
+
+def test_a_failure_that_names_no_test_still_ends_with_an_error_line(tmp_path: Path) -> None:
+    run = stage(tmp_path, "build", "/^ERROR /p", "sh", "-c", "echo compiler crashed; exit 3")
+
+    assert run.returncode == 3
+    assert run.stdout.splitlines()[-1].startswith("ERROR build - exited 3")
+
+
+def test_a_failing_node_stage_names_each_failing_test_and_not_the_test_holding_it(tmp_path: Path) -> None:
+    (tmp_path / "scratch.test.mjs").write_text(
+        'import { test } from "node:test";\nimport assert from "node:assert/strict";\n'
+        'test("passes", () => {});\n'
+        'test("compares", () => assert.equal(1, 2));\n'
+        'test("holds", async (t) => { await t.test("throws", () => { throw new Error("broke\\nthere"); }); });\n')
+
+    run = stage(tmp_path, "node", make_var("NODE_ERRORS"), "node", "--test", f"--test-reporter={REPORTER}", "scratch.test.mjs")
+
+    assert run.returncode == 1
+    assert run.stdout.splitlines()[1:] == [
+        "ERROR scratch.test.mjs:4 compares - Expected values to be strictly equal: 1 !== 2",
+        "ERROR scratch.test.mjs:5 throws - broke there",
+    ]
+    assert (tmp_path / "log").read_text().splitlines()[-1].startswith("2 failed, 1 passed in ")
+
+
+def stage(cwd: Path, name: str, errors: str, *command: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(STAGE), name, "log", errors, *command], cwd=cwd, capture_output=True, text=True)
+
+
+def pytest() -> list[str]:
+    return [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", *shlex.split(make_var("PYTEST_REPORT"))]
+
+
+def make_var(name: str) -> str:
+    value = subprocess.run(["make", "-s", "--no-print-directory", "-C", str(ROOT), f"--eval=show-var: ; @: $(info $({name}))", "show-var"],
+                           capture_output=True, text=True, check=True).stdout.splitlines()[0]
+    return " ".join(shlex.split(value)) if value.startswith("'") else value
