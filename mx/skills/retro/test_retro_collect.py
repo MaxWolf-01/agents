@@ -139,6 +139,27 @@ def test_a_digest_marks_what_max_did_to_a_turn_and_what_the_harness_did_to_it(tm
     assert "4 messages of max's" in digest, "hello, build the parser, parse dates too, and the docs"
 
 
+def test_a_digest_draws_no_line_for_what_claude_code_writes_beside_the_conversation(tmp_path: Path, projects: Path) -> None:
+    """The entry shapes Claude Code 2.1.3xx writes that are no turn of the conversation: bookkeeping lines
+    with no cwd, version or time, a synthetic assistant message, thinking, a stop hook that let the turn end,
+    and attachments the digest has no use for."""
+    t = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=1)).says("build the parser")
+    t.add({"type": "queue-operation", "operation": "enqueue", "cwd": None, "version": None})
+    t.add({"type": "api-request-blob", "timestamp": None, "cwd": None, "version": None,
+           "message": {"role": "user", "content": [{"type": "text", "text": "BLOB-MARKER"}]}})
+    t.add({"type": "assistant", "message": {"model": "claude-opus-5-5", "role": "assistant",
+                                            "content": [{"type": "thinking", "thinking": "THINKING-MARKER"}]}})
+    t.add({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": []}})
+    t.add({"type": "system", "subtype": "stop_hook_summary", "preventedContinuation": False, "hookErrors": []})
+    t.add({"type": "attachment", "attachment": {"type": "skill_listing", "content": "SKILLS-MARKER"}})
+    t.answers("Done.")
+
+    digest = (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
+
+    assert "models: claude-opus-5-5\n" in digest and "claude code: 2.1.300\n" in digest
+    assert [line for line in digest.splitlines() if line.startswith("[")] == \
+        [f"[{(SINCE + timedelta(days=1, minutes=1)):%H:%M}] MAX: build the parser", f"[{(SINCE + timedelta(days=1, minutes=8)):%H:%M}] A: Done."]
+
 def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, projects: Path) -> None:
     mine = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=2)).says("ship it")
     worker = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=2), entrypoint="sdk-cli").says("WORKER")
@@ -318,6 +339,8 @@ def repo(tmp_path: Path) -> Path:
     commit(agent, {"tickets/fast-suite.md": ticket("proposed")}, "file fast-suite", SINCE + timedelta(hours=1))
     commit(agent, {"tickets/fast-suite.md": ticket("review"), "show/fast-suite/report.md": "## Comments\n\nFRICTION: no uv\n"},
            "import fast-suite report", SINCE + timedelta(hours=2))
+    commit(agent, {"tickets/fast-suite.md": ticket("review", repos=("skilltree",))}, "fast-suite: name its repo",
+           SINCE + timedelta(hours=2, minutes=30))
     commit(agent, {"tickets/old.md": None}, "drop old", SINCE + timedelta(hours=3))
     return repo
 
@@ -329,7 +352,7 @@ def test_git_holds_only_the_periods_commits_and_its_tickets(tmp_path: Path, repo
     assert "BEFORE-THE-PERIOD" not in record
     assert "## Reverts (1)" in record
     assert "- fast-suite (" in record.split("### Filed")[1].split("###")[0]
-    assert "proposed → review" in record
+    assert "### Status changes (1)" in record and "proposed → review" in record, "an edit that keeps the status is none"
     assert "- old (" in record.split("### Deleted")[1]
     assert "FRICTION: no uv" in record
     assert "file old" not in record

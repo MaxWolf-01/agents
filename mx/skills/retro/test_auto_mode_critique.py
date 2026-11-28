@@ -60,6 +60,14 @@ def test_the_critique_reads_the_proposed_entries_beside_the_shipped_defaults_alo
     assert "The rule has no consent bar." in written and "Analyzing" not in written
 
 
+def test_a_profile_with_no_credentials_file_runs_the_critique_without_one(tmp_path: Path, saw: Path) -> None:
+    """A host whose claude logs in from the environment, as a worker host's does, keeps no credentials file."""
+    (tmp_path / "profile" / ".credentials.json").unlink()
+    status, written = critique(tmp_path / "run", {"allow": [ENTRY]}, "The rule has no consent bar.")
+
+    assert status == 0 and "The rule has no consent bar." in written
+    assert (saw / "credentials").read_text() == ""
+
 @pytest.mark.parametrize("says", ["No critique was generated.", ""])
 def test_a_critique_that_printed_none_is_written_as_none_and_fails(tmp_path: Path, saw: Path, says: str) -> None:
     status, written = critique(tmp_path / "run", {"allow": [ENTRY]}, says)
