@@ -203,8 +203,6 @@ def parse_fields(body: str) -> dict[str, str]:
         m = re.match(r"^- \*\*([^*]+?)\*\*(.*)$", line)
         if m:
             name = re.split(r"[ (,]", m.group(1).strip(), maxsplit=1)[0]
-            if m.group(1).strip().lower().startswith("cause and proposal"):
-                name = "Cause"
             if m.group(1).strip().lower().startswith("code lens"):
                 name = "Code lens"
             current = name
