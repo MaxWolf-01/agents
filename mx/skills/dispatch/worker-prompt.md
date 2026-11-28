@@ -97,7 +97,7 @@ A stuck browser is killed with `browsers kill`, which takes the browsers your ru
 
 The Makefile carries the project's standard commands: read it before running tests, type checks or servers.
 
-`uv` is the only tool you need for a Python project, and dependencies change only through `uv add` / `uv remove`. Python CLIs use tyro, and `/mx:tyro-cli` is loaded before writing one.
+`uv` is the only tool you need for a Python project, and dependencies change only through `uv add` / `uv remove`. Python CLIs use tyro, and `/mx:cli` is loaded before writing or changing a CLI in any language.
 
 - Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`.
 - Prefer it over raw curl or the webfetch tool for anything you read yourself: webfetch summarizes the page instead of giving it to you, which suits a very long noisy page and almost nothing else.

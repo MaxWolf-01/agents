@@ -166,6 +166,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`/mx:benchmark-checklist`](skills/benchmark-checklist/SKILL.md) | vet a perf measurement before reporting or acting on it |
 | [`/mx:bloat-audit`](skills/bloat-audit/SKILL.md) | whole-repo over-engineering audit: what to delete, simplify or replace |
 | [`/mx:changelog`](skills/changelog/SKILL.md) | update CHANGELOG.md with what changed since the last release |
+| [`/mx:cli`](skills/cli/SKILL.md) | command lines agents and programs drive, in any language; Python's tyro and `uv run` scripts |
 | [`/mx:codebase-design`](skills/codebase-design/SKILL.md) | the deep-module vocabulary: interfaces, seams, depth |
 | [`/mx:dependabot-triage`](skills/dependabot-triage/SKILL.md) | Dependabot alerts: real impact or noise |
 | [`/mx:diagnosing-bugs`](skills/diagnosing-bugs/SKILL.md) | the diagnosis loop for hard bugs and regressions |
@@ -183,7 +184,6 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`show/struktogramm`](skills/show/struktogramm/SKILL.md) | a procedure drawn as a Nassi-Shneiderman diagram; reached from `/mx:show`, not invoked by name |
 | [`/mx:testing`](skills/testing/SKILL.md) | what makes a test worth keeping, and the fast suite against the full-path checks |
 | [`/mx:to-questionnaire`](skills/to-questionnaire/SKILL.md) | turn a decision someone else must answer into a questionnaire |
-| [`/mx:tyro-cli`](skills/tyro-cli/SKILL.md) | Python CLIs with tyro, and `uv run` scripts |
 | [`/mx:unslop`](skills/unslop/SKILL.md) | the writing-for-humans pass over a file, a diff or a message |
 | [`/mx:verify`](skills/verify/SKILL.md) | make a change fully verifiable |
 | [`/mx:wait-what`](skills/wait-what/SKILL.md) | that did not land; re-pitch it in plain language |

@@ -1,16 +1,8 @@
----
-name: tyro-cli
-description: "Python CLIs with tyro, and PEP 723 scripts for `uv run`. Use when writing or editing any Python script that takes command-line arguments, or making a script runnable with `uv run`."
----
-
-# CLI Scripts with tyro
+# Python CLIs: tyro
 
 All Python CLI scripts use tyro for argument parsing, never argparse, click, or fire.
 
-## Core Principles
-
-1. **`--help` is the documentation.** Every script carries a module docstring with usage examples and a help string on every argument, so nobody running `--help` needs to read the source.
-2. **PEP 723 inline metadata** for standalone scripts: declare tyro and the other dependencies inline, so `uv run` runs the script without project setup. A script inside a project whose pyproject.toml already depends on tyro needs none.
+Standalone scripts declare tyro and their other dependencies as PEP 723 inline metadata, so `uv run` runs them without project setup. A script inside a project whose pyproject.toml already depends on tyro needs none.
 
 ## PEP 723 Inline Dependencies
 
@@ -66,28 +58,11 @@ if __name__ == "__main__":
     args = tyro.cli(Args, description=__doc__)
 ```
 
-### Subcommands, nested configs, machine output
+### Subcommands and nested configs
 
-- Subcommands, nested configs, positional or repeated args, a flag whose value is optional (`--image` or `--image FILE`), short aliases, the rest of `tyro.conf`: [PATTERNS.md](PATTERNS.md).
-- Output a program or an agent reads (`--plain`, `--json`, a JSON schema in `--help`): [OUTPUT.md](OUTPUT.md).
+Subcommands, nested configs, positional or repeated args, a flag whose value is optional (`--image` or `--image FILE`), short aliases, the rest of `tyro.conf`: [PYTHON-PATTERNS.md](PYTHON-PATTERNS.md).
 
 ## Documenting --help
-
-### Scope: the CLI, not the workflow
-
-`--help` describes the tool: what each flag accepts, what it rejects, what the tool does with it. Process (who runs it, in what order, what to do with the output) belongs to the skill or doc that owns the policy; a copy in a help string is the one nobody updates when the policy changes.
-
-```python
-# BAD: schema plus a process rule owned by the workflow doc
-notes: str = ""
-"""JSON notes file. Schema: {...}. Pick each id once, leave a gap when a note is dropped, never renumber."""
-
-# GOOD: what the flag accepts, and the constraint the loader enforces
-notes: str = ""
-"""JSON notes file. Schema: {...}. Ids must be unique."""
-```
-
-The test: would the sentence still hold for a caller using this tool in a different workflow? If not, it belongs in that workflow's document. Core Principle 1 means nobody must read the *source* to drive the tool, not that `--help` carries the process around it.
 
 ### Module Docstring → Program Description
 

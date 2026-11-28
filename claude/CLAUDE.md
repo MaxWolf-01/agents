@@ -150,7 +150,7 @@ Makefiles carry the standard commands in max's projects: read the Makefile befor
 `uv` is the only tool you need for Python projects:
 - In a project with a pyproject.toml, ONLY add / update deps via `uv add` / `uv remove`; `uv sync` installs them (plus the optional extras it needs, sometimes `--all-extras`).
 - Type check with `make check` where the Makefile has it, else `uvx ty@latest check .`.
-- Python CLIs use tyro, never argparse/click/fire, and **`/mx:tyro-cli` is loaded before writing one** -- it carries gotchas (shebangs, PEP 723, docstring formatting) that are easy to get wrong. Reach for a CLI for anything you might run more than once or want to ablate flags on: proper infrastructure for investigations, visualizations and experiments saves time and attention.
+- Python CLIs use tyro, never argparse/click/fire, and **`/mx:cli` is loaded before writing or changing a CLI in any language** -- it carries what output agents parse needs, and Python's gotchas (shebangs, PEP 723, docstring formatting), both easy to get wrong. Reach for a CLI for anything you might run more than once or want to ablate flags on: proper infrastructure for investigations, visualizations and experiments saves time and attention.
 
 - Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`.
 - Prefer it over raw curl or the webfetch tool for anything you read yourself: webfetch summarizes the page instead of giving it to you, which suits a very long noisy page and almost nothing else.
