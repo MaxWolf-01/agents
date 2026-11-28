@@ -30,9 +30,13 @@ The second half of BAD is a process rule owned by the workflow doc; GOOD keeps w
 
 A CLI emits JSON and leaves other formats to the consumer's `jq` (`@csv`, `@tsv`), rather than building in converters. Its consumers are callers the repo cannot see, so an output flag stays whether or not anything in the tree passes it today.
 
+### Default output: for a person
+
+A command's default output is styled for a person at a terminal: one accent colour plus dim secondary text, status words in a small fixed palette, columns aligned to the terminal's width, a summary line, and errors that name the fix. It turns plain when stdout is not a terminal, under `--plain`, and when `NO_COLOR` is set.
+
 ### `--plain`: terse, undecorated text
 
-Compact text (TSV, plain prose) with no progress bars, unicode boxes, color codes or other decoration, for a consumer that wants readable text without the chrome. `--plain` covers every output path: tables, progress indicators, summaries. The default output stays rich, for humans.
+Compact text (TSV, plain prose) with no progress bars, unicode boxes, color codes or other decoration, for a consumer that wants readable text without the chrome. `--plain` covers every output path: tables, progress indicators, summaries.
 
 ### `--json`: structured data
 
