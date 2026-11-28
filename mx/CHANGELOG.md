@@ -1,3 +1,8 @@
+## 1.0.147
+
+- Skill texts stop contradicting themselves in fourteen places
+  Two plain errors, ten contradictions and three drifted passages across the mx skills are settled, one commit per row, as max ruled them row by row (2026-11-28). The github skill's publishing gate goes by who reads the repo: a text for a repo outside max's account and organizations waits for his yes, his own and his organizations' are filed without asking, a PR as a draft. A question offers the options on the Pareto frontier of the space an expert would map, in grilling, the session page's rules and PRINCIPLES.md 6, where each said "options you would defend"; a handed-off question carries no recommendation. Theoretical Dependabot alerts stay open. House style no longer prescribes a title, meta and lead to open a page, labels are sentence case with no lowercase exception, and its Tailwind block states the rule that derives the token lines instead of listing them. The restore-sessions skill is deleted with its scanner and the scanner's test, which nothing else ran. Smaller: code-review no longer says reports die with the worktree, retro names improve-codebase-architecture's Grilling step, dispatch's unrecoverable-session case drops "context-exhausted", a cross-cutting bar gets one dashed arrow, the changelog example is past tense, tracker says trunk.
+
 ## 1.0.146
 
 - A session-page card keeps a wide table inside itself
