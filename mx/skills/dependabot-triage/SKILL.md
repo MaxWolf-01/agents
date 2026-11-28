@@ -42,8 +42,8 @@ gh api -X PATCH repos/{owner}/{repo}/dependabot/alerts/{number} \
   -f dismissed_comment="<one-sentence reason>"
 ```
 
-Valid dismiss reasons: `fix_started`, `inaccurate`, `no_bandwidth`, `not_used`, `tolerable_risk`. Use `not_used` for tree-shaken/build-only, `tolerable_risk` for theoretical.
+Valid dismiss reasons: `fix_started`, `inaccurate`, `no_bandwidth`, `not_used`, `tolerable_risk`. Use `not_used` for tree-shaken/build-only.
 
-**Keep open** Exploitable and Theoretical alerts, and summarize what updating would involve for each.
+**Keep open** Exploitable and Theoretical alerts, and summarize what updating would involve for each. A Theoretical verdict changes as the code or the advisory does, and a dismissed alert reopens only by hand.
 
 **Always ask for confirmation before dismissing.** Present the table, get a yes, then dismiss.
