@@ -474,7 +474,7 @@ VIEW_JS = r"""
 # sit outside its layers and so win over its base rules. `${columns}` is where PAGE puts the widths
 # of a row's fixed columns (board.columns).
 TOKENS = Path(__file__).resolve().parent.parent / "house-style" / "tokens.css"
-STYLE = TOKENS.read_text().replace("$", "$$") + r"""
+STYLE = TOKENS.read_text() + r"""
   /* The type roles in tokens.css are for a page of prose; a board sets its own below. --muted goes
      darker than the house value, which is a day-scheme readability fix: the board's small text is
      read on parchment at 100% zoom. */
