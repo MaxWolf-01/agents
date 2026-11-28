@@ -36,7 +36,7 @@ from session_checks import (
 )
 from session_page import (
     ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block, chat_path,
-    RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, write_page, writes,
+    RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
 NOW = datetime(2026, 9, 23, 2, 30)  # the clock the page is rendered against, so two renders compare
@@ -871,6 +871,13 @@ def test_a_write_call_that_names_no_path_writes_no_file() -> None:
              {"type": "tool_use", "name": "Edit", "input": {"file_path": "/s/turns/01.md"}}]
     entries = [{"type": "assistant", "timestamp": "2026-09-23T01:30:00.000Z", "message": {"content": calls}}]
     assert [str(path) for _, path in writes(entries)] == ["/s/turns/01.md"]
+
+
+
+def test_a_prompt_with_no_time_is_none_the_page_can_place() -> None:
+    entries = [{"type": "user", "message": {"role": "user", "content": "placed"}, "timestamp": "2026-09-23T01:00:00.000Z"},
+               {"type": "user", "message": {"role": "user", "content": "unplaced"}}]
+    assert [text for _, text in said(entries)] == ["placed"]
 
 
 def test_a_to_do_waits_at_the_top_until_a_later_record_clears_it(tmp_path: Path) -> None:

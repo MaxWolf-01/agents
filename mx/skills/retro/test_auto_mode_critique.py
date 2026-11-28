@@ -68,6 +68,7 @@ def test_a_profile_with_no_credentials_file_runs_the_critique_without_one(tmp_pa
     assert status == 0 and "The rule has no consent bar." in written
     assert (saw / "credentials").read_text() == ""
 
+
 @pytest.mark.parametrize("says", ["No critique was generated.", ""])
 def test_a_critique_that_printed_none_is_written_as_none_and_fails(tmp_path: Path, saw: Path, says: str) -> None:
     status, written = critique(tmp_path / "run", {"allow": [ENTRY]}, says)

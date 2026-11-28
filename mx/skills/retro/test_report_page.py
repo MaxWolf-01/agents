@@ -312,8 +312,10 @@ def test_a_grouped_bullet_is_an_entry_per_id_it_names_under_its_headings_state(g
 
 
 def test_a_dismissed_line_with_no_id_is_known_by_its_words_and_a_repeat_by_its_rank(grouped: Path) -> None:
+    """A9 ranks first, so the repeat is third in its section and second of its words."""
+    (grouped / "retro/report.md").write_text(GROUPED_FIRST)
     page, _ = rendered(grouped)
-    assert [a for a in rows(page) if a.startswith("d-")] == ["d-pages-that-explain-themselves", "d-pages-that-explain-themselves-2"]
+    assert [a for a in rows(page) if a.startswith("d-")] == ["d-pages-that-explain-themselves", "d-pages-that-explain-themselves-3"]
 
 
 def test_an_entry_named_in_the_top_recommendation_is_marked_on_its_row(grouped: Path) -> None:

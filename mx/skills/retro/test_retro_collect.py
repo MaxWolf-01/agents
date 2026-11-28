@@ -141,7 +141,7 @@ def test_a_digest_marks_what_max_did_to_a_turn_and_what_the_harness_did_to_it(tm
 
 def test_a_digest_draws_no_line_for_what_claude_code_writes_beside_the_conversation(tmp_path: Path, projects: Path) -> None:
     """The entry shapes Claude Code 2.1.3xx writes that are no turn of the conversation: bookkeeping lines
-    with no cwd, version or time, a synthetic assistant message, thinking, a stop hook that let the turn end,
+    with no cwd, version or time, an assistant line with no time, a synthetic assistant message, thinking, a stop hook that let the turn end,
     and attachments the digest has no use for."""
     t = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=1)).says("build the parser")
     t.add({"type": "queue-operation", "operation": "enqueue", "cwd": None, "version": None})
@@ -152,13 +152,18 @@ def test_a_digest_draws_no_line_for_what_claude_code_writes_beside_the_conversat
     t.add({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": []}})
     t.add({"type": "system", "subtype": "stop_hook_summary", "preventedContinuation": False, "hookErrors": []})
     t.add({"type": "attachment", "attachment": {"type": "skill_listing", "content": "SKILLS-MARKER"}})
+    t.add({"type": "assistant", "timestamp": None, "message": {"model": "claude-opus-5-5", "role": "assistant", "content": [
+        {"type": "tool_use", "id": "toolu_untimed", "name": "Read", "input": {"file_path": "/home/u/repos/untimed/a.py"}}]}})
     t.answers("Done.")
 
     digest = (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
 
     assert "models: claude-opus-5-5\n" in digest and "claude code: 2.1.300\n" in digest
     assert [line for line in digest.splitlines() if line.startswith("[")] == \
-        [f"[{(SINCE + timedelta(days=1, minutes=1)):%H:%M}] MAX: build the parser", f"[{(SINCE + timedelta(days=1, minutes=8)):%H:%M}] A: Done."]
+        [f"[{(SINCE + timedelta(days=1, minutes=1)):%H:%M}] MAX: build the parser", f"[{(SINCE + timedelta(days=1, minutes=9)):%H:%M}] A: Done."]
+    assert "MARKER" not in digest
+    assert '→ Read {"file_path": "/home/u/repos/untimed/a.py"}' in digest, "a call with no time is listed, untimed"
+
 
 def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, projects: Path) -> None:
     mine = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=2)).says("ship it")

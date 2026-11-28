@@ -12,7 +12,7 @@ omit =
     */*_checks.py
     # The board's browser probes: test code of test_board_layout.py's full-path checks, run by Playwright.
     mx/skills/tracker/board_probe_*.py
-# A script the tests only run never sees its guard false: nothing imports it.
+# A script its tests only start as a process, as test_checkpoint.py starts checkpoint.py, never takes its guard's false side.
 partial_also =
     if __name__ == .__main__.:
 include_namespace_packages = true

@@ -1243,7 +1243,8 @@ def prompts(entries: list[dict]) -> list[tuple[datetime, str, object]]:
             content = entry["attachment"].get("prompt")
         else:
             continue
-        out.append((datetime.fromisoformat(entry["timestamp"]), entry.get("origin", {}).get("kind", "human"), content))
+        if "timestamp" in entry:
+            out.append((datetime.fromisoformat(entry["timestamp"]), entry.get("origin", {}).get("kind", "human"), content))
     return out
 
 

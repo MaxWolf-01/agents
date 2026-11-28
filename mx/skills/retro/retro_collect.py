@@ -507,7 +507,8 @@ def digest(transcript: Path, records: list[Path]) -> Digest | None:
                     put(at, f"A: {block['text'].strip()}")
                 elif block.get("type") == "tool_use":
                     calls[block.get("id", "")] = block.get("name", "?")
-                    paths.setdefault(at.date().isoformat(), set()).update(named_paths(block.get("input")))
+                    if at:
+                        paths.setdefault(at.date().isoformat(), set()).update(named_paths(block.get("input")))
                     put(at, f"→ {block.get('name', '?')} {json.dumps(block.get('input'), ensure_ascii=False)}")
                     called[block.get("id", "")] = len(lines) - 1
         elif kind == "system":
