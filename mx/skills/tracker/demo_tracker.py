@@ -748,10 +748,8 @@ def append(path: Path, text: str) -> None:
 
 def set_status(path: Path, status: str) -> None:
     lines = path.read_text().splitlines(keepends=True)
-    for i, line in enumerate(lines):
-        if line.startswith("status: "):
-            lines[i] = f"status: {status}\n"
-            break
+    at = next(i for i, line in enumerate(lines) if line.startswith("status: "))
+    lines[at] = f"status: {status}\n"
     path.write_text("".join(lines))
 
 

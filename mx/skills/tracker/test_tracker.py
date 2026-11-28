@@ -302,10 +302,12 @@ def test_the_comments_a_round_resolves_are_read_as_the_review_page_exports_them(
 
 
 def test_a_stray_bullet_under_questions_is_refused_rather_than_swallowed(tickets: Path, repo: Path) -> None:
-    path = ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Ask?** Its detail.\n- A note, not a question.\n")
+    """A bullet above the first question has no question to be read into, and is no refusal."""
+    path = ticket(tickets, "one-flow", "## Questions\n\n- Asked after the demo.\n- [D1] **Ask?** Its detail.\n- A note, not a question.\n")
     said = run(repo, "check", str(path))
     assert said.code == 1
     assert f"{path}:{line_of(path, 'A note, not')}: this bullet is read as part of the question above it" in said.out
+    assert f"{path}:{line_of(path, 'Asked after')}:" not in said.out
 
 
 def test_a_tag_runs_as_one_sequence_across_the_questions_and_the_closing_comments_details(tickets: Path, repo: Path) -> None:
@@ -351,11 +353,20 @@ def test_frontmatter_that_is_no_mapping_of_fields_is_refused_at_its_first_line(t
     assert said.code == 1 and f"{path}:1: " in said.out and "frontmatter" in said.out, said.said
 
 
+def test_a_refused_field_is_named_on_its_line_past_a_list_written_as_one_item_per_line(tickets: Path, repo: Path) -> None:
+    path = tickets / "one-flow.md"
+    path.write_text("---\nstatus: open\nrepos:\n  - skilltree\npriority: 1\nsize: M\nparent: map-columns\n---\n\n# One flow\n\n## Brief\n\nWhat one-flow is, cold.\n")
+    said = run(repo, "check", str(path))
+    assert said.code == 1 and f"{path}:7: `parent: map-columns` names no ticket" in said.out, said.said
+
+
 def test_a_parent_that_closes_a_cycle_is_refused(tickets: Path, repo: Path) -> None:
     ticket(tickets, "one-flow", parent="map-columns")
     ticket(tickets, "map-columns", parent="one-flow")
     said = run(repo, "check", str(tickets / "one-flow.md"))
     assert said.code == 1 and "closes a cycle" in said.out
+    read = tr.tracker_of(tickets)
+    assert [one.slug for one in tr.descendants("one-flow", read)] == ["map-columns"], "a walk down the tree it closes ends"
 
 
 def test_the_old_property_stamp_is_refused_with_the_citation_that_replaced_it(tickets: Path, repo: Path) -> None:
@@ -1588,13 +1599,14 @@ def test_p3_a_leaf_builds_on_an_unruled_sibling_only_once_it_is_merged(
 
 def test_a_finished_tree_a_live_ticket_cites_stays_until_the_citing_one_finishes_too(tickets: Path, repo: Path) -> None:
     ticket(tickets, "one-flow", "## Properties\n\n- P1 A ticket is read whole or refused.\n", status="done")
+    ticket(tickets, "csv-import", status="done")
     path = ticket(tickets, "map-columns", "## Acceptance criteria\n\n- [ ] `one-flow#P1` holds.\n", status="review",
                   **{"needs-user": "true"})  # done on the ruling, with no branch to merge
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "the tickets")
     said = run(repo, "retire")
     assert said.code == 0 and f"one-flow stays: cited at {path}:{line_of(path, 'one-flow#P1')}: one-flow#P1" in said.out
-    assert (tickets / "one-flow.md").exists()
+    assert (tickets / "one-flow.md").exists() and "retired csv-import, 1 ticket in all" in said.out
 
     assert run(repo, "set", "map-columns", "status=done").code == 0
     assert run(repo, "retire").code == 0
@@ -1661,12 +1673,28 @@ def test_an_edge_reads_a_retired_ticket_only_where_it_was_done_and_only_as_a_blo
     git(repo, "commit", "-q", "-m", "gone")
     tickets.mkdir(parents=True, exist_ok=True)  # git takes the emptied directories with the last file
     waits = ticket(tickets, "export-rows", **{"blocked-by": "[map-columns, parse-rows]"})
+    also = ticket(tickets, "csv-import", **{"blocked-by": "[map-columns]"})
     under = ticket(tickets, "saved-views", parent="map-columns")
-    said = run(repo, "check", str(waits), str(under))
+    said = run(repo, "check", str(waits), str(also), str(under))
     assert said.code == 1
     assert "`blocked-by: parse-rows` names no ticket" in said.out + said.err
     assert "`blocked-by: map-columns` names no ticket" not in said.out + said.err
     assert "`parent: map-columns` names no ticket" in said.out + said.err
+
+
+def test_a_finished_tree_never_committed_leaves_with_no_commit(tickets: Path, repo: Path) -> None:
+    """Its files are in no commit, so their removal is none either, and whatever else is staged stays staged."""
+    ticket(tickets, "one-flow")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    ticket(tickets, "map-columns", status="done")
+    (repo / "staged.txt").write_text("someone else's\n")
+    git(repo, "add", "staged.txt")
+    said = run(repo, "retire")
+    assert said.code == 0 and "retired map-columns, 1 ticket in all" in said.out, said.said
+    assert not (tickets / "map-columns.md").exists()
+    assert git(repo, "log", "--format=%s").split("\n")[0] == "the tickets"
+    assert git(repo, "diff", "--cached", "--name-only").split() == ["staged.txt"]
 
 
 def test_a_new_ticket_cannot_take_a_retired_ones_slug(tickets: Path, repo: Path) -> None:
@@ -1848,10 +1876,12 @@ def test_two_files_that_claim_one_slug_are_refused_by_name(tickets: Path, repo: 
     (tickets / "saved-views").mkdir()
     for feature in ("csv-import", "saved-views"):
         ticket(tickets / feature, "spec")
+    ticket(tickets, "one-flow")
     git(repo, "add", "-A")
     said = run(repo, "check")
     assert said.code == 1
     assert said.out.count("two files claim the slug spec") == 2, said.out
+    assert "one-flow.md" not in said.out, "a ticket of its own slug is no party to the claim"
     assert said.out.count("a spec is dropped") == 2, "and each is refused as the top-level ticket it becomes"
 
 
@@ -2074,11 +2104,13 @@ def test_retiring_takes_what_the_ticket_owns_in_the_agent_repo(split: Path) -> N
     """A ticket writes its links from the code repo's root, `agent/research/...`, and the agent repo
     is rooted one directory down: what it owns is found either way."""
     tickets = split / "agent" / "tickets"
-    ticket(tickets, "one-flow", "Its detail is in `agent/research/one-flow.md`.", status="done")
+    ticket(tickets, "one-flow", "Its detail is in `agent/research/one-flow.md`, beside `agent/research/rows.md`.", status="done")
+    ticket(tickets, "csv-import", "It reads `agent/research/rows.md` too.")
     (split / "agent" / "show" / "one-flow").mkdir(parents=True)
     (split / "agent" / "show" / "one-flow" / "walkthrough").write_text("#!/bin/sh\necho one\n")
     (split / "agent" / "research").mkdir()
     (split / "agent" / "research" / "one-flow.md").write_text("what it found\n")
+    (split / "agent" / "research" / "rows.md").write_text("what both read\n")
     git(split / "agent", "add", "-A")
     git(split / "agent", "commit", "-q", "-m", "one-flow, with what it owns")
 
@@ -2090,6 +2122,7 @@ def test_retiring_takes_what_the_ticket_owns_in_the_agent_repo(split: Path) -> N
     kept.unlink()
     for gone in ("tickets/one-flow.md", "show/one-flow/walkthrough", "research/one-flow.md"):
         assert not (split / "agent" / gone).exists(), f"{gone} stayed"
+    assert (split / "agent" / "research" / "rows.md").is_file(), "a note a ticket that stays links stays with it"
     assert sorted(git(split / "agent", "show", "--name-only", "--format=%s", "HEAD").split()) == sorted([
         "retire", "one-flow:", "finished", "research/one-flow.md", "show/one-flow/walkthrough", "tickets/one-flow.md"]), \
         "every removal in one commit of its own"
