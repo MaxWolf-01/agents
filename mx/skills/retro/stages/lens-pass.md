@@ -40,7 +40,7 @@ You read the code of the repos named above through one code lens, starting from 
 - **In flight**: the ticket in flight that already takes it up, where one does. The candidate then cites that ticket, and proposes nothing beside it.
 - **Standing**: the id of the candidate in `previous/current.md` it is, where it is one, so it is rechecked under that id. One max dismissed comes back only on evidence dated after his verdict, which it names.
 
-Write `{{run}}/lens-pass/<code lens>.md`: the candidates in order of impact, then a line on where you looked. A code lens that finds nothing gets that line alone. Reply with the file's path alone.
+Write `{{run}}/lens-pass/<code lens>.md`: the candidates in the order of REPORT.md's weighing, then a line on where you looked. A code lens that finds nothing gets that line alone. Reply with the file's path alone.
 
 ## The code lenses
 

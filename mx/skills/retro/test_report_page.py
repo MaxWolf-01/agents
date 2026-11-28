@@ -58,7 +58,13 @@ SECOND = """# Workflow retro: agents
 
 Run 2026-10-19, over 2026-10-12 to 2026-10-19. ids: F3, A1
 
-## Findings
+## Findings and candidates
+
+### A1 Fold the hub's two servers into one
+
+- **Code lens**: architecture
+- **Files**: `container-hub`
+- **State**: live
 
 ### F1 The suite is slow
 
@@ -72,14 +78,6 @@ Run 2026-10-19, over 2026-10-12 to 2026-10-19. ids: F3, A1
 - **Area**: jarvis
 - **State**: live
 - **Cause**: `mx/skills/tracker/tracker.py:9`
-
-## Candidates
-
-### A1 Fold the hub's two servers into one
-
-- **Code lens**: architecture
-- **Files**: `container-hub`
-- **State**: live
 
 ### A2 Name the area beside every id
 
@@ -124,6 +122,18 @@ def test_the_overview_has_one_row_per_entry_whose_element_carries_its_id(agent: 
     page, _ = rendered(agent)
     homes = re.findall(r'<a class="row" id="([^"]+)"', page)
     assert sorted(homes) == ["a1", "a2", "d-pages-that-explain-themselves", "d-retro-comments-in-the-board", "f1", "f3"]
+
+
+def test_findings_and_candidates_are_listed_in_one_weighing_order_and_grouped_by_kind(agent: Path) -> None:
+    """SECOND puts a candidate above the findings, as REPORT.md's weighing may."""
+    page, _ = rendered(agent)
+    flat = page[page.index('id="v-flat"'):]
+    rows = re.findall(r'<span class="rk"[^>]*>(\d+)</span><span class="id">(\w*)</span>', flat)
+    assert rows[:4] == [("1", "A1"), ("2", "F1"), ("3", "F3"), ("4", "A2")]
+    grouped = page[page.index('id="v-grouped"'):page.index('id="v-flat"')]
+    sections = re.findall(r'<h2 class="sec">(\w+)', grouped)
+    assert sections == ["Findings", "Candidates", "Dismissed"]
+    assert grouped.index('id="f3"') < grouped.index('id="a1"')
 
 
 def test_what_changed_is_derived_entry_by_entry_against_the_previous_committed_version(agent: Path) -> None:

@@ -16,7 +16,7 @@ A session that hears max rule on a finding or candidate writes the verdict into 
 
 Just before that commit, look for a run in flight, `pgrep -af '[r]etro_run'`: it read the report when it began, and leaves its own uncommitted when the report changes under it. While one runs, hold the verdicts until it ends, then write them into the report as it then stands.
 
-- **Dismissed**: the finding leaves Findings, or the candidate Candidates, for a line under Dismissed.
+- **Dismissed**: the finding or candidate leaves Findings and candidates for a line under Dismissed.
 - **Amended**: the finding is rewritten as he said, and its History gains `amended by max <date>: "<his words>"`.
 - **Taken up**: its State becomes `taken up as <ticket>`, and its History gains `taken up as <ticket> <date>`, one entry per ticket filed.
 - **A candidate the report lacks**, from a session's own architecture scan, enters it under the next id, with its verdict where max ruled on it: `A<n+1>` for the `ids:` line's `A<n>`. The session raises the `ids:` line to that id.
@@ -33,7 +33,7 @@ The page saves each comment max types on an entry beside it, in `retro/report.ht
 
 ## The weighing
 
-It orders the findings and decides what a run reports, loosely, on four things together:
+It orders the findings and candidates, together in one list, and decides what a run reports, loosely, on four things together:
 
 1. **What the friction costs**: time and energy, max's first.
 2. **What preventing it costs to keep**: code, prose and workflow machinery carry upkeep for as long as they live; a one-time cost amortizes.
@@ -42,7 +42,7 @@ It orders the findings and decides what a run reports, loosely, on four things t
 
 Deletions and narrowings come first. A defect class that recurs gets the shape of the code that would make it impossible to write, where one would, and otherwise the check a tool could make, weighed like any other fix. A correction of a fact, an agent lacking what max had to tell it, enters as a finding once its class recurs; seen once, it goes under Watched. A pattern rooted in the model's own habit, with no line to delete, is reported as that, with what was tried. A count backs a finding and is never a number a later run tries to move.
 
-A candidate is weighed the same way; its **Weighing**, or an architecture candidate's impact, orders the Candidates section.
+A candidate is weighed the same way, on what the friction its change removes costs, max's first: an architecture candidate's impact is part of that cost, not its order. A candidate's evidence of weeks can rank it above a finding of a few days, and a finding max meets above a candidate only agents meet.
 
 ### What is already written
 
@@ -65,9 +65,9 @@ Run <date of the period's end>, over <start> to <end>. ids: F<highest>, A<highes
 
 The one proposal to act on first, and why it wins the weighing.
 
-## Findings
+## Findings and candidates
 
-In order of the weighing.
+Every finding and candidate, in the order of the weighing. A finding:
 
 ### F<n> <what the friction is, in plain words>
 
@@ -81,9 +81,7 @@ In order of the weighing.
 - **History**: first seen <date>; held in the runs of <dates>; taken up as <ticket> <date>; landed <sha> <date>; held or back; answered C<n> <date>: <what the run did with it>
 - **Artefacts**, where one exists: each by its path from the agent repo's root (`show/<slug>/before-after.svg`); the page shows an image or a page in the entry's sheet and links anything else
 
-## Candidates
-
-What the lens pass proposes for the code, every code lens's together, in order of impact. Each `### A<n> <the change it proposes>`:
+A candidate, what the lens pass proposes for the code, of any code lens, is `### A<n> <the change it proposes>`:
 
 - **Code lens**: the section of `stages/lens-pass.md`'s The code lenses it came from
 - **Area**, as a finding's
