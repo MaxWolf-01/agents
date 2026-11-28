@@ -8,6 +8,7 @@ a criterion's checkbox included (board.ticked).
 
 import html
 from dataclasses import dataclass
+from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING, Literal
 
@@ -469,28 +470,16 @@ VIEW_JS = r"""
 """
 
 
-# The page's stylesheet: the house tokens, then the board's own rules. `${columns}` is where PAGE
-# puts the widths of a row's fixed columns (board.columns).
-STYLE = r"""  /* The house tokens, copied from mx/skills/house-style/tokens.css: colours as light-dark() pairs,
-     the fonts, and the base rules. The type roles there are for a page of prose; a board sets its
-     own below. --muted goes darker than the house value, which is a day-scheme readability fix:
-     the board's small text is read on parchment at 100% zoom. */
+# The page's stylesheet: the house tokens as tokens.css has them, then the board's own rules, which
+# sit outside its layers and so win over its base rules. `${columns}` is where PAGE puts the widths
+# of a row's fixed columns (board.columns).
+TOKENS = Path(__file__).resolve().parent.parent / "house-style" / "tokens.css"
+STYLE = TOKENS.read_text().replace("$", "$$") + r"""
+  /* The type roles in tokens.css are for a page of prose; a board sets its own below. --muted goes
+     darker than the house value, which is a day-scheme readability fix: the board's small text is
+     read on parchment at 100% zoom. */
   :root {
-    color-scheme: light dark;
-    --ground: light-dark(#f4e4cd, #14110e);
-    --ground-2: light-dark(#eddabe, #1b1713);
-    --edge: light-dark(#cfbca3, #463f37);
     --muted: light-dark(#4c443c, #b0a89e);
-    --body: light-dark(#37261d, #ede3d2);
-    --strong: light-dark(#22140b, #faf2dc);
-    --accent: light-dark(#426724, #75a252);
-    --accent-2: light-dark(#674806, #cdb78a);
-    --wash: light-dark(rgb(66 103 36 / 0.16), rgb(117 162 82 / 0.22));
-    --wash-ink: color-mix(in srgb, var(--muted) 6%, transparent);
-    --mark: light-dark(rgb(168 139 81 / 0.35), rgb(205 183 138 / 0.35));
-    --font-body: "Newsreader", Georgia, serif;
-    --font-mono: "IBM Plex Mono", ui-monospace, monospace;
-    --radius: 6px;
     --topbar-h: 52px;  /* measured once the bar is laid out, since it wraps on a narrow window */
     /* one character of a mark: the marks are monospace at .78rem, and IBM Plex Mono advances .6em,
        with the rest the slack a fallback mono needs */
@@ -498,8 +487,6 @@ STYLE = r"""  /* The house tokens, copied from mx/skills/house-style/tokens.css:
   }
   /* the row's fixed columns, each as wide as the widest mark that lands in it (board.columns) */
 ${columns}
-  [data-theme="day"] { color-scheme: light; }
-  [data-theme="night"] { color-scheme: dark; }
 
   /* The callout hues of mwolf.dev: what a row asks wears one each, the priority ramps on the
      first, a question's tag takes the same rose as the answer it waits for, and the user's time
