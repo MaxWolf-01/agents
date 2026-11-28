@@ -42,7 +42,7 @@ Add the changes the existing changelog does not yet hold, to the "Unreleased" se
 ## 2.13.0
 
 * Added multi-key support to the `|sort` filter.  #827
-* Fix `not undefined` with strict undefined behavior.  #838
+* Fixed `not undefined` with strict undefined behavior.  #838
 * Added support for free threading Python.  #841
 
 ## 2.12.0
