@@ -320,7 +320,8 @@ def slug(text: str) -> str:
 
 
 # The sections that hold findings and candidates: the one REPORT.md's shape has, in the weighing's
-# order, and the two a report kept before it, which the report's git history still holds.
+# order, and the two it had before. A report not yet rewritten by a run holds the two, and so does
+# the previous committed version that What changed and each timeline compare against.
 ENTRY_SECTIONS = ("Findings and candidates", "Findings", "Candidates")
 
 

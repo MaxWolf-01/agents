@@ -124,35 +124,42 @@ def test_the_overview_has_one_row_per_entry_whose_element_carries_its_id(agent: 
     assert sorted(homes) == ["a1", "a2", "d-pages-that-explain-themselves", "d-retro-comments-in-the-board", "f1", "f3"]
 
 
+def views(page: str) -> tuple[str, str]:
+    """The grouped view and the report-order view."""
+    return page[page.index('id="v-grouped"'):page.index('id="v-flat"')], page[page.index('id="v-flat"'):]
+
+
+def ranked_rows(view: str) -> list[tuple[str, str]]:
+    return re.findall(r'<span class="rk"[^>]*>(\d+)</span><span class="id">(\w*)</span>', view)
+
+
+def section_labels(view: str) -> list[str]:
+    return re.findall(r'<h2 class="sec">([^<]+?) <span class="n">', view)
+
+
 def test_findings_and_candidates_are_listed_in_one_weighing_order_and_grouped_by_kind(agent: Path) -> None:
     """SECOND puts a candidate above the findings, as REPORT.md's weighing may."""
-    page, _ = rendered(agent)
-    flat = page[page.index('id="v-flat"'):]
-    rows = re.findall(r'<span class="rk"[^>]*>(\d+)</span><span class="id">(\w*)</span>', flat)
-    assert rows[:4] == [("1", "A1"), ("2", "F1"), ("3", "F3"), ("4", "A2")]
-    grouped = page[page.index('id="v-grouped"'):page.index('id="v-flat"')]
-    sections = re.findall(r'<h2 class="sec">(\w+)', grouped)
-    assert sections == ["Findings", "Candidates", "Dismissed"]
+    grouped, flat = views(rendered(agent)[0])
+    assert ranked_rows(flat)[:4] == [("1", "A1"), ("2", "F1"), ("3", "F3"), ("4", "A2")]
+    assert section_labels(flat) == ["Findings and candidates", "Dismissed"]
+    assert section_labels(grouped) == ["Findings", "Candidates", "Dismissed"]
     assert grouped.index('id="f3"') < grouped.index('id="a1"')
 
 
-def test_a_grouped_block_in_the_one_list_keeps_the_rank_and_takes_each_kind_from_its_id() -> None:
-    report = """# Workflow retro: agents
-
-## Findings and candidates
-
-### F1 The suite is slow
-
-- **State**: live
-
-### A27, F9: unchanged, low
+def test_a_grouped_block_in_the_one_list_keeps_the_rank_and_takes_each_kind_from_its_id(agent: Path) -> None:
+    report = agent / "retro/report.md"
+    report.write_text(SECOND.replace("## Dismissed", """### A27, F9: unchanged, low
 
 - **A27** Drop the board's dead flag (bloat). Still holds.
 - **F9** Workers miss the worklog (agents). Seen once more.
-"""
-    *_, entries = report_page.parse(report)
-    assert [(e.id, e.kind, e.rank) for e in entries] == [("F1", "finding", 1), ("A27", "candidate", 2), ("F9", "finding", 3)]
-    assert report_page.full_report("", "", "", report_page.split_sections(report)[1], entries, {"F1", "A27", "F9"}).count('class="entry"') == 3
+
+## Dismissed"""))
+    page, _ = rendered(agent)
+    grouped, flat = views(page)
+    assert ranked_rows(flat)[:6] == [("1", "A1"), ("2", "F1"), ("3", "F3"), ("4", "A2"), ("5", "A27"), ("6", "F9")]
+    candidates = grouped.index('<h2 class="sec">Candidates')
+    assert grouped.index('id="f9"') < candidates < grouped.index('id="a27"')
+    assert 'id="full-a27"' in page and 'id="full-f9"' in page
 
 
 def test_what_changed_is_derived_entry_by_entry_against_the_previous_committed_version(agent: Path) -> None:
