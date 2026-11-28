@@ -9,8 +9,9 @@
 `assets/<name>.png`. The scheme arrives as the emulated system preference, the way a reader's does;
 the toggle button is hidden for the shot. The shot is of the body element, so the image is the
 figure's own height whatever the viewport. Each PNG goes through `compress.py` once written, and
-each figure's HTML is recorded beside its PNGs (`rendered_from.py`), with this script. A run renders
-only the figures `due()` names, so it rewrites only those an edit reached.
+each figure's HTML is recorded beside its PNGs (`rendered_from.py`), with this script and the house
+tokens it links. A run renders only the figures `due()` names, so it rewrites only those an edit
+reached.
 
 Examples:
 
@@ -36,6 +37,7 @@ RENDERER = Path(__file__)
 HERE = RENDERER.parent
 README = HERE.parents[1] / "mx" / "README.md"
 ASSETS = README.parent / "assets"
+TOKENS = README.parent / "skills" / "house-style" / "tokens.css"  # every figure here links it
 CHROMIUM = shutil.which("chromium")
 SCHEMES = {"light": "-light.png", "dark": ".png"}
 
@@ -85,7 +87,7 @@ def render(camera: Callable[[], ContextManager[Shoot]] | None = None) -> None:
             for scheme, suffix in SCHEMES.items():
                 shoot(html, scheme, ASSETS / (html.stem + suffix))
     for html in figures:
-        rendered_from.record(html.stem, RENDERER, RENDERER, html)  # an edit to this script redraws it too
+        rendered_from.record(html.stem, RENDERER, RENDERER, html, TOKENS)  # an edit to this script redraws it too
 
 
 @contextmanager

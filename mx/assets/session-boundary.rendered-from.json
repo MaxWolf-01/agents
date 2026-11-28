@@ -1,7 +1,8 @@
 {
   "renderer": "docs/figures/render.py",
   "sources": {
-    "docs/figures/render.py": "62393a1427fc565a171447e589f0301d0aac8406d4b85e6698251fd3d79c5a6a",
-    "docs/figures/session-boundary.html": "b6f19611791d689a9898e3cd1b8b29f807b162a0c54c017e17623813838224d4"
+    "docs/figures/render.py": "e80e1e0ee9ec5df37c2a4c30b1be6f1176218d627ba052e1677c9818e3ecdd15",
+    "docs/figures/session-boundary.html": "c4060bfaefd258f8c1f2e36a88ab8e147102571b94567d37f2acd710866a92d6",
+    "mx/skills/house-style/tokens.css": "0663c855055bae72235736a2f0ba5a451a9d900cbcd975de4fc9163f9db7c487"
   }
 }
