@@ -419,8 +419,8 @@ def test_a_session_with_only_chat_turns_and_no_session_record_renders_under_clau
     entries: list[dict], title: str, tmp_path: Path,
 ) -> None:
     """every-session-gets-a-page#P5: no session.md and no numbered record, one chat turn, and the
-    page renders it, titled as the hub's rail titles the session, with a resume command that
-    changes to the directory the session started in."""
+    page renders it, titled as the hub's rail titles the session, in the repo of the directory
+    the session started in."""
     directory = tmp_path / "agent" / "sessions" / FRESH
     at = datetime(2026, 10, 5, 9, 1, tzinfo=UTC)
     chat = chat_path(directory / "turns", at)
@@ -431,7 +431,7 @@ def test_a_session_with_only_chat_turns_and_no_session_record_renders_under_clau
     page = view_of(directory, said)
     assert page.session.title == title
     assert [row.key for row in page.rows] == [chat.stem]
-    assert page.resume == f"cd '/srv/help line' && claude --resume {FRESH}"
+    assert page.session.repo == Path("/srv/help line")
     rendered = render_session(directory, said, now=NOW)
     assert " 1 turn · 2026-10-05 · " in text_of(rendered)
     # a title Claude Code gave is text, whatever it holds, in the tab and as the page's heading
@@ -471,9 +471,9 @@ def test_each_run_of_turns_with_no_message_before_them_says_so_once(tmp_path: Pa
     assert [row.silence for row in view_of(directory, said).rows] == ["unanswered", "", "unanswered", ""]
 
 
-def test_a_session_whose_transcript_names_no_directory_resumes_from_the_repo_root(tmp_path: Path) -> None:
-    """With no session.md and no `cwd` in the transcript, the resume command changes to the root of
-    the repo the session's directory is in."""
+def test_a_session_whose_transcript_names_no_directory_runs_in_the_repo_root(tmp_path: Path) -> None:
+    """With no session.md and no `cwd` in the transcript, the session's repo is the root of the
+    repo its directory is in."""
     directory = tmp_path / "agent" / "sessions" / FRESH
     at = datetime(2026, 10, 5, 9, 1, tzinfo=UTC)
     chat = chat_path(directory / "turns", at)
@@ -481,7 +481,7 @@ def test_a_session_whose_transcript_names_no_directory_resumes_from_the_repo_roo
     chat.write_text(chat_record("On it.", at))
     said = tmp_path / "t.jsonl"
     said.write_text(json.dumps({k: v for k, v in STARTED.items() if k != "cwd"}) + "\n")
-    assert view_of(directory, said).resume == f"cd {tmp_path} && claude --resume {FRESH}"
+    assert view_of(directory, said).session.repo == tmp_path
 
 
 def test_a_session_record_with_no_turn_yet_renders_its_title_and_no_turn(worked_example: Path, transcript: Path) -> None:
@@ -502,8 +502,8 @@ def test_a_session_record_of_its_h1_alone_reads_as_one_with_frontmatter(worked_e
     before = view_of(worked_example, transcript)
     described.write_text(described.read_text().split("---\n", 2)[2])
     after = view_of(worked_example, transcript)
-    assert (after.session.title, after.session.id, after.session.repo, after.resume) == (
-        before.session.title, before.session.id, before.session.repo, before.resume)
+    assert (after.session.title, after.session.id, after.session.repo) == (
+        before.session.title, before.session.id, before.session.repo)
 
 
 AT = datetime(2026, 10, 5, 9, 1, tzinfo=UTC)

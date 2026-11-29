@@ -107,18 +107,14 @@ with sync_playwright() as pw:
         # the word that says so, over the id
         page.wait_for_function("document.querySelector('.copied-tip')?.textContent === 'copied'", timeout=5000)
         out["copied"] = page.evaluate("navigator.clipboard.readText()")
-        # the resume control: on the title's meta line, level with the time the page was rendered
-        out["resume_inline"] = page.evaluate('''(() => {
-            const r = document.getElementById("resume"), meta = r.closest(".intro > .v-meta")
-            if (!meta || !r.checkVisibility()) return false
-            const a = r.getBoundingClientRect(), b = meta.querySelector(".nowrap").getBoundingClientRect()
-            return Math.abs(a.top + a.height / 2 - (b.top + b.height / 2)) < 4 })()''')
-        page.click("#resume")
-        out["resume_clicked"] = page.evaluate("navigator.clipboard.readText()")
-        page.evaluate("navigator.clipboard.writeText('')")
-        page.keyboard.press("R")
-        page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')", timeout=5000)
-        out["resume_keyed"] = page.evaluate("navigator.clipboard.readText()")
+        # the title scrolls away with the turns: scrolled to the turns' end, it sits above the pane's top edge
+        out["title_scrolls"] = page.evaluate('''(() => {
+            const pane = document.getElementById("turns-pane"), intro = document.querySelector(".intro")
+            const top = intro.getBoundingClientRect().top
+            pane.scrollTop = pane.scrollHeight
+            const moved = top - intro.getBoundingClientRect().top
+            pane.scrollTop = 0
+            return pane.contains(intro) && moved > 0 })()''')
         out["chips"] = page.evaluate('''[...document.querySelectorAll("details.turn")].map((t) => [t.id,
             [...t.querySelectorAll(":scope > summary .chip-link")].filter((a) => a.checkVisibility()).map((a) => a.textContent)])''')
 
@@ -872,8 +868,7 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
     j and k walk the turns, marking the cursor's turn in the timeline (P5); 1 and 2 open the
     focused turn's first and second artefact, past the ticket file turn 04 links first, by clicking
     its link, and a number the turn has no artefact for opens nothing and says so. The key list
-    names the keys this page added (P6). The resume control sits on the title's meta line, and it
-    and R copy the resume command. o opens every turn and then closes them all (session-page-keys-and-sizes), and
+    names the keys this page added (P6). The title scrolls away with the turns. o opens every turn and then closes them all (session-page-keys-and-sizes), and
     Ctrl+Alt held shows each control's key over it, until it is let go."""
     page, root = rendered
     seen = probe(page, "keys")
@@ -889,13 +884,11 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
     assert seen["clicked"] == [str(root / ARTEFACTS[i]) for i in (2, 3, 1)]
     assert seen["toast"] == "turn 03 has no artefact 2"
     assert seen["copied"] == SESSION, "a click on the session id did not copy it whole"
-    assert seen["resume_inline"], "the resume control is not on the title's meta line"
-    resume = f"cd /home/max/repos/github/MaxWolf-01/agents && claude --resume {SESSION}"
-    assert (seen["resume_clicked"], seen["resume_keyed"]) == (resume, resume)
-    for keys in ("N", "n", "t 0 7", "[ ]", "q", "r", "c", "y", "Y", "R", "l", "o", "O", "Ctrl Alt"):
+    assert seen["title_scrolls"], "the title stays put while the turns scroll"
+    for keys in ("N", "n", "t 0 7", "[ ]", "q", "r", "c", "y", "Y", "l", "o", "O", "Ctrl Alt"):
         assert keys in seen["help"], f"the key list has no {keys}: {seen['help']}"
     assert (seen["o"], seen["oo"]) == ([True] * 4, [False] * 4), "o opens every turn, then closes every turn"
-    assert {"l", "?", "R", "N", "r"} <= set(seen["held"]), f"Ctrl+Alt held shows each control's key over it: {seen['held']}"
+    assert {"l", "?", "N", "r"} <= set(seen["held"]), f"Ctrl+Alt held shows each control's key over it: {seen['held']}"
     assert seen["let_go"] == []
 
 
@@ -989,7 +982,7 @@ def test_a_reload_with_a_turn_added_keeps_the_readers_place(long_session: tuple[
     assert seen["control_after"]["fresh"] is True and "13" in seen["control_after"]["text"], f"P3: {seen['control_after']}"
     assert seen["control_short_of_it"]["fresh"] is True, "P3: the control was cleared before turn 13 was in view"
     newest = seen["newest"]
-    assert newest["anchor"] == "t13" and newest["scrollTop"] <= 1 and "t13" in newest["open"], f"n: {newest}"
+    assert newest["anchor"] == "t13" and abs(newest["into"]) <= 7 and "t13" in newest["open"], f"n: {newest}"
     assert newest["control"]["fresh"] is False, "P3: turn 13 is in view and the control is still marked"
     arrived = seen["arrived"]
     assert arrived["anchor"] == "t03" and abs(arrived["into"]) <= 7 and "t03" in arrived["open"], f"P2: {arrived}"
@@ -1013,7 +1006,7 @@ def test_a_reader_caught_up_follows_a_new_turn_and_one_reading_back_stays(
     assert stayed["anchor"] == back["anchor"] and abs(stayed["into"] - back["into"]) <= 3, f"{back} became {stayed}"
     assert stayed["control"]["fresh"] is True and "chat" in stayed["control"]["text"], stayed["control"]
     newest = seen["newest"]
-    assert newest["anchor"].startswith("chat-") and newest["scrollTop"] <= 1, f"n: {newest}"
+    assert newest["anchor"].startswith("chat-") and abs(newest["into"]) <= 7, f"n: {newest}"
     assert newest["control"]["fresh"] is False, newest
 
 

@@ -763,12 +763,12 @@ def test_the_bar_names_the_account(
     assert text_of(shown) == "helferline"
 
 
-def test_the_short_name_shows_beside_the_resume_button_where_the_registry_has_the_session(
+def test_the_short_name_shows_in_the_bar_where_the_registry_has_the_session(
     worked_example: Path, transcript: Path, registry: Path
 ) -> None:
     """session-page-copies-the-session-id: no entry for the session, no name; an entry for another
     session, or one half written, names nothing; of two entries for this session, the one updated
-    last names it, beside the copy-resume button."""
+    last names it, in the bar."""
     name = lambda: view_of(worked_example, transcript).session.name
     assert name() == ""
     register(registry, 101, "11111111-2222-3333-4444-555555555555", "agents-12", updated=3)
@@ -777,8 +777,8 @@ def test_the_short_name_shows_beside_the_resume_button_where_the_registry_has_th
     register(registry, 103, SESSION, "agents-9", updated=1)
     register(registry, 104, SESSION, "agents-10", updated=2)
     assert name() == "agents-10"
-    shown = elements(render_session(worked_example, transcript, now=NOW), "resume|session-name")
-    assert text_of(shown["session-name"]) == "agents-10" and "resume" in shown, "the page shows the name the view holds"
+    shown = elements(render_session(worked_example, transcript, now=NOW), "session-name")
+    assert text_of(shown["session-name"]) == "agents-10", "the page shows the name the view holds"
 
 
 
