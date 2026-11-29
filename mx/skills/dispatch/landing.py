@@ -1,21 +1,34 @@
 #!/usr/bin/env python3
-"""What a ticket's round landed as, decided over the tickets and a reading of the repos' history:
-`dispatch` runs the commands around each decision, and this module makes none of them itself.
+"""What a ticket's round landed as, and what its review page shows, decided over the tickets and
+a reading of the repos' history: `dispatch` runs the commands around each decision, and this
+module makes none of them itself. Each subcommand reads a world on stdin, `tracker data`'s output
+with the repos beside it: `repos`, the listed repos by name, each `{"top": <checkout>}`, and `code`
+and `agent`, the two checkouts. It prints its decision as JSON; what it finds is said on stderr.
 
-    landing.py github <slug> <listed repo>... < world.json
+    landing.py github <slug> <listed repo>...
 
-prints, as JSON, what the ticket's `gh:` pull requests landed as in the unmerged listed repos
-named: each ticket's `diff:` where it changes, and the branches the pull requests carried, which
-`dispatch` then writes and deletes. world.json is `tracker data`'s output with one more key,
-`repos`, the listed repos by name, each `{"top": <checkout>}`. What it finds is said on stderr.
-Exit 1: world.json does not parse; a pull request it could not read, or a branch holding commits
-its pull request did not carry, is `"failed": true` in the plan.
+What the ticket's `gh:` pull requests landed as in the unmerged listed repos named: each ticket's
+`diff:` where it changes, and the branches the pull requests carried, for `dispatch` to write and
+delete; `"failed": true` for a pull request it could not read, or a branch holding commits its pull
+request did not carry.
+
+    landing.py specs <slug>
+    landing.py page <slug>
+
+The sources of the ticket's review page, each `{"repo", "spec"}`, from its recorded ranges and the
+world's `written`, the round's; `page` adds whether the page at the world's `page` is rendered over
+them (`render`: `render`, `keep` where it shows a source neither they nor the world's `shown` do,
+`none` where no range carries code), and the notes it carries.
+
+Exit 1: the world does not parse, or a range names a repo it does not list.
 """
+
 
 from __future__ import annotations
 
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
@@ -202,6 +215,72 @@ def descendants(slug: str, tickets: Sequence[dict]) -> list[str]:
     return found
 
 
+def page_specs(slug: str, ticket: dict, written: Sequence[str], tops: dict[str, str]) -> list[dict]:
+    """The review page's sources: each range the ticket records, then each of `written` it does not
+    yet (an unmerged round), agent ranges left out, each as its repo's checkout and range."""
+    specs = []
+    for one in [*ticket["diff"], *(one for one in written if one not in ticket["diff"])]:
+        repo, at, span = one.partition("@")
+        if not at:  # a range naming no repo predates the agent repo, and is the code repo's
+            repo, span = "code", one
+        if repo == "agent":
+            continue
+        if repo not in tops:
+            raise Unlisted(f"{slug}'s range {one} names no repo `tracker repos` lists")
+        specs.append({"repo": repo, "spec": f"{tops[repo]}@{span}"})
+    return specs
+
+
+class Unlisted(Exception):
+    """A range in a repo the project does not list."""
+
+
+def covers(sources: Sequence[str], specs: Sequence[dict], history: History) -> bool:
+    """Whether every source of a diffview page is one of `specs` or one a spec extends: the same
+    repo and start, and an end that is the spec's or an ancestor of it (new commits on the tip). A
+    page's sources carry short SHAs, specs full ones; a page with no sources is no diffview page."""
+    def extends(source: str, spec: dict) -> bool:
+        path, _, span = source.rpartition("@")
+        start, _, end = span.partition("..") if ".." in span else (span, "", span)
+        top, _, held = spec["spec"].rpartition("@")
+        first, _, last = held.partition("..")
+        return bool(start and end) and os.path.realpath(top) == path and first.startswith(start) \
+            and (last.startswith(end) or history.is_ancestor(spec["repo"], end, last))
+    return bool(sources) and all(any(extends(one, spec) for spec in specs) for one in sources)
+
+
+def notes_of(slug: str, ticket: dict, specs: Sequence[dict], tops: dict[str, str], listed: Sequence[str]) -> dict:
+    """The diffview notes: the ticket's assumptions, each anchor cut to its path in the repo it
+    falls in (the longest listed repo's place it starts with, else the code repo) and tagged with
+    that repo's checkout; one in the agent repo or a repo off the page is left out. `Addressed:`
+    ids become `resolved`. A worker anchors from its worktree root, where a listed repo inside the
+    project sits at its place there and one outside it beside the worktree, at `../<name>-<slug>`."""
+    project = os.path.realpath(os.path.dirname(tops["agent"]))
+    anchors = {(os.path.relpath(tops[name], project) if tops[name].startswith(project + "/") else f"../{name}-{slug}") + "/": name
+               for name in listed}
+    shown = {one["repo"] for one in specs}
+    notes = []
+    for one in ticket["assumptions"]:
+        if one["path"].startswith("agent/"):
+            continue
+        at = max((anchor for anchor in anchors if one["path"].startswith(anchor)), key=len, default="")
+        repo = anchors.get(at, "code")
+        if repo in shown:
+            notes.append({"source": tops[repo], "id": one["id"], "path": one["path"][len(at):], "text": one["text"],
+                          **({} if one["line"] is None else {"line": one["line"]})})
+    return {"notes": notes, "resolved": ticket["resolved"]}
+
+
+def page_of(slug: str, ticket: dict, written: Sequence[str], shown: Sequence[dict], sources: Sequence[str] | None,
+            tops: dict[str, str], listed: Sequence[str], history: History) -> dict:
+    """The review page over the ticket's ranges (`page_specs`), and whether the page there, whose
+    sources are `sources` (None where there is none), is rendered over: only where those ranges,
+    or `shown`, the ones a render before them would have shown, show all it shows."""
+    specs = page_specs(slug, ticket, written, tops)
+    render = "none" if not specs else "keep" if sources is not None and not covers(sources, [*specs, *shown], history) else "render"
+    return {"specs": specs, "render": render, "notes": notes_of(slug, ticket, specs, tops, listed)}
+
+
 class Git:
     """History read with git, in the checkouts `tops` names by repo."""
 
@@ -262,14 +341,38 @@ def say(line: str) -> None:
     print(f"dispatch: {line}", file=sys.stderr)
 
 
+def sources_of(page: str) -> list[str] | None:
+    """The sources diffview reads off the page at `page`; None where there is no page."""
+    if not os.path.exists(page):
+        return None
+    said = subprocess.run(["diffview", "--sources-of", page], stdout=subprocess.PIPE, text=True)
+    return said.stdout.split() if said.returncode == 0 else []
+
+
 def main(argv: Sequence[str]) -> int:
-    if len(argv) < 2 or argv[0] != "github":
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    if len(argv) < 2 or argv[0] not in ("github", "specs", "page"):
         print(__doc__.strip(), file=sys.stderr)
-        return 0 if argv[:1] in (["-h"], ["--help"]) else 2
+        return 2
     world = json.load(sys.stdin)
-    git = Git({name: one["top"] for name, one in world["repos"].items()})
-    landed = on_github(argv[1], world["tickets"], list(world["repos"]), argv[2:], git, Gh(git), say)
-    print(json.dumps({"diffs": landed.diffs, "drops": landed.drops, "failed": landed.failed}))
+    listed = {name: one["top"] for name, one in world["repos"].items()}
+    tops = {"code": world["code"], "agent": world["agent"], **listed}
+    git, slug = Git(tops), argv[1]
+    ticket = next(one for one in world["tickets"] if one["slug"] == slug)
+    try:
+        if argv[0] == "github":
+            landed = on_github(slug, world["tickets"], list(listed), argv[2:], git, Gh(git), say)
+            said = {"diffs": landed.diffs, "drops": landed.drops, "failed": landed.failed}
+        elif argv[0] == "specs":
+            said = page_specs(slug, ticket, world["written"], tops)
+        else:
+            said = page_of(slug, ticket, world["written"], world["shown"], sources_of(world["page"]), tops, list(listed), git)
+    except Unlisted as refused:
+        say(str(refused))
+        return 1
+    print(json.dumps(said))
     return 0
 
 

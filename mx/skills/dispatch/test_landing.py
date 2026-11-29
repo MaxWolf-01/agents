@@ -1,11 +1,14 @@
-"""Checks for what `landing.py` decides a round landed as. Run: pytest test_landing.py
+"""Checks for what `landing.py` decides a round landed as and its review page shows. Run: pytest
+test_landing.py
 
 One seam: the module's functions, over the tickets as `tracker data` prints them and a stand-in
 history, `Graph`, whose commits a check names. A few checks hold `Graph` to `landing.Git` on the
 same history built in real git, so what holds here holds over git. That the script runs these
 decisions, writes what they decide and says what they say is test_dispatch.py's, through the
-script. The oracle is the history a check builds as GitHub would leave it: a squash, a rebase or a
-merge commit on `development` at origin, after a change of somebody else's.
+script. The oracle for a pull request is the history a check builds as GitHub would leave it: a
+squash, a rebase or a merge commit on `development` at origin, after a change of somebody else's;
+for a page, the page diffview renders, its sources pinned to short SHAs, and the one a session
+renders by hand beside it.
 """
 
 import subprocess
@@ -39,7 +42,12 @@ class Graph:
         return name
 
     def resolve(self, ref: str) -> str | None:
-        return ref if ref in self.commits else self.refs.get(ref.removeprefix("refs/heads/"))
+        """A commit by its name or a prefix only it has, as git takes an abbreviated SHA, or a branch."""
+        if ref in self.commits:
+            return ref
+        if len(named := [one for one in self.commits if one.startswith(ref)]) == 1:
+            return named[0]
+        return self.refs.get(ref.removeprefix("refs/heads/"))
 
     def ancestry(self, commit: str) -> set[str]:
         seen, left = set(), [commit]
@@ -61,7 +69,8 @@ class History:
 
     def is_ancestor(self, repo: str, commit: str, of: str) -> bool:
         graph = self.repos[repo]
-        return (end := graph.resolve(of)) is not None and commit in graph.ancestry(end)
+        end, start = graph.resolve(of), graph.resolve(commit)
+        return end is not None and start is not None and start in graph.ancestry(end)
 
     def parents(self, repo: str, commit: str) -> list[str]:
         return self.repos[repo].commits[commit].parents
@@ -336,6 +345,99 @@ def test_a_parents_squashed_pull_request_lands_it_and_the_tickets_under_it() -> 
     found, _ = landed(tickets, history, GitHub(history, **{"helferline/Backend#9": said}), slug="lamp-ui")
     assert found == landing.Landed({"lamp-ui": ["Backend@theirs..squash"], "warm-preset": ["Backend@theirs..squash"]},
                                    [("Backend", "lamp-ui"), ("Backend", "ticket/warm-preset")])
+
+
+# The review page. The toy's code repo has one round, CUT..TIP, a commit on `main` off the trunk;
+# a page's sources are pinned to short SHAs, as diffview pins them.
+
+CUT, TIP, LATER, BESIDE, BEYOND = (digit * 7 + name for digit, name in zip("12345", ("cut", "tip", "later", "beside", "beyond")))
+TOPS = {"code": "/p/lamp", "agent": "/p/lamp/agent"}
+
+
+def lamp() -> History:
+    """The code repo: TIP on CUT, LATER on TIP (the round grown), BESIDE on CUT, BEYOND on LATER."""
+    graph = Graph()
+    for name, parent in ((CUT, None), (TIP, CUT), (LATER, TIP), (BESIDE, CUT), (BEYOND, LATER)):
+        graph.commit(name, *([parent] if parent else []))
+    return History(code=graph)
+
+
+def code(start: str, end: str, length: int = 7) -> str:
+    return f"/p/lamp@{start[:length]}..{end[:length]}"
+
+
+def rendered(sources: list[str] | None, end: str = TIP, shown: tuple[dict, ...] = ()) -> str:
+    """What the review of the round CUT..`end` does with a page showing `sources`."""
+    ticket = {"diff": [], "assumptions": [], "resolved": []}
+    return landing.page_of("warm-preset", ticket, [f"code@{CUT}..{end}"], list(shown), sources, TOPS, [], lamp())["render"]
+
+
+@pytest.mark.parametrize("sources, end, says", [
+    (None, TIP, "render"),  # no page there
+    ([code(CUT, TIP)], TIP, "render"),  # the page an earlier review rendered
+    ([code(CUT, TIP, 9)], TIP, "render"),  # pinned to SHAs of another length than diffview's
+    ([code(CUT, TIP)], LATER, "render"),  # the round grown since, so nothing on the page is lost
+    ([], TIP, "keep"),  # no diffview page at all: a note written by hand
+    (["/elsewhere/Backend@1234567..89abcde"], TIP, "keep"),
+    ([code(CUT, TIP).replace("/p/lamp", "/p/elsewhere")], TIP, "keep"),  # the review's range, in another repo
+    ([code(CUT, TIP), "/elsewhere/Backend@1234567..89abcde"], TIP, "keep"),  # a session's, over the round and more
+    ([code(CUT, BESIDE)], TIP, "keep"),  # an end off the ticket's branch
+    ([code(CUT, BEYOND)], TIP, "keep"),  # an end past the tip, which a render would cut short
+    ([code(TIP, LATER)], LATER, "keep"),  # another start
+])
+def test_a_page_is_rendered_over_only_where_the_review_shows_all_it_shows(sources: list[str] | None, end: str, says: str) -> None:
+    """`tickets-land-in-listed-repos#P3`: a page at the ticket's path that shows a source this
+    review does not render is a session's, rendered by hand, and stays; one over the review's own
+    sources, or sources its ranges extend, is rendered over."""
+    assert rendered(sources, end) == says
+
+
+def test_a_review_over_what_landed_renders_over_the_page_it_rendered_before() -> None:
+    """Once a pull request lands, the page shows what landed; the one before it showed the branch,
+    which the review that read the landing hands on as `shown`, so that page is rendered over and a
+    page neither shows stays."""
+    before = ({"repo": "code", "spec": f"/p/lamp@{CUT}..{BESIDE}"},)
+    assert rendered([code(CUT, BESIDE)], shown=before) == "render"
+    assert rendered(["/elsewhere@1234567..89abcde"], shown=before) == "keep"
+
+
+def test_a_round_with_no_code_gets_no_page_whatever_page_is_there() -> None:
+    ticket = {"diff": ["agent@a..b"], "assumptions": [], "resolved": []}
+    assert landing.page_of("warm-preset", ticket, ["agent@b..c"], [], [], TOPS, [], lamp())["render"] == "none"
+
+
+def test_a_page_shows_the_recorded_ranges_then_the_rounds_it_does_not_record_yet() -> None:
+    """Each range the ticket records, then each of the round's it does not yet, once; agent ranges
+    are left out, and a range naming no repo, which predates the agent repo, is the code repo's."""
+    tops = {**TOPS, "Backend": "/p/lamp/Backend"}
+    ticket = {"diff": ["code@a..b", "Backend@c..d", "agent@e..f", "0a..0b"]}
+    specs = landing.page_specs("warm-preset", ticket, ["Backend@c..d", "Backend@d..g", "agent@f..h"], tops)
+    assert specs == [{"repo": "code", "spec": "/p/lamp@a..b"}, {"repo": "Backend", "spec": "/p/lamp/Backend@c..d"},
+                     {"repo": "code", "spec": "/p/lamp@0a..0b"}, {"repo": "Backend", "spec": "/p/lamp/Backend@d..g"}]
+    with pytest.raises(landing.Unlisted, match="warm-preset's range Helix@a..b names no repo `tracker repos` lists"):
+        landing.page_specs("warm-preset", {"diff": ["Helix@a..b"]}, [], tops)
+
+
+def test_an_assumption_in_a_listed_repo_is_noted_on_its_file_in_that_repos_section() -> None:
+    """`assumption-notes-reach-listed-repos`: a worker anchors from its worktree root, where nested
+    `Backend` sits at its place and `jarvis` beside it as `../jarvis-<slug>`, and each note reaches
+    the page under the path its repo's own tree has, naming its repo as its source. A note in a
+    listed repo with no section on the page stays on the ticket, as an agent one does. A file of
+    `Vendor`, nested in Backend, is Vendor's. The round's `Addressed:` ids are the page's resolved."""
+    tops = {**TOPS, "Backend": "/p/lamp/Backend", "Helix": "/p/lamp/Helix", "jarvis": "/p/jarvis",
+            "Vendor": "/p/lamp/Backend/vendor"}
+    anchored = [("warm.txt", 1), ("Backend/warm.py", 1), ("../jarvis-warm-preset/warm.rs", 1), ("Backend/shared.txt", 1),
+                ("agent/show/warm-preset/report.md", 1), ("Backend/README", None), ("../jarvis-warm-preset/README", 1),
+                ("Helix/README", 1), ("Backend/vendor/warm.c", 1)]
+    ticket = {"assumptions": [{"id": i, "path": path, "line": line, "text": f"A{i}"} for i, (path, line) in enumerate(anchored, 1)],
+              "resolved": ["C1", "C4"]}
+    specs = [{"repo": repo, "spec": f"{tops[repo]}@a..b"} for repo in ("code", "Backend", "jarvis", "Vendor")]
+    said = landing.notes_of("warm-preset", ticket, specs, tops, ["Backend", "Helix", "jarvis", "Vendor"])
+    assert [(one["id"], one["path"], one.get("line"), one["source"]) for one in said["notes"]] == [
+        (1, "warm.txt", 1, "/p/lamp"), (2, "warm.py", 1, "/p/lamp/Backend"), (3, "warm.rs", 1, "/p/jarvis"),
+        (4, "shared.txt", 1, "/p/lamp/Backend"), (6, "README", None, "/p/lamp/Backend"), (7, "README", 1, "/p/jarvis"),
+        (9, "warm.c", 1, "/p/lamp/Backend/vendor")]
+    assert said["resolved"] == ["C1", "C4"]
 
 
 # `Graph` held to git: the same history built in a real repo, and each read asked of both.

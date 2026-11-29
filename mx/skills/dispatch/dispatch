@@ -781,53 +781,6 @@ landed() { # <repo> <tip>
     case $1 in code | agent) git -C "$(repo_at "$1")" merge-base --is-ancestor "$2" HEAD ;; *) return 1 ;; esac
 }
 
-# The diffview notes for <slug> from `tracked`: its assumptions, each anchor cut to its path in the
-# repo it falls in (longest listed-repo prefix, else code) and tagged with that repo; one in the
-# agent repo or a repo off the page is left out. `Addressed:` ids become `resolved`.
-notes_of() { # <slug>
-    local name place anchors='{}' sources='{}' at
-    for name in "${!listed_top[@]}"; do
-        place=$(place_of "$name")
-        anchors=$(jq -c --arg at "${place:-$(sibling_of "$name" "$1")}/" --arg name "$name" '. + {($at): $name}' <<< "$anchors")
-    done
-    for at in "${spec_repos[@]}"; do
-        sources=$(jq -c --arg at "$at" --arg top "$(repo_at "$at")" '. + {($at): $top}' <<< "$sources")
-    done
-    jq --arg slug "$1" --argjson anchors "$anchors" --argjson sources "$sources" '
-        .tickets[] | select(.slug == $slug)
-        | { notes: [ .assumptions[]
-                     | select(.path | startswith("agent/") | not)
-                     | . as $a
-                     | ([$anchors | to_entries[] | select(.key as $at | $a.path | startswith($at))] | max_by(.key | length)) as $in
-                     | {source: $sources[$in.value // "code"], id, path: .path[($in.key // "" | length):], text}
-                       + (if .line == null then {} else {line} end)
-                     | select(.source != null) ],
-            resolved }' <<< "$tracked"
-}
-
-# Whether every source of the diffview page at <page> is one of <specs> or one a spec extends: the
-# same repo and start, and an end that is the spec's or an ancestor of it (new commits on the tip).
-# A page's sources carry short SHAs, specs full ones; a page with no sources is no diffview page.
-covers() { # <page> <spec...>
-    local page=$1 shown source range a b spec found
-    shift
-    shown=$(diffview --sources-of "$page") && [ -n "$shown" ] || return 1
-    while read -r source; do
-        range=${source##*@} a=${range%%..*} b=${range#*..} found=
-        [ -n "$a" ] && [ -n "$b" ] || return 1
-        for spec; do
-            [ "$(realpath "${spec%@*}")" = "${source%@*}" ] || continue
-            range=${spec##*@}
-            [[ ${range%%..*} == "$a"* ]] || continue
-            if [[ ${range#*..} == "$b"* ]] || git -C "${source%@*}" merge-base --is-ancestor "$b" "${range#*..}" 2>/dev/null; then
-                found=1
-                break
-            fi
-        done
-        [ -n "$found" ] || return 1
-    done <<< "$shown"
-}
-
 # Runs `tracker land` or `accept` on <slug>'s round, setting `tracked` to the ticket it leaves and
 # `written` to the round's `<repo>@<range>`s, one per branch that committed something.
 round_read() { # <land|accept> <slug> [--merge] [--dry-run]
@@ -835,41 +788,27 @@ round_read() { # <land|accept> <slug> [--merge] [--dry-run]
     mapfile -t written < <(jq -r '.round[].range // empty' <<< "$tracked")
 }
 
-# Sets `specs`, the review page's sources: each range <slug> records, then each of `written` it does
-# not yet (an unmerged round), agent ranges left out; `spec_repos` names each one's repo.
+# Sets `specs`, the review page's sources, as `landing.py specs` reads them from <slug>'s ranges and `written`.
 page_specs() { # <slug>
-    local rounds r top
-    rounds=$(rounds_of "$1")
-    specs=() spec_repos=()
-    for r in $rounds $(for round in "${written[@]}"; do printf '%s\n' "$rounds" | grep -qxF "$round" || echo "$round"; done); do
-        case $r in
-            agent@*) ;;
-            *@*) top=$(repo_at "${r%%@*}")
-                 [ -n "$top" ] || die "$1's range $r names no repo \`tracker repos\` lists"
-                 specs+=("$top@${r#*@}") spec_repos+=("${r%%@*}") ;;
-            # A range naming no repo predates the agent repo, and is the code repo's.
-            *) specs+=("$repo_root@$r") spec_repos+=(code) ;;
-        esac
-    done
+    specs=$(world | "$landing_py" specs "$1") || exit 1
 }
 
-# Renders and serves agent/diffviews/<slug>.html over `specs`. A page already there is replaced only
-# where `covers` says these specs, or the <spec>s given, show all it shows; otherwise it stays and
-# `kept` is set.
-render_page() { # <slug> [<spec the page may show>...]
-    local out=$diffviews/$1
+# Renders and serves agent/diffviews/<slug>.html over <slug>'s ranges, unless `landing.py page`
+# keeps the page already there, which sets `kept`. <specs> is a JSON list the page may show too.
+render_page() { # <slug> [<specs>]
+    local out=$diffviews/$1 plan
     kept=
-    if [ ${#specs[@]} -eq 0 ]; then
-        echo "dispatch: no round of $1 carries code, so it gets no review page; its artefacts are on the board" >&2
-    elif [ -e "$out.html" ] && ! covers "$out.html" "${specs[@]}" "${@:2}"; then
-        echo "dispatch: $out.html shows sources \`dispatch $cmd $1\` does not render, so it leaves that page as it is; move it aside and run \`dispatch $cmd $1\` again for its page" >&2
-        kept=1
-    else
-        mkdir -p "$(dirname "$out")"
-        notes_of "$1" > "$out.notes.json" || exit 1
-        run diffview "${specs[@]}" --notes "$out.notes.json" -o "$out.html"
-        run diffview --serve "$diffviews"
-    fi
+    plan=$(world "${2:-[]}" "$out.html" | "$landing_py" page "$1") || exit 1
+    case $(jq -r .render <<< "$plan") in
+        none) echo "dispatch: no round of $1 carries code, so it gets no review page; its artefacts are on the board" >&2 ;;
+        keep) echo "dispatch: $out.html shows sources \`dispatch $cmd $1\` does not render, so it leaves that page as it is; move it aside and run \`dispatch $cmd $1\` again for its page" >&2
+              kept=1 ;;
+        *) mkdir -p "$(dirname "$out")"
+           jq .notes <<< "$plan" > "$out.notes.json"
+           mapfile -t specs < <(jq -r '.specs[].spec' <<< "$plan")
+           run diffview "${specs[@]}" --notes "$out.notes.json" -o "$out.html"
+           run diffview --serve "$diffviews" ;;
+    esac
 }
 
 review() { # <slug> [--merge [--verify <cmd>]]
@@ -902,7 +841,7 @@ landed_round() { # <slug> <land|accept> <its arguments...>
 
     # An unmerged listed branch may have landed as a squashed or rebased PR (`land_on_github`).
     # `shown` keeps the specs before that, which the page may be replaced over.
-    unmerged=() shown=() asked=0
+    unmerged=() shown='[]' asked=0
     for name in $named; do
         tip=$(git -C "${listed_top[$name]}" rev-parse --verify -q "refs/heads/$branch") || continue
         is_merged "$name" "$tip" || unmerged+=("$name")
@@ -911,7 +850,7 @@ landed_round() { # <slug> <land|accept> <its arguments...>
         # No --merge, which an unmerged branch would refuse.
         round_read land "$id" --dry-run
         page_specs "$id"
-        shown=("${specs[@]}")
+        shown=$specs
         land_on_github "$id" "${unmerged[@]}" || asked=1
     fi
 
@@ -922,8 +861,7 @@ landed_round() { # <slug> <land|accept> <its arguments...>
     retiring=$(jq -r 'select(.merged and .tickets[0].status == "done") | "yes"' <<< "$tracked")
 
     # Read after the write above, so the round that just landed is in the list once.
-    page_specs "$id"
-    render_page "$id" "${shown[@]}"
+    render_page "$id" "$shown"
     [ -z "$retiring" ] || retire_trees
     draw_board
     # Last: the page above is rendered from SHAs, which outlive the branches this deletes.
@@ -1181,13 +1119,16 @@ land_on_github() { # <slug> <name...>
     return $rc
 }
 
-# `tracked` with each listed repo `listed` read beside it, as `landing.py` reads them.
-world() {
+# `tracked` with the repos beside it, as `landing.py` reads them: each listed repo `listed` read, the
+# two checkouts, and the round's `written`; <shown> and <page> for `landing.py page`.
+world() { # [<shown> <page>]
     local name repos='{}'
     for name in "${!listed_top[@]}"; do
         repos=$(jq -c --arg name "$name" --arg top "${listed_top[$name]}" '. + {($name): {top: $top}}' <<< "$repos")
     done
-    jq --argjson repos "$repos" '. + {repos: $repos}' <<< "$tracked"
+    jq --argjson repos "$repos" --arg code "$repo_root" --arg agent "$agent_top" --argjson shown "${1:-[]}" \
+        --arg page "${2:-}" '. + {repos: $repos, code: $code, agent: $agent, written: $ARGS.positional, shown: $shown, page: $page}' \
+        --args "${written[@]}" <<< "$tracked"
 }
 
 # The `owner/repo` a GitHub remote URL names, lower case: `git@github.com:o/r.git`,

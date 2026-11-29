@@ -2039,57 +2039,6 @@ def test_a_claim_in_a_project_kept_on_two_machines_is_pushed_and_its_integration
     assert git(origin / "code.git", "rev-parse", "main") == before
 
 
-def test_an_assumption_in_a_listed_repo_is_noted_on_its_file_in_that_repos_section(toy: Path) -> None:
-    """`assumption-notes-reach-listed-repos`: a worker anchors from its worktree root, where nested
-    `Backend` sits at its place and `jarvis` beside it as `../jarvis-<slug>`, and each note reaches
-    the page under the path its repo's own tree has, naming its repo as its source, so it lands in
-    that repo's section where another repo's section also shows that path (the same file changed
-    in two repos, or an untouched file another section holds too); nothing about that reaches
-    stderr. A note in a listed repo with no section on the page stays on the ticket, as an agent
-    one does. A file of `Vendor`, nested in Backend, is Vendor's. The comment ids the round's
-    `Addressed:` line names are the page's resolved list."""
-    agent = toy / "agent"
-    (toy / ".gitignore").write_text("/agent/\n/Backend/\n/Helix/\n")
-    git(toy, "commit", "-q", "-am", "Backend and Helix are repos of their own")
-    backend = listed_repo(toy / "Backend", "development").resolve()
-    listed_repo(toy / "Helix", "main")
-    jarvis = listed_repo(toy.parent / "jarvis", "main").resolve()
-    vendor = listed_repo(backend / "vendor", "main")
-    listing(toy, "warm-preset", f'[Backend]\npath = "Backend"\nintegration = "development"\n\n'
-            f'[Helix]\npath = "Helix"\nintegration = "main"\n\n[jarvis]\npath = "{jarvis}"\nintegration = "main"\n\n'
-            f'[Vendor]\npath = "Backend/vendor"\nintegration = "main"\n',
-            "Backend, jarvis, Vendor")
-    for top, start, name in ((toy, "main", "warm.txt"), (toy, "main", "shared.txt"),
-                             (backend, "development", "warm.py"), (backend, "development", "shared.txt"),
-                             (jarvis, "main", "warm.rs"), (vendor, "main", "warm.c")):
-        built_on(top, "ticket/warm-preset", start, name)
-    git(agent, "switch", "-q", "-c", "ticket/warm-preset")
-    (agent / "show" / "warm-preset").mkdir(parents=True)
-    (agent / "show" / "warm-preset" / "report.md").write_text(
-        "## Comments\n\nAddressed: C1, C4\n\nThe warm preset lands in four repos, unmerged.\n\n- [D1] **Assumptions**\n"
-        "  - A1 `warm.txt:1`: in the code repo.\n"
-        "  - A2 `Backend/warm.py:1`: in the nested repo.\n"
-        "  - A3 `../jarvis-warm-preset/warm.rs:1`: in the sibling repo.\n"
-        "  - A4 `Backend/shared.txt:1`: a path the code repo's section shows too.\n"
-        "  - A5 `agent/show/warm-preset/report.md:1`: in the agent repo.\n"
-        "  - A6 `Backend/README:1`: untouched, and Backend's is the first section holding a README.\n"
-        "  - A7 `../jarvis-warm-preset/README:1`: untouched, and Backend's section holds one first.\n"
-        "  - A8 `Helix/README:1`: in a listed repo this ticket's page has no section for.\n"
-        "  - A9 `Backend/vendor/warm.c:1`: in the repo nested in the nested one.\n")
-    git(agent, "add", "show")
-    git(agent, "commit", "-q", "-m", "warm-preset: the report")
-    git(agent, "switch", "-q", "main")
-
-    said = run(toy, "review", "warm-preset")
-    assert said.returncode == 0, said.stderr
-    page = json.loads((agent / "diffviews" / "warm-preset.notes.json").read_text())
-    assert [(one["id"], one["path"], one["line"], Path(one["source"]).resolve()) for one in page["notes"]] == [
-        (1, "warm.txt", 1, toy.resolve()), (2, "warm.py", 1, backend), (3, "warm.rs", 1, jarvis),
-        (4, "shared.txt", 1, backend), (6, "README", 1, backend), (7, "README", 1, jarvis), (9, "warm.c", 1, vendor)]
-    assert page["resolved"] == ["C1", "C4"]
-    assert "A4" not in said.stderr and "A7" not in said.stderr, said.stderr
-
-
 def test_a_childs_later_round_in_a_listed_repo_renders_beside_the_rounds_it_carries(toy: Path) -> None:
     """A child built on its parent ticket's branch: in `Backend` its base is the parent's branch
     there, which is ahead of the trunk. A round merged into it is recorded; the next
@@ -2147,78 +2096,23 @@ def claimed_with_code(toy: Path) -> tuple[str, str]:
 
 def test_a_page_showing_sources_review_does_not_render_is_left_as_it_is_and_said(toy: Path) -> None:
     """`tickets-land-in-listed-repos#P3` for a ticket with code: a page at the ticket's path that
-    shows a source this review does not render is a session's, rendered by hand, and the render
-    that would replace it does not happen; the rest of the review does, and the exit status says it
-    was not whole. A page over the review's own sources is replaced, diffview's rewrite of it when
-    its summary lands included."""
+    `landing.py` keeps (test_landing.py says which) is left as it is, the rest of the review happens,
+    and the exit status says it was not whole. Moved aside, the page is rendered with its notes."""
     cut, tip = claimed_with_code(toy)
     page = toy / "agent" / "diffviews" / "warm-preset.html"
     page.parent.mkdir(parents=True)
-
-    def refused(by_hand: str) -> None:
-        page.write_text(by_hand)
-        said = run(toy, "review", "warm-preset")
-        assert said.returncode != 0
-        assert "leaves that page as it is" in said.stderr, said.stderr
-        assert page.read_text() == by_hand
-        assert status_of(toy, "warm-preset") == "review"
-
-    elsewhere = '{"spec": "/elsewhere/Backend@1234567..89abcde"}'
-    refused("the Backend diff, as a note\n")  # no diffview page at all
-    refused('{"sources": [' + elsewhere + "]}\n")
+    page.write_text("the Backend diff, as a note\n")
+    said = run(toy, "review", "warm-preset")
+    assert said.returncode != 0
+    assert "leaves that page as it is" in said.stderr, said.stderr
+    assert page.read_text() == "the Backend diff, as a note\n"
+    assert status_of(toy, "warm-preset") == "review"
     assert not (toy.parent / "bin" / "diffview.args").exists()
 
     page.unlink()  # moved aside, as the refusal says
     assert run(toy, "review", "warm-preset").returncode == 0
-    ours = page.read_text()
-    assert f"{toy}@{cut[:7]}..{tip[:7]}" in ours
-
-    page.write_text(ours.replace("]}", "]} <p>the summary, landed</p>"))  # diffview's own rewrite
-    assert run(toy, "review", "warm-preset").returncode == 0
-    assert len(pages(toy)) == 2
-
-    # a session's render over it: the review's own source, and the Backend diff the ticket lacks
-    refused(ours.replace("]}", ", " + elsewhere + "]}"))
-    # the same source with an end off the ticket's branch: a commit beside it, not under it
-    _, beside = built_on(toy, "elsewhere", "main", "cool.txt")
-    refused(ours.replace(f"..{tip[:7]}", f"..{beside[:7]}"))
-    # the same source running past the ticket's tip, which the render would cut short
-    _, beyond = built_on(toy, "beyond", tip, "warmest.txt")
-    refused(ours.replace(f"..{tip[:7]}", f"..{beyond[:7]}"))
-    assert len(pages(toy)) == 2
-
-
-def test_a_round_grown_before_its_merge_renders_its_own_page_again(toy: Path) -> None:
-    """An amend, or a resumed round fetched before its merge: the round records no range yet, so its
-    page showed the range to the tip it had, and the range now runs from the same start to a tip
-    that tip is an ancestor of. Nothing on the page is lost to the render over the longer range."""
-    cut, tip = claimed_with_code(toy)
-    page = toy / "agent" / "diffviews" / "warm-preset.html"
-    first = run(toy, "review", "warm-preset")
-    assert first.returncode == 0, first.stderr
-    assert f"{toy}@{cut[:7]}..{tip[:7]}" in page.read_text()
-
-    grown, later = built_on(toy, "ticket/warm-preset", "", "warmer.txt")
-    assert grown == tip
-    again = run(toy, "review", "warm-preset")
-    assert again.returncode == 0, again.stderr
-    assert pages(toy) == [f"{toy}@{cut}..{tip}", f"{toy}@{cut}..{later}"]
-    assert f"{toy}@{cut[:7]}..{later[:7]}" in page.read_text()
-
-
-def test_a_page_an_earlier_review_rendered_over_the_tickets_ranges_is_rendered_again(toy: Path) -> None:
-    """A page over the ticket's own range, its ends pinned to SHAs of another length than
-    diffview's and other JSON around them, as an earlier `dispatch review` left it: nothing on it is
-    lost to a render over that range, so it is replaced with no move by hand."""
-    cut, tip = claimed_with_code(toy)
-    page = toy / "agent" / "diffviews" / "warm-preset.html"
-    page.parent.mkdir(parents=True)
-    page.write_text('<script>{"sources": [{"label": "lamp", "spec": "' + f"{toy}@{cut[:9]}..{tip[:9]}" + '"}]}</script>\n')
-    said = run(toy, "review", "warm-preset")
-    assert said.returncode == 0, said.stderr
     assert pages(toy) == [f"{toy}@{cut}..{tip}"]
-    assert f"{toy}@{cut[:7]}..{tip[:7]}" in page.read_text()
-    assert boards(toy) == [f"{tracked(toy)} --no-watch --no-open"], "the board shows the status the review wrote"
+    assert json.loads(page.with_suffix(".notes.json").read_text()) == {"notes": [], "resolved": []}
 
 
 def test_a_review_writes_the_ticket_while_its_board_is_still_rendering(toy: Path, tmp_path: Path) -> None:
@@ -2451,27 +2345,6 @@ def test_a_respawn_holds_only_the_listed_repos_its_ticket_names_now(toy: Path, s
     calls = [line.split("dispatch-ctl ")[1] for line in said.stderr.splitlines()
              if line.startswith("+ on_host agent@far bash") or line.startswith("+ on_host agent@far env")]
     assert calls == ["spawn warm-preset sonnet"], said.stderr
-
-
-def test_the_page_over_a_listed_repo_cut_from_origin_is_rendered_again_once_its_round_merges(toy: Path) -> None:
-    """`jarvis`'s ticket branch is cut from origin's `main`, which is ahead of the local one, and the
-    session merges it into the local `main`: the review that lands the round renders the page it
-    rendered before the merge, over the same ranges. Which range the merge gives `jarvis` is the
-    tracker's to say (test_tracker.py); rendering the page from what it says is dispatch's."""
-    repos = staged_listed(toy)
-    agent = toy / "agent"
-    rounds = {"code": built_on(toy, "ticket/warm-preset", "main", "warm.txt"),
-              "agent": built_on(agent, "ticket/warm-preset", "main", "warm.md"),
-              "jarvis": built_on(repos["jarvis"], "ticket/warm-preset", "origin/main", "warm.rs")}
-    said = run(toy, "review", "warm-preset")
-    assert said.returncode == 0, said.stderr
-    for top in (toy, agent, repos["jarvis"]):
-        merged_in(top, "main", "ticket/warm-preset")
-    landed = run(toy, "review", "warm-preset")
-    assert landed.returncode == 0, landed.stderr
-    assert status_of(toy, "warm-preset") == "done"
-    assert pages(toy)[-1].split()[-1] == f"{repos['jarvis']}@{rounds['jarvis'][0]}..{rounds['jarvis'][1]}"
-    assert len(pages(toy)) == 2 and pages(toy)[0] == pages(toy)[1], "the same page, rendered again"
 
 
 @pytest.mark.full_path
@@ -2970,24 +2843,6 @@ def test_a_ticket_whose_branch_in_a_listed_repo_landed_as_a_squash_retires_its_r
     assert status_of(toy, "warm-preset") == "done"
     assert not (hosted / "lamp-warm-preset").exists()
     assert not (hosted / "jarvis-warm-preset").exists()
-
-
-def test_a_review_over_what_landed_leaves_a_page_it_did_not_render_as_it_is_and_says_so(toy: Path) -> None:
-    """A page at the ticket's path showing a source neither the review before the landing nor the
-    one after it renders, one a session rendered by hand: the review records what landed, writes
-    `done`, leaves that page, and the exit status says so."""
-    backend = on_github(toy)
-    assert run(toy, "review", "warm-preset").returncode == 0
-    page = toy / "agent" / "diffviews" / "warm-preset.html"
-    page.write_text('{"sources": [{"spec": "/elsewhere@1234567..89abcde"}]}\n')
-    theirs, merge = squashed_on_github(backend)
-    rounds = round_ranges(toy)
-    said = run(toy, "review", "warm-preset")
-    assert said.returncode != 0
-    assert "leaves that page as it is" in said.stderr, said.stderr
-    assert ranges_of(toy, "warm-preset") == [f"Backend@{theirs}..{merge}", *rounds]
-    assert status_of(toy, "warm-preset") == "done"
-    assert page.read_text() == '{"sources": [{"spec": "/elsewhere@1234567..89abcde"}]}\n'
 
 
 @pytest.mark.full_path
