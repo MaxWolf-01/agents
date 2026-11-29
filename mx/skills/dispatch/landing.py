@@ -95,13 +95,10 @@ def on_github(slug: str, tickets: Sequence[dict], repos: Sequence[str], unmerged
     request carried, its tip or a copy of each of its commits, to delete. A pull request in a listed
     repo whose branch merged is skipped, and one in no listed repo is said and asks GitHub nothing."""
     by_slug = {one["slug"]: one for one in tickets}
-    refs = by_slug[slug]["gh"]
     landed = Landed()
-    if not refs:
-        return landed
     named = {at: name for name in repos if (url := history.origin_url(name)) and (at := github_of(url))}
     reading = Reading()
-    for ref in refs:
+    for ref in by_slug[slug]["gh"]:
         at, _, number = ref.rpartition("#")
         name = named.get(at.lower())
         if name and name not in unmerged:

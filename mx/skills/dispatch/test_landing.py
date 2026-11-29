@@ -11,6 +11,8 @@ for a page, the page diffview renders, its sources pinned to short SHAs, and the
 renders by hand beside it.
 """
 
+import io
+import json
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -193,6 +195,18 @@ def test_a_squashed_pull_requests_commit_is_the_tickets_range_there_and_its_bran
     found, told = landed([ticket("warm-preset")], history, GitHub(history, **{"helferline/Backend#7": said}))
     assert found == landing.Landed({"warm-preset": ["Backend@theirs..squash"]}, [("Backend", "ticket/warm-preset")])
     assert told == ["helferline/Backend#7 landed in Backend as a squash merge, theirs..squash"]
+
+
+def test_every_range_a_squashed_repo_recorded_gives_way_to_the_one_that_landed() -> None:
+    """Two rounds in Backend, each recorded, and the branch deleted by hand since: the squash stands
+    where the first of them stood, once, and there is no branch left to delete."""
+    graph = backend()
+    _, said = merged(graph, "squash")
+    del graph.refs["ticket/warm-preset"]
+    history = History(Backend=graph)
+    found, _ = landed([ticket("warm-preset", diff=["code@a..b", "Backend@fork..w1", "Backend@w1..w2"])], history,
+                      GitHub(history, **{"helferline/Backend#7": said}))
+    assert found == landing.Landed({"warm-preset": ["code@a..b", "Backend@theirs..squash"]})
 
 
 def test_a_rebase_merges_commits_replace_the_range_the_ticket_recorded_there() -> None:
@@ -513,6 +527,24 @@ def test_an_accept_that_cannot_merge_every_repo_merges_none(status: str, repos: 
     history.repos["Backend"].out = out
     with pytest.raises(landing.Refused, match=re.escape(says)):
         accept(history, status, repos)
+
+
+# The command line, whose wiring into `dispatch` test_dispatch.py runs.
+
+
+def test_the_help_states_every_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
+    assert landing.main(["--help"]) == 0
+    said = capsys.readouterr().out
+    assert all(f"landing.py {one} <slug>" in said for one in ("github", "accept", "specs", "page"))
+    assert landing.main(["merge", "warm-preset"]) == 2
+
+
+def test_a_refused_decision_is_said_and_exits_1(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    world = {"tickets": [{"slug": "warm-preset", "status": "claimed", "repos": [], "gh": []}],
+             "repos": {}, "code": "/p/lamp", "agent": "/p/lamp/agent", "onto": {}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(world)))
+    assert landing.main(["accept", "warm-preset"]) == 1
+    assert capsys.readouterr().err == "dispatch: warm-preset is claimed, not in review, so nothing is merged\n"
 
 
 # `Graph` held to git: the same history built in a real repo, and each read asked of both.
