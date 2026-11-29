@@ -112,6 +112,12 @@ class History:
     def checked_out(self, repo: str) -> str:
         return self.repos[repo].out
 
+    def made(self, repo: str, tip: str, excluded: list[str]) -> list[str]:
+        """Each commit's subject is its name."""
+        graph = self.repos[repo]
+        held = set().union(*(graph.ancestry(graph.resolve(one)) for one in excluded))
+        return [f"{one} {one}" for one in reversed(graph.commits) if one in graph.ancestry(graph.resolve(tip)) - held]
+
 
 class GitHub:
     """`landing.GitHub` answering `pr view` from `answers`, by `owner/repo#number`, and fetching
@@ -527,6 +533,60 @@ def test_an_accept_that_cannot_merge_every_repo_merges_none(status: str, repos: 
         accept(history, status, repos)
 
 
+# A fetch of a ticket's branch from its host. The code repo's history: the worker's first round,
+# `round`, fetched here last time; since, the worker rebased it as `rebased` on the host.
+
+
+def fetching(here: str | None, also: tuple[str, ...] = ()) -> History:
+    """The code repo with `ticket/warm-preset` at `here` (none where None); `also` are commits made
+    here on `round`, one on the other."""
+    graph = Graph()
+    graph.commit("fork")
+    graph.commit("round", "fork")
+    graph.commit("rebased", "fork")
+    graph.commit("more", "round")  # the worker's next commit, on the host
+    parent = "round"
+    for one in also:
+        parent = graph.commit(one, parent)
+    if here:
+        graph.refs["ticket/warm-preset"] = here
+    return History(code=graph)
+
+
+def fetched(history: History, to: str, last: str | None = "round") -> dict:
+    return landing.fetch_of("ticket/warm-preset", {"code": {"fetched": to, "last": last}}, history)
+
+
+@pytest.mark.parametrize("here, to, moves", [
+    (None, "round", {"code": {"to": "round", "had": None}}),  # the first fetch here
+    ("round", "rebased", {"code": {"to": "rebased", "had": "round"}}),  # the worker's rebase comes through
+    ("round", "more", {"code": {"to": "more", "had": "round"}}),
+    ("round", "round", {}),  # nothing new on the host
+])
+def test_a_fetch_moves_the_branch_here_to_the_hosts_tip_wherever_nothing_was_committed_here(
+        here: str | None, to: str, moves: dict) -> None:
+    assert fetched(fetching(here), to) == {"moves": moves, "ahead": [], "lost": {}}
+
+
+def test_a_branch_here_the_hosts_tip_is_behind_stays_and_is_said() -> None:
+    assert fetched(fetching("mine", also=("mine",)), "round") == {"moves": {}, "ahead": ["code"], "lost": {}}
+
+
+def test_a_fetch_that_would_drop_a_commit_made_here_names_it_and_moves_no_branch_anywhere() -> None:
+    """The retro's A28: the worker rebased, and a commit was made here since the last fetch. The
+    fetch names that commit and none of the host's own it rebased away, and the agent repo, which
+    would move cleanly, does not move either."""
+    history = fetching("theirs", also=("mine", "theirs"))
+    history.repos["agent"] = fetching("round").repos["code"]
+    said = landing.fetch_of("ticket/warm-preset", {"code": {"fetched": "rebased", "last": "round"},
+                                                   "agent": {"fetched": "rebased", "last": "round"}}, history)
+    assert said == {"moves": {}, "ahead": [], "lost": {"code": ["theirs theirs", "mine mine"]}}
+
+
+def test_on_a_first_fetch_every_commit_here_the_host_lacks_is_one_made_here() -> None:
+    assert fetched(fetching("mine", also=("mine",)), "rebased", last=None)["lost"] == {"code": ["mine mine", "round round"]}
+
+
 # The command line, whose wiring into `dispatch` test_dispatch.py runs.
 
 
@@ -626,6 +686,9 @@ def test_the_stand_in_history_answers_every_read_as_git_does(tmp_path: Path) -> 
             assert real.is_ancestor("Backend", sha[one], sha[other]) == stand_in.is_ancestor("Backend", one, other)
             assert named(real.merge_base("Backend", sha[one], sha[other])) == stand_in.merge_base("Backend", one, other)
     assert real.checked_out("Backend") == stand_in.checked_out("Backend")
+    for tip, excluded in (("w3", ["squash"]), ("w3", ["theirs", "w1"]), ("w2", ["w2"])):
+        assert [name[real.tip("Backend", line.split()[0])] for line in real.made("Backend", sha[tip], [sha[one] for one in excluded])] == \
+            [line.split()[0] for line in stand_in.made("Backend", tip, excluded)], (tip, excluded)
     assert real.origin_url("Backend") == stand_in.origin_url("Backend")
     assert named(real.tip("Backend", sha["squash"][:7])) == stand_in.tip("Backend", "squa") == "squash"
     for ref in ("refs/heads/ticket/warm-preset", "origin/development", "refs/heads/gone", "HEAD"):

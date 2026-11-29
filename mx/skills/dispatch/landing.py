@@ -17,6 +17,13 @@ request did not carry.
 
 What an accept of the childless ticket merges, each `{"repo", "out"}`.
 
+    landing.py fetch <branch>
+
+Where a fetch of `<branch>` moves it in each repo the world's `fetching` names, each
+`{"fetched", "last"}`: the host's tip and the one fetched before it. Each repo's move (`to`, from
+the tip it `had`), each repo whose branch is `ahead` of the host's, and, by repo, the commits made
+here a move would drop (`lost`), when nothing moves.
+
     landing.py specs <slug>
     landing.py page <slug>
 
@@ -60,6 +67,8 @@ class History(Protocol):
     def origin_url(self, repo: str) -> str | None: ...
     # The branch the repo's checkout has out; "" on a detached HEAD.
     def checked_out(self, repo: str) -> str: ...
+    # The commits `tip` holds and none of `excluded` does, newest first, each as `<short SHA> <subject>`.
+    def made(self, repo: str, tip: str, excluded: Sequence[str]) -> list[str]: ...
 
 
 class GitHub(Protocol):
@@ -320,6 +329,25 @@ def landed(repo: str, tip: str, onto: dict[str, list[str]], history: History) ->
         (repo in ("code", "agent") and history.is_ancestor(repo, tip, "HEAD"))
 
 
+def fetch_of(branch: str, fetching: dict[str, dict], history: History) -> dict:
+    """Where a fetch of `branch` from a host moves it in each repo `fetching` names, which gives the
+    host's tip, `fetched`, and the one fetched before it, `last` (None for a first fetch): to the
+    host's tip, rebased or not, from wherever it is here (`moves`, each with the tip it `had`),
+    but in a repo where that tip is behind the branch here (`ahead`), which stays. A move that
+    would drop a commit made here since the last fetch, one neither tip holds, is `lost` instead,
+    those commits by repo, and then no branch moves."""
+    moves, ahead, lost = {}, [], {}
+    for repo, one in fetching.items():
+        tip = history.tip(repo, f"refs/heads/{branch}")
+        if tip and history.is_ancestor(repo, one["fetched"], tip):
+            ahead += [repo] if tip != one["fetched"] else []
+            continue
+        moves[repo] = {"to": one["fetched"], "had": tip}
+        if tip and (made := history.made(repo, tip, [one["fetched"], *filter(None, [one["last"]])])):
+            lost[repo] = made
+    return {"moves": {} if lost else moves, "ahead": ahead, "lost": lost}
+
+
 class Git:
     """History read with git, in the checkouts `tops` names by repo."""
 
@@ -356,6 +384,9 @@ class Git:
 
     def checked_out(self, repo: str) -> str:
         return self.read(repo, "branch", "--show-current").stdout.strip()
+
+    def made(self, repo: str, tip: str, excluded: Sequence[str]) -> list[str]:
+        return self.read(repo, "log", "--format=%h %s", tip, *(f"^{one}" for one in excluded)).stdout.splitlines()
 
 
 class Gh:
@@ -394,13 +425,16 @@ def main(argv: Sequence[str]) -> int:
     if argv[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0
-    if len(argv) < 2 or argv[0] not in ("github", "specs", "page", "accept"):
+    if len(argv) < 2 or argv[0] not in ("github", "specs", "page", "accept", "fetch"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     world = json.load(sys.stdin)
     listed = {name: one["top"] for name, one in world["repos"].items()}
     tops = {"code": world["code"], "agent": world["agent"], **listed}
     git, slug = Git(tops), argv[1]
+    if argv[0] == "fetch":
+        print(json.dumps(fetch_of(argv[1], world["fetching"], git)))
+        return 0
     ticket = next(one for one in world["tickets"] if one["slug"] == slug)
     try:
         if argv[0] == "github":

@@ -701,12 +701,11 @@ fetch_round() { # <slug>
 }
 
 # The fetch of <branch> from `host` into each repo named. The host's tip lands at the remote-tracking
-# ref, which records the tip last fetched (or pushed, `push_branches`). A local branch the host's tip
-# is behind stays where it is; any other moves to that tip, unless it holds a commit neither the tip
-# nor the last one holds, which was made here and would be dropped. Any such: every ref is put back,
-# the commits named, exit 1.
+# ref, which records the tip last fetched (or pushed, `push_branches`), and each local branch moves
+# where `landing.py fetch` says. Where it names commits made here that a move would drop: every ref
+# is put back, the commits named, exit 1.
 fetched_over() { # <branch> <repo name...>
-    local branch=$1 at top mark tip made lost=
+    local branch=$1 at top mark plan fetching='{}' lost= to was
     shift
     local -A last=() fetched=() onto=() had=()
     for at; do
@@ -718,21 +717,25 @@ fetched_over() { # <branch> <repo name...>
         run git -C "$top" fetch -q "$(remote_of "$at" "$host")" "+$branch:$mark" ||
             { put_back; die "fetching $branch from $host into $top failed"; }
         fetched[$at]=$(git -C "$top" rev-parse "$mark")
-        if ! tip=$(git -C "$top" rev-parse -q --verify "refs/heads/$branch"); then
-            onto[$at]=${fetched[$at]} had[$at]=
-        elif git -C "$top" merge-base --is-ancestor "${fetched[$at]}" "$tip"; then
-            [ "$tip" = "${fetched[$at]}" ] || echo "dispatch: $branch in $top is ahead of $host's, which lacks what was committed here, so it stays" >&2
-        else
-            onto[$at]=${fetched[$at]} had[$at]=$tip
-            made=$(git -C "$top" log --format='    %h %s' "$tip" "^${fetched[$at]}" ${last[$at]:+"^${last[$at]}"})
-            [ -z "$made" ] || lost+="  in $top, whose branch on $host is at $(git -C "$top" rev-parse --short "${fetched[$at]}"):"$'\n'"$made"$'\n'
-        fi
+        fetching=$(jq -c --arg at "$at" --arg fetched "${fetched[$at]}" --arg last "${last[$at]}" \
+            '. + {($at): {fetched: $fetched, last: (if $last == "" then null else $last end)}}' <<< "$fetching")
+    done
+    plan=$(world | jq --argjson fetching "$fetching" '. + {fetching: $fetching}' | "$landing_py" fetch "$branch") ||
+        { put_back; die "deciding where $branch moves failed, so no branch was fetched"; }
+    for at in $(jq -r '.ahead[]' <<< "$plan"); do
+        echo "dispatch: $branch in $(repo_at "$at") is ahead of $host's, which lacks what was committed here, so it stays" >&2
+    done
+    for at in $(jq -r '.lost | keys[]' <<< "$plan"); do
+        top=$(repo_at "$at")
+        lost+="  in $top, whose branch on $host is at $(git -C "$top" rev-parse --short "${fetched[$at]}"):"$'\n'
+        lost+=$(jq -r --arg at "$at" '.lost[$at][] | "    " + .' <<< "$plan")$'\n'
     done
     if [ -n "$lost" ]; then
         put_back
         die "$branch on $host lacks commits made here since its last fetch, so no branch moved:
 $lost""keep them by merging the host's tip into $branch here, then \`dispatch ctl cleanup\` there and a spawn, which pushes it; or let them go with \`git branch -f $branch <the host's tip>\` in that repo"
     fi
+    while IFS=$'\t' read -r at to was; do onto[$at]=$to had[$at]=$was; done < <(jq -r '.moves | to_entries[] | [.key, .value.to, (.value.had // "")] | @tsv' <<< "$plan")
     local -a moved=()
     for at in "${!onto[@]}"; do
         if ! run git -C "$(repo_at "$at")" branch -q -f "$branch" "${onto[$at]}"; then
