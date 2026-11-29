@@ -60,7 +60,7 @@ Roles, so a page asks for a heading rather than a size:
 4. **The screen holds what is read every time.** An explanation, a rare detail, a label the styling already carries: each sits one hover, click or key away, where the reader is. Decluttering moves a needed fact to a better place rather than deleting it.
 5. **Show a state rather than label it, and show each fact once.** A mark that says it needs no word beside it, and the good state needs no mark at all.
 6. **Each thing sits beside what it is about**: a status with the item it describes, an action next to its subject, a control where its effect shows.
-7. **Every word reads cold**, in words the user already has. A tooltip says what the thing means and when it matters, which its name alone cannot.
+7. **Every word reads cold**, in words the user already has.
 8. **The content gets the room.** Margins as wide as reading needs and no wider, no horizontal scroll, full names wherever the space allows.
 9. **A dashboard leads with what the user can act on**, in the user's scales (days, gigabytes left) rather than the system's counters. A chart earns its place by showing change over time; a count nobody acts on goes. Every status page is a small dashboard.
 10. **A page opens on what it is for.** A tool or a dashboard is no report: no preamble, no large header, no summary ahead of the thing itself.
@@ -68,13 +68,26 @@ Roles, so a page asks for a heading rather than a size:
 
 Copy on the page is artefact text: `/mx:writing-for-humans` binds every label and every line of chrome.
 
+## How a UI behaves
+
+Every page or app of max's that the user clicks, types into or reads more than once behaves like this; `PARTS.md` says how each part looks doing it.
+
+- **Anything clickable is a control and looks like one.** It answers hover, its on and off states differ at a glance, and an action is a button rather than a bare click zone.
+- **Every action carries an icon**, from the project's one icon set ([Lucide](https://lucide.dev) where it has none). A word joins the icon only where the icon alone would be a guess.
+- **Every control has a tooltip**, shown after half a second of hover. It says what the name does not: what the thing does and when it matters, in several lines where the meaning needs them, with the key, an icon or a small graphic where that says it faster.
+- **Every action has a key**, read from the project's config where it keeps one, and moving through a list is vim-shaped (`j`/`k`). The keys show while Alt is held, beside their controls, and nowhere otherwise. Enter confirms the highlighted choice and Ctrl+Enter submits; no key shadows one the page underneath already takes.
+- **Every option is visible at once.** Two buttons beat a mode switch, a few good presets beat a raw slider, a filter row of pills beats a dropdown that hides two of three words, and a door opens the thing itself rather than a menu holding it.
+- **Nothing moves but what answers the user**: a colour on hover, an overlay fading in place. Nothing shifts the layout as it appears, a jump is instant, and `prefers-reduced-motion` turns the fades off.
+- **The page appears at once.** A slow part arrives when it is ready, in a place held for it, and a key acts in the page before the server confirms it.
+- **Focus always shows, and the page works at 700px wide.**
+
 ## Ruled out
 
 The default-page kit: a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow (three of equal width the commonest), `→` appended to links, dark backgrounds with a cyan or purple glow, entrance fades on every section; in a figure, an identical box for every node, which erases its hierarchy. The mono meta lines and the legend strip are not on this list: they are the house, chosen, and they stay.
 
 ## Companions
 
-- `PARTS.md`: one line per part (button, icon, tooltip, keys, input, table, note, overlay, chart, motion), and the Tailwind v4 mapping. Read it before building anything the user clicks or types into.
+- `PARTS.md`: how each part looks (button, icon, tooltip, keys, input, table, note, overlay, chart, motion), and the Tailwind v4 mapping. Read it before building anything the user clicks or types into.
 - `FIGURES.md`: the house worn by a figure whose coordinates are placed by hand, and by one GitHub renders. Read it before drawing one.
 - `demo.html`: every token, role and part rendered, with the toggle and the `?theme=` reading to copy.
 

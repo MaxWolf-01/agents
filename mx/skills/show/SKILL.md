@@ -11,7 +11,7 @@ A thing is understood in front of a render: the reader sees what it is and what 
 
 | Job | Open |
 | --- | --- |
-| Style any page, app, tool, board or report of max's: palette, type, parts, habits | [`house-style/SKILL.md`](house-style/SKILL.md), then its `PARTS.md` for anything clicked or typed into |
+| Style or build any page, app, tool, board or report of max's: palette, type, habits, how a UI behaves | [`house-style/SKILL.md`](house-style/SKILL.md), then its `PARTS.md` for how each part looks |
 | Decide what to show a reader: the level, the form and the medium for the thing's shape | [`WHAT-TO-SHOW.md`](WHAT-TO-SHOW.md) |
 | A figure whose coordinates you place | [`SVG-FIGURES.md`](SVG-FIGURES.md), worn as [`house-style/FIGURES.md`](house-style/FIGURES.md) says |
 | A diagram whose layout is solved for you (Mermaid) | [`mermaid/SKILL.md`](mermaid/SKILL.md) |
