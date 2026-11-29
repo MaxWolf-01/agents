@@ -1,5 +1,5 @@
 /* The story page, on the house tokens (tokens.css, copied in by build.py from
-   mx/skills/house-style). Stepped, each chapter is a column of text beside a
+   mx/skills/show/house-style). Stepped, each chapter is a column of text beside a
    stage: the stage stays in view while the chapter's steps scroll past, and
    story.js grows the picture on it to the step being read. Whole (the class
    "whole" on the root, set by head.js), and without the script, the page is a

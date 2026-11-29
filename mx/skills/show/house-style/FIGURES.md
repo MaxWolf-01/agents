@@ -1,6 +1,6 @@
 # Figures
 
-The house worn by a figure whose coordinates are placed by hand: its tokens and type roles as `SKILL.md` gives them, plus what a figure adds, below. How such a figure is built, its mechanics, its compositions and its renders, is `/mx:show`'s `SVG-FIGURES.md`. Replace the skin as a set: the pieces are balanced against each other.
+The house worn by a figure whose coordinates are placed by hand: its tokens and type roles as `SKILL.md` gives them, plus what a figure adds, below. How such a figure is built, its mechanics, its compositions and its renders, is show's [`SVG-FIGURES.md`](../SVG-FIGURES.md). Replace the skin as a set: the pieces are balanced against each other.
 
 ## Tokens
 

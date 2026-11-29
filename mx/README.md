@@ -173,13 +173,13 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`/mx:domain-modelling`](skills/domain-modelling/SKILL.md) | the glossary and ADRs: a project's domain language and its hard-to-reverse decisions |
 | [`/mx:gh-stack`](skills/gh-stack/SKILL.md) | stacked PRs with `gh stack` |
 | [`/mx:github`](skills/github/SKILL.md) | issues and PRs written under your name |
-| [`/mx:house-style`](skills/house-style/SKILL.md) | the look of your own pages and tools |
 | [`/mx:ml`](skills/ml/SKILL.md) | ML project conventions: experiments, tracking, tensor code |
 | [`/mx:prototype`](skills/prototype/SKILL.md) | throwaway code when shapes are rivals or one has to be driven to be judged |
 | [`/mx:recap`](skills/recap/SKILL.md) | where the work stands: findings, decisions, open questions |
 | [`/mx:research`](skills/research/SKILL.md) | primary-source investigation of a question a decision waits on |
 | [`/mx:session-name`](skills/session-name/SKILL.md) | a `/rename` for the session |
 | [`/mx:sharpen`](skills/sharpen/SKILL.md) | aim the work at what the best expert would do |
+| [`show/house-style`](skills/show/house-style/SKILL.md) | the house style: the look of your own pages, tools and figures; reached from `/mx:show`, not invoked by name |
 | [`show/mermaid`](skills/show/mermaid/SKILL.md) | Mermaid diagrams, validated with Pele before they go anywhere; reached from `/mx:show`, not invoked by name |
 | [`show/struktogramm`](skills/show/struktogramm/SKILL.md) | a procedure drawn as a Nassi-Shneiderman diagram; reached from `/mx:show`, not invoked by name |
 | [`/mx:testing`](skills/testing/SKILL.md) | what makes a test worth keeping, and the fast suite against the full-path checks |
@@ -200,7 +200,7 @@ Knowledge in `SKILL.md`, and in `WORKFLOW.md` beside it what is particular to th
 | [`/mx:grilling`](skills/grilling/SKILL.md) | sharpen a plan by interview, round by round; in the workflow the design lands in a ticket |
 | [`/mx:improve-codebase-architecture`](skills/improve-codebase-architecture/SKILL.md) | scan for deepening opportunities; in the workflow they go into the living report |
 | [`/mx:project-setup`](skills/project-setup/SKILL.md) | a project's foundations; in the workflow also its agent repo and the tracker's hooks |
-| [`/mx:show`](skills/show/SKILL.md) | show, don't tell: a figure, a diagram, a demo, an explainer page; in the workflow, a landing's show |
+| [`/mx:show`](skills/show/SKILL.md) | show, don't tell: a figure, a diagram, a demo, an explainer page, and the look of your own pages and tools; in the workflow, a landing's show |
 
 ### Workflow
 

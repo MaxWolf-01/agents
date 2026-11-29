@@ -150,7 +150,7 @@ def lay_project(code: Path, env: dict, diffview: Path) -> None:
     tracker = MX / "skills" / "tracker" / "tracker.py"
     run(env, str(tracker), "check", *(str(p) for p in sorted((agent / "tickets").glob("*.md"))), cwd=code)
 
-    tokens = (MX / "skills" / "house-style" / "tokens.css").read_text()
+    tokens = (MX / "skills" / "show" / "house-style" / "tokens.css").read_text()
     for rel, body in fixture.PAGES.items():
         write(agent / rel, body.replace("__TOKENS__", tokens))
     review = agent / "diffviews" / "save-and-reopen-a-view.html"

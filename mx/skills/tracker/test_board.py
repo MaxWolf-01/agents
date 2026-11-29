@@ -2782,7 +2782,7 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
         pytest.skip("no uv to run the board's script with")
     here = Path(board.__file__).resolve().parent
     skills = tmp_path / "skills"
-    for name in ("tracker", "session-page", "house-style"):
+    for name in ("tracker", "session-page", "show"):
         shutil.copytree(here.parent / name, skills / name, ignore=shutil.ignore_patterns("__pycache__", "corpus", "fixtures", "test_*"))
     module = skills / "tracker" / "tracker.py"
     loaded = module.read_text()

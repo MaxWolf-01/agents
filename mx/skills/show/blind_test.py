@@ -42,7 +42,7 @@ from pathlib import Path
 import tyro
 
 HERE = Path(__file__).resolve().parent
-TOKENS = HERE.parent / "house-style" / "tokens.css"
+TOKENS = HERE / "house-style" / "tokens.css"
 FIELDS = ("question", "title", "options", "pairs")
 
 

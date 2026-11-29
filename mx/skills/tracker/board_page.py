@@ -473,7 +473,7 @@ VIEW_JS = r"""
 # The page's stylesheet: the house tokens as tokens.css has them, then the board's own rules, which
 # sit outside its layers and so win over its base rules. `${columns}` is where PAGE puts the widths
 # of a row's fixed columns (board.columns).
-TOKENS = Path(__file__).resolve().parent.parent / "house-style" / "tokens.css"
+TOKENS = Path(__file__).resolve().parent.parent / "show" / "house-style" / "tokens.css"
 STYLE = TOKENS.read_text() + r"""
   /* The type roles in tokens.css are for a page of prose; a board sets its own below, on a smaller
      body. --muted goes darker than the house value, which is a day-scheme readability fix: the

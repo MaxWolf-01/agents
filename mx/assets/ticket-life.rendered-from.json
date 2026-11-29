@@ -1,8 +1,8 @@
 {
   "renderer": "docs/figures/render.py",
   "sources": {
-    "docs/figures/render.py": "e80e1e0ee9ec5df37c2a4c30b1be6f1176218d627ba052e1677c9818e3ecdd15",
-    "docs/figures/ticket-life.html": "1ba9aa2c3f752e022d69da851974a1ed65b83d4750d6d578e129e8669f0f43a5",
-    "mx/skills/house-style/tokens.css": "0663c855055bae72235736a2f0ba5a451a9d900cbcd975de4fc9163f9db7c487"
+    "docs/figures/render.py": "81eb0a4e0ee8750cb04b80b4c45a36d81ca7ef10392d0fe535fd60b6c9a29231",
+    "docs/figures/ticket-life.html": "29b8590a155ac98a448ade269ad10939b961cb061967add551e8e0f3b61cff51",
+    "mx/skills/show/house-style/tokens.css": "0663c855055bae72235736a2f0ba5a451a9d900cbcd975de4fc9163f9db7c487"
   }
 }

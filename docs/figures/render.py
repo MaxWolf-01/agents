@@ -37,7 +37,7 @@ RENDERER = Path(__file__)
 HERE = RENDERER.parent
 README = HERE.parents[1] / "mx" / "README.md"
 ASSETS = README.parent / "assets"
-TOKENS = README.parent / "skills" / "house-style" / "tokens.css"  # every figure here links it
+TOKENS = README.parent / "skills" / "show" / "house-style" / "tokens.css"  # every figure here links it
 CHROMIUM = shutil.which("chromium")
 SCHEMES = {"light": "-light.png", "dark": ".png"}
 

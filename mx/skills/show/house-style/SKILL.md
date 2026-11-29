@@ -70,4 +70,4 @@ The default-page kit: a hero with a big number and a small label, gradient washe
 - `FIGURES.md`: the house worn by a figure whose coordinates are placed by hand, and by one GitHub renders. Read it before drawing one.
 - `demo.html`: every token, role and part rendered, with the toggle and the `?theme=` reading to copy.
 
-Before presenting anything built on this, lint it, look at both schemes and drive it, as `/mx:show` says under Produce and present.
+Before presenting anything built on this, lint it, look at both schemes and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present.

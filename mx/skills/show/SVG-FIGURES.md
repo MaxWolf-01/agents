@@ -2,12 +2,12 @@
 
 A figure whose coordinates you place yourself: one self-contained HTML file, inline SVG and CSS with the house's `tokens.css` inlined, no build step, and JS only for the scheme toggle. Reach for it when the picture *is* the artifact.
 
-**A chart**, anything where the reader compares quantities (bar, line, scatter, heatmap, stat tile, dashboard), **is `dataviz`'s, painted as `/mx:house-style`'s `PARTS.md` says**. **Mermaid, drawn by Pele (see [`mermaid/SKILL.md`](mermaid/SKILL.md)), solves layout for you**; here you solve it yourself, buying control with effort, a trade worth it under ~9 nodes and usually not above.
+**A chart**, anything where the reader compares quantities (bar, line, scatter, heatmap, stat tile, dashboard), **is `dataviz`'s, painted as [`house-style/PARTS.md`](house-style/PARTS.md) says**. **Mermaid, drawn by Pele (see [`mermaid/SKILL.md`](mermaid/SKILL.md)), solves layout for you**; here you solve it yourself, buying control with effort, a trade worth it under ~9 nodes and usually not above.
 
 This file has two layers and they do not bind equally.
 
 - **Mechanics** are properties of the medium. They hold for any hand-placed SVG, including a deliberately strange one.
-- **The skin** is the house worn by a figure, in `/mx:house-style`'s `FIGURES.md`; its On GitHub section is the skin for a figure in a markdown file GitHub renders (a README, a doc page, an issue), and [`GITHUB-FIGURES.md`](GITHUB-FIGURES.md) says how such a figure is built and rendered. When the figure should look nothing like a systems diagram, keep the mechanics and drop the skin; the register in `SKILL.md` stays either way.
+- **The skin** is the house worn by a figure, in [`house-style/FIGURES.md`](house-style/FIGURES.md); its On GitHub section is the skin for a figure in a markdown file GitHub renders (a README, a doc page, an issue), and [`GITHUB-FIGURES.md`](GITHUB-FIGURES.md) says how such a figure is built and rendered. When the figure should look nothing like a systems diagram, keep the mechanics and drop the skin; the register in `SKILL.md` stays either way.
 
 ---
 

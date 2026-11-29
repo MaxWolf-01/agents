@@ -1,4 +1,4 @@
-"""The house tokens are declared in one file, `mx/skills/house-style/tokens.css`, which every page
+"""The house tokens are declared in one file, `mx/skills/show/house-style/tokens.css`, which every page
 this repo renders reads. Run: pytest test_house_tokens.py, or `make check`.
 
 A copy of the tokens drifts from them, whole or in part. A colour token is a light-dark() pair of
@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TOKENS = Path("mx/skills/house-style/tokens.css")
+TOKENS = Path("mx/skills/show/house-style/tokens.css")
 PAIR = re.compile(r"light-dark\(((?:[^()]|\([^()]*\))*)\)")
 
 

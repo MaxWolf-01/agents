@@ -1,6 +1,6 @@
 # A figure on GitHub
 
-A figure embedded in a markdown file GitHub renders (a README, a doc page, an issue) wears the GitHub skin in `/mx:house-style`'s `FIGURES.md`: the house's ink on a transparent ground. The mechanics are the ones in [`SVG-FIGURES.md`](SVG-FIGURES.md); this file holds what differs.
+A figure embedded in a markdown file GitHub renders (a README, a doc page, an issue) wears the GitHub skin in [`house-style/FIGURES.md`](house-style/FIGURES.md): the house's ink on a transparent ground. The mechanics are the ones in [`SVG-FIGURES.md`](SVG-FIGURES.md); this file holds what differs.
 
 ## A label sits beside its connector
 

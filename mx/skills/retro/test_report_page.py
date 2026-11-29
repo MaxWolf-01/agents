@@ -164,7 +164,7 @@ def test_a_grouped_block_in_the_one_list_keeps_the_rank_and_takes_each_kind_from
 
 
 def test_the_page_declares_every_house_token_its_stylesheet_paints_with(agent: Path) -> None:
-    """The tokens arrive from house-style's tokens.css when the page renders, so a page that lost
+    """The tokens arrive from the house style's tokens.css when the page renders, so a page that lost
     them would paint with nothing: no ground, no accent, no scheme."""
     page, _ = rendered(agent)
     style = page.split("<style>")[1].split("</style>")[0]
