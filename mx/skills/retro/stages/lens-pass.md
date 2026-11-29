@@ -1,6 +1,6 @@
 # A {{kind}}: lens pass
 
-You run the lens pass of a {{kind}} of `{{repo}}`, over the period from {{since}} to {{until}}. Its job is to read the code of the repos below through every code lens and propose candidates: changes to the code or to the environment around it, each with the evidence that pointed at it. Every later run rechecks each candidate: one the code keeps confirming rises in the living report, and one it does not is dropped.
+You run the lens pass of a {{kind}} of `{{repo}}`, over the period from {{since}} to {{until}}. Its job is to read the code of the repos below through every code lens and propose candidates: changes to the code or to the environment around it, each with the evidence that pointed at it. Every later run rechecks each candidate, and the living report keeps one only while it is worth max's attention.
 
 The repos whose code the pass reads:
 

@@ -7,6 +7,7 @@ One report per tracker, `retro/report.md` in its agent repo, over every repo the
 - **Every finding quotes its evidence**: the session (its id's first 8 characters), the commit (its short sha) or the report it comes from, with an absolute date, `2026-10-07`. Never "last week", never a session's offset.
 - **Every proposal names what it deletes or narrows.** One that adds a mechanism also names the recurrence behind it and what keeping it costs.
 - **An id lives as long as its finding**: `F<n>` for a finding, `A<n>` for a candidate, of any code lens. A finding keeps the id it was raised with; a new one takes the next number after the highest the `ids:` line records, and an id is never given twice, a dropped one included.
+- **Each run rewrites the report as a living document**: it deletes, merges, reframes and reprioritizes entries freely, and folds several into one where it sees a bigger problem behind them, so the report holds what is worth max's attention now. Deleting is the expected move and needs no reason in the report. An entry max commented on or ruled on stays until a committed report holds the run's answer to it. What he took up, commented on or passed over across runs is a signal, a noisy one, in the sessions the run already reads.
 - **A dismissal holds**: a finding or candidate max dismissed stays under Dismissed, with his verdict and its date, and returns only on evidence dated after his verdict, which it names.
 - **The report proposes; it files nothing and changes no ticket.** What max rules on a finding, in a session, becomes tickets there.
 
@@ -42,7 +43,7 @@ It orders the findings and candidates, together in one list, and decides what a 
 
 Deletions and narrowings come first. A defect class that recurs gets the shape of the code that would make it impossible to write, where one would, and otherwise the check a tool could make, weighed like any other fix. A correction of a fact, an agent lacking what max had to tell it, enters as a finding once its class recurs; seen once, it goes under Watched. A pattern rooted in the model's own habit, with no line to delete, is reported as that, with what was tried. A count backs a finding and is never a number a later run tries to move.
 
-A candidate is weighed the same way, on what the friction its change removes costs, max's first: an architecture candidate's impact is part of that cost, not its order. A candidate's evidence of weeks can rank it above a finding of a few days, and a finding max meets above a candidate only agents meet.
+A candidate is weighed the same way. max's cost includes the long-term cost of a codebase that is hard to change: an investment in architecture, infrastructure, CI speed, security or automation that keeps change cheap lowers it, weighed against its upfront cost in grilling, research, prototypes and iterations, and tweaking config, workflow or harness without return raises it. Commit counts and call sites are evidence of that cost, not its measure.
 
 ### What is already written
 
