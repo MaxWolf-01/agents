@@ -11,6 +11,7 @@ for a page, the page diffview renders, its sources pinned to short SHAs, and the
 renders by hand beside it.
 """
 
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,6 +37,7 @@ class Graph:
     refs: dict[str, str] = field(default_factory=dict)
     origin: dict[str, str] = field(default_factory=dict)
     url: str | None = None
+    out: str = ""  # the branch the checkout has out
 
     def commit(self, name: str, *parents: str, at: int = 0, patch: str = "") -> str:
         self.commits[name] = Commit(list(parents), at, patch or name)
@@ -47,7 +49,7 @@ class Graph:
             return ref
         if len(named := [one for one in self.commits if one.startswith(ref)]) == 1:
             return named[0]
-        return self.refs.get(ref.removeprefix("refs/heads/"))
+        return self.refs.get(self.out if ref == "HEAD" else ref.removeprefix("refs/heads/"))
 
     def ancestry(self, commit: str) -> set[str]:
         seen, left = set(), [commit]
@@ -103,6 +105,9 @@ class History:
 
     def origin_url(self, repo: str) -> str | None:
         return self.repos[repo].url
+
+    def checked_out(self, repo: str) -> str:
+        return self.repos[repo].out
 
 
 class GitHub:
@@ -414,7 +419,7 @@ def test_a_page_shows_the_recorded_ranges_then_the_rounds_it_does_not_record_yet
     specs = landing.page_specs("warm-preset", ticket, ["Backend@c..d", "Backend@d..g", "agent@f..h"], tops)
     assert specs == [{"repo": "code", "spec": "/p/lamp@a..b"}, {"repo": "Backend", "spec": "/p/lamp/Backend@c..d"},
                      {"repo": "code", "spec": "/p/lamp@0a..0b"}, {"repo": "Backend", "spec": "/p/lamp/Backend@d..g"}]
-    with pytest.raises(landing.Unlisted, match="warm-preset's range Helix@a..b names no repo `tracker repos` lists"):
+    with pytest.raises(landing.Refused, match="warm-preset's range Helix@a..b names no repo `tracker repos` lists"):
         landing.page_specs("warm-preset", {"diff": ["Helix@a..b"]}, [], tops)
 
 
@@ -438,6 +443,76 @@ def test_an_assumption_in_a_listed_repo_is_noted_on_its_file_in_that_repos_secti
         (4, "shared.txt", 1, "/p/lamp/Backend"), (6, "README", None, "/p/lamp/Backend"), (7, "README", 1, "/p/jarvis"),
         (9, "warm.c", 1, "/p/lamp/Backend/vendor")]
     assert said["resolved"] == ["C1", "C4"]
+
+
+# What an accept merges. The toy's code repo has `main` out, and the ticket's branch on it; Backend has
+# `development` out.
+
+
+def accepting(**refs: str) -> History:
+    """The code repo and Backend, each with `ticket/warm-preset` one commit on its trunk unless
+    `refs` moves a branch: `<repo>_<branch>` names the commit it points at."""
+    repos = {}
+    for name, trunk in (("code", "main"), ("Backend", "development")):
+        graph = Graph(out=trunk)
+        graph.commit("fork")
+        graph.commit("built", "fork")
+        graph.commit("merged", "fork", "built")
+        graph.refs.update({trunk: "fork", "ticket/warm-preset": "built"})
+        for key, at in refs.items():
+            repo, _, branch = key.partition("_")
+            if repo == name:
+                graph.refs[branch] = at
+        repos[name] = graph
+    return History(**repos)
+
+
+ONTO = {"code": ["main"], "agent": ["main"], "Backend": ["development", "origin/development"]}
+
+
+def accept(history: History, status: str = "review", repos: tuple[str, ...] = ("Backend",), gh: str = "") -> list[dict]:
+    ticket = {"status": status, "repos": list(repos), "gh": [one for one in gh.split(", ") if one]}
+    return landing.merges_of("warm-preset", ticket, ["Backend"], ONTO, history)
+
+
+def test_an_accept_merges_each_unmerged_ticket_branch_into_the_branch_out() -> None:
+    assert accept(accepting()) == [{"repo": "code", "out": "main"}, {"repo": "Backend", "out": "development"}]
+
+
+def test_an_accept_leaves_to_github_a_listed_repo_whose_work_is_a_pull_request() -> None:
+    history = accepting()
+    history.repos["Backend"].url = "git@github.com:Helferline/backend.git"
+    assert accept(history, gh="helferline/Backend#7") == [{"repo": "code", "out": "main"}]
+    assert accept(history, gh="helferline/Helix#7") == [{"repo": "code", "out": "main"}, {"repo": "Backend", "out": "development"}]
+
+
+def test_an_accept_merges_nothing_already_merged_into_a_branch_it_merges_into() -> None:
+    """Into the trunk here, and in Backend into origin's, where a pull request merges."""
+    assert accept(accepting(code_main="merged", **{"Backend_origin/development": "merged"})) == []
+
+
+def test_an_accept_merges_nothing_a_parents_accept_merged_into_the_branch_out() -> None:
+    history = accepting(**{"code_lamp-ui": "merged"})
+    history.repos["code"].out = "lamp-ui"
+    assert accept(history, repos=()) == []
+
+
+def test_an_accept_merges_nothing_in_a_repo_with_no_ticket_branch() -> None:
+    history = accepting()
+    del history.repos["Backend"].refs["ticket/warm-preset"]
+    assert accept(history) == [{"repo": "code", "out": "main"}]
+
+
+@pytest.mark.parametrize("status, repos, out, says", [
+    ("claimed", ("Backend",), "development", "warm-preset is claimed, not in review, so nothing is merged"),
+    ("review", ("Backend", "Helix"), "development", "warm-preset's repos: names Helix, which `tracker repos` does not list; nothing is merged"),
+    ("review", ("Backend",), "elsewhere", "Backend has elsewhere out, not development origin/development, which ticket/warm-preset merges into; nothing is merged"),
+])
+def test_an_accept_that_cannot_merge_every_repo_merges_none(status: str, repos: tuple[str, ...], out: str, says: str) -> None:
+    history = accepting()
+    history.repos["Backend"].out = out
+    with pytest.raises(landing.Refused, match=re.escape(says)):
+        accept(history, status, repos)
 
 
 # `Graph` held to git: the same history built in a real repo, and each read asked of both.
@@ -480,6 +555,8 @@ def test_the_stand_in_history_answers_every_read_as_git_does(tmp_path: Path) -> 
     graph.commit("w3", "w2")
     graph.refs["origin/development"] = "merge8"
     sha = built(tmp_path / "Backend", graph)
+    git(tmp_path / "Backend", "checkout", "-q", "development")
+    graph.out = "development"
     name = {one: two for two, one in sha.items()}
     real, stand_in = landing.Git({"Backend": str(tmp_path / "Backend")}), History(Backend=graph)
     named = lambda found: None if found is None else name[found]  # noqa: E731
@@ -491,7 +568,8 @@ def test_the_stand_in_history_answers_every_read_as_git_does(tmp_path: Path) -> 
         for other in ("fork", "w2", "squash", "merge8", "w3"):
             assert real.is_ancestor("Backend", sha[one], sha[other]) == stand_in.is_ancestor("Backend", one, other)
             assert named(real.merge_base("Backend", sha[one], sha[other])) == stand_in.merge_base("Backend", one, other)
-    for ref in ("refs/heads/ticket/warm-preset", "origin/development", "refs/heads/gone"):
+    assert real.checked_out("Backend") == stand_in.checked_out("Backend")
+    for ref in ("refs/heads/ticket/warm-preset", "origin/development", "refs/heads/gone", "HEAD"):
         assert named(real.tip("Backend", ref)) == stand_in.tip("Backend", ref)
     for upstream, head in (("squash", "w2"), ("squash", "w3"), ("merge8", "w2"), ("w2", "w1"), ("theirs", "w2")):
         assert real.unpicked("Backend", sha[upstream], sha[head]) == stand_in.unpicked("Backend", upstream, head), (upstream, head)

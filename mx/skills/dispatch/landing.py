@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""What a ticket's round landed as, and what its review page shows, decided over the tickets and
-a reading of the repos' history: `dispatch` runs the commands around each decision, and this
-module makes none of them itself. Each subcommand reads a world on stdin, `tracker data`'s output
-with the repos beside it: `repos`, the listed repos by name, each `{"top": <checkout>}`, and `code`
-and `agent`, the two checkouts. It prints its decision as JSON; what it finds is said on stderr.
+"""What a ticket's round landed as, what an accept merges, and what the review page shows,
+decided over the tickets and a reading of the repos' history: `dispatch` runs the commands around
+each decision, and this module makes none of them itself. Each subcommand reads a world on stdin,
+`tracker data`'s output with the repos beside it: `repos`, the listed repos by name, each
+`{"top": <checkout>}`; `code` and `agent`, the two checkouts; `onto`, by repo, the branches its
+ticket branch merges into. It prints its decision as JSON; what it finds is said on stderr.
 
     landing.py github <slug> <listed repo>...
 
@@ -11,6 +12,10 @@ What the ticket's `gh:` pull requests landed as in the unmerged listed repos nam
 `diff:` where it changes, and the branches the pull requests carried, for `dispatch` to write and
 delete; `"failed": true` for a pull request it could not read, or a branch holding commits its pull
 request did not carry.
+
+    landing.py accept <slug>
+
+What an accept of the childless ticket merges, each `{"repo", "out"}`.
 
     landing.py specs <slug>
     landing.py page <slug>
@@ -20,8 +25,9 @@ world's `written`, the round's; `page` adds whether the page at the world's `pag
 them (`render`: `render`, `keep` where it shows a source neither they nor the world's `shown` do,
 `none` where no range carries code), and the notes it carries.
 
-Exit 1: the world does not parse, or a range names a repo it does not list.
+Exit 1: the world does not parse, or the decision is refused (said).
 """
+
 
 
 from __future__ import annotations
@@ -34,7 +40,6 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Protocol
 
 
@@ -53,6 +58,8 @@ class History(Protocol):
     # Whether `head` holds a commit no commit of `upstream` carries the patch of (`git cherry`).
     def unpicked(self, repo: str, upstream: str, head: str) -> bool: ...
     def origin_url(self, repo: str) -> str | None: ...
+    # The branch the repo's checkout has out; "" on a detached HEAD.
+    def checked_out(self, repo: str) -> str: ...
 
 
 class GitHub(Protocol):
@@ -226,13 +233,13 @@ def page_specs(slug: str, ticket: dict, written: Sequence[str], tops: dict[str, 
         if repo == "agent":
             continue
         if repo not in tops:
-            raise Unlisted(f"{slug}'s range {one} names no repo `tracker repos` lists")
+            raise Refused(f"{slug}'s range {one} names no repo `tracker repos` lists")
         specs.append({"repo": repo, "spec": f"{tops[repo]}@{span}"})
     return specs
 
 
-class Unlisted(Exception):
-    """A range in a repo the project does not list."""
+class Refused(Exception):
+    """What the decision cannot be made over, said as `dispatch` says it."""
 
 
 def covers(sources: Sequence[str], specs: Sequence[dict], history: History) -> bool:
@@ -281,6 +288,40 @@ def page_of(slug: str, ticket: dict, written: Sequence[str], shown: Sequence[dic
     return {"specs": specs, "render": render, "notes": notes_of(slug, ticket, specs, tops, listed)}
 
 
+def merges_of(slug: str, ticket: dict, listed: Sequence[str], onto: dict[str, list[str]], history: History) -> list[dict]:
+    """What an accept of a childless ticket merges, each `{"repo", "out"}`: its unmerged ticket
+    branch in the code repo and in each listed repo its `repos:` names, but one whose work goes
+    through a pull request in its `gh:`, which merges on GitHub. Refused, before anything is merged,
+    for a repo the list lacks, and, where anything is left to merge, for a ticket not in review or a
+    repo with a branch out that is not one `onto` names, the branches each repo's ticket branch
+    merges into."""
+    pulled = {ref.rpartition("#")[0].lower() for ref in ticket["gh"]}
+    repos = ["code"]
+    for name in ticket["repos"]:
+        if name not in listed:
+            raise Refused(f"{slug}'s repos: names {name}, which `tracker repos` does not list; nothing is merged")
+        if not ((url := history.origin_url(name)) and github_of(url) in pulled):
+            repos.append(name)
+    merges = []
+    for name in repos:
+        tip = history.tip(name, f"refs/heads/ticket/{slug}")
+        if not tip or landed(name, tip, onto, history):
+            continue
+        if ticket["status"] != "review":
+            raise Refused(f"{slug} is {ticket['status']}, not in review, so nothing is merged")
+        if (out := history.checked_out(name)) not in onto[name]:
+            raise Refused(f"{name} has {out} out, not {' '.join(onto[name])}, which ticket/{slug} merges into; nothing is merged")
+        merges.append({"repo": name, "out": out})
+    return merges
+
+
+def landed(repo: str, tip: str, onto: dict[str, list[str]], history: History) -> bool:
+    """Whether `tip` has merged into a branch it merges into or, in the code and agent repos, into
+    the branch out, where a parent's accept has merged the parent's branch."""
+    return any(history.is_ancestor(repo, tip, one) for one in onto[repo]) or \
+        (repo in ("code", "agent") and history.is_ancestor(repo, tip, "HEAD"))
+
+
 class Git:
     """History read with git, in the checkouts `tops` names by repo."""
 
@@ -314,6 +355,9 @@ class Git:
 
     def origin_url(self, repo: str) -> str | None:
         return self.read(repo, "config", "--get", "remote.origin.url").stdout.strip() or None
+
+    def checked_out(self, repo: str) -> str:
+        return self.read(repo, "branch", "--show-current").stdout.strip()
 
 
 class Gh:
@@ -353,7 +397,7 @@ def main(argv: Sequence[str]) -> int:
     if argv[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0
-    if len(argv) < 2 or argv[0] not in ("github", "specs", "page"):
+    if len(argv) < 2 or argv[0] not in ("github", "specs", "page", "accept"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     world = json.load(sys.stdin)
@@ -365,11 +409,13 @@ def main(argv: Sequence[str]) -> int:
         if argv[0] == "github":
             landed = on_github(slug, world["tickets"], list(listed), argv[2:], git, Gh(git), say)
             said = {"diffs": landed.diffs, "drops": landed.drops, "failed": landed.failed}
+        elif argv[0] == "accept":
+            said = merges_of(slug, ticket, list(listed), world["onto"], git)
         elif argv[0] == "specs":
             said = page_specs(slug, ticket, world["written"], tops)
         else:
             said = page_of(slug, ticket, world["written"], world["shown"], sources_of(world["page"]), tops, list(listed), git)
-    except Unlisted as refused:
+    except Refused as refused:
         say(str(refused))
         return 1
     print(json.dumps(said))

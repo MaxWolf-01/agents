@@ -1004,41 +1004,26 @@ check_of() { # <top> [<cmd>]
     fi
 }
 
-# Merges <slug>'s unmerged ticket branches --no-ff --no-commit into the branch out in the code repo
-# and each listed repo whose work is no `gh:` PR (merged on GitHub, which `landed_round` reads),
-# runs each repo's check on the result, and commits each with the ticket's H1 as its subject and a
-# `Ticket: <slug>` trailer, by which the tracker finds the merge once the branch is gone. A
-# conflict, a branch out that is not the base, or a red check aborts every merge made here and
-# exits 1.
+# Merges what `landing.py accept` says <slug>'s accept merges --no-ff --no-commit into the branch
+# out, runs each repo's check on the result, and commits each with the ticket's H1 as its subject
+# and a `Ticket: <slug>` trailer, by which the tracker finds the merge once the branch is gone. A
+# refusal, a conflict or a red check aborts every merge made here and exits 1.
 merge_ticket() { # <slug> [<check cmd for the code repo>]
-    local id=$1 name top tip out url at check named status message
-    local -a repos=(code) merged=() committed=()
-    named=$(field "$id" repos)
-    [ -z "$named" ] || listed "$(field "$id" parent)"
-    for name in $named; do
-        [ -n "${listed_top[$name]-}" ] || die "$id's repos: names $name, which \`tracker repos\` does not list; nothing is merged"
-        url=$(git -C "${listed_top[$name]-/}" config --get remote.origin.url 2> /dev/null) &&
-            at=$(github_of "$url") && printf '%s\n' $(field "$id" gh) | grep -qiF "$at#" && continue
-        repos+=("$name")
-    done
+    local id=$1 name top out plan check message
+    local -a merged=() committed=()
+    [ -z "$(field "$id" repos)" ] || listed "$(field "$id" parent)"
+    # What it merges (`landing.py accept`), with the refusals `landed_round` would meet after the commit.
+    plan=$(world | "$landing_py" accept "$id") || exit 1
     unmerge() { for name in "${merged[@]}"; do git -C "$(repo_at "$name")" merge --abort; done; }
-    for name in "${repos[@]}"; do
+    while IFS=$'\t' read -r name out; do
         top=$(repo_at "$name")
-        tip=$(git -C "$top" rev-parse -q --verify "refs/heads/ticket/$id") || continue
-        landed "$name" "$tip" && continue
-        # The refusal `landed_round` would meet after the commit, met before the first merge.
-        status=$(field "$id" status)
-        [ "$status" = review ] || { unmerge; die "$id is $status, not in review, so nothing is merged"; }
-        out=$(git -C "$top" branch --show-current)
-        [[ " $(base_at "$name") " == *" $out "* ]] ||
-            { unmerge; die "$name has $out out, not $(base_at "$name"), which ticket/$id merges into; nothing is merged"; }
         if ! run git -C "$top" merge -q --no-ff --no-commit "ticket/$id"; then
             git -C "$top" merge --abort 2> /dev/null
             unmerge
             die "ticket/$id does not merge cleanly into $out in $name, so nothing is merged: \`dispatch push\`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\""
         fi
         merged+=("$name")
-    done
+    done < <(jq -r '.[] | [.repo, .out] | @tsv' <<< "$plan")
     for name in "${merged[@]}"; do
         top=$(repo_at "$name")
         check=$(check_of "$top" "$([ "$name" = code ] && echo "${2:-}")")
@@ -1120,25 +1105,19 @@ land_on_github() { # <slug> <name...>
 }
 
 # `tracked` with the repos beside it, as `landing.py` reads them: each listed repo `listed` read, the
-# two checkouts, and the round's `written`; <shown> and <page> for `landing.py page`.
+# two checkouts, the branches each merges into, and the round's `written`; <shown> and <page> for
+# `landing.py page`.
 world() { # [<shown> <page>]
-    local name repos='{}'
+    local name repos='{}' onto
+    onto=$(jq -n --arg code "$base" --arg agent "$agent_base" '{code: [$code], agent: [$agent]}')
     for name in "${!listed_top[@]}"; do
         repos=$(jq -c --arg name "$name" --arg top "${listed_top[$name]}" '. + {($name): {top: $top}}' <<< "$repos")
+        onto=$(jq -c --arg name "$name" --arg refs "${listed_onto[$name]-}" '. + {($name): ($refs | split(" ") | map(select(. != "")))}' <<< "$onto")
     done
-    jq --argjson repos "$repos" --arg code "$repo_root" --arg agent "$agent_top" --argjson shown "${1:-[]}" \
-        --arg page "${2:-}" '. + {repos: $repos, code: $code, agent: $agent, written: $ARGS.positional, shown: $shown, page: $page}' \
+    jq --argjson repos "$repos" --argjson onto "$onto" --arg code "$repo_root" --arg agent "$agent_top" \
+        --argjson shown "${1:-[]}" --arg page "${2:-}" \
+        '. + {repos: $repos, onto: $onto, code: $code, agent: $agent, written: $ARGS.positional, shown: $shown, page: $page}' \
         --args "${written[@]}" <<< "$tracked"
-}
-
-# The `owner/repo` a GitHub remote URL names, lower case: `git@github.com:o/r.git`,
-# `https://github.com/o/r`, `ssh://git@github.com/o/r.git`. Nothing for any other URL.
-github_of() { # <url>
-    local u=${1%/}
-    u=${u%.git}
-    [[ $u == *github.com[:/]*/* ]] || return 1
-    u=${u//:/\/}
-    printf '%s\n' "${u#"${u%/*/*}/"}" | tr '[:upper:]' '[:lower:]'
 }
 
 # ps, attach and peek; dispatch-ps is the part that runs on each host.

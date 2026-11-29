@@ -1969,18 +1969,6 @@ def test_an_accept_checks_with_the_command_it_is_given_in_place_of_the_makefile(
     assert status_of(toy, "warm-preset") == "done"
 
 
-def test_an_accept_of_a_ticket_not_in_review_merges_nothing(toy: Path) -> None:
-    assert run(toy, "claim", "warm-preset").returncode == 0
-    built_on(toy, "ticket/warm-preset", "main", "warm.txt")
-    main = git(toy, "rev-parse", "main").strip()
-
-    accepted = run(toy, "accept", "warm-preset")
-
-    assert accepted.returncode == 1
-    assert "warm-preset is claimed, not in review, so nothing is merged" in accepted.stderr
-    assert git(toy, "rev-parse", "main").strip() == main
-
-
 def test_an_accept_whose_check_goes_red_merges_nothing_and_says_so(toy: Path) -> None:
     main, _ = reviewed_unmerged(toy, "check:\n\tfalse\n")
 
@@ -2718,10 +2706,9 @@ def round_ranges(toy: Path) -> list[str]:
             for name, top in (("code", toy), ("agent", toy / "agent"))]
 
 
-@pytest.mark.parametrize("landing", ["review", "accept"])
-def test_a_squashed_pull_requests_commit_is_the_tickets_range_there_and_the_ticket_reaches_done(toy: Path, landing: str) -> None:
+def test_a_squashed_pull_requests_commit_is_the_tickets_range_there_and_the_ticket_reaches_done(toy: Path) -> None:
     """The squash is one commit on `development`, and the ticket's two commits on no branch there:
-    the review or the accept after it records `Backend@<merge>^..<merge>`, which no branch could
+    the review after it records `Backend@<merge>^..<merge>`, which no branch could
     give it, deletes the ticket branch the pull request carried, records the code and agent repos'
     ranges, writes `done`, which the tracker's done check allows, and renders the page over what
     landed in place of the one it rendered before. Origin's refs are as GitHub left them."""
@@ -2736,7 +2723,7 @@ def test_a_squashed_pull_requests_commit_is_the_tickets_range_there_and_the_tick
 
     theirs, merge = squashed_on_github(backend)
     origin = git(toy.parent / "Backend.git", "for-each-ref")
-    done = run(toy, landing, "warm-preset")
+    done = run(toy, "review", "warm-preset")
     assert done.returncode == 0, done.stderr
     only_read(toy)
     assert git(toy.parent / "Backend.git", "for-each-ref") == origin
