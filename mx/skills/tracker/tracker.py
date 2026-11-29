@@ -787,9 +787,9 @@ class Branch:
 def round_of(ticket: Ticket, tracker: Tracker) -> list[Branch]:
     """The ticket's round as its `ticket/<slug>` branches hold it now, in the code repo, the agent
     repo and each listed repo it names in `repos:` or a `diff:` range, where the repo has that
-    branch or the merge of one (`round_tip`). In the code repo and the agent repo the branch it merges back into is the one
-    each has out; in a listed repo, its parent ticket's branch there, or the trunk where the repo
-    has none (`listed_bases`)."""
+    branch or the merge of one (`round_tip`). In the code repo and the agent repo the branch it
+    merges back into is the one each has out; in a listed repo, its parent ticket's branch there,
+    or the trunk where the repo has none (`listed_bases`)."""
     tops = repos_of(tracker)
     places = [(name, top, (head(top),)) for name, top in zip(("code", "agent"), tops)]
     for repo in (resolved(tracker.root, name) for name in named_repos(ticket)):
