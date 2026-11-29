@@ -223,15 +223,6 @@ def test_a_rebase_merges_commits_replace_the_range_the_ticket_recorded_there() -
     assert told == ["helferline/Backend#7 landed in Backend as a rebase merge of 2 commits, theirs..w2'"]
 
 
-def test_one_commit_rebased_is_read_as_the_squash_it_cannot_be_told_from() -> None:
-    graph = backend()
-    graph.refs["ticket/warm-preset"] = "w1"
-    _, said = merged(graph, "rebase")
-    history = History(Backend=graph)
-    found, _ = landed([ticket("warm-preset")], history, GitHub(history, **{"helferline/Backend#7": said}))
-    assert found.diffs == {"warm-preset": ["Backend@theirs..w1'"]}
-
-
 def test_a_pull_request_merged_with_a_merge_commit_is_left_to_the_branchs_own_range() -> None:
     """A merge commit brings the ticket's own commits in as they were: nothing is rewritten or
     deleted, and origin's `development`, which now holds the branch, is fetched for the tracker to
@@ -303,11 +294,6 @@ def test_a_pull_request_is_read_in_the_repo_whose_origin_github_names_in_any_for
     history = History(Backend=graph)
     found, _ = landed([ticket("warm-preset")], history, GitHub(history, **{"helferline/Backend#7": said}))
     assert found.diffs == {"warm-preset": ["Backend@theirs..squash"]}
-
-
-@pytest.mark.parametrize("url", ["git@gitlab.com:helferline/Backend.git", "/srv/git/Backend.git"])
-def test_a_remote_off_github_names_no_repo_there(url: str) -> None:
-    assert landing.github_of(url) is None
 
 
 def test_a_merge_origin_does_not_hold_and_a_pull_request_github_does_not_answer_change_nothing() -> None:

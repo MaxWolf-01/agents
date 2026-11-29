@@ -374,8 +374,7 @@ class Gh:
 
 def ran(command: list[str]) -> subprocess.CompletedProcess:
     print("+ " + " ".join(command), file=sys.stderr)
-    done = subprocess.run(command, stdout=subprocess.PIPE, text=True)
-    return done
+    return subprocess.run(command, stdout=subprocess.PIPE, text=True)
 
 
 def say(line: str) -> None:

@@ -14,6 +14,9 @@ instead; `needs-user` as the one field that keeps a ticket from a worker) and `/
 state (a claim is taken from the frontier, and a claimed ticket is in somebody's hands). A ticket's
 ranges are read back through the tracker module, as `tracker data` prints them (`ranges_of`): the
 read is the oracle's, not the seam's, and in process it costs no tracker launch per check.
+What a round landed as, what an accept merges and what the review page shows are `landing.py`'s
+decisions, checked in process in test_landing.py; the checks of them here hold that `dispatch`
+asks for each, and writes, merges and renders what it is answered.
 
 A second seam is `dispatch`'s own functions, the script sourced, for those whose input and output
 are text: the run record (`host_of`, `runs_on`, `hosts_used`, `forget_run`), `scratch_dir`,
