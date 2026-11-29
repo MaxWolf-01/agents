@@ -27,7 +27,7 @@ Where the project measures it (`make coverage`), a change reaches its review wit
 
 ## The seam
 
-A **seam** is where a test enters the system: a function, a module's public API, an endpoint, the browser. Where nothing names one for the work in hand, propose the highest seam that still reaches the behaviour and confirm it before writing. Fewer seams across a codebase is better. A test at a seam nobody agreed (a unit test past a module's interface, a browser test for logic a function call would settle, a second seam for behaviour one already covers) is an **Unagreed Seam**. `/mx:codebase-design` holds the vocabulary for arguing about where one belongs.
+A **seam** is where a test enters the system: a function, a module's public API, an endpoint, the browser. Where nothing names one for the work in hand, propose the highest seam that still reaches the behaviour, confirm it before writing, and write it into the ticket's Testing seams. Fewer seams across a codebase is better. A test at a seam nobody agreed (a unit test past a module's interface, a browser test for logic a function call would settle, a second seam for behaviour one already covers) is an **Unagreed Seam**. `/mx:codebase-design` holds the vocabulary for arguing about where one belongs.
 
 Logic inside a decorated entry point (a route handler, a CLI command, a scheduled task) is testable directly or through the framework's test client, but every test of it pays that setup. Put the logic in a plain function the entry point calls, and test that; left inside, it is an **Untestable Entry Point**.
 
