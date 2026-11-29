@@ -39,6 +39,7 @@ from pathlib import Path
 
 import pytest
 
+import retro_collect
 import retro_run
 from retro_checks import IDENTITY, SINCE, Transcript, commit, git, ticket
 
@@ -783,12 +784,15 @@ def test_a_repo_retro_whose_tracker_lists_a_repo_that_is_not_there_says_why(tmp_
 
 
 # ── the nightly check ────────────────────────────────────────────────────────
-# A gated run (--after-merges) against a scratch repo whose merges, branches and runs.log the test
-# builds; the oracle is the ticket's rule (retro-runs-after-ten-merges), read from the run log
-# and from which stages ran.
+# The ticket's rule (retro-runs-after-ten-merges) holds on the gate's own inputs: the count of
+# merges, the starts of earlier runs and the newest commit. What feeds it is read from scratch
+# repos: the merges each trunk took, the newest commit, and the starts in a run log. A gated run
+# through the whole command shows the three reach the gate, read from the run log and from which
+# stages ran.
 
 DAY = timedelta(days=1)
 BRANCHES = itertools.count()
+A_COMMIT = f"a commit at {retro_run.stamp(FIRST)} in /repo (0123abc)"
 
 
 @pytest.fixture
@@ -800,6 +804,56 @@ def east(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
     monkeypatch.undo()
     time.tzset()
+
+
+def test_a_gated_run_waits_for_its_number_of_merges() -> None:
+    assert retro_run.gate(10, 9, FIRST, FIRST + DAY, [], A_COMMIT) == ("", (
+        f"9 of 10 merges into its trunks since {retro_run.stamp(FIRST)}, "
+        f"and its 14-day backstop falls due at {retro_run.stamp(FIRST + 14 * DAY)}"))
+    assert retro_run.gate(10, 10, FIRST, FIRST + DAY, [], A_COMMIT) == (
+        f"10 merges into its trunks since {retro_run.stamp(FIRST)}", "")
+
+
+def test_a_day_with_many_merges_starts_one_run(east: None) -> None:
+    ran = [FIRST + DAY]  # 12:00 on the host
+    assert retro_run.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=11), ran, A_COMMIT) == ("", (
+        f"due (20 merges into its trunks since {retro_run.stamp(FIRST + DAY)}), "
+        f"but 1 run started today, the most it takes")), "13:00 UTC is the same host day as 02:00 UTC, 12:00 and 23:00 there"
+    assert retro_run.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=13), ran, A_COMMIT)[0], \
+        "15:00 UTC is the next host day, though the same UTC day"
+
+
+def test_no_more_than_three_gated_runs_start_in_any_seven_days() -> None:
+    starts, ran = [], []
+    for day in range(1, 9):
+        now = FIRST + day * DAY
+        due, held = retro_run.gate(1, 1, now - DAY, now, starts, A_COMMIT)
+        if due:
+            ran.append(day)
+            starts.append(now)
+        else:
+            last_held = held
+
+    assert ran == [1, 2, 3, 8], "day 8's seven days hold days 2 and 3 alone"
+    assert last_held.endswith("but 3 runs started in the 7 days to today, the most it takes")
+
+
+def test_a_gated_run_with_a_commit_and_too_few_merges_is_due_fourteen_days_after_its_last_and_with_no_commit_never() -> None:
+    assert retro_run.gate(10, 0, FIRST, FIRST + 13 * DAY, [], A_COMMIT)[0] == ""
+    assert retro_run.gate(10, 0, FIRST, FIRST + 14 * DAY, [], A_COMMIT) == (f"the 14-day backstop, with {A_COMMIT}", "")
+    assert retro_run.gate(10, 0, FIRST, FIRST + 60 * DAY, [], "") == ("", (
+        f"0 of 10 merges into its trunks since {retro_run.stamp(FIRST)}, and with no commit since then, no backstop either"))
+
+
+def test_the_starts_a_run_log_holds_are_its_started_lines_alone_whatever_a_message_runs_over(tmp_path: Path) -> None:
+    log = tmp_path / "runs.log"
+    retro_run.Log(log, FIRST.strftime(retro_run.RUN_NAME))("started: WORKFLOW of /repo, a to b")
+    with log.open("a") as f:
+        f.write("2026-10-13T00:00:00Z 2026-10-13T000000Z failed: collect: git log exited 128: fatal: x\n"
+                "hint:\n\nhint: see git help\n")
+
+    assert retro_run.started(log) == [FIRST]
+    assert retro_run.started(tmp_path / "never-written.log") == []
 
 
 def merge(repo: Path, when: datetime, n: int = 1, trunk: str = "main", commits: int = 1, catch_up: bool = False) -> None:
@@ -819,131 +873,22 @@ def merge(repo: Path, when: datetime, n: int = 1, trunk: str = "main", commits: 
         git(repo, "merge", "-q", "--no-ff", "-m", f"Merge branch '{branch}'", branch, when=when)
 
 
-def last_started(tmp_path: Path, repo: str) -> str:
-    return next(line for line in reversed((tmp_path / f"data/{repo}/runs.log").read_text().splitlines()) if " started: " in line)
-
-
-def gated(tmp_path: Path, project: Path, until: datetime, needed: int = 10) -> int:
-    """The exit status of a gated run of `project`'s retro at `until`: 0 where it ran and committed."""
-    try:
-        retro_run.run_retro(project, tmp_path / "data", [], until=until, after_merges=needed)
-    except SystemExit as e:
-        return e.code
-    return 0
-
-
-def test_a_gated_run_waits_for_its_number_of_merges_into_the_trunk_and_a_branchs_commits_count_for_none(
-        tmp_path: Path, stub: Path, code: Path) -> None:
-    retro_run.run_retro(code, tmp_path / "data", [], SINCE, until=FIRST)
-    merge(code, FIRST + timedelta(hours=1), n=9, commits=3, catch_up=True)
-    commit(code, {"direct.sh": "1"}, "a commit on the trunk itself", FIRST + timedelta(hours=2))
+def test_the_merges_counted_are_those_each_trunk_took_since_the_period_began_and_a_branchs_commits_count_for_none(
+        code: Path, quartz: Path) -> None:
+    merge(code, SINCE - DAY)
+    merge(code, SINCE + DAY, n=2, commits=2, catch_up=True)
+    commit(code, {"direct.sh": "1"}, "a commit on the trunk itself", SINCE + DAY)
     git(code, "checkout", "-qb", "unmerged")
-    for i in range(12):
-        commit(code, {f"unmerged-{i}": "1"}, "work not merged yet", FIRST + timedelta(hours=3))
+    merge(code, SINCE + DAY, trunk="unmerged")
     git(code, "checkout", "-q", "main")
-
-    assert gated(tmp_path, code, FIRST + DAY) == retro_run.SKIPPED
-    assert last_logged(tmp_path, "dotfiles") == (
-        f"skipped: 9 of 10 merges into its trunks since {retro_run.stamp(FIRST)}, "
-        f"and its 14-day backstop falls due at {retro_run.stamp(FIRST + 14 * DAY)}")
-
-    merge(code, FIRST + DAY + timedelta(hours=1))
-    assert gated(tmp_path, code, FIRST + 2 * DAY) == 0
-    started = last_started(tmp_path, "dotfiles")
-    assert started.endswith(f"; due: 10 merges into its trunks since {retro_run.stamp(FIRST)}")
-
-
-def test_a_day_with_40_merges_starts_one_run(tmp_path: Path, stub: Path, code: Path, east: None) -> None:
-    retro_run.run_retro(code, tmp_path / "data", [], SINCE, until=FIRST)
-    merge(code, FIRST + timedelta(hours=1), n=20)
-    assert gated(tmp_path, code, FIRST + DAY) == 0
-    merge(code, FIRST + DAY + timedelta(hours=1), n=20)
-
-    assert gated(tmp_path, code, FIRST + DAY + timedelta(hours=11)) == retro_run.SKIPPED, \
-        "13:00 UTC is the same host day as 02:00 UTC, 12:00 and 23:00 there"
-    assert last_logged(tmp_path, "dotfiles") == (
-        f"skipped: due (20 merges into its trunks since {retro_run.stamp(FIRST + DAY)}), "
-        f"but 1 run started today, the most it takes")
-    assert gated(tmp_path, code, FIRST + DAY + timedelta(hours=13)) == 0, \
-        "15:00 UTC is the next host day, though the same UTC day"
-
-
-def test_a_run_log_line_that_runs_over_several_lines_holds_no_later_check_up(
-        tmp_path: Path, stub: Path, code: Path) -> None:
-    merge(code, SINCE + DAY)
-    log = tmp_path / "data/dotfiles/runs.log"
-    log.parent.mkdir(parents=True)
-    log.write_text("2026-10-01T00:00:00Z 2026-10-01T000000Z failed: collect: git log exited 128: fatal: x\n"
-                   "hint:\n\nhint: see git help\n")
-
-    assert gated(tmp_path, code, FIRST, needed=1) == 0
-
-
-def test_no_more_than_three_gated_runs_start_in_any_seven_days(tmp_path: Path, stub: Path, code: Path) -> None:
-    ran = []
-    for day in range(1, 9):
-        merge(code, FIRST + (day - 1) * DAY + timedelta(hours=1))
-        if gated(tmp_path, code, FIRST + day * DAY, needed=1) == 0:
-            ran.append(day)
-        else:
-            held = last_logged(tmp_path, "dotfiles")
-
-    assert ran == [1, 2, 3, 8], "day 8's seven days hold days 2 and 3 alone"
-    assert held.endswith("but 3 runs started in the 7 days to today, the most it takes")
-
-
-def test_a_gated_run_with_a_commit_and_too_few_merges_is_due_fourteen_days_after_its_last_and_with_no_commit_never(
-        tmp_path: Path, stub: Path, code: Path) -> None:
-    retro_run.run_retro(code, tmp_path / "data", [], SINCE, until=FIRST)
-    git(code, "checkout", "-qb", "worker")
-    commit(code, {"wip.sh": "1"}, "on a branch", FIRST + DAY)
-    git(code, "checkout", "-q", "main")
-
-    assert gated(tmp_path, code, FIRST + 13 * DAY) == retro_run.SKIPPED
-    assert gated(tmp_path, code, FIRST + 14 * DAY) == 0
-    started = last_started(tmp_path, "dotfiles")
-    assert f"; due: the 14-day backstop, with a commit at {retro_run.stamp(FIRST + DAY)} in {code}" in started
-
-    assert gated(tmp_path, code, FIRST + 60 * DAY) == retro_run.SKIPPED
-    assert last_logged(tmp_path, "dotfiles") == (
-        f"skipped: 0 of 10 merges into its trunks since {retro_run.stamp(FIRST + 14 * DAY)}, "
-        f"and with no commit since then, no backstop either")
-
-
-def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_tracker_plans(
-        tmp_path: Path, stub: Path, code: Path, quartz: Path) -> None:
-    retro_run.run_retro(code, tmp_path / "data", [], SINCE, until=FIRST)
-    merge(code, FIRST + timedelta(hours=1), n=5)
-    merge(quartz, FIRST + timedelta(hours=1), n=4, trunk="v4")
+    merge(quartz, SINCE + DAY, trunk="v4")
     git(quartz, "checkout", "-qb", "draft")
-    merge(quartz, FIRST + timedelta(hours=1), n=3, trunk="draft")
+    merge(quartz, SINCE + DAY, trunk="draft")
 
-    assert gated(tmp_path, code, FIRST + DAY) == retro_run.SKIPPED, "a merge into another branch than its trunk counts for none"
-    assert last_logged(tmp_path, "dotfiles").startswith("skipped: 9 of 10 merges")
-    merge(quartz, FIRST + DAY + timedelta(hours=1), trunk="v4")
-    assert gated(tmp_path, code, FIRST + 2 * DAY) == 0
+    assert retro_collect.merges([code, quartz], SINCE, {quartz.resolve(): "v4"}) == 3
 
 
-def test_a_gated_workflow_retro_counts_the_merges_into_the_agents_repos_trunk_alone(
-        tmp_path: Path, stub: Path, repo: Path, code: Path) -> None:
-    """The repos `retro/repos` lists are read for their git, and their merges count for none."""
-    (repo / "agent/retro/repos").write_text(f"{repo}\n{code}\n")
-    merge(code, SINCE + DAY, n=5)
-    trunk = git(repo, "branch", "--show-current").strip()
-    merge(repo, SINCE + DAY, n=2, trunk=trunk)
-    with pytest.raises(SystemExit):
-        retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST - DAY, after_merges=3)
-    assert last_logged(tmp_path).startswith("skipped: 2 of 3 merges")
-
-    merge(repo, SINCE + DAY, trunk=trunk)
-    retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST, after_merges=3)
-
-    assert last_started(tmp_path, "agents").endswith(f"; due: 3 merges into its trunks since {retro_run.stamp(SINCE)}")
-    assert last_logged(tmp_path).startswith("committed ")
-
-
-def test_a_merge_that_landed_at_origin_alone_counts_and_origin_head_names_the_trunk(
-        tmp_path: Path, stub: Path, code: Path) -> None:
+def test_a_merge_that_landed_at_origin_alone_counts_and_origin_head_names_the_trunk(tmp_path: Path, code: Path) -> None:
     """A pull request's merge is at origin until max pulls; a trunk that is neither main nor master
     is the one origin/HEAD names."""
     git(code, "branch", "-qm", "main", "trunk")
@@ -958,9 +903,72 @@ def test_a_merge_that_landed_at_origin_alone_counts_and_origin_head_names_the_tr
     git(other, "push", "-q", "origin", "trunk")
     git(code, "fetch", "-q", "origin")
 
-    assert gated(tmp_path, code, FIRST, needed=2) == 0
-    assert last_started(tmp_path, "dotfiles").endswith(
-        f"; due: 2 merges into its trunks since {retro_run.stamp(FIRST - timedelta(weeks=8))}"), "its first run's period"
+    assert retro_collect.merges([code], SINCE, {}) == 2
+
+
+def test_the_newest_commit_since_the_period_began_is_on_any_branch_of_any_repo(code: Path, quartz: Path) -> None:
+    git(code, "checkout", "-qb", "worker")
+    commit(code, {"wip.sh": "1"}, "on a branch", SINCE + 2 * DAY)
+    sha = git(code, "rev-parse", "HEAD").strip()
+    git(code, "checkout", "-q", "main")
+
+    assert retro_collect.latest_commit([quartz, code], SINCE) == (
+        f"a commit at {retro_run.stamp(SINCE + 2 * DAY)} in {code.resolve()} ({sha[:7]})")
+    assert retro_collect.latest_commit([code, quartz], SINCE + 3 * DAY) == ""
+
+
+def last_started(tmp_path: Path, repo: str) -> str:
+    return next(line for line in reversed((tmp_path / f"data/{repo}/runs.log").read_text().splitlines()) if " started: " in line)
+
+
+def gated(tmp_path: Path, project: Path, until: datetime, needed: int = 10, since: datetime | None = None) -> int:
+    """The exit status of a gated run of `project`'s retro at `until`: 0 where it ran and committed."""
+    try:
+        retro_run.run_retro(project, tmp_path / "data", [], since, until=until, after_merges=needed)
+    except SystemExit as e:
+        return e.code
+    return 0
+
+
+def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_tracker_plans_and_its_runs_hold_it(
+        tmp_path: Path, stub: Path, code: Path, quartz: Path, east: None) -> None:
+    merge(code, SINCE + DAY)
+    merge(quartz, SINCE + DAY, trunk="v4")
+    git(quartz, "checkout", "-qb", "draft")
+    merge(quartz, SINCE + DAY, trunk="draft")
+
+    assert gated(tmp_path, code, FIRST, needed=3, since=SINCE) == retro_run.SKIPPED, \
+        "a merge into another branch than its trunk counts for none"
+    assert last_logged(tmp_path, "dotfiles") == (
+        f"skipped: 2 of 3 merges into its trunks since {retro_run.stamp(SINCE)}, "
+        f"and its 14-day backstop falls due at {retro_run.stamp(SINCE + 14 * DAY)}")
+    assert not list(stub.glob("*.argv"))
+
+    merge(quartz, SINCE + DAY, trunk="v4")
+    assert gated(tmp_path, code, FIRST, needed=3, since=SINCE) == 0
+    assert last_started(tmp_path, "dotfiles").endswith(f"; due: 3 merges into its trunks since {retro_run.stamp(SINCE)}")
+
+    merge(code, FIRST + timedelta(hours=1))
+    assert gated(tmp_path, code, FIRST + timedelta(hours=2), needed=1) == retro_run.SKIPPED
+    assert last_logged(tmp_path, "dotfiles").endswith("but 1 run started today, the most it takes")
+
+
+def test_a_gated_workflow_retro_counts_the_merges_into_the_agents_repos_trunk_alone(
+        tmp_path: Path, stub: Path, repo: Path, code: Path) -> None:
+    """The repos `retro/repos` lists are read for their git, and their merges count for none."""
+    (repo / "agent/retro/repos").write_text(f"{repo}\n{code}\n")
+    merge(code, SINCE + DAY)
+    trunk = git(repo, "branch", "--show-current").strip()
+    merge(repo, SINCE + DAY, n=2, trunk=trunk)
+    with pytest.raises(SystemExit):
+        retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST - DAY, after_merges=3)
+    assert last_logged(tmp_path).startswith("skipped: 2 of 3 merges")
+
+    merge(repo, SINCE + DAY, trunk=trunk)
+    retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST, after_merges=3)
+
+    assert last_started(tmp_path, "agents").endswith(f"; due: 3 merges into its trunks since {retro_run.stamp(SINCE)}")
+    assert last_logged(tmp_path).startswith("committed ")
 
 
 def test_a_gated_run_on_a_repo_with_no_trunk_fails_naming_it(tmp_path: Path, stub: Path, code: Path) -> None:
