@@ -3523,6 +3523,7 @@ def test_a_respawn_onto_a_host_whose_branch_has_moved_past_this_machines_starts_
     said = spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env)
 
     assert said.returncode == 1
+    assert "pushing ticket/warm-preset of the code repo to agent@far failed: " in said.stderr, said.stderr
     assert "`dispatch fetch warm-preset` first" in said.stderr, said.stderr
     assert manifest.read_text() == runs, "no run started"
     assert git(worktree, "rev-parse", "HEAD").strip() == unfetched
