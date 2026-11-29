@@ -1,3 +1,9 @@
+## 1.0.151
+
+- fix(changelog): drop a 1.0.151 section a merge commit swept in from another session's staged release
+- The retro report orders its entries by what they cost max
+- Fifteen cuts to the skills, from the comparison with pstack's pruning
+
 ## 1.0.150
 
 - To-dos ask first what they assume max has
