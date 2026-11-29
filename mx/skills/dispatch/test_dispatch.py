@@ -2531,8 +2531,7 @@ def test_a_hosts_remote_left_at_the_bare_repo_of_an_older_repo_name_is_repointed
         git(top, "remote", "add", "agent-far", f"agent@far:repos/dispatch/{old}")
     run(toy, "claim", "warm-preset")
     said = spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env)
-    assert said.returncode == 0, said.stderr
-    waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
+    assert said.returncode == 0, said.stderr  # its pushes are done once it returns
     for top, bare, old in ((toy, "lamp.git", "workspace.git"), (toy / "agent", "lamp-agent.git", "workspace-agent.git")):
         assert git(top, "remote", "get-url", "agent-far").strip() == f"agent@far:repos/dispatch/{bare}"
         assert git(hosted / bare, "branch", "--list", "main"), bare
@@ -2577,7 +2576,9 @@ def test_a_spawn_says_where_its_setup_came_from(
     subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", text=True, check=True, env=env)
     said = subprocess.run([str(staged), "ctl", "--host", HERE, *given, "spawn", "warm-preset", "sonnet"],
                           cwd=toy, capture_output=True, text=True, env=env, timeout=180)
-    state = waited(toy).parent
+    # The setup runs, and says where it came from, before the spawn returns; the worker it starts is
+    # no part of this check, and the toy's teardown takes its tmux server down.
+    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     assert said.returncode == 0, said.stderr
     assert "dispatch-ctl: setup from " + says.format(state=state) + "\n" in said.stderr, said.stderr
 
