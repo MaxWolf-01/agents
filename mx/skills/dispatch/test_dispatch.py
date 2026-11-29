@@ -32,7 +32,6 @@ import subprocess
 import time
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
-from typing import Literal
 
 import pytest
 from hypothesis import example, given, settings
@@ -2740,8 +2739,9 @@ def test_a_review_reads_the_list_for_a_range_in_a_listed_repo_the_ticket_does_no
 # `dispatch review` against GitHub as two fakes: `gh` answers `pr view` from a file per pull request
 # and records every call, and the listed repo's origin is a bare repo here, which git reaches through
 # the GitHub URL the repo names as its origin. The oracle is the history the check writes there as
-# GitHub would: a squash, a rebase or a merge commit on `development`, after a change of somebody
-# else's.
+# GitHub would: a squash or a merge commit on `development`, after a change of somebody else's. What
+# each shape of merge lands as is test_landing.py's; these hold that `dispatch` asks, writes and
+# deletes what that module decides.
 
 FAKE_GH = """#!/bin/sh
 printf '%s\\n' "$*" >> "$0.calls"
@@ -2755,12 +2755,13 @@ cat "$0.answers/$(echo "$repo" | tr / _)_$number.json" 2>/dev/null || { echo "no
 AUTHORED = ("2026-10-01T09:00:00Z", "2026-10-01T11:30:00Z")
 
 
-def on_github(toy: Path, gh: str = "helferline/Backend#7", url: str = "git@github.com:helferline/Backend.git") -> Path:
+def on_github(toy: Path) -> Path:
     """`Backend` nested in the toy, cloned from `Backend.git` here, whose URL git rewrites from
-    GitHub's `helferline/Backend`; warm-preset in `review` naming it, with `gh` in its `gh:`. Its round is
-    a commit in the code repo and the agent repo, both merged into `main`, and two in Backend on
-    `ticket/warm-preset`, authored at AUTHORED, pushed for its pull request. `url` is its origin's
-    URL, in any form GitHub gives one. GitHub says #7 is open. Answers Backend."""
+    GitHub's `helferline/Backend`; warm-preset in `review` naming it, with #7 in its `gh:`. Its round
+    is a commit in the code repo and the agent repo, both merged into `main`, and two in Backend on
+    `ticket/warm-preset`, authored at AUTHORED, pushed for its pull request. GitHub says #7 is open.
+    Answers Backend."""
+    gh, url = "helferline/Backend#7", "git@github.com:helferline/Backend.git"
     agent = toy / "agent"
     (toy / ".gitignore").write_text("/agent/\n/Backend/\n")
     git(toy, "commit", "-q", "-am", "Backend is a repo of its own")
@@ -2798,9 +2799,8 @@ def on_github(toy: Path, gh: str = "helferline/Backend#7", url: str = "git@githu
     return backend
 
 
-def merged_on_github(backend: Path, how: Literal["squash", "rebase", "merge"], number: int = 7,
-                     branch: str = "ticket/warm-preset") -> tuple[str, str]:
-    """`branch`'s pull request merged on `development` at origin as `how`, after a change of
+def squashed_on_github(backend: Path, number: int = 7, branch: str = "ticket/warm-preset") -> tuple[str, str]:
+    """`branch`'s pull request squashed onto `development` at origin, after a change of
     somebody else's, and `gh pr view` answering for it. Answers (that change, the tip of
     `development`)."""
     commits = [line.split("\t") for line in
@@ -2810,13 +2810,8 @@ def merged_on_github(backend: Path, how: Literal["squash", "rebase", "merge"], n
     git(backend, "add", "theirs.py")
     git(backend, "commit", "-q", "-m", "somebody else's change")
     theirs = git(backend, "rev-parse", "HEAD").strip()
-    if how == "squash":
-        git(backend, "merge", "-q", "--squash", branch)
-        git(backend, "commit", "-q", "-m", f"Warm preset (#{number})")
-    elif how == "rebase":
-        git(backend, "cherry-pick", f"development..{branch}")
-    elif how == "merge":
-        git(backend, "merge", "-q", "--no-ff", "-m", f"Merge pull request #{number}", branch)
+    git(backend, "merge", "-q", "--squash", branch)
+    git(backend, "commit", "-q", "-m", f"Warm preset (#{number})")
     seen = git(backend, "rev-parse", "origin/development").strip()
     git(backend, "push", "-q", "origin", "github:development")
     git(backend, "update-ref", "refs/remotes/origin/development", seen)  # what this clone saw before GitHub merged
@@ -2866,7 +2861,7 @@ def test_a_squashed_pull_requests_commit_is_the_tickets_range_there_and_the_tick
     fork = git(backend, "rev-parse", "development").strip()
     assert pages(toy) == [f"{toy}@{code[0]}..{code[1]} {backend}@{fork}..{git(backend, 'rev-parse', 'ticket/warm-preset').strip()}"]
 
-    theirs, merge = merged_on_github(backend, "squash")
+    theirs, merge = squashed_on_github(backend)
     origin = git(toy.parent / "Backend.git", "for-each-ref")
     done = run(toy, landing, "warm-preset")
     assert done.returncode == 0, done.stderr
@@ -2895,69 +2890,12 @@ def test_a_review_asks_github_nothing_once_every_listed_branch_has_merged(toy: P
     assert len(boards(toy)) == 1, "the board ran, with its own query of GitHub"
 
 
-def test_a_rebase_merges_commits_replace_the_range_the_ticket_recorded_there(toy: Path) -> None:
-    """A rebase merge puts the ticket's two commits on `development` as new commits: the range the
-    ticket recorded in Backend, from the fork to the ticket's tip, is replaced where it stood by the
-    two rebased ones, and the code repo's range beside it stays."""
-    backend = on_github(toy)
-    fork, tip = git(backend, "rev-parse", "development", "ticket/warm-preset").split()
-    code = f"code@{git(toy, 'rev-parse', 'ticket/warm-preset~1').strip()}..{git(toy, 'rev-parse', 'ticket/warm-preset').strip()}"
-    path = tracked(toy) / "warm-preset.md"
-    path.write_text(path.read_text().replace("gh: [", f"diff: [Backend@{fork}..{tip}, {code}]\ngh: [", 1))
-    git(toy / "agent", "commit", "-q", "-am", "warm-preset's ranges, by hand")
-
-    theirs, merge = merged_on_github(backend, "rebase")
-    assert git(backend, "rev-parse", f"{merge}~2").strip() == theirs
-    agent = round_ranges(toy)[1]
-    said = run(toy, "review", "warm-preset")
-    assert said.returncode == 0, said.stderr
-    only_read(toy)
-    assert ranges_of(toy, "warm-preset") == [f"Backend@{theirs}..{merge}", code, agent]
-    assert status_of(toy, "warm-preset") == "done"
-    assert not git(backend, "branch", "--list", "ticket/warm-preset")
-    assert pages(toy)[-1] == f"{backend}@{theirs}..{merge} {toy}@{code.partition('@')[2]}"
-
-
-def test_a_pull_request_merged_with_a_merge_commit_is_recorded_as_its_branch(toy: Path) -> None:
-    """A merge commit brings the ticket's own commits in as they were: the review reads origin's
-    `development`, which now holds the ticket branch, records Backend's range from its fork, and
-    writes `done`."""
-    backend = on_github(toy)
-    fork, tip = git(backend, "rev-parse", "development", "ticket/warm-preset").split()
-    assert run(toy, "review", "warm-preset").returncode == 0
-    merged_on_github(backend, "merge")
-    done = run(toy, "review", "warm-preset")
-    assert done.returncode == 0, done.stderr
-    only_read(toy)
-    assert "merge commit" in done.stderr
-    assert status_of(toy, "warm-preset") == "done"
-    assert f"Backend@{fork}..{tip}" in ranges_of(toy, "warm-preset")
-
-
-def test_a_pull_request_from_a_branch_of_the_teams_own_with_copies_of_the_commits_lands_as_it_merged(toy: Path) -> None:
-    """A team that opens its pull requests from `feature/<slug>`, cut afresh with the ticket's
-    commits picked onto it: the merge commit brought those copies in, not the ticket branch, so what
-    landed is the copy's range, and the ticket branch goes, since GitHub holds each of its patches."""
-    backend = on_github(toy)
-    assert run(toy, "review", "warm-preset").returncode == 0
-    git(backend, "switch", "-q", "-c", "feature/warm-preset", "development")
-    git(backend, "cherry-pick", "development..ticket/warm-preset")
-    git(backend, "switch", "-q", "development")
-    fork, copy = git(backend, "rev-parse", "development", "feature/warm-preset").split()
-    merged_on_github(backend, "merge", branch="feature/warm-preset")
-    done = run(toy, "review", "warm-preset")
-    assert done.returncode == 0, done.stderr
-    assert status_of(toy, "warm-preset") == "done"
-    assert [r for r in ranges_of(toy, "warm-preset") if r.startswith("Backend@")] == [f"Backend@{fork}..{copy}"]
-    assert not git(backend, "branch", "--list", "ticket/warm-preset")
-
-
 def test_a_ticket_branch_holding_commits_its_pull_request_did_not_carry_stays(toy: Path) -> None:
     """A commit made on the ticket branch after its pull request merged never reached GitHub: the
     range is still the squash's, the branch keeps that commit, the ticket stays in `review`, and the
     exit status says done waits."""
     backend = on_github(toy)
-    theirs, merge = merged_on_github(backend, "squash")
+    theirs, merge = squashed_on_github(backend)
     _, later = built_on(backend, "ticket/warm-preset", "", "warmest.py")
     said = run(toy, "review", "warm-preset")
     assert said.returncode != 0
@@ -2965,74 +2903,6 @@ def test_a_ticket_branch_holding_commits_its_pull_request_did_not_carry_stays(to
     assert git(backend, "rev-parse", "ticket/warm-preset").strip() == later
     assert ranges_of(toy, "warm-preset") == [f"Backend@{theirs}..{merge}"]
     assert status_of(toy, "warm-preset") == "review"
-
-
-def test_a_pull_request_not_merged_and_one_in_no_listed_repo_change_nothing_and_say_why(toy: Path) -> None:
-    """An open pull request is every review before the team merges: Backend's record and branch stay
-    as they are and the ticket waits in `review`. A reference to a repo the project does not list is
-    said and asks GitHub nothing."""
-    backend = on_github(toy, gh="helferline/Backend#7, helferline/Helix#3")
-    tip = git(backend, "rev-parse", "ticket/warm-preset").strip()
-    said = run(toy, "review", "warm-preset")
-    assert said.returncode == 0, said.stderr
-    only_read(toy)
-    assert "helferline/Backend#7 is open and not merged" in said.stderr, said.stderr
-    assert "helferline/Helix#3 is in no repo" in said.stderr, said.stderr
-    assert "helferline/Helix" not in (toy.parent / "bin" / "gh.calls").read_text()
-    assert status_of(toy, "warm-preset") == "review"
-    assert ranges_of(toy, "warm-preset") == []
-    assert git(backend, "rev-parse", "ticket/warm-preset").strip() == tip
-
-
-@pytest.mark.parametrize("url", ["git@github.com:helferline/Backend.git", "https://github.com/Helferline/backend",
-                                 "ssh://git@github.com/helferline/Backend.git/"])
-def test_a_pull_request_is_read_in_the_repo_whose_origin_github_names_in_any_form(toy: Path, url: str) -> None:
-    """GitHub's three forms of a repo's URL, and an owner or a repo spelled in another case than
-    `gh:` spells it, all name helferline/Backend."""
-    backend = on_github(toy, url=url)
-    theirs, merge = merged_on_github(backend, "squash")
-    rounds = round_ranges(toy)
-    said = run(toy, "review", "warm-preset")
-    assert said.returncode == 0, said.stderr
-    assert ranges_of(toy, "warm-preset") == [f"Backend@{theirs}..{merge}", *rounds]
-
-
-def test_a_merge_origin_does_not_hold_and_a_pull_request_github_does_not_answer_change_nothing(toy: Path) -> None:
-    """#7 is reported merged as a commit `development` at origin does not hold, and GitHub answers
-    nothing for #8: Backend's record and branch stay as they are, each is said, the ticket waits in
-    `review`, and the exit status is nonzero."""
-    backend = on_github(toy, gh="helferline/Backend#7, helferline/Backend#8")
-    tip = git(backend, "rev-parse", "ticket/warm-preset").strip()
-    _, nowhere = built_on(backend, "nowhere", "development", "nowhere.py")
-    answer({"state": "MERGED", "baseRefName": "development", "mergeCommit": {"oid": nowhere}, "commits": []}, backend)
-    said = run(toy, "review", "warm-preset")
-    assert said.returncode != 0
-    only_read(toy)
-    assert f"merge {nowhere} is not on development as origin has it" in said.stderr, said.stderr
-    assert "GitHub did not answer for helferline/Backend#8" in said.stderr, said.stderr
-    assert ranges_of(toy, "warm-preset") == []
-    assert status_of(toy, "warm-preset") == "review"
-    assert git(backend, "rev-parse", "ticket/warm-preset").strip() == tip
-
-
-def test_a_merge_commits_range_stands_beside_a_squash_in_the_same_repo(toy: Path) -> None:
-    """Two pull requests in Backend: #7 squashed, #8 merged with a merge commit. Backend's record
-    becomes both: the squash, and the commits #8's merge brought in."""
-    backend = on_github(toy, gh="helferline/Backend#7, helferline/Backend#8")
-    theirs, squash = merged_on_github(backend, "squash")
-    git(backend, "fetch", "-q", "origin")
-    _, other = built_on(backend, "other", "origin/development", "other.py")
-    git(backend, "switch", "-q", "-c", "github", "origin/development")
-    git(backend, "merge", "-q", "--no-ff", "-m", "Merge pull request #8", "other")
-    git(backend, "push", "-q", "origin", "github:development")
-    merge = git(backend, "rev-parse", "HEAD").strip()
-    git(backend, "switch", "-q", "development")
-    answer({"state": "MERGED", "baseRefName": "development", "mergeCommit": {"oid": merge},
-            "commits": [{"oid": other, "messageHeadline": "other", "authoredDate": AUTHORED[0]}]}, backend, 8)
-    rounds = round_ranges(toy)
-    said = run(toy, "review", "warm-preset")
-    assert said.returncode == 0, said.stderr
-    assert ranges_of(toy, "warm-preset") == [f"Backend@{theirs}..{squash}", f"Backend@{squash}..{other}", *rounds]
 
 
 def test_a_parents_squashed_pull_request_lands_it_and_the_tickets_under_it_on_its_accept(toy: Path) -> None:
@@ -3051,7 +2921,7 @@ def test_a_parents_squashed_pull_request_lands_it_and_the_tickets_under_it_on_it
         path = tracked(toy) / f"{slug}.md"
         path.write_text(re.sub(r"status: \w+", front, path.read_text(), count=1))
     git(agent, "commit", "-q", "-am", "the tree, for its ruling")
-    theirs, merge = merged_on_github(backend, "squash", 9, branch="lamp-ui")
+    theirs, merge = squashed_on_github(backend, 9, branch="lamp-ui")
 
     built_on(toy, "lamp-ui", "main", "ui.txt")
     merged_in(toy, "main", "lamp-ui")
@@ -3110,7 +2980,7 @@ def test_a_review_over_what_landed_leaves_a_page_it_did_not_render_as_it_is_and_
     assert run(toy, "review", "warm-preset").returncode == 0
     page = toy / "agent" / "diffviews" / "warm-preset.html"
     page.write_text('{"sources": [{"spec": "/elsewhere@1234567..89abcde"}]}\n')
-    theirs, merge = merged_on_github(backend, "squash")
+    theirs, merge = squashed_on_github(backend)
     rounds = round_ranges(toy)
     said = run(toy, "review", "warm-preset")
     assert said.returncode != 0
