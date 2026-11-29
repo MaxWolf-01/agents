@@ -60,7 +60,7 @@ A **leading word** is a compact concept from the model's pretraining that the ag
 
 It anchors twice. In the body it anchors _execution_: the agent reaches for the same behaviour wherever the word appears, and inside flat reference it names a class of thing to look for. In a pointer it anchors _invocation_: when the same word runs through your prompts, your docs and your codebase, the agent links that shared language to the material and reaches it more reliably.
 
-Hunt for passages a leading word can collapse into a single token, such as a triad spelled out at three sites or a pointer spending a sentence on one idea, and assume every document carries some:
+Hunt for passages a leading word can collapse into a single token, such as a triad spelled out at three sites or a pointer spending a sentence on one idea:
 
 - "fast, deterministic, low-overhead" → _tight_ (a _tight_ loop).
 - "a loop you believe in" → _red_: a fuzzy gate becomes a binary observable state (the loop goes _red_ on the bug, or it doesn't).
