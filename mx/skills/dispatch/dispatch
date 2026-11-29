@@ -323,10 +323,9 @@ host_remote() { # <top> <remote> <url>
 
 push_to() { # <host>
     is_here "$1" && return 0  # this machine cuts ticket branches from these checkouts
-    rc=0
+    local at rc=0
     for at in agent code; do
-        run git -C "$(repo_at "$at")" push -q "$(remote_of "$at" "$1")" "$(base_at "$at")" ||
-            { echo "dispatch: pushing $(base_at "$at") of the $at repo to $1 failed" >&2; rc=1; }
+        push_named "$1" "$(base_at "$at") of the $at repo" "$(repo_at "$at")" "$(remote_of "$at" "$1")" "$(base_at "$at")" || rc=1
     done
     return $rc
 }
@@ -339,10 +338,24 @@ push_listed() { # <host>
         top=${listed_top[$name]} remote=$(remote_of "$name" "$1") url=$1:repos/dispatch/$repo-$name.git
         host_remote "$top" "$remote" "$url" || { rc=1; continue; }
         # Forced: the host's copy is dispatch's own, and the base may switch between local and origin's.
-        run git -C "$top" push -q "$remote" "+${cut_from[$name]}:refs/heads/${cut_from[$name]#origin/}" ||
-            { echo "dispatch: pushing ${cut_from[$name]} of $name to $1 failed" >&2; rc=1; }
+        push_named "$1" "${cut_from[$name]} of $name" "$top" "$remote" "+${cut_from[$name]}:refs/heads/${cut_from[$name]#origin/}" || rc=1
     done
     return $rc
+}
+
+# Pushes <refspec> from <top> to <remote>, git's lines shown as they come; a refusal is named
+# with the reason the host's git gave, which it prints in parentheses on its ` ! [...]` line.
+push_named() { # <host> <what> <top> <remote> <refspec>
+    local said why line
+    # Each line is written to the inherited stderr, never a reopened /dev/stderr, which a file
+    # there would have truncated; the subshell exits as git did.
+    said=$(run git -C "$3" push -q "$4" "$5" 2>&1 |
+        while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line" >&2; printf '%s\n' "$line"; done
+        exit "${PIPESTATUS[0]}") && return 0
+    # ` ! [remote rejected] main -> main (branch is currently checked out)`
+    why=$(sed -n 's/^ ! \[[^]]*\] .* (\(.*\))$/\1/p' <<< "$said" | head -1)
+    echo "dispatch: pushing $2 to $1 failed: ${why:-the lines above say why}" >&2
+    return 1
 }
 
 # A listed repo's path inside the project, and so in a worker's worktree; nothing for one outside
@@ -568,8 +581,8 @@ ctl_on() { # <host> <dispatch-ctl args...>
     [ -z "$stages" ] || [ "$sub" = resume ] || stage "$host" "$setup_cmd"
     # A spawn cuts from this branch's current tip, pushed to a remote host.
     if [ -n "$pushes" ]; then
-        push_to "$host" || die "$host has no $base for $name to cut from"
-        stage_listed "$host" "$name" || die "$host has no base for $name to cut from in a listed repo"
+        push_to "$host" || die "$name is not spawned: $host did not take this branch's tip, as the lines above say"
+        stage_listed "$host" "$name" || die "$name is not spawned: $host did not take the base of a listed repo, as the lines above say"
         record_run "$name" "$host"
     fi
     if [ -n "$carries" ]; then
