@@ -31,7 +31,6 @@ awk '/^#/{k=0} /^- `/{k=($3=="`chat`"||$3=="`both`")} k' CATALOGUE.md
 - `12` `both` **False ranges.** "from X to Y" where X and Y aren't on a meaningful scale. List topics directly.
 
 - `41` `both` **Business jargon.** "Navigate" (challenges) becomes "handle" or "address". "Unpack" (an analysis) becomes "explain" or "examine". "Lean into" becomes "accept". "Landscape" (context) becomes "situation" or "field". "Game-changer" becomes "significant". "Double down" becomes "commit". "Deep dive" becomes "analysis". "Take a step back" becomes "reconsider". "Moving forward" becomes "next". "Circle back" becomes "return to".
-  Before: "In today's fast-paced landscape, we need to lean into discomfort and navigate uncertainty with clarity. This matters because your competition isn't waiting." After: "Move faster. Your competition is."
 
 ## Style
 
@@ -60,15 +59,12 @@ awk '/^#/{k=0} /^- `/{k=($3=="`chat`"||$3=="`both`")} k' CATALOGUE.md
 - `40` `both` **Emphasis crutches.** "Full stop.", "Period.", "Let that sink in.", "Make no mistake", "This matters because", "Here's why that matters". Delete them.
 
 - `42` `both` **Rhetorical setups.** "What if [reframe]?", "Here's what I mean:", "Think about it:", "And that's okay.", a question posed and answered in the next breath. Make the point and let the reader draw the conclusion.
-  Before: "What if I told you that the best teams don't optimize for productivity? Here's what I mean: they optimize for learning. Think about it." After: "The best teams optimize for learning, not productivity."
 
 - `45` `both` **Dramatic fragmentation.** "[Noun]. That's it. That's the [thing].", "X. And Y. And Z.", "This unlocks something. [Word].", short sentences stacked for rhythm. Write complete sentences.
-  Before: "Speed. Quality. Cost. You can only pick two. That's it. That's the tradeoff." After: "Pick two of speed, quality and cost."
 
 - `46` `both` **Negative listing.** Listing what something is not before revealing what it is: "Not a X... Not a Y... A Z.", "It wasn't X. It wasn't Y. It was Z." State Z.
 
 - `47` `both` **Binary contrasts.** "Not because X. Because Y.", "[X] isn't the problem. [Y] is.", "The answer isn't X. It's Y.", "It feels like X. It's actually Y.", "stops being X and starts being Y". The contrast is false drama: state Y and drop the negation. Not a hit when the contrast is the content: a recommendation set against the reader's proposal, or a fact corrected against a belief the reader stated.
-  Before: "Here's the thing: building products is hard. Not because the technology is complex. Because people are complex. Let that sink in." After: "Building products is hard. Technology is manageable. People aren't."
 
 ## Communication artifacts
 
@@ -76,7 +72,7 @@ awk '/^#/{k=0} /^- `/{k=($3=="`chat`"||$3=="`both`")} k' CATALOGUE.md
 
 - `22` `both` **Sycophantic tone.** "Great question! You're absolutely right!" Respond directly.
 
-- `34` `both` **Throat-clearing and closers.** An opener that announces instead of starting ("Here's the thing:", "Here's why X", "The uncomfortable truth is", "It turns out", "The real X is", "Let me be clear", "Let me explain", "I'm going to be honest", "Can we talk about", "Look,", a paragraph opening with "So"), or a closing sentence that offers further work instead of stopping. Start with the answer and stop when the content stops. Where a message lists the calls the reader must make, an ask or offer outside that list is the same tell ("Say go and I'll clear the eight cards"), and the asking rule ([the session page's rules](../session-page/RULES.md), the turn record's Questions) places it: only a call the rule gives the reader goes in the list, where the reader can answer it by its tag. Rules 20 and 22 carry the phrases themselves.
+- `34` `both` **Throat-clearing and closers.** An opener that announces instead of starting ("Here's the thing:", "Here's why X", "The uncomfortable truth is", "It turns out", "The real X is", "Let me be clear", "Let me explain", "I'm going to be honest", "Can we talk about", "Look,", a paragraph opening with "So"), or a closing sentence that offers further work instead of stopping. Start with the answer and stop when the content stops. An ask or offer outside the calls a message lists is the same tell ("Say go and I'll clear the eight cards"); [the session page's rules](../session-page/RULES.md) say which calls go in the list. Rules 20 and 22 carry the phrases themselves.
 
 - `36` `both` **Meta-commentary about the text itself.** Sentences about how the text is structured or follows a style: "To keep this brief", "In short, as requested", "Here's a quick summary of what I did", "Hint:", "Plot twist:", "Spoiler:", "The rest of this essay explains...", "Let me walk you through...", "In this section, we'll...", "As we'll see...", "You already know this, but", "But that's another post". Delete; the reader sees the structure. A heading that sorts content for the reader is that structure, not commentary on it; so is a status line a documented format requires.
 
@@ -87,7 +83,6 @@ awk '/^#/{k=0} /^- `/{k=($3=="`chat`"||$3=="`both`")} k' CATALOGUE.md
 ## Filler
 
 - `23` `both` **Filler phrases.** "In order to" becomes "To". "Due to the fact that" becomes "Because". "It is important to note that", "At its core", "In today's X", "It's worth noting", "At the end of the day", "When it comes to", "In a world where" and "The reality is" get deleted.
-  Before: "It turns out that most teams struggle with alignment. The uncomfortable truth is that nobody wants to admit they're confused. And that's okay." After: "Teams struggle with alignment. Nobody admits confusion."
 
 - `24` `both` **Excessive hedging.** "could potentially possibly be argued that it might" becomes "may".
 
