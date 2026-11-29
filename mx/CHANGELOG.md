@@ -1,3 +1,8 @@
+## 1.0.157
+
+- `dispatch review --merge` merges a child ticket into its parent's branch itself
+  The tick's step 1 had the orchestrator merge a child's branches --no-ff into the parent ticket's branch by hand, run the project's verification, and run `dispatch review` again. `review --merge` now runs the merge path `dispatch accept` got in 1.0.145: each unmerged branch merges into the branch out, under the ticket's H1 with a `Ticket: <slug>` trailer, each repo's check runs (`--verify <cmd>`, else the Makefile's check or test), and nothing commits until all are green; a conflict, a red check, or a ticket not yet in review refuses with nothing merged. A `--merge` on a round with no code behaves as before. The help folds accept's merge description into review's, to stay inside its 600-word budget.
+
 ## 1.0.156
 
 - The turn review reads each card on its own and flags a change told where a render would show it
