@@ -1,3 +1,8 @@
+## 1.0.158
+
+- Show and the house style are one skill, and the look is stated once
+  house-style is no longer a skill of its own: its files live at mx/skills/show/house-style/, and show/SKILL.md is an index that names the file each job opens (style a UI, decide what to show, a figure, a Mermaid diagram, a Struktogramm, a figure for GitHub, a page, a demo), keeping only the two sections that bind every job. The rest of the old SKILL.md moved unchanged into WHAT-TO-SHOW.md and DEMOS.md. Every sentence in show that said how something looks was cut as a copy or moved to the house style, the look of figures included (house-style/FIGURES.md), so show points at the look and the look points at nothing. The rules any UI of max's follows (a control looks like one, an icon per action, a tooltip, a key, focus) left PARTS.md for a section of the house style named "How a UI behaves", and PARTS.md keeps how each part looks. The board, the retro report page and the README figures read or link tokens.css where each carried a pasted copy; a page links the house and redeclares after it what it changes, and a check in make check rejects a copied token. show's description covers both halves, naming the house style as the default look.
+
 ## 1.0.157
 
 - `dispatch review --merge` merges a child ticket into its parent's branch itself
