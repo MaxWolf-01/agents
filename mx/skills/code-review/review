@@ -209,15 +209,10 @@ for f in CLAUDE.md AGENTS.md CONTRIBUTING.md CODING_STANDARDS.md PRINCIPLES.md; 
 done
 bullets() { for f in "$@"; do [ -f "$f" ] || die "$f, a standards source, is not there"; printf -- '- %s\n' "$(realpath "$f")"; done; }
 standards=$(bullets "${sources[@]}") || exit 1
-# The test-smell baseline and the opening section of /mx:testing, the three jobs
-# a test does, are the Tests reviewer's own sources, and standards sources for
-# the read reviewer when it reads the tests alone. The rest of /mx:testing
-# is the generator's half of the test-smell baseline, and stays out.
-testing_jobs=$dir/prompts/testing-jobs.md
-awk '/^---$/ && n < 2 { n++; next } n < 2 { next } /^## / { exit } { print }' \
-    "$skill/../testing/SKILL.md" > "$testing_jobs" && [ -s "$testing_jobs" ] ||
-    die "cannot take the three jobs from $skill/../testing/SKILL.md"
-test_sources=$(bullets "$skill/TEST-SMELLS.md" "$testing_jobs") || exit 1
+# The test-smell baseline and /mx:testing, whose rules it does not repeat, are the
+# Tests reviewer's own sources, and standards sources for the read reviewer when
+# it reads the tests alone.
+test_sources=$(bullets "$skill/TEST-SMELLS.md" "$skill/../testing/SKILL.md") || exit 1
 case " $reviewer_list " in
     *" tests "*) ;;
     *) [ -n "$tests" ] && standards=$standards$'\n'$test_sources ;;

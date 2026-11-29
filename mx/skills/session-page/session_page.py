@@ -10,15 +10,16 @@ the session's claude reads its config from (`account()`), outside every checkout
 pulled from another host never stands in the way of a `git pull` there. It holds `session.md`, one
 `turns/NN.md` per turn the agent recorded and one `turns/chat-<time>.md` per turn the Stop hook
 recorded from a chat reply, in the shape RULES.md gives them; `previous`, which the handoff skill's
-`pickup.py` writes where the session picked up another's continuation handoff; `agent-repo`, the
+`pickup.py` writes where the session picked up another's continuation handoff; `forked-from.json`
+(`FORKED_FROM`), where the session forks a copy pulled from another host; `agent-repo`, the
 agent repo whose `sessions/` the SessionEnd hook commits the records into, from which a record's
 paths are read; and `account`, a file naming the account whose token the session runs on, where
 whatever started claude named it (`note_account`). A directory inside an agent repo's `sessions/`,
 as that commit leaves it, reads the same without `agent-repo`, and names no account. Any of the
 records may be missing: a session's first turns are often chat turns alone, and `session.md` comes
 with the first record. The page shows the
-title, links to the pages of the sessions before and after it across a handoff, the resume
-command, the questions no later turn answered or superseded and the tickets' questions a turn put
+title, links to the pages of the sessions before and after it across a handoff and to the page of
+the session it forks, the questions no later turn answered or superseded and the tickets' questions a turn put
 to the user that their tickets hold open, then the turns newest first,
 each with the user's messages it answered and what other sessions sent meanwhile, read from the
 transcript.
@@ -37,7 +38,6 @@ import itertools
 import json
 import os
 import re
-import shlex
 import shutil
 import sys
 import textwrap
@@ -82,6 +82,11 @@ PREVIOUS_READ: dict[str, tuple[tuple[int, ...], str]] = {}
 # is FAT's tick, the coarsest a local filesystem keeps; a network filesystem whose server's clock
 # runs behind this host's by more can still hand back a stale read.
 SETTLED = 2_000_000_000  # ns
+# In a session's directory, where the session forks a session pulled from another host: the dotfiles'
+# container hub writes it as it forks, a JSON object naming that session's `host` and `session` id
+# and the `page` of the copy this host keeps of it, a path, with when and where the copy was pulled
+# and the fork made, which the page does not show.
+FORKED_FROM = "forked-from.json"
 BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)  # libyaml's, where PyYAML was built with it: 8 times faster, the same data
 # In a session's directory, the agent repo its records are committed into, as a path, written once
 # as the directory is made. Its parent is the repo root a record's paths are from.
@@ -182,8 +187,7 @@ def account_name(directory: Path) -> str:
     `<x>` for ~/.claude-<x>. Empty for a directory under neither (a session's directory still in
     its agent repo)."""
     try:
-        if held := (directory / ACCOUNT).read_text().strip():
-            return held
+        return (directory / ACCOUNT).read_text().strip()
     except FileNotFoundError:
         pass
     if directory.parent.name != PAGES:
@@ -237,7 +241,7 @@ def agent_repo_of(directory: Path) -> Path | None:
 
 
 def render_session(directory: Path, transcript: Path, now: datetime | None = None) -> str:
-    """The session page for `directory`: its title and resume command, the questions waiting on
+    """The session page for `directory`: its title, the questions waiting on
     the user (`open_questions`), then the turns newest first.
 
     `now` is the clock the page is rendered against, the machine's by default; a check pins it so
@@ -259,8 +263,8 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     a tool call there only after the call's PostToolUse hooks have run.
 
     Where there is no `session.md` yet, the title is the one Claude Code keeps for the session
-    (`claude_title`); where it names no `repo`, the resume command changes to the directory the
-    session started in.
+    (`claude_title`); where it names no `repo`, the repo is the directory the session started
+    in.
 
     Raises RecordError where a record does not parse.
     """
@@ -291,6 +295,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
               for t, said_before, sent_before in zip(timeline, messages, peers)}
     session = str(front.get("session", directory.name))
     previous = predecessor(directory)
+    forked = fork_of(directory)
     others = successors(directory) | ({previous: d} if previous and (d := located(directory, previous)) else {})
     return Session(
         id=session,
@@ -307,6 +312,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         directory=directory,
         previous=previous if previous in others else "",
         following=tuple(sorted(s for s in others if s != previous)),
+        forked=forked,
         titles={other: title_of(d) for other, d in others.items()},
         others=others,
         log=work,
@@ -360,6 +366,20 @@ def predecessor(directory: str | os.PathLike) -> str:
     if time_ns() - seen.st_ctime_ns >= SETTLED:
         PREVIOUS_READ[path] = (version, named)
     return named
+
+
+def fork_of(directory: Path) -> "Fork | None":
+    """The session `directory`'s session forks, from its `FORKED_FROM`; None where it has none, or
+    one that does not parse or names the copy's directory by a relative path, which has no file
+    URL. The copy need not be on this host: the record travels with the fork's directory."""
+    try:
+        record = json.loads((directory / FORKED_FROM).read_text())
+        host, session, page = str(record["host"]), str(record["session"]), Path(record["page"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if not page.is_absolute():
+        return None
+    return Fork(host=host, session=session, page=page / PAGE, title=title_of(page))
 
 
 def successors(directory: Path) -> dict[str, Path]:
@@ -612,11 +632,21 @@ class Settled:
 
 
 @dataclass(frozen=True)
+class Fork:
+    """The session another host ran that this one forks, as `FORKED_FROM` names it."""
+
+    host: str
+    session: str
+    page: Path  # the copy of its page this host keeps
+    title: str  # the H1 of the copy's session.md; empty where it has none
+
+
+@dataclass(frozen=True)
 class Session:
     """A session's directory, read: `session.md` where there is one, and the records in it, oldest first."""
 
     id: str
-    repo: Path  # where the resume command changes to
+    repo: Path  # the repo the session runs in, named in the bar
     title: str  # session.md's H1, or Claude Code's title for the session where there is no session.md
     root: Path  # the repo root the directory sits under, which a record's paths are from
     directory: Path  # the session's own, which holds its records
@@ -629,6 +659,7 @@ class Session:
     described: datetime | None = None  # when the transcript last shows session.md written
     previous: str = ""  # the session whose continuation handoff this one picked up, where that one has a page
     following: tuple[str, ...] = ()  # the sessions that picked up a continuation handoff of this one
+    forked: Fork | None = None  # the session pulled from another host that this one forks
     titles: dict[str, str] = field(default_factory=dict)  # those sessions' titles, by id, where their session.md has one
     others: dict[str, Path] = field(default_factory=dict)  # those sessions' directories, by id, which hold their pages
     log: dict[str, tuple["Step", ...]] = field(default_factory=dict)  # each turn's steps, by the id of its block (`worked_for`)
@@ -1436,7 +1467,6 @@ KEYS = [
     ("Tab", "hand the keys to the open tool calls and back; there j k walk them, o Enter open one, g g G first, last"),
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
     ("Y", "copy the whole session's markdown"),
-    ("R", "copy the resume command"),
     ("c", "copy the link or code under the pointer"),
     ("?", "this list"),
     ("Ctrl Alt", "held: each control's key, over it"),
@@ -1559,7 +1589,6 @@ class View:
     todos: tuple[tuple[Turn, ToDo], ...]  # open_todos
     looks: tuple[tuple[Turn, Shown], ...]  # to_look_at
     span: str  # the dates the turns fall on: one, or the first and the last; empty with no turn
-    resume: str  # the command that resumes the session
 
     @property
     def column(self) -> tuple[Row, ...]:
@@ -1584,7 +1613,6 @@ def view(session: Session) -> View:
         todos=tuple(open_todos(session)),
         looks=tuple(to_look_at(session)),
         span="" if not dates else dates[0] if len(dates) == 1 else f"{dates[0]} to {dates[-1]}",
-        resume=f"cd {shlex.quote(str(session.repo))} && claude --resume {session.id}",
     )
 
 
@@ -1649,11 +1677,11 @@ def assemble(v: View, now: datetime) -> str:
 </header>
 <main class="panes">
   <div class="left">
-    <section class="intro">
-      <h1 class="v-title">{title}</h1>{handoffs(session)}
-      <p class="v-meta">{turns} turn{'s' * (turns != 1)} · {f"{esc(v.span)} · " if v.span else ""}<span class="nowrap">rendered {f"{now:%H:%M}" if v.span.endswith(f"{now:%Y-%m-%d}") else f"{now:%Y-%m-%d %H:%M}"}</span> · <button class="resume" id="resume" data-cmd="{esc(v.resume)}" aria-keyshortcuts="R" title="copy: {esc(v.resume)}">copy resume command</button></p>
-    </section>
     <div class="pane" id="turns-pane">
+      <section class="intro">
+        <h1 class="v-title">{title}</h1>{handoffs(session)}
+        <p class="v-meta">{turns} turn{'s' * (turns != 1)} · {f"{esc(v.span)} · " if v.span else ""}<span class="nowrap">rendered {f"{now:%H:%M}" if v.span.endswith(f"{now:%Y-%m-%d}") else f"{now:%Y-%m-%d %H:%M}"}</span></p>
+      </section>
       <section class="turns" aria-label="turns">
         {body}
       </section>
@@ -1684,14 +1712,21 @@ def sources(v: View) -> str:
 
 
 def handoffs(session: Session) -> str:
-    """The links to the page of the session this one continued from and to each that continued
-    from it, as their file URLs, which the hub routes to their units: a line each under the title, by
-    the session's title where it has one. Nothing where neither is there."""
-    def line(label: str, other: str) -> str:
-        text = inline(session.titles[other], paths=False) if session.titles.get(other) else esc(other[:8])
+    """The links to the page of the session this one continued from, to each that continued from
+    it, and to the copy of the page of the session it forks, as their file URLs, which the hub routes
+    to their units: a line each under the title, by the session's title where it has one. Nothing
+    where none is there."""
+    def line(label: str, other: str, page: Path, title: str, where: str = "") -> str:
+        text = inline(title, paths=False) if title else esc(other[:8])
         return (f'<span class="handoff"><span class="v-meta">{label}</span> '
-                f'<a href="{esc((session.others[other] / PAGE).as_uri())}" title="{esc(strip_tags(text))} · {esc(other)}">{text}</a></span>')
-    lines = ([line("previous", session.previous)] if session.previous else []) + [line("next", s) for s in session.following]
+                f'<a href="{esc(page.as_uri())}" title="{esc(strip_tags(text))} · {esc(other)}">{text}</a>{where}</span>')
+    def handoff(label: str, other: str) -> str:
+        return line(label, other, session.others[other] / PAGE, session.titles.get(other, ""))
+    lines = ([handoff("previous", session.previous)] if session.previous else []) + [handoff("next", s) for s in session.following]
+    if fork := session.forked:
+        # worded as the container hub's own line, which this one takes over
+        title = fork.title or f"session {fork.session[:8]}"
+        lines.append(line("forks", fork.session, fork.page, title, f' <span class="v-meta">of {esc(fork.host)}</span>'))
     return f'\n      <p class="handoffs" id="handoffs">{"".join(lines)}</p>' if lines else ""
 
 

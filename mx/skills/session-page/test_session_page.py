@@ -35,8 +35,8 @@ from session_checks import (
     DRAWN, SESSION, TURN_ANCHOR, anchors, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
-    ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block, chat_path,
-    RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, write_page,
+    ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
+    chat_path, RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
 NOW = datetime(2026, 9, 23, 2, 30)  # the clock the page is rendered against, so two renders compare
@@ -477,6 +477,66 @@ def test_the_page_regenerates_from_the_records_and_the_transcript_alone(
     assert again == page
 
 
+FORKED = "7c1d4f0e-2b6a-4e19-9a53-0d8e6f2c4b71"  # the session the worked example forks, which ran on another host
+FORK_RECORD = {"host": "pc", "session": FORKED, "point": "t03", "pulled": "2026-10-23T09:12:00Z",
+               "at": "2026-10-23T09:14:00Z", "on": "xmg19"}  # forked-from.json as the hub writes it, less `page`
+BEFORE = "46944b2a-c996-4889-b308-48c1d884a675"  # the session the worked example continues
+AFTER = "b3e0a9d2-5f17-4c8e-9e21-6a4d0c7f8e13"  # a session that continues the worked example
+
+
+def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
+    worked_example: Path, transcript: Path, tmp_path: Path,
+) -> None:
+    """pages-link-across-handoffs and session-page-shows-its-fork: under its title, the page names
+    the session it continues, each that continues it, and the session it forks with that session's
+    host, each by its title where it has one, linked to that session's page; the forked one's is
+    the copy the forking host keeps, so the page opened from disk carries it."""
+    before, after = worked_example.parent / BEFORE, worked_example.parent / AFTER
+    before.mkdir()
+    (before / "session.md").write_text("# Plan the ledger import\n")
+    (before / PAGE).write_text("<html></html>")
+    after.mkdir()
+    (after / "previous").write_text(worked_example.name + "\n")
+    (worked_example / "previous").write_text(BEFORE + "\n")
+    copy = tmp_path / "copies" / "pc" / FORKED
+    copy.mkdir(parents=True)
+    (copy / "session.md").write_text("# Grill the saved views\n")
+    (copy / PAGE).write_text("<html></html>")
+    (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
+    line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
+    assert text_of(line) == "previous Plan the ledger import next b3e0a9d2 forks Grill the saved views of pc"
+    assert re.findall(r'href="([^"]+)"', line) == [(before / PAGE).as_uri(), (after / PAGE).as_uri(), (copy / PAGE).as_uri()]
+
+
+def test_a_fork_whose_copy_is_not_on_this_host_links_where_the_forking_host_keeps_it(
+    worked_example: Path, transcript: Path, tmp_path: Path,
+) -> None:
+    """session-page-shows-its-fork: the record travels with the fork's directory, so a host without
+    the copy still renders the line, by the forked session's id, linked to its page in the copy."""
+    copy = tmp_path / "elsewhere" / FORKED
+    (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
+    line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
+    assert text_of(line) == "forks session 7c1d4f0e of pc"
+    assert re.findall(r'href="([^"]+)"', line) == [(copy / PAGE).as_uri()]
+
+
+BAD_FORK_RECORDS = {
+    "not JSON": "{",
+    "no page": json.dumps(FORK_RECORD),
+    "a relative page": json.dumps(FORK_RECORD | {"page": f"copies/pc/{FORKED}"}),
+}
+
+
+@pytest.mark.parametrize("record", BAD_FORK_RECORDS.values(), ids=BAD_FORK_RECORDS)
+def test_a_fork_record_the_page_cannot_read_leaves_the_page_without_its_line(
+    worked_example: Path, transcript: Path, record: str,
+) -> None:
+    """`forked-from.json` is another program's file: one the page cannot link from renders the page
+    all the same, without the line."""
+    (worked_example / FORKED_FROM).write_text(record)
+    assert "handoffs" not in elements(render_session(worked_example, transcript, now=NOW), "handoffs")
+
+
 @settings(deadline=None)
 @given(drawn=sessions(), which=st.integers(min_value=0))
 def test_a_message_reaches_one_turn_and_no_other(
@@ -763,12 +823,12 @@ def test_the_bar_names_the_account(
     assert text_of(shown) == "helferline"
 
 
-def test_the_short_name_shows_beside_the_resume_button_where_the_registry_has_the_session(
+def test_the_short_name_shows_in_the_bar_where_the_registry_has_the_session(
     worked_example: Path, transcript: Path, registry: Path
 ) -> None:
     """session-page-copies-the-session-id: no entry for the session, no name; an entry for another
     session, or one half written, names nothing; of two entries for this session, the one updated
-    last names it, beside the copy-resume button."""
+    last names it, in the bar."""
     name = lambda: view_of(worked_example, transcript).session.name
     assert name() == ""
     register(registry, 101, "11111111-2222-3333-4444-555555555555", "agents-12", updated=3)
@@ -777,8 +837,8 @@ def test_the_short_name_shows_beside_the_resume_button_where_the_registry_has_th
     register(registry, 103, SESSION, "agents-9", updated=1)
     register(registry, 104, SESSION, "agents-10", updated=2)
     assert name() == "agents-10"
-    shown = elements(render_session(worked_example, transcript, now=NOW), "resume|session-name")
-    assert text_of(shown["session-name"]) == "agents-10" and "resume" in shown, "the page shows the name the view holds"
+    shown = elements(render_session(worked_example, transcript, now=NOW), "session-name")
+    assert text_of(shown["session-name"]) == "agents-10", "the page shows the name the view holds"
 
 
 
@@ -844,7 +904,7 @@ TODO_TURNS = (
     "## Questions\n\n- [Q1] **Force-push devops #4 and #5 now?** nobody has reviewed them\n"
     "  - (a) Push now *my pick*\n    - Gives: #4 and #5 carry the rule today\n    - Costs: their old SHAs stop resolving\n"
     "  - (b) Wait for the first review\n    - Gives: a reviewer sees one history\n\n"
-    "## To do\n\n- [A1] **Review devops #3** at `4d7a3b8`\n- [A2] **Post the first #coding message** once\n  FeedbackFlow#62 is merged\n\n"
+    "## To do\n\n- [A1] **Review devops #3** at `4d7a3b8`\n\n- [A2] **Post the first #coding message** once\n  FeedbackFlow#62 is merged\n\n"
     "## Links\n\n- [The six PR texts](agent/show/lint/texts.html): Q1 leans on them\n",
     "---\ndate: 2026-10-29\nanswered:\n  A1: done\nsuperseded:\n  A2: A3\n---\n\n# devops #3 reviewed; the #coding message changed\n\n"
     "## To do\n\n- [A3] **Post one #coding message** for both changes\n  - Recap: what it says\n    - the rule\n"
@@ -863,6 +923,21 @@ def todo_session(root: Path, transcript_turns: bool) -> tuple[Path, Path]:
     if not transcript_turns:
         transcript.write_text("")
     return directory, transcript
+
+
+def test_a_write_call_that_names_no_path_writes_no_file() -> None:
+    """A call the model sent without its `file_path`, which Claude Code refused, sits in the transcript beside the ones that ran."""
+    calls = [{"type": "tool_use", "name": "Write", "input": {"content": "x"}},
+             {"type": "tool_use", "name": "Edit", "input": {"file_path": "/s/turns/01.md"}}]
+    entries = [{"type": "assistant", "timestamp": "2026-09-23T01:30:00.000Z", "message": {"content": calls}}]
+    assert [str(path) for _, path in writes(entries)] == ["/s/turns/01.md"]
+
+
+
+def test_a_prompt_with_no_time_is_none_the_page_can_place() -> None:
+    entries = [{"type": "user", "message": {"role": "user", "content": "placed"}, "timestamp": "2026-09-23T01:00:00.000Z"},
+               {"type": "user", "message": {"role": "user", "content": "unplaced"}}]
+    assert [text for _, text in said(entries)] == ["placed"]
 
 
 def test_a_to_do_waits_at_the_top_until_a_later_record_clears_it(tmp_path: Path) -> None:

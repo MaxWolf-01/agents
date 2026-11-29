@@ -43,4 +43,4 @@ Use these terms exactly, in place of the substitutes each entry's _Avoid_ names.
 ## Going deeper
 
 - **Deepening a cluster given its dependencies**, in [DEEPENING.md](DEEPENING.md): dependency categories and replace-don't-layer testing.
-- **Exploring alternative interfaces**, in [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md): spin up parallel sub-agents to design the interface several radically different ways, then compare on depth, locality, and seam placement.
+- **Exploring alternative interfaces**: spawn three or more subagents in parallel, each given the problem's constraints, its dependency categories ([DEEPENING.md](DEEPENING.md)), this skill's vocabulary and the glossary's, and one constraint of its own (the fewest entry points, the most flexibility, the commonest caller made trivial, ports and adapters across the seam), so the interfaces come back radically different; compare them on depth, locality and seam placement.

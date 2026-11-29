@@ -1,6 +1,6 @@
 ---
 name: show
-description: "Show, don't tell: the artifacts that make a thing visible, so a reader sees what it is and what it does: a figure, a diagram, a demo, an explainer page. Use when writing a ticket's Decisions or an ADR, when work lands for the user's ruling, when someone asks for a demo or has to see or learn how something works, or when another skill needs an artifact."
+description: "Show, don't tell: the artifacts that make a thing visible, so a reader sees what it is and what it does: a figure, a diagram, a demo, an explainer page. Use when writing a ticket's Decisions or an ADR, when work lands for the user's ruling, when a turn changes something the user looks at or explains how something works or fits, when someone asks for a demo, or when another skill needs an artifact."
 ---
 
 # Show
@@ -54,7 +54,7 @@ Either way the render is regenerated from the source whenever the decision moves
 
 ## A runnable artifact
 
-What a show runs (a walkthrough that drives the tool, a script that renders a sample) is an executable file with a shebang, in whatever language it needs, taking no arguments; it is not a CLI, so `/mx:tyro-cli` does not bind it. It writes its output into an untracked `out/` beside itself, opens that output without waiting on it when a display is there, runs from a fresh checkout on any host where the project is installed, and says so when it fails rather than printing an empty result.
+What a show runs (a walkthrough that drives the tool, a script that renders a sample) is an executable file with a shebang, in whatever language it needs, taking no arguments; it is not a CLI, so `/mx:cli` does not bind it. It writes its output into an untracked `out/` beside itself, opens that output without waiting on it when a display is there, runs from a fresh checkout on any host where the project is installed, and says so when it fails rather than printing an empty result.
 
 ## Register
 

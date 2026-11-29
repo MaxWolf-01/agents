@@ -122,6 +122,15 @@ def test_the_last_assistant_message_is_found_behind_a_line_longer_than_the_read_
     assert "stands at 550k" in context(hook(tmp_path, "checkpoint", event(transcript)))
 
 
+def test_a_line_naming_an_assistant_message_that_is_not_one_is_read_past(tmp_path: Path) -> None:
+    """Claude Code writes `api-request-blob` lines after a turn, carrying a request whose messages name the
+    assistant role; only an assistant message's usage is what the last request sent."""
+    transcript = tmp_path / "s1.jsonl"
+    blob = {"type": "api-request-blob", "message": {"role": "assistant", "content": [], "usage": {"cache_read_input_tokens": 900_000}}}
+    transcript.write_text(turn("assistant", cache_read_input_tokens=550_000) + json.dumps(blob) + "\n")
+    assert "stands at 550k" in context(hook(tmp_path, "checkpoint", event(transcript)))
+
+
 # Where in the assistant line the block boundary falls, as how much of the line the last block
 # holds: its second half, or all but its first characters, which holds its "assistant" too.
 CUTS = {"mid-line": lambda line: len(line) // 2, "just past its start": lambda line: len(line) - 5}

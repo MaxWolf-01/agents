@@ -7,35 +7,35 @@ description: "Use when writing or changing tests, deciding what a piece of work 
 
 A test earns its place by one of three jobs:
 
-1. **It holds a behaviour the user relies on**, at a seam the next agent will touch, so that agent's change cannot break it unnoticed. It states the behaviour, never the bytes or the internals: a test that fails on a refactor that kept the behaviour is a defect of the test.
+1. **It holds a behaviour the user relies on**, at a seam the next agent will touch, so that agent's change cannot break it unnoticed. It states the behaviour through the interface callers use, never the bytes or the internals (a private method, a call count or order, a side channel such as the database): a test that fails on a refactor that kept the behaviour is an **Implementation-Coupled Test**.
 2. **It is the regression test for a bug that reached the user or a live run.** A bug a reviewer only imagined earns no test.
 3. **It states an invariant of a seam**, as a property test, where stating it is how the seam gets clear.
 
-A test doing none of them is deleted. A new test is seen red before it is kept: run before the code that makes it pass, or, where that code came first, run once with it broken on purpose. A test that flakes is fixed or deleted the day it flakes: a suite that sometimes fails for no reason gets rerun until it passes, and its failures stop being read.
+A test doing none of them is deleted. A new test is seen red before it is kept: run before the code that makes it pass, or, where that code came first, run once with it broken on purpose. A test that flakes is fixed or deleted the day it flakes.
 
 Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 
 ## Two kinds of run
 
-**The fast suite** is `make test`: it touches nothing outside the checkout and its own scratch directory: no browser, desktop, network or sleeps. A test that runs the project's own script as a subprocess in that scratch directory belongs in it. It runs on every change, and the three jobs live in it.
+**The fast suite** is `make test`: it touches nothing outside the checkout and its own scratch directory: no browser, desktop, network or sleeps. A test that runs the project's own script as a subprocess in that scratch directory belongs in it. It runs on every change, and the three jobs live in it. A test in it that starts one of those, or sleeps, is a **Full Path in the Fast Suite**.
 
 **Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN. They stay out of `make test`, behind a target of their own (`make test-full-path`), and run deliberately on a host that has what they drive: before a release, and on a change that reaches their path. A change reaches the full-path checks in the test files that exercise what it touched.
 
 ## Coverage
 
-Where the project measures it (`make coverage`), a change reaches its review with every line the fast suite can run, run. A line no clean, fast test reaches is a finding about the code: the time, network, disk or process it reaches for is passed in, however large that refactor is. An exclusion is for a line the measurement cannot see, and names the test that holds it.
+Where the project measures it (`make coverage`), a change reaches its review with every line and every branch the fast suite can run, run. A line no clean, fast test reaches is a finding about the code: the time, network, disk or process it reaches for is passed in, however large that refactor is. An exclusion is for a line the measurement cannot see, and names the test that holds it.
 
 ## The seam
 
-A **seam** is where a test enters the system: a function, a module's public API, an endpoint, the browser. Where nothing names one for the work in hand, propose the highest seam that still reaches the behaviour and confirm it before writing. Fewer seams across a codebase is better. `/mx:codebase-design` holds the vocabulary for arguing about where one belongs.
+A **seam** is where a test enters the system: a function, a module's public API, an endpoint, the browser. Where nothing names one for the work in hand, propose the highest seam that still reaches the behaviour, confirm it before writing, and write it into the ticket's Testing seams. Fewer seams across a codebase is better. A test at a seam nobody agreed (a unit test past a module's interface, a browser test for logic a function call would settle, a second seam for behaviour one already covers) is an **Unagreed Seam**. `/mx:codebase-design` holds the vocabulary for arguing about where one belongs.
 
-Logic inside a decorated entry point (a route handler, a CLI command, a scheduled task) is testable directly or through the framework's test client, but every test of it pays that setup. Put the logic in a plain function the entry point calls, and test that.
+Logic inside a decorated entry point (a route handler, a CLI command, a scheduled task) is testable directly or through the framework's test client, but every test of it pays that setup. Put the logic in a plain function the entry point calls, and test that; left inside, it is an **Untestable Entry Point**.
 
-Mock what the module does not own: the network, the clock, randomness, an external service. A test that mocks the module's own collaborators is testing the mock.
+Mock what the module does not own: the network, the clock, randomness, an external service. A test that mocks the module's own collaborators is testing the mock, a **Mocked Collaborator**.
 
 ## The oracle
 
-Every expected value comes from outside the implementation: a sentence of the ticket, a worked example, a known-good literal, an independent simpler computation, or a property that must hold whatever the input. An expectation recomputed the way the code computes it agrees with the code by construction, including when both are wrong.
+Every expected value comes from outside the implementation: a sentence of the ticket, a worked example, a known-good literal, an independent simpler computation, or a property that must hold whatever the input. An expectation recomputed the way the code computes it agrees with the code by construction, including when both are wrong, a **Tautological Expectation**: a loop in the test mirroring the one under test, a golden file regenerated from the current output, a value read back through the function that wrote it.
 
 ## Property tests
 
@@ -47,10 +47,10 @@ An invariant that cannot be stated cleanly, or whose test needs heavy fakes, is 
 
 ## The inputs
 
-Choose inputs that can tell the bug from the fix. An input symmetric in the dimension under test (a palindrome for a reversal, four identical streams for a four-stream feature, an empty collection for an ordering rule) passes whether or not the code works.
+Choose inputs that can tell the bug from the fix. An input symmetric in the dimension under test (a palindrome for a reversal, four identical streams for a four-stream feature, an empty collection for an ordering rule) passes whether or not the code works, an **Indiscriminate Input**.
 
-Generate structure rather than raw randomness: draw whole valid values of the domain (a note, an order, a request), so the generator explores the space the code meets. Raw random input almost always lands on the rejection path, and a run that always rejects proves the validator, not the feature.
+Generate structure rather than raw randomness: draw whole valid values of the domain (a note, an order, a request), so the generator explores the space the code meets. Raw random input almost always lands on the rejection path, and a run that always rejects proves the validator, not the feature: **Rejection-Path Generation**.
 
 ## The suite already there
 
-Extend it: its fixtures, helpers, naming and seams. A second suite beside it splits the signal, and the next agent has to read both to know what is covered.
+Extend it: its fixtures, helpers, naming and seams.

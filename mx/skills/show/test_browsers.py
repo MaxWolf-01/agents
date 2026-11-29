@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from lint_pages import LINT, PAGE, RESTLESS
+from lint_pages import LINT, RESTLESS, page_of
 
 BROWSERS = Path(__file__).parent / "browsers"
 REPO = Path(__file__).resolve().parents[3]
@@ -37,7 +37,7 @@ def restless(tmp_path: Path) -> Iterator[Callable[..., str]]:
     """Start render-lint on a page that never settles, under a run given by MX_RUN or by its
     working directory; every launch is torn down with its browsers when the check ends."""
     page = tmp_path / "restless.html"
-    page.write_text(PAGE.format(RESTLESS))
+    page.write_text(page_of(RESTLESS))
     launched: list[tuple[subprocess.Popen, str]] = []
 
     def launch(run: str | None = None, cwd: Path = tmp_path) -> str:

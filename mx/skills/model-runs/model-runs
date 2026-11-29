@@ -62,7 +62,7 @@
 # Env:
 #   MODEL_RUNS_LOG   the log file; ~/logs/agent/runs.jsonl unless set. `pull`
 #                    reads the same path on the host.
-# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm tee touch column ssh timeout kill
+# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm tee touch column ssh timeout kill tr
 set -u
 
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
@@ -118,6 +118,16 @@ run() {
     [ -n "$site" ] || die "run takes --site <site>"
     [ $# -gt 0 ] || die "run takes the claude command line after --"
     command -v "$1" > /dev/null || { echo "model-runs: $1 is not on PATH, so no run was started" >&2; exit 127; }
+    # A standalone home-manager switch removes the profile's packages before
+    # it installs the new set, so a run that ends in that gap finds no jq:
+    # https://github.com/nix-community/home-manager/blob/master/modules/home-environment.nix
+    # (installPackages). Each tool is held to the file it resolves to now;
+    # bash still passes the command's name as argv[0], which a multi-call
+    # coreutils reads.
+    local tool path
+    for tool in $(needs); do
+        path=$(type -P "$tool") && path=$(realpath "$path") && hash -p "$path" "$tool"
+    done
     # What was asked for, read off the command line: the alias is what the
     # caller chose, the result says what answered.
     local model= effort= a i=0 args=("$@")

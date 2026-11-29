@@ -24,22 +24,23 @@ def record(stem: str, renderer: Path, *sources: Path) -> None:
     (ASSETS / (stem + SUFFIX)).write_text(json.dumps(body, indent=2) + "\n")
 
 
-def stale() -> list[str]:
-    """One line per image whose record is missing or whose sources moved since its render."""
+def stale() -> dict[str, list[str]]:
+    """Each image stem whose record is missing or whose sources moved since its render, with a line per problem."""
     images: dict[str, list[str]] = {}
     for png in sorted(ASSETS.glob("*.png")):
         images.setdefault(png.stem.removesuffix("-light"), []).append(f"mx/assets/{png.name}")
-    problems = []
+    problems: dict[str, list[str]] = {}
     for stem, pngs in images.items():
         path = ASSETS / (stem + SUFFIX)
         if not path.is_file():
-            problems.append(f"{', '.join(pngs)}: nothing records what it was rendered from (no mx/assets/{path.name})")
+            problems[stem] = [f"{', '.join(pngs)}: nothing records what it was rendered from (no mx/assets/{path.name})"]
             continue
         recorded = json.loads(path.read_text())
-        for source, sha in recorded["sources"].items():
-            if not (ROOT / source).exists() or digest(ROOT / source) != sha:
-                problems.append(f"{', '.join(pngs)}: {source} changed since it was rendered; "
-                                f"{recorded['renderer']} renders it again")
+        moved = [f"{', '.join(pngs)}: {source} changed since it was rendered; {recorded['renderer']} renders it again"
+                 for source, sha in recorded["sources"].items()
+                 if not (ROOT / source).exists() or digest(ROOT / source) != sha]
+        if moved:
+            problems[stem] = moved
     return problems
 
 

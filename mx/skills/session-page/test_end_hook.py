@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import end_hook
 from session_checks import project_of
-from session_page import PAGE, agent_repo_of
+from session_page import FORKED_FROM, PAGE, agent_repo_of
 
 RECORDS = ["plan", "session.md", "turns/01.md", "turns/02.md", "turns/03.md", "turns/04.md"]  # the worked example's
 
@@ -107,6 +107,16 @@ def test_a_session_that_ends_commits_its_records_and_nothing_else(
     assert not (kept / PAGE).exists()
     assert git(agent, "log", "-1", "--format=%(trailers:key=Session,valueonly)").strip() == worked_example.name
     assert git(agent, "status", "--porcelain").splitlines() == ["A  tickets/other.md"]
+
+
+def test_a_session_that_forks_another_hosts_session_commits_the_record_of_it(
+    agent: Path, worked_example: Path, end: Callable[[], list[dict]],
+) -> None:
+    """session-page-shows-its-fork: the record of the session a session forks reaches history with
+    its other records."""
+    (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
+    end()
+    assert sorted(committed(agent)) == sorted(f"sessions/{worked_example.name}/{path}" for path in [*RECORDS, FORKED_FROM])
 
 
 def test_a_session_commits_its_artefacts_with_its_records_less_what_a_show_directory_ignores(
@@ -303,12 +313,17 @@ def test_a_session_with_no_records_commits_nothing(
     assert git(agent, "rev-parse", "HEAD") == head
 
 
+@pytest.mark.parametrize("forked", [False, True], ids=["a session", "a fork"])
 def test_a_session_whose_turns_directory_is_empty_commits_nothing_and_leaves_what_another_session_staged(
-    agent: Path, worked_example: Path,
+    agent: Path, worked_example: Path, forked: bool,
 ) -> None:
     """A `turns/` with its records deleted still stands, so the hook starts the commit; with no
     record to name, the commit would take the whole index, another session's staged ticket with it.
-    The agent repo holds an earlier session's records, as it does once any session has ended."""
+    The agent repo holds an earlier session's records, as it does once any session has ended. A
+    fork's directory holds the hub's record of the session it forks besides, which is no record of
+    its own."""
+    if forked:
+        (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
     (agent / "sessions" / "an-earlier-session").mkdir(parents=True)
     (worked_example / "session.md").unlink()
     (worked_example / "plan").unlink()
@@ -318,6 +333,20 @@ def test_a_session_whose_turns_directory_is_empty_commits_nothing_and_leaves_wha
     end_hook.commit_records(worked_example)
     assert git(agent, "rev-parse", "HEAD") == head
     assert git(agent, "status", "--porcelain").splitlines() == ["A  tickets/other.md"]
+
+
+def test_a_fork_that_ends_before_its_first_record_commits_nothing(
+    agent: Path, worked_example: Path, end: Callable[[], list[dict]],
+) -> None:
+    """A fork opened and quit before any turn: its directory holds the record of the session it
+    forks, which the hub wrote, and nothing of its own."""
+    (worked_example / "session.md").unlink()
+    (worked_example / "plan").unlink()
+    shutil.rmtree(worked_example / "turns")
+    (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
+    head = git(agent, "rev-parse", "HEAD")
+    assert [entry["why"] for entry in end()] == ["no records"]
+    assert git(agent, "rev-parse", "HEAD") == head
 
 
 if __name__ == "__main__":

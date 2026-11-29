@@ -1,6 +1,7 @@
 {
   "renderer": "docs/figures/render.py",
   "sources": {
+    "docs/figures/render.py": "62393a1427fc565a171447e589f0301d0aac8406d4b85e6698251fd3d79c5a6a",
     "docs/figures/landing.html": "098032b3060032fd4f10da7f318e596711a1dd715ec97af91bc4f48ab15fdd78"
   }
 }

@@ -14,9 +14,14 @@ its title off, which is a finding that never fails a run; and text a clip leaves
 like the text a folded disclosure holds, is hidden on purpose. An element with no box of its own
 hides its text by visibility, and not by opacity, which has no box to act on. Text the browser
 renders late, or lays out below the first screen of a page that scrolls, is measured. A box cuts
-off only what it is the containing block of, the page itself included. Board rows whose marks
-each sit at their own offset collide wherever a long title runs under its badge, and the same marks
-on a grid collide nowhere.
+off only what it is the containing block of, the page itself included, and a box whose clip
+margin paints past its edge cuts nothing there; text under pointer-events: none is measured.
+Board rows whose marks each sit at their own offset collide wherever a long title runs under its
+badge, and the same marks on a grid collide nowhere.
+
+Every page is set in faces the checks bring, so what they measure is the same on every host: the
+board rows are read in a narrow face and in a wide one, and a line of x's runs exactly the advances
+its face's font file gives.
 
 What the reader sees also depends on when and where the page is read: a page still moving once its
 requests are done is measured once it stops and reported unmeasurable when it never does; what an
@@ -47,7 +52,7 @@ from pathlib import Path
 
 import pytest
 
-from lint_pages import LINT, PAGE, RESTLESS
+from lint_pages import LINT, NARROW, RESTLESS, WIDE, page_of
 
 # Every check here starts a browser.
 pytestmark = pytest.mark.full_path
@@ -110,10 +115,9 @@ TWO_SCREENS = """
 
 # The board prototype's rows with every mark placed at its own offset, so a long title runs under
 # the badge beside it, and the feature tag is cut off by its box. `?fixed` lays the same marks
-# out on a grid, where each gets its own track. The offsets hold for any face whose glyphs average
-# 0.40em (Times) to 0.62em (a monospace one): each long title ends past its badge's text and short
-# of the chip, and on the grid fits its track, while the long tag overruns its box and the short
-# ones fit theirs.
+# out on a grid, where each gets its own track. The checks read the rows in the narrow face and in
+# the wide one, and in both each long title ends past its badge's text and short of the chip, and
+# on the grid fits its track, while the long tag overruns its box and the short ones fit theirs.
 BOARD_ROWS = """
 <style>
   .rows { width: 56rem; margin: 2rem }
@@ -143,7 +147,7 @@ BOARD_ROWS = """
 def lint(tmp_path: Path, body: str, *flags: str, crops: Path | None = None, at: str = "", env: dict | None = None) -> tuple[int, list[dict]]:
     """The tool over `body` as a page, at the address `at` appends to it. Exit code and findings."""
     page = tmp_path / "page.html"
-    page.write_text(PAGE.format(body))
+    page.write_text(page_of(body))
     run = subprocess.run(
         [str(LINT), f"{page}{at}", "--json", *flags, *(["--crops", str(crops)] if crops else [])],
         capture_output=True, text=True, env=os.environ | (env or {}),
@@ -153,6 +157,11 @@ def lint(tmp_path: Path, body: str, *flags: str, crops: Path | None = None, at: 
     )
     assert run.returncode in (0, 1, 2) and run.stdout, run.stderr
     return run.returncode, json.loads(run.stdout)
+
+
+def in_face(face: str, body: str) -> str:
+    """`body` set in one of the faces the checks bring."""
+    return f'<style>body {{ font-family: "{face}" }}</style>{body}'
 
 
 def kinds(findings: list[dict]) -> list[str]:
@@ -165,10 +174,11 @@ def png_size(path: Path) -> tuple[int, int]:
     return int.from_bytes(header[:4]), int.from_bytes(header[4:])
 
 
-def test_board_row_marks_at_their_own_offsets_collide_and_the_tag_box_cuts_its_tag_off(tmp_path):
+@pytest.mark.parametrize("face", [NARROW, WIDE])
+def test_board_row_marks_at_their_own_offsets_collide_and_the_tag_box_cuts_its_tag_off(tmp_path, face):
     """Each long title runs under the badge in its row, and the feature tag too long for its box is
     cut off by that box."""
-    code, findings = lint(tmp_path, BOARD_ROWS)
+    code, findings = lint(tmp_path, in_face(face, BOARD_ROWS))
     assert {(f["kind"], frozenset(f["text"].split(" | "))) for f in findings} == {
         ("clipped", frozenset({"render-lint-html-overlap"})),
         ("overlap", frozenset({"open", "Open questions on a ticket, and the needs-me group they put it into"})),
@@ -179,11 +189,23 @@ def test_board_row_marks_at_their_own_offsets_collide_and_the_tag_box_cuts_its_t
     assert code == 1
 
 
-def test_the_same_board_row_marks_on_a_grid_collide_nowhere(tmp_path):
+@pytest.mark.parametrize("face", [NARROW, WIDE])
+def test_the_same_board_row_marks_on_a_grid_collide_nowhere(tmp_path, face):
     """The tag its box still cuts off is truncated by design, which never fails a run."""
-    code, findings = lint(tmp_path, BOARD_ROWS, at="?fixed")
+    code, findings = lint(tmp_path, in_face(face, BOARD_ROWS), at="?fixed")
     assert set(kinds(findings)) <= {"clipped"}
     assert code == 0
+
+
+@pytest.mark.parametrize("face, advance", [(NARROW, 965 / 2000), (WIDE, 600 / 1000)])
+def test_a_check_measures_the_face_it_brings_and_not_the_hosts(tmp_path, face, advance):
+    """Thirty 16px x's run thirty of the face's own advances, read from the font file: 965 of
+    Newsreader's 2000 units at its default optical size, 600 of IBM Plex Mono's 1000. A face that
+    failed to load falls back to one of the host's, whose x is some other width."""
+    line = f'<div style="width:80px;overflow:hidden;white-space:nowrap;font-size:16px;font-optical-sizing:none"><span>{"x" * 30}</span></div>'
+    _, findings = lint(tmp_path, in_face(face, line))
+    assert [f["kind"] for f in findings] == ["clipped"]
+    assert abs(findings[0]["by"] - (30 * advance * 16 - 80)) <= 0.2, findings[0]["by"]
 
 
 def test_a_line_wider_than_its_box_escapes_it(tmp_path):
@@ -220,6 +242,41 @@ def test_a_row_too_wide_at_zoom_is_reported_once_at_the_first_width_it_escapes(t
     """1000px escapes 933px and 700px alike, and is one finding."""
     code, findings = lint(tmp_path, row(1000), "--narrow")
     assert [(f["kind"], f["width"]) for f in findings] == [("escapes", 933)]
+    assert code == 1
+
+
+def test_labels_that_take_no_pointer_still_collide(tmp_path):
+    """The reader sees text the pointer passes through, so hit-testing it must not lose it, however
+    firmly the page says so."""
+    labels = TWO_LABELS.format(one=10, two=12).replace("top:10px", "top:10px;pointer-events:none !important")
+    code, findings = lint(tmp_path, f'<div style="pointer-events:none">{labels}</div>')
+    assert [f["text"] for f in findings] == ["Row label one | Row label two"]
+    assert code == 1
+
+
+def test_labels_under_a_pseudo_element_that_takes_the_pointer_still_collide(tmp_path):
+    """A transparent layer a page draws as ::after over its labels hides none of them."""
+    code, findings = lint(
+        tmp_path,
+        "<style>.layer::after { content: ''; position: absolute; inset: 0; pointer-events: auto }</style>"
+        + TWO_LABELS.format(one=10, two=12).replace('style="position:relative', 'class="layer" style="position:relative'),
+    )
+    assert [f["text"] for f in findings] == ["Row label one | Row label two"]
+    assert code == 1
+
+
+def test_labels_a_box_paints_past_its_edge_collide(tmp_path):
+    """overflow-clip-margin paints what a box holds past its own edge, which only the engine knows."""
+    code, findings = lint(
+        tmp_path,
+        """
+        <div style="position:relative;width:100px;height:40px;overflow:clip;overflow-clip-margin:60px">
+          <span style="position:absolute;left:20px;top:50px">Row label one</span>
+          <span style="position:absolute;left:20px;top:52px">Row label two</span>
+        </div>
+        """,
+    )
+    assert [f["text"] for f in findings] == ["Row label one | Row label two"]
     assert code == 1
 
 
@@ -282,6 +339,43 @@ def test_a_clipped_text_names_every_box_that_cuts_it(tmp_path):
         ("Its o", ["span.clip"]), ("Short", ["div.card"]), ("Long ", ["div.row", "span.clip"]), ("Wider", ["span.clip"]),
         ("In a ", ["div.card"]),
     ]
+
+
+def monospace(chars: int, box: str) -> str:
+    """A line of `chars` monospace characters in a box 80px wide styled `box`, clipping it."""
+    return f'<div style="width:80px;overflow:hidden;white-space:nowrap;font-family:\'{WIDE}\';{box}"><span>{"x" * chars}</span></div>'
+
+
+def test_a_clipped_finding_measures_its_cut_to_the_pixel(tmp_path):
+    """A monospace line twice as long runs exactly one line's width further, so the longer one is
+    cut by twice the shorter one's cut plus the 80px of box the shorter one filled. A border on the
+    box moves its clip edge with it and cuts the same."""
+    _, findings = lint(tmp_path, monospace(30, "") + monospace(60, "") + monospace(30, "border:3px solid"))
+    one, two, bordered = (f["by"] for f in findings)
+    assert abs(two - (2 * one + 80)) <= 0.2, (one, two)
+    assert bordered == one
+
+
+def test_a_text_in_two_boxes_that_cut_the_same_side_names_both(tmp_path):
+    """The inner box cuts the line where it ends, and the narrower box around it cuts 20px more of
+    what that left showing: the size is the most either cut, the inner one's, the same as without
+    the box around it."""
+    _, findings = lint(
+        tmp_path,
+        """
+        <div class="outer" style="width:80px;overflow:hidden"><div class="inner" style="width:100px;overflow:hidden;white-space:nowrap"><a>A link far longer than either box</a></div></div>
+        <div class="inner" style="width:100px;overflow:hidden;white-space:nowrap"><a>A link far longer than either box</a></div>
+        """,
+    )
+    nested, alone = findings
+    assert sorted(c.split()[-1] for c in nested["cutters"]) == ["div.inner", "div.outer"]
+    assert nested["by"] == alone["by"]
+
+
+def test_a_box_whose_clip_margin_holds_its_line_cuts_none_of_it(tmp_path):
+    code, findings = lint(tmp_path, '<div style="width:80px;overflow:clip;overflow-clip-margin:200px;white-space:nowrap">A line past its box</div>')
+    assert findings == []
+    assert code == 0
 
 
 def test_text_a_clip_leaves_nothing_of_is_hidden_rather_than_clipped(tmp_path):

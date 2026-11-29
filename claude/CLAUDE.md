@@ -51,6 +51,7 @@ Projects with an `agent/` directory use the mx workflow plugin. Its artefacts li
 | Retro | `agent/retro/` | the living report and the page built from it |
 
 A fact that fits none of these: an ADR if it constrained a decision, the project's AGENTS.md if it is navigational.
+Retiring a finished tree takes its tickets, research, prototypes and show out of the tree, never out of the agent repo's history: a path that opens nothing is found with `git -C agent log -1 -- <path inside agent/>` and read with `git -C agent show <that commit>^:<path inside agent/>`.
 
 If an intent is too unclear to say what to build, grill it (`/mx:grilling`); if several sensible shapes are left, prototype them or draw them side by side (`/mx:prototype`); if one is left, build it.
 When unsure which of the three it is, build: max judges best in front of the concrete thing, and tokens are cheap.
@@ -145,12 +146,11 @@ Run a command that takes more than a few seconds in the background (a `job`, or 
 
 LaTeX: full TeX Live is on the workstations (`pdflatex`/`lualatex`/`xelatex`/`latexmk`, tikz, every CTAN package and font). Just compile, no availability checks or nix-shell. `pdftoppm` renders the PDF to PNG so you can look at your output.
 
-Makefiles carry the standard commands in max's projects: read the Makefile before any dev work (tests, type checks, starting servers).
+Load `/mx:cli` before writing or changing a CLI, in any language.
 
-`uv` is the only tool you need for Python projects:
-- In a project with a pyproject.toml, ONLY add / update deps via `uv add` / `uv remove`; `uv sync` installs them (plus the optional extras it needs, sometimes `--all-extras`).
-- Type check with `make check` where the Makefile has it, else `uvx ty@latest check .`.
-- Python CLIs use tyro, never argparse/click/fire, and **`/mx:tyro-cli` is loaded before writing one** -- it carries gotchas (shebangs, PEP 723, docstring formatting) that are easy to get wrong. Reach for a CLI for anything you might run more than once or want to ablate flags on: proper infrastructure for investigations, visualizations and experiments saves time and attention.
+Make anything you run more than once, or whose flags are worth varying, a CLI: a small program with a `--help` is how tools, agents, timers and scripts drive each other.
+
+Read the repo's Makefile or justfile before dev work: it carries the project's commands (checks, tests, servers).
 
 - Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`.
 - Prefer it over raw curl or the webfetch tool for anything you read yourself: webfetch summarizes the page instead of giving it to you, which suits a very long noisy page and almost nothing else.

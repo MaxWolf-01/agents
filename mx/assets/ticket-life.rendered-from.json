@@ -1,6 +1,7 @@
 {
   "renderer": "docs/figures/render.py",
   "sources": {
+    "docs/figures/render.py": "62393a1427fc565a171447e589f0301d0aac8406d4b85e6698251fd3d79c5a6a",
     "docs/figures/ticket-life.html": "020cf4bab75d68de087be03f9d261c729b75a9f47e603d1c630bd13d540300e6"
   }
 }

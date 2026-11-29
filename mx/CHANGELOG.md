@@ -1,3 +1,75 @@
+## 1.0.156
+
+- The turn review reads each card on its own and flags a change told where a render would show it
+  When an agent writes a turn record for its session page, a second model review now runs alongside the existing prose review. It reads each question and to-do card on its own, as the user sees it in a dialog, and flags any card the user could not decide from without context. It also flags a record that describes a visible change or explains how parts fit without linking a render. Each review fails open independently, and the rules now ask cards to say what the thing is and what each option changes.
+
+## 1.0.155
+
+- Agents read a retired artefact from the agent repo's history
+  The always-loaded prompt and the worker prompt now say that retiring a finished tree takes its tickets, research, prototypes and show out of the tree but not out of the agent repo's history, and give the two git commands that find and read a path that no longer opens.
+- The text-measuring checks set their pages in two bundled fonts
+  The rendering checks for the page linter now set their test pages in two fonts bundled with them, Newsreader and IBM Plex Mono, instead of the host's generic serif and monospace. Those generic fonts differ between machines, so a test page could pass on one host and fail on another. The board-row checks now run in both fonts. A new check measures a line of text against each font file's own character widths, which fails if a font did not load and the host's font was used instead. The fonts' licence texts ship alongside them.
+
+## 1.0.154
+
+- A host reset or a locked home loses no work
+  A fetch of a ticket's branches no longer overwrites this machine's copies. It now moves them to the remote host's tip, so a worker's rebase still arrives, but if that would drop a commit made here, it names the commit and moves nothing. Respawning a ticket now pushes the local branches to the host first, so the new worker starts from this machine's work. Cleanup deletes branches only on hosts, never here. The probe now reports runs on a host with a locked encrypted /home as `locked` (naming `hosts unlock`), and runs whose host lost its home as `gone`.
+
+## 1.0.153
+
+- render-lint asks Chromium what a reader sees of each text
+  The page checker that reports clipped and overlapping text now asks the browser which parts of each text it paints, by hit-testing points over it, instead of working out clips from CSS rules. It now handles boxes that paint past their edge (`overflow-clip-margin`), text the pointer passes through, and transparent overlays. It measures each cut to the pixel. It treats text that a modal dialog leaves behind, or that the page makes inert, as hidden.
+- A forked session's page links to the session it forks
+  When a session is a fork of one pulled from another host, its session page now shows a "forks" line under the title, beside the previous and next handoff links. The line gives the forked session's title (or its short id) and host, and links to the copy of its page that the forking host keeps. A missing, unparseable or relative-path fork record leaves the line out. When the session ends, the fork record is committed with its other records. A fork quit before writing anything commits nothing.
+- A parent's accept finds its tree's branches in the listed repos
+  Accepting a parent ticket whose work was built only in separate listed repos, with nothing in the main code repo, used to fail because the tracker demanded the parent's branch in the code repo. Now it looks for that branch in the code repo and in every listed repo any ticket of the tree names, and accepts once at least one holds it and each holding repo has merged it. Repos are now picked up when named only in a recorded diff range, which covers a child whose branch was deleted after merging. Refusals name the repo still unmerged.
+- The README figures re-render only where a source changed
+  The script that renders the README's figures now redraws only the figures that need it: a PNG is missing, it has no record of its sources, or a source changed. The renderer script now counts as a source, so editing it redraws every figure. It writes records only after a figure's images are done, so an interrupted run picks up next time. The board screenshot builder now exits with an error when `diffview` is missing, where it used to build partial shots and delete the review-page image. It also builds each time in a fresh directory, which it keeps and prints, where it used to wipe a fixed one.
+- A refused push names the host's reason, and workers check a base out detached
+  When a spawn or push to a remote host fails, dispatch now passes the host's git output through and names the reason the host gave, such as "branch is currently checked out." The old message wrongly said the host had no base branch to cut from. Workers are now told to check out branches they don't own as detached worktrees. A worktree on the branch itself makes that host's repo refuse every push of the branch, including later spawns.
+- A check holds that board --watch stops on TERM, its model run included
+  This adds only a test, with no behaviour change. It starts the tracker board's watcher and stops it the way the job runner's stop command does, by sending TERM to the watcher's process group. The watcher must exit within five seconds, and so must the model run it started for its briefing. That run sits in a separate process group because `timeout` launches it, so it is the likeliest to be left running and keep a session open on a shared host.
+- The dispatch checks share one uv environment for the tracker
+  The dispatch tool's test setup no longer copies the tracker script into each test's scratch directory. It writes a small shell wrapper that runs the original script instead. The tool that runs the script (uv) builds one environment per script path, so every copy installed a fresh environment for each test. A helper file the setup used to copy alongside the tracker is no longer copied.
+
+## 1.0.152
+
+- The session page's title scrolls away with the turns, and its copy-resume button is gone
+  The session page no longer has a "copy resume command" button or an R key that copied `cd <repo> && claude --resume <id>`; the hub's message box already offers "resume" exactly when the session has ended, and the session id in the bar stays copyable. The title and its line of turn count and dates now sit inside the turns pane, so they scroll away with the turns instead of holding two lines of height on screen.
+
+## 1.0.151
+
+- fix(changelog): drop a 1.0.151 section a merge commit swept in from another session's staged release
+- The retro report orders its entries by what they cost max
+- Fifteen cuts to the skills, from the comparison with pstack's pruning
+
+## 1.0.150
+
+- To-dos ask first what they assume max has
+  The session page's To do line gains a sentence: a to-do that needs something of the user's (a thing they own, an access, a step they may have taken already) asks for it first, as a question. From the workflow retro of 2026-11-13, F53: six sessions in four days handed max steps resting on a premise about him the agent never checked.
+- A retro stage survives a home-manager switch
+- One-off procedures stay out of repo docs
+- Split the tyro-cli skill into a CLI skill with a page per language
+- Branch coverage in the agents repo, and a coverage target in the other repos
+
+## 1.0.149
+
+- The whole suite is the default, a sample is the flag, and test output is shaped for an agent
+- Six test smells live in the testing skill alone, and the reviewer of a test reads the whole skill
+  Six entries of the test-smell list restated sections of the testing skill. The skill now names the breach of each of those rules in bold, the list keeps the eight smells it alone states, and the review script hands a test's reviewer both files whole instead of cutting the skill's opener out for it. 286 words and the extraction step are gone.
+- A session-page test no longer waits out a 60 s deadline and passes anyway
+  `opened`, the test helper that waits for the stand-in browser's opens, now fails when its deadline passes instead of returning what landed, and the one test that asked for three opens where the hook makes one asks for one. Its file runs in 3.5 s, was 62 s. The suite's wall time did not move: dispatch's tests set it.
+
+## 1.0.148
+
+- The tracker finds a merge by its Ticket trailer, and dispatch accept writes the subject that says what landed
+  Once a ticket branch is deleted, the tracker found the merge that brought it in only by a subject naming ticket/<slug>, which is git's own "Merge branch" subject. It now also takes a first-parent merge whose body carries `Ticket: <slug>`, whatever the subject says. `dispatch accept` commits its merge with the ticket's H1 as the subject and that trailer in the body, and dispatch's skill asks for the same of a child's merge and of a parent's close-out merge. So the merge subject can follow the global git rule (what the branch delivered, no "Merge branch" marker) without the tracker losing the merge, which settles the contradiction between dispatch's "git's own subject" and claude/CLAUDE.md.
+
+## 1.0.147
+
+- Skill texts stop contradicting themselves in fourteen places
+  Two plain errors, ten contradictions and three drifted passages across the mx skills are settled, one commit per row, as max ruled them row by row (2026-11-28). The github skill's publishing gate goes by who reads the repo: a text for a repo outside max's account and organizations waits for his yes, his own and his organizations' are filed without asking, a PR as a draft. A question offers the options on the Pareto frontier of the space an expert would map, in grilling, the session page's rules and PRINCIPLES.md 6, where each said "options you would defend"; a handed-off question carries no recommendation. Theoretical Dependabot alerts stay open. House style no longer prescribes a title, meta and lead to open a page, labels are sentence case with no lowercase exception, and its Tailwind block states the rule that derives the token lines instead of listing them. The restore-sessions skill is deleted with its scanner and the scanner's test, which nothing else ran. Smaller: code-review no longer says reports die with the worktree, retro names improve-codebase-architecture's Grilling step, dispatch's unrecoverable-session case drops "context-exhausted", a cross-cutting bar gets one dashed arrow, the changelog example is past tense, tracker says trunk.
+
 ## 1.0.146
 
 - A session-page card keeps a wide table inside itself

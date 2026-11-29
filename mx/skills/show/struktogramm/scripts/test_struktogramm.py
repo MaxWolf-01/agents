@@ -170,6 +170,8 @@ def band(kind: str = "if", missing: int = 0, stray: int = 0) -> dict:
 # Each check of the checker's --help on measurements that break it, by the start of its line.
 FAULTY_MEASUREMENTS = {
     "a column stopping short of its edge": (container([[0, 0, 200, 60]]), 'dead-space: div.col "" leaves 200x40px at (0, 60)'),
+    "a column with gaps of several sizes, named by its largest": (
+        container([[0, 0, 200, 10], [0, 40, 200, 50], [0, 70, 200, 100]]), 'dead-space: div.col "" leaves 200x30px at (0, 10)'),
     "two lines 1px apart": (borders(1), 'doubled-border: bottom of div.blk "Preheat" and top of div.blk "Roast"'),
     "a block past the outer rectangle": (
         {"elements": [{"desc": 'div.ns ""', "box": [0, 0, 200, 100]}, {"desc": 'div.lbls ""', "box": [0, 0, 210, 100]}]},

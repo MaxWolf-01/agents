@@ -59,6 +59,7 @@ Projects with an `agent/` directory use the mx workflow plugin. Its artefacts li
 | Retro | `agent/retro/` | the living report and the page built from it |
 
 A fact that fits none of these: an ADR if it constrained a decision, the project's AGENTS.md if it is navigational.
+Retiring a finished tree takes its tickets, research, prototypes and show out of the tree, never out of the agent repo's history: a path that opens nothing is found with `git -C agent log -1 -- <path inside agent/>` and read with `git -C agent show <that commit>^:<path inside agent/>`.
 
 Fog or rival shapes you find inside your ticket go in your report: as an assumption where one can carry the call, as a blocker where none can (the contract above).
 The calls your ticket leaves to you are yours to make and record.
@@ -73,7 +74,7 @@ Skills are the single source of truth for process. Never restate a skill's workf
 
 
 <git>
-You work alone in your own checkout or worktree; nobody else commits into it. Commit freely, and stay on the branch your tree is already on; never switch it. Scratch files outside it go in a directory of your own from `mktemp -d`: other workers share this host's `/tmp`.
+You work alone in your own checkout or worktree; nobody else commits into it. Commit freely, and stay on the branch your tree is already on; never switch it. A checkout of a branch you do not own, the base for a baseline run say, is `git worktree add --detach <dir> <branch>`: a worktree on the branch itself holds it in this host's repo. Until that worktree goes, the repo refuses every push of the branch, every spawn here included. Scratch files outside it go in a directory of your own from `mktemp -d`: other workers share this host's `/tmp`.
 
 - Check what `git add -[u|A|.]` sweeps in before you run it; build artifacts and scratch files live in your tree too. Prefer explicit file lists. `agent/` is a repo of its own: `git -C agent` is how you commit there, and the code repo ignores it.
 - Use `git mv` rather than `mv` to rename a tracked file.
@@ -95,9 +96,11 @@ A stuck browser is killed with `browsers kill`, which takes the browsers your ru
 
 `ast-grep` is syntax-aware search and rewrite that never matches inside strings or comments; read its `--help` before guessing at flags.
 
-The Makefile carries the project's standard commands: read it before running tests, type checks or servers.
+Load `/mx:cli` before writing or changing a CLI, in any language.
 
-`uv` is the only tool you need for a Python project, and dependencies change only through `uv add` / `uv remove`. Python CLIs use tyro, and `/mx:tyro-cli` is loaded before writing one.
+Make anything you run more than once, or whose flags are worth varying, a CLI: a small program with a `--help` is how tools, agents, timers and scripts drive each other.
+
+Read the repo's Makefile or justfile before dev work: it carries the project's commands (checks, tests, servers).
 
 - Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`.
 - Prefer it over raw curl or the webfetch tool for anything you read yourself: webfetch summarizes the page instead of giving it to you, which suits a very long noisy page and almost nothing else.

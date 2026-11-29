@@ -5,7 +5,7 @@ HOOKS := mx/hooks/hooks.json
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
 
-.PHONY: check test test-all test-full-path coverage version release-patch release-minor release-major
+.PHONY: check test test-affected test-full-path coverage version release-patch release-minor release-major
 
 check:
 	@jq -e . $(PLUGIN) >/dev/null
@@ -17,7 +17,7 @@ check:
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py tools/test_show_conventions.py tools/test_changelog_section.py
+	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml --with tyro pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_run_stage.py tools/test_coverage_target.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@uv run --quiet tools/show_conventions.py
 	@echo "manifests parse, hooks point at executables, bin/ answers --help, every claude launch names what it inherits, every skill approves its own ! lines, CLAUDE.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no model-invoked one but dispatch carries allowed-tools, no two scripts under mx share a name and no check imports another, no file under mx defines one name twice, every README image was rendered from its sources as they are now, every show directory belongs to live work, no render is tracked beside its source"
@@ -26,10 +26,10 @@ check:
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
 # has cpu_core; on any other, auto gives one per thread.
 JOBS ?= $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
-# What `make test` measures the change from: the merge-base of this tree with BASE.
+# What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
-UV_RUN = PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
+UV_RUN = env PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
 PYTEST = $(UV_PYTEST) -n $(JOBS)
 # The full-path checks test-full-path runs: every one, or those in the test files TESTS names on
@@ -40,40 +40,60 @@ EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
 
-# The test files this tree's changes since BASE reach (tools/affected_tests.py says how), less
-# their full-path checks. The recipe then prints the test-full-path command that runs those.
+# A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
+# `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Every stage runs, so one run names
+# every failure, and the run fails if any stage did. Each *_ERRORS script makes those
+# lines from its tool's output: pytest's -rfE summary, which -vv keeps whole; tsc's error lines; and
+# tools/node_test_reporter.mjs's own.
+TEST_LOG := .test.log
+STAGE := $(CURDIR)/tools/run_stage
+PYTEST_ERRORS := 's/^(FAILED|ERROR) /ERROR /p'
+TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
+NODE_ERRORS := '/^ERROR /p'
+PYTEST_REPORT := -vv -rfE --tb=short
+PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
+NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) node --test --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
+
+# The whole fast suite.
+test: $(EXTENSION)/node_modules
+	@: >$(TEST_LOG); s=0; \
+	$(PYTEST_STAGE) -m 'not full_path' mx/ || s=1; \
+	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false || s=1; \
+	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; exit $$s
+
+# The fast tests in the files this tree's changes since BASE reach (tools/affected_tests.py says how).
+# The recipe then prints the test-full-path command that runs those files' full-path checks.
 # pytest exits 5 when it ran nothing: every test it collected was a full-path check.
-test:
-	@tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
-	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test-all runs every one"; exit 0; fi; \
+test-affected: PYTEST_PASSING = --passing 5
+test-affected:
+	@: >$(TEST_LOG); s=0; tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
+	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
 	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '\.ts$$'); full=; \
 	if [ -n "$$py" ]; then \
-	  $(PYTEST) -m 'not full_path' $$py || [ $$? -eq 5 ] || exit 1; \
+	  $(PYTEST_STAGE) -m 'not full_path' $$py || s=1; \
 	  full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); fi; \
 	if [ -n "$$ts" ]; then \
-	  $(MAKE) -s $(EXTENSION)/node_modules && node --test $$ts || exit 1; \
+	  { $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts; } || s=1; \
 	  full="$$full $(EXTENSION_FULL_PATH)"; fi; \
-	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""
+	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""; \
+	exit $$s
 
-test-all: $(EXTENSION)/node_modules
-	$(PYTEST) -m 'not full_path' mx/
-	cd $(EXTENSION) && npm run -s typecheck
-	node --test "$(EXTENSION)/tests/**/*.test.ts"
-
-# The fast suite's line coverage of mx's Python, against .coveragerc. The scripts the tests start run in environments
-# `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py and a directory
-# holding coverage alone into them.
+# The fast suite's line and branch coverage of mx's Python, against .coveragerc. The scripts the tests start run in
+# environments `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py
+# and a directory holding coverage alone into them. TESTS on the command line names the test files to run instead, and
+# the report then holds no threshold, since a part of the suite runs a part of the code.
+coverage: COVERED = $(if $(filter command line,$(origin TESTS)),$(TESTS) --cov-fail-under=0,mx/)
 coverage:
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_RUN) --with pytest-cov python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
 	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
-	  -q -m 'not full_path' --cov --cov-report=term mx/
+	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # A .ts file in TESTS is one of the extension's full-path checks, which node runs; the rest go to pytest.
 test-full-path: $(EXTENSION)/node_modules
-	@py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '\.ts$$'); \
-	{ [ -z "$$py" ] || $(PYTEST) -m full_path $$py; } && { [ -z "$$ts" ] || node --test $$ts; }
+	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '\.ts$$'); \
+	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; exit $$s
 
 $(EXTENSION)/node_modules: $(EXTENSION)/package-lock.json
 	cd $(EXTENSION) && npm ci --no-audit --no-fund
@@ -86,7 +106,7 @@ release-patch: PART = patch
 release-minor: PART = minor
 release-major: PART = major
 
-release-patch release-minor release-major: check test-all test-full-path
+release-patch release-minor release-major: check test test-full-path
 	@set -e; V=$$(jq -r .version $(PLUGIN)); \
 	NEW=$$(echo $$V | awk -F. -v part=$(PART) '{ \
 	  if (part == "major") { printf "%d.0.0", $$1+1 } \
