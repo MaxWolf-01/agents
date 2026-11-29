@@ -530,12 +530,12 @@ def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_ru
     """Take a ticket's round whole, in one write committed in the agent repo: the report its worker
     committed that the ticket lacks (as `import` brings it), the merge of its agent branch, its
     status and its ranges. The round is the ticket's `ticket/<slug>` branch in the code repo this
-    runs in, in the agent repo, and in each listed repo its `repos:` names; a branch deleted after
-    its merge is read off that merge, on the branch it merged into, by its `Ticket: <slug>` trailer
-    or a subject naming a branch that ends in `/<slug>`, as git's own `Merge branch
-    'ticket/<slug>'` and GitHub's `Merge pull request #7 from owner/feature/<slug>` do. A range
-    the ticket records that its branch in that repo no longer holds, from a round since reset, is
-    replaced by the round's own.
+    runs in, in the agent repo, and in each listed repo it names in `repos:` or a `diff:` range; a
+    branch deleted after its merge is read off that merge, on the branch it merged into, by its
+    `Ticket: <slug>` trailer or a subject naming a branch that ends in `/<slug>`, as git's own
+    `Merge branch 'ticket/<slug>'` and GitHub's `Merge pull request #7 from owner/feature/<slug>`
+    do. A range the ticket records that its branch in that repo no longer holds, from a round since
+    reset, is replaced by the round's own.
 
     The agent branch merges --no-ff into the branch the agent repo has out, under git's own subject,
     once the round's other branches have all merged and one of them carries a commit: the code
@@ -577,11 +577,12 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     ticket the user is in the loop for, with no round at all, is `done` at the ruling.
     A parent ticket ruled whole is accepted on the branch above it once the parent's branch has
     merged there --no-ff: `done` on the parent and on every child of it in `review`, and the merge
-    of its own `ticket/<slug>` agent branch, where it ran a round before it had children. The parent's ranges
-    are its own branch, named by its slug alone, measured against the branch above it, in the code
-    repo and, where a ticket of the tree names a listed repo, in each listed repo holding that
-    branch. Where the rules refuse any one of them `done`, the whole is refused: a child in review
-    that never merged into the parent's branch is one.
+    of its own `ticket/<slug>` agent branch, where it ran a round before it had children. The
+    parent's branch, named by its slug alone, is read in the code repo and in each listed repo a
+    ticket of the tree names in `repos:` or a `diff:` range: at least one of them holds it, and each
+    that does has merged it. The parent's ranges are that branch measured against the branch above it. Where the
+    rules refuse any one of them `done`, the whole is refused: a child in review that never merged
+    into the parent's branch is one.
 
     Prints the tickets it wrote as `data` does; a ticket ruled alone, as `land` prints it.
 
@@ -593,16 +594,18 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     if not tracker.children(slug):
         return landing(slug, merge=True, accepting=True)
     code = repos_of(tracker)[0]
-    above = head(code)
-    if not parent_branch(code, slug):
-        raise Refused([f"no branch {slug} in {code}; a parent ticket's children merge into its branch, which its accept merges"])
-    if not reached(code, slug, above):
-        raise Refused([f"{slug} is not merged into {above}; merge it --no-ff first, on the user's accept"])
-    own = [branch_in("code", code, git(code, "rev-parse", slug).strip(), (above,))]
-    if any(one.repos for one in (parent, *tracker.children(slug))):
-        for repo in (resolved(tracker.root, name) for name in repo_list(tracker.root)):
-            if parent_branch(repo.path, slug):
-                own.append(branch_in(repo.name, repo.path, git(repo.path, "rev-parse", slug).strip(), listed_bases(repo, parent.parent)))
+    places = [("code", code, (head(code),))]
+    for repo in (resolved(tracker.root, name) for name in tree_repos(parent, tracker)):
+        places.append((repo.name, repo.path, listed_bases(repo, parent.parent)))
+    own = [branch_in(name, top, git(top, "rev-parse", slug).strip(), bases) for name, top, bases in places if parent_branch(top, slug)]
+    if not own:
+        raise Refused([f"no branch {slug} in {' or '.join(str(top) for _, top, _ in places)}; a parent ticket's children merge into its branch, which its accept merges"])
+    refused = []
+    for one in own:
+        where = "" if one.repo == "code" else f" in {one.repo}"
+        if not one.merged:
+            refused.append(f"{slug} is not merged into {' or '.join(one.bases)}{where}; merge it --no-ff first, on the user's accept")
+    refuse(refused)
     ruled = [child for child in tracker.children(slug) if child.status == "review"]
     # A ticket that ran a round of its own before it was cut into children holds a `ticket/<slug>`
     # agent branch with that round's report, which no child's landing merges; the accept does.
@@ -783,13 +786,13 @@ class Branch:
 
 def round_of(ticket: Ticket, tracker: Tracker) -> list[Branch]:
     """The ticket's round as its `ticket/<slug>` branches hold it now, in the code repo, the agent
-    repo and each listed repo its `repos:` names, where the repo has that branch or the merge of one
-    (`round_tip`). In the code repo and the agent repo the branch it merges back into is the one
-    each has out; in a listed repo, its parent ticket's branch there, or the trunk where the repo
-    has none (`listed_bases`)."""
+    repo and each listed repo it names in `repos:` or a `diff:` range, where the repo has that
+    branch or the merge of one (`round_tip`). In the code repo and the agent repo the branch it
+    merges back into is the one each has out; in a listed repo, its parent ticket's branch there,
+    or the trunk where the repo has none (`listed_bases`)."""
     tops = repos_of(tracker)
     places = [(name, top, (head(top),)) for name, top in zip(("code", "agent"), tops)]
-    for repo in (resolved(tracker.root, name) for name in ticket.repos):
+    for repo in (resolved(tracker.root, name) for name in named_repos(ticket)):
         places.append((repo.name, repo.path, listed_bases(repo, ticket.parent)))
     found = []
     for name, top, bases in places:
@@ -954,15 +957,25 @@ def ranges(ticket: Ticket) -> list[re.Match]:
 
 
 def listed_branches(ticket: Ticket, tracker: Tracker) -> list[tuple[Listed, str]]:
-    """The ticket's branch in each listed repo it or a ticket under it names in `repos:`, where that
-    repo has one: a parent ticket's own branch there carries its children's work into the
-    trunk, whether or not the parent names the repo itself."""
+    """The ticket's branch in each listed repo of its tree (`tree_repos`), where that repo has one."""
     found = []
-    for name in dict.fromkeys([*ticket.repos, *(one for under in descendants(ticket.slug, tracker) for one in under.repos)]):
+    for name in tree_repos(ticket, tracker):
         repo = resolved(tracker.root, name)
         if branch := branch_of(repo.path, ticket, tracker):
             found.append((repo, branch))
     return found
+
+
+def tree_repos(ticket: Ticket, tracker: Tracker) -> list[str]:
+    """The listed repos the ticket or a ticket under it names, in `repos:` or a `diff:` range: a
+    parent ticket's own branch there carries its children's work into the trunk, whether or not
+    the parent names the repo itself."""
+    return list(dict.fromkeys(name for one in (ticket, *descendants(ticket.slug, tracker)) for name in named_repos(one)))
+
+
+def named_repos(ticket: Ticket) -> list[str]:
+    """The listed repos the ticket itself names, in `repos:` or a `diff:` range."""
+    return list(dict.fromkeys([*ticket.repos, *(name for _, name, _ in listed_ranges(ticket))]))
 
 
 def accepted_into(top: Path, ticket: Ticket, tracker: Tracker, base: str = "") -> str | None:
