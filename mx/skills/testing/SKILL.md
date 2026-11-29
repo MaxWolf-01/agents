@@ -11,7 +11,7 @@ A test earns its place by one of three jobs:
 2. **It is the regression test for a bug that reached the user or a live run.** A bug a reviewer only imagined earns no test.
 3. **It states an invariant of a seam**, as a property test, where stating it is how the seam gets clear.
 
-A test doing none of them is deleted. A new test is seen red before it is kept: run before the code that makes it pass, or, where that code came first, run once with it broken on purpose. A test that flakes is fixed or deleted the day it flakes: a suite that sometimes fails for no reason gets rerun until it passes, and its failures stop being read.
+A test doing none of them is deleted. A new test is seen red before it is kept: run before the code that makes it pass, or, where that code came first, run once with it broken on purpose. A test that flakes is fixed or deleted the day it flakes.
 
 Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 
@@ -53,4 +53,4 @@ Generate structure rather than raw randomness: draw whole valid values of the do
 
 ## The suite already there
 
-Extend it: its fixtures, helpers, naming and seams. A second suite beside it splits the signal, and the next agent has to read both to know what is covered.
+Extend it: its fixtures, helpers, naming and seams.
