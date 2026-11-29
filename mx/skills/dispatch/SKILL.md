@@ -55,12 +55,7 @@ File overlap is the mechanical test; **coherence** is the deeper one. Tickets th
 
 ### 4. Claim and spawn
 
-**The spawn places the worker; you name what the ticket needs.** `hosts --help` says how it chooses. Read each ticket against the hosts' capability records (`hosts <user@host>` prints one: its toolchain, and what it cannot do at all), and give the spawn:
-
-- `--needs <capability>` for each capability the ticket needs. A capability no host has is a question on that ticket, raised before a worker meets it as a blocker on arrival.
-- The project's account where its work does not run on the personal one: `DISPATCH_ACCOUNT` from its `.envrc`, or `--account`.
-- `--cpu-weight` for a time-critical ticket: more than an equal share among its worker user's workers on a busy machine.
-- `--host` only when you know something the records don't. The machine you are on is `$(id -un)@$(uname -n)`, named like any other; a laptop that suspends kills every worker on it; on a host with no record, assume only the capabilities you have verified.
+**The spawn places the worker; you name what the ticket needs** (`hosts --help` says how it chooses). Read each ticket against the hosts' capability records (`hosts <user@host>`), and give the spawn a `--needs` for each capability the ticket needs, raising one no host has as a question on the ticket before a worker meets it as a blocker; the project's account (its `.envrc`'s `DISPATCH_ACCOUNT`) where its work does not run on the personal one; `--cpu-weight` for a time-critical ticket; and `--host` only when you know something the records don't. The machine you are on is `$(id -un)@$(uname -n)`, named like any other; a laptop that suspends kills every worker on it; on a host with no record, assume only the capabilities you have verified.
 
 Tell the user each call the build rests on that they may want to set, with the choice it makes: an answer that arrives while the build runs is recorded on the ticket and reaches the worker as guidance (Intervening and observing), and one that does not is ruled where the landing shows it.
 
@@ -68,7 +63,7 @@ For each ticket in the wave:
 
 1. `dispatch claim <slug>`.
 2. Write the ticket message (Worker contract) and hand it over: `dispatch prompt <slug> < <file>`.
-3. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> [--cpu-weight <n>]`; once it has returned, arm the watcher, `dispatch wait <slug> --deadline <secs>`, as a background task, the deadline being the longest you will go without checking on the worker. A spawn waits while every machine it may go to is full; when they are, run the two as one background task: `dispatch ctl spawn … && dispatch wait …`. A worker on another harness (codex, a container) runs through a replacement runner, `DISPATCH_RUNNER` (help below). Set the worker's model and effort explicitly, never inherited from your own: Opus, or Fable only where the user names it for this run, steered by `--effort`: `medium`, the default, for most tickets; `low` for a trivial or mechanical one; `high` for one that needs hard reasoning or extra rigour. `model-runs report --site worker` shows what past workers cost and took at each model and effort.
+3. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--cpu-weight <n>]`, then arm `dispatch wait <slug> --deadline <secs>` as a background task, the deadline being the longest you will go without checking on the worker; where every machine it may go to is full, run the two as one background task (`dispatch ctl spawn … && dispatch wait …`). Set the worker's model and effort explicitly, never inherited from your own: Opus, or Fable only where the user names it for this run, at the effort your global CLAUDE.md gives the work. `model-runs report --site worker` shows what past workers cost and took at each model and effort.
 
 ### 5. Stop or sleep
 
