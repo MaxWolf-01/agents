@@ -14,6 +14,7 @@ whether or not claude reported, carrying what the ticket lists; a host's lines c
 import json
 import os
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -143,6 +144,24 @@ def test_a_run_that_printed_text_and_exited_0_is_no_answer(tmp_path: Path) -> No
     assert line["printed"]["stderr"] == ""
 
 
+def test_a_run_survives_its_tools_leaving_path_while_claude_runs(tmp_path: Path) -> None:
+    """A home-manager switch removes the profile's packages before it installs the new set, and the
+    retro's follow-up stage of 2026-11-13 left what a run ending in that gap leaves: claude answered
+    and exited 0, and with `jq` gone model-runs took the answer for none and exited 1. Here the
+    profile is a directory on PATH that claude empties on its way out."""
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    for tool in model_runs(tmp_path, "needs").stdout.split():
+        (profile / tool).symlink_to(shutil.which(tool))
+    rm = shutil.which("rm")
+    fake_claude(tmp_path, stream(INIT, TURN_A, RESULT), then=f"{rm} {profile}/*\nexit 0")
+    done = model_runs(tmp_path, "run", "--site", "retro-follow-up", "--", "claude", "-p",
+                      env={"PATH": f"{tmp_path / 'bin'}:{profile}"})
+    assert not any(profile.iterdir()), "claude emptied the profile"
+    assert (done.returncode, done.stdout) == (0, "The answer.\n"), done.stderr
+    assert [(line["exit"], line["end"]) for line in lines(tmp_path)] == [(0, "success")]
+
+
 def test_a_term_ends_the_run_and_the_line_says_stopped(tmp_path: Path) -> None:
     """What `dispatch-ctl stop` sends: claude gets it, the line is written, the exit is TERM's."""
     # a claude that writes one more message on its way out, which the line has to carry
@@ -254,7 +273,7 @@ def test_needs_names_the_commands_the_script_runs_and_nothing_it_does_not(tmp_pa
         assert subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True).returncode == 0, tool
     source = SCRIPT.read_text()
     for tool in ("jq", "git", "hostname", "realpath", "basename", "dirname", "mktemp", "date", "cat", "grep", "sed", "wc",
-                 "mkdir", "rm", "tee", "touch", "column", "ssh", "timeout", "kill"):
+                 "mkdir", "rm", "tee", "touch", "column", "ssh", "timeout", "kill", "tr"):
         assert tool in needs, f"{tool} is run by the script but not in its Needs line"
         assert tool in source
 
