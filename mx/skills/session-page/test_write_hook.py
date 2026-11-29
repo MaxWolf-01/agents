@@ -98,8 +98,10 @@ def finding(quote: str, rule: str = "7") -> dict:
     return {"rule": rule, "quote": quote, "note": "a note on it"}
 
 
-def reviewer(*found: dict) -> Callable[[str, str], list[dict]]:
-    return lambda system, prompt: list(found)
+def reviewer(*found: dict, seen: tuple[dict, ...] = ()) -> Callable[..., list[dict]]:
+    """A stand-in for both model calls: `found` is the prose review's answer, `seen` the answer of the check of what the
+    user sees, which the review asks under its own schema."""
+    return lambda system, prompt, schema=turn_review.SCHEMA, site="": list(seen if schema is turn_review.SEEN_SCHEMA else found)
 
 
 # ---- P1: the review runs on the record's Write, before the turn ends --------
@@ -146,11 +148,11 @@ def test_a_finding_quoting_text_absent_from_the_record_is_dropped(
     assert NOT_IN_RECORD not in said
 
 
-def broken(system: str, prompt: str) -> list[dict]:
+def broken(system: str, prompt: str, schema: dict | None = None, site: str = "") -> list[dict]:
     raise RuntimeError("claude exited 1: overloaded")
 
 
-def hung(system: str, prompt: str) -> list[dict]:
+def hung(system: str, prompt: str, schema: dict | None = None, site: str = "") -> list[dict]:
     raise subprocess.TimeoutExpired(["model-runs"], turn_review.WRAPPER_TIMEOUT_S)
 
 
@@ -168,6 +170,24 @@ def test_a_reviewer_that_fails_lets_the_record_through_and_logs_why(
     assert (entry["session_id"], entry["decision"]) == (worked_example.name, "failed")
     monkeypatch.setattr(turn_review, "review", unreachable)
     assert run(wrote(record, writing)) == ""
+
+
+CARD_LINE = "- [Q7] **What reviews a turn's own prose?**"
+
+
+@pytest.mark.parametrize("prose", [reviewer(), broken], ids=["beside a clean prose review", "when the prose review fails"])
+def test_a_card_the_user_cannot_rule_from_alone_goes_back_with_what_it_must_carry(
+    prose: Callable[..., list[dict]], worked_example: Path, writing: Path, run: Callable[[dict], str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The check of what the user sees answers under its own schema, and its finding reaches the agent with the rule
+    the card breaks, whatever the prose review did."""
+    seen = [{"check": "card", "tag": "Q7", "quote": CARD_LINE, "note": "say what the turn review is"}]
+    monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=turn_review.SCHEMA, site="":
+                        seen if schema is turn_review.SEEN_SCHEMA else prose(system, prompt))
+    said = run(wrote(worked_example / "turns" / "04.md", writing))
+    assert f'- rule card: "{CARD_LINE}" (Q7: say what the turn review is)' in said
+    assert "**A card the user cannot rule from alone.**" in said
 
 
 @pytest.mark.parametrize("start", [(SPOKEN_AFTER,), *TURN_STARTS.values()], ids=["the user's prompt", *TURN_STARTS])
@@ -256,7 +276,8 @@ def test_a_turn_that_rewrites_the_session_record_has_it_reviewed_with_its_own(
     record = worked_example / "turns" / "05.md"
     record.write_text(PIVOTAL_05)
     prompts = []
-    monkeypatch.setattr(turn_review, "review", lambda system, prompt: prompts.append(prompt) or [finding(TITLE, "54")])
+    monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=turn_review.SCHEMA, site="":
+                        [] if schema is turn_review.SEEN_SCHEMA else prompts.append(prompt) or [finding(TITLE, "54")])
     said = run(wrote(record, unrecorded))
     (prompt,) = prompts
     session_record = f"<record>\n{(worked_example / 'session.md').read_text().strip()}\n</record>"
@@ -298,6 +319,10 @@ def test_the_reviewer_reads_what_the_page_shows_and_no_tool_call(
     assert json.loads(argv[argv.index("--json-schema") + 1])["properties"]["findings"]["maxItems"] == 4, "three on the prose, one on the plan"
     assert argv[argv.index("--model") + 1] == "claude-opus-5-5" and argv[argv.index("--effort") + 1] == "low"
     assert (claude / "cache").read_text() == "1", "the reviewer writes its cache at the 5-minute rate"
+    seen = (claude / "seen-stdin").read_text()
+    assert seen.endswith(f'<card tag="Q7">\n{turn_review.cards_of((turns / "04.md").read_text())[0][1]}\n</card>'), \
+        "the check of what the user sees reads each card again, on its own"
+    assert "i feel like we need like a leading word" not in seen, "the card check reads the records, not the user's messages"
 
 
 # ---- P2: a write that breaks the records goes back at once ------------------
@@ -591,14 +616,17 @@ RESULT = {"type": "result", "subtype": "success", "is_error": False, "session_id
 def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: dict | None, then: str = "exit 0") -> Path:
     """The real reviewer, calling a `claude` first on PATH that records its argv and stdin, streams
     `result` as its last line, and does `then`; the run log is the check's own. Returns the
-    directory holding the argv, the stdin and `runs.jsonl`."""
+    directory holding the argv, the stdin and `runs.jsonl`: the prose review's as `argv` and `stdin`,
+    and the check of what the user sees, which runs beside it and is told apart by its schema, as
+    `seen-argv` and `seen-stdin`."""
     where = tmp_path / "reviewer"
     where.mkdir()
     (where / "claude").write_text(
         "#!/usr/bin/env bash\n"
-        f'printf "%s\\0" "$@" > "{where}/argv"\n'
-        f'printf "%s" "${{FORCE_PROMPT_CACHING_5M:-}}" > "{where}/cache"\n'
-        f'cat > "{where}/stdin"\n'
+        """case "$*" in *'"check"'*) p=seen-;; *) p=;; esac\n"""
+        f'printf "%s\\0" "$@" > "{where}/${{p}}argv"\n'
+        f'printf "%s" "${{FORCE_PROMPT_CACHING_5M:-}}" > "{where}/${{p}}cache"\n'
+        f'cat > "{where}/${{p}}stdin"\n'
         + (f"echo {json.dumps(json.dumps(result))}\n" if result else "echo 'API Error: overloaded'\n")
         + f"{then}\n")
     (where / "claude").chmod(0o755)
@@ -608,14 +636,24 @@ def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: dict | 
     return where
 
 
-def test_the_review_is_one_line_in_the_run_log_under_its_own_site(
+def runs(claude: Path) -> dict[str, dict]:
+    """The run log's lines, by site: the prose review's and the check of what the user sees, one each."""
+    lines = [json.loads(line) for line in (claude / "runs.jsonl").read_text().splitlines()]
+    by_site = {line["site"]: line for line in lines}
+    assert len(by_site) == len(lines), "one line per site"
+    return by_site
+
+
+def test_the_review_is_one_line_per_model_call_in_the_run_log_each_under_its_own_site(
     worked_example: Path, writing: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     claude = fake_claude(tmp_path, monkeypatch, RESULT | {"structured_output": {"findings": []}})
     assert decide(wrote(worked_example / "turns" / "04.md", writing), worked_example).why == "review found nothing"
-    (line,) = map(json.loads, (claude / "runs.jsonl").read_text().splitlines())
-    assert (line["site"], line["model"], line["effort"], line["cost_usd"], line["end"]) == (
-        "turn-review", "claude-opus-5-5", "low", 0.0123, "success")
+    lines = runs(claude)
+    assert lines.keys() == {"turn-review", "turn-seen"}
+    # cost_usd is left out: the stand-in claude reports one session id for both calls, so model-runs books the
+    # second as a resumed session's share of the first, which real runs, never persisted, cannot be
+    assert all((line["model"], line["effort"], line["end"]) == ("claude-opus-5-5", "low", "success") for line in lines.values())
 
 
 def test_a_reviewer_run_that_fails_is_still_one_line_in_the_run_log_and_the_record_goes_through(
@@ -623,10 +661,10 @@ def test_a_reviewer_run_that_fails_is_still_one_line_in_the_run_log_and_the_reco
 ) -> None:
     claude = fake_claude(tmp_path, monkeypatch, None, then="exit 1")
     assert decide(wrote(worked_example / "turns" / "04.md", writing), worked_example).verb == "allow"
-    (line,) = map(json.loads, (claude / "runs.jsonl").read_text().splitlines())
-    assert (line["site"], line["exit"], line["end"]) == ("turn-review", 1, "no result")
+    assert {(site, line["exit"], line["end"]) for site, line in runs(claude).items()} == {
+        ("turn-review", 1, "no result"), ("turn-seen", 1, "no result")}
     (entry,) = logged(attended, "decision")
-    assert (entry["decision"], entry["why"]) == ("failed", "claude exited 1: API Error: overloaded")
+    assert (entry["decision"], entry["why"]) == ("failed", "claude exited 1: API Error: overloaded; claude exited 1: API Error: overloaded")
 
 
 def test_a_reviewer_run_that_answers_with_no_findings_lets_the_record_through_and_logs_what_it_said(
@@ -646,8 +684,8 @@ def test_a_reviewer_past_its_limit_is_ended_with_its_line_written_and_the_record
     monkeypatch.setattr(turn_review, "REVIEWER_TIMEOUT_S", 1)
     claude = fake_claude(tmp_path, monkeypatch, None, then="exec sleep 30")
     assert decide(wrote(worked_example / "turns" / "04.md", writing), worked_example).verb == "allow"
-    (line,) = map(json.loads, (claude / "runs.jsonl").read_text().splitlines())
-    assert (line["site"], line["exit"], line["end"]) == ("turn-review", "timeout", "no result")
+    assert {(site, line["exit"], line["end"]) for site, line in runs(claude).items()} == {
+        ("turn-review", "timeout", "no result"), ("turn-seen", "timeout", "no result")}
     (entry,) = logged(attended, "decision")
     assert entry["decision"] == "failed" and entry["why"].startswith("claude ran past 1s")
 
@@ -696,7 +734,7 @@ def test_rules_with_no_turn_record_section_let_the_record_through(
     monkeypatch.setattr(turn_review, "review", reviewer(finding(IN_RECORD[0])))
     assert decide(wrote(worked_example / "turns" / "04.md", writing), worked_example).verb == "allow"
     (entry,) = logged(attended, "decision")
-    assert entry["decision"] == "failed" and "The turn record" in entry["why"]
+    assert entry["decision"] == "clean" and "The turn record" in entry["why"], "the check of what the user sees still ran"
 
 
 if __name__ == "__main__":

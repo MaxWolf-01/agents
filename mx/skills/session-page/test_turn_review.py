@@ -84,5 +84,46 @@ def test_a_plan_finding_goes_back_beside_the_prose_ones_and_an_invented_quote_ne
     assert turn_review.keep(on_plan, [record], "") == [], "no plan, no finding on it"
 
 
+# ---- what the user sees: the cards, read alone ---------------------------------
+
+
+def test_each_card_is_its_item_and_every_line_under_it_as_the_renderer_reads_the_record(tmp_path: Path) -> None:
+    """The oracle is the renderer's reader, on the example record the rules give the agent: the cards are its questions
+    and to-dos, in order, and each holds the lines its card shows, its recap and links included, and nothing of the
+    sections around it."""
+    shape = turn_review.record_shape(turn_review.RULES.read_text())
+    example = re.search(r"```markdown\n(.*?)```", shape, re.S).group(1)
+    record = tmp_path / "07.md"
+    record.write_text(example)
+    turn = session_page.read_turn(record)
+    cards = turn_review.cards_of(example)
+    assert [tag for tag, _ in cards] == [q.tag for q in turn.questions] + [d.tag for d in turn.todos]
+    (q7, first), (q8, second), (a3, todo) = cards
+    assert first.startswith("- [Q7]") and "- Recap:" in first and "(agent/show/<slug>/options.html)" in first
+    assert "Ticket: two-main-checkouts-synced-by-git D5" in second and "[Q7]" not in second
+    assert "- Recap:" in todo and "## Links" not in todo and "figure.html" not in todo
+
+
+def test_a_card_finding_goes_back_only_quoting_its_own_card_and_once_and_a_render_finding_once() -> None:
+    """The reviewer's answer is the input; the oracle is which card each quote sits in. A finding filed under Q1 that
+    quotes Q2's card is the reviewer's invention, a card's second finding and the record's second are dropped."""
+    record = ("# Landed the rail\n\nThe rail now shows each session's host.\n\n## Questions\n\n"
+              "- [Q1] **Release now?** the rail change\n  - (a) Yes\n  - (b) Later\n"
+              "- [Q2] **Keep the dot?** on the rail\n  - (a) Keep\n  - (b) Drop\n")
+    q1 = {"check": "card", "tag": "Q1", "quote": "**Release now?**", "note": "say what is released"}
+    answer = [
+        {"check": "card", "tag": "Q1", "quote": "**Keep the dot?**", "note": "quotes Q2"},
+        q1,
+        {"check": "card", "tag": "Q1", "quote": "(a) Yes", "note": "a second on Q1"},
+        {"check": "show", "tag": "record", "quote": "The rail now shows each session's host.", "note": "link it"},
+        {"check": "show", "tag": "record", "quote": "Landed the rail", "note": "a second"},
+        {"check": "card", "tag": "Q9", "quote": "Release", "note": "no such card"},
+    ]
+    assert turn_review.keep_seen(answer, record) == [
+        {"rule": "card", "quote": "**Release now?**", "note": "Q1: say what is released"},
+        {"rule": "show", "quote": "The rail now shows each session's host.", "note": "link it"},
+    ]
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
