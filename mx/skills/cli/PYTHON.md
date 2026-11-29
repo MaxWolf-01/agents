@@ -62,62 +62,9 @@ if __name__ == "__main__":
 
 Subcommands, nested configs, positional or repeated args, a flag whose value is optional (`--image` or `--image FILE`), short aliases, the rest of `tyro.conf`: [PYTHON-PATTERNS.md](PYTHON-PATTERNS.md).
 
-### Output flags
+### Module docstring and field docstrings
 
-`--plain` and `--json` ([SKILL.md](SKILL.md)) are bool fields with defaults:
-
-```python
-plain: bool = False
-"""Terse output: no bars, no unicode, no color. For piping to LLMs or scripts."""
-json: bool = False
-"""Emit JSON to stdout. Pipe to jq for filtering."""
-```
-
-A `--json` command's schema goes in the module docstring, before `Examples:`.
-
-## Documenting --help
-
-### Module Docstring → Program Description
-
-The module docstring, passed as `description=__doc__`, becomes the top-level help text: a one-line summary, a blank line, details if needed, then an `Examples:` section of concrete invocations. Write `Examples:` with one colon; tyro prints reST's `::` literally.
-
-```python
-"""Stress test for the TTS synthesis pipeline.
-
-Simulates concurrent users with realistic playback patterns.
-Auth: set PROD_TEST_EMAIL/PROD_TEST_PASSWORD in .env, or pass --token.
-
-Examples:
-
-    uv run stress_test.py --users 5
-    uv run stress_test.py --token TOKEN --users 10 --speed 2
-"""
-```
-
-### Field Docstrings → Argument Help
-
-Triple-quoted strings immediately after a dataclass field become its `--help` text.
-
-```python
-@dataclass
-class Args:
-    learning_rate: float = 3e-4
-    """Learning rate for the optimizer. Values between 1e-5 and 1e-2 are typical."""
-```
-
-### Function-Based CLIs
-
-For function signatures, use Google-style docstrings with an `Args:` section:
-
-```python
-def main(input_path: str, verbose: bool = False) -> None:
-    """Process files.
-
-    Args:
-        input_path: Path to the input file.
-        verbose: Enable verbose logging.
-    """
-```
+The module docstring, passed as `description=__doc__`, is the program description, and the string after a field is its help. Write `Examples:` with one colon; tyro prints reST's `::` literally.
 
 ## Gotchas
 
@@ -143,15 +90,7 @@ Second line."""
 
 ### Booleans Need Defaults
 
-A `bool` field without a default takes `--flag True` or `--flag False`, not a bare `--flag`. Give it a default to get the `--flag`/`--no-flag` toggle:
-
-```python
-# BAD: requires --verbose True / --verbose False
-verbose: bool
-
-# GOOD: --verbose enables, --no-verbose disables
-verbose: bool = False
-```
+A `bool` field without a default takes `--flag True` or `--flag False`, not a bare `--flag`. Give it a default to get the `--flag`/`--no-flag` toggle.
 
 ### Optional Args Display
 

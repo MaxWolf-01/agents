@@ -1,15 +1,13 @@
 ---
 name: cli
-description: "Command lines that agents and programs drive, in any language: `--help` as the documentation, output a program parses (`--plain`, `--json`, its schema in `--help`), and a page per language (Python: tyro, PEP 723 scripts for `uv run`). Use when writing or editing any script or tool that takes command-line arguments, adding or removing a flag included, or making a Python script runnable with `uv run`."
+description: "Command lines that people, agents and programs drive: `--help` as the documentation, output styled for a person and plain or JSON for a program. Use when writing or editing a script or tool that takes command-line arguments, in any language, adding or removing a flag included."
 ---
 
 # Command lines
 
-A CLI serves humans and programs (LLMs, scripts, pipelines) alike. What follows holds in every language; how a language meets it is on its page:
+A CLI is a small program that does one thing and composes with others through text, so it serves people and programs (LLMs, scripts, pipelines) alike.
 
-- Python, with tyro and PEP 723 scripts for `uv run`: [PYTHON.md](PYTHON.md).
-
-A language with no page here takes the rules below as they stand.
+Python: [PYTHON.md](PYTHON.md).
 
 ## `--help` is the documentation
 
@@ -24,9 +22,9 @@ BAD:  --notes FILE  JSON notes file. Schema: {...}. Pick each id once, leave a g
 GOOD: --notes FILE  JSON notes file. Schema: {...}. Ids must be unique.
 ```
 
-The second half of BAD is a process rule owned by the workflow doc; GOOD keeps what the flag accepts and the constraint the loader enforces. The test: would the sentence still hold for a caller using this tool in a different workflow? If not, it belongs in that workflow's document. Nobody must read the *source* to drive the tool; `--help` need not carry the process around it.
+The test: would the sentence still hold for a caller using this tool in a different workflow? If not, it belongs in that workflow's document.
 
-## Machine-consumable output
+## Output
 
 A CLI emits JSON and leaves other formats to the consumer's `jq` (`@csv`, `@tsv`), rather than building in converters. Its consumers are callers the repo cannot see, so an output flag stays whether or not anything in the tree passes it today.
 
