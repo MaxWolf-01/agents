@@ -1,3 +1,11 @@
+## 1.0.149
+
+- The whole suite is the default, a sample is the flag, and test output is shaped for an agent
+- Six test smells live in the testing skill alone, and the reviewer of a test reads the whole skill
+  Six entries of the test-smell list restated sections of the testing skill. The skill now names the breach of each of those rules in bold, the list keeps the eight smells it alone states, and the review script hands a test's reviewer both files whole instead of cutting the skill's opener out for it. 286 words and the extraction step are gone.
+- A session-page test no longer waits out a 60 s deadline and passes anyway
+  `opened`, the test helper that waits for the stand-in browser's opens, now fails when its deadline passes instead of returning what landed, and the one test that asked for three opens where the hook makes one asks for one. Its file runs in 3.5 s, was 62 s. The suite's wall time did not move: dispatch's tests set it.
+
 ## 1.0.148
 
 - The tracker finds a merge by its Ticket trailer, and dispatch accept writes the subject that says what landed
