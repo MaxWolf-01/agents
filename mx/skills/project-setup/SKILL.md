@@ -1,6 +1,6 @@
 ---
 name: project-setup
-description: Set up a project's foundations, new or existing. Use when starting a new project, adding tooling (Makefile, linting, flake) to an existing repo, making a repo dispatchable, when a project has no `agent/` directory yet, or when a project lacks a reproducible install.
+description: Set up a project's foundations, new or existing, with the tooling each language uses here. Use when starting a new project, adding tooling (Makefile, linting, flake) to an existing repo, when asking which tooling a Python, ML or TypeScript project uses here (package manager, type checker, CLI library), making a repo dispatchable, when a project has no `agent/` directory yet, or when a project lacks a reproducible install.
 ---
 
 # Project setup
