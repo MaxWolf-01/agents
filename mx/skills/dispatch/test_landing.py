@@ -13,6 +13,7 @@ renders by hand beside it.
 
 import io
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -191,6 +192,7 @@ def test_a_squashed_pull_requests_commit_is_the_tickets_range_there_and_its_bran
     carried is deleted."""
     graph = backend()
     _, said = merged(graph, "squash")
+    graph.refs["warm-preset"] = "fork"  # a branch of the team's, named as a parent ticket's would be
     history = History(Backend=graph)
     found, told = landed([ticket("warm-preset")], history, GitHub(history, **{"helferline/Backend#7": said}))
     assert found == landing.Landed({"warm-preset": ["Backend@theirs..squash"]}, [("Backend", "ticket/warm-preset")])
@@ -285,7 +287,7 @@ def test_a_review_asks_github_nothing_once_every_listed_branch_has_merged() -> N
 
 
 @pytest.mark.parametrize("url", ["git@github.com:helferline/Backend.git", "https://github.com/Helferline/backend",
-                                 "ssh://git@github.com/helferline/Backend.git/"])
+                                 "ssh://git@github.com/helferline/Backend.git/", "ssh://git@ssh.github.com:443/helferline/Backend.git"])
 def test_a_pull_request_is_read_in_the_repo_whose_origin_github_names_in_any_form(url: str) -> None:
     """GitHub's three forms of a repo's URL, and an owner or a repo spelled in another case than
     `gh:` spells it, all name helferline/Backend."""
@@ -339,14 +341,16 @@ def test_a_merge_commits_range_stands_beside_a_squash_in_the_same_repo() -> None
 def test_a_parents_squashed_pull_request_lands_it_and_the_tickets_under_it() -> None:
     """lamp-ui is warm-preset's parent. warm-preset's Backend branch merged into lamp-ui's there,
     and lamp-ui's own branch, named by its slug as dispatch cuts a parent's, went to GitHub as #9
-    and was squashed: both tickets record the squash, and both branches go."""
+    and was squashed: both tickets record the squash, and both branches go. cool-preset, under it
+    too, built nothing in Backend, so its record stays as it is."""
     graph = backend()
     graph.commit("into-ui", "fork", "w2")
     graph.refs["lamp-ui"] = "into-ui"
     _, said = merged(graph, "squash", branch="lamp-ui")
     history = History(Backend=graph)
     tickets = [ticket("lamp-ui", gh="helferline/Backend#9"),
-               ticket("warm-preset", gh="", diff=["Backend@fork..w2"], parent="lamp-ui")]
+               ticket("warm-preset", gh="", diff=["Backend@fork..w2"], parent="lamp-ui"),
+               ticket("cool-preset", gh="", diff=["code@a..b"], parent="lamp-ui")]
     found, _ = landed(tickets, history, GitHub(history, **{"helferline/Backend#9": said}), slug="lamp-ui")
     assert found == landing.Landed({"lamp-ui": ["Backend@theirs..squash"], "warm-preset": ["Backend@theirs..squash"]},
                                    [("Backend", "lamp-ui"), ("Backend", "ticket/warm-preset")])
@@ -438,9 +442,9 @@ def test_an_assumption_in_a_listed_repo_is_noted_on_its_file_in_that_repos_secti
               "resolved": ["C1", "C4"]}
     specs = [{"repo": repo, "spec": f"{tops[repo]}@a..b"} for repo in ("code", "Backend", "jarvis", "Vendor")]
     said = landing.notes_of("warm-preset", ticket, specs, tops, ["Backend", "Helix", "jarvis", "Vendor"])
-    assert [(one["id"], one["path"], one.get("line"), one["source"]) for one in said["notes"]] == [
+    assert [(one["id"], one["path"], one.get("line", "no line"), one["source"]) for one in said["notes"]] == [
         (1, "warm.txt", 1, "/p/lamp"), (2, "warm.py", 1, "/p/lamp/Backend"), (3, "warm.rs", 1, "/p/jarvis"),
-        (4, "shared.txt", 1, "/p/lamp/Backend"), (6, "README", None, "/p/lamp/Backend"), (7, "README", 1, "/p/jarvis"),
+        (4, "shared.txt", 1, "/p/lamp/Backend"), (6, "README", "no line", "/p/lamp/Backend"), (7, "README", 1, "/p/jarvis"),
         (9, "warm.c", 1, "/p/lamp/Backend/vendor")]
     assert said["resolved"] == ["C1", "C4"]
 
@@ -509,7 +513,9 @@ def test_an_accept_merges_nothing_in_a_repo_with_no_ticket_branch() -> None:
     ("review", ("Backend",), "elsewhere", "Backend has elsewhere out, not development origin/development, which ticket/warm-preset merges into; nothing is merged"),
 ])
 def test_an_accept_that_cannot_merge_every_repo_merges_none(status: str, repos: tuple[str, ...], out: str, says: str) -> None:
-    history = accepting()
+    """The branch out counts as merged into only in the code and agent repos: in Backend, `elsewhere`
+    holding the ticket's tip is no branch it merges into."""
+    history = accepting(Backend_elsewhere="merged")
     history.repos["Backend"].out = out
     with pytest.raises(landing.Refused, match=re.escape(says)):
         accept(history, status, repos)
@@ -531,6 +537,32 @@ def test_a_refused_decision_is_said_and_exits_1(monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(world)))
     assert landing.main(["accept", "warm-preset"]) == 1
     assert capsys.readouterr().err == "dispatch: warm-preset is claimed, not in review, so nothing is merged\n"
+
+
+# The adapters to what dispatch asks outside itself, each refusing as its command does.
+
+
+def failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *commands: str) -> None:
+    """`commands` on PATH, each failing partway, as a command cut off before its answer is whole."""
+    for one in commands:
+        (tmp_path / one).write_text("#!/bin/sh\necho '{\"state\":'\necho 'cut off' >&2\nexit 1\n")
+        (tmp_path / one).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+
+
+def test_github_that_does_not_answer_and_origin_that_gives_nothing_are_answers_not_crashes(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    failing(tmp_path, monkeypatch, "gh", "git")
+    github = landing.Gh(landing.Git({"Backend": str(tmp_path)}))
+    assert github.pull_request("helferline/Backend", "7") is None
+    assert github.fetch("Backend", "development") is False
+
+
+def test_a_page_diffview_cannot_read_shows_no_sources_and_no_page_is_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    failing(tmp_path, monkeypatch, "diffview")
+    (tmp_path / "page.html").write_text("a note\n")
+    assert landing.sources_of(str(tmp_path / "page.html")) == []
+    assert landing.sources_of(str(tmp_path / "gone.html")) is None
 
 
 # `Graph` held to git: the same history built in a real repo, and each read asked of both.
@@ -574,6 +606,7 @@ def test_the_stand_in_history_answers_every_read_as_git_does(tmp_path: Path) -> 
     graph.refs["origin/development"] = "merge8"
     sha = built(tmp_path / "Backend", graph)
     git(tmp_path / "Backend", "checkout", "-q", "development")
+    git(tmp_path / "Backend", "remote", "add", "origin", graph.url)
     graph.out = "development"
     name = {one: two for two, one in sha.items()}
     real, stand_in = landing.Git({"Backend": str(tmp_path / "Backend")}), History(Backend=graph)
@@ -587,6 +620,8 @@ def test_the_stand_in_history_answers_every_read_as_git_does(tmp_path: Path) -> 
             assert real.is_ancestor("Backend", sha[one], sha[other]) == stand_in.is_ancestor("Backend", one, other)
             assert named(real.merge_base("Backend", sha[one], sha[other])) == stand_in.merge_base("Backend", one, other)
     assert real.checked_out("Backend") == stand_in.checked_out("Backend")
+    assert real.origin_url("Backend") == stand_in.origin_url("Backend")
+    assert named(real.tip("Backend", sha["squash"][:7])) == stand_in.tip("Backend", "squa") == "squash"
     for ref in ("refs/heads/ticket/warm-preset", "origin/development", "refs/heads/gone", "HEAD"):
         assert named(real.tip("Backend", ref)) == stand_in.tip("Backend", ref)
     for upstream, head in (("squash", "w2"), ("squash", "w3"), ("merge8", "w2"), ("w2", "w1"), ("theirs", "w2")):

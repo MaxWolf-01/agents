@@ -82,8 +82,9 @@ class Landed:
 
 def github_of(url: str) -> str | None:
     """The `owner/repo` a GitHub remote URL names, lower case: `git@github.com:o/r.git`,
-    `https://github.com/o/r`, `ssh://git@github.com/o/r.git`. None for any other URL."""
-    found = re.search(r"github\.com[:/]+([^/:]+/[^/]+?)(?:\.git)?/?$", url)
+    `https://github.com/o/r`, `ssh://git@github.com/o/r.git`, `ssh://git@ssh.github.com:443/o/r.git`.
+    None for any other URL."""
+    found = re.search(r"github\.com(?::\d+)?[:/]+([^/:]+/[^/]+?)(?:\.git)?/?$", url)
     return found[1].lower() if found else None
 
 
