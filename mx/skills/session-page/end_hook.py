@@ -89,7 +89,7 @@ def commit_records(directory: Path) -> str:
         return "the agent directory is not a repo of its own"
     records = sorted(p.relative_to(directory).as_posix()
                      for name in RECORDS for p in [directory / name, *(directory / name).rglob("*")] if p.is_file())
-    if not records:
+    if set(records) <= {FORKED_FROM}:  # the hub's record of the fork alone is nothing the session wrote
         return "no records"
     sessions = agent / SESSIONS.name
     kept = RECORDS

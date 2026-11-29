@@ -313,12 +313,17 @@ def test_a_session_with_no_records_commits_nothing(
     assert git(agent, "rev-parse", "HEAD") == head
 
 
+@pytest.mark.parametrize("forked", [False, True], ids=["a session", "a fork"])
 def test_a_session_whose_turns_directory_is_empty_commits_nothing_and_leaves_what_another_session_staged(
-    agent: Path, worked_example: Path,
+    agent: Path, worked_example: Path, forked: bool,
 ) -> None:
     """A `turns/` with its records deleted still stands, so the hook starts the commit; with no
     record to name, the commit would take the whole index, another session's staged ticket with it.
-    The agent repo holds an earlier session's records, as it does once any session has ended."""
+    The agent repo holds an earlier session's records, as it does once any session has ended. A
+    fork's directory holds the hub's record of the session it forks besides, which is no record of
+    its own."""
+    if forked:
+        (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
     (agent / "sessions" / "an-earlier-session").mkdir(parents=True)
     (worked_example / "session.md").unlink()
     (worked_example / "plan").unlink()
