@@ -1,3 +1,8 @@
+## 1.0.152
+
+- The session page's title scrolls away with the turns, and its copy-resume button is gone
+  The session page no longer has a "copy resume command" button or an R key that copied `cd <repo> && claude --resume <id>`; the hub's message box already offers "resume" exactly when the session has ended, and the session id in the bar stays copyable. The title and its line of turn count and dates now sit inside the turns pane, so they scroll away with the turns instead of holding two lines of height on screen.
+
 ## 1.0.151
 
 - fix(changelog): drop a 1.0.151 section a merge commit swept in from another session's staged release
