@@ -127,8 +127,8 @@ SEEN_SCHEMA = {
 CARD_RULE = ("- `card` **A card the user cannot rule from alone.** The page shows each question and to-do as a card on its "
              "own, often the only part of the turn the user reads; the session page's rules, The turn record, say what a "
              "card carries.")
-SHOW_RULE = ("- `show` **Told where a render would show it.** Link the render the change or the explanation needs (`/mx:show`, "
-             "What a reader can be shown): the output on the old and the new side by side, or a concept figure. A review page "
+SHOW_RULE = ("- `show` **Told where a render would show it.** Link the render the change or the explanation needs (`/mx:show`'s "
+             "`WHAT-TO-SHOW.md`): the output on the old and the new side by side, or a concept figure. A review page "
              "shows the code alone.")
 
 CARD_SECTIONS = ("Questions", "To do")

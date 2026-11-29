@@ -16,7 +16,7 @@ How a round fills the design sections `/mx:tracker`'s The ticket file lists, fro
 - API contracts
 - Specific interactions
 
-Where one of those has a figure in `/mx:show`'s table, the call links that figure and states what it cannot show: the why, and the rejected alternative.
+Where one of those has a figure in the per-shape table of `/mx:show`'s `WHAT-TO-SHOW.md`, the call links that figure and states what it cannot show: the why, and the rejected alternative.
 
 Leave out file paths and code snippets, which go stale fast; a link to a figure or a prototype is neither. The exception is a prototype's snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape): inline it in the decision it settles, trimmed to the decision-rich part and marked as the prototype's.
 

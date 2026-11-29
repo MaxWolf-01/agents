@@ -9,7 +9,7 @@ Every landing (`/mx:dispatch`) comes with its review page and one show, a build 
 - **Top down.** It opens with the intent and the change to how the parts fit, a figure where the structure moved; each lower level appears only where the one above needs it, and the code diff, on the review page, comes last. The user goes a level lower only where the one above looks wrong or needs explaining, so a mistake high up is caught before the diff is read.
 - **The few things the user would notice.** Each gets a caption of a sentence or two, the cells the grid picks, and numbered notes on where to look. The commands a run made sit folded under what they produced.
 
-The per-shape table in `SKILL.md` says what a landing's show holds. It is usually the output of a run of the full-path checks the change reaches (`/mx:testing`), so the runnable script that makes it (`SKILL.md`, A runnable artifact) is the natural home for those checks: the check and the demonstration are one run.
+The per-shape table in `WHAT-TO-SHOW.md` says what a landing's show holds. It is usually the output of a run of the full-path checks the change reaches (`/mx:testing`), so the runnable script that makes it (`DEMOS.md`, A runnable artifact) is the natural home for those checks: the check and the demonstration are one run.
 
 ## Who builds it
 
