@@ -1130,10 +1130,10 @@ def graphs(draw: st.DrawFn) -> Drawn:
 
 
 def in_git(at: Path, drawn: Drawn) -> list[str]:
-    """The drawn graph as a git repo at `at`, a new one or one whose branches it replaces, answering
-    each commit's sha by index. Every commit
-    sits on a ref of its own under `refs/drawn/`, which no question of the History reads, and is
-    dated by its index, so two commits of one content are two commits, as they are in memory."""
+    """The drawn graph as a git repo at `at`, a new one or one whose branches it replaces, and the
+    drawn commits' shas in order. Every commit carries the empty tree, and sits on a ref of its own
+    under `refs/drawn/`, which no question of the History reads; each is dated by its index, so two
+    commits of one content are two commits, as they are in memory."""
     initialised(at)
     stream = ""
     for n, (parents, subject, tickets) in enumerate(drawn.commits):
@@ -1163,8 +1163,21 @@ def in_memory(drawn: Drawn) -> tuple[commit_graph.Repo, list[str]]:
 NAMES = st.one_of(st.integers(0, 6), st.sampled_from(["main", "one-flow", "ticket/lamp", "origin/main", "refs/heads/main", "gone"]))
 
 
+# A merge whose second parent carries a merge of its own, off main's first-parent line, and an
+# octopus merge: what a first-parent walk tells from a walk of every parent.
+SIDE_MERGED = Drawn((((), "built", ()), ((0,), "built", ()), ((0, 1), SUBJECTS[2], ("one-flow",)),
+                     ((0,), "built", ()), ((3, 2), SUBJECTS[1], ("lamp",)), ((4, 1, 3), SUBJECTS[1], ())),
+                    {"refs/heads/main": 5, "refs/heads/one-flow": 2}, "main")
+# A criss-cross: 3 and 4 each merge 1 and 2, so the two have two best common ancestors.
+CRISS_CROSS = Drawn((((), "built", ()), ((0,), "built", ()), ((0,), "built", ()),
+                     ((1, 2), SUBJECTS[1], ()), ((2, 1), SUBJECTS[2], ())),
+                    {"refs/heads/main": 3, "refs/heads/one-flow": 4}, "one-flow")
+
+
 @given(drawn=graphs(), pairs=st.lists(st.tuples(NAMES, NAMES), min_size=1, max_size=6),
        bases=st.lists(st.lists(NAMES, min_size=2, max_size=3), min_size=1, max_size=3))
+@example(drawn=SIDE_MERGED, pairs=[(2, 5), (3, "one-flow")], bases=[["main", "one-flow"]])
+@example(drawn=CRISS_CROSS, pairs=[(1, "main"), ("one-flow", "main")], bases=[["main", "one-flow"], [3, 4]])
 @settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
 def test_the_in_memory_history_answers_every_question_as_git_does(
     tmp_path_factory: pytest.TempPathFactory, drawn: Drawn, pairs: list[tuple[object, object]], bases: list[list[object]]
@@ -1187,12 +1200,11 @@ def test_the_in_memory_history_answers_every_question_as_git_does(
         said = real.merge_base(top, *(named(one, real_shas) for one in asked))
         best = repo.best_bases(*(named(one, shas) for one in asked))
         assert (index(said) if said else None) in ({index(one) for one in best} or {None}), asked
-        assert (fake.merge_base(top, *(named(one, shas) for one in asked)) is None) == (said is None), asked
+        answered = fake.merge_base(top, *(named(one, shas) for one in asked))
+        assert (index(answered) if answered else None) in ({index(one) for one in best} or {None}), asked
     for name in ("main", "one-flow", "origin/main", "gone"):
-        assert [(index(merge.sha), [index(one) for one in merge.parents], merge.subject, merge.tickets)
-                for merge in fake.merges(top, name)] == \
-               [(index(merge.sha), [index(one) for one in merge.parents], merge.subject, merge.tickets)
-                for merge in real.merges(top, name)], name
+        assert [([index(one) for one in merge.parents], merge.subject, merge.tickets) for merge in fake.merges(top, name)] == \
+               [([index(one) for one in merge.parents], merge.subject, merge.tickets) for merge in real.merges(top, name)], name
     for n in range(len(shas)):
         assert fake.has_commit(top, shas[n][:12]) and real.has_commit(top, real_shas[n][:12])
     assert not fake.has_commit(top, "f" * 40) and not real.has_commit(top, "f" * 40)
@@ -1624,7 +1636,8 @@ def held_in_memory(repo: Path, tree: list[Leaf], parent: str, up: bool, nested: 
 @pytest.fixture
 def in_layout(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """`repo` as the working directory, its layout held still, so a property's examples ask git
-    where the repos are once."""
+    where the repos are once. A check under it writes nothing to the repo, whose git answers
+    the scope keeps from the first example to the last."""
     monkeypatch.chdir(repo)
     with tr.held_still():
         yield repo
@@ -1755,9 +1768,8 @@ def test_p2_at_the_command_line_a_landing_on_the_parents_branch_leaves_every_chi
 def test_p3_a_leaf_builds_on_an_unruled_sibling_only_once_it_is_merged(in_layout: Path, tree: list[Leaf]) -> None:
     """`speculative-first#P3` over what the frontier holds back. The parent is being built, so it is
     claimed and off the frontier whatever its leaves say."""
-    tracker = held_in_memory(in_layout, tree, "claimed", up=False)
-    ready = {one.slug for one in tracker.tickets.values() if one.status != "done" and not tr.held(one, tracker)}
-    assert ready == startable(tree), tree
+    ready, _ = tr.frontier_of(held_in_memory(in_layout, tree, "claimed", up=False))
+    assert {one.slug for one, _ in ready} == startable(tree), tree
 
 
 def test_p3_at_the_command_line_a_leaf_builds_on_a_sibling_merged_in_review(tickets: Path, repo: Path) -> None:

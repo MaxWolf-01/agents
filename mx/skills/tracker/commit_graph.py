@@ -87,6 +87,8 @@ class Graphs:
         return one is not None and other is not None and one in repo.ancestry(other)
 
     def merge_base(self, top: Path, commit: str, *others: str) -> str | None:
+        """One of the best common ancestors, the least by sha: where there are several, as on a
+        criss-cross, git picks its own, so a rule reading one answers alike only where there is one."""
         return min(self.at(top).best_bases(commit, *others), default=None)
 
     def merges(self, top: Path, onto: str) -> list[Merge]:
@@ -95,7 +97,7 @@ class Graphs:
         while sha is not None:
             made = repo.commits[sha]
             if len(made.parents) > 1:
-                found.append(Merge(sha, made.parents, made.subject, made.tickets))
+                found.append(Merge(made.parents, made.subject, made.tickets))
             sha = made.parents[0] if made.parents else None
         return found
 

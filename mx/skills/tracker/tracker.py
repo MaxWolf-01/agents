@@ -295,14 +295,8 @@ def frontier() -> int:
     share: a parent ticket ruled whole lets its children build on each other unruled. Everything
     else not done follows under `waiting`, with what holds it back.
     """
-    tracker = here()
-    ready, waiting = [], []
     with held_still():
-        refuse([refusal for ticket in tracker.tickets.values() for refusal in refusals_of(ticket, tracker)])
-        for ticket in sorted(tracker.tickets.values(), key=lambda one: (one.meta.get("priority") or 9, one.slug)):
-            if ticket.status == "done":
-                continue
-            (waiting if (holding := held(ticket, tracker)) else ready).append((ticket, holding))
+        ready, waiting = frontier_of(here())
     for ticket, _ in ready:
         print(line_of(ticket, f"parent {ticket.parent}" if ticket.parent else ""))
     if waiting:
@@ -310,6 +304,17 @@ def frontier() -> int:
         for ticket, holding in waiting:
             print(line_of(ticket, holding))
     return 0
+
+
+def frontier_of(tracker: Tracker) -> tuple[list[tuple[Ticket, str]], list[tuple[Ticket, str]]]:
+    """The tickets `frontier` lists, ready and then waiting, in its order, each with what holds it
+    back; refused where a ticket breaks the rules."""
+    refuse([refusal for ticket in tracker.tickets.values() for refusal in refusals_of(ticket, tracker)])
+    ready, waiting = [], []
+    for ticket in sorted(tracker.tickets.values(), key=lambda one: (one.meta.get("priority") or 9, one.slug)):
+        if ticket.status != "done":
+            (waiting if (holding := held(ticket, tracker)) else ready).append((ticket, holding))
+    return ready, waiting
 
 
 def held(ticket: Ticket, tracker: Tracker) -> str:
@@ -2374,7 +2379,6 @@ def duplicates(path: Path, ids: Sequence[tuple[str, int]], what: str, refusals: 
 class Merge:
     """A merge commit on a branch's first-parent line."""
 
-    sha: str
     parents: tuple[str, ...]
     subject: str
     tickets: tuple[str, ...]  # its `Ticket:` trailers' values
@@ -2398,7 +2402,8 @@ class History(Protocol):
     def merges(self, top: Path, onto: str) -> list[Merge]:
         """The merges on `onto`'s first-parent line, newest first; none where `onto` names nothing."""
 
-    def has_commit(self, top: Path, sha: str) -> bool: ...
+    def has_commit(self, top: Path, sha: str) -> bool:
+        """Whether `sha`, or an unambiguous prefix of one, names a commit in `top`."""
 
 
 class Git:
@@ -2418,11 +2423,11 @@ class Git:
         return tried(top, "merge-base", commit, *others).stdout.strip() or None
 
     def merges(self, top: Path, onto: str) -> list[Merge]:
-        shape = "--format=%H%x1f%P%x1f%s%x1f%(trailers:key=Ticket,valueonly,separator=%x1f)"
+        shape = "--format=%P%x1f%s%x1f%(trailers:key=Ticket,valueonly,separator=%x1f)"
         found = []
         for line in tried(top, "log", "--first-parent", "--merges", shape, onto, "--").stdout.splitlines():
-            sha, parents, subject, *tickets = line.split("\x1f")
-            found.append(Merge(sha, tuple(parents.split()), subject, tuple(one for one in tickets if one)))
+            parents, subject, *tickets = line.split("\x1f")
+            found.append(Merge(tuple(parents.split()), subject, tuple(one for one in tickets if one)))
         return found
 
     def has_commit(self, top: Path, sha: str) -> bool:
