@@ -2186,9 +2186,9 @@ def what_you_sent(r: Row) -> str:
     return f'<span class="sent">{count}{weight("".join(messages))}</span>'
 
 
-def weight(text: str) -> str:
+def weight(text: str, cls: str = "size") -> str:
     """A text's size in bytes, its tokens on hover."""
-    return f'<span class="size"{tip(f"{len(text.encode()):,} bytes, {about_tokens(text)}")}>{size(len(text.encode()))}</span>'
+    return f'<span class="{cls}"{tip(f"{len(text.encode()):,} bytes, {about_tokens(text)}")}>{size(len(text.encode()))}</span>'
 
 
 def spent(s: Spent | None) -> str:
@@ -2264,7 +2264,7 @@ def peer(s: Sent) -> str:
 def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> str:
     """Messages behind one click, each whole, its paragraphs and line breaks kept, each of several with its size."""
     parts = "".join(
-        '<div class="msg">' + (weight(m).replace('class="size"', 'class="v-meta size"') if len(messages) > 1 else "")
+        '<div class="msg">' + (weight(m, "v-meta size") if len(messages) > 1 else "")
         + "".join(f"<p>{esc(p.strip()).replace(chr(10), '<br>')}</p>" for p in re.split(r"\n[ \t]*\n+", m) if p.strip()) + "</div>"
         for m in messages)
     return f"""
