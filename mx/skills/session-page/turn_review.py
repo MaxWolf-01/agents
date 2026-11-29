@@ -94,6 +94,7 @@ The input is the session's earlier records inside <turn> tags, then the record u
 A card is a question the user rules on, or a thing they do, exactly as the page shows it: alone, in a dialog opened from the page's task list, often before they read the turn and sometimes instead of it. Read each card as a reader who has seen nothing but that card: not the record, not the earlier turns, not the files the agent read. The card fails where that reader could not rule or act from it without asking:
 
 - it names what it asks about without saying what that is and why it exists: a tool, a page, a rule, a ticket, a tag, a coined term or a comparison that only an earlier turn, the rest of the record or a file explains;
+- it names an example, a file, a run or a past case as its evidence without saying what happened in it, so the reader cannot tell what the example shows about the choice;
 - an option does not say what taking it changes in what the user sees or uses;
 - it leans on something too large for the card (a design, a diff, a comparison of how things look, a run's numbers) and links no artefact that shows it.
 
