@@ -32,7 +32,7 @@
 #                 gone, or the host unreachable for two minutes; 2 worklog
 #                 silent for --stall; 5 --deadline passed. The worker runs on.
 # fetch <slug>    brings every ticket/<slug> branch of the run here. Exit 1,
-#                 none moved: one did not come, or drops a commit made here.
+#                 none moved: one is missing or drops a local commit.
 # push            pushes this branch, and each run's listed bases, to every host
 #                 with a run of it. Exit 1: a host refused (named); the rest
 #                 have it.
