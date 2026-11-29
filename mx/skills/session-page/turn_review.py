@@ -6,11 +6,16 @@ states, seeing what the page's reader has seen: the earlier records, each after 
 it answered, and the messages this record answers. The records under review are the turn's own and,
 where the transcript shows this turn writing it, session.md, whose title heads the page.
 Tool calls are not on the page, so the reviewer never sees them. Where the session keeps a plan, the
-reviewer reads it too, as it stands as the turn ends, and may add one finding where the records contradict it. The record's shape, as
+reviewer reads it too, as it stands as the turn ends, and may add one finding where the records contradict it. A second
+model call, beside it, checks what the user sees of the turn's record rather than its wording (SEEN_SYSTEM): each
+question and to-do card read alone, as the page's dialog shows it, and a change or an explanation told where a render
+would show it. The record's shape, as
 RULES.md gives it to the agent, is exempt as structure. It answers against a JSON schema; a
-finding whose quote is in no record under review is dropped, and at most MOST go back to the agent.
+finding whose quote is in no record under review is dropped, and at most MOST prose findings go back to the agent;
+the check of what the user sees sends back every card it finds wanting, one finding each, since a card it leaves out
+goes unreviewed.
 
-Fails open: a reviewer that errors, times out or answers off the schema finds nothing. Every
+Fails open: either reviewer that errors, times out or answers off the schema finds nothing. Every
 review is one JSON line in LOG, carrying the session id and the record as it was
 reviewed; the hooks log their own decisions there too.
 """
@@ -21,7 +26,9 @@ import os
 import re
 import subprocess
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
+from typing import TypeVar
 from pathlib import Path
 
 from session_page import Session, Turn
@@ -37,6 +44,8 @@ REVIEWER_TIMEOUT_S = 45
 WRAPPER_TIMEOUT_S = 55
 MOST = 3  # prose findings handed back per record, besides at most one on the plan
 PLAN = "plan"  # the rule id of a finding on the plan
+CARD, SHOW = "card", "show"  # the rule ids of the findings on what the user sees
+T = TypeVar("T")  # a review's answer, as `outcome` passes it through
 REVIEWED = ("feedback", "clean", "failed")  # the log's decisions a model call was made for
 LOG = Path.home() / "logs" / "session-page" / "log.jsonl"  # the review's decisions and the hooks', one JSON line each
 
@@ -80,6 +89,52 @@ SCHEMA = {
 }
 
 
+SEEN_SYSTEM = """You check what the user of a coding agent sees of a turn record the agent wrote, which they read rendered on a web page. Two checks, and nothing about wording: a separate review reads the prose.
+
+The input is the session's earlier records inside <turn> tags, then the record under review inside <record> tags, then each question and to-do of that record again inside its own <card> tags.
+
+# Cards
+
+A card is a question the user rules on, or a thing they do, exactly as the page shows it: alone, in a dialog opened from the page's task list, often before they read the turn and sometimes instead of it. Read each card as a reader who has seen nothing but that card: not the record, not the earlier turns, not the files the agent read. The card fails where that reader could not rule or act from it without asking:
+
+- it names what it asks about without saying what that is and why it exists: a tool, a page, a rule, a ticket, a tag, a coined term or a comparison that only an earlier turn, the rest of the record or a file explains;
+- it names an example, a file, a run or a past case as its evidence without saying what happened in it, so the reader cannot tell what the example shows about the choice;
+- an option does not say what taking it changes in what the user sees or uses;
+- it leans on something too large for the card (a design, a diff, a comparison of how things look, a run's numbers) and links no artefact that shows it.
+
+Report at most one finding per card: its tag, a quote of the card's line that fails, and what the card must add, in a sentence. A card that reader can rule from is no finding, however short.
+
+# What the record shows
+
+The record fails where it tells the user what a page, the hub, a status line, or the output of a command, a skill or a hook looks like after a change the turn made or landed, and links nothing that shows it, before and after; or where it explains in paragraphs how parts fit or how a flow runs and links no figure. A review page shows the code alone, so it does not count. No finding where the record links a render or a running preview of the change, where an earlier turn linked one of the same change, or where the change is a typo, a rename, or a keybinding stated with what it does. Report at most one finding, check `show`, tag `record`, quoting the record's line that tells it, and say what render to link."""
+
+SEEN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"check": {"enum": ["card", "show"]}, "tag": {"type": "string"},
+                               "quote": {"type": "string"}, "note": {"type": "string"}},
+                "required": ["check", "tag", "quote", "note"],
+            },
+        }
+    },
+    "required": ["findings"],
+}
+
+CARD_RULE = ("- `card` **A card the user cannot rule from alone.** The page shows each question and to-do as a card on its "
+             "own, often the only part of the turn the user reads; the session page's rules, The turn record, say what a "
+             "card carries.")
+SHOW_RULE = ("- `show` **Told where a render would show it.** Link the render the change or the explanation needs (`/mx:show`, "
+             "What a reader can be shown): the output on the old and the new side by side, or a concept figure. A review page "
+             "shows the code alone.")
+
+CARD_SECTIONS = ("Questions", "To do")
+CARD_ITEM = re.compile(r"- \[([QA]\d+)\]")
+
+
 def feedback_on(session: Session, turn: Turn) -> str:
     """What the agent is sent back with for `turn`'s record: the reviewer's findings that quote
     it, at most MOST, and the text of each rule they cite; empty where none holds. Logged either
@@ -89,16 +144,35 @@ def feedback_on(session: Session, turn: Turn) -> str:
     plan = plan_of(turn)
     read = as_read(session, turn)
     t0 = time.monotonic()
-    try:
+    earlier = [t.path.read_text() for t in session.turns if t.number < turn.number]
+
+    def prose_review() -> tuple[str, list]:
         rules = chat_rules(CATALOGUE.read_text())
-        answer = review(SYSTEM.format(shape=record_shape(RULES.read_text()), rules=rules), reviewer_input(session, turn))
-    except Exception as e:  # noqa: BLE001  fail open: a broken reviewer never holds up the page
-        log(session.id, decision="failed", why=str(e), ms=ms_since(t0), **read)
+        return rules, review(SYSTEM.format(shape=record_shape(RULES.read_text()), rules=rules), reviewer_input(session, turn))
+
+    with ThreadPoolExecutor(2) as pool:  # the two model calls run at once, so the write waits for the slower alone
+        prose = pool.submit(prose_review)
+        seen = pool.submit(review, SEEN_SYSTEM, seen_input(earlier, turn.path.read_text()), SEEN_SCHEMA, "turn-seen")
+        (rules, answer), why = outcome(prose, ("", []))
+        seen_answer, seen_why = outcome(seen, [])
+    if why and seen_why:  # fail open: a broken reviewer never holds up the page
+        log(session.id, decision="failed", why=f"{why}; {seen_why}", ms=ms_since(t0), **read)
         return ""
-    kept = keep(answer, texts, plan)
-    log(session.id, decision="feedback" if kept else "clean", findings=kept, dropped=[f for f in answer if f not in kept],
-        ms=ms_since(t0), **read)
-    return feedback(records, kept, rules_by_id(rules) | {PLAN: plan_rule(turn)}) if kept else ""
+    kept = keep(answer, texts, plan) + keep_seen(seen_answer, turn.path.read_text())
+    dropped = [f for f in answer if f not in kept] + [f for f in seen_answer if as_rule(f) not in kept]
+    # a broken prose review logs as `failed`, as it did before the second call, whatever the card check sent back
+    decision = "failed" if why else "feedback" if kept else "clean"
+    log(session.id, decision=decision, findings=kept, dropped=dropped, ms=ms_since(t0),
+        **({"why": why} if why else {}), **({"seen_why": seen_why} if seen_why else {}), **read)
+    return feedback(records, kept, rules_by_id(rules) | {PLAN: plan_rule(turn), CARD: CARD_RULE, SHOW: SHOW_RULE}) if kept else ""
+
+
+def outcome(future: Future[T], failed: T) -> tuple[T, str]:
+    """A review's answer and an empty reason, or `failed` and the reason it failed: each review fails open alone."""
+    try:
+        return future.result(), ""
+    except Exception as e:  # noqa: BLE001
+        return failed, str(e)
 
 
 def keep(answer: list, texts: list[str], plan: str) -> list[dict]:
@@ -110,6 +184,58 @@ def keep(answer: list, texts: list[str], plan: str) -> list[dict]:
     prose = [f for f in answer if quotes(f, texts) and not on_plan(f)][:MOST]
     planned = [f for f in answer if plan and quotes(f, [plan, *texts]) and on_plan(f)][:1]
     return prose + planned
+
+
+def keep_seen(answer: list, record: str) -> list[dict]:
+    """The findings on what the user sees that go back, as prose findings are written: at most one per card, each
+    quoting that card, and one on the record, quoting it. A finding quoting neither is the reviewer's invention."""
+    cards = dict(cards_of(record))
+    kept, seen = [], set()
+    for f in answer:
+        if not isinstance(f, dict) or not (quote := str(f.get("quote") or "").strip()):
+            continue
+        check, tag = f.get("check"), str(f.get("tag"))
+        if check == CARD:
+            key, within = (CARD, tag), cards.get(tag, "")
+        elif check == SHOW:
+            key, within = (SHOW,), record
+        else:
+            continue
+        if quote in within and key not in seen:
+            seen.add(key)
+            kept.append(as_rule(f))
+    return kept
+
+
+def as_rule(f: dict) -> dict:
+    """A finding on what the user sees, under its check's rule id, a card's tag leading its note."""
+    lead = f"{f.get('tag')}: " if f.get("check") == CARD else ""
+    return {"rule": f.get("check"), "quote": f.get("quote"), "note": lead + str(f.get("note") or "")}
+
+
+def cards_of(record: str) -> list[tuple[str, str]]:
+    """Each question's and to-do's tag and its lines as the record writes them, the item and every line
+    indented under it, which is what its card on the page shows."""
+    cards: list[tuple[str, list[str]]] = []
+    section = ""
+    for line in record.split("\n"):
+        if heading := re.match(r"##\s+(.+?)\s*$", line):
+            section = heading.group(1)
+            continue
+        if section not in CARD_SECTIONS:
+            continue
+        if item := CARD_ITEM.match(line):
+            cards.append((item.group(1), [line]))
+        elif cards and line.startswith(" "):
+            cards[-1][1].append(line)
+    return [(tag, "\n".join(lines).rstrip()) for tag, lines in cards]
+
+
+def seen_input(earlier: list[str], record: str) -> str:
+    """What the check of what the user sees reads: the earlier records, the record, and its cards."""
+    turns = [f"<turn>\n{text.strip()}\n</turn>" for text in earlier]
+    cards = [f'<card tag="{tag}">\n{text}\n</card>' for tag, text in cards_of(record)]
+    return "\n\n".join([*turns, f"<record>\n{record.strip()}\n</record>", *cards])
 
 
 def plan_of(turn: Turn) -> str:
@@ -173,14 +299,14 @@ def user_messages(turn: Turn) -> str:
     return "\n".join(f"<user>\n{m.strip()}\n</user>" for m in turn.messages)
 
 
-def review(system: str, prompt: str) -> list[dict]:
+def review(system: str, prompt: str, schema: dict = SCHEMA, site: str = "turn-review") -> list[dict]:
     """The reviewer's findings on `prompt`, from a bare `claude -p`: no tools, settings, plugins,
     hooks or MCP servers, and `system` in place of Claude Code's own system prompt, under which
     the model answers the text instead of reviewing it."""
     proc = subprocess.run(
-        [str(MODEL_RUNS), "run", "--site", "turn-review", "--json", "--timeout", str(REVIEWER_TIMEOUT_S), "--",
+        [str(MODEL_RUNS), "run", "--site", site, "--json", "--timeout", str(REVIEWER_TIMEOUT_S), "--",
          "claude", "-p", "--tools", "", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
-         "--model", MODEL, "--effort", EFFORT, "--system-prompt", system, "--json-schema", json.dumps(SCHEMA)],
+         "--model", MODEL, "--effort", EFFORT, "--system-prompt", system, "--json-schema", json.dumps(schema)],
         input=prompt, capture_output=True, text=True, timeout=WRAPPER_TIMEOUT_S,
         # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the cache at the
         # 5-minute rate, 1.25x input instead of the 1-hour 2x; one call, so nothing reads it later.
@@ -259,7 +385,7 @@ def feedback(records: list[Path], found: list[dict], rules: dict[str, str]) -> s
     flagged = [f'- rule {i}: "{f["quote"]}"' + (f' ({f["note"]})' if f.get("note") else "") for i, f in zip(ids, found)]
     cited = [rules[i] for i in dict.fromkeys(ids) if i in rules]
     return "\n".join([
-        f"A review of {' and '.join(map(str, records))} against the chat prose rules and the session's plan flagged these passages:",
+        f"A review of {' and '.join(map(str, records))} against the chat prose rules, the session's plan and what the user sees of it flagged these passages:",
         *flagged,
         *(["", "The rules they cite:", *cited] if cited else []),
         "",
