@@ -36,7 +36,7 @@ from session_checks import (
 )
 from session_page import (
     ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block, chat_path,
-    RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, write_page,
+    RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
 NOW = datetime(2026, 9, 23, 2, 30)  # the clock the page is rendered against, so two renders compare
@@ -844,7 +844,7 @@ TODO_TURNS = (
     "## Questions\n\n- [Q1] **Force-push devops #4 and #5 now?** nobody has reviewed them\n"
     "  - (a) Push now *my pick*\n    - Gives: #4 and #5 carry the rule today\n    - Costs: their old SHAs stop resolving\n"
     "  - (b) Wait for the first review\n    - Gives: a reviewer sees one history\n\n"
-    "## To do\n\n- [A1] **Review devops #3** at `4d7a3b8`\n- [A2] **Post the first #coding message** once\n  FeedbackFlow#62 is merged\n\n"
+    "## To do\n\n- [A1] **Review devops #3** at `4d7a3b8`\n\n- [A2] **Post the first #coding message** once\n  FeedbackFlow#62 is merged\n\n"
     "## Links\n\n- [The six PR texts](agent/show/lint/texts.html): Q1 leans on them\n",
     "---\ndate: 2026-10-29\nanswered:\n  A1: done\nsuperseded:\n  A2: A3\n---\n\n# devops #3 reviewed; the #coding message changed\n\n"
     "## To do\n\n- [A3] **Post one #coding message** for both changes\n  - Recap: what it says\n    - the rule\n"
@@ -863,6 +863,21 @@ def todo_session(root: Path, transcript_turns: bool) -> tuple[Path, Path]:
     if not transcript_turns:
         transcript.write_text("")
     return directory, transcript
+
+
+def test_a_write_call_that_names_no_path_writes_no_file() -> None:
+    """A call the model sent without its `file_path`, which Claude Code refused, sits in the transcript beside the ones that ran."""
+    calls = [{"type": "tool_use", "name": "Write", "input": {"content": "x"}},
+             {"type": "tool_use", "name": "Edit", "input": {"file_path": "/s/turns/01.md"}}]
+    entries = [{"type": "assistant", "timestamp": "2026-09-23T01:30:00.000Z", "message": {"content": calls}}]
+    assert [str(path) for _, path in writes(entries)] == ["/s/turns/01.md"]
+
+
+
+def test_a_prompt_with_no_time_is_none_the_page_can_place() -> None:
+    entries = [{"type": "user", "message": {"role": "user", "content": "placed"}, "timestamp": "2026-09-23T01:00:00.000Z"},
+               {"type": "user", "message": {"role": "user", "content": "unplaced"}}]
+    assert [text for _, text in said(entries)] == ["placed"]
 
 
 def test_a_to_do_waits_at_the_top_until_a_later_record_clears_it(tmp_path: Path) -> None:

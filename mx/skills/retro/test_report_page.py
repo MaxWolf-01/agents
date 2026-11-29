@@ -5,6 +5,7 @@ each entry's State in each, and the comments saved beside the page.
 Run: make test, or pytest on this file with tyro and markdown-it-py.
 """
 
+import html
 import json
 import os
 import re
@@ -223,6 +224,159 @@ def test_an_artefact_an_entry_names_is_embedded_where_it_is_an_image_or_a_page_a
         {"href": "../show/hub/index.html", "name": "show/hub/index.html", "how": "frame"},
         {"href": "../research/01-hub.md", "name": "research/01-hub.md", "how": "link"},
         {"href": "https://example.org/a.png", "name": "https://example.org/a.png", "how": "img"}]
+
+
+# A report in the shapes a run writes besides one `###` per entry: a top recommendation, a finding with no
+# area field, grouped bullets under a heading with no single id, and Dismissed lines that carry an id.
+GROUPED_FIRST = """# Workflow retro: agents
+
+Run 2026-10-12, over 2026-10-05 to 2026-10-12. ids: A9
+
+## Top recommendation
+
+Name the hub's ports first (A3).
+
+## Findings
+
+### F7 The board drops rows
+
+- **Lens**: max
+- **State**: parked until the board moves
+- **Cause and proposal**: helferline `app/board.py:12`, `:40`, and `deep/notes.md`
+
+### F8 Nobody said
+
+- **Lens**: agents
+
+## Candidates
+
+### A3, A4, A5: unchanged, low
+
+- **A3** Name the hub's ports (bloat). Still there.
+- **A4** Cut the second server, and **A5** cut its config (footguns, bloat). The second server is still
+  live.
+- a note that names no entry
+
+### Taken up as tickets
+
+- **A6** Fold the timers (architecture). **State**: taken up as fold-timers **History**: 2026-10-01 filed.
+
+## Dismissed
+
+- **A9** (seed), pausing workers on the usage limit (code lens: architecture). max: "no".
+- **Pages that explain themselves**: dismissed by max 2026-10-10, "no".
+- **Pages that explain themselves**: dismissed by max 2026-10-11, "still no".
+"""
+
+GROUPED_SECOND = GROUPED_FIRST.replace("Run 2026-10-12", "Run 2026-10-19").replace(
+    "- **A3** Name the hub's ports (bloat). Still there.\n", "").replace(
+    "- **A4** Cut the second server, and **A5** cut its config (footguns, bloat). The second server is still\n  live.\n",
+    "- **A5** cut its config (footguns, bloat).\n").replace(
+    "### Taken up as tickets\n\n", "### Taken up as tickets\n\n- **A4** Cut the second server (footguns).\n").replace(
+    "- **A9** (seed), pausing workers on the usage limit (code lens: architecture). max: \"no\".\n", "")
+
+
+@pytest.fixture
+def grouped(tmp_path: Path) -> Path:
+    """An agent repo whose report was committed at GROUPED_FIRST and is rewritten as GROUPED_SECOND."""
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    git(agent, "init", "-q")
+    commit(agent, {"retro/report.md": GROUPED_FIRST}, "retro: the first run", datetime(2026, 10, 12, 3, tzinfo=UTC))
+    (agent / "retro/report.md").write_text(GROUPED_SECOND)
+    return agent
+
+
+def rows(page: str) -> dict[str, dict[str, str]]:
+    """Each home row's area, state chip, title and lens, by its id."""
+    out = {}
+    for anchor, area, state, title, lens in re.findall(
+            r'<a class="row" id="([^"]+)"[^>]*data-area="([^"]*)" data-state="([^"]*)".*?<span class="tt">(.*?)'
+            r'(?:<span class="top"[^>]*>top</span>)?<span class="ln">([^<]*)</span>', page, re.S):
+        out[anchor] = {"area": area, "state": state, "title": re.sub(r"<[^>]+>", "", title), "lens": lens}
+    return out
+
+
+def test_a_grouped_bullet_is_an_entry_per_id_it_names_under_its_headings_state(grouped: Path) -> None:
+    (grouped / "retro/report.md").write_text(GROUPED_FIRST)
+    page, data = rendered(grouped)
+    got = rows(page)
+    assert {a: (r["title"], r["state"]) for a, r in got.items() if a.startswith("a")} == {
+        "a3": ("Name the hub's ports", "unchanged"), "a4": ("Cut the second server", "unchanged"),
+        "a5": ("cut its config", "unchanged"), "a6": ("Fold the timers", "taken up"),
+        "a9": ("pausing workers on the usage limit", "dismissed")}
+    assert data["entries"]["a5"]["group"] == "A3, A4, A5: unchanged, low"
+    assert '<li id="full-a4" class="entry"><span id="full-a5" data-alias="full-a4"></span>' in page, \
+        "the whole report holds one item for the bullet naming two entries, reached by either"
+    assert "<li><div class=\"eb\">a note that names no entry</div></li>" in page
+
+
+def test_a_dismissed_line_with_no_id_is_known_by_its_words_and_a_repeat_by_its_rank(grouped: Path) -> None:
+    """A9 ranks first, so the repeat is third in its section and second of its words."""
+    (grouped / "retro/report.md").write_text(GROUPED_FIRST)
+    page, _ = rendered(grouped)
+    assert [a for a in rows(page) if a.startswith("d-")] == ["d-pages-that-explain-themselves", "d-pages-that-explain-themselves-3"]
+
+
+def test_an_entry_named_in_the_top_recommendation_is_marked_on_its_row(grouped: Path) -> None:
+    (grouped / "retro/report.md").write_text(GROUPED_FIRST)
+    page, _ = rendered(grouped)
+    assert re.findall(r'<a class="row" id="([^"]+)"[^>]*>(?:(?!</a>).)*class="top"', page, re.S) == ["a3"]
+    assert '<h2 id="full-top-recommendation">Top recommendation</h2>' in page
+
+
+def test_a_state_that_names_no_known_state_shows_its_own_first_words(grouped: Path) -> None:
+    page, _ = rendered(grouped)
+    assert (rows(page)["f7"]["state"], rows(page)["f8"]["state"]) == ("parked until", "no state")
+
+
+def test_a_grouped_bullet_with_no_state_of_its_own_moves_by_its_headings_state_or_else_its_words(grouped: Path) -> None:
+    """A4 was live in its words under a heading naming no state, then taken up under its heading's; A5
+    names no state in either and is reworked; A3 and A9 left."""
+    page, data = rendered(grouped)
+    assert changes(page) == {"new": [], "moved": ["A4"], "reworked": ["A5"], "dropped": ["A3", "A9"],
+                             "unchanged": ["F7", "F8", "A6"]}
+    assert "live → taken up" in page
+    shown = {a: html.unescape(re.sub(r"<[^>]+>", "", data["entries"][a]["prev"])) for a in ("a3", "a9")}
+    assert shown == {"a3": "A3 Name the hub's ports (bloat). Still there.",
+                     "a9": 'A9 (seed), pausing workers on the usage limit (code lens: architecture). max: "no".'}
+
+
+@pytest.mark.parametrize("cited, areas", [
+    ("helferline `app/board.py:12`, `:40`", ["helferline", "helferline"]),
+    ("dotfiles `nix/home/tmux-save.sh:76` and dotfiles `bin/container-hub:167`", ["dotfiles", "hub"]),
+    ("`dispatch/SKILL.md:3` and `tracker.py`", ["dispatch", "tracker"]),
+    ("`deep/notes.md`, `/etc/hosts`, `README.md`", []),
+    ("`elsewhere/notes.txt` `:3` and `:4`", []),
+    ("`dispatch/SKILL.md:3`, `make`, `:9`", ["dispatch", "dispatch"]),
+])
+def test_a_cited_path_maps_to_its_area_and_a_bare_line_counts_toward_the_path_before_it(cited: str, areas: list[str]) -> None:
+    assert report_page.areas_cited(cited) == areas
+
+
+def test_a_findings_area_is_read_from_its_cause_and_proposal(grouped: Path) -> None:
+    page, _ = rendered(grouped)
+    assert rows(page)["f7"]["area"] == "helferline"
+    assert 'title="Area, read from the paths it cites: helferline ×2"' in page
+
+
+def test_a_report_in_no_git_repo_renders_with_no_changes_and_says_so_as_text(tmp_path: Path, monkeypatch) -> None:
+    """A retro's first run: the report has no committed version to compare against, and nothing dismissed."""
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    (tmp_path / "retro").mkdir()
+    (tmp_path / "retro/report.md").write_text(SECOND.split("## Dismissed")[0])
+    page, data = rendered(tmp_path)
+    assert 'class="changes"' not in page and '<h2 class="sec">Dismissed' not in page and data["entries"]["f1"]["line"] == [["2026-10-19", "taken up as faster-suite"]]
+    assert report_page.changes_text(tmp_path / "retro/report.md") == "No earlier committed version of the report differs from it.\n"
+
+
+def test_the_script_prints_what_changed_or_given_a_page_writes_it(agent: Path) -> None:
+    script = Path(report_page.__file__)
+    printed = subprocess.run([str(script), str(agent / "retro/report.md")], capture_output=True, text=True, timeout=120)
+    assert printed.returncode == 0 and printed.stdout.startswith("Since 2026-10-12:\n- New: F3")
+    page = agent / "retro/page.html"
+    wrote = subprocess.run([str(script), str(agent / "retro/report.md"), str(page)], capture_output=True, text=True, timeout=120)
+    assert wrote.returncode == 0 and '<a class="row" id="f3"' in page.read_text()
 
 
 # The page in headless Chromium, served as the container hub serves it: `/.health` says it saves, and a

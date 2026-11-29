@@ -182,8 +182,7 @@ def account_name(directory: Path) -> str:
     `<x>` for ~/.claude-<x>. Empty for a directory under neither (a session's directory still in
     its agent repo)."""
     try:
-        if held := (directory / ACCOUNT).read_text().strip():
-            return held
+        return (directory / ACCOUNT).read_text().strip()
     except FileNotFoundError:
         pass
     if directory.parent.name != PAGES:

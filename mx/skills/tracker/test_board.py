@@ -341,9 +341,11 @@ def test_a_done_ticket_another_tree_waits_on_is_drawn_as_its_context(tmp_path: P
     ticket(root / "cleanup.md", "proposed", parent="base")
     ticket(root / "top.md", "open")
     ticket(root / "uses-storage.md", "open", parent="top", blocked_by=["storage"])
+    ticket(root / "lone.md", "open")
     read = list(load(root).values())
     assert tree_graph(read, "base") is None  # nothing within base waits on anything
     parts = board_graph(read)
+    assert [f["name"] for f in parts["trees"]] == ["base", "top"], "a tree no edge reaches has no part"
     lines = "\n".join(line for f in parts["trees"] for n in f["nodes"] for line in n["lines"])
     assert 'storage"]:::ghost' in lines
     assert "cleanup" not in lines
@@ -2705,6 +2707,27 @@ def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_with
     monkeypatch.setattr(board, "starts", lambda: None)
     monkeypatch.setattr(board.time, "sleep", lambda _: pytest.fail("a second pass ran on code that changed under the first"))
     assert board.watch(watching, tracker, repo, out).seen.snapshot, "handed on without the pass it was in"
+
+
+def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watcher_hands_on(
+    repo: Path, tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An editor saving a module twice in a row: the first save starts, but what is on disk is the second."""
+    out = tmp_path / "board.html"
+    render(tracker, repo, out)
+    module = tmp_path / "tracker.py"
+    watching = board.Watch(Seen(), board.Briefer(repo, out), code=board.on_disk([module]))
+    module.write_text("FIELDS = ('status',)\n")
+    tried: list[str] = []
+
+    def starts() -> None:
+        tried.append(module.read_text())
+        if len(tried) == 1:
+            module.write_text("FIELDS = ('status', 'repos')\n")
+    monkeypatch.setattr(board, "starts", starts)
+    monkeypatch.setattr(board.time, "sleep", lambda _: None)
+    board.watch(watching, tracker, repo, out)
+    assert tried == ["FIELDS = ('status',)\n", "FIELDS = ('status', 'repos')\n"]
 
 
 def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing_schedule(

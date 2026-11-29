@@ -101,6 +101,14 @@ def test_only_a_prompt_starts_the_file(directory: Path, run: Callable[..., None]
     assert live(directory) is None
 
 
+def test_an_event_the_hook_has_no_step_for_leaves_the_file_as_it_was(directory: Path, run: Callable[..., None]) -> None:
+    """What a registration in hooks.json beyond the four the hook handles would send it."""
+    run("UserPromptSubmit", prompt="go")
+    run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
+    run("PostToolUse", tool_name="Read", tool_input=READ, tool_use_id="b", tool_response="x")
+    assert lines(directory) == [("read", "/repo/page.js", "", False, False)]
+
+
 @pytest.mark.parametrize("why", ["subagent", "no directory"])
 def test_calls_nobody_reads_live_are_left_alone(why: str, registry: Path, run: Callable[..., None]) -> None:
     directory = pages_directory(registry.parent, SESSION)

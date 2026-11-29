@@ -23,7 +23,7 @@ Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 
 ## Coverage
 
-Where the project measures it (`make coverage`), a change reaches its review with every line the fast suite can run, run. A line no clean, fast test reaches is a finding about the code: the time, network, disk or process it reaches for is passed in, however large that refactor is. An exclusion is for a line the measurement cannot see, and names the test that holds it.
+Where the project measures it (`make coverage`), a change reaches its review with every line and every branch the fast suite can run, run. A line no clean, fast test reaches is a finding about the code: the time, network, disk or process it reaches for is passed in, however large that refactor is. An exclusion is for a line the measurement cannot see, and names the test that holds it.
 
 ## The seam
 
