@@ -501,6 +501,12 @@ def test_an_accept_merges_nothing_a_parents_accept_merged_into_the_branch_out() 
     assert accept(history, repos=()) == []
 
 
+def test_a_merge_with_nothing_left_to_merge_asks_no_review_of_the_ticket() -> None:
+    """`review --merge` on a round whose code merged already, or that has none, goes on to the
+    landing, which says what the ticket's status allows."""
+    assert accept(accepting(code_main="merged", Backend_development="merged"), status="claimed") == []
+
+
 def test_an_accept_merges_nothing_in_a_repo_with_no_ticket_branch() -> None:
     history = accepting()
     del history.repos["Backend"].refs["ticket/warm-preset"]
@@ -532,11 +538,11 @@ def test_the_help_states_every_subcommand(capsys: pytest.CaptureFixture[str]) ->
 
 
 def test_a_refused_decision_is_said_and_exits_1(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    world = {"tickets": [{"slug": "warm-preset", "status": "claimed", "repos": [], "gh": []}],
+    world = {"tickets": [{"slug": "warm-preset", "status": "review", "repos": ["Helix"], "gh": []}],
              "repos": {}, "code": "/p/lamp", "agent": "/p/lamp/agent", "onto": {}}
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(world)))
     assert landing.main(["accept", "warm-preset"]) == 1
-    assert capsys.readouterr().err == "dispatch: warm-preset is claimed, not in review, so nothing is merged\n"
+    assert capsys.readouterr().err == "dispatch: warm-preset's repos: names Helix, which `tracker repos` does not list; nothing is merged\n"
 
 
 # The adapters to what dispatch asks outside itself, each refusing as its command does.
