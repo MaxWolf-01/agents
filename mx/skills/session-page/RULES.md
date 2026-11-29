@@ -10,8 +10,6 @@ A turn that delivers something, in order:
 2. **The session record**, with the first turn record: `session.md`, its H1 alone, naming the session's subject as an email subject line does (the area of the project and the things worked on, by name). Rewrite the H1 when the session's scope moves; it is reviewed with that turn's record.
 3. **The turn record**, below, written with the Write tool, since the page pairs the record with the user's message by that call. Revise it where a finding holds, and end the turn once it is final, with nothing after it in the chat: the record carries everything the user needs, a call under Questions, a thing to do under To do, an artifact under Links, and the page's tasks hold what waits on the user until it clears.
 
-A question still open when the session ends moves to a ticket, since every question on the board belongs to one: a grilling's as the child tickets `/mx:grilling` files, any other as a question on the ticket it concerns (`/mx:tracker`), or as a proposed ticket where no ticket holds it.
-
 Everything put to the user is a session `Qn`, a worker's or a ticket's question too, written for what the user knows now, with a `- Ticket: <slug> D3` sub-item naming the ticket it was asked for; a ticket's `Dn`s are its audit log and specification, read by agents. Record the user's answer to such a `Qn` on its ticket (`/mx:tracker`, Questions: `tracker rule`); the `Qn` clears with the answer, or once the ticket records the ruling.
 
 ## The turn record
