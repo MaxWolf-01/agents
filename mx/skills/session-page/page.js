@@ -702,9 +702,6 @@ const write = async (text, el) => {
   }
   if (el) copied(el)
 }
-const resume = document.getElementById("resume")
-const copy = () => write(resume.dataset.cmd, resume)
-resume.addEventListener("click", copy)
 const id = document.getElementById("session-id")
 id.addEventListener("click", () => write(id.dataset.copy, id))
 // a code block's button copies its code short of the newline that ends it, so a command pasted
@@ -817,7 +814,6 @@ document.addEventListener("keydown", (e) => {
     case "r": if (waiting) openReview(); break
     case "Enter": if (focused && focused.matches("details")) focused.open = !focused.open; break
     case "o": { const open = !turns.every((t) => t.open); turns.forEach((t) => (t.open = open)); break }
-    case "R": copy(); break
     case "y": copyTurn(focused || blocks[0]); break
     case "Y": if (blocks.length) { write(sources.session); say("copied the session as markdown") } else say("no turn yet"); break
     case "c": { const el = copyableAt(); if (el) write(copyText(el), el); else say("no link or code under the pointer"); break }

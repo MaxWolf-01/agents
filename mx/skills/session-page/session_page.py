@@ -17,8 +17,7 @@ whatever started claude named it (`note_account`). A directory inside an agent r
 as that commit leaves it, reads the same without `agent-repo`, and names no account. Any of the
 records may be missing: a session's first turns are often chat turns alone, and `session.md` comes
 with the first record. The page shows the
-title, links to the pages of the sessions before and after it across a handoff, the resume
-command, the questions no later turn answered or superseded and the tickets' questions a turn put
+title, links to the pages of the sessions before and after it across a handoff, the questions no later turn answered or superseded and the tickets' questions a turn put
 to the user that their tickets hold open, then the turns newest first,
 each with the user's messages it answered and what other sessions sent meanwhile, read from the
 transcript.
@@ -37,7 +36,6 @@ import itertools
 import json
 import os
 import re
-import shlex
 import shutil
 import sys
 import textwrap
@@ -236,7 +234,7 @@ def agent_repo_of(directory: Path) -> Path | None:
 
 
 def render_session(directory: Path, transcript: Path, now: datetime | None = None) -> str:
-    """The session page for `directory`: its title and resume command, the questions waiting on
+    """The session page for `directory`: its title, the questions waiting on
     the user (`open_questions`), then the turns newest first.
 
     `now` is the clock the page is rendered against, the machine's by default; a check pins it so
@@ -258,8 +256,8 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     a tool call there only after the call's PostToolUse hooks have run.
 
     Where there is no `session.md` yet, the title is the one Claude Code keeps for the session
-    (`claude_title`); where it names no `repo`, the resume command changes to the directory the
-    session started in.
+    (`claude_title`); where it names no `repo`, the repo is the directory the session started
+    in.
 
     Raises RecordError where a record does not parse.
     """
@@ -615,7 +613,7 @@ class Session:
     """A session's directory, read: `session.md` where there is one, and the records in it, oldest first."""
 
     id: str
-    repo: Path  # where the resume command changes to
+    repo: Path  # the repo the session runs in, named in the bar
     title: str  # session.md's H1, or Claude Code's title for the session where there is no session.md
     root: Path  # the repo root the directory sits under, which a record's paths are from
     directory: Path  # the session's own, which holds its records
@@ -1435,7 +1433,6 @@ KEYS = [
     ("Tab", "hand the keys to the open tool calls and back; there j k walk them, o Enter open one, g g G first, last"),
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
     ("Y", "copy the whole session's markdown"),
-    ("R", "copy the resume command"),
     ("c", "copy the link or code under the pointer"),
     ("?", "this list"),
     ("Ctrl Alt", "held: each control's key, over it"),
@@ -1558,7 +1555,6 @@ class View:
     todos: tuple[tuple[Turn, ToDo], ...]  # open_todos
     looks: tuple[tuple[Turn, Shown], ...]  # to_look_at
     span: str  # the dates the turns fall on: one, or the first and the last; empty with no turn
-    resume: str  # the command that resumes the session
 
     @property
     def column(self) -> tuple[Row, ...]:
@@ -1583,7 +1579,6 @@ def view(session: Session) -> View:
         todos=tuple(open_todos(session)),
         looks=tuple(to_look_at(session)),
         span="" if not dates else dates[0] if len(dates) == 1 else f"{dates[0]} to {dates[-1]}",
-        resume=f"cd {shlex.quote(str(session.repo))} && claude --resume {session.id}",
     )
 
 
@@ -1648,11 +1643,11 @@ def assemble(v: View, now: datetime) -> str:
 </header>
 <main class="panes">
   <div class="left">
-    <section class="intro">
-      <h1 class="v-title">{title}</h1>{handoffs(session)}
-      <p class="v-meta">{turns} turn{'s' * (turns != 1)} · {f"{esc(v.span)} · " if v.span else ""}<span class="nowrap">rendered {f"{now:%H:%M}" if v.span.endswith(f"{now:%Y-%m-%d}") else f"{now:%Y-%m-%d %H:%M}"}</span> · <button class="resume" id="resume" data-cmd="{esc(v.resume)}" aria-keyshortcuts="R" title="copy: {esc(v.resume)}">copy resume command</button></p>
-    </section>
     <div class="pane" id="turns-pane">
+      <section class="intro">
+        <h1 class="v-title">{title}</h1>{handoffs(session)}
+        <p class="v-meta">{turns} turn{'s' * (turns != 1)} · {f"{esc(v.span)} · " if v.span else ""}<span class="nowrap">rendered {f"{now:%H:%M}" if v.span.endswith(f"{now:%Y-%m-%d}") else f"{now:%Y-%m-%d %H:%M}"}</span></p>
+      </section>
       <section class="turns" aria-label="turns">
         {body}
       </section>
