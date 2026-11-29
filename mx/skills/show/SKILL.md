@@ -1,11 +1,11 @@
 ---
 name: show
-description: "Show, don't tell, in the house style: the artifacts that make a thing visible (a figure, a diagram, a demo, an explainer page), and the one look of everything of max's that renders (palette, type, parts, the Tailwind mapping). Load before building or styling any UI, page, app, tool, board, report, figure or HTML artefact of max's; when writing a ticket's Decisions or an ADR; when work lands for the user's ruling; when a turn changes something the user looks at or explains how something works or fits; when someone asks for a demo, the house style, the palette, or a look like mwolf.dev; or when another skill needs an artifact."
+description: "Show, don't tell, and the house style: the artifacts that make a thing visible (a figure, a diagram, a demo, an explainer page), and the default look of anything of max's that renders (palette, type, how a UI behaves, parts, the Tailwind mapping). Load before building or styling any UI, page, app, tool, board, report, figure or HTML artefact of max's; when writing a ticket's Decisions or an ADR; when work lands for the user's ruling; when a turn changes something the user looks at or explains how something works or fits; when someone asks for a demo, the house style, the palette, or a look like mwolf.dev; or when another skill needs an artifact."
 ---
 
 # Show
 
-A thing is understood in front of a render: the reader sees what it is and what it does, whether ruling on it, grilling it, reviewing it or learning how it works. Everything of max's that renders, an explanation or a tool, wears one look, the house style.
+A thing is understood in front of a render: the reader sees what it is and what it does, whether ruling on it, grilling it, reviewing it or learning how it works. Anything of max's that renders, an explanation or a tool, wears the house style unless it has a reason to look otherwise.
 
 ## The file for the job
 
