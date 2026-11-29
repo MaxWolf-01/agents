@@ -1,3 +1,20 @@
+## 1.0.153
+
+- render-lint asks Chromium what a reader sees of each text
+  The page checker that reports clipped and overlapping text now asks the browser which parts of each text it paints, by hit-testing points over it, instead of working out clips from CSS rules. It now handles boxes that paint past their edge (`overflow-clip-margin`), text the pointer passes through, and transparent overlays. It measures each cut to the pixel. It treats text that a modal dialog leaves behind, or that the page makes inert, as hidden.
+- A forked session's page links to the session it forks
+  When a session is a fork of one pulled from another host, its session page now shows a "forks" line under the title, beside the previous and next handoff links. The line gives the forked session's title (or its short id) and host, and links to the copy of its page that the forking host keeps. A missing, unparseable or relative-path fork record leaves the line out. When the session ends, the fork record is committed with its other records. A fork quit before writing anything commits nothing.
+- A parent's accept finds its tree's branches in the listed repos
+  Accepting a parent ticket whose work was built only in separate listed repos, with nothing in the main code repo, used to fail because the tracker demanded the parent's branch in the code repo. Now it looks for that branch in the code repo and in every listed repo any ticket of the tree names, and accepts once at least one holds it and each holding repo has merged it. Repos are now picked up when named only in a recorded diff range, which covers a child whose branch was deleted after merging. Refusals name the repo still unmerged.
+- The README figures re-render only where a source changed
+  The script that renders the README's figures now redraws only the figures that need it: a PNG is missing, it has no record of its sources, or a source changed. The renderer script now counts as a source, so editing it redraws every figure. It writes records only after a figure's images are done, so an interrupted run picks up next time. The board screenshot builder now exits with an error when `diffview` is missing, where it used to build partial shots and delete the review-page image. It also builds each time in a fresh directory, which it keeps and prints, where it used to wipe a fixed one.
+- A refused push names the host's reason, and workers check a base out detached
+  When a spawn or push to a remote host fails, dispatch now passes the host's git output through and names the reason the host gave, such as "branch is currently checked out." The old message wrongly said the host had no base branch to cut from. Workers are now told to check out branches they don't own as detached worktrees. A worktree on the branch itself makes that host's repo refuse every push of the branch, including later spawns.
+- A check holds that board --watch stops on TERM, its model run included
+  This adds only a test, with no behaviour change. It starts the tracker board's watcher and stops it the way the job runner's stop command does, by sending TERM to the watcher's process group. The watcher must exit within five seconds, and so must the model run it started for its briefing. That run sits in a separate process group because `timeout` launches it, so it is the likeliest to be left running and keep a session open on a shared host.
+- The dispatch checks share one uv environment for the tracker
+  The dispatch tool's test setup no longer copies the tracker script into each test's scratch directory. It writes a small shell wrapper that runs the original script instead. The tool that runs the script (uv) builds one environment per script path, so every copy installed a fresh environment for each test. A helper file the setup used to copy alongside the tracker is no longer copied.
+
 ## 1.0.152
 
 - The session page's title scrolls away with the turns, and its copy-resume button is gone
