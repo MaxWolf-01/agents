@@ -31,8 +31,8 @@
 #                 prints the run's probe line once it ends. Exit 0 exited; 1
 #                 gone, or the host unreachable for two minutes; 2 worklog
 #                 silent for --stall; 5 --deadline passed. The worker runs on.
-# fetch <slug>    brings every ticket/<slug> branch of the run here, over an
-#                 earlier fetch. Exit 1: a branch did not come (named).
+# fetch <slug>    brings every ticket/<slug> branch of the run here. Exit 1,
+#                 none moved: one is missing or drops a local commit.
 # push            pushes this branch, and each run's listed bases, to every host
 #                 with a run of it. Exit 1: a host refused (named); the rest
 #                 have it.
@@ -300,7 +300,12 @@ stage() { # <host> [setup-command]
         copy_to "$h" "$scratch" "${files[@]}" || die "copy into $scratch failed"
         run bash "$scratch/dispatch-ctl" init "$repo" "$base" "$repo_root" "$(dirname "$repo_root")" "$agent_top" "$agent_base" || die "init failed"
     else
-        run on_host "$h" mkdir -p "$scratch" || die "cannot reach $h"
+        # A locked host fails here, before anything is written: its login lands in `/`.
+        if ! run on_host "$h" mkdir -p "$scratch"; then
+            host_gap "$h"
+            [ $? -ne 3 ] || die "$h: $(locked_said "$h")"
+            die "cannot reach $h"
+        fi
         copy_to "$h" "$scratch" "${files[@]}" || die "copy to $h:$scratch failed"
         # The empty three take the host's defaults for its bare repos and worktree dir.
         run on_host "$h" bash "$scratch/dispatch-ctl" init "$repo" "$base" "" "" "" "$agent_base" || die "init on $h failed"
@@ -356,6 +361,22 @@ push_named() { # <host> <what> <top> <remote> <refspec>
     why=$(sed -n 's/^ ! \[[^]]*\] .* (\(.*\))$/\1/p' <<< "$said" | head -1)
     echo "dispatch: pushing $2 to $1 failed: ${why:-the lines above say why}" >&2
     return 1
+}
+
+# Pushes each ticket/<slug> branch this machine holds, in the code, agent and listed repos, to
+# <host>, so a spawn there starts on it. The push moves the remote-tracking ref, which a fetch reads
+# as the tip last fetched (`fetched_over`). Never forced: a host whose branch is ahead, or out in a
+# worktree there at another tip, refuses. Reads `ticket_repos` (`stage_listed`).
+push_branches() { # <host> <slug>
+    is_here "$1" && return 0
+    local at top branch=ticket/$2
+    for at in code agent "${ticket_repos[@]}"; do
+        top=$(repo_at "$at")
+        git -C "$top" show-ref --verify -q "refs/heads/$branch" || continue
+        push_named "$1" "$branch of the $at repo" "$top" "$(remote_of "$at" "$1")" "$branch:refs/heads/$branch" && continue
+        echo "dispatch: a host whose branch is ahead wants \`dispatch fetch $2\` first. One with it out in a worktree at another tip wants \`dispatch ctl cleanup $2\`, once fetched." >&2
+        return 1
+    done
 }
 
 # A listed repo's path inside the project, and so in a worker's worktree; nothing for one outside
@@ -456,23 +477,44 @@ prompt() {
 
 message_of() { echo "$state/prompts/$base/prompt-$1.md"; } # <name>
 
-# The probe of every host this branch has a run on, each line prefixed with its host; a host
-# that does not answer is said on stderr. The sweep's lines go to stderr too.
+# The probe of every host this branch has a run on, each line prefixed with its host: a line per run
+# the record names there: `locked` for each on a host whose home is locked (`host_gap`), `gone` for
+# each the host holds no trace of. A host that does not answer is said on stderr, as are the sweep's lines.
 probe_all() {
+    local h out said gap slug
     sweep >&2
     hosts=$(hosts_used)
     [ -n "$hosts" ] || die "no run recorded for $base; nothing has been spawned from here"
     rc=0
     for h in $hosts; do
-        if out=$(on_host "$h" bash "$(scratch_dir "$h")/dispatch-ctl" probe 2>&1); then
-            printf '%s\n' "$out" | sed "s|^|$h  |"
-        else
-            echo "$h  unreachable, or dispatch-ctl failed there: $out" >&2
-            rc=1
+        out=$(on_host "$h" bash "$(scratch_dir "$h")/dispatch-ctl" probe 2>&1)
+        said=$? gap=0
+        if [ "$said" -ne 0 ]; then
+            [ "$said" -eq 255 ] || { host_gap "$h"; gap=$?; }
+            case $gap in
+                3) for slug in $(runs_on "$h"); do echo "$h  dispatch-$repo-$slug locked  ($(locked_said "$h"))"; done
+                   continue ;;
+                4) out= ;;
+                *) echo "$h  unreachable, or dispatch-ctl failed there: $out" >&2; rc=1; continue ;;
+            esac
         fi
+        [ -z "$out" ] || printf '%s\n' "$out" | sed "s|^|$h  |"
+        for slug in $(runs_on "$h"); do
+            grep -q "^dispatch-$repo-$slug " <<< "$out" ||
+                echo "$h  dispatch-$repo-$slug gone  ($h holds no trace of the run: its home was emptied or lost)"
+        done
     done
     return $rc
 }
+
+# Why a host that answers ssh has no probe to give: 3 its home is not there, which is how a host
+# whose /home stays encrypted after a boot reads until it is unlocked; 4 its scratch dir holds no
+# dispatch-ctl, its home emptied or lost since the run was spawned; 0 neither, the probe itself
+# failed. Anything else is ssh's own exit.
+host_gap() { # <host>
+    on_host "$1" sh -c 'test -d "$HOME" || exit 3; test -f "$1" || exit 4' sh "$(scratch_dir "$1")/dispatch-ctl"
+}
+locked_said() { echo "its /home is locked: \`hosts unlock ${1#*@}\` opens it, and nothing is spawned or resumed there till then"; } # <host>
 
 ctl() {
     case ${1:-} in -h|--help|"") exec bash "$skill/dispatch-ctl" --help ;; esac
@@ -499,7 +541,8 @@ ctl() {
                 spawn)   stages=1 pushes=1 carries=1 ;;
                 # Staged too, so the round runs this version's scripts.
                 resume)  stages=1 carries=1 ;;
-                cleanup) forgets=1 ;;
+                # Staged, so a host that lost its scratch dir with the run can still forget it.
+                cleanup) stages=1 forgets=1 ;;
             esac ;;
     esac
     # A `needs-user` ticket is refused here, as the host reads no ticket.
@@ -583,6 +626,7 @@ ctl_on() { # <host> <dispatch-ctl args...>
     if [ -n "$pushes" ]; then
         push_to "$host" || die "$name is not spawned: $host did not take this branch's tip, as the lines above say"
         stage_listed "$host" "$name" || die "$name is not spawned: $host did not take the base of a listed repo, as the lines above say"
+        push_branches "$host" "$name" || die "$name is not spawned: $host did not take its ticket branches, as the lines above say"
         record_run "$name" "$host"
     fi
     if [ -n "$carries" ]; then
@@ -628,8 +672,9 @@ fetch() {
     fetch_round "$1"
 }
 
-# Force-fetches every ticket/<slug> branch of the run on `host`, since a resumed worker may rebase
-# them; reads <slug> from `tracked`.
+# Fetches every ticket/<slug> branch of the run on `host`, moving each local one to the host's tip,
+# rebased or not, unless that drops a commit made here since the last fetch (`fetched_over`), when
+# none moves. Reads <slug> from `tracked`.
 fetch_round() { # <slug>
     local branch=ticket/$1 names at name
     ticket_listed "$1"
@@ -649,12 +694,66 @@ fetch_round() { # <slug>
             echo "dispatch: $1's repos: no longer names $name, whose $branch $host still holds, so it is fetched too" >&2
             names+=("$name")
         done
-        for at in "${names[@]}"; do
-            run git -C "$(repo_at "$at")" fetch -q "$(remote_of "$at" "$host")" "+$branch:$branch" ||
-                die "fetching $branch from $host into $(repo_at "$at") failed"
-        done
+        fetched_over "$branch" "${names[@]}"
     fi
     pull_runs "$host"
+}
+
+# The fetch of <branch> from `host` into each repo named. The host's tip lands at the remote-tracking
+# ref, which records the tip last fetched (or pushed, `push_branches`). A local branch the host's tip
+# is behind stays where it is; any other moves to that tip, unless it holds a commit neither the tip
+# nor the last one holds, which was made here and would be dropped. Any such: every ref is put back,
+# the commits named, exit 1.
+fetched_over() { # <branch> <repo name...>
+    local branch=$1 at top mark tip made lost=
+    shift
+    local -A last=() fetched=() onto=() had=()
+    for at; do
+        top=$(repo_at "$at") mark=refs/remotes/$(remote_of "$at" "$host")/$branch
+        # Before any ref moves, as `git branch -f` cannot move a branch out in a worktree.
+        ! git -C "$top" worktree list --porcelain | grep -qxF "branch refs/heads/$branch" ||
+            { put_back; die "$branch is out in a worktree of $top here, so no branch was fetched; \`git worktree list\` there names it"; }
+        last[$at]=$(git -C "$top" rev-parse -q --verify "$mark")
+        run git -C "$top" fetch -q "$(remote_of "$at" "$host")" "+$branch:$mark" ||
+            { put_back; die "fetching $branch from $host into $top failed"; }
+        fetched[$at]=$(git -C "$top" rev-parse "$mark")
+        if ! tip=$(git -C "$top" rev-parse -q --verify "refs/heads/$branch"); then
+            onto[$at]=${fetched[$at]} had[$at]=
+        elif git -C "$top" merge-base --is-ancestor "${fetched[$at]}" "$tip"; then
+            [ "$tip" = "${fetched[$at]}" ] || echo "dispatch: $branch in $top is ahead of $host's, which lacks what was committed here, so it stays" >&2
+        else
+            onto[$at]=${fetched[$at]} had[$at]=$tip
+            made=$(git -C "$top" log --format='    %h %s' "$tip" "^${fetched[$at]}" ${last[$at]:+"^${last[$at]}"})
+            [ -z "$made" ] || lost+="  in $top, whose branch on $host is at $(git -C "$top" rev-parse --short "${fetched[$at]}"):"$'\n'"$made"$'\n'
+        fi
+    done
+    if [ -n "$lost" ]; then
+        put_back
+        die "$branch on $host lacks commits made here since its last fetch, so no branch moved:
+$lost""keep them by merging the host's tip into $branch here, then \`dispatch ctl cleanup\` there and a spawn, which pushes it; or let them go with \`git branch -f $branch <the host's tip>\` in that repo"
+    fi
+    local -a moved=()
+    for at in "${!onto[@]}"; do
+        if ! run git -C "$(repo_at "$at")" branch -q -f "$branch" "${onto[$at]}"; then
+            put_back "${moved[@]}"
+            die "moving $branch in $(repo_at "$at") to ${onto[$at]} failed, so every branch and ref is back where it was"
+        fi
+        moved+=("$at")
+    done
+}
+
+# Puts back each remote-tracking ref `fetched_over` moved, and each local branch named, as they were
+# before. Reads `fetched_over`'s `fetched`, `last`, `had`, `branch` and `host`, its one caller.
+put_back() { # [<repo name whose branch moved>...]
+    local at top mark
+    for at in "${!fetched[@]}"; do
+        top=$(repo_at "$at") mark=refs/remotes/$(remote_of "$at" "$host")/$branch
+        if [ -n "${last[$at]}" ]; then git -C "$top" update-ref "$mark" "${last[$at]}"; else git -C "$top" update-ref -d "$mark"; fi
+    done
+    for at; do
+        top=$(repo_at "$at")
+        if [ -n "${had[$at]}" ]; then git -C "$top" branch -q -f "$branch" "${had[$at]}"; else git -C "$top" branch -q -D "$branch"; fi
+    done
 }
 
 # Appends a remote host's new model-runs lines here; a run on this machine already writes its own.
@@ -855,7 +954,6 @@ retire() { # <slug> <its parent ticket, or nothing> [<listed repo its repos: nam
         pull_runs "$h"
         forget_run "$1"
     fi
-    # A cleanup on this machine has deleted these already.
     for at in code agent; do
         tip=$(git -C "$(repo_at "$at")" rev-parse -q --verify "refs/heads/ticket/$1") || continue
         landed "$at" "$tip" ||

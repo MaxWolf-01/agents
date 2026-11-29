@@ -6,7 +6,7 @@
 #
 # spawn <slug> <model> [session-id] [--effort <level>] [--cpu-weight <n>]
 #       [--repo <name> <base> <place> <git-dir>]...
-#                 cuts the ticket's missing branches and worktrees, sets a new
+#                 checks out or cuts the ticket's branches, sets a new
 #                 worktree up, updates claude, and starts the worker in the
 #                 tmux session dispatch-<repo>-<slug> on `dispatch prompt`'s
 #                 message. --cpu-weight, 100 to 10000, weighs the worker
@@ -32,9 +32,9 @@
 #                 the status line and the worklog's last lines, default 20.
 # cleanup <slug> [--force]
 #                 kills the pane and the worker's `job`s, removes the ticket's
-#                 worktrees and branches, forgets the run. Exit 1, nothing
-#                 touched: the worktree holds a repo no spawn cut or an
-#                 uncommitted change; --force deletes them.
+#                 worktrees and bare-repo branches, forgets the run. Exit 1,
+#                 nothing touched: the worktree holds a repo no spawn cut or
+#                 an uncommitted change; --force deletes them.
 # init, bare      staging, which `dispatch` runs.
 # A host needs git, tmux and jq; init also curl, and spawn a logged-in claude.
 #
@@ -185,9 +185,8 @@ init() {
 }
 
 checkout() {
-    listed_free || exit 1
-    run git -C "$git_dir" worktree add "$worktree" -b "$branch" "$base" || exit 1
-    run git -C "$agent_dir" worktree add "$agent_worktree" -b "$branch" "$agent_base" || exit 1
+    worktree_on "$git_dir" "$worktree" "$base" || exit 1
+    worktree_on "$agent_dir" "$agent_worktree" "$agent_base" || exit 1
     # Before the setup, which may build what a nested repo holds.
     cut_listed || { remove_worktrees; die "could not cut $branch in a listed repo of $slug"; }
     if ! set_up; then
@@ -198,22 +197,29 @@ checkout() {
     deletable > "$set_up_record"
 }
 
-# Fails when a listed repo still to be cut already has <branch>, which is somebody else's: an
-# unwound spawn deletes every branch in the record, so it must have cut them all.
-listed_free() {
-    [ -f "$repos_record" ] || return 0
-    while IFS=$'\t' read -r -u 3 held dir _ at; do
-        cut_at "$dir" "$at" || ! git -C "$dir" show-ref --verify -q "refs/heads/$branch" ||
-            { echo "dispatch-ctl: $held already has $branch in $dir, which this spawn did not cut" >&2; return 1; }
-    done 3< "$repos_record"
+# A worktree of <git dir> at <worktree> on <branch>: the branch where it exists, else cut from
+# <base>. --no-track keeps a branch cut from origin/<base> off the project's remote.
+worktree_on() { # <git dir> <worktree> <base>
+    if git -C "$1" show-ref --verify -q "refs/heads/$branch"; then
+        run git -C "$1" worktree add "$2" "$branch"
+    else
+        run git -C "$1" worktree add --no-track "$2" -b "$branch" "$3"
+    fi
 }
 
-# Cuts each listed repo's worktree the record names that is not cut yet. --no-track keeps a
-# branch cut from origin/<base> off the project's remote.
+# Deletes <branch> in <git dir> where that is a bare repo, a copy the orchestrator pushes and
+# fetches. A checkout's is the orchestrator's own, on its machine, and the only copy: it stays.
+drop_branch() { # <git dir>
+    [ "$(git -C "$1" rev-parse --is-bare-repository)" = true ] || return 0
+    git -C "$1" show-ref --verify -q "refs/heads/$branch" || return 0
+    run git -C "$1" branch -D "$branch"
+}
+
+# Gives each listed repo the record names a worktree, where it has none yet.
 cut_listed() {
     [ -f "$repos_record" ] || return 0
     while IFS=$'\t' read -r -u 3 _ dir from at; do
-        cut_at "$dir" "$at" || run git -C "$dir" worktree add --no-track "$at" -b "$branch" "$from" || return 1
+        cut_at "$dir" "$at" || worktree_on "$dir" "$at" "$from" || return 1
     done 3< "$repos_record"
 }
 
@@ -321,7 +327,7 @@ spawn() {
     find_plugin
     [ -n "${resuming:-}" ] || relist
     if [ -d "$worktree" ]; then
-        { listed_free && cut_listed; } || die "could not cut $branch in a listed repo of $slug"
+        cut_listed || die "could not cut $branch in a listed repo of $slug"
     else
         checkout
     fi
@@ -428,7 +434,8 @@ wait_() {
 }
 
 probe() {
-    [ -f "$manifest" ] || die "no manifest; nothing spawned from $here"
+    # No manifest is no run: a scratch dir staged again after its host lost it.
+    [ -f "$manifest" ] || return 0
     # The last manifest line per name is its current run.
     tac "$manifest" | awk -F'\t' '!seen[$1]++' | while IFS=$'\t' read -r name run_id worktree run_runner _; do
         state_line "$name" "$run_id" "${run_runner:-$runner}"
@@ -574,18 +581,17 @@ remove_jobs() {
     done
 }
 
-# Removes a listed repo's worktree and branch where this host cut them; with no worktree the
-# branch is somebody else's (listed_free) and stays.
+# Removes a listed repo's worktree where this host cut it, and its branch (`drop_branch`); with no
+# worktree the branch was never in this run, and stays.
 drop_listed() { # <git dir> <worktree>
     cut_at "$1" "$2" || return 0
     run git -C "$1" worktree remove --force "$2"
-    git -C "$1" show-ref --verify -q "refs/heads/$branch" && run git -C "$1" branch -D "$branch"
-    return 0
+    drop_branch "$1"
 }
 
-# Removes the ticket's worktrees and branches, nested ones first; the bare repos stay. --force,
-# for the setup's untracked files. -D, as a ticket branch never merges on this host: safe only
-# because the orchestrator has fetched both branches before a cleanup runs.
+# Removes the ticket's worktrees and branches (`drop_branch`), nested ones first; the bare repos
+# stay. --force, for the setup's untracked files. -D, as a ticket branch never merges on this host
+# and only a host's bare copy is deleted: what it holds that the orchestrator never fetched goes too.
 remove_worktrees() {
     if [ -f "$repos_record" ]; then
         while IFS=$'\t' read -r -u 3 _ dir _ at; do drop_listed "$dir" "$at"; done 3< "$repos_record"
@@ -593,10 +599,9 @@ remove_worktrees() {
     fi
     rm -f "$set_up_record"
     [ -d "$agent_worktree" ] && run git -C "$agent_dir" worktree remove --force "$agent_worktree"
-    git -C "$agent_dir" show-ref --verify -q "refs/heads/$branch" && run git -C "$agent_dir" branch -D "$branch"
+    drop_branch "$agent_dir"
     [ -d "$worktree" ] && run git -C "$git_dir" worktree remove --force "$worktree"
-    git -C "$git_dir" show-ref --verify -q "refs/heads/$branch" && run git -C "$git_dir" branch -D "$branch"
-    return 0
+    drop_branch "$git_dir"
 }
 
 cmd=${1:-}
