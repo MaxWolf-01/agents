@@ -112,7 +112,7 @@ COLUMN = "artefacts"
 ARTEFACT = "data-artefact"
 
 HERE = Path(__file__).resolve().parent
-TOKENS = HERE.parent / "house-style" / "tokens.css"
+TOKENS = HERE.parent / "show" / "house-style" / "tokens.css"
 
 
 CLI = """Make the directory this session's records go in, where it is not there yet, and print it:
