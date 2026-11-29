@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
+import commit_graph
 import in_step
 import tracker as tr
 
@@ -1084,6 +1085,108 @@ def test_the_corpus_reads_as_one_tree(corpus: Path) -> None:
     assert read["board-orients"]["ancestors"] == [] and read["board-orients-rows"]["children"] == []
     assert [p["id"] for p in read["board-orients"]["properties"]] == [f"P{n}" for n in range(1, 12)]
     assert read["board-orients-workflow"]["criteria"][0]["cites"] == ["board-orients#P1"]
+
+
+# ---- the history -----------------------------------------------------------
+# The in-memory commit graphs the properties below hand the rules, held to what git answers for the
+# same graph: drawn once, built as a repo with `git fast-import` and as a `commit_graph.Repo`, and
+# asked every question of the tracker's History on both.
+
+SUBJECTS = ("built", "Merge branch 'ticket/lamp'", "Merge pull request #7 from owner/feature/one-flow")
+BRANCHES = ("refs/heads/main", "refs/heads/one-flow", "refs/heads/ticket/lamp", "refs/remotes/origin/main")
+
+
+@dataclass(frozen=True)
+class Drawn:
+    """A commit graph as data: each commit's parents by index, subject and `Ticket:` trailers; the
+    commit each branch points at; the branch out."""
+
+    commits: tuple[tuple[tuple[int, ...], str, tuple[str, ...]], ...]
+    refs: dict[str, int]
+    head: str
+
+
+@st.composite
+def graphs(draw: st.DrawFn) -> Drawn:
+    """Graphs with merges, octopus ones among them, unrelated roots, and branches on any commit."""
+    commits = []
+    for n in range(draw(st.integers(min_value=1, max_value=7))):
+        root = n == 0 or draw(st.integers(min_value=0, max_value=5)) == 0
+        parents = () if root else tuple(draw(st.lists(st.integers(0, n - 1), min_size=1, max_size=3, unique=True)))
+        tickets = tuple(draw(st.lists(st.sampled_from(["lamp", "one-flow"]), max_size=2, unique=True)))
+        commits.append((parents, draw(st.sampled_from(SUBJECTS)), tickets))
+    at = st.integers(0, len(commits) - 1)
+    refs = {"refs/heads/main": draw(at), **draw(st.dictionaries(st.sampled_from(BRANCHES[1:]), at))}
+    head = draw(st.sampled_from(sorted(ref.removeprefix("refs/heads/") for ref in refs if ref.startswith("refs/heads/"))))
+    return Drawn(tuple(commits), refs, head)
+
+
+def in_git(at: Path, drawn: Drawn) -> list[str]:
+    """The drawn graph as a git repo at `at`, answering each commit's sha by index. Every commit
+    sits on a ref of its own under `refs/drawn/`, which no question of the History reads, and is
+    dated by its index, so two commits of one content are two commits, as they are in memory."""
+    initialised(at)
+    stream = ""
+    for n, (parents, subject, tickets) in enumerate(drawn.commits):
+        message = subject + ("\n\n" + "".join(f"Ticket: {one}\n" for one in tickets) if tickets else "\n")
+        stream += f"commit refs/drawn/{n}\nmark :{n + 1}\ncommitter c <c@example.com> {n} +0000\n"
+        stream += f"data {len(message.encode())}\n{message}\n"
+        stream += "".join(f"{'from' if k == 0 else 'merge'} :{one + 1}\n" for k, one in enumerate(parents))
+    for ref, n in drawn.refs.items():
+        stream += f"reset {ref}\nfrom :{n + 1}\n\n"
+    marks = at / "marks"
+    done = subprocess.run(["git", "-C", str(at), "fast-import", "--quiet", f"--export-marks={marks}"],
+                          input=stream, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    git(at, "symbolic-ref", "HEAD", f"refs/heads/{drawn.head}")
+    by_mark = dict(line.split() for line in marks.read_text().splitlines())
+    return [by_mark[f":{n + 1}"] for n in range(len(drawn.commits))]
+
+
+def in_memory(drawn: Drawn) -> tuple[commit_graph.Repo, list[str]]:
+    repo, shas = commit_graph.Repo(head=drawn.head), []
+    for parents, subject, tickets in drawn.commits:
+        shas.append(repo.commit(subject, *(shas[one] for one in parents), tickets=tickets))
+    repo.refs = {ref: shas[n] for ref, n in drawn.refs.items()}
+    return repo, shas
+
+
+NAMES = st.one_of(st.integers(0, 6), st.sampled_from(["main", "one-flow", "ticket/lamp", "origin/main", "refs/heads/main", "gone"]))
+
+
+@given(drawn=graphs(), pairs=st.lists(st.tuples(NAMES, NAMES), min_size=1, max_size=6),
+       bases=st.lists(st.lists(NAMES, min_size=2, max_size=3), min_size=1, max_size=3))
+@settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
+def test_the_in_memory_history_answers_every_question_as_git_does(
+    tmp_path_factory: pytest.TempPathFactory, drawn: Drawn, pairs: list[tuple[object, object]], bases: list[list[object]]
+) -> None:
+    """A name is a commit, by index, or a branch's, which may name nothing; each side is asked with
+    its own sha for a commit, and its answers are read back as indices."""
+    top = tmp_path_factory.mktemp("drawn")
+    real, real_shas = tr.GIT, in_git(top, drawn)
+    repo, shas = in_memory(drawn)
+    fake = commit_graph.Graphs({top: repo})
+    named = lambda one, by: by[one] if isinstance(one, int) and one < len(by) else str(one) if not isinstance(one, int) else "f" * 40  # noqa: E731
+    back = {**{sha: n for n, sha in enumerate(real_shas)}, **{sha: n for n, sha in enumerate(shas)}}
+    index = lambda sha: back.get(sha, sha)  # noqa: E731
+
+    assert fake.head(top) == real.head(top)
+    assert {ref: index(sha) for ref, sha in fake.refs(top).items()} == {ref: index(sha) for ref, sha in real.refs(top).items()}
+    for one, other in pairs:
+        assert fake.reached(top, named(one, shas), named(other, shas)) == real.reached(top, named(one, real_shas), named(other, real_shas)), (one, other)
+    for asked in bases:
+        said = real.merge_base(top, *(named(one, real_shas) for one in asked))
+        best = repo.best_bases(*(named(one, shas) for one in asked))
+        assert (index(said) if said else None) in ({index(one) for one in best} or {None}), asked
+        assert (fake.merge_base(top, *(named(one, shas) for one in asked)) is None) == (said is None), asked
+    for name in ("main", "one-flow", "origin/main", "gone"):
+        assert [(index(merge.sha), [index(one) for one in merge.parents], merge.subject, merge.tickets)
+                for merge in fake.merges(top, name)] == \
+               [(index(merge.sha), [index(one) for one in merge.parents], merge.subject, merge.tickets)
+                for merge in real.merges(top, name)], name
+    for n in range(len(shas)):
+        assert fake.has_commit(top, shas[n][:12]) and real.has_commit(top, real_shas[n][:12])
+    assert not fake.has_commit(top, "f" * 40) and not real.has_commit(top, "f" * 40)
 
 
 # ---- properties ------------------------------------------------------------
