@@ -1,3 +1,8 @@
+## 1.0.154
+
+- A host reset or a locked home loses no work
+  A fetch of a ticket's branches no longer overwrites this machine's copies. It now moves them to the remote host's tip, so a worker's rebase still arrives, but if that would drop a commit made here, it names the commit and moves nothing. Respawning a ticket now pushes the local branches to the host first, so the new worker starts from this machine's work. Cleanup deletes branches only on hosts, never here. The probe now reports runs on a host with a locked encrypted /home as `locked` (naming `hosts unlock`), and runs whose host lost its home as `gone`.
+
 ## 1.0.153
 
 - render-lint asks Chromium what a reader sees of each text
