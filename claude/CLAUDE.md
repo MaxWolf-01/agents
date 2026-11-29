@@ -51,6 +51,7 @@ Projects with an `agent/` directory use the mx workflow plugin. Its artefacts li
 | Retro | `agent/retro/` | the living report and the page built from it |
 
 A fact that fits none of these: an ADR if it constrained a decision, the project's AGENTS.md if it is navigational.
+Retiring a finished tree takes its tickets, research, prototypes and show out of the tree, never out of the agent repo's history: a path that opens nothing is found with `git -C agent log -1 -- <path inside agent/>` and read with `git -C agent show <that commit>^:<path inside agent/>`.
 
 If an intent is too unclear to say what to build, grill it (`/mx:grilling`); if several sensible shapes are left, prototype them or draw them side by side (`/mx:prototype`); if one is left, build it.
 When unsure which of the three it is, build: max judges best in front of the concrete thing, and tokens are cheap.

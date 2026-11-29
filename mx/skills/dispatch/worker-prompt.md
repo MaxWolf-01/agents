@@ -59,6 +59,7 @@ Projects with an `agent/` directory use the mx workflow plugin. Its artefacts li
 | Retro | `agent/retro/` | the living report and the page built from it |
 
 A fact that fits none of these: an ADR if it constrained a decision, the project's AGENTS.md if it is navigational.
+Retiring a finished tree takes its tickets, research, prototypes and show out of the tree, never out of the agent repo's history: a path that opens nothing is found with `git -C agent log -1 -- <path inside agent/>` and read with `git -C agent show <that commit>^:<path inside agent/>`.
 
 Fog or rival shapes you find inside your ticket go in your report: as an assumption where one can carry the call, as a blocker where none can (the contract above).
 The calls your ticket leaves to you are yours to make and record.
