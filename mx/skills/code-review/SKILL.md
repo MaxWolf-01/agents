@@ -46,7 +46,7 @@ It takes minutes and narrates one line per reviewer, so run it where you can wat
 
 The caller, the session or worker that owns the branch, aggregates once the script has returned, and reports nothing about findings before then.
 
-Read the reports, each pass of read's on its own, and give every finding one of three dispositions:
+Read the reports, each pass of read's on its own, since one ranked list would let three clean passes bury the one that failed, and give every finding one of three dispositions:
 
 - **Fixed**: a follow-up commit carrying `Workflow-stage: review`, never an amend, so the commit's diff is the review's measurable effect. A bug is fixed once a run shows it: its failing test, which stays as its regression test, or the lightest run that can (a command and its output, a skill's step done as written). A fix corrects or removes.
 - **Filed**: worth acting on and not this commit's, so it becomes a proposed ticket (`/mx:tracker`): too large for it; a bug no run shows, with the steps that would; a fix that would add a guard, an abstraction or a test for behaviour the spec does not name; a module boundary.
@@ -60,8 +60,3 @@ A review's reader is the agent that owns the branch, never the user. What it can
 
 A clean diff gets one line: the range, and that the reviewers came back empty.
 
-## Why one pass per question
-
-A change can pass one question and fail another: code that follows every standard can implement the wrong thing; code that does exactly what the issue asked can break a caller, or the project's conventions; code that is correct, conventional and asked for can sit under tests that would pass without it, so every pass of read comes back clean and tests fails.
-
-So read keeps its passes apart in its report, and each is read and disposed of on its own: one ranked list would let three clean passes bury the one failure. The tests reviewer stands apart from read for another reason: it mutates and runs code in a checkout of its own, which read has no reason to hold in its context.

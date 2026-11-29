@@ -88,14 +88,8 @@ expected against actual, and why it cost him something.
 
 ## Fix direction
 
-Report the finding and leave the fix to the maintainer, who knows the codebase
-and will find a better fix than an outsider working from one afternoon of reading.
-
-It earns a place only when the finding admits several plausible fixes, one of them
-clearly better for max and the difference invisible from where the maintainer
-sits. Then say which and why, because nobody else can supply that.
-
-Where the fix follows from the report (correct the sentence, return the error),
-leave it unnamed: the maintainer has worked it out by the end of the first paragraph.
+Report the finding and leave the fix to the maintainer. Name a fix only where
+several are plausible, one is clearly better for max, and the maintainer cannot
+see the difference from where they sit; then say which and why.
 
 Dont ever add "happy to PR" or bs like that unless the user explicitly asks!

@@ -7,11 +7,11 @@ description: "Use when writing or changing tests, deciding what a piece of work 
 
 A test earns its place by one of three jobs:
 
-1. **It holds a behaviour the user relies on**, at a seam the next agent will touch, so that agent's change cannot break it unnoticed. It states the behaviour, never the bytes or the internals: a test that fails on a refactor that kept the behaviour is a defect of the test.
+1. **It holds a behaviour the user relies on**, at a seam the next agent will touch, so that agent's change cannot break it unnoticed. It states the behaviour through the interface callers use, never the bytes or the internals (a private method, a call count or order, a side channel such as the database): a test that fails on a refactor that kept the behaviour is an **Implementation-Coupled Test**.
 2. **It is the regression test for a bug that reached the user or a live run.** A bug a reviewer only imagined earns no test.
 3. **It states an invariant of a seam**, as a property test, where stating it is how the seam gets clear.
 
-A test doing none of them is deleted. A new test is seen red before it is kept: run before the code that makes it pass, or, where that code came first, run once with it broken on purpose. A test that flakes is fixed or deleted the day it flakes: a suite that sometimes fails for no reason gets rerun until it passes, and its failures stop being read.
+A test doing none of them is deleted. A new test is seen red before it is kept: run before the code that makes it pass, or, where that code came first, run once with it broken on purpose. A test that flakes is fixed or deleted the day it flakes.
 
 Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 
@@ -27,7 +27,7 @@ Where the project measures it (`make coverage`), a change reaches its review wit
 
 ## The seam
 
-A **seam** is where a test enters the system: a function, a module's public API, an endpoint, the browser. Where nothing names one for the work in hand, propose the highest seam that still reaches the behaviour and confirm it before writing. Fewer seams across a codebase is better. `/mx:codebase-design` holds the vocabulary for arguing about where one belongs.
+A **seam** is where a test enters the system: a function, a module's public API, an endpoint, the browser. Where nothing names one for the work in hand, propose the highest seam that still reaches the behaviour, confirm it before writing, and write it into the ticket's Testing seams. Fewer seams across a codebase is better. A test at a seam nobody agreed (a unit test past a module's interface, a browser test for logic a function call would settle, a second seam for behaviour one already covers) is an **Unagreed Seam**. `/mx:codebase-design` holds the vocabulary for arguing about where one belongs.
 
 Logic inside a decorated entry point (a route handler, a CLI command, a scheduled task) is testable directly or through the framework's test client, but every test of it pays that setup. Put the logic in a plain function the entry point calls, and test that; left inside, it is an **Untestable Entry Point**.
 
@@ -53,4 +53,4 @@ Generate structure rather than raw randomness: draw whole valid values of the do
 
 ## The suite already there
 
-Extend it: its fixtures, helpers, naming and seams. A second suite beside it splits the signal, and the next agent has to read both to know what is covered.
+Extend it: its fixtures, helpers, naming and seams.

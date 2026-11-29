@@ -22,9 +22,7 @@ For a thing with no existing page to live inside, such as an entirely new top-le
 
 N is the number of rival whole designs the question holds, with no fixed count, two or ten or more, since the reader cycles through them on the switcher.
 
-Write the plan in one line, in the prototype's location or a top-of-file comment:
-
-> "Three variants of the settings page, switchable via `?variant=`, on the existing `/settings` route."
+Write the plan in one line (how many variants of what, on which route), in the prototype's location or a top-of-file comment.
 
 ### 2. Generate radically different variants
 
@@ -37,22 +35,7 @@ Two more tests every variant passes before it is offered for a pick:
 
 ### 3. Wire them together
 
-Create a single switcher component on the route:
-
-```tsx
-// pseudo-code, adapt to the project's framework
-const variant = searchParams.get('variant') ?? 'A';
-return (
-  <>
-    {variant === 'A' && <VariantA {...data} />}
-    {variant === 'B' && <VariantB {...data} />}
-    {variant === 'C' && <VariantC {...data} />}
-    <PrototypeSwitcher variants={['A','B','C']} current={variant} />
-  </>
-);
-```
-
-For sub-shape B (new page): the throwaway route under `/prototype/<name>` mounts the same switcher.
+One switcher component on the route reads `?variant=` and renders that variant with the page's data, and the floating switcher (step 4) beside it; for sub-shape B, the throwaway route under `/prototype/<name>` mounts it.
 
 ### 4. Build the floating switcher
 
