@@ -1,3 +1,12 @@
+## 1.0.150
+
+- To-dos ask first what they assume max has
+  The session page's To do line gains a sentence: a to-do that needs something of the user's (a thing they own, an access, a step they may have taken already) asks for it first, as a question. From the workflow retro of 2026-11-13, F53: six sessions in four days handed max steps resting on a premise about him the agent never checked.
+- A retro stage survives a home-manager switch
+- One-off procedures stay out of repo docs
+- Split the tyro-cli skill into a CLI skill with a page per language
+- Branch coverage in the agents repo, and a coverage target in the other repos
+
 ## 1.0.149
 
 - The whole suite is the default, a sample is the flag, and test output is shaped for an agent
