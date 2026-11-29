@@ -437,7 +437,7 @@ def skill_copy(toy: Path) -> Path:
     skill = toy.parent / "skills"
     (skill / "dispatch").mkdir(parents=True)
     (skill / "tracker").mkdir()
-    for name in ("dispatch", "dispatch-ctl", "worker-prompt.md"):
+    for name in ("dispatch", "dispatch-ctl", "landing.py", "worker-prompt.md"):
         shutil.copy(SKILL / name, skill / "dispatch" / name)
     # uv keys a script's environment by its path, so a copy of tracker.py would install one per test.
     (skill / "tracker" / "tracker.py").write_text(f'#!/bin/sh\nexec "{SKILL.parent / "tracker" / "tracker.py"}" "$@"\n')
