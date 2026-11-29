@@ -1,3 +1,7 @@
+## 1.0.151
+
+- Fifteen cuts to the skills, from the comparison with pstack's pruning
+
 ## 1.0.150
 
 - To-dos ask first what they assume max has

@@ -125,7 +125,7 @@ md = MarkdownIt("commonmark", {"html": False}).enable("table")
 class Entry:
     id: str  # "F1", "A58", "M13", or "" for a dismissed line with no id
     kind: str  # finding | candidate | dismissed
-    rank: int  # position within its section, 1-based
+    rank: int  # position in the weighing's order among findings and candidates, or among Dismissed; 1-based
     title: str
     body: str  # markdown under the heading
     lens: str = ""
@@ -317,20 +317,30 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40]
 
 
+# The sections that hold findings and candidates: the one REPORT.md's shape has, in the weighing's
+# order, and the two it had before. A report not yet rewritten by a run holds the two, and so does
+# the previous committed version that What changed and each timeline compare against.
+ENTRY_SECTIONS = ("Findings and candidates", "Findings", "Candidates")
+
+
+def kind_of(eid: str) -> str:
+    return "finding" if eid.startswith("F") else "candidate"
+
+
 def parse(text: str):
     preamble, sections = split_sections(text)
     title = (m.group(1).strip() if (m := re.search(r"^# (.+)$", preamble, flags=re.M)) else "")
     rest = re.sub(r"^# .+$", "", preamble, count=1, flags=re.M).strip()
     run_line, _, intro = rest.partition("\n\n")
     entries: list[Entry] = []
+    rank = 0
     for heading, body in sections:
-        if heading in ("Findings", "Candidates"):
-            kind = "finding" if heading == "Findings" else "candidate"
-            rank = 0
+        if heading in ENTRY_SECTIONS:
             for h, b in split_entries(body)[1]:
                 m = re.match(r"([FA]\d+)\s+(.*)", h)
                 if m:
                     rank += 1
+                    kind = kind_of(m.group(1))
                     e = Entry(id=m.group(1), kind=kind, rank=rank, title=m.group(2), body=b)
                     e.fields = parse_fields(b)
                     e.lens = plain(e.fields.get("Lens" if kind == "finding" else "Code lens", ""))
@@ -343,7 +353,7 @@ def parse(text: str):
                     named = bullet_entries(bullet)
                     for i, (eid, t, lens) in enumerate(named):
                         rank += 1
-                        e = Entry(id=eid, kind=kind, rank=rank, title=t.rstrip(","), body=bullet, group=h)
+                        e = Entry(id=eid, kind=kind_of(eid), rank=rank, title=t.rstrip(","), body=bullet, group=h)
                         e.fields = {"Files": bullet}
                         e.lens = lens
                         st = re.search(r"\*\*State\*\*:\s*(.*?)(?:\s\*\*History\*\*|$)", bullet)
@@ -412,7 +422,7 @@ def row(e: Entry, group_lens: str | None, home: bool = False) -> str:
     return (
         f'<a class="row"{f' id="{e.anchor}"' if home else ""} href="#{e.anchor}" data-a="{e.anchor}" data-area="{html.escape(e.area)}" '
         f'data-state="{html.escape(e.state_class)}" data-q="{html.escape((e.id + " " + e.title).lower())}">'
-        f'<span class="rk" title="Rank {e.rank} in its section, the report\'s weighing order">{e.rank}</span>'
+        f'<span class="rk" title="Rank {e.rank} in the report\'s weighing order">{e.rank}</span>'
         f'<span class="id">{e.id}</span>'
         f'<span class="ar" title="{html.escape(area_tip)}">{html.escape(e.area)}</span>'
         f'<span class="tt">{md.renderInline(e.title)}{top}<span class="ln">{html.escape(lens)}</span></span>'
@@ -421,14 +431,10 @@ def row(e: Entry, group_lens: str | None, home: bool = False) -> str:
 
 
 def overview(entries: list[Entry]) -> tuple[str, str]:
-    """The grouped view and the report-order view."""
+    """The grouped view, findings by lens and candidates by code lens, and the report-order view."""
     grouped, flat = [], []
-    for kind, label, by in (
-        ("finding", "Findings", "lens"),
-        ("candidate", "Candidates", "code lens"),
-        ("dismissed", "Dismissed", None),
-    ):
-        es = [e for e in entries if e.kind == kind]
+    for kinds, label in ((("finding", "candidate"), "Findings and candidates"), (("dismissed",), "Dismissed")):
+        es = [e for e in entries if e.kind in kinds]
         if not es:
             continue
         flat.append(f'<section class="grp"><h2 class="sec">{label} <span class="n">{len(es)}</span></h2>')
@@ -439,6 +445,14 @@ def overview(entries: list[Entry]) -> tuple[str, str]:
             last_group = e.group
             flat.append(row(e, None))
         flat.append("</section>")
+    for kind, label, by in (
+        ("finding", "Findings", "lens"),
+        ("candidate", "Candidates", "code lens"),
+        ("dismissed", "Dismissed", None),
+    ):
+        es = [e for e in entries if e.kind == kind]
+        if not es:
+            continue
         grouped.append(f'<section class="grp"><h2 class="sec">{label} <span class="n">{len(es)}</span></h2>')
         if by is None:
             grouped += [row(e, None, True) for e in es]
@@ -464,8 +478,7 @@ def full_report(title, run_line, intro, sections, entries, ids) -> str:
     out = [f'<h1 class="v-title" id="full">{html.escape(title)}</h1>', md.render(run_line), md.render(intro)]
     for heading, body in sections:
         out.append(f'<h2 id="full-{slug(heading)}">{md.renderInline(heading)}</h2>')
-        if heading in ("Findings", "Candidates"):
-            kind = "finding" if heading == "Findings" else "candidate"
+        if heading in ENTRY_SECTIONS:
             lead, items = split_entries(body)
             out.append(md.render(lead))
             for h, b in items:
@@ -481,7 +494,7 @@ def full_report(title, run_line, intro, sections, entries, ids) -> str:
                         out.append(f"<li{li_id}>{extra}<div class=\"eb\">{md.renderInline(bullet[2:])}</div></li>")
                     out.append("</ul>")
                     continue
-                e = by_heading[(kind, m.group(1), m.group(2))]
+                e = by_heading[(kind_of(m.group(1)), m.group(1), m.group(2))]
                 out.append(
                     f'<section class="entry" id="full-{e.anchor}"><h3><a class="open" href="#{e.anchor}" '
                     f'title="Open in the side sheet">{e.id}</a> {md.renderInline(e.title)}</h3>'
