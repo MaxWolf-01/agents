@@ -631,6 +631,18 @@ def test_a_page_diffview_cannot_read_shows_no_sources_and_no_page_is_none(tmp_pa
     assert landing.sources_of(str(tmp_path / "gone.html")) is None
 
 
+def test_a_fetch_is_decided_over_the_repos_git_holds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                     capsys: pytest.CaptureFixture[str]) -> None:
+    git(tmp_path, "init", "-q", "-b", "main", str(tmp_path / "lamp"))
+    git(tmp_path / "lamp", "commit", "-q", "--allow-empty", "-m", "the round, on the host")
+    tip = git(tmp_path / "lamp", "rev-parse", "HEAD").strip()
+    world = {"repos": {}, "code": str(tmp_path / "lamp"), "agent": str(tmp_path / "agent"),
+             "fetching": {"code": {"fetched": tip, "last": None}}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(world)))
+    assert landing.main(["fetch", "ticket/warm-preset"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"moves": {"code": {"to": tip, "had": None}}, "ahead": [], "lost": {}}
+
+
 # `Graph` held to git: the same history built in a real repo, and each read asked of both.
 
 
