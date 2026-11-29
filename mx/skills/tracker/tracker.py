@@ -677,14 +677,8 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
     merged = all(one.merged for one in branches)
     if not any(one.range for one in branches):
         print(f"tracker: no branch of {slug} carries a commit, so this round built nothing to review", file=sys.stderr)
-    elif merged:
-        changes |= ranged(tracker.history, start, branches)
-        now = "review" if ruled_with_parent else "done"
-        if start.status not in ("done", now):
-            changes["status"] = now
-        message = f"{slug} merged into {base}, for its ruling with it" if ruled_with_parent else f"{slug} landed"
-    elif start.status != "review":
-        changes["status"], message = "review", f"{slug} for review"
+    settling, said = settled(tracker.history, start, branches, base)
+    changes, message = changes | settling, said or message
     if accepting and (short := changes.get("status", start.status)) != "done":
         raise Refused([f"{slug} would read {short}, not done: " + (
             f"it is ruled with its parent ticket {ticket.parent}, whose accept takes it in" if ruled_with_parent
@@ -703,6 +697,23 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
                       "round": [{"repo": one.repo, "tip": one.tip, "merged": one.merged, "range": one.range} for one in branches]},
                      indent=2))
     return 0
+
+
+def settled(history: History, start: Ticket, branches: Sequence[Branch], base: str) -> tuple[dict[str, str], str]:
+    """What a round standing as `branches`, landed on `base`, writes on the ticket `start`, and the
+    message of its commit: nothing where no branch carries a commit; once every branch has merged,
+    its ranges and `done`, or `review` for a child ticket whose parent's branch is `base`, which
+    waits for its parent's ruling; `review` while one has not."""
+    ruled_with_parent = start.parent == base
+    if not any(one.range for one in branches):
+        return {}, ""
+    if all(one.merged for one in branches):
+        changes = ranged(history, start, branches)
+        now = "review" if ruled_with_parent else "done"
+        if start.status not in ("done", now):
+            changes["status"] = now
+        return changes, f"{start.slug} merged into {base}, for its ruling with it" if ruled_with_parent else f"{start.slug} landed"
+    return ({"status": "review"}, f"{start.slug} for review") if start.status != "review" else ({}, "")
 
 
 def merge_agent(history: History, top: Path, slug: str) -> None:
