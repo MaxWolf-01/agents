@@ -18,30 +18,28 @@ def refusal(command: str) -> str | None:
 
 @pytest.mark.parametrize("command", [
     "pkill -f container-hub",
-    "pgrep -f container-hub",
-    "while pgrep -f 'uv run serve' >/dev/null; do sleep 1; done",
+    "cd /tmp && pkill -9 -f container-hub; echo done",
     "bash -c 'pkill -f container-hub'",
-    "ssh box 'pgrep -af container-hub'",
+    "ssh box 'pkill -f container-hub'",
 ])
-def test_a_pattern_that_matches_its_own_command_line_is_refused_with_the_bracket_form(command: str) -> None:
-    assert "[c]ontainer-hub" in refusal(command)
+def test_a_pattern_that_matches_its_own_command_line_is_refused_with_the_handles_and_the_bracket_form(
+        command: str) -> None:
+    assert all(way in refusal(command) for way in ("job stop", "$!", "run_in_background", "[c]ontainer-hub"))
 
 
 @pytest.mark.parametrize("command", [
     "pkill -f '[c]ontainer-hub'",
     "pkill -x container-hub",
+    "pgrep -f container-hub",
     "bash ./stop-hub.sh",
-    "pgrep -u agent -f '[c]ontainer-hub'; echo done",
+    "pkill -u agent -f '[c]ontainer-hub'; echo agent-hub",
 ])
 def test_a_pattern_that_cannot_match_itself_passes(command: str) -> None:
     assert refusal(command) is None
 
 
-@pytest.mark.parametrize("command, refused", [
-    ("pgrep -f self-match-probe-7f3a", True),
-    ("pgrep -f '[s]elf-match-probe-7f3a'", False),
-])
-def test_what_it_refuses_is_what_finds_its_own_shell(command: str, refused: bool) -> None:
-    """The oracle is pgrep itself, run from inside a `bash -c` holding the command."""
-    found = subprocess.run(["bash", "-c", f"{command} | grep -qx $$"], capture_output=True).returncode == 0
-    assert found == refused == (refusal(command) is not None)
+@pytest.mark.parametrize("pattern, refused", [("self-match-probe-7f3a", True), ("'[s]elf-match-probe-7f3a'", False)])
+def test_what_it_refuses_is_what_finds_its_own_shell(pattern: str, refused: bool) -> None:
+    """The oracle is pgrep, which matches as pkill does, run from inside a `bash -c` holding the pattern."""
+    found = subprocess.run(["bash", "-c", f"pgrep -f {pattern} | grep -qx $$"], capture_output=True).returncode == 0
+    assert found == refused == (refusal(f"pkill -f {pattern}") is not None)
