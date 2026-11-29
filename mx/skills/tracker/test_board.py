@@ -34,6 +34,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import threading
@@ -2814,6 +2815,48 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     assert log.count("does not start") == 1, log
     assert len(runs(opens)) == 1, "the restart opened a second tab"
     assert "Traceback" not in log, log
+
+
+@pytest.mark.full_path
+def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_started(
+    repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
+) -> None:
+    """`job stop` sends TERM to the group the job's command leads, the way Ctrl-C reaches a
+    terminal's. Nothing the watcher started may outlive it, model-runs included. The briefing's
+    model run is the child most likely to be left behind, since `timeout` gives it a process
+    group of its own; one left running on a shared host keeps a session alive for nobody."""
+    if not shutil.which("uv"):
+        pytest.skip("no uv to run the board's script with")
+    model = tmp_path / "model.pid"
+    path_with("claude", f'echo $$ > "{model}"; exec tail -f /dev/null')
+    said = tmp_path / "watcher.log"
+    with said.open("w") as log:
+        watcher = subprocess.Popen(
+            [str(Path(board.__file__).resolve()), str(tracker), "--no-open"], stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    groups = [watcher.pid]
+    try:
+        assert until(lambda: model.exists() and model.read_text().strip() != ""), said.read_text()
+        # the fields after the command's closing parenthesis: state, parent, process group
+        groups.append(int(Path(f"/proc/{model.read_text().strip()}/stat").read_text().rsplit(")", 1)[1].split()[2]))
+        os.killpg(watcher.pid, signal.SIGTERM)
+        try:
+            watcher.wait(5)
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"the watcher outlived its group's TERM:\n{said.read_text()}")
+        assert until(lambda: not any(map(occupied, groups)), 5), f"a process the watcher started outlived it:\n{said.read_text()}"
+    finally:
+        for group in filter(occupied, groups):
+            os.killpg(group, signal.SIGKILL)
+
+
+def occupied(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def until(holds: Callable[[], bool], seconds: float = 60) -> bool:
