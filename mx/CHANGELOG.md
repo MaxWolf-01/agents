@@ -1,3 +1,8 @@
+## 1.0.159
+
+- A Bash command whose pkill -f would kill its own shell is refused
+  A new check now runs before every shell command Claude issues and refuses a `pkill -f` whose pattern appears in that same command line, including one nested inside `bash -c` or `ssh`. Such a command matches the shell running it, kills that shell (exit 144), and takes every later chained step with it. The refusal message suggests stopping the process by its job handle or saved process ID, or writing the pattern in bracket form so it cannot match itself.
+
 ## 1.0.158
 
 - Show and the house style are one skill, and the look is stated once
