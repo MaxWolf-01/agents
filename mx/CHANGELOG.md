@@ -1,3 +1,8 @@
+## 1.0.156
+
+- The turn review reads each card on its own and flags a change told where a render would show it
+  When an agent writes a turn record for its session page, a second model review now runs alongside the existing prose review. It reads each question and to-do card on its own, as the user sees it in a dialog, and flags any card the user could not decide from without context. It also flags a record that describes a visible change or explains how parts fit without linking a render. Each review fails open independently, and the rules now ask cards to say what the thing is and what each option changes.
+
 ## 1.0.155
 
 - Agents read a retired artefact from the agent repo's history
