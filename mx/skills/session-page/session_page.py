@@ -1617,7 +1617,7 @@ def view(session: Session) -> View:
         waiting=tuple(open_questions(session)),
         todos=tuple(open_todos(session)),
         looks=tuple(to_look_at(session)),
-        span=tuple(dict.fromkeys(dates[:1] + dates[-1:])),
+        span=tuple(dates) if len(dates) < 2 else (dates[0], dates[-1]),
     )
 
 
@@ -1720,7 +1720,7 @@ def meta_line(v: View, now: datetime) -> str:
     """The line under the title: how many turns, the dates they fall on, and when the page was
     rendered, each an icon and its value, what it is in its tooltip."""
     turns = len(v.rows)
-    today = v.span[-1:] == (f"{now:%Y-%m-%d}",)
+    today = bool(v.span) and v.span[-1] == f"{now:%Y-%m-%d}"
     items = [item("turns", f"{turns} turn{'s' * (turns != 1)}", str(turns))]
     if v.span:
         items.append(item("calendar", "The days the turns fall on", " – ".join(v.span)))

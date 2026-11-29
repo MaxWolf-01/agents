@@ -433,7 +433,9 @@ def test_a_session_with_only_chat_turns_and_no_session_record_renders_under_clau
     assert [row.key for row in page.rows] == [chat.stem]
     assert page.session.repo == Path("/srv/help line")
     rendered = render_session(directory, said, now=NOW)
-    assert text_of(elements(rendered, "meta")["meta"]).startswith("1 2026-10-05 ")
+    meta = elements(rendered, "meta")["meta"]
+    assert text_of(meta).startswith("1 2026-10-05 ")
+    assert re.search(r'data-tip="([^"]+)"', meta).group(1) == "1 turn"
     # a title Claude Code gave is text, whatever it holds, in the tab and as the page's heading
     assert html.unescape(re.search(r"<title>(.*?) · session page</title>", rendered).group(1)) == title
     assert html.unescape(re.search(r'<h1 class="v-title">(.*?)</h1>', rendered).group(1)) == title

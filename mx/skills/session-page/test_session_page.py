@@ -24,6 +24,7 @@ import html
 import json
 import re
 import shutil
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -420,13 +421,17 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
     page = view_of(worked_example, unwritten)
     rendered = render_session(worked_example, unwritten, now=NOW)
     turns = turns_on(rendered)
-    text = {row.key: turns[f"t{row.key}" if isinstance(row.turn, Turn) else row.key] for row in page.rows}
+    anchor = {row.key: f"t{row.key}" if isinstance(row.turn, Turn) else row.key for row in page.rows}
+    text = {key: turns[a] for key, a in anchor.items()}
     assert {key: "no message of yours" in t for key, t in text.items()} == {
         chat.stem: True, "04": False, "03": True, "02": False, "01": False}
-    shown = {row.key: re.search(r'class="when" data-tip="([^"]+)">([^<]+)<', elements(rendered, f"t{row.key}" if isinstance(row.turn, Turn) else row.key)[
-        f"t{row.key}" if isinstance(row.turn, Turn) else row.key]).groups() for row in page.rows}
-    assert shown == {row.key: (row.when, row.when[11:] or row.when) for row in page.rows}, "each turn shows its time, its date on hover"
-    assert text_of(elements(rendered, "meta")["meta"]).startswith(f"5 {' – '.join(page.span)} ")
+    shown = {key: re.search(r'class="when" data-tip="([^"]+)">([^<]+)<', elements(rendered, a)[a]).groups() for key, a in anchor.items()}
+    assert shown == {row.key: (row.when, row.when.split(" ")[-1]) for row in page.rows}, "each turn shows its time, its date on hover"
+    days = sorted(row.when[:10] for row in page.rows)
+    meta = elements(rendered, "meta")["meta"]
+    assert text_of(meta).startswith(f"5 {days[0]} – {days[-1]} "), "the first and the last day"
+    assert [html.unescape(t) for t in re.findall(r'data-tip="([^"]+)"', meta)] == [
+        "5 turns", "The days the turns fall on", f"Rendered {NOW:%Y-%m-%d %H:%M}"], "what each value is, on hover"
     assert text_of(elements(rendered, "tl01")["tl01"]) == "01 Round 1, as text: two axes, and a page per session"
     assert text_of(elements(rendered, f"tl-{chat.stem}")[f"tl-{chat.stem}"]) == "Still building.", "a chat turn is a row of the timeline"
     # when each turn ended, to the second, which the hub reads; none for record 3, whose write the transcript lacks
@@ -487,7 +492,7 @@ AFTER = "b3e0a9d2-5f17-4c8e-9e21-6a4d0c7f8e13"  # a session that continues the w
 
 
 def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
-    worked_example: Path, transcript: Path, tmp_path: Path,
+    worked_example: Path, transcript: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """pages-link-across-handoffs and session-page-shows-its-fork: under its title, the page names
     the session it continues, each that continues it, and the session it forks with that session's
@@ -505,14 +510,19 @@ def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
     (copy / "session.md").write_text("# Grill the saved views\n")
     (copy / PAGE).write_text("<html></html>")
     (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
-    line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
+    monkeypatch.setenv("TZ", "Europe/Berlin")  # two hours ahead of the record's UTC in October
+    time.tzset()
+    try:
+        line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
+    finally:
+        monkeypatch.undo()
+        time.tzset()
     assert text_of(line) == "Plan the ledger import b3e0a9d2 Grill the saved views"
     assert re.findall(r'href="([^"]+)"', line) == [(before / PAGE).as_uri(), (after / PAGE).as_uri(), (copy / PAGE).as_uri()]
-    pulled = f"{datetime.fromisoformat(FORK_RECORD['pulled']).astimezone():%Y-%m-%d %H:%M}"
     assert [html.unescape(t).split("\n") for t in re.findall(r'data-tip="([^"]+)"', line)] == [
         ["The session this one continues", "It wrote the handoff this one picked up.", BEFORE],
         ["A session that continues this one", "It picked up a handoff this one wrote.", AFTER],
-        ["Forks a session of pc", f"This one started from its transcript as pulled {pulled}.", FORKED],
+        ["Forks a session of pc", "This one started from its transcript as pulled 2026-10-23 11:12.", FORKED],
     ], "what a word said beside each link is its icon's tooltip, with the session's id"
 
 
@@ -522,9 +532,12 @@ def test_a_fork_whose_copy_is_not_on_this_host_links_where_the_forking_host_keep
     """session-page-shows-its-fork: the record travels with the fork's directory, so a host without
     the copy still renders the line, by the forked session's id, linked to its page in the copy."""
     copy = tmp_path / "elsewhere" / FORKED
-    (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
+    record = {key: value for key, value in FORK_RECORD.items() if key != "pulled"}
+    (worked_example / FORKED_FROM).write_text(json.dumps(record | {"page": str(copy)}))
     line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
     assert text_of(line) == "session 7c1d4f0e"
+    assert html.unescape(re.search(r'data-tip="([^"]+)"', line).group(1)).split("\n")[1] == "This one started from its transcript.", \
+        "a record that does not say when it was pulled still renders"
     assert re.findall(r'href="([^"]+)"', line) == [(copy / PAGE).as_uri()]
 
 

@@ -350,10 +350,11 @@ button.id:hover { color: var(--accent); }
 .turn > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); align-items: start; padding: 0.95rem 0; }
 .turn > summary .rail { grid-row: span 2; }
 .turn > summary .hl { grid-column: 2; }
-/* an open turn's stack runs down beside its body rather than holding the body under it */
+/* an open turn's stack sits beside its body, which is at least as tall as the longest stack: seven values and, on a
+   phone, both buttons */
 .turn { position: relative; }
 .turn[open] > summary .rail { position: absolute; top: 0.95rem; left: 0; }
-.turn[open] > .turn-body { min-height: 6.5rem; }
+.turn[open] > .turn-body { min-height: 8.5rem; }
 .turn > summary::-webkit-details-marker { display: none; }
 .turn > summary:focus-visible { outline: none; }
 .turn > summary .hl { font-weight: 400; color: var(--body); transition: color 150ms; padding-right: 1.5rem; }
