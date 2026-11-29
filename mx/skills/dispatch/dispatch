@@ -71,6 +71,8 @@ skill=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 state_root=.local/state/dispatch
 # The only reader and writer of ticket files; it runs here, never on a host.
 tracker=$skill/../tracker/tracker.py
+# What a round landed as, decided over the tickets and the repos' history (`landing.py --help`).
+landing_py=$skill/landing.py
 # A fetch or a cleanup pulls the host's model-runs log lines here (`model-runs --help`).
 model_runs=$skill/../model-runs/model-runs
 # This machine, as the run record and the placer name a host. Commands for it run here rather than
@@ -699,12 +701,11 @@ fetch_round() { # <slug>
 }
 
 # The fetch of <branch> from `host` into each repo named. The host's tip lands at the remote-tracking
-# ref, which records the tip last fetched (or pushed, `push_branches`). A local branch the host's tip
-# is behind stays where it is; any other moves to that tip, unless it holds a commit neither the tip
-# nor the last one holds, which was made here and would be dropped. Any such: every ref is put back,
-# the commits named, exit 1.
+# ref, which records the tip last fetched (or pushed, `push_branches`), and each local branch moves
+# where `landing.py fetch` says. Where it names commits made here that a move would drop: every ref
+# is put back, the commits named, exit 1.
 fetched_over() { # <branch> <repo name...>
-    local branch=$1 at top mark tip made lost=
+    local branch=$1 at top mark plan fetching='{}' lost= to was
     shift
     local -A last=() fetched=() onto=() had=()
     for at; do
@@ -716,21 +717,25 @@ fetched_over() { # <branch> <repo name...>
         run git -C "$top" fetch -q "$(remote_of "$at" "$host")" "+$branch:$mark" ||
             { put_back; die "fetching $branch from $host into $top failed"; }
         fetched[$at]=$(git -C "$top" rev-parse "$mark")
-        if ! tip=$(git -C "$top" rev-parse -q --verify "refs/heads/$branch"); then
-            onto[$at]=${fetched[$at]} had[$at]=
-        elif git -C "$top" merge-base --is-ancestor "${fetched[$at]}" "$tip"; then
-            [ "$tip" = "${fetched[$at]}" ] || echo "dispatch: $branch in $top is ahead of $host's, which lacks what was committed here, so it stays" >&2
-        else
-            onto[$at]=${fetched[$at]} had[$at]=$tip
-            made=$(git -C "$top" log --format='    %h %s' "$tip" "^${fetched[$at]}" ${last[$at]:+"^${last[$at]}"})
-            [ -z "$made" ] || lost+="  in $top, whose branch on $host is at $(git -C "$top" rev-parse --short "${fetched[$at]}"):"$'\n'"$made"$'\n'
-        fi
+        fetching=$(jq -c --arg at "$at" --arg fetched "${fetched[$at]}" --arg last "${last[$at]}" \
+            '. + {($at): {fetched: $fetched, last: (if $last == "" then null else $last end)}}' <<< "$fetching")
+    done
+    plan=$(world | jq --argjson fetching "$fetching" '. + {fetching: $fetching}' | "$landing_py" fetch "$branch") ||
+        { put_back; die "deciding where $branch moves failed, so no branch was fetched"; }
+    for at in $(jq -r '.ahead[]' <<< "$plan"); do
+        echo "dispatch: $branch in $(repo_at "$at") is ahead of $host's, which lacks what was committed here, so it stays" >&2
+    done
+    for at in $(jq -r '.lost | keys[]' <<< "$plan"); do
+        top=$(repo_at "$at")
+        lost+="  in $top, whose branch on $host is at $(git -C "$top" rev-parse --short "${fetched[$at]}"):"$'\n'
+        lost+=$(jq -r --arg at "$at" '.lost[$at][] | "    " + .' <<< "$plan")$'\n'
     done
     if [ -n "$lost" ]; then
         put_back
         die "$branch on $host lacks commits made here since its last fetch, so no branch moved:
 $lost""keep them by merging the host's tip into $branch here, then \`dispatch ctl cleanup\` there and a spawn, which pushes it; or let them go with \`git branch -f $branch <the host's tip>\` in that repo"
     fi
+    while IFS=$'\t' read -r at to was; do onto[$at]=$to had[$at]=$was; done < <(jq -r '.moves | to_entries[] | [.key, .value.to, (.value.had // "")] | @tsv' <<< "$plan")
     local -a moved=()
     for at in "${!onto[@]}"; do
         if ! run git -C "$(repo_at "$at")" branch -q -f "$branch" "${onto[$at]}"; then
@@ -779,53 +784,6 @@ landed() { # <repo> <tip>
     case $1 in code | agent) git -C "$(repo_at "$1")" merge-base --is-ancestor "$2" HEAD ;; *) return 1 ;; esac
 }
 
-# The diffview notes for <slug> from `tracked`: its assumptions, each anchor cut to its path in the
-# repo it falls in (longest listed-repo prefix, else code) and tagged with that repo; one in the
-# agent repo or a repo off the page is left out. `Addressed:` ids become `resolved`.
-notes_of() { # <slug>
-    local name place anchors='{}' sources='{}' at
-    for name in "${!listed_top[@]}"; do
-        place=$(place_of "$name")
-        anchors=$(jq -c --arg at "${place:-$(sibling_of "$name" "$1")}/" --arg name "$name" '. + {($at): $name}' <<< "$anchors")
-    done
-    for at in "${spec_repos[@]}"; do
-        sources=$(jq -c --arg at "$at" --arg top "$(repo_at "$at")" '. + {($at): $top}' <<< "$sources")
-    done
-    jq --arg slug "$1" --argjson anchors "$anchors" --argjson sources "$sources" '
-        .tickets[] | select(.slug == $slug)
-        | { notes: [ .assumptions[]
-                     | select(.path | startswith("agent/") | not)
-                     | . as $a
-                     | ([$anchors | to_entries[] | select(.key as $at | $a.path | startswith($at))] | max_by(.key | length)) as $in
-                     | {source: $sources[$in.value // "code"], id, path: .path[($in.key // "" | length):], text}
-                       + (if .line == null then {} else {line} end)
-                     | select(.source != null) ],
-            resolved }' <<< "$tracked"
-}
-
-# Whether every source of the diffview page at <page> is one of <specs> or one a spec extends: the
-# same repo and start, and an end that is the spec's or an ancestor of it (new commits on the tip).
-# A page's sources carry short SHAs, specs full ones; a page with no sources is no diffview page.
-covers() { # <page> <spec...>
-    local page=$1 shown source range a b spec found
-    shift
-    shown=$(diffview --sources-of "$page") && [ -n "$shown" ] || return 1
-    while read -r source; do
-        range=${source##*@} a=${range%%..*} b=${range#*..} found=
-        [ -n "$a" ] && [ -n "$b" ] || return 1
-        for spec; do
-            [ "$(realpath "${spec%@*}")" = "${source%@*}" ] || continue
-            range=${spec##*@}
-            [[ ${range%%..*} == "$a"* ]] || continue
-            if [[ ${range#*..} == "$b"* ]] || git -C "${source%@*}" merge-base --is-ancestor "$b" "${range#*..}" 2>/dev/null; then
-                found=1
-                break
-            fi
-        done
-        [ -n "$found" ] || return 1
-    done <<< "$shown"
-}
-
 # Runs `tracker land` or `accept` on <slug>'s round, setting `tracked` to the ticket it leaves and
 # `written` to the round's `<repo>@<range>`s, one per branch that committed something.
 round_read() { # <land|accept> <slug> [--merge] [--dry-run]
@@ -833,41 +791,27 @@ round_read() { # <land|accept> <slug> [--merge] [--dry-run]
     mapfile -t written < <(jq -r '.round[].range // empty' <<< "$tracked")
 }
 
-# Sets `specs`, the review page's sources: each range <slug> records, then each of `written` it does
-# not yet (an unmerged round), agent ranges left out; `spec_repos` names each one's repo.
+# Sets `specs`, the review page's sources, as `landing.py specs` reads them from <slug>'s ranges and `written`.
 page_specs() { # <slug>
-    local rounds r top
-    rounds=$(rounds_of "$1")
-    specs=() spec_repos=()
-    for r in $rounds $(for round in "${written[@]}"; do printf '%s\n' "$rounds" | grep -qxF "$round" || echo "$round"; done); do
-        case $r in
-            agent@*) ;;
-            *@*) top=$(repo_at "${r%%@*}")
-                 [ -n "$top" ] || die "$1's range $r names no repo \`tracker repos\` lists"
-                 specs+=("$top@${r#*@}") spec_repos+=("${r%%@*}") ;;
-            # A range naming no repo predates the agent repo, and is the code repo's.
-            *) specs+=("$repo_root@$r") spec_repos+=(code) ;;
-        esac
-    done
+    specs=$(world | "$landing_py" specs "$1") || exit 1
 }
 
-# Renders and serves agent/diffviews/<slug>.html over `specs`. A page already there is replaced only
-# where `covers` says these specs, or the <spec>s given, show all it shows; otherwise it stays and
-# `kept` is set.
-render_page() { # <slug> [<spec the page may show>...]
-    local out=$diffviews/$1
+# Renders and serves agent/diffviews/<slug>.html over <slug>'s ranges, unless `landing.py page`
+# keeps the page already there, which sets `kept`. <specs> is a JSON list the page may show too.
+render_page() { # <slug> [<specs>]
+    local out=$diffviews/$1 plan
     kept=
-    if [ ${#specs[@]} -eq 0 ]; then
-        echo "dispatch: no round of $1 carries code, so it gets no review page; its artefacts are on the board" >&2
-    elif [ -e "$out.html" ] && ! covers "$out.html" "${specs[@]}" "${@:2}"; then
-        echo "dispatch: $out.html shows sources \`dispatch $cmd $1\` does not render, so it leaves that page as it is; move it aside and run \`dispatch $cmd $1\` again for its page" >&2
-        kept=1
-    else
-        mkdir -p "$(dirname "$out")"
-        notes_of "$1" > "$out.notes.json" || exit 1
-        run diffview "${specs[@]}" --notes "$out.notes.json" -o "$out.html"
-        run diffview --serve "$diffviews"
-    fi
+    plan=$(world "${2:-[]}" "$out.html" | "$landing_py" page "$1") || exit 1
+    case $(jq -r .render <<< "$plan") in
+        none) echo "dispatch: no round of $1 carries code, so it gets no review page; its artefacts are on the board" >&2 ;;
+        keep) echo "dispatch: $out.html shows sources \`dispatch $cmd $1\` does not render, so it leaves that page as it is; move it aside and run \`dispatch $cmd $1\` again for its page" >&2
+              kept=1 ;;
+        *) mkdir -p "$(dirname "$out")"
+           jq .notes <<< "$plan" > "$out.notes.json"
+           mapfile -t specs < <(jq -r '.specs[].spec' <<< "$plan")
+           run diffview "${specs[@]}" --notes "$out.notes.json" -o "$out.html"
+           run diffview --serve "$diffviews" ;;
+    esac
 }
 
 review() { # <slug> [--merge [--verify <cmd>]]
@@ -900,7 +844,7 @@ landed_round() { # <slug> <land|accept> <its arguments...>
 
     # An unmerged listed branch may have landed as a squashed or rebased PR (`land_on_github`).
     # `shown` keeps the specs before that, which the page may be replaced over.
-    unmerged=() shown=() asked=0
+    unmerged=() shown='[]' asked=0
     for name in $named; do
         tip=$(git -C "${listed_top[$name]}" rev-parse --verify -q "refs/heads/$branch") || continue
         is_merged "$name" "$tip" || unmerged+=("$name")
@@ -909,7 +853,7 @@ landed_round() { # <slug> <land|accept> <its arguments...>
         # No --merge, which an unmerged branch would refuse.
         round_read land "$id" --dry-run
         page_specs "$id"
-        shown=("${specs[@]}")
+        shown=$specs
         land_on_github "$id" "${unmerged[@]}" || asked=1
     fi
 
@@ -920,8 +864,7 @@ landed_round() { # <slug> <land|accept> <its arguments...>
     retiring=$(jq -r 'select(.merged and .tickets[0].status == "done") | "yes"' <<< "$tracked")
 
     # Read after the write above, so the round that just landed is in the list once.
-    page_specs "$id"
-    render_page "$id" "${shown[@]}"
+    render_page "$id" "$shown"
     [ -z "$retiring" ] || retire_trees
     draw_board
     # Last: the page above is rendered from SHAs, which outlive the branches this deletes.
@@ -1064,41 +1007,26 @@ check_of() { # <top> [<cmd>]
     fi
 }
 
-# Merges <slug>'s unmerged ticket branches --no-ff --no-commit into the branch out in the code repo
-# and each listed repo whose work is no `gh:` PR (merged on GitHub, which `landed_round` reads),
-# runs each repo's check on the result, and commits each with the ticket's H1 as its subject and a
-# `Ticket: <slug>` trailer, by which the tracker finds the merge once the branch is gone. A
-# conflict, a branch out that is not the base, or a red check aborts every merge made here and
-# exits 1.
+# Merges what `landing.py accept` says <slug>'s accept merges --no-ff --no-commit into the branch
+# out, runs each repo's check on the result, and commits each with the ticket's H1 as its subject
+# and a `Ticket: <slug>` trailer, by which the tracker finds the merge once the branch is gone. A
+# refusal, a conflict or a red check aborts every merge made here and exits 1.
 merge_ticket() { # <slug> [<check cmd for the code repo>]
-    local id=$1 name top tip out url at check named status message
-    local -a repos=(code) merged=() committed=()
-    named=$(field "$id" repos)
-    [ -z "$named" ] || listed "$(field "$id" parent)"
-    for name in $named; do
-        [ -n "${listed_top[$name]-}" ] || die "$id's repos: names $name, which \`tracker repos\` does not list; nothing is merged"
-        url=$(git -C "${listed_top[$name]-/}" config --get remote.origin.url 2> /dev/null) &&
-            at=$(github_of "$url") && printf '%s\n' $(field "$id" gh) | grep -qiF "$at#" && continue
-        repos+=("$name")
-    done
+    local id=$1 name top out plan check message
+    local -a merged=() committed=()
+    [ -z "$(field "$id" repos)" ] || listed "$(field "$id" parent)"
+    # What it merges (`landing.py accept`), with the refusals `landed_round` would meet after the commit.
+    plan=$(world | "$landing_py" accept "$id") || exit 1
     unmerge() { for name in "${merged[@]}"; do git -C "$(repo_at "$name")" merge --abort; done; }
-    for name in "${repos[@]}"; do
+    while IFS=$'\t' read -r name out; do
         top=$(repo_at "$name")
-        tip=$(git -C "$top" rev-parse -q --verify "refs/heads/ticket/$id") || continue
-        landed "$name" "$tip" && continue
-        # The refusal `landed_round` would meet after the commit, met before the first merge.
-        status=$(field "$id" status)
-        [ "$status" = review ] || { unmerge; die "$id is $status, not in review, so nothing is merged"; }
-        out=$(git -C "$top" branch --show-current)
-        [[ " $(base_at "$name") " == *" $out "* ]] ||
-            { unmerge; die "$name has $out out, not $(base_at "$name"), which ticket/$id merges into; nothing is merged"; }
         if ! run git -C "$top" merge -q --no-ff --no-commit "ticket/$id"; then
             git -C "$top" merge --abort 2> /dev/null
             unmerge
             die "ticket/$id does not merge cleanly into $out in $name, so nothing is merged: \`dispatch push\`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\""
         fi
         merged+=("$name")
-    done
+    done < <(jq -r '.[] | [.repo, .out] | @tsv' <<< "$plan")
     for name in "${merged[@]}"; do
         top=$(repo_at "$name")
         check=$(check_of "$top" "$([ "$name" = code ] && echo "${2:-}")")
@@ -1161,140 +1089,38 @@ accept() { # <slug> [--verify <cmd>]
 }
 
 # For <slug>'s `gh:` PRs in the unmerged listed repos <name>s, merged by squash or rebase: records
-# what landed in place of the branch's range (`record_landed`) and deletes the branches the PR
-# carried (`drop_carried`). Nonzero for a PR it could not read or a branch with commits it lacked.
+# what landed in place of each branch's range and deletes the branches the PR carried, as
+# `landing.py github` decides. Nonzero for a PR it could not read or a branch with commits it lacked.
 land_on_github() { # <slug> <name...>
-    local id=$1 refs ref url at name under own rc=0
-    shift
-    refs=$(field "$id" gh)
-    [ -n "$refs" ] || return 0
-    for name in "${!listed_top[@]}"; do
-        url=$(git -C "${listed_top[$name]}" config --get remote.origin.url) &&
-            at=$(github_of "$url") && on_github[$at]=$name
-    done
-    for ref in $refs; do
-        at=${ref%#*}
-        name=${on_github[${at,,}]-}
-        # Skips a PR in a listed repo whose branch merged.
-        [ -z "$name" ] || [[ " $* " == *" $name "* ]] || continue
-        pr_landed "$ref" "$id" || rc=1
-    done
-    # A parent's PR carries its <slug> branch with its descendants' work merged in, so theirs is
-    # recorded and deleted the same way; the whole tracker is read for their ranges.
+    local plan slug ranges name branch rc=0
+    [ -n "$(field "$1" gh)" ] || return 0
+    # The whole tracker: a parent's PR carries its descendants' work, so theirs is recorded too.
     read_tracker || exit 1
-    under=$(jq -r --arg p "$id" '[.tickets[]] as $t | def under($s): $t[] | select(.parent == $s) | (.slug, under(.slug)); under($p)' <<< "$tracked")
-    record_landed "$id" append
-    for slug in $under; do record_landed "$slug"; done
-    for name in "${order[@]}"; do
-        [ -n "${rewritten[$name]-}" ] && [ -z "${held[$name]-}" ] || continue
-        own=ticket/$id
-        [ -z "$under" ] || ! git -C "${listed_top[$name]}" rev-parse -q --verify "refs/heads/$id" > /dev/null || own=$id
-        drop_carried "$name" "$own"
-        for slug in $under; do drop_carried "$name" "ticket/$slug"; done
-    done
+    plan=$(world | "$landing_py" github "$@") || exit 1
+    while IFS=$'\t' read -r slug ranges; do
+        run "$tracker" set "$slug" "diff=[$ranges]" --message "$slug: the ranges that landed on GitHub" || exit 1
+    done < <(jq -r '.diffs | to_entries[] | [.key, (.value | join(", "))] | @tsv' <<< "$plan")
+    while IFS=$'\t' read -r name branch; do
+        run git -C "${listed_top[$name]}" branch -q -D "$branch" || rc=1
+    done < <(jq -r '.drops[] | @tsv' <<< "$plan")
+    [ "$(jq .failed <<< "$plan")" = false ] || rc=1
     return $rc
 }
 
-# The `owner/repo` a GitHub remote URL names, lower case: `git@github.com:o/r.git`,
-# `https://github.com/o/r`, `ssh://git@github.com/o/r.git`. Nothing for any other URL.
-github_of() { # <url>
-    local u=${1%/}
-    u=${u%.git}
-    [[ $u == *github.com[:/]*/* ]] || return 1
-    u=${u//:/\/}
-    printf '%s\n' "${u#"${u%/*/*}/"}" | tr '[:upper:]' '[:lower:]'
-}
-
-# Writes <slug>'s `diff:` with each rewritten repo's ranges replaced, in place, by what landed there;
-# sets `changed` where that changes it. `append` also adds what landed in a repo with no range yet.
-record_landed() { # <slug> [append]
-    local rounds ranges=() placed=() r name joined
-    mapfile -t rounds < <(rounds_of "$1")
-    for r in "${rounds[@]}"; do
-        name=${r%%@*}
-        if [[ $r != *@* ]] || [ -z "${rewritten[$name]-}" ] || [ -n "${held[$name]-}" ]; then ranges+=("$r"); continue; fi
-        # shellcheck disable=SC2206
-        [[ " ${placed[*]} " == *" $name "* ]] || { ranges+=(${landed_in[$name]}); placed+=("$name"); }
+# `tracked` with the repos beside it, as `landing.py` reads them: each listed repo `listed` read, the
+# two checkouts, the branches each merges into, and the round's `written`; <shown> and <page> for
+# `landing.py page`.
+world() { # [<shown> <page>]
+    local name repos='{}' onto
+    onto=$(jq -n --arg code "$base" --arg agent "$agent_base" '{code: [$code], agent: [$agent]}')
+    for name in "${!listed_top[@]}"; do
+        repos=$(jq -c --arg name "$name" --arg top "${listed_top[$name]}" '. + {($name): {top: $top}}' <<< "$repos")
+        onto=$(jq -c --arg name "$name" --arg refs "${listed_onto[$name]-}" '. + {($name): ($refs | split(" ") | map(select(. != "")))}' <<< "$onto")
     done
-    for name in "${order[@]}"; do
-        [ -n "${2-}" ] || break
-        # shellcheck disable=SC2206
-        [ -z "${rewritten[$name]-}" ] || [ -n "${held[$name]-}" ] || [[ " ${placed[*]} " == *" $name "* ]] ||
-            ranges+=(${landed_in[$name]})
-    done
-    [ "${ranges[*]}" != "${rounds[*]}" ] || return 0
-    joined=$(printf '%s, ' "${ranges[@]}")
-    run "$tracker" set "$1" "diff=[${joined%, }]" --message "$1: the ranges that landed on GitHub" || exit 1
-    changed=1
-}
-
-# Deletes <branch> in listed repo <name> where its PR carried its tip, or a copy of each of its
-# commits (`git cherry`, against the branch the PR merged into), setting `changed`; one with commits
-# the PR lacked stays and sets `rc`.
-drop_carried() { # <name> <branch>
-    local tip
-    tip=$(git -C "${listed_top[$1]}" rev-parse -q --verify "refs/heads/$2") || return 0
-    if [[ " ${carried[$1]} " != *" $tip "* ]] &&
-        { [ -z "${merged_onto[$1]-}" ] || git -C "${listed_top[$1]}" cherry "${merged_onto[$1]}" "$tip" | grep -q '^+'; }; then
-        echo "dispatch: $2 in $1 holds commits its pull request did not carry, so it stays, and done waits for them" >&2
-        rc=1
-    elif run git -C "${listed_top[$1]}" branch -q -D "$2"; then
-        changed=1
-    else
-        rc=1
-    fi
-}
-
-declare -A on_github=() landed_in=() rewritten=() held=() carried=() merged_onto=()
-order=()
-
-# Reads what <ref>'s PR landed as into its listed repo's `landed_in` range and `carried` commits,
-# setting `rewritten` for a squash or rebase merge, and for a merge commit of a branch that is not
-# <slug>'s own: a team that opens its PRs from branches of its own copies the commits. An unmerged
-# PR sets `held`; one GitHub or origin cannot confirm sets `held` and returns nonzero.
-pr_landed() { # <ref> <slug>
-    local repo=${1%#*} number=${1##*#} name top said merge onto parents count start kind mine
-    name=${on_github[${repo,,}]-}
-    [ -n "$name" ] || { echo "dispatch: $1 is in no repo \`tracker repos\` lists, none having $repo as its origin, so nothing changes for it" >&2; return 0; }
-    top=${listed_top[$name]}
-    [[ " ${order[*]} " == *" $name "* ]] || order+=("$name")
-    said=$(run gh pr view "$number" --repo "$repo" --json state,mergeCommit,commits,baseRefName) ||
-        { echo "dispatch: GitHub did not answer for $1, so $name's ranges stay as recorded" >&2; held[$name]=1; return 1; }
-    merge=$(jq -r '.mergeCommit.oid // empty' <<< "$said")
-    [ -n "$merge" ] ||
-        { echo "dispatch: $1 is $(jq -r '.state | ascii_downcase' <<< "$said") and not merged, so $name's ranges stay as recorded" >&2; held[$name]=1; return 0; }
-    onto=$(jq -r .baseRefName <<< "$said")
-    { run git -C "$top" fetch -q origin "+refs/heads/$onto:refs/remotes/origin/$onto" &&
-        git -C "$top" merge-base --is-ancestor "$merge" "origin/$onto"; } ||
-        { echo "dispatch: $1's merge $merge is not on $onto as origin has it in $top, so $name's ranges stay as recorded" >&2; held[$name]=1; return 1; }
-    carried[$name]+=" $(jq -r '[.commits[].oid] | join(" ")' <<< "$said")"
-    merged_onto[$name]=origin/$onto
-    read -r -a parents <<< "$(git -C "$top" rev-list --parents -n 1 "$merge")"
-    if [ ${#parents[@]} -gt 2 ]; then
-        landed_in[$name]+=" $name@$(git -C "$top" merge-base "${parents[1]}" "${parents[2]}")..${parents[2]}"
-        # A parent ticket's branch is named by its slug alone, a child's ticket/<slug>.
-        mine=$(git -C "$top" rev-parse -q --verify "refs/heads/$2" || git -C "$top" rev-parse -q --verify "refs/heads/ticket/$2")
-        if [ -z "$mine" ] || git -C "$top" merge-base --is-ancestor "$mine" "${parents[2]}"; then
-            echo "dispatch: $1 merged with a merge commit, which brought its commits in as they were" >&2
-        else
-            echo "dispatch: $1 merged a branch other than $2's with a merge commit, so what landed in $name is ${parents[1]}..${parents[2]}" >&2
-            rewritten[$name]=1
-        fi
-        return 0
-    fi
-    # A rebase merge puts the pull request's commits on the branch one by one, each keeping the
-    # date it was authored; a squash is one commit, authored as it merged.
-    count=$(jq '.commits | length' <<< "$said")
-    if [ "$count" -gt 1 ] &&
-        [ "$(git -C "$top" log --first-parent --format=%at -n "$count" "$merge" | tac)" = "$(jq -r '.commits[].authoredDate | fromdateiso8601' <<< "$said")" ] &&
-        start=$(git -C "$top" rev-parse -q --verify "$merge~$count"); then
-        kind="a rebase merge of $count commits"
-    else
-        start=${parents[1]} kind="a squash merge"
-    fi
-    echo "dispatch: $1 landed in $name as $kind, $start..$merge" >&2
-    landed_in[$name]+=" $name@$start..$merge"
-    rewritten[$name]=1
+    jq --argjson repos "$repos" --argjson onto "$onto" --arg code "$repo_root" --arg agent "$agent_top" \
+        --argjson shown "${1:-[]}" --arg page "${2:-}" \
+        '. + {repos: $repos, onto: $onto, code: $code, agent: $agent, written: $ARGS.positional, shown: $shown, page: $page}' \
+        --args "${written[@]}" <<< "$tracked"
 }
 
 # ps, attach and peek; dispatch-ps is the part that runs on each host.
