@@ -98,10 +98,10 @@ def finding(quote: str, rule: str = "7") -> dict:
     return {"rule": rule, "quote": quote, "note": "a note on it"}
 
 
-def reviewer(*found: dict, seen: tuple[dict, ...] = ()) -> Callable[..., list[dict]]:
-    """A stand-in for both model calls: `found` is the prose review's answer, `seen` the answer of the check of what the
-    user sees, which the review asks under its own schema."""
-    return lambda system, prompt, schema=turn_review.SCHEMA, site="": list(seen if schema is turn_review.SEEN_SCHEMA else found)
+def reviewer(*found: dict) -> Callable[..., list[dict]]:
+    """A stand-in for both model calls: `found` is the prose review's answer, and the check of what the user sees, which
+    the review asks under its own schema, finds nothing."""
+    return lambda system, prompt, schema=turn_review.SCHEMA, site="": [] if schema is turn_review.SEEN_SCHEMA else list(found)
 
 
 # ---- P1: the review runs on the record's Write, before the turn ends --------
@@ -173,21 +173,32 @@ def test_a_reviewer_that_fails_lets_the_record_through_and_logs_why(
 
 
 CARD_LINE = "- [Q7] **What reviews a turn's own prose?**"
+ON_THE_CARD = {"check": "card", "tag": "Q7", "quote": CARD_LINE, "note": "say what the turn review is"}
+TOLD = {"check": "show", "tag": "record", "quote": IN_RECORD[0], "note": "link the page"}
+BOTH_CALLS = {
+    "beside a clean prose review": (reviewer(), lambda *_: [ON_THE_CARD, TOLD], [ON_THE_CARD, TOLD]),
+    "when the prose review fails": (broken, lambda *_: [ON_THE_CARD], [ON_THE_CARD]),
+    "a prose finding when the card check fails": (reviewer(finding(IN_RECORD[1])), broken, [finding(IN_RECORD[1])]),
+}
 
 
-@pytest.mark.parametrize("prose", [reviewer(), broken], ids=["beside a clean prose review", "when the prose review fails"])
-def test_a_card_the_user_cannot_rule_from_alone_goes_back_with_what_it_must_carry(
-    prose: Callable[..., list[dict]], worked_example: Path, writing: Path, run: Callable[[dict], str],
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("prose, seen, back", BOTH_CALLS.values(), ids=BOTH_CALLS)
+def test_each_of_the_two_calls_sends_back_what_it_finds_whatever_the_other_did(
+    prose: Callable[..., list[dict]], seen: Callable[..., list[dict]], back: list[dict], worked_example: Path,
+    writing: Path, run: Callable[[dict], str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The check of what the user sees answers under its own schema, and its finding reaches the agent with the rule
-    the card breaks, whatever the prose review did."""
-    seen = [{"check": "card", "tag": "Q7", "quote": CARD_LINE, "note": "say what the turn review is"}]
+    """The check of what the user sees answers under its own schema; its findings reach the agent with the rule each
+    breaks, and each call fails open alone, so what the other found still goes back."""
     monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=turn_review.SCHEMA, site="":
-                        seen if schema is turn_review.SEEN_SCHEMA else prose(system, prompt))
+                        seen(system, prompt) if schema is turn_review.SEEN_SCHEMA else prose(system, prompt))
     said = run(wrote(worked_example / "turns" / "04.md", writing))
-    assert f'- rule card: "{CARD_LINE}" (Q7: say what the turn review is)' in said
-    assert "**A card the user cannot rule from alone.**" in said
+    expected = {
+        id(ON_THE_CARD): (f'- rule card: "{CARD_LINE}" (Q7: say what the turn review is)', "**A card the user cannot rule from alone.**"),
+        id(TOLD): (f'- rule show: "{IN_RECORD[0]}" (link the page)', "**Told where a render would show it.**"),
+    }
+    for f in back:
+        for text in expected.get(id(f), (f'"{f["quote"]}"',)):
+            assert text in said
 
 
 @pytest.mark.parametrize("start", [(SPOKEN_AFTER,), *TURN_STARTS.values()], ids=["the user's prompt", *TURN_STARTS])
@@ -320,8 +331,11 @@ def test_the_reviewer_reads_what_the_page_shows_and_no_tool_call(
     assert argv[argv.index("--model") + 1] == "claude-opus-5-5" and argv[argv.index("--effort") + 1] == "low"
     assert (claude / "cache").read_text() == "1", "the reviewer writes its cache at the 5-minute rate"
     seen = (claude / "seen-stdin").read_text()
-    assert seen.endswith(f'<card tag="Q7">\n{turn_review.cards_of((turns / "04.md").read_text())[0][1]}\n</card>'), \
-        "the check of what the user sees reads each card again, on its own"
+    card = "\n".join(line for line in (turns / "04.md").read_text().splitlines() if line.startswith(("- [Q7]", "  - ")))
+    assert card.startswith("- [Q7]") and card.count("\n") == 3, "the fixture's Q7: its line and its three sub-items"
+    assert seen.endswith(f'<card tag="Q7">\n{card}\n</card>'), "the check of what the user sees reads each card again, on its own"
+    assert all((turns / e).read_text().strip() in seen for e in ("01.md", "02.md", "03.md")), "after the earlier records"
+    assert seen.count((turns / "04.md").read_text().strip()) == 1
     assert "i feel like we need like a leading word" not in seen, "the card check reads the records, not the user's messages"
 
 
@@ -627,7 +641,8 @@ def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: dict | 
         f'printf "%s\\0" "$@" > "{where}/${{p}}argv"\n'
         f'printf "%s" "${{FORCE_PROMPT_CACHING_5M:-}}" > "{where}/${{p}}cache"\n'
         f'cat > "{where}/${{p}}stdin"\n'
-        + (f"echo {json.dumps(json.dumps(result))}\n" if result else "echo 'API Error: overloaded'\n")
+        + (f"""case "$p" in seen-) echo {json.dumps(json.dumps(result | {"session_id": "sess-seen"}))};; *) echo {json.dumps(json.dumps(result))};; esac\n"""
+           if result else "echo 'API Error: overloaded'\n")
         + f"{then}\n")
     (where / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", f"{where}{os.pathsep}{os.environ['PATH']}")
@@ -651,9 +666,8 @@ def test_the_review_is_one_line_per_model_call_in_the_run_log_each_under_its_own
     assert decide(wrote(worked_example / "turns" / "04.md", writing), worked_example).why == "review found nothing"
     lines = runs(claude)
     assert lines.keys() == {"turn-review", "turn-seen"}
-    # cost_usd is left out: the stand-in claude reports one session id for both calls, so model-runs books the
-    # second as a resumed session's share of the first, which real runs, never persisted, cannot be
-    assert all((line["model"], line["effort"], line["end"]) == ("claude-opus-5-5", "low", "success") for line in lines.values())
+    assert all((line["model"], line["effort"], line["cost_usd"], line["end"]) == ("claude-opus-5-5", "low", 0.0123, "success")
+               for line in lines.values())
 
 
 def test_a_reviewer_run_that_fails_is_still_one_line_in_the_run_log_and_the_record_goes_through(
@@ -734,7 +748,7 @@ def test_rules_with_no_turn_record_section_let_the_record_through(
     monkeypatch.setattr(turn_review, "review", reviewer(finding(IN_RECORD[0])))
     assert decide(wrote(worked_example / "turns" / "04.md", writing), worked_example).verb == "allow"
     (entry,) = logged(attended, "decision")
-    assert entry["decision"] == "clean" and "The turn record" in entry["why"], "the check of what the user sees still ran"
+    assert entry["decision"] == "failed" and "The turn record" in entry["why"]
 
 
 if __name__ == "__main__":

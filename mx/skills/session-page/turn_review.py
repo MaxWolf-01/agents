@@ -11,7 +11,9 @@ model call, beside it, checks what the user sees of the turn's record rather tha
 question and to-do card read alone, as the page's dialog shows it, and a change or an explanation told where a render
 would show it. The record's shape, as
 RULES.md gives it to the agent, is exempt as structure. It answers against a JSON schema; a
-finding whose quote is in no record under review is dropped, and at most MOST prose findings go back to the agent.
+finding whose quote is in no record under review is dropped, and at most MOST prose findings go back to the agent;
+the check of what the user sees sends back every card it finds wanting, one finding each, since a card it leaves out
+goes unreviewed.
 
 Fails open: either reviewer that errors, times out or answers off the schema finds nothing. Every
 review is one JSON line in LOG, carrying the session id and the record as it was
@@ -20,12 +22,13 @@ reviewed; the hooks log their own decisions there too.
 
 import contextlib
 import json
-from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import subprocess
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
+from typing import TypeVar
 from pathlib import Path
 
 from session_page import Session, Turn
@@ -42,6 +45,7 @@ WRAPPER_TIMEOUT_S = 55
 MOST = 3  # prose findings handed back per record, besides at most one on the plan
 PLAN = "plan"  # the rule id of a finding on the plan
 CARD, SHOW = "card", "show"  # the rule ids of the findings on what the user sees
+T = TypeVar("T")  # a review's answer, as `outcome` passes it through
 REVIEWED = ("feedback", "clean", "failed")  # the log's decisions a model call was made for
 LOG = Path.home() / "logs" / "session-page" / "log.jsonl"  # the review's decisions and the hooks', one JSON line each
 
@@ -121,9 +125,8 @@ SEEN_SCHEMA = {
 }
 
 CARD_RULE = ("- `card` **A card the user cannot rule from alone.** The page shows each question and to-do as a card on its "
-             "own, often the only part of the turn the user reads. Say on the card what the thing is and why it exists, and "
-             "what each option changes in what they see or use; where the point does not fit, a `- Recap:` sub-item carries "
-             "it and a link sub-item `- [text](path): note` the artefact that shows it.")
+             "own, often the only part of the turn the user reads; the session page's rules, The turn record, say what a "
+             "card carries.")
 SHOW_RULE = ("- `show` **Told where a render would show it.** Link the render the change or the explanation needs (`/mx:show`, "
              "What a reader can be shown): the output on the old and the new side by side, or a concept figure. A review page "
              "shows the code alone.")
@@ -131,30 +134,6 @@ SHOW_RULE = ("- `show` **Told where a render would show it.** Link the render th
 CARD_SECTIONS = ("Questions", "To do")
 CARD_ITEM = re.compile(r"- \[([QA]\d+)\]")
 
-
-def cards_of(record: str) -> list[tuple[str, str]]:
-    """Each question's and to-do's tag and its lines as the record writes them, the item and every line
-    indented under it, which is what its card on the page shows."""
-    cards: list[tuple[str, list[str]]] = []
-    section = ""
-    for line in record.split("\n"):
-        if heading := re.match(r"##\s+(.+?)\s*$", line):
-            section = heading.group(1)
-            continue
-        if section not in CARD_SECTIONS:
-            continue
-        if item := CARD_ITEM.match(line):
-            cards.append((item.group(1), [line]))
-        elif cards and line.startswith(" "):
-            cards[-1][1].append(line)
-    return [(tag, "\n".join(lines).rstrip()) for tag, lines in cards]
-
-
-def seen_input(earlier: list[str], record: str) -> str:
-    """What the check of what the user sees reads: the earlier records, the record, and its cards."""
-    turns = [f"<turn>\n{text.strip()}\n</turn>" for text in earlier]
-    cards = [f'<card tag="{tag}">\n{text}\n</card>' for tag, text in cards_of(record)]
-    return "\n\n".join([*turns, f"<record>\n{record.strip()}\n</record>", *cards])
 
 def feedback_on(session: Session, turn: Turn) -> str:
     """What the agent is sent back with for `turn`'s record: the reviewer's findings that quote
@@ -181,12 +160,14 @@ def feedback_on(session: Session, turn: Turn) -> str:
         return ""
     kept = keep(answer, texts, plan) + keep_seen(seen_answer, turn.path.read_text())
     dropped = [f for f in answer if f not in kept] + [f for f in seen_answer if as_rule(f) not in kept]
-    log(session.id, decision="feedback" if kept else "clean", findings=kept, dropped=dropped, ms=ms_since(t0),
-        **({"why": why or seen_why} if why or seen_why else {}), **read)
+    # a broken prose review logs as `failed`, as it did before the second call, whatever the card check sent back
+    decision = "failed" if why else "feedback" if kept else "clean"
+    log(session.id, decision=decision, findings=kept, dropped=dropped, ms=ms_since(t0),
+        **({"why": why} if why else {}), **({"seen_why": seen_why} if seen_why else {}), **read)
     return feedback(records, kept, rules_by_id(rules) | {PLAN: plan_rule(turn), CARD: CARD_RULE, SHOW: SHOW_RULE}) if kept else ""
 
 
-def outcome(future, failed):
+def outcome(future: Future[T], failed: T) -> tuple[T, str]:
     """A review's answer and an empty reason, or `failed` and the reason it failed: each review fails open alone."""
     try:
         return future.result(), ""
@@ -213,18 +194,48 @@ def keep_seen(answer: list, record: str) -> list[dict]:
     for f in answer:
         if not isinstance(f, dict) or not (quote := str(f.get("quote") or "").strip()):
             continue
-        key = (f.get("check"), f.get("tag")) if f.get("check") == CARD else (f.get("check"),)
-        within = cards.get(str(f.get("tag"))) if f.get("check") == CARD else record if f.get("check") == SHOW else None
-        if within and quote in within and key not in seen:
+        check, tag = f.get("check"), str(f.get("tag"))
+        if check == CARD:
+            key, within = (CARD, tag), cards.get(tag, "")
+        elif check == SHOW:
+            key, within = (SHOW,), record
+        else:
+            continue
+        if quote in within and key not in seen:
             seen.add(key)
             kept.append(as_rule(f))
     return kept
 
 
 def as_rule(f: dict) -> dict:
-    """A finding on what the user sees, under its check's rule id, its card's tag leading its note."""
-    tag = f"{f.get('tag')}: " if f.get("check") == CARD else ""
-    return {"rule": f.get("check"), "quote": f.get("quote"), "note": tag + str(f.get("note") or "")}
+    """A finding on what the user sees, under its check's rule id, a card's tag leading its note."""
+    lead = f"{f.get('tag')}: " if f.get("check") == CARD else ""
+    return {"rule": f.get("check"), "quote": f.get("quote"), "note": lead + str(f.get("note") or "")}
+
+
+def cards_of(record: str) -> list[tuple[str, str]]:
+    """Each question's and to-do's tag and its lines as the record writes them, the item and every line
+    indented under it, which is what its card on the page shows."""
+    cards: list[tuple[str, list[str]]] = []
+    section = ""
+    for line in record.split("\n"):
+        if heading := re.match(r"##\s+(.+?)\s*$", line):
+            section = heading.group(1)
+            continue
+        if section not in CARD_SECTIONS:
+            continue
+        if item := CARD_ITEM.match(line):
+            cards.append((item.group(1), [line]))
+        elif cards and line.startswith(" "):
+            cards[-1][1].append(line)
+    return [(tag, "\n".join(lines).rstrip()) for tag, lines in cards]
+
+
+def seen_input(earlier: list[str], record: str) -> str:
+    """What the check of what the user sees reads: the earlier records, the record, and its cards."""
+    turns = [f"<turn>\n{text.strip()}\n</turn>" for text in earlier]
+    cards = [f'<card tag="{tag}">\n{text}\n</card>' for tag, text in cards_of(record)]
+    return "\n\n".join([*turns, f"<record>\n{record.strip()}\n</record>", *cards])
 
 
 def plan_of(turn: Turn) -> str:
