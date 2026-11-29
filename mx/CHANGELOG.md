@@ -1,3 +1,8 @@
+## 1.0.160
+
+- Five audited skill rules are cut or rewritten as max ruled them
+  The first five proposals of the rule audit, each ruled by max on its card on 2026-11-29 after seeing what a fresh agent produced with the rule as it read and as proposed. session-page's rules lose the bullet saying a card carries everything it leans on, which the turn review's card check and the reader's refusal of a card that points at a turn already enforce; its one clause nothing else said, that a card's link is written as a Links item is, moved into the Links bullet. They also lose the sentence moving an open question to a ticket when a session ends, which /mx:wrap does; wrap now names grilling's route for a grilling's open questions, the one case it lacked. code-review's Speculative Generality keeps its two cases and its fix and loses its two lists of examples. writing-for-agents no longer assumes every document carries a passage a leading word could collapse. writing-for-humans loses its open-ended last pass for whatever still reads as AI written.
+
 ## 1.0.159
 
 - A Bash command whose pkill -f would kill its own shell is refused
