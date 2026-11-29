@@ -25,4 +25,5 @@ def test_only_tokens_css_declares_the_house_tokens() -> None:
                              check=True).stdout.split("\0")
     copies = {name: sorted(found) for name in tracked if name and Path(name) != TOKENS and (ROOT / name).is_file()
               if (found := house & pairs((ROOT / name).read_bytes().decode(errors="ignore")))}
-    assert copies == {}, "these copy the house tokens: read tokens.css instead"
+    assert copies == {}, ("these copy the house tokens: link or read tokens.css instead, and redeclare after it only "
+                          "the tokens the page changes (show/house-style/SKILL.md)")

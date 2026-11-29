@@ -5,7 +5,15 @@ description: "House style for max's own sites and tools: parchment over brown in
 
 # House style
 
-The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Copy `tokens.css` and the font link from the head of `demo.html` into the project, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
+The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring `tokens.css` and the font link from the head of `demo.html` into the project, linked where the project can reach this file and copied where it cannot, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
+
+The fit goes after the house, as the page's own declarations: a token redeclared in `:root` wins over the house's, and a rule of the page's own wins over the house's rules, which sit in layers. So the house is a baseline the page links and overrides, never one it copies and edits:
+
+```html
+<link rel="stylesheet" href="tokens.css">
+<style>:root { --size-body: 17px; --page: 70rem; }</style>
+<style>.board { /* the page's own rules */ }</style>
+```
 
 ## Colour
 
@@ -30,7 +38,7 @@ A colour the tokens lack (a status, a variant, a code token) comes from [Flexoki
 
 ## Type
 
-Newsreader for text; Literata, EB Garamond and Source Serif 4 fit too; a grotesk over a sans reads as a generated page. Sizes are set per family, because x-heights differ by more than a point: a project that swaps the serif re-sets `--size-body` and `--leading-body` in `tokens.css`, and re-measures small text ported from a grotesk downward, since Newsreader runs wider at the same size. IBM Plex Mono is for content that is data (dates, numbers, field labels, table heads, code) and nothing else; as texture it reads cheap. No display serif, no italics as decoration, no type chosen to look distinctive.
+Newsreader for text; Literata, EB Garamond and Source Serif 4 fit too; a grotesk over a sans reads as a generated page. Sizes are set per family, because x-heights differ by more than a point: a project that swaps the serif redeclares `--size-body` and `--leading-body` after `tokens.css`, and re-measures small text ported from a grotesk downward, since Newsreader runs wider at the same size. IBM Plex Mono is for content that is data (dates, numbers, field labels, table heads, code) and nothing else; as texture it reads cheap. No display serif, no italics as decoration, no type chosen to look distinctive.
 
 Roles, so a page asks for a heading rather than a size:
 
