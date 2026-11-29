@@ -424,7 +424,7 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
     assert {key: "no message of yours" in t for key, t in text.items()} == {
         chat.stem: True, "04": False, "03": True, "02": False, "01": False}
     assert [row.key for row in page.rows if row.when not in text[row.key]] == []
-    assert f" 5 turns · {page.span} · " in text_of(rendered)
+    assert text_of(elements(rendered, "meta")["meta"]).startswith(f"5 {' – '.join(page.span)} ")
     assert text_of(elements(rendered, "tl01")["tl01"]) == "01 Round 1, as text: two axes, and a page per session"
     assert text_of(elements(rendered, f"tl-{chat.stem}")[f"tl-{chat.stem}"]) == "Still building.", "a chat turn is a row of the timeline"
     # when each turn ended, to the second, which the hub reads; none for record 3, whose write the transcript lacks
@@ -504,8 +504,14 @@ def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
     (copy / PAGE).write_text("<html></html>")
     (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
     line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
-    assert text_of(line) == "previous Plan the ledger import next b3e0a9d2 forks Grill the saved views of pc"
+    assert text_of(line) == "Plan the ledger import b3e0a9d2 Grill the saved views"
     assert re.findall(r'href="([^"]+)"', line) == [(before / PAGE).as_uri(), (after / PAGE).as_uri(), (copy / PAGE).as_uri()]
+    pulled = f"{datetime.fromisoformat(FORK_RECORD['pulled']).astimezone():%Y-%m-%d %H:%M}"
+    assert [html.unescape(t).split("\n") for t in re.findall(r'data-tip="([^"]+)"', line)] == [
+        ["The session this one continues", "It wrote the handoff this one picked up.", BEFORE],
+        ["A session that continues this one", "It picked up a handoff this one wrote.", AFTER],
+        ["Forks a session of pc", f"This one started from its transcript as pulled {pulled}.", FORKED],
+    ], "what a word said beside each link is its icon's tooltip, with the session's id"
 
 
 def test_a_fork_whose_copy_is_not_on_this_host_links_where_the_forking_host_keeps_it(
@@ -516,7 +522,7 @@ def test_a_fork_whose_copy_is_not_on_this_host_links_where_the_forking_host_keep
     copy = tmp_path / "elsewhere" / FORKED
     (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
     line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
-    assert text_of(line) == "forks session 7c1d4f0e of pc"
+    assert text_of(line) == "session 7c1d4f0e"
     assert re.findall(r'href="([^"]+)"', line) == [(copy / PAGE).as_uri()]
 
 

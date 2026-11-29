@@ -31,7 +31,7 @@ from hypothesis import HealthCheck, given, settings, strategies as st
 import session_page
 import steps
 from session_page import Chat, RecordError, chat_path, chat_record, read_chat, read_turn, render_session
-from session_checks import SESSION, SPOKEN_AFTER, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
+from session_checks import SESSION, SPOKEN_AFTER, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
 
 NOW = datetime(2026, 9, 23, 2, 30)
 
@@ -126,7 +126,7 @@ def test_a_turns_date_and_the_pages_span_come_from_the_clock_its_time_does(
     page = view_of(worked_example, transcript)
     assert {key: row.when for key, row in rows_of(page).items()} == {
         "01": "2026-09-22 17:00", "02": "2026-09-22 17:40", "03": "2026-09-22 20:20", "04": "2026-09-22 21:30"}
-    assert page.span == "2026-09-22"
+    assert page.span == ("2026-09-22",)
 
 
 def test_a_message_another_session_sent_is_on_its_turn_under_that_sessions_name(
@@ -433,7 +433,7 @@ def test_a_session_with_only_chat_turns_and_no_session_record_renders_under_clau
     assert [row.key for row in page.rows] == [chat.stem]
     assert page.session.repo == Path("/srv/help line")
     rendered = render_session(directory, said, now=NOW)
-    assert " 1 turn · 2026-10-05 · " in text_of(rendered)
+    assert text_of(elements(rendered, "meta")["meta"]).startswith("1 2026-10-05 ")
     # a title Claude Code gave is text, whatever it holds, in the tab and as the page's heading
     assert html.unescape(re.search(r"<title>(.*?) · session page</title>", rendered).group(1)) == title
     assert html.unescape(re.search(r'<h1 class="v-title">(.*?)</h1>', rendered).group(1)) == title
@@ -492,7 +492,7 @@ def test_a_session_record_with_no_turn_yet_renders_its_title_and_no_turn(worked_
     page = view_of(worked_example, transcript)
     assert "Leading words for showing" in page.session.title
     assert page.rows == ()
-    assert " 0 turns · rendered " in text_of(render_session(worked_example, transcript, now=NOW))
+    assert text_of(elements(render_session(worked_example, transcript, now=NOW), "meta")["meta"]) == f"0 {NOW:%Y-%m-%d %H:%M}"
 
 
 def test_a_session_record_of_its_h1_alone_reads_as_one_with_frontmatter(worked_example: Path, transcript: Path) -> None:

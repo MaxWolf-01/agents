@@ -145,13 +145,13 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 
 .intro { max-width: var(--page); padding: 0.6rem 0 0.85rem; border-bottom: 1px solid var(--edge); }
 .intro .v-title { font-size: 1.35rem; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.intro > .v-meta { margin-top: 0.4rem; }
-.intro .nowrap { white-space: nowrap; }
-/* where the session came from and went: a line each under the title, cut to one line */
-.handoffs { margin-top: 0.35rem; font-size: 0.92rem; line-height: 1.5; color: var(--body); }
-.handoffs .handoff { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.handoffs .v-meta { margin-right: 0.35rem; }
-.handoffs a { color: var(--accent); text-decoration: none; }
+/* under the title, each item an icon and its value, set apart by space; what an icon means is its tooltip */
+.intro .meta, .handoffs { display: flex; flex-wrap: wrap; align-items: center; column-gap: 1.1rem; row-gap: 0.2rem; }
+.intro .meta { margin-top: 0.4rem; }
+.intro .m, .handoffs .handoff { display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; max-width: 100%; white-space: nowrap; }
+.intro .m .ico, .handoffs .ico { display: block; width: 13px; height: 13px; flex: none; color: var(--muted); }
+.handoffs { margin-top: 0.35rem; font-size: 0.92rem; line-height: 1.5; }
+.handoffs a { overflow: hidden; text-overflow: ellipsis; color: var(--accent); text-decoration: none; }
 .handoffs a:hover { text-decoration: underline; text-underline-offset: 3px; }
 button.id { padding: 0; border: none; border-bottom: 1px dotted currentColor; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; transition: color 150ms; }
 button.id:hover { color: var(--accent); }
