@@ -166,7 +166,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`/mx:benchmark-checklist`](skills/benchmark-checklist/SKILL.md) | vet a perf measurement before reporting or acting on it |
 | [`/mx:bloat-audit`](skills/bloat-audit/SKILL.md) | whole-repo over-engineering audit: what to delete, simplify or replace |
 | [`/mx:changelog`](skills/changelog/SKILL.md) | update CHANGELOG.md with what changed since the last release |
-| [`/mx:cli`](skills/cli/SKILL.md) | command lines agents and programs drive, in any language; Python's tyro and `uv run` scripts |
+| [`/mx:cli`](skills/cli/SKILL.md) | command lines agents and programs drive, in any language |
 | [`/mx:codebase-design`](skills/codebase-design/SKILL.md) | the deep-module vocabulary: interfaces, seams, depth |
 | [`/mx:dependabot-triage`](skills/dependabot-triage/SKILL.md) | Dependabot alerts: real impact or noise |
 | [`/mx:diagnosing-bugs`](skills/diagnosing-bugs/SKILL.md) | the diagnosis loop for hard bugs and regressions |

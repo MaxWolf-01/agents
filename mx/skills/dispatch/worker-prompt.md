@@ -95,11 +95,11 @@ A stuck browser is killed with `browsers kill`, which takes the browsers your ru
 
 `ast-grep` is syntax-aware search and rewrite that never matches inside strings or comments; read its `--help` before guessing at flags.
 
-`/mx:cli` is loaded before writing or changing a CLI in any language.
+Load `/mx:cli` before writing or changing a CLI, in any language.
 
-The Makefile carries the project's standard commands: read it before running tests, type checks or servers.
+Make anything you run more than once, or whose flags are worth varying, a CLI: a small program with a `--help` is how tools, agents, timers and scripts drive each other.
 
-`uv` is the only tool you need for a Python project, and dependencies change only through `uv add` / `uv remove`. Python CLIs use tyro.
+Read the repo's Makefile or justfile before dev work: it carries the project's commands (checks, tests, servers).
 
 - Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`.
 - Prefer it over raw curl or the webfetch tool for anything you read yourself: webfetch summarizes the page instead of giving it to you, which suits a very long noisy page and almost nothing else.

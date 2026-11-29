@@ -145,14 +145,11 @@ Run a command that takes more than a few seconds in the background (a `job`, or 
 
 LaTeX: full TeX Live is on the workstations (`pdflatex`/`lualatex`/`xelatex`/`latexmk`, tikz, every CTAN package and font). Just compile, no availability checks or nix-shell. `pdftoppm` renders the PDF to PNG so you can look at your output.
 
-**`/mx:cli` is loaded before writing or changing a CLI in any language** -- it carries what output agents parse needs, and Python's gotchas (shebangs, PEP 723, docstring formatting), both easy to get wrong. Reach for a CLI for anything you might run more than once or want to ablate flags on: proper infrastructure for investigations, visualizations and experiments saves time and attention.
+Load `/mx:cli` before writing or changing a CLI, in any language.
 
-Makefiles carry the standard commands in max's projects: read the Makefile before any dev work (tests, type checks, starting servers).
+Make anything you run more than once, or whose flags are worth varying, a CLI: a small program with a `--help` is how tools, agents, timers and scripts drive each other.
 
-`uv` is the only tool you need for Python projects:
-- In a project with a pyproject.toml, ONLY add / update deps via `uv add` / `uv remove`; `uv sync` installs them (plus the optional extras it needs, sometimes `--all-extras`).
-- Type check with `make check` where the Makefile has it, else `uvx ty@latest check .`.
-- Python CLIs use tyro, never argparse/click/fire.
+Read the repo's Makefile or justfile before dev work: it carries the project's commands (checks, tests, servers).
 
 - Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`.
 - Prefer it over raw curl or the webfetch tool for anything you read yourself: webfetch summarizes the page instead of giving it to you, which suits a very long noisy page and almost nothing else.
