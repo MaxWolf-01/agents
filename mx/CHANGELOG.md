@@ -1,3 +1,10 @@
+## 1.0.155
+
+- Agents read a retired artefact from the agent repo's history
+  The always-loaded prompt and the worker prompt now say that retiring a finished tree takes its tickets, research, prototypes and show out of the tree but not out of the agent repo's history, and give the two git commands that find and read a path that no longer opens.
+- The text-measuring checks set their pages in two bundled fonts
+  The rendering checks for the page linter now set their test pages in two fonts bundled with them, Newsreader and IBM Plex Mono, instead of the host's generic serif and monospace. Those generic fonts differ between machines, so a test page could pass on one host and fail on another. The board-row checks now run in both fonts. A new check measures a line of text against each font file's own character widths, which fails if a font did not load and the host's font was used instead. The fonts' licence texts ship alongside them.
+
 ## 1.0.154
 
 - A host reset or a locked home loses no work
