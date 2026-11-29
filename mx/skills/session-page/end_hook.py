@@ -5,8 +5,9 @@
 # ///
 """SessionEnd hook: a session's records reach the agent repo's history as the session ends.
 
-It reads the SessionEnd hook JSON on stdin, copies the session's `session.md`, `turns/` and `plan`, with the
-artefacts of its own work under `show/`, from its directory, which is outside every checkout, into
+It reads the SessionEnd hook JSON on stdin, copies the session's `session.md`, `turns/`, `plan` and
+the record of the session it forks (`FORKED_FROM`), with the artefacts of its own work under
+`show/`, from its directory, which is outside every checkout, into
 `sessions/<id>/` of the agent repo the directory names, so that they stand there as they stand in
 the directory, a file it no longer holds removed, and commits them there, in a commit holding those
 paths and nothing else, with a `Session:` trailer. Where `sessions/` is ignored, they are
@@ -36,10 +37,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import turn_review  # noqa: E402
-from session_page import ARTEFACTS, SESSIONS, agent_repo_of, left_alone, session_directory  # noqa: E402
+from session_page import ARTEFACTS, FORKED_FROM, SESSIONS, agent_repo_of, left_alone, session_directory  # noqa: E402
 from session_plan import PLAN  # noqa: E402
 
-RECORDS = ("session.md", "turns", PLAN)  # what a session's directory holds that its history keeps
+OWN = ("session.md", "turns", PLAN)  # what the session itself writes, without which there is nothing to commit
+RECORDS = (*OWN, FORKED_FROM)  # what a session's directory holds that its history keeps
 LOCK_WAIT = 5.0  # seconds the child waits out another process holding the agent repo's index lock
 
 
@@ -59,7 +61,7 @@ def main() -> None:
         why = unread
     elif directory is None:
         why = "no project with an agent repo"
-    elif not any((directory / name).exists() for name in RECORDS):
+    elif not any((directory / name).exists() for name in OWN):
         why = "no records"
     else:
         subprocess.Popen([sys.executable, __file__, "commit", str(directory), str(turn_review.LOG)],
@@ -87,7 +89,7 @@ def commit_records(directory: Path) -> str:
         return "the agent directory is not a repo of its own"
     records = sorted(p.relative_to(directory).as_posix()
                      for name in RECORDS for p in [directory / name, *(directory / name).rglob("*")] if p.is_file())
-    if not records:
+    if set(records) <= {FORKED_FROM}:  # the hub's record of the fork alone is nothing the session wrote
         return "no records"
     sessions = agent / SESSIONS.name
     kept = RECORDS

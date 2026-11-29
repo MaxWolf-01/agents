@@ -35,8 +35,8 @@ from session_checks import (
     DRAWN, SESSION, TURN_ANCHOR, anchors, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
-    ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block, chat_path,
-    RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
+    ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
+    chat_path, RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
 NOW = datetime(2026, 9, 23, 2, 30)  # the clock the page is rendered against, so two renders compare
@@ -475,6 +475,66 @@ def test_the_page_regenerates_from_the_records_and_the_transcript_alone(
         shutil.copy(source, elsewhere / "turns")
     again = render_session(elsewhere, Path(shutil.copy(transcript, tmp_path)), now=NOW)
     assert again == page
+
+
+FORKED = "7c1d4f0e-2b6a-4e19-9a53-0d8e6f2c4b71"  # the session the worked example forks, which ran on another host
+FORK_RECORD = {"host": "pc", "session": FORKED, "point": "t03", "pulled": "2026-10-23T09:12:00Z",
+               "at": "2026-10-23T09:14:00Z", "on": "xmg19"}  # forked-from.json as the hub writes it, less `page`
+BEFORE = "46944b2a-c996-4889-b308-48c1d884a675"  # the session the worked example continues
+AFTER = "b3e0a9d2-5f17-4c8e-9e21-6a4d0c7f8e13"  # a session that continues the worked example
+
+
+def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
+    worked_example: Path, transcript: Path, tmp_path: Path,
+) -> None:
+    """pages-link-across-handoffs and session-page-shows-its-fork: under its title, the page names
+    the session it continues, each that continues it, and the session it forks with that session's
+    host, each by its title where it has one, linked to that session's page; the forked one's is
+    the copy the forking host keeps, so the page opened from disk carries it."""
+    before, after = worked_example.parent / BEFORE, worked_example.parent / AFTER
+    before.mkdir()
+    (before / "session.md").write_text("# Plan the ledger import\n")
+    (before / PAGE).write_text("<html></html>")
+    after.mkdir()
+    (after / "previous").write_text(worked_example.name + "\n")
+    (worked_example / "previous").write_text(BEFORE + "\n")
+    copy = tmp_path / "copies" / "pc" / FORKED
+    copy.mkdir(parents=True)
+    (copy / "session.md").write_text("# Grill the saved views\n")
+    (copy / PAGE).write_text("<html></html>")
+    (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
+    line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
+    assert text_of(line) == "previous Plan the ledger import next b3e0a9d2 forks Grill the saved views of pc"
+    assert re.findall(r'href="([^"]+)"', line) == [(before / PAGE).as_uri(), (after / PAGE).as_uri(), (copy / PAGE).as_uri()]
+
+
+def test_a_fork_whose_copy_is_not_on_this_host_links_where_the_forking_host_keeps_it(
+    worked_example: Path, transcript: Path, tmp_path: Path,
+) -> None:
+    """session-page-shows-its-fork: the record travels with the fork's directory, so a host without
+    the copy still renders the line, by the forked session's id, linked to its page in the copy."""
+    copy = tmp_path / "elsewhere" / FORKED
+    (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
+    line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
+    assert text_of(line) == "forks session 7c1d4f0e of pc"
+    assert re.findall(r'href="([^"]+)"', line) == [(copy / PAGE).as_uri()]
+
+
+BAD_FORK_RECORDS = {
+    "not JSON": "{",
+    "no page": json.dumps(FORK_RECORD),
+    "a relative page": json.dumps(FORK_RECORD | {"page": f"copies/pc/{FORKED}"}),
+}
+
+
+@pytest.mark.parametrize("record", BAD_FORK_RECORDS.values(), ids=BAD_FORK_RECORDS)
+def test_a_fork_record_the_page_cannot_read_leaves_the_page_without_its_line(
+    worked_example: Path, transcript: Path, record: str,
+) -> None:
+    """`forked-from.json` is another program's file: one the page cannot link from renders the page
+    all the same, without the line."""
+    (worked_example / FORKED_FROM).write_text(record)
+    assert "handoffs" not in elements(render_session(worked_example, transcript, now=NOW), "handoffs")
 
 
 @settings(deadline=None)
