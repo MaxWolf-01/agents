@@ -423,7 +423,9 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
     text = {row.key: turns[f"t{row.key}" if isinstance(row.turn, Turn) else row.key] for row in page.rows}
     assert {key: "no message of yours" in t for key, t in text.items()} == {
         chat.stem: True, "04": False, "03": True, "02": False, "01": False}
-    assert [row.key for row in page.rows if row.when not in text[row.key]] == []
+    shown = {row.key: re.search(r'class="when" data-tip="([^"]+)">([^<]+)<', elements(rendered, f"t{row.key}" if isinstance(row.turn, Turn) else row.key)[
+        f"t{row.key}" if isinstance(row.turn, Turn) else row.key]).groups() for row in page.rows}
+    assert shown == {row.key: (row.when, row.when[11:] or row.when) for row in page.rows}, "each turn shows its time, its date on hover"
     assert text_of(elements(rendered, "meta")["meta"]).startswith(f"5 {' – '.join(page.span)} ")
     assert text_of(elements(rendered, "tl01")["tl01"]) == "01 Round 1, as text: two axes, and a page per session"
     assert text_of(elements(rendered, f"tl-{chat.stem}")[f"tl-{chat.stem}"]) == "Still building.", "a chat turn is a row of the timeline"

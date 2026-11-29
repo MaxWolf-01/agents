@@ -2148,9 +2148,8 @@ def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     return f"""
 <details class="turn blk" id="t{r.key}" data-block{ended(r)}{' open' if r.open else ''}>
   <summary class="head">
-    <span class="rail v-num">{r.key}{COPY_TURN}{LOG_TURN}</span>
-    <span class="hl v-h3">{inline(t.headline)}</span>
-    <span class="v-meta date">{esc(r.when)}{spent(r.spent)}</span>{chips(r)}
+    {rail(r, f'<span class="v-num">{r.key}</span>')}
+    <span class="hl v-h3">{inline(t.headline)}</span>{chips(r)}
   </summary>
   <div class="turn-body">
     {you(r)}{"".join(map(peer, t.sent))}{answers(t)}{details}{links(r.links)}{asked}
@@ -2164,11 +2163,32 @@ def chat_row(r: Row) -> str:
     nothing to open or close."""
     return f"""
 <article class="turn chat blk" id="{r.key}" tabindex="-1" data-block{ended(r)}>
-  <span class="rail v-meta">chat{COPY_TURN}{LOG_TURN}</span>
+  {rail(r, '<span class="v-meta">chat</span>')}
   <div class="chat-head">{you(r)}{"".join(map(peer, r.turn.sent))}</div>
-  <span class="v-meta date">{esc(r.when)}{spent(r.spent)}</span>
   <div class="reply prose">{block(r.turn.reply)}</div>
 </article>"""
+
+
+def rail(r: Row, key: str) -> str:
+    """A turn's left column, stacked: its number or `chat`, the time it ended with the date on hover, the size of
+    what the user sent it, and what its requests took."""
+    when = r.when[11:] or r.when  # a record the transcript has no time for has only its date
+    return (f'<span class="rail">{key}<span class="meta v-meta"><span class="when"{tip(r.when)}>{esc(when)}</span>'
+            f'{what_you_sent(r)}{spent(r.spent)}</span>{COPY_TURN}{LOG_TURN}</span>')
+
+
+def what_you_sent(r: Row) -> str:
+    """How many messages the user sent the turn, where more than one, and their size."""
+    messages = () if r.silence else r.turn.messages
+    if not messages:
+        return ""
+    count = f'<span{tip(f"{len(messages)} messages")}>{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
+    return f'<span class="sent">{count}{weight("".join(messages))}</span>'
+
+
+def weight(text: str) -> str:
+    """A text's size in bytes, its tokens on hover."""
+    return f'<span class="size"{tip(f"{len(text.encode()):,} bytes, {about_tokens(text)}")}>{size(len(text.encode()))}</span>'
 
 
 def spent(s: Spent | None) -> str:
@@ -2233,27 +2253,23 @@ def you(r: Row) -> str:
     messages = r.turn.messages
     if not messages:
         return ""
-    lead = f'<span data-tip="{len(messages)} messages">{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
-    return message_block("said you", "you", messages, lead)
+    return message_block("said you", "you", messages, "")
 
 
 def peer(s: Sent) -> str:
     """A message another session sent, behind one click, under that session's name."""
-    return message_block("said peer", s.name, (s.text,), "another session")
+    return message_block("said peer", s.name, (s.text,), f'<span class="v-meta count"><span class="lead">another session</span>{weight(s.text)}</span>')
 
 
-def message_block(cls: str, who: str, messages: tuple[str, ...], lead: str) -> str:
-    """Messages behind one click, each whole, its paragraphs and line breaks kept, and its size in bytes, its tokens on
-    hover."""
-    weigh = lambda text: (f'<span class="v-meta size" data-tip="{len(text.encode()):,} bytes, {about_tokens(text)}">'
-                          f'{size(len(text.encode()))}</span>')
+def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> str:
+    """Messages behind one click, each whole, its paragraphs and line breaks kept, each of several with its size."""
     parts = "".join(
-        '<div class="msg">' + (weigh(m) if len(messages) > 1 else "") + "".join(f"<p>{esc(p.strip()).replace(chr(10), '<br>')}</p>"
-                                      for p in re.split(r"\n[ \t]*\n+", m) if p.strip()) + "</div>"
+        '<div class="msg">' + (weight(m).replace('class="size"', 'class="v-meta size"') if len(messages) > 1 else "")
+        + "".join(f"<p>{esc(p.strip()).replace(chr(10), '<br>')}</p>" for p in re.split(r"\n[ \t]*\n+", m) if p.strip()) + "</div>"
         for m in messages)
     return f"""
 <details class="{cls}">
-  <summary><span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span><span class="v-meta count"><span class="lead">{lead}</span>{weigh("".join(messages))}</span></summary>
+  <summary><span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
   <div class="said-text">{parts}</div>
 </details>"""
 

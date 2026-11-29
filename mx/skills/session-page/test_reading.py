@@ -639,7 +639,7 @@ def test_a_turn_shows_what_it_consumed_and_produced_and_each_prompt_its_size(wor
     n = len(SAMPLE["04"])
     assert [(tip, amounts(shown)) for tip, shown in counted] == [(f"{n} messages", [("messages", str(n))])], \
         "turn 04's prompts, counted behind the glyph that says what is counted"
-    sizes = [(html.unescape(tip), shown) for tip, shown in re.findall(r'<span class="v-meta size" data-tip="([^"]*)">(.*?)</span>', page)]
+    sizes = [(html.unescape(tip), shown) for tip, shown in re.findall(r'<span class="(?:v-meta )?size" data-tip="([^"]*)">(.*?)</span>', page)]
     assert ("15 bytes, ≈4 tokens", "15 B") in sizes, "13 characters, two of them two bytes each, and no glyph: a prompt has no direction"
 
 
