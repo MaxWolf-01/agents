@@ -1,3 +1,8 @@
+## 1.0.162
+
+- The session page's title lines are icons with values, and a turn's meta stacks in its left column
+  On the session page, each turn's left column now stacks its number (or "chat"), the time it ended with the date on hover, how much the user sent, and the tokens it used. These used to sit in a date column on the right. The line under the title and the links to previous, following and forked sessions now show icons in place of words, with tooltips saying what each item is. A fork's tooltip also gives when its copy was pulled.
+
 ## 1.0.161
 
 - A fuzzy idea gets its expert words before it gets options
