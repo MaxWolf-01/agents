@@ -25,9 +25,9 @@ Use these terms exactly, in place of the substitutes each entry's _Avoid_ names.
 
 **Shearing layers** _(Stewart Brand, "How Buildings Learn", 1994; Foote and Yoder, "Big Ball of Mud", 1999)_: parts that change at different rates are kept apart, so the fast can move without tearing the slow.
 
-**Stability and plasticity** _(Kumaran, Hassabis and McClelland, "Complementary Learning Systems Theory Updated", 2016)_: a store pushed to fit each new case loses what it held, so slow things learn from batches.
+**Stability and plasticity** _(Kumaran, Hassabis and McClelland, "Complementary Learning Systems Theory Updated", 2016)_: a store pushed to fit each new case one at a time overwrites what it held, so a slow store learns from batches, where what holds across many cases, the general, shows.
 
-**Aggregation** _(Simon, 1962)_: a slower part reads a summary of the faster one, never its raw output.
+**Aggregation** _(Simon, 1962)_: a slower part reads a summary, an abstraction of the faster one, never its raw output.
 
 **Cohesion**: how far a module's parts change for the same reason. The dual of coupling: coupling asks whether things that vary separately stay apart, cohesion whether things that change together stay together. _Avoid_: judging it by how alike the code looks.
 
