@@ -67,14 +67,15 @@
     .icon-button { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; transition: color 150ms, border-color 150ms; }
     .icon-button:hover, .icon-button:focus-visible { border-color: var(--edge); color: var(--accent); }
     .button svg, .icon-button svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-    /* The tooltip waits half a second of hover or keyboard focus, then fades in place below its
+    /* The tooltip waits a second of hover or half a second of keyboard focus, then fades in place below its
        control. It leaves the layout while hidden, so its width never counts as its control's
        overflow; at the end of a row it aligns to its control's right edge. */
     .tip { position: absolute; z-index: 2; top: calc(100% + 0.375rem); left: 50%; translate: -50% 0; display: none; gap: 0.25rem; width: max-content; max-width: 15rem; padding: 0.5rem 0.75rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); opacity: 0; pointer-events: none; transition: opacity 200ms, display 200ms allow-discrete; }
     .tip p { margin: 0; }
     .tip p:first-child { color: var(--strong); }
     .tool.end .tip { left: auto; right: 0; translate: none; }
-    .tool:hover .tip, .tool:has(:focus-visible) .tip { display: grid; opacity: 1; transition: opacity 200ms 500ms, display 0s 500ms allow-discrete; }
+    .tool:hover .tip { display: grid; opacity: 1; transition: opacity 200ms 1s, display 0s 1s allow-discrete; }
+    .tool:has(:focus-visible) .tip { display: grid; opacity: 1; transition: opacity 200ms 500ms, display 0s 500ms allow-discrete; }
     @starting-style { .tool:hover .tip, .tool:has(:focus-visible) .tip { opacity: 0; } }
     /* A key chip shows only while Alt is held, right beside its button, in the gap the row
        keeps for it, so nothing shifts. */
