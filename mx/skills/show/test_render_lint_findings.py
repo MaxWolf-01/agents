@@ -72,6 +72,10 @@ class Tab:
             self.ticks += 1
             moves = width in self.moving or self.now - self.resized < self.settling
             return f"{width}x{height}:{self.scrolled}:{self.ticks if moves else 0}"
+        if script == render_lint.FRAME:
+            return None
+        if script == render_lint.UNRENDERED:
+            return 0
         if script == "document.documentElement.scrollHeight":
             return self.tall
         if script == "scrollX || scrollY":

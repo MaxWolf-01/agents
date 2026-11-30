@@ -103,8 +103,29 @@ STILL = r"""
 # Readings that have to agree before a page counts as at rest: three, so the quiet window is two
 # settle intervals of the page's clock wide.
 AGREE = 3
-# Seconds between looks at the requests still in flight while a page waits on its network.
+# Seconds between looks at the requests still in flight, and at what the browser has yet to render,
+# while a page waits on them.
 REQUEST_POLL = 0.05
+# What the browser renders in real time, on a rendering update the page's clock does not drive: a
+# content-visibility:auto section in view whose content is still skipped, a lazy image in view not
+# yet loaded, and fonts still loading. Its count, which is nothing once the page has drawn them.
+UNRENDERED = r"""
+() => {
+  const seen = (b) => b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth && b.width + b.height > 0
+  let n = document.fonts.status === 'loading' ? 1 : 0
+  for (const el of document.querySelectorAll('body *')) {
+    if (!seen(el.getBoundingClientRect())) continue
+    const inner = el.firstElementChild
+    if (inner && getComputedStyle(el).contentVisibility === 'auto' && inner.checkVisibility() && !inner.checkVisibility({ contentVisibilityAuto: true })) n++
+    else if (el.tagName === 'IMG' && el.loading === 'lazy' && !el.complete) n++
+  }
+  return n
+}
+"""
+# Resolves on the browser's next rendering update, where it decides what in view to render and
+# delivers intersection observers: a ResizeObserver's first delivery comes there, and the page's
+# clock, which fakes animation frames, has no hold on it.
+FRAME = "() => new Promise((done) => { const o = new ResizeObserver(() => { o.disconnect(); done() }); o.observe(document.documentElement) })"
 
 MEASURE = r"""
 (pad) => {
@@ -541,19 +562,23 @@ def at_rest(page: Page, loading: set, args: Args, left: float, clock: Callable[[
     """Block until AGREE readings of the page's geometry in a row agree with none of its requests
     in flight, or `left` seconds of patience are spent; answers whether it rested, and the patience
     left. A request pending drops every reading before it, since what it brings (a module, a
-    stylesheet, a font) moves the page when it lands. Between readings the page's own clock runs
-    `settle` forward, firing its timers and frames at once; a request is waited on in real time,
-    and Playwright reports its end only to a wait in progress."""
+    stylesheet, a font) moves the page when it lands, and so does what the browser has yet to render
+    in view (UNRENDERED). Each reading follows a rendering update of the browser's own; between
+    readings the page's own clock runs `settle` forward, firing its timers and frames at once. A
+    request and an unrendered section are waited on in real time, as Playwright reports a request's
+    end only to a wait in progress."""
     seen: list[str] = []
     started, ran = clock(), 0.0
     while True:
-        seen = [] if loading else [*seen, page.evaluate(STILL)]
+        page.evaluate(FRAME)
+        pending = loading or page.evaluate(UNRENDERED)
+        seen = [] if pending else [*seen, page.evaluate(STILL)]
         spent = clock() - started + ran
         if seen and seen[-AGREE:].count(seen[-1]) == AGREE:
             return True, left - spent
         if spent > left:
             return False, 0.0
-        if loading:
+        if pending:
             page.wait_for_timeout(REQUEST_POLL * 1000)
         else:
             page.clock.run_for(args.settle * 1000)
