@@ -38,6 +38,7 @@ main { padding-bottom: 6rem; }
 .cluster { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.75rem; }
 .cluster.tight { gap: 0.5rem; }
 .out { min-height: 1.5em; }
+.out.refused { color: var(--accent-2); }
 .delay { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .delay .v-meta { margin-right: 0.5rem; }
 .rows { display: grid; grid-template-columns: 4rem 1fr; gap: 0.875rem 1rem; align-items: center; }
@@ -325,29 +326,28 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
   </section>
 
   <section class="rule" id="r7">
-    <p class="rule-text"><b>The page appears at once.</b> A slow part arrives when it is ready, in a place held for it, and a key acts in the page before the server confirms it.</p>
-    <p class="v-small muted found">Ambiguous: the rule says a key acts before the server confirms and is silent on a click, and on what the page does when the server then refuses.</p>
+    <p class="rule-text"><b>The page appears at once.</b> A slow part arrives when it is ready, in a place held for it, and a click or a key acts in the page before the server confirms it; where the server refuses, the page puts the thing back and says why.</p>
     <div class="pair">
       <div class="side">
         <span class="v-meta label against">against the rule</span>
-        <p class="v-small muted do">Load it again and watch the star button; then click the star. The server takes over a second each time.</p>
+        <p class="v-small muted do">Load it again and watch the star button; then click the star, and remove the first sheet, which is out on loan. The server takes over a second each time.</p>
         <div class="mini" id="r7-bad">
           <div class="mini-head"><span class="v-meta">sheets</span>
             <button class="icon-button" data-icon="again" aria-label="load again" data-act="load"></button>
           </div>
           <ol class="mini-list v-small"></ol>
-          <div class="cluster"><button class="icon-button fill" aria-pressed="false" data-icon="star" aria-label="star this list" data-act="star"></button><span class="v-meta out"></span></div>
+          <div class="cluster"><button class="icon-button fill" aria-pressed="false" data-icon="star" aria-label="star this list" data-act="star"></button><button class="icon-button" data-icon="trash" aria-label="remove the first sheet" data-act="remove"></button><span class="v-meta out"></span></div>
         </div>
       </div>
       <div class="side">
         <span class="v-meta label follows">follows the rule</span>
-        <p class="v-small muted do">Load it again and watch the star button; then click the star.</p>
+        <p class="v-small muted do">Load it again and watch the star button; then click the star, and remove the first sheet.</p>
         <div class="mini" id="r7-good">
           <div class="mini-head"><span class="v-meta">sheets</span>
             <button class="icon-button" data-icon="again" data-name="load again" data-key="w" data-tip="Fetches the list from the server again." data-act="load"></button>
           </div>
           <ol class="mini-list held v-small"></ol>
-          <div class="cluster"><button class="icon-button fill" aria-pressed="false" data-icon="star" data-name="star this list" data-key="f" data-tip="Keeps this list on your start page." data-act="star"></button><span class="v-meta out"></span></div>
+          <div class="cluster"><button class="icon-button fill" aria-pressed="false" data-icon="star" data-name="star this list" data-key="f" data-tip="Keeps this list on your start page." data-act="star"></button><button class="icon-button" data-icon="trash" data-name="remove the first sheet" data-key="c" data-tip="Takes the first sheet off this list. The server refuses while the sheet is out on loan." data-act="remove"></button><span class="v-meta out"></span></div>
         </div>
       </div>
     </div>
@@ -538,6 +538,21 @@ const mini = (id, good) => {
     } else {
       star.disabled = true; out.textContent = "saving …"
       setTimeout(() => { star.disabled = false; star.setAttribute("aria-pressed", on); out.textContent = "" }, SERVER)
+    }
+  })
+  const remove = box.querySelector("[data-act=remove]")
+  const refuse = () => { out.textContent = `refused: ${SHEETS[0][0]} is out on loan`; out.classList.add("refused") }
+  star.addEventListener("click", () => out.classList.remove("refused"))
+  remove.addEventListener("click", () => {
+    out.classList.remove("refused")
+    if (good) {
+      const first = ol.firstElementChild
+      if (!first) return
+      first.remove(); out.textContent = ""
+      setTimeout(() => { ol.prepend(first); refuse() }, SERVER)
+    } else {
+      remove.disabled = true; out.textContent = "removing …"
+      setTimeout(() => { remove.disabled = false; refuse() }, SERVER)
     }
   })
 }

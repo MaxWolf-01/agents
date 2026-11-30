@@ -78,7 +78,7 @@ Every page or app of max's that the user clicks, types into or reads more than o
 - **Every action has a key**, read from the project's config where it keeps one, and moving through a list is vim-shaped (`j`/`k`). The keys show while Alt is held, beside their controls, and nowhere otherwise; a key with no control of its own (`j`, `k`, Enter) shows at the end of the highlighted row. Enter confirms the highlighted choice and Ctrl+Enter submits. A page leaves alone the keys the browser takes (Firefox's quick find on `/` and `'`, Space, the arrows) and those of the page underneath.
 - **Every option is visible at once.** Two buttons beat a mode switch, a few good presets beat a raw slider, a filter row of pills beats a dropdown that hides two of three words, and a door opens the thing itself rather than a menu holding it. From about seven options on, a dropdown is right again, since a row of them crowds the page.
 - **Nothing moves but what answers the user**: a colour on hover, an overlay fading in place. Nothing shifts the layout as it appears, a jump is instant, and `prefers-reduced-motion` turns the fades off.
-- **The page appears at once.** A slow part arrives when it is ready, in a place held for it, and a key acts in the page before the server confirms it.
+- **The page appears at once.** A slow part arrives when it is ready, in a place held for it, and a click or a key acts in the page before the server confirms it; where the server refuses, the page puts the thing back and says why.
 - **Focus always shows, and the page works at 700px wide.**
 
 ## Ruled out
