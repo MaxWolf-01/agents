@@ -70,16 +70,17 @@ Copy on the page is artefact text: `/mx:writing-for-humans` binds every label an
 
 ## How a UI behaves
 
-Every page or app of max's that the user clicks, types into or reads more than once behaves like this; `PARTS.md` says how each part looks doing it.
+Every page or app of max's that the user clicks, types into or reads more than once behaves like this; `PARTS.md` says how each part looks doing it, and [`docs/how-a-ui-behaves.html`](../../../../docs/how-a-ui-behaves.html), in this repo, shows each rule broken beside kept.
 
 - **Anything clickable is a control and looks like one.** It answers hover, its on and off states differ at a glance, and an action is a button rather than a bare click zone.
-- **Every action carries an icon**, from the project's one icon set ([Lucide](https://lucide.dev) where it has none). A word joins the icon only where the icon alone would be a guess.
-- **Every control has a tooltip**, shown after half a second of hover. It says what the name does not: what the thing does and when it matters, in several lines where the meaning needs them, with the key, an icon or a small graphic where that says it faster.
-- **Every action has a key**, read from the project's config where it keeps one, and moving through a list is vim-shaped (`j`/`k`). The keys show while Alt is held, beside their controls, and nowhere otherwise. Enter confirms the highlighted choice and Ctrl+Enter submits; no key shadows one the page underneath already takes.
-- **Every option is visible at once.** Two buttons beat a mode switch, a few good presets beat a raw slider, a filter row of pills beats a dropdown that hides two of three words, and a door opens the thing itself rather than a menu holding it.
+- **Every action carries an icon**, from the project's one icon set ([Lucide](https://lucide.dev) where it has none). An action is a control that does something (save, delete, open); a choice among options (a pill, a switch, a select) and a field are none. A word joins the icon only where the icon alone would be a guess.
+- **Every action has a tooltip**, shown after a second of hover or half a second of keyboard focus. It says what the name does not: what the thing does and when it matters, in several lines where the meaning needs them, with the key, an icon or a small graphic where that says it faster.
+- **Every action has a key**, read from the project's config where it keeps one, and moving through a list is vim-shaped (`j`/`k`). The keys show while Alt is held, beside their controls, and nowhere otherwise; a key with no control of its own (`j`, `k`, Enter) shows at the end of the highlighted row. Enter confirms the highlighted choice and Ctrl+Enter submits. A page leaves alone the keys the browser takes (Firefox's quick find on `/` and `'`, Space, the arrows) and those of the page underneath.
+- **Every option is visible at once.** Two buttons beat a mode switch, a few good presets beat a raw slider, a filter row of pills beats a dropdown that hides two of three words, and a door opens the thing itself rather than a menu holding it. From about seven options on, a dropdown is right again, since a row of them crowds the page.
 - **Nothing moves but what answers the user**: a colour on hover, an overlay fading in place. Nothing shifts the layout as it appears, a jump is instant, and `prefers-reduced-motion` turns the fades off.
-- **The page appears at once.** A slow part arrives when it is ready, in a place held for it, and a key acts in the page before the server confirms it.
-- **Focus always shows, and the page works at 700px wide.**
+- **The page appears at once.** A slow part arrives when it is ready, in a place held for it, and a click or a key acts in the page before the server confirms it; where the server refuses, the page puts the thing back and says why.
+- **Focus always shows**, on everything Tab reaches.
+- **The page works at 700px wide**: nothing scrolls sideways and nothing is cut off.
 
 ## Ruled out
 
