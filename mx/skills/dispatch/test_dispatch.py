@@ -19,7 +19,7 @@ decisions, checked in process in test_landing.py; the checks of them here hold t
 asks for each, and writes, merges and renders what it is answered.
 
 A second seam is the `dispatch` module's own functions, for those whose input and output
-are text: the run record (`host_of`, `runs_on`, `hosts_used`, `forget_run`), `scratch_dir`,
+are text: the run record (`host_of`, `runs_on`, `hosts_used`, `forget_run`), `scratch_dir`, `table`,
 and `remote_line`, each held to its docstring. The placer and the slots are the worker
 hosts' own (`hosts place`, `host-slots`, in the dotfiles), each tested there; here they are
 stand-ins, and what is checked is what dispatch asks of them and does with their answer.
@@ -1611,6 +1611,7 @@ def test_a_run_whose_ticket_was_closed_outside_dispatch_leaves_its_host_at_the_n
 
     probed = subprocess.run([str(staged), "ctl", "probe"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
     assert "no run recorded for main" in probed.stderr, probed.stderr
+    assert probed.stdout == "", "the sweep's lines are said on stderr, and only probe lines come on stdout"
     assert not worktree.exists()
     bare = [] if host == HERE else [worktree.parent / "lamp.git", worktree.parent / "lamp-agent.git"]
     for top in (toy, toy / "agent", *bare):
@@ -3389,13 +3390,15 @@ def test_a_run_recorded_on_local_is_found_on_this_machine_by_its_name(tmp_path: 
 
 
 def test_a_ticket_with_no_run_or_no_message_says_what_starts_one(toy: Path, staged: Path) -> None:
-    """Before anything was spawned, a push has no host to go to, a fetch no host to come from, and a
-    spawn no message to carry."""
+    """Before anything was spawned, a push has no host to go to, a fetch no host to come from, an
+    accept of a slug the tracker lacks nothing to accept, and a spawn no message to carry."""
     pushed = run(toy, "push")
     assert (pushed.returncode, pushed.stdout) == (0, "no run recorded for main: no host holds it yet\n")
     fetched = run(toy, "fetch", "warm-preset")
     assert fetched.returncode == 1
     assert "no run of warm-preset recorded here; spawn it: dispatch ctl spawn warm-preset <model>" in fetched.stderr
+    unknown = run(toy, "accept", "warm-presett")
+    assert (unknown.returncode, unknown.stderr) == (1, f"dispatch: no ticket warm-presett in the tracker at {tracked(toy)}\n")
     unprompted = subprocess.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"],
                                 cwd=toy, capture_output=True, text=True, env=environment(toy), timeout=180)
     assert unprompted.returncode == 1
@@ -3405,7 +3408,18 @@ def test_a_ticket_with_no_run_or_no_message_says_what_starts_one(toy: Path, stag
 def test_a_table_with_no_workers_says_so_and_a_narrow_one_is_cut_to_the_width() -> None:
     assert dispatch.table([], 0, False) == "no workers"
     row = f"{HERE}\tlamp/main\twarm-preset\trunning\t60\t5\tdispatch-lamp-warm-preset\ty\tbuilding the preset"
-    assert [len(line) for line in dispatch.table([row], 20, False).splitlines()[:2]] == [20, 20]
+    assert dispatch.table([row], 20, False).splitlines()[1] == f"{HERE}  lamp/main  warm-preset"[:20]
+
+
+def test_a_host_that_does_not_take_the_staged_scripts_starts_no_worker_and_is_named(toy: Path, staged: Path) -> None:
+    remote, env = fake_remote(toy)
+    (toy.parent / "fakes" / "scp").write_text("#!/bin/sh\necho 'scp: disk full' >&2\nexit 1\n")
+    spawned = spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env)
+
+    assert spawned.returncode == 1
+    assert "copying dispatch-ctl, run-worker.sh, worker-prompt.md, model-runs, pre-commit, setup to agent@far:.local/state/dispatch/lamp-main failed" \
+        in spawned.stderr, spawned.stderr
+    assert not (remote / ".local" / "state" / "dispatch" / "lamp-main" / "manifest").exists()
 
 
 def test_a_spawn_naming_this_machine_local_is_refused_with_its_name(toy: Path, staged: Path) -> None:

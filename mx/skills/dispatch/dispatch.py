@@ -107,6 +107,8 @@ TRACKER = SKILL.parent / "tracker" / "tracker.py"
 # A fetch or a cleanup pulls the host's model-runs log lines here (`model-runs --help`).
 MODEL_RUNS = SKILL.parent / "model-runs" / "model-runs"
 CTL = SKILL / "dispatch-ctl"
+# What `stage` copies to a host's scratch dir: no reader of a ticket file among them.
+STAGED = (CTL, SKILL / "run-worker.sh", SKILL / "worker-prompt.md", MODEL_RUNS, SKILL.parent / "tracker" / "pre-commit")
 # This machine, as the run record and the placer name a host. Commands for it run here rather than
 # over ssh, and its ticket branches are cut from the checkouts here rather than pushed to bare repos.
 SELF = f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
@@ -132,7 +134,7 @@ def main(argv: Sequence[str]) -> int:
         return 1
     try:
         if command in ("claim", "prompt", "wait", "fetch", "review", "accept") and not args:
-            raise die(f"{command} takes a ticket's slug")
+            raise Died(f"{command} takes a ticket's slug")
         return commands[command](args)
     except Died as died:
         if died.said:
@@ -148,12 +150,7 @@ class Died(Exception):
         self.said = said
 
 
-def die(said: str = "") -> Died:
-    return Died(said)
-
-
-def say(line: str) -> None:
-    print(f"dispatch: {line}", file=sys.stderr)
+say = landing.say
 
 
 # ---- the commands ----------------------------------------------------------
@@ -165,9 +162,9 @@ def claim(args: list[str]) -> int:
     ticket = one_ticket(tracked(slug), slug)
     # Refused here, since `tracker set` accepts the status a ticket already has.
     if ticket["status"] == "claimed":
-        raise die(f"{slug} is already claimed; a claim is taken from the frontier")
+        raise Died(f"{slug} is already claimed; a claim is taken from the frontier")
     if not tracker_ran("set", slug, "status=claimed", "--message", f"claim {slug}"):
-        raise die()
+        raise Died()
     return 0
 
 
@@ -207,157 +204,147 @@ def ctl(args: list[str]) -> int:
     if args[:1] in ([], ["-h"], ["--help"]):
         os.execvp("bash", ["bash", str(CTL), "--help"])
     # Absolute before locate moves to the worktree root.
-    if os.environ.get("DISPATCH_RUNNER"):
-        os.environ["DISPATCH_RUNNER"] = os.path.realpath(os.environ["DISPATCH_RUNNER"])
-    runner = os.environ.get("DISPATCH_RUNNER", "")
+    runner = os.path.realpath(os.environ["DISPATCH_RUNNER"]) if os.environ.get("DISPATCH_RUNNER") else ""
     host, setup, account, needs, flagged = "", "", os.environ.get("DISPATCH_ACCOUNT") or "personal", [], False
     while args:
         flag, value = args[0], (args[1] if len(args) > 1 else "")
         if flag == "--host":
             if not value:
-                raise die("--host takes user@host")
+                raise Died("--host takes user@host")
             host = value
         elif flag == "--account":
             if not value:
-                raise die("--account takes the account a record names")
+                raise Died("--account takes the account a record names")
             account, flagged = value, True
         elif flag == "--needs":
             if not value:
-                raise die("--needs takes a capability a host offers (`hosts`)")
+                raise Died("--needs takes a capability a host offers (`hosts`)")
             needs += ["--needs", value]
             flagged = True
         elif flag == "--setup-cmd":
             if not value:
-                raise die("--setup-cmd takes the project's setup line")
+                raise Died("--setup-cmd takes the project's setup line")
             setup = value
         else:
             break
         args = args[2:]
     sub = args[0] if args else ""
-    call = Call(sub)
-    if call.slugged and len(args) < 2:
-        raise die(f"{sub} takes a ticket's slug")
-    name = args[1] if call.slugged else ""
+    slugged = sub in ("spawn", "wait", "stop", "resume", "log", "cleanup")
+    if slugged and len(args) < 2:
+        raise Died(f"{sub} takes a ticket's slug")
+    name = args[1] if slugged else ""
     here = locate()
     if sub in ("spawn", "resume"):
         # Refused here, as the host reads no ticket.
         if one_ticket(tracked(name), name)["needs-user"]:
-            raise die(f"{name} needs the user in the loop: it is worked with them, never handed to a worker")
-    # Before anything is staged or recorded, so a mistyped path leaves the host as it was.
-    if call.carries and runner and not os.path.isfile(runner):
-        raise die(f"DISPATCH_RUNNER={runner} is not a file")
+            raise Died(f"{name} needs the user in the loop: it is worked with them, never handed to a worker")
+        # Before anything is staged or recorded, so a mistyped path leaves the host as it was.
+        if runner and not os.path.isfile(runner):
+            raise Died(f"DISPATCH_RUNNER={runner} is not a file")
     if not host and name:
         host = host_of(here, name)
-    placing = False
-    if not host:
-        if sub == "probe":
-            return probe_all(here)
-        if sub != "spawn":
-            raise die(f"no run of {name or sub} recorded here; --host names the host to run this on")
-        placing = True
+    placing = not host and sub == "spawn"
+    if not host and sub == "probe":
+        return probe_all(here)
+    if not host and not placing:
+        raise Died(f"no run of {name or sub} recorded here; --host names the host to run this on")
     if flagged and not placing:
-        raise die(f"--account and --needs place a spawn, and {name or sub} goes to {host}: pass them to a spawn with no run recorded and no --host")
+        raise Died(f"--account and --needs place a spawn, and {name or sub} goes to {host}: pass them to a spawn with no run recorded and no --host")
     if placing and not shutil.which("hosts"):
-        raise die(f"no `hosts` here to place {name} from; --host names the host to run it on")
+        raise Died(f"no `hosts` here to place {name} from; --host names the host to run it on")
     if host == "local":
-        raise die(f"--host takes this machine by its name, {SELF}, as it takes any other")
+        raise Died(f"--host takes this machine by its name, {SELF}, as it takes any other")
+    if sub == "spawn":
+        return spawn(here, host, (account, needs) if placing else None, setup, runner, args)
     if sub == "resume":
-        # The last round's report is imported before the worker can replace it, so the context
-        # staged below carries it.
+        return resume(here, host, setup, runner, args)
+    if sub == "cleanup":
+        # Staged, so a host that lost its scratch dir with the run can still forget it.
         stage(here, host, setup)
-        try:
-            fetch_round(here, host, one_ticket(tracked(name), name))
-        except Died as died:
-            if died.said:
-                say(died.said)
-            raise die(f"fetching {name}'s round from {host} failed, so it was not resumed")
-        if not tracker_ran("import", name):
-            raise die(f"the tracker refused {name}'s report, so it was not resumed; the lines above say why")
-        # Before anything below can fail, so the ticket never reads as waiting in `review`.
-        if one_ticket(tracked(name), name)["status"] == "review" and \
-                not tracker_ran("set", name, "status=claimed", "--message", f"claim {name}"):
-            raise die()
-    if sub not in ("spawn", "resume"):
-        return ctl_on(here, host, call, setup, args)
-    # Exit 3 from a host is its machine full: the next candidate is tried, and once every one is,
-    # the hosts are placed from again after DISPATCH_SLOT_WAIT seconds, 60 unless set: a seam for
-    # the checks, which wait a second, rather than a dispatcher's setting.
+        if rc := forward(here, host, args):
+            return rc
+        pull_runs(host)
+        forget_run(here, name)
+        return 0
+    return forward(here, host, args)
+
+
+def spawn(here: Here, host: str, placed: tuple[str, list[str]] | None, setup: str, runner: str, args: list[str]) -> int:
+    """The ticket's branches cut from this branch's current tip, pushed to a remote host, its round
+    carried there and its worker started: on <host>, or where `hosts place` puts it on <placed>'s
+    account and needs."""
+    name = args[1]
+
+    def on(candidate: str) -> int:
+        if placed:
+            say(f"placing {name} on {candidate}")
+        stage(here, candidate, setup)
+        if not push_to(here, candidate):
+            raise Died(f"{name} is not spawned: {candidate} did not take this branch's tip, as the lines above say")
+        listed = ticket_listed(here, one_ticket(tracked(name), name))
+        repos, listed_prompt = spawn_repos(here, candidate, name, listed)
+        if not (is_here(candidate) or (bare_repos(here, candidate, listed) and push_listed(here, candidate, listed))):
+            raise Died(f"{name} is not spawned: {candidate} did not take the base of a listed repo, as the lines above say")
+        if not push_branches(here, candidate, name, listed):
+            raise Died(f"{name} is not spawned: {candidate} did not take its ticket branches, as the lines above say")
+        record_run(here, name, candidate)
+        rc = carried(here, candidate, "spawn", name, listed_prompt, runner, [*args, *repos])
+        if rc == FULL and placed:  # nothing started there, so the run's record must not send a later command to it
+            forget_run(here, name)
+        return rc
+
+    where = f"any machine {name} may go to" if placed else f"the machine of {host}"
+    return in_a_slot(where, (lambda: place_spawn(name, *placed)) if placed else (lambda: [host]), on)
+
+
+def resume(here: Here, host: str, setup: str, runner: str, args: list[str]) -> int:
+    """The run's conversation on the message: the last round fetched and its report imported
+    before the worker can replace it, so the context staged carries it, and a ticket in `review`
+    claimed again."""
+    name = args[1]
+    stage(here, host, setup)
+    try:
+        fetch_round(here, host, one_ticket(tracked(name), name))
+    except Died as died:
+        if died.said:
+            say(died.said)
+        raise Died(f"fetching {name}'s round from {host} failed, so it was not resumed")
+    if not tracker_ran("import", name):
+        raise Died(f"the tracker refused {name}'s report, so it was not resumed; the lines above say why")
+    # Before anything below can fail, so the ticket never reads as waiting in `review`.
+    if one_ticket(tracked(name), name)["status"] == "review" and \
+            not tracker_ran("set", name, "status=claimed", "--message", f"claim {name}"):
+        raise Died()
+    return in_a_slot(f"the machine of {host}", lambda: [host],
+                     lambda candidate: carried(here, candidate, "resume", name, "", runner, args))
+
+
+def in_a_slot(where: str, candidates: Callable[[], list[str]], attempt: Callable[[str], int]) -> int:
+    """<attempt> on each candidate until one is not a machine full (exit 3); once every one is, the
+    candidates are asked again after DISPATCH_SLOT_WAIT seconds, 60 unless set: a seam for the
+    checks, which wait a second, rather than a dispatcher's setting."""
     while True:
-        for candidate in place_spawn(name, account, needs) if placing else [host]:
-            if placing:
-                say(f"placing {name} on {candidate}")
-            if (rc := ctl_on(here, candidate, call, setup, args)) != FULL:
+        for candidate in candidates():
+            if (rc := attempt(candidate)) != FULL:
                 return rc
-            if placing:  # nothing started there, so the run's record must not send a later command to it
-                forget_run(here, name)
-        where = f"any machine {name} may go to" if placing else f"the machine of {host}"
         pause = os.environ.get("DISPATCH_SLOT_WAIT") or "60"
         say(f"no slot free on {where}; looking again in {pause}s")
         time.sleep(float(pause))
 
 
-@dataclass(frozen=True)
-class Call:
-    """What a `dispatch ctl` subcommand needs around its run on the host: the host staged, this
-    branch pushed, the round's files carried, and its run forgotten after."""
-
-    sub: str
-
-    @property
-    def slugged(self) -> bool:
-        return self.sub in ("spawn", "wait", "stop", "resume", "log", "cleanup")
-
-    @property
-    def stages(self) -> bool:
-        # A resume stages before its fetch; a cleanup too, so a host that lost its scratch dir with
-        # the run can still forget it.
-        return self.sub in ("spawn", "cleanup")
-
-    @property
-    def pushes(self) -> bool:
-        return self.sub == "spawn"
-
-    @property
-    def carries(self) -> bool:
-        return self.sub in ("spawn", "resume")
-
-    @property
-    def forgets(self) -> bool:
-        return self.sub == "cleanup"
-
-
-def ctl_on(here: Here, host: str, call: Call, setup: str, args: list[str]) -> int:
-    """The command run on one host, through `dispatch-ctl`, with what its subcommand needs around
-    it. Exit 3 is that machine with every slot held."""
+def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, runner: str, args: list[str]) -> int:
+    """The round's prompt, context and runner copied to <host> and `dispatch-ctl <args>` run on them;
+    once it starts, its context is the one the next round's is compared with."""
     scratch = scratch_dir(here, host)
-    name = args[1] if call.slugged else ""
-    if call.stages:
-        stage(here, host, setup)
-    extra: list[str] = []
-    listed_prompt = ""
-    if call.pushes:  # a spawn cuts from this branch's current tip, pushed to a remote host
-        if not push_to(here, host):
-            raise die(f"{name} is not spawned: {host} did not take this branch's tip, as the lines above say")
-        ticket = one_ticket(tracked(name), name)
-        listed = ticket_listed(here, ticket)
-        extra, listed_prompt = spawn_repos(here, host, name, listed)
-        if not (is_here(host) or (bare_repos(here, host, listed) and push_listed(here, host, listed))):
-            raise die(f"{name} is not spawned: {host} did not take the base of a listed repo, as the lines above say")
-        if not push_branches(here, host, name, listed):
-            raise die(f"{name} is not spawned: {host} did not take its ticket branches, as the lines above say")
-        record_run(here, name, host)
-    if call.carries:
-        message = here.prompts / f"prompt-{name}.md"
-        if not message.is_file():
-            raise die(f"no message for {name} here; write one: dispatch prompt {name} < <file>")
-        carried = compose_round(here, call.sub, name, message, listed_prompt)
-        if carried is None:
-            raise die(f"could not assemble {name}'s prompt; `tracker context {name}` says why")
-        copy_to(host, scratch, carried)
-    # Only what is set here travels; unset, the host's default holds.
-    env = [f"{key}={os.environ[key]}" for key in ("DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if os.environ.get(key)]
-    runner = os.environ.get("DISPATCH_RUNNER", "")
-    if call.carries and runner:
+    message = here.prompts / f"prompt-{name}.md"
+    if not message.is_file():
+        raise Died(f"no message for {name} here; write one: dispatch prompt {name} < <file>")
+    files = compose_round(here, sub, name, message, listed_prompt)
+    if files is None:
+        raise Died(f"could not assemble {name}'s prompt; `tracker context {name}` says why")
+    copy_to(host, scratch, files)
+    env = []
+    if runner:
         # Copied as runner-<slug>, so it can replace no scratch-dir file (the manifest, say) and no
         # other ticket's runner; dispatch-ctl gets the name and finds it beside itself.
         with tempfile.TemporaryDirectory() as aside:
@@ -365,16 +352,18 @@ def ctl_on(here: Here, host: str, call: Call, setup: str, args: list[str]) -> in
             shutil.copy(runner, copy)
             copy_to(host, scratch, [copy])
         env.append(f"DISPATCH_RUNNER=runner-{name}")
-    ran = on_host(host, "env", *env, "bash", f"{scratch}/dispatch-ctl", *args, *extra, shown=True)
-    if ran.returncode != 0:
-        return ran.returncode
-    if call.carries:
-        rounds = here.prompts / "round"
-        (rounds / f"ticket-{name}.next").replace(rounds / f"ticket-{name}.md")
-    if call.forgets:
-        pull_runs(host)
-        forget_run(here, name)
+    if rc := forward(here, host, args, env):
+        return rc
+    rounds = here.prompts / "round"
+    (rounds / f"ticket-{name}.next").replace(rounds / f"ticket-{name}.md")
     return 0
+
+
+def forward(here: Here, host: str, args: list[str], env: Sequence[str] = ()) -> int:
+    """`dispatch-ctl <args>` on <host>, with the worker's settings set here; unset, the host's
+    default holds. Exit 3 is that machine with every slot held."""
+    settings = [f"{key}={os.environ[key]}" for key in ("DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if os.environ.get(key)]
+    return on_host(host, "env", *settings, *env, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", *args, shown=True).returncode
 
 
 def place_spawn(name: str, account: str, needs: list[str]) -> list[str]:
@@ -385,8 +374,8 @@ def place_spawn(name: str, account: str, needs: list[str]) -> list[str]:
     if placed.returncode == 3:
         return []
     if placed.returncode == 1:
-        raise die(f"no worker host could ever take {name}; `hosts place` says why above")
-    raise die(f"`hosts place` failed, so no host was chosen for {name}")
+        raise Died(f"no worker host could ever take {name}; `hosts place` says why above")
+    raise Died(f"`hosts place` failed, so no host was chosen for {name}")
 
 
 def wait(args: list[str]) -> int:
@@ -398,7 +387,7 @@ def wait(args: list[str]) -> int:
             return rc
         say(f"no connection to {host} (attempt {attempt} of 8); retrying in 15s")
         time.sleep(15)
-    raise die(f"{host} unreachable for two minutes; probe it when it is back and arm a new wait")
+    raise Died(f"{host} unreachable for two minutes; probe it when it is back and arm a new wait")
 
 
 def fetch(args: list[str]) -> int:
@@ -411,10 +400,10 @@ def fetch(args: list[str]) -> int:
 def review(args: list[str]) -> int:
     slug, rest = args[0], args[1:]
     if rest not in ([], ["--merge"]) and rest[:2] != ["--merge", "--verify"]:
-        raise die("review takes --merge, then --verify <cmd>, after the slug, or nothing")
+        raise Died("review takes --merge, then --verify <cmd>, after the slug, or nothing")
     verify = rest[2] if len(rest) > 2 else ""
     if rest[:2] == ["--merge", "--verify"] and not verify:
-        raise die("--verify takes the command that checks a merge")
+        raise Died("--verify takes the command that checks a merge")
     here = locate()
     read = tracked(slug)
     listed = Listed(here, one_ticket(read, slug)["parent"])
@@ -428,11 +417,11 @@ def accept(args: list[str]) -> int:
     ticket goes through `merge_ticket` and `landed_round`; a parent's squashed or rebased PRs are
     recorded first (`land_on_github`)."""
     slug, rest = args[0], args[1:]
-    if rest not in ([], ["--verify"]) and rest[:1] != ["--verify"]:
-        raise die("accept takes --verify <cmd> after the slug, or nothing")
+    if rest and rest[0] != "--verify":
+        raise Died("accept takes --verify <cmd> after the slug, or nothing")
     verify = rest[1] if len(rest) > 1 else ""
     if rest and not verify:
-        raise die("--verify takes the command that checks a merge")
+        raise Died("--verify takes the command that checks a merge")
     here = locate()
     read = tracked()
     parent = one_ticket(read, slug)["parent"]
@@ -450,7 +439,7 @@ def accept(args: list[str]) -> int:
         listed.repos()
     said = tracker_said("accept", slug, shown=True)
     if said is None:
-        raise die()
+        raise Died()
     retire_trees()
     draw_board(here)
     # Each child's run is recorded under the parent's branch.
@@ -499,23 +488,23 @@ def locate() -> Here:
     becomes the working directory the tracker reads from."""
     top = git_out(Path.cwd(), "rev-parse", "--show-toplevel")
     if top is None:
-        raise die("not in a git worktree")
+        raise Died("not in a git worktree")
     root = Path(top)
     os.chdir(root)
     base = git_out(root, "branch", "--show-current") or ""
     if not base:
-        raise die("detached HEAD; run this on the branch the ticket branches cut from")
+        raise Died("detached HEAD; run this on the branch the ticket branches cut from")
     said = tracker_said("root")
     if said is None:
-        raise die()
+        raise Died()
     tickets = Path(said.strip())
     agent = tickets.parent
     if git_out(agent, "rev-parse", "--show-toplevel") != str(agent):
-        raise die(f"{agent} is no git repo of its own, so this project is not two repos yet; /mx:project-setup splits it out")
+        raise Died(f"{agent} is no git repo of its own, so this project is not two repos yet; /mx:project-setup splits it out")
     # The agent repo's base is the branch its main checkout has out, where ticket files are written.
     agent_base = git_out(agent, "branch", "--show-current") or ""
     if not agent_base:
-        raise die(f"{agent} is on a detached HEAD; ticket files are written on the branch it has out")
+        raise Died(f"{agent} is on a detached HEAD; ticket files are written on the branch it has out")
     gitdir = os.path.realpath(git_out(root, "rev-parse", "--git-common-dir") or ".git")
     # The repo's name, off <repo>/.git in a checkout or <repo>.git in a bare repo.
     here = Here(root, base, tickets, agent, agent_base, os.path.basename(gitdir.removesuffix(".git").rstrip("/")),
@@ -560,12 +549,15 @@ def tracked(slug: str = "") -> dict:
     """`tracker data` of the ticket, or of every ticket."""
     said = tracker_said("data", *([slug] if slug else []))
     if said is None:
-        raise die()
+        raise Died()
     return json.loads(said)
 
 
 def one_ticket(read: dict, slug: str) -> dict:
-    return next(one for one in read["tickets"] if one["slug"] == slug)
+    found = next((one for one in read["tickets"] if one["slug"] == slug), None)
+    if found is None:
+        raise Died(f"no ticket {slug} in the tracker at {read['root']}")
+    return found
 
 
 def retire_trees() -> None:
@@ -600,7 +592,7 @@ class Listed:
         if self.read is None:
             said = tracker_said("repos")
             if said is None:
-                raise die()
+                raise Died()
             self.read = {}
             for line in said.splitlines():
                 name, path, integration = line.split("\t")
@@ -621,8 +613,11 @@ class Listed:
         return {"code": Repo(self.here.root, (self.here.base,)), "agent": Repo(self.here.agent, (self.here.agent_base,)),
                 **self.loaded()}
 
+    def tops(self) -> dict[str, str]:
+        return {name: str(repo.top) for name, repo in self.all().items()}
+
     def history(self) -> landing.Git:
-        return landing.Git({name: str(repo.top) for name, repo in self.all().items()})
+        return landing.Git(self.tops())
 
 
 @dataclass(frozen=True)
@@ -643,7 +638,7 @@ def ticket_listed(here: Here, ticket: dict) -> TicketRepos:
     cut_from = {}
     for name in ticket["repos"]:
         if name not in listed.repos():
-            raise die(f"{ticket['slug']}'s repos: names {name}, which `tracker repos` does not list")
+            raise Died(f"{ticket['slug']}'s repos: names {name}, which `tracker repos` does not list")
         repo = listed.repos()[name]
         cut_from[name] = repo.onto[0] if repo.onto else ""
         if len(repo.onto) > 1 and git_ok(repo.top, "merge-base", "--is-ancestor", repo.onto[0], repo.onto[1]):
@@ -761,7 +756,7 @@ def hosts_used(here: Here) -> list[str]:
 def ticket_host(here: Here, slug: str) -> str:
     host = host_of(here, slug)
     if not host:
-        raise die(f"no run of {slug} recorded here; spawn it: dispatch ctl spawn {slug} <model>")
+        raise Died(f"no run of {slug} recorded here; spawn it: dispatch ctl spawn {slug} <model>")
     return host
 
 
@@ -802,7 +797,7 @@ def copy_to(host: str, into: str, files: Sequence[Path | str]) -> None:
             and all(on_host(host, "mv", f"{staging}/{os.path.basename(one)}", f"{into}/{os.path.basename(one)}", shown=True).returncode == 0
                     for one in names)
             and on_host(host, "rmdir", staging).returncode == 0):
-        raise die(f"copying {', '.join(os.path.basename(one) for one in names)} to {host}:{into} failed")
+        raise Died(f"copying {', '.join(os.path.basename(one) for one in names)} to {host}:{into} failed")
 
 
 def stage(here: Here, host: str, setup: str) -> None:
@@ -810,10 +805,9 @@ def stage(here: Here, host: str, setup: str) -> None:
     `dispatch-ctl init`, skipped where its `stamp`, their digest, already matches. <setup> is staged
     as `setup`, which every later spawn there runs until another --setup-cmd."""
     scratch = scratch_dir(here, host)
-    files = [CTL, SKILL / "run-worker.sh", SKILL / "worker-prompt.md", MODEL_RUNS, SKILL.parent / "tracker" / "pre-commit"]
-    stamp = hashlib.sha256(b"".join(one.read_bytes() for one in files)).hexdigest()
+    stamp = hashlib.sha256(b"".join(one.read_bytes() for one in STAGED)).hexdigest()
     with tempfile.TemporaryDirectory() as aside:
-        staged: list[Path | str] = [*files]
+        staged: list[Path | str] = [*STAGED]
         if setup:
             (Path(aside) / "setup").write_text(f"{setup}\n")
             staged.append(Path(aside) / "setup")
@@ -822,7 +816,7 @@ def stage(here: Here, host: str, setup: str) -> None:
             remote = remote_of(here, "code", host)
             if not (host_remote(here.root, remote, f"{host}:repos/dispatch/{here.repo}.git")
                     and host_remote(here.agent, remote, f"{host}:repos/dispatch/{here.repo}-agent.git")):
-                raise die(f"staging {host} stopped at its git remotes; the line above says why")
+                raise Died(f"staging {host} stopped at its git remotes; the line above says why")
         if (host_said(host, "cat", f"{scratch}/stamp") or "").strip() == stamp:
             # A new --setup-cmd is all a staged host still takes.
             if setup:
@@ -830,14 +824,14 @@ def stage(here: Here, host: str, setup: str) -> None:
             return
         # A locked host fails here, before anything is written: its login lands in `/`.
         if on_host(host, "mkdir", "-p", scratch, shown=True).returncode != 0:
-            raise die(f"{host}: {locked_said(host)}" if host_gap(here, host) == 3 else f"cannot reach {host}")
+            raise Died(f"{host}: {locked_said(host)}" if host_gap(here, host) == 3 else f"cannot reach {host}")
         copy_to(host, scratch, staged)
         # This machine's checkouts are its own; the empty three take a remote host's defaults for its
         # bare repos and worktree dir.
         checkouts = (str(here.root), str(here.root.parent), str(here.agent)) if is_here(host) else ("", "", "")
         if on_host(host, "bash", f"{scratch}/dispatch-ctl", "init", here.repo, here.base, *checkouts, here.agent_base,
                    shown=True).returncode != 0:
-            raise die(f"init on {host} failed")
+            raise Died(f"init on {host} failed")
     # Last, so a staging that broke halfway is redone.
     on_host(host, "tee", f"{scratch}/stamp", input=f"{stamp}\n", stdout=subprocess.DEVNULL, text=True)
 
@@ -970,11 +964,19 @@ def probe_all(here: Here) -> int:
     per run the record names there: `locked` for each on a host whose home is locked (`host_gap`),
     `gone` for each the host holds no trace of. A host that does not answer is said on stderr, as
     are the sweep's lines."""
-    with contextlib.redirect_stdout(sys.stderr):
-        sweep(here)
+    # Every line the sweep's commands print too, at the descriptor, as they print to it.
+    sys.stdout.flush()
+    kept = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            sweep(here)
+    finally:
+        os.dup2(kept, 1)
+        os.close(kept)
     hosts = hosts_used(here)
     if not hosts:
-        raise die(f"no run recorded for {here.base}; nothing has been spawned from here")
+        raise Died(f"no run recorded for {here.base}; nothing has been spawned from here")
     ok = True
     for host in hosts:
         probed = on_host(host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "probe",
@@ -1005,7 +1007,7 @@ def probe_all(here: Here) -> int:
 def compose_round(here: Here, sub: str, slug: str, message: Path, listed_prompt: str) -> list[Path] | None:
     """context-<slug>.md, `tracker context` with the message and listed repos' lines under it, and
     prompt-<slug>.md: that whole for a spawn, else the message, flagged where the context differs
-    from the last round's (ticket-<slug>.md; `ctl_on` replaces it with .next once the round starts).
+    from the last round's (ticket-<slug>.md; `carried` replaces it with .next once the round starts).
     The two files to carry; None where the tracker refused the context."""
     rounds = here.prompts / "round"
     rounds.mkdir(parents=True, exist_ok=True)
@@ -1046,7 +1048,7 @@ def fetch_round(here: Here, host: str, ticket: dict) -> None:
         for name in names:
             top = top_of(listed.listed, name)
             if not git_ok(top, "rev-parse", "-q", "--verify", branch):
-                raise die(f"no branch {branch} in {top}")
+                raise Died(f"no branch {branch} in {top}")
         print(f"{host}: {branch} is already here, in every repo")
     else:
         # Also each listed repo the host still holds for the ticket that its repos: no longer
@@ -1055,7 +1057,7 @@ def fetch_round(here: Here, host: str, ticket: dict) -> None:
             if name in names:
                 continue
             if name not in listed.listed.repos():
-                raise die(f"{host} holds {branch} of {name} for {slug}, which `tracker repos` does not list")
+                raise Died(f"{host} holds {branch} of {name} for {slug}, which `tracker repos` does not list")
             say(f"{slug}'s repos: no longer names {name}, whose {branch} {host} still holds, so it is fetched too")
             names.append(name)
         fetched_over(here, host, branch, names, listed.listed)
@@ -1097,11 +1099,11 @@ def fetched_over(here: Here, host: str, branch: str, names: Sequence[str], liste
         # Before any ref moves, as `git branch -f` cannot move a branch out in a worktree.
         if f"branch refs/heads/{branch}" in (git_out(top, "worktree", "list", "--porcelain") or "").splitlines():
             put_back({})
-            raise die(f"{branch} is out in a worktree of {top} here, so no branch was fetched; `git worktree list` there names it")
+            raise Died(f"{branch} is out in a worktree of {top} here, so no branch was fetched; `git worktree list` there names it")
         last[name] = tip_of(top, marks[name])
         if run("git", "-C", str(top), "fetch", "-q", remote_of(here, name, host), f"+{branch}:{marks[name]}").returncode != 0:
             put_back({})
-            raise die(f"fetching {branch} from {host} into {top} failed")
+            raise Died(f"fetching {branch} from {host} into {top} failed")
         fetched[name] = tip_of(top, marks[name]) or ""
     plan = landing.fetch_of(branch, {name: {"fetched": fetched[name], "last": last[name]} for name in names}, listed.history())
     for name in plan["ahead"]:
@@ -1110,14 +1112,14 @@ def fetched_over(here: Here, host: str, branch: str, names: Sequence[str], liste
         lost = "".join(f"  in {tops[name]}, whose branch on {host} is at {git_out(tops[name], 'rev-parse', '--short', fetched[name])}:\n"
                        + "".join(f"    {one}\n" for one in made) for name, made in plan["lost"].items())
         put_back({})
-        raise die(f"{branch} on {host} lacks commits made here since its last fetch, so no branch moved:\n{lost}"
+        raise Died(f"{branch} on {host} lacks commits made here since its last fetch, so no branch moved:\n{lost}"
                   f"keep them by merging the host's tip into {branch} here, then `dispatch ctl cleanup` there and a spawn, which pushes it; "
                   f"or let them go with `git branch -f {branch} <the host's tip>` in that repo")
     moved: dict[str, str | None] = {}
     for name, move in plan["moves"].items():
         if run("git", "-C", str(tops[name]), "branch", "-q", "-f", branch, move["to"]).returncode != 0:
             put_back(moved)
-            raise die(f"moving {branch} in {tops[name]} to {move['to']} failed, so every branch and ref is back where it was")
+            raise Died(f"moving {branch} in {tops[name]} to {move['to']} failed, so every branch and ref is back where it was")
         moved[name] = move["had"]
 
 
@@ -1134,7 +1136,7 @@ def landed_round(here: Here, read: dict, slug: str, landing_args: list[str], cmd
         listed.repos()
     for name in named:
         if name not in listed.repos():
-            raise die(f"{slug}'s repos: names {name}, which `tracker repos` does not list")
+            raise Died(f"{slug}'s repos: names {name}, which `tracker repos` does not list")
     # An unmerged listed branch may have landed as a squashed or rebased PR (`land_on_github`).
     # `shown` keeps the specs before that, which the page may be replaced over.
     unmerged = [name for name in named if (tip := tip_of(listed.repos()[name].top, f"refs/heads/ticket/{slug}"))
@@ -1144,7 +1146,7 @@ def landed_round(here: Here, read: dict, slug: str, landing_args: list[str], cmd
     if unmerged:
         # No --merge, which an unmerged branch would refuse.
         before, written = round_read("land", slug, "--dry-run")
-        shown = decided(lambda: landing.page_specs(slug, one_ticket(before, slug), written, tops(listed)))
+        shown = decided(lambda: landing.page_specs(slug, one_ticket(before, slug), written, listed.tops()))
         asked = not land_on_github(here, read, slug, unmerged, listed)
     after, written = round_read(*landing_args)
     # A round with no commit on any branch has nothing to render.
@@ -1168,13 +1170,9 @@ def round_read(*args: str) -> tuple[dict, list[str]]:
     `<repo>@<range>`s, one per branch that committed something."""
     said = tracker_said(*args, shown=True)
     if said is None:
-        raise die()
+        raise Died()
     read = json.loads(said)
     return read, [one["range"] for one in read.get("round", []) if one.get("range")]
-
-
-def tops(listed: Listed) -> dict[str, str]:
-    return {name: str(repo.top) for name, repo in listed.all().items()}
 
 
 def decided(decision: Callable[[], T]) -> T:
@@ -1182,7 +1180,7 @@ def decided(decision: Callable[[], T]) -> T:
     try:
         return decision()
     except landing.Refused as refused:
-        raise die(str(refused))
+        raise Died(str(refused))
 
 
 def render_page(here: Here, slug: str, ticket: dict, written: list[str], shown: list[dict], cmd: str, listed: Listed) -> bool:
@@ -1190,7 +1188,7 @@ def render_page(here: Here, slug: str, ticket: dict, written: list[str], shown: 
     `landing.page_of` keeps the page already there; True where it is kept."""
     out = here.diffviews / slug
     names = list(listed.loaded())
-    plan = decided(lambda: landing.page_of(slug, ticket, written, shown, landing.sources_of(f"{out}.html"), tops(listed),
+    plan = decided(lambda: landing.page_of(slug, ticket, written, shown, landing.sources_of(f"{out}.html"), listed.tops(),
                                            names, listed.history()))
     if plan["render"] == "none":
         say(f"no round of {slug} carries code, so it gets no review page; its artefacts are on the board")
@@ -1227,7 +1225,7 @@ def merge_ticket(here: Here, read: dict, slug: str, verify: str, listed: Listed)
         if run("git", "-C", str(top), "merge", "-q", "--no-ff", "--no-commit", f"ticket/{slug}").returncode != 0:
             git_ok(top, "merge", "--abort")
             unmerge(merged)
-            raise die(f"ticket/{slug} does not merge cleanly into {one['out']} in {one['repo']}, so nothing is merged: `dispatch push`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\"")
+            raise Died(f"ticket/{slug} does not merge cleanly into {one['out']} in {one['repo']}, so nothing is merged: `dispatch push`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\"")
         merged.append(top)
     for one, top in zip(plan, merged):
         check = check_of(top, verify if one["repo"] == "code" else "")
@@ -1235,13 +1233,13 @@ def merge_ticket(here: Here, read: dict, slug: str, verify: str, listed: Listed)
             say(f"{one['repo']} has no check (no --verify, no Makefile check or test target), so its merge goes in unchecked")
         elif run("bash", "-c", check, cwd=top).returncode != 0:
             unmerge(merged)
-            raise die(f"`{check}` went red on ticket/{slug} merged into {one['repo']}, so nothing is merged: fix it on the ticket's branch, by a resume of its worker")
+            raise Died(f"`{check}` went red on ticket/{slug} merged into {one['repo']}, so nothing is merged: fix it on the ticket's branch, by a resume of its worker")
     message = f"{ticket['title']}\n\nTicket: {slug}\n"
     for at, (one, top) in enumerate(zip(plan, merged)):
         if run("git", "-C", str(top), "commit", "-q", "-m", message).returncode != 0:
             unmerge(merged[at:])
             committed = " ".join(done["repo"] for done in plan[:at])
-            raise die(f"the merge in {one['repo']} did not commit, so it and those after it are aborted"
+            raise Died(f"the merge in {one['repo']} did not commit, so it and those after it are aborted"
                       + (f"; committed already, in {committed}: undo with `git revert -m 1 HEAD` there" if committed else ""))
 
 
@@ -1271,7 +1269,7 @@ def land_on_github(here: Here, read: dict, slug: str, unmerged: list[str], liste
                                              landing.Gh(history), landing.say))
     for one, ranges in plan.diffs.items():
         if not tracker_ran("set", one, f"diff=[{', '.join(ranges)}]", "--message", f"{one}: the ranges that landed on GitHub"):
-            raise die()
+            raise Died()
     ok = not plan.failed
     for name, branch in plan.drops:
         ok &= run("git", "-C", str(listed.repos()[name].top), "branch", "-q", "-D", branch).returncode == 0
@@ -1417,11 +1415,9 @@ def draw_board(here: Here) -> None:
     with open(here.state / "board.lock", "a") as lock, open(here.state / "board.log", "a") as log:
         with contextlib.suppress(BlockingIOError):  # held by an earlier render, which the one below waits for
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        # The render's fd 9, which its `flock 9` waits on.
-        os.dup2(lock.fileno(), 9)
-        subprocess.Popen(["bash", "-c", 'flock 9 && exec "$@"', "_", "board", str(here.tickets), "--no-watch", "--no-open"],
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, pass_fds=(9,), start_new_session=True)
-        os.close(9)
+        subprocess.Popen(["bash", "-c", 'flock "$1" && shift && exec "$@"', "_", str(lock.fileno()),
+                          "board", str(here.tickets), "--no-watch", "--no-open"],
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, pass_fds=(lock.fileno(),), start_new_session=True)
 
 
 
@@ -1434,7 +1430,7 @@ def ps(args: list[str]) -> int:
     color = sys.stdout.isatty()
     for arg in args:
         if arg not in ("--color", "--follow"):
-            raise die("ps takes --color and --follow and nothing else")
+            raise Died("ps takes --color and --follow and nothing else")
     color = (color or "--color" in args) and not os.environ.get("NO_COLOR")
     if "--follow" in args:
         follow(color)
@@ -1471,7 +1467,7 @@ def fleet_hosts() -> tuple[list[str], list[str], list[str]]:
     targets = fleet(published)
     rows, missing = ([host_row("`hosts targets`", "incomplete", failed)], ["`hosts targets`"]) if failed else ([], [])
     if not targets:
-        raise die(f"{failed}, and it has run on none" if failed else "no worker host: `hosts targets` publishes none and this repo has run on none")
+        raise Died(f"{failed}, and it has run on none" if failed else "no worker host: `hosts targets` publishes none and this repo has run on none")
     return targets, rows, missing
 
 
@@ -1751,15 +1747,15 @@ def resolve(args: list[str], cmd: str) -> list[str]:
     """The one row <worker> names: a slug or a session name, bare or behind `<host>/`. Exact, since
     a fragment that matched would make `attach` a guess."""
     if not args:
-        raise die(f"{cmd} takes a worker: a ticket's slug, as `dispatch ps` lists them")
+        raise Died(f"{cmd} takes a worker: a ticket's slug, as `dispatch ps` lists them")
     asked = args[0]
     rows, missing = gather()
     hits = [cells for row in rows if (cells := (row.split("\t") + [""] * 9)[:9])[2] != "-"
             and asked in (cells[2], cells[6], f"{cells[0]}/{cells[2]}", f"{cells[0]}/{cells[6]}")]
     if not hits:
         if missing:
-            raise die(f"no worker called `{asked}` on the hosts that answered; {' '.join(missing)} did not")
-        raise die(f"no worker called `{asked}`; `dispatch ps` lists them")
+            raise Died(f"no worker called `{asked}` on the hosts that answered; {' '.join(missing)} did not")
+        raise Died(f"no worker called `{asked}`; `dispatch ps` lists them")
     if len(hits) > 1:
         # Each as host/slug, or host/session where one host holds the slug twice.
         say(f"`{asked}` is {len(hits)} workers; name the one you mean:")
@@ -1767,10 +1763,10 @@ def resolve(args: list[str], cmd: str) -> list[str]:
         for one in hits:
             form = f"{one[0]}/{one[2]}" if held.count(f"{one[0]}/{one[2]}") == 1 else f"{one[0]}/{one[6]}"
             print(f"  {one[0]}  {one[1]}  dispatch {cmd} {form}", file=sys.stderr)
-        raise die()
+        raise Died()
     host, base, ticket, state, _, _, session, pane, _ = hits[0]
     if pane != "y":
-        raise die(f"{ticket} on {host} is {state} and its tmux session is gone; `dispatch ps` has what is left of it")
+        raise Died(f"{ticket} on {host} is {state} and its tmux session is gone; `dispatch ps` has what is left of it")
     print(f"{host}  {base}  {ticket}  {state}  {session}", file=sys.stderr)
     return hits[0]
 
@@ -1790,7 +1786,7 @@ def attach(args: list[str]) -> int:
 def peek(args: list[str]) -> int:
     lines = args[1] if len(args) > 1 else "100"
     if not re.fullmatch(r"[0-9]+", lines):
-        raise die(f"peek takes a number of lines, not `{lines}`")
+        raise Died(f"peek takes a number of lines, not `{lines}`")
     host, *_, session, _, _ = resolve(args, "peek")
     # `=name:` is the session by its exact name: a bare one also matches a longer name by prefix.
     # The capture is the history plus the screen, blank rows included, so the last <lines> written
@@ -1798,7 +1794,7 @@ def peek(args: list[str]) -> int:
     pane = look(host, "tmux", "capture-pane", "-p", "-J", "-t", f"={session}:", "-S", f"-{lines}",
                 stdout=subprocess.PIPE, text=True)
     if pane.returncode != 0:
-        raise die(f"could not read the pane of {session} on {host}")
+        raise Died(f"could not read the pane of {session} on {host}")
     written = pane.stdout.rstrip("\n").split("\n")
     last = max((at for at, line in enumerate(written, 1) if line), default=0)
     for line in written[max(0, last - int(lines)):last]:
