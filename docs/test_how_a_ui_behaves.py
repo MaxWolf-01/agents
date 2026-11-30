@@ -17,7 +17,12 @@ def test_the_demo_quotes_every_rule_of_how_a_ui_behaves_as_the_house_style_words
 
 def house_rules() -> list[str]:
     section = HOUSE_STYLE.read_text().split("\n## How a UI behaves\n", 1)[1].split("\n## ", 1)[0]
-    bullets = [line[2:] for line in section.splitlines() if line.startswith("- ")]
+    bullets: list[str] = []
+    for line in section.splitlines():
+        if line.startswith("- "):
+            bullets.append(line[2:])
+        elif bullets and line[:1].isspace() and line.strip():
+            bullets[-1] += " " + line
     return [plain(re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", bullet).replace("**", "").replace("`", ""))
             for bullet in bullets]
 

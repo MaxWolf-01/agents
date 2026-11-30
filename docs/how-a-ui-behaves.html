@@ -548,20 +548,23 @@ const mini = (id, good) => {
     }
   })
   const remove = box.querySelector("[data-act=remove]")
-  const refuse = () => { out.textContent = `refused: ${SHEETS[0][0]} is out on loan`; out.classList.add("refused") }
+  const refuse = (no) => { out.textContent = `refused: ${no} is out on loan`; out.classList.add("refused") }
   star.addEventListener("click", () => out.classList.remove("refused"))
   remove.addEventListener("click", () => {
     out.classList.remove("refused")
+    const first = ol.firstElementChild
+    if (!first) return
+    const no = first.querySelector(".v-num").textContent
     if (good) {
-      const first = ol.firstElementChild
-      if (!first) return
       first.remove(); out.textContent = ""
-      setTimeout(() => { ol.prepend(first); refuse() }, SERVER)
+      /* back in the list's own order, whichever refusal comes first */
+      setTimeout(() => { ol.append(first, ...[...ol.children].filter((li) => li.textContent > first.textContent)); refuse(no) }, SERVER)
     } else {
       remove.disabled = true; out.textContent = "removing …"
-      setTimeout(() => { remove.disabled = false; refuse() }, SERVER)
+      setTimeout(() => { remove.disabled = false; refuse(no) }, SERVER)
     }
   })
+
 }
 mini("r7-bad", false)
 mini("r7-good", true)
