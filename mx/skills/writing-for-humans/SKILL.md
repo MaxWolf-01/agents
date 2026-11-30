@@ -5,7 +5,7 @@ description: "Writing artifact text for cold readers: docs, READMEs, docstrings,
 
 This skill covers text that explains or records, read cold by whoever finds it, human or agent; `/mx:writing-for-agents` covers documents that instruct an agent's process. A document that does both (a spec, an ADR) loads both.
 
-The tells are in [`CATALOGUE.md`](CATALOGUE.md) beside this file, each with a stable id a finding can cite and a tag saying which media it binds. Invoked on a file or diff, this skill is a pass: read every sentence against every rule of the catalogue and against the sections below, and fix or report each hit. Then ask what still makes the text read as AI generated, and cut every sentence whose deletion would cost the reader nothing. Empty is a valid result.
+The tells are in [`CATALOGUE.md`](CATALOGUE.md) beside this file, each with a stable id a finding can cite and a tag saying which media it binds. Invoked on a file or diff, this skill is a pass: read every sentence against every rule of the catalogue and against the sections below, and fix or report each hit. Empty is a valid result.
 
 ## The cold reader
 
