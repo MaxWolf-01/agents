@@ -18,9 +18,9 @@ What a round landed as, what an accept merges and what the review page shows are
 decisions, checked in process in test_landing.py; the checks of them here hold that `dispatch`
 asks for each, and writes, merges and renders what it is answered.
 
-A second seam is `dispatch`'s own functions, the script sourced, for those whose input and output
+A second seam is the `dispatch` module's own functions, for those whose input and output
 are text: the run record (`host_of`, `runs_on`, `hosts_used`, `forget_run`), `scratch_dir`,
-and `remote_line`, each held to the comment above it. The placer and the slots are the worker
+and `remote_line`, each held to its docstring. The placer and the slots are the worker
 hosts' own (`hosts place`, `host-slots`, in the dotfiles), each tested there; here they are
 stand-ins, and what is checked is what dispatch asks of them and does with their answer.
 """
@@ -43,6 +43,7 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
+import dispatch
 import tracker
 
 # This machine as dispatch names it, `id -un`@`uname -n`, as it names every other host.
@@ -51,7 +52,7 @@ from dispatch_checks import mx, stage_runner
 
 SKILL = Path(__file__).parent
 T = TypeVar("T")
-DISPATCH = SKILL / "dispatch"
+DISPATCH = SKILL / "dispatch.py"
 
 # Git with no configuration of the machine's, for the commits a check makes and the ones dispatch makes in
 # it: a hook or a setting of whoever runs the checks would write into the toy's history, which the board reads.
@@ -457,15 +458,12 @@ def skill_copy(toy: Path) -> Path:
         pytest.skip("no tmux here, and a spawn types its runner into a tmux pane")
     skill = toy.parent / "skills"
     shutil.copytree(SKILL, skill / "dispatch", ignore=shutil.ignore_patterns("test_*", "__pycache__"))
-    (skill / "tracker").mkdir()
-    # uv keys a script's environment by its path, so a copy of tracker.py would install one per test.
-    (skill / "tracker" / "tracker.py").write_text(f'#!/bin/sh\nexec "{SKILL.parent / "tracker" / "tracker.py"}" "$@"\n')
-    (skill / "tracker" / "tracker.py").chmod(0o755)
-    shutil.copy(SKILL.parent / "tracker" / "pre-commit", skill / "tracker" / "pre-commit")
+    # The tracker dispatch imports, and the commit hook it stages, are this repo's own.
+    (skill / "tracker").symlink_to(SKILL.parent / "tracker")
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
     (skill / "dispatch" / "run-worker.sh").write_text(RUNNER)
-    return skill / "dispatch" / "dispatch"
+    return skill / "dispatch" / "dispatch.py"
 
 
 def spawn(toy: Path, staged: Path, slug: str, message: str, host: str | None = HERE,
@@ -2946,7 +2944,7 @@ def test_dispatch_ctl_help_needs_no_repo(tmp_path: Path) -> None:
         assert said.stdout.startswith(first), said.stdout
 
 
-@pytest.mark.parametrize(("script", "budget"), [("dispatch", 600), ("dispatch-ctl", 400)])
+@pytest.mark.parametrize(("script", "budget"), [("dispatch.py", 600), ("dispatch-ctl", 400)])
 def test_each_help_states_the_interface_within_its_budget(script: str, budget: int) -> None:
     """`/mx:dispatch` loads both helps into every dispatcher's context, so each holds what a
     dispatcher acts on, in at most `budget` words as `wc -w` counts them; the mechanism is in
@@ -3299,13 +3297,6 @@ def test_a_respawn_starts_the_worker_on_the_tickets_branches_here_in_every_repo(
         assert git(top, "rev-parse", "ticket/warm-preset~1").strip() == tip, top
 
 
-def sourced(body: str, *args: str, **env: str) -> subprocess.CompletedProcess:
-    """`body` run in bash with `dispatch` sourced, so its functions are defined and no command of it
-    runs, and `args` as `body`'s `$@`."""
-    return subprocess.run(["bash", "-c", f'source "{DISPATCH}" && {body}', "check", *args],
-                          capture_output=True, text=True, env={**os.environ, **env}, timeout=30)
-
-
 # The run record as `record_run` appends it, a branch, a ticket and a host a line: warm-preset ran
 # here first and on agent@far since, while another branch, lamp-ui, has runs of its own, one of them
 # of warm-preset too, on a host main has none on.
@@ -3318,29 +3309,28 @@ RUN_RECORD = (
 )
 
 
-def on_record(tmp_path: Path, base: str, call: str, record: str | None = RUN_RECORD) -> subprocess.CompletedProcess:
-    """`call` run on the branch `base` over a run record holding `record`, or over none at all."""
-    runs = tmp_path / "runs"
+def on_record(tmp_path: Path, base: str, record: str | None = RUN_RECORD) -> dispatch.Here:
+    """The branch `base` with a run record holding `record` in its state dir, or none at all."""
     if record is not None:
-        runs.write_text(record)
-    return sourced(f'base={base} runs="{runs}" && {call}')
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "runs").write_text(record)
+    return dispatch.Here(tmp_path, base, tmp_path / "agent" / "tickets", tmp_path / "agent", "main", "lamp", tmp_path)
 
 
 def test_a_ticket_is_followed_to_the_host_its_branch_last_ran_it_on(tmp_path: Path) -> None:
     """`host_of`: newest line for a name wins, among the lines of the branch asking; nothing for a
     ticket it never ran, and nothing where no run was ever recorded."""
-    assert on_record(tmp_path, "main", "host_of warm-preset").stdout == "agent@far\n"
-    assert on_record(tmp_path, "lamp-ui", "host_of warm-preset").stdout == "agent@near\n"
-    assert on_record(tmp_path, "main", "host_of cold-preset").stdout == ""
-    never = on_record(tmp_path / "nowhere", "main", "host_of warm-preset", record=None)
-    assert (never.returncode, never.stdout) == (0, "")
+    assert dispatch.host_of(on_record(tmp_path, "main"), "warm-preset") == "agent@far"
+    assert dispatch.host_of(on_record(tmp_path, "lamp-ui"), "warm-preset") == "agent@near"
+    assert dispatch.host_of(on_record(tmp_path, "main"), "cold-preset") == ""
+    assert dispatch.host_of(on_record(tmp_path / "nowhere", "main", record=None), "warm-preset") == ""
 
 
 def test_a_host_holds_the_runs_of_a_branch_that_last_went_there(tmp_path: Path) -> None:
     """`runs_on`: every ticket this branch has a run of there, so one that moved on is no longer on
     the host it left."""
     def on(host: str) -> set[str]:
-        return set(on_record(tmp_path, "main", f"runs_on {host}").stdout.split())
+        return set(dispatch.runs_on(on_record(tmp_path, "main"), host))
 
     assert on(HERE) == {"dim-preset"}
     assert on("agent@far") == {"warm-preset"}
@@ -3349,16 +3339,17 @@ def test_a_host_holds_the_runs_of_a_branch_that_last_went_there(tmp_path: Path) 
 
 def test_the_hosts_a_branch_fans_out_over_are_each_host_it_has_a_run_on_once(tmp_path: Path) -> None:
     """`hosts_used`, which `push` and `probe` go over: every host this branch has a run on."""
-    assert sorted(on_record(tmp_path, "main", "hosts_used").stdout.split()) == sorted(["agent@far", HERE])
+    assert sorted(dispatch.hosts_used(on_record(tmp_path, "main"))) == sorted(["agent@far", HERE])
 
 
 def test_a_run_recorded_on_local_is_found_on_this_machine_by_its_name(tmp_path: Path) -> None:
     """`adopt_local`: a run started while this machine was recorded as `local` is still followed to
     it, under the name it has now, and every other line stays as it was."""
     record = "main\twarm-preset\tlocal\nmain\tdim-preset\tagent@far\n"
-    adopted = on_record(tmp_path, "main", 'adopt_local "$runs" && host_of warm-preset', record=record)
+    here = on_record(tmp_path, "main", record=record)
+    dispatch.adopt_local(here.runs)
 
-    assert adopted.stdout == f"{HERE}\n", adopted.stderr
+    assert dispatch.host_of(here, "warm-preset") == HERE
     assert (tmp_path / "runs").read_text() == f"main\twarm-preset\t{HERE}\nmain\tdim-preset\tagent@far\n"
 
 
@@ -3374,26 +3365,26 @@ def test_a_spawn_naming_this_machine_local_is_refused_with_its_name(toy: Path, s
 def test_a_forgotten_run_leaves_every_other_run_on_file(tmp_path: Path) -> None:
     """`forget_run`: a cleaned-up run has nothing left on its host, so its lines go, and every line
     of another ticket or another branch, the same ticket's on lamp-ui among them, stays as it was."""
-    forgot = on_record(tmp_path, "main", "forget_run warm-preset")
+    dispatch.forget_run(on_record(tmp_path, "main"), "warm-preset")
 
-    assert forgot.returncode == 0, forgot.stderr
     assert (tmp_path / "runs").read_text() == (
         "lamp-ui\twarm-preset\tagent@near\n"
         f"main\tdim-preset\t{HERE}\n"
         "lamp-ui\tcold-preset\tagent@near\n"
     )
-    nothing = on_record(tmp_path / "nowhere", "main", "forget_run warm-preset", record=None)
-    assert nothing.returncode == 0 and not (tmp_path / "nowhere" / "runs").exists()
+    dispatch.forget_run(on_record(tmp_path / "nowhere", "main", record=None), "warm-preset")
+    assert not (tmp_path / "nowhere" / "runs").exists()
 
 
-def test_a_scratch_dir_is_the_repos_and_the_branchs_under_the_home_on_either_side(tmp_path: Path) -> None:
+def test_a_scratch_dir_is_the_repos_and_the_branchs_under_the_home_on_either_side(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`scratch_dir`: per branch, named after the repo too, and relative to the home on a remote
     host, where ssh and scp resolve it, and under it here."""
-    def scratch(host: str) -> str:
-        return sourced(f"repo=lamp base=lamp-ui && scratch_dir {host}", HOME=str(tmp_path)).stdout
+    monkeypatch.setenv("HOME", str(tmp_path))
+    here = on_record(tmp_path, "lamp-ui", record=None)
 
-    assert scratch("agent@far") == ".local/state/dispatch/lamp-lamp-ui\n"
-    assert scratch(HERE) == f"{tmp_path}/.local/state/dispatch/lamp-lamp-ui\n"
+    assert dispatch.scratch_dir(here, "agent@far") == ".local/state/dispatch/lamp-lamp-ui"
+    assert dispatch.scratch_dir(here, HERE) == f"{tmp_path}/.local/state/dispatch/lamp-lamp-ui"
 
 
 # A word as the shells read it: any text a C string holds, and the words the two read apart or treat
@@ -3415,10 +3406,8 @@ def test_a_remote_line_reaches_the_command_as_the_words_sent(shell: str, words: 
     login = shutil.which(shell)
     if login is None:
         pytest.skip(f"no {shell} here, so no remote line is read as {shell} reads it, here or in the fake ssh")
-    line = sourced('remote_line "$@"', *words)
-    assert line.returncode == 0, line.stderr
     flags = ["-f", "-c"] if shell == "zsh" else ["-c"]
-    read = subprocess.run([login, *flags, f"printf '%s\\0' {line.stdout}"], capture_output=True, timeout=30)
+    read = subprocess.run([login, *flags, f"printf '%s\\0' {dispatch.remote_line(words)}"], capture_output=True, timeout=30)
     assert read.stdout == b"".join(word.encode() + b"\0" for word in words), read.stderr.decode()
 
 

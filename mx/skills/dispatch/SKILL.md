@@ -1,7 +1,7 @@
 ---
 name: dispatch
 description: "Work a ticket: one orchestrator hands each frontier ticket to a worker agent in its own worktree, one at a time or in parallel waves, and integrates each as it lands, on the branch of the ticket they are children of. Use whenever a ticket's build starts, when the user says \"dispatch\", or when another skill routes ticketed work here."
-allowed-tools: Bash(${CLAUDE_SKILL_DIR}/dispatch --help), Bash(${CLAUDE_SKILL_DIR}/dispatch-ctl --help)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/dispatch.py --help), Bash(${CLAUDE_SKILL_DIR}/dispatch-ctl --help)
 ---
 
 # Dispatch
@@ -129,7 +129,7 @@ Continue from the handoff at agent/show/<slug>/handoff.md, which the worker befo
 `dispatch`, run here:
 
 ```text
-!`${CLAUDE_SKILL_DIR}/dispatch --help`
+!`${CLAUDE_SKILL_DIR}/dispatch.py --help`
 ```
 
 `dispatch-ctl`, run on a worker host through `dispatch ctl`:
