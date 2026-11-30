@@ -31,6 +31,7 @@
     ],
     "defaultMode": "auto"
   },
+  "model": "opus",
   "skillOverrides": {
     "loop": "off",
     "security-review": "user-invocable-only",
@@ -156,6 +157,5 @@
   "voiceEnabled": true,
   "feedbackSurveyState": {
     "lastShownTime": 1754064350328
-  },
-  "model": "opus"
+  }
 }
