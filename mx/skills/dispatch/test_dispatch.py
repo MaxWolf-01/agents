@@ -30,11 +30,14 @@ import json
 import os
 import pwd
 import re
+import select
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from typing import TypeVar
 
 import pytest
 from hypothesis import example, given, settings
@@ -47,6 +50,7 @@ HERE = f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 from dispatch_checks import mx, stage_runner
 
 SKILL = Path(__file__).parent
+T = TypeVar("T")
 DISPATCH = SKILL / "dispatch"
 
 # Git with no configuration of the machine's, for the commits a check makes and the ones dispatch makes in
@@ -63,7 +67,7 @@ UV_PYTHONS = subprocess.run(["uv", "python", "dir"], capture_output=True, text=T
 
 # A worker as dispatch-ctl leaves the seam for one: argv and the log-then-status contract are the
 # real runner's, and it keeps the prompt it was sent and the context file its worker would read, so
-# the check can read what a round carried.
+# the check can read what a round carried. Past its status line it signals `ran` (`ended`).
 RUNNER = """#!/usr/bin/env bash
 set -eu
 message=$1 slug=$2 run_id=$4
@@ -71,7 +75,9 @@ state=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cp "$message" "$state/$run_id.prompt"
 cp "$DISPATCH_CONTEXT" "$state/$run_id.context"
 printf 'stub: built %s\\n' "$slug" >> "$state/$run_id.log"
+tmux wait-for -S "$run_id"
 printf 'attempts=1 exit=0 report=no session=stub\\n' > "$state/$run_id.status"
+tmux wait-for -S ran
 """
 
 # The same stub with something to show and nothing to review: the commits a worker makes in the two
@@ -236,17 +242,17 @@ def project(repo: Path) -> Iterator[Path]:
     git(repo / "agent", "commit", "-q", "-m", "the tracker")
     yield repo
     socket = tmux_dir(repo) / f"tmux-{os.getuid()}" / "default"
-    if socket.exists():
-        # Named by its socket and run outside the check's environment: a tmux guard that reads
-        # TMUX_TMPDIR takes the default socket under it for the user's own server and refuses.
+    # Named by its socket and run outside the check's environment: a tmux guard that reads
+    # TMUX_TMPDIR takes the default socket under it for the user's own server and refuses.
+    server = subprocess.run(["tmux", "-S", str(socket), "display-message", "-p", "#{pid}"],
+                            capture_output=True, text=True).stdout.strip() if socket.exists() else ""
+    if server:
+        alive = os.pidfd_open(int(server))
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
-        for _ in range(20):
-            if subprocess.run(["tmux", "-S", str(socket), "list-sessions"], capture_output=True).returncode:
-                break
-            time.sleep(0.1)
-        else:
+        if not select.select([alive], [], [], 2)[0]:
             # The socket stays, since it is the only handle left on that server.
             pytest.fail(f"the check's tmux server outlived its kill-server: tmux -S {socket} kill-server")
+        os.close(alive)
     shutil.rmtree(tmux_dir(repo), ignore_errors=True)
 
 
@@ -327,15 +333,24 @@ def waited(toy: Path, state: Path | None = None) -> Path:
     without it would read a worker that timed out or died as one that finished. `state` is the
     scratch dir, this machine's unless given."""
     state = state or toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
-    for _ in range(60):
-        if list(state.glob("*.status")):
-            break
-        time.sleep(0.5)
-    left = list(state.glob("*.status"))
-    assert left, "no status line 30s after the spawn: " + subprocess.run(
-        ["tmux", "capture-pane", "-p", "-J", "-t", f"=dispatch-{toy.name}-warm-preset:"],
-        capture_output=True, text=True, env=environment(toy)).stdout
-    return left[0]
+    return ended(toy, lambda: next(iter(state.glob("*.status")), None))
+
+
+def ended(toy: Path, done: Callable[[], T | None]) -> T:
+    """What `done()` answers once it answers something, read again each time a stub runner signals
+    `ran` past its status line. tmux keeps a signal no client waited on until one does, so one sent
+    before this waits is not lost; one left over from an earlier run is a wake that reads `done()`
+    again and waits on."""
+    env = environment(toy)
+    while (found := done()) is None:
+        try:
+            woke = subprocess.run(["tmux", "wait-for", "ran"], capture_output=True, text=True, env=env, timeout=30)
+        except subprocess.TimeoutExpired:
+            woke = None
+        assert woke and woke.returncode == 0, "no runner ended within 30s: " + subprocess.run(
+            ["tmux", "capture-pane", "-p", "-J", "-t", f"=dispatch-{toy.name}-warm-preset:"],
+            capture_output=True, text=True, env=env).stdout + (woke.stderr if woke else "")
+    return found
 
 
 def status_of(toy: Path, slug: str) -> str:
@@ -416,6 +431,7 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
     (bin_dir / "claude").chmod(0o755)
     environ = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path)}
     environ.pop("DISPATCH_EFFORT", None)  # whatever the shell running these checks carries
+    environ.pop("TMUX", None)  # the server of the pane pytest runs in, where the runner would signal its start
     if "DISPATCH_PLUGIN_DIR" not in env:
         environ["DISPATCH_PLUGIN_DIR"] = str(mx(tmp_path))
     for key, value in env.items():
@@ -438,10 +454,8 @@ def skill_copy(toy: Path) -> Path:
     if not shutil.which("tmux"):
         pytest.skip("no tmux here, and a spawn types its runner into a tmux pane")
     skill = toy.parent / "skills"
-    (skill / "dispatch").mkdir(parents=True)
+    shutil.copytree(SKILL, skill / "dispatch", ignore=shutil.ignore_patterns("test_*", "__pycache__"))
     (skill / "tracker").mkdir()
-    for name in ("dispatch", "dispatch-ctl", "landing.py", "worker-prompt.md"):
-        shutil.copy(SKILL / name, skill / "dispatch" / name)
     # uv keys a script's environment by its path, so a copy of tracker.py would install one per test.
     (skill / "tracker" / "tracker.py").write_text(f'#!/bin/sh\nexec "{SKILL.parent / "tracker" / "tracker.py"}" "$@"\n')
     (skill / "tracker" / "tracker.py").chmod(0o755)
@@ -492,18 +506,11 @@ def resume(toy: Path, staged: Path, slug: str, message: str, resume_args: Sequen
     model: the new run's id, once its status line is there."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     before = set(state.glob("*.status"))
-    # A run id is the second it started in, so a resume within the second of the run before it
-    # would write over that run's files.
-    time.sleep(max(0.0, max(int(one.stem.rsplit("-", 1)[1]) for one in before) + 1 - time.time()))
     subprocess.run([str(staged), "prompt", slug], cwd=toy, input=message, text=True, check=True, env=environment(toy))
     resumed = subprocess.run([str(staged), "ctl", "resume", slug, "sonnet", *resume_args],
                              cwd=toy, capture_output=True, text=True, timeout=180, env=environment(toy))
     assert resumed.returncode == 0, resumed.stderr
-    for _ in range(60):
-        if new := set(state.glob("*.status")) - before:
-            return state / next(iter(new)).stem
-        time.sleep(0.5)
-    raise AssertionError("no status line 30s after the resume")
+    return state / ended(toy, lambda: next(iter(set(state.glob("*.status")) - before), None)).stem
 
 
 @pytest.mark.full_path
@@ -628,10 +635,7 @@ def test_the_effort_a_spawn_names_reaches_the_runner_medium_unless_given(toy: Pa
 
     said = subprocess.run([str(staged), "ctl", "spawn", "warm-preset", "sonnet", "--effort", "low"],
                           cwd=toy, capture_output=True, text=True, env=env, timeout=180)
-    for _ in range(60):
-        if "at low" in logs():
-            break
-        time.sleep(0.5)
+    ended(toy, lambda: True if "at low" in logs() else None)
     assert said.returncode == 0, said.stderr
     assert "effort=low" in said.stdout, said.stdout
     assert "stub: built warm-preset at low" in logs()
@@ -955,11 +959,7 @@ def test_a_resumed_round_that_wrote_no_report_imports_the_round_before_it_nowher
                              env=environment(toy, DISPATCH_RUNNER=str(quiet)))
     assert resumed.returncode == 0, resumed.stderr
     assert status_of(toy, "warm-preset") == "claimed", "a resumed build holds its ticket again"
-    for _ in range(60):
-        if fresh := set(state.glob("*.status")) - before:
-            break
-        time.sleep(0.5)
-    assert fresh, "no status line 30s after the resume"
+    ended(toy, lambda: set(state.glob("*.status")) - before or None)
 
     assert run(toy, "fetch", "warm-preset").returncode == 0
     said = run(toy, "review", "warm-preset")
@@ -990,12 +990,7 @@ def test_a_round_sent_back_before_its_review_keeps_its_report_beside_the_next(to
     assert status_of(toy, "warm-preset") == "claimed", "the resumed build holds its ticket again"
     sent = resumed.with_suffix(".context").read_text()
     assert "The warm preset lands, unmerged" in sent, "round one reached the ticket the resumed round reads"
-    for _ in range(60):
-        if resumed.with_suffix(".status").exists():
-            break
-        time.sleep(0.5)
-    else:
-        pytest.fail("round two left no status line 30s after its resume")
+    ended(toy, lambda: True if resumed.with_suffix(".status").exists() else None)
 
     assert run(toy, "fetch", "warm-preset").returncode == 0
     said = run(toy, "review", "warm-preset")
@@ -1362,13 +1357,14 @@ def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runn
     run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\nsetsid sleep 3600 > /dev/null 2>&1 &\necho $! > {left}\nexit 0\n',
                run_id=f"check-{tmp_path.name}", model="sonnet")
     pid = left.read_text().strip()
-    for _ in range(20):
-        if not Path(f"/proc/{pid}").exists():
-            break
-        time.sleep(0.25)
-    else:
+    try:
+        alive = os.pidfd_open(int(pid))
+    except ProcessLookupError:
+        return
+    if not select.select([alive], [], [], 5)[0]:
         subprocess.run(["kill", pid])
         pytest.fail(f"the worker's detached sleep (pid {pid}) outlived the run")
+    os.close(alive)
 
 
 def test_a_worktree_with_no_agent_repo_says_so_in_the_worklog(runner: Path) -> None:
@@ -1647,18 +1643,13 @@ def test_a_run_of_a_ticket_gone_from_the_tracker_whose_worker_is_running_stays(t
     """A worker still at it when its ticket left the tracker, its branch no further than main: the
     probe leaves it running in its worktree, and says why."""
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
-        "printf 'attempts=1", 'until [ -e "$state/release" ]; do sleep 0.2; done\nprintf \'attempts=1'))
-    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
+        "printf 'attempts=1", 'tmux wait-for release\nprintf \'attempts=1'))
     run(toy, "claim", "warm-preset")
     assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
-    for _ in range(60):
-        if list(state.glob("*.log")):
-            break
-        time.sleep(0.5)
     tracker_writes(toy, environment(toy), "drop", "warm-preset")
 
     probed = run(toy, "ctl", "probe")
-    (state / "release").touch()
+    subprocess.run(["tmux", "wait-for", "-S", "release"], env=environment(toy), check=True)
     assert f"warm-preset is gone from the tracker, and its run on {HERE} stays: its worker is still running" in probed.stderr, probed.stderr
     assert "dispatch-lamp-warm-preset running" in probed.stdout
     assert (toy.parent / "lamp-warm-preset").is_dir()
@@ -2305,12 +2296,8 @@ def test_a_respawn_holds_only_the_listed_repos_its_ticket_names_now(toy: Path, s
         before = set(state.glob("*.status"))
         said = spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env)
         assert (said.returncode != 0) == refused, said.stdout + said.stderr
-        for _ in range(60):
-            if refused or set(state.glob("*.status")) - before:
-                break
-            time.sleep(0.5)
-        else:
-            pytest.fail("no status line 30s after the respawn")
+        if not refused:
+            ended(toy, lambda: set(state.glob("*.status")) - before or None)
         return said
 
     respawn("Backend, jarvis")
@@ -3047,10 +3034,7 @@ def test_a_resume_given_no_runner_runs_the_one_the_run_was_spawned_on(toy: Path,
     assert resumed.returncode == 0, resumed.stderr
     assert "effort=low" in resumed.stdout, resumed.stdout
     (log,) = set(state.glob("*.log")) - before
-    for _ in range(60):
-        if "at low" in log.read_text():
-            break
-        time.sleep(0.5)
+    ended(toy, lambda: True if "at low" in log.read_text() else None)
     assert "replacement: built warm-preset at low" in log.read_text(), "a resume takes --effort as a spawn does"
 
 
@@ -3485,9 +3469,9 @@ def placer_calls(toy: Path) -> list[str]:
 
 
 def slot_runner(toy: Path) -> Path:
-    """A runner whose worker runs in the worktree until the file `released/<worktree>` exists, and
-    which writes `started <worktree>` and `ended <worktree>` to `workers`, and the permission mode
-    and CPU weight it was given to `modes` and `weights`."""
+    """A runner whose worker runs in the worktree until it is released (`release`), and which writes
+    `started <worktree>` and `ended <worktree>` to `workers`, and the permission mode and CPU weight
+    it was given to `modes` and `weights`, all of it but the end before the spawn returns."""
     (toy.parent / "released").mkdir()
     runner = toy.parent / "slot-runner"
     runner.write_text(f"""#!/usr/bin/env bash
@@ -3497,31 +3481,57 @@ echo "slot runner: started" >> "$state/$run_id.log"
 echo "$DISPATCH_PERMISSION_MODE" >> {toy.parent / "modes"}
 echo "$DISPATCH_CPU_WEIGHT" >> {toy.parent / "weights"}
 echo "started ${{PWD##*/}}" >> {toy.parent / "workers"}
-while [ ! -e "{toy.parent}/released/${{PWD##*/}}" ]; do sleep 0.1; done
+tmux wait-for -S "$run_id"
+[ -e "{toy.parent}/released/${{PWD##*/}}" ] || tmux wait-for "released-${{PWD##*/}}"
 echo "ended ${{PWD##*/}}" >> {toy.parent / "workers"}
 printf 'attempts=1 exit=0 report=no session=stub\\n' > "$state/$run_id.status"
+tmux wait-for -S ran
 """)
     return runner
 
 
-def until(what: Callable[[], bool], said: Callable[[], str]) -> None:
-    """Returns once `what()` holds; fails with `said()` after a minute."""
-    for _ in range(600):
-        if what():
-            return
-        time.sleep(0.1)
-    raise AssertionError(said())
+def release(toy: Path) -> None:
+    """Lets the slot runner's worker in lamp-warm-preset end: at once if it has not started, and on
+    the signal it waits on if it has."""
+    (toy.parent / "released" / "lamp-warm-preset").touch()
+    subprocess.run(["tmux", "wait-for", "-S", "released-lamp-warm-preset"], capture_output=True, env=environment(toy))
+
+
+class Said:
+    """What a command started in the background says on stderr, as it says it: a thread of its own
+    reads the pipe and wakes `until` with each chunk."""
+
+    def __init__(self, started: subprocess.Popen) -> None:
+        self.started, self.text, self.heard = started, "", threading.Condition()
+        self.listener = threading.Thread(target=self.listen, daemon=True)
+        self.listener.start()
+
+    def listen(self) -> None:
+        for chunk in iter(lambda: os.read(self.started.stderr.fileno(), 4096), b""):
+            with self.heard:
+                self.text += chunk.decode()
+                self.heard.notify_all()
+
+    def read_text(self) -> str:
+        """All it said so far, and all it ever said once it has exited."""
+        if self.started.poll() is not None:
+            self.listener.join(timeout=10)
+        return self.text
+
+    def until(self, what: Callable[[str], bool]) -> None:
+        """Returns once `what` holds of what it said; fails with what it said after a minute."""
+        with self.heard:
+            assert self.heard.wait_for(lambda: what(self.text), timeout=60), self.text
 
 
 def in_background(toy: Path, staged: Path, slug: str, message: str, env: dict[str, str], *args: str,
-                  ) -> tuple[subprocess.Popen, Path]:
+                  ) -> tuple[subprocess.Popen, Said]:
     """`dispatch ctl <args>` started on `message` in a session of its own, so `stopped` ends its
-    `sleep` too, and the file its stderr goes to."""
+    `sleep` too, and what it says on stderr."""
     subprocess.run([str(staged), "prompt", slug], cwd=toy, input=message, text=True, check=True, env=env)
-    err = toy.parent / "ctl.err"
     started = subprocess.Popen([str(staged), "ctl", *args], cwd=toy, env=env, stdout=subprocess.DEVNULL,
-                               stderr=err.open("w"), start_new_session=True)
-    return started, err
+                               stderr=subprocess.PIPE, start_new_session=True)
+    return started, Said(started)
 
 
 def stopped(started: subprocess.Popen) -> None:
@@ -3547,17 +3557,17 @@ def test_a_spawn_on_a_full_machine_waits_and_its_runner_holds_the_slot_it_takes(
     spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", env,
                                   "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        until(lambda: err.read_text().count(f"no slot free on the machine of {HERE}") >= 2, err.read_text)
+        err.until(lambda said: said.count(f"no slot free on the machine of {HERE}") >= 2)
         assert spawning.poll() is None, err.read_text()
         assert not (toy.parent / "workers").exists()
 
         full.unlink()
         assert spawning.wait(timeout=60) == 0, err.read_text()
-        until(lambda: (toy.parent / "workers").exists(), err.read_text)
+        assert (toy.parent / "workers").exists(), err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
         assert slots_said(toy)[:-2] and set(slots_said(toy)[:-2]) == {"take full"}, slots_said(toy)
     finally:
-        (toy.parent / "released" / "lamp-warm-preset").touch()
+        release(toy)
         stopped(spawning)
 
 
@@ -3573,14 +3583,14 @@ def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: 
     env = environment(toy, DISPATCH_RUNNER=str(slot_runner(toy)), DISPATCH_SLOT_WAIT="1")
     resuming, err = in_background(toy, staged, "warm-preset", "Again.\n", env, "resume", "warm-preset", "sonnet")
     try:
-        until(lambda: err.read_text().count(f"no slot free on the machine of {HERE}") >= 2, err.read_text)
+        err.until(lambda said: said.count(f"no slot free on the machine of {HERE}") >= 2)
         assert resuming.poll() is None, err.read_text()
 
         full.unlink()
         assert resuming.wait(timeout=60) == 0, err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
     finally:
-        (toy.parent / "released" / "lamp-warm-preset").touch()
+        release(toy)
         stopped(resuming)
 
 
@@ -3660,7 +3670,7 @@ def test_a_placed_spawn_every_machine_turned_away_leaves_no_run_recorded(toy: Pa
     spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", environment(toy, DISPATCH_SLOT_WAIT="30"),
                                   "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        until(lambda: "no slot free on any machine warm-preset may go to" in err.read_text(), err.read_text)
+        err.until(lambda said: "no slot free on any machine warm-preset may go to" in said)
     finally:
         stopped(spawning)
 
@@ -3685,7 +3695,6 @@ def test_a_worker_on_an_isolated_host_bypasses_permissions_unless_told_otherwise
 
     assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
 
-    until(lambda: (toy.parent / "modes").exists(), lambda: "the runner never started")
     assert (toy.parent / "modes").read_text().split() == [mode]
 
 
@@ -3743,7 +3752,7 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
     spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", environment(toy, DISPATCH_SLOT_WAIT="1"),
                                   "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        until(lambda: err.read_text().count("no slot free on any machine warm-preset may go to") >= 2, err.read_text)
+        err.until(lambda said: said.count("no slot free on any machine warm-preset may go to") >= 2)
         assert spawning.poll() is None, err.read_text()
 
         full.unlink()
@@ -3767,7 +3776,6 @@ def test_a_spawn_gives_its_worker_the_cpu_weight_it_asks_for(toy: Path, staged: 
     spawned = spawn(toy, staged, "warm-preset", "Work it.\n", env=env, spawn_args=given)
 
     assert spawned.returncode == 0, spawned.stderr
-    until(lambda: (toy.parent / "weights").exists(), lambda: "the runner never started")
     assert (toy.parent / "weights").read_text().split() == weights
 
 
