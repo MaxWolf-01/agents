@@ -23,6 +23,12 @@ Use these terms exactly, in place of the substitutes each entry's _Avoid_ names.
 
 **Near-decomposability** _(Herbert Simon, "The Architecture of Complexity", 1962)_: what a good set of seams gives a system. Interaction inside each module is dense and fast, interaction across its seam sparse and slow, so a module's short-run behaviour hardly depends on the others, and its long run depends on them only through a few aggregate values: those are its interface. _Avoid_: "loosely coupled" alone, which names the part across the seam and drops the part inside.
 
+**Shearing layers** _(Stewart Brand, "How Buildings Learn", 1994; Foote and Yoder, "Big Ball of Mud", 1999)_: parts that change at different rates are kept apart, so the fast can move without tearing the slow.
+
+**Stability and plasticity** _(Kumaran, Hassabis and McClelland, "Complementary Learning Systems Theory Updated", 2016)_: a store pushed to fit each new case one at a time overwrites what it held, so a slow store learns from batches, where what holds across many cases, the general, shows.
+
+**Aggregation** _(Simon, 1962)_: a slower part reads a summary, an abstraction of the faster one, never its raw output.
+
 **Cohesion**: how far a module's parts change for the same reason. The dual of coupling: coupling asks whether things that vary separately stay apart, cohesion whether things that change together stay together. _Avoid_: judging it by how alike the code looks.
 
 **Adapter**: a concrete thing that satisfies an interface at a seam. Describes *role* (what slot it fills), not substance (what's inside).
