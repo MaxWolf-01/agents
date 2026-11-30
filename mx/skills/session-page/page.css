@@ -22,13 +22,16 @@ p, h1, h2, h3 { margin: 0; }
 .copy-code:hover, .copy-code:focus-visible { opacity: 1; }
 .copy-code:hover { color: var(--accent); border-color: var(--accent); }
 @media (hover: none) { .copy-code, .copy-turn { opacity: 1; } }
-/* a turn's left column: its number, then its meta stacked, a value a line, then the copy button, which shows while
-   the pointer is on the turn */
-.turn .rail { display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem; }
-.rail .meta, .rail .sent, .rail .spent { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; }
-.rail .meta { gap: 0.3rem; font-size: 0.68rem; line-height: 1.3; color: var(--muted); }
+/* a turn's left column, a value a line in three groups: the turn (its number and time), what the user sent, what
+   the turn took; a hairline opens each group after the first. Under them the copy button, which shows while the
+   pointer is on the turn. */
+.turn .rail { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; }
+.rail .meta, .rail .sent, .rail .spent { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; }
+.rail .meta { font-size: 0.68rem; line-height: 1.3; color: var(--muted); }
 .rail .when { font-size: 0.72rem; }
+.rail .sent, .rail .spent { box-sizing: border-box; width: calc(var(--rail) - 1.25rem); margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px solid var(--edge); }
 .rail .sent .amount, .rail .spent .amount { gap: 0.35em; }
+.rail .copy-turn, .rail .turn-log { margin-top: 0.25rem; }
 .copy-turn { display: inline-flex; padding: 0.25rem; margin-left: -0.3rem; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity 150ms, color 150ms, border-color 150ms; }
 .turn:hover .copy-turn, .copy-turn:focus-visible { opacity: 1; }
 .copy-turn:hover { color: var(--accent); border-color: var(--accent); }
