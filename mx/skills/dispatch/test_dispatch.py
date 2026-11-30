@@ -48,7 +48,7 @@ import tracker
 
 # This machine as dispatch names it, `id -un`@`uname -n`, as it names every other host.
 HERE = f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
-from dispatch_checks import mx, stage_runner
+from dispatch_checks import Clock, mx, stage_runner
 
 SKILL = Path(__file__).parent
 T = TypeVar("T")
@@ -3572,6 +3572,14 @@ def stopped(started: subprocess.Popen) -> None:
         started.wait(timeout=30)
 
 
+def asked_again(err: Said, clock: Clock, full: str) -> None:
+    """Returns once a spawn told <full> has waited SLOT_WAIT on <clock> and been told it again.
+    It reads the second it waits until before it says so, so the clock moves only once it has."""
+    err.until(lambda said: said.count(full) >= 1)
+    clock.advance(dispatch.SLOT_WAIT)
+    err.until(lambda said: said.count(full) >= 2)
+
+
 def slots_said(toy: Path) -> list[str]:
     return (toy.parent / "home" / "host-slots.calls").read_text().splitlines()
 
@@ -3584,15 +3592,17 @@ def test_a_spawn_on_a_full_machine_waits_and_its_runner_holds_the_slot_it_takes(
     full = toy.parent / "home" / "slots-full"
     full.parent.mkdir(exist_ok=True)
     full.touch()
-    env = environment(toy, DISPATCH_RUNNER=str(slot_runner(toy)), DISPATCH_SLOT_WAIT="1")
+    clock = Clock(toy.parent / "clock")
+    env = environment(toy, DISPATCH_RUNNER=str(slot_runner(toy)), DISPATCH_CLOCK=str(clock.path))
     spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", env,
                                   "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        err.until(lambda said: said.count(f"no slot free on the machine of {HERE}") >= 2)
+        asked_again(err, clock, f"no slot free on the machine of {HERE}")
         assert spawning.poll() is None, err.read_text()
         assert not (toy.parent / "workers").exists()
 
         full.unlink()
+        clock.advance(dispatch.SLOT_WAIT)
         assert spawning.wait(timeout=60) == 0, err.read_text()
         assert (toy.parent / "workers").exists(), err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
@@ -3610,13 +3620,15 @@ def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: 
     waited(toy)
     full = toy.parent / "home" / "slots-full"
     full.touch()
-    env = environment(toy, DISPATCH_RUNNER=str(slot_runner(toy)), DISPATCH_SLOT_WAIT="1")
+    clock = Clock(toy.parent / "clock")
+    env = environment(toy, DISPATCH_RUNNER=str(slot_runner(toy)), DISPATCH_CLOCK=str(clock.path))
     resuming, err = in_background(toy, staged, "warm-preset", "Again.\n", env, "resume", "warm-preset", "sonnet")
     try:
-        err.until(lambda said: said.count(f"no slot free on the machine of {HERE}") >= 2)
+        asked_again(err, clock, f"no slot free on the machine of {HERE}")
         assert resuming.poll() is None, err.read_text()
 
         full.unlink()
+        clock.advance(dispatch.SLOT_WAIT)
         assert resuming.wait(timeout=60) == 0, err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
     finally:
@@ -3694,7 +3706,8 @@ def test_a_placed_spawn_every_machine_turned_away_leaves_no_run_recorded(toy: Pa
     placer(toy, "self\tisolated")
     (toy.parent / "home").mkdir(exist_ok=True)
     (toy.parent / "home" / "slots-full").touch()
-    spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", environment(toy, DISPATCH_SLOT_WAIT="30"),
+    clock = Clock(toy.parent / "clock")
+    spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", environment(toy, DISPATCH_CLOCK=str(clock.path)),
                                   "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
         err.until(lambda said: "no slot free on any machine warm-preset may go to" in said)
@@ -3774,13 +3787,15 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
     full = toy.parent / "place-full"
     full.touch()
     placer(toy, "self\tisolated")
-    spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", environment(toy, DISPATCH_SLOT_WAIT="1"),
+    clock = Clock(toy.parent / "clock")
+    spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", environment(toy, DISPATCH_CLOCK=str(clock.path)),
                                   "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        err.until(lambda said: said.count("no slot free on any machine warm-preset may go to") >= 2)
+        asked_again(err, clock, "no slot free on any machine warm-preset may go to")
         assert spawning.poll() is None, err.read_text()
 
         full.unlink()
+        clock.advance(dispatch.SLOT_WAIT)
         assert spawning.wait(timeout=60) == 0, err.read_text()
         assert f"placing warm-preset on {HERE}" in err.read_text()
         assert set(placer_calls(toy)) == {"place personal"} and len(placer_calls(toy)) >= 3

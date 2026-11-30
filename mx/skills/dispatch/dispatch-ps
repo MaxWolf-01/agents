@@ -33,10 +33,13 @@ case $root in /*) ;; *) root=$HOME/$root ;; esac
 # A repo named `.dotfiles` stages `.dotfiles-<base>`, which a plain glob skips.
 shopt -s dotglob
 
+# The epoch second: the clock's, or a check's stand-in, the file DISPATCH_CLOCK names holding it.
+second() { if [ -n "${DISPATCH_CLOCK:-}" ]; then echo "$(<"$DISPATCH_CLOCK")"; else date +%s; fi; }
+
 pane_of() { awk -v n="$1" 'BEGIN { s = "n" } $1 == n { s = "y" } END { print s }' <<<"$sessions"; }
 
 scan() {
-    now=$(date +%s)
+    now=$(second)
     # One listing answers every session question below; with no tmux server it
     # is empty and every pane reads `n`, which is the truth.
     sessions=$(tmux ls -F '#{session_name}' 2>/dev/null)
@@ -117,11 +120,11 @@ last=
 while :; do
     seen=$(watched)
     if [ "$seen" != "$last" ]; then
-        began=$SECONDS
+        began=$(second)
         rows=$(scan)
         last=$seen
         # A scan takes its ages at its start and can take seconds.
-        late=$((SECONDS - began))
+        late=$(($(second) - began))
         [ "$late" -eq 0 ] || rows=$(awk -F'\t' -v OFS='\t' -v late="$late" '
             $4 ~ /^[0-9]+$/ { $4 += late } $5 ~ /^[0-9]+$/ { $5 += late } { print }' <<<"$rows")
         { [ -z "$rows" ] || printf '%s\n' "$rows"; echo; } || exit

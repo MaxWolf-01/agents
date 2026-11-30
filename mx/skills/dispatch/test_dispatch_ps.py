@@ -25,13 +25,15 @@ import re
 import select
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from dispatch_checks import mx, stage_runner
+from dispatch import backoff
+from dispatch_checks import Clock, mx, stage_runner
 
 SKILL = Path(__file__).parent
 PS = SKILL / "dispatch-ps"
@@ -635,9 +637,9 @@ def test_ctrl_c_in_a_pane_ends_the_run_the_way_stop_does(tmp_path: Path, tmux: d
 
 # ssh to a host whose home is homes/<host> beside it: the command runs there in bash, as a login
 # shell runs it, and every call is recorded host first. A host with no home is off. Once
-# homes/<host>.hung exists, the host's output stops arriving (it leaves homes/<host>.silent when it
-# does) and the connection drops a third of ServerAliveInterval x ServerAliveCountMax seconds
-# later, as ssh's keepalive drops it; with no keepalive it never drops.
+# homes/<host>.hung exists, the host's output stops arriving and the connection drops
+# ServerAliveInterval x ServerAliveCountMax seconds later on the check's clock, as ssh's keepalive
+# drops it, counted from the moment it leaves homes/<host>.silent; with no keepalive it never drops.
 FOLLOW_SSH = """#!/usr/bin/env bash
 alive=0 count=3
 while [[ ${1:-} == -* ]]; do
@@ -653,13 +655,15 @@ printf '%s\\t%s\\n' "$host" "$*" >> "$here/ssh.calls"
 home=$here/homes/$host
 [ -d "$home" ] || { echo "ssh: connect to host $host: No route to host" >&2; exit 255; }
 cd "$home" && HOME=$home bash -c "$*" | while IFS= read -r line; do
-    [ -e "$home.hung" ] && { touch "$home.silent"; exit; }
+    [ -e "$home.hung" ] && exit
     printf '%s\\n' "$line"
 done
 rc=${PIPESTATUS[0]}
 [ -e "$home.hung" ] || exit "$rc"
+dropped=$(($(<"$DISPATCH_CLOCK") + alive * count))
+touch "$home.silent"
 [ "$alive" -gt 0 ] || sleep infinity
-sleep $((alive * count / 3))
+while [ "$(<"$DISPATCH_CLOCK")" -lt "$dropped" ]; do sleep 0.05; done
 exit 255
 """
 
@@ -672,21 +676,40 @@ def until(check, within: float = 20):
     return answer
 
 
+def waited(clock: Clock, what: str, count: int) -> list[int]:
+    """The clock's waits for <what>, once <count> of them have begun."""
+    until(lambda: len(clock.waits(what)) >= count)
+    return clock.waits(what)
+
+
+@pytest.fixture
+def clock(tmp_path: Path) -> Clock:
+    return Clock(tmp_path / "clock")
+
+
 class Following:
-    """`dispatch ps --follow` in <home>, over a register that publishes <hosts> and FOLLOW_SSH."""
+    """`dispatch ps --follow` in <home>, over a register that publishes <hosts> and FOLLOW_SSH, its
+    output read as it arrives."""
 
     def __init__(self, env: dict[str, str], home: Path, hosts: str):
         self.home = home
         self.env = adapters(env, home, hosts, FOLLOW_SSH)
-        self.out = home / "follow.out"
-        with self.out.open("w") as out:
-            # A session of its own, so the check can see what of it is left once it is stopped.
-            self.proc = subprocess.Popen([str(DISPATCH), "ps", "--follow"], stdout=out,
-                                         stderr=subprocess.STDOUT, cwd=home, env=self.env, start_new_session=True)
+        self.out = ""
+        self.arrived = threading.Condition()
+        # A session of its own, so the check can see what of it is left once it is stopped.
+        self.proc = subprocess.Popen([str(DISPATCH), "ps", "--follow"], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, cwd=home, env=self.env, start_new_session=True)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        while chunk := os.read(self.proc.stdout.fileno(), 65536):
+            with self.arrived:
+                self.out += chunk.decode(errors="replace")
+                self.arrived.notify_all()
 
     def drawn(self) -> str:
         """The table on screen now: the last whole draw, as plain text."""
-        draws = [d for d in self.out.read_text().split("\x1b[H") if d.endswith("\x1b[J")]
+        draws = [d for d in self.out.split("\x1b[H") if d.endswith("\x1b[J")]
         return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", draws[-1]) if draws else ""
 
     def printed(self) -> str:
@@ -695,20 +718,19 @@ class Following:
                               env=self.env, timeout=60).stdout.rstrip("\n")
 
     def shows(self, check, within: float = 20) -> str:
-        """The table drawn once <check> holds of it, or the last one drawn when <within> seconds run out."""
-        def held() -> str | None:
-            table = self.drawn()
-            return table if check(table) else None
-        return until(held, within) or self.drawn()
+        """The table drawn once <check> holds of it, or the last one drawn when <within> seconds
+        pass with no draw it holds of."""
+        with self.arrived:
+            self.arrived.wait_for(lambda: check(self.drawn()), timeout=within)
+            return self.drawn()
 
     def matches_ps(self, within: float = 20) -> tuple[str, str]:
-        """The drawn table and ps's output, once they agree or <within> seconds run out."""
-        # An age's seconds tick between the two reads, and on a loaded host in every pair of them.
-        pair = lambda: tuple(re.sub(r"\b\d+s\b", "Ns", text) for text in (self.drawn(), self.printed()))
-        def agreed() -> tuple[str, str] | None:
-            drawn, printed = pair()
-            return (drawn, printed) if drawn == printed else None
-        return until(agreed, within) or pair()
+        """The drawn table and ps's output, once a draw agrees with ps or <within> seconds pass
+        with none that does."""
+        deadline = time.monotonic() + within
+        while (drawn := self.drawn()) != (printed := self.printed()) and time.monotonic() < deadline:
+            self.shows(lambda t: t != drawn, deadline - time.monotonic())
+        return drawn, printed
 
     def logins(self, host: str) -> int:
         return sum(1 for c in ssh_calls(self.home) if c.split("\t")[0] == host)
@@ -725,12 +747,13 @@ class Following:
 
 
 @pytest.fixture
-def follow(tmux: dict[str, str]) -> Iterator:
-    """Starts a Following; every one started is stopped at the end, and anything left of it killed."""
+def follow(tmux: dict[str, str], clock: Clock) -> Iterator:
+    """Starts a Following on the stand-in clock; every one started is stopped at the end, and
+    anything left of it killed."""
     started: list[Following] = []
 
     def start(home: Path, hosts: str = SELF, **env: str) -> Following:
-        started.append(Following({**tmux, **env}, home, hosts))
+        started.append(Following({**tmux, "DISPATCH_CLOCK": str(clock.path), **env}, home, hosts))
         return started[-1]
 
     yield start
@@ -750,30 +773,30 @@ def remote(home: Path, name: str) -> Path:
     return there
 
 
-def aged(root: Path, repo: str, slug: str, seconds: int) -> Path:
-    """A finished run of <slug> spawned <seconds> ago, whose worklog last spoke then too; its
-    scratch dir."""
+def aged(root: Path, repo: str, slug: str, seconds: int, clock: Clock) -> Path:
+    """A finished run of <slug> spawned <seconds> ago on <clock>, whose worklog last spoke then
+    too; its scratch dir."""
     d = root / f"{repo}-master"
     if not d.exists():
         d = scratch(root, repo, "master")
-    run = spawned(d, slug, at=int(time.time()) - seconds)
+    run = spawned(d, slug, at=clock.now - seconds)
     log = d / f"{run}.log"
     log.write_text("said its last\n")
-    os.utime(log, (time.time() - seconds, time.time() - seconds))
+    os.utime(log, (clock.now - seconds, clock.now - seconds))
     finished(d, run)
     return d
 
 
-def test_following_draws_what_ps_prints(tmp_path: Path, follow):
+def test_following_draws_what_ps_prints(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3, across what a host's rows are read from: a worklog line, a runner
     that dies, a new run."""
     home = tmp_path / "home"
-    aged(home / ROOT, "agents", "hypofuzz-default", 7200)
-    d = aged(remote(home, "agent@far") / ROOT, "jarvis", "thread-registry", 9000)
-    live = spawned(d, "dns-filter-toggle", at=int(time.time()) - 7200)
+    aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
+    d = aged(remote(home, "agent@far") / ROOT, "jarvis", "thread-registry", 9000, clock)
+    live = spawned(d, "dns-filter-toggle", at=clock.now - 7200)
     log = d / f"{live}.log"
     log.write_text("working\n")
-    os.utime(log, (time.time() - 7200, time.time() - 7200))
+    os.utime(log, (clock.now - 7200, clock.now - 7200))
     worker = running(d, live)
     f = follow(home, f"{SELF} agent@far")
     try:
@@ -793,7 +816,7 @@ def test_following_draws_what_ps_prints(tmp_path: Path, follow):
         assert re.search(r"dns-filter-toggle +gone", drawn)
         assert drawn == printed
 
-        finished(d, spawned(d, "late-comer", at=int(time.time()) - 7200))
+        finished(d, spawned(d, "late-comer", at=clock.now - 7200))
         drawn, printed = f.matches_ps()
         assert "late-comer" in drawn
         assert drawn == printed
@@ -801,79 +824,100 @@ def test_following_draws_what_ps_prints(tmp_path: Path, follow):
         worker.kill()
 
 
-def test_a_frames_ages_count_on_until_the_next(tmp_path: Path, follow):
+def test_a_frames_ages_count_on_until_the_next(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3: nothing on the host changes, so no frame comes, and the age drawn is
     still the one ps prints."""
     home = tmp_path / "home"
-    aged(home / ROOT, "agents", "hypofuzz-default", 35)
+    aged(home / ROOT, "agents", "hypofuzz-default", 35, clock)
     f = follow(home)
-    assert re.search(r" [345]\ds ", f.shows(lambda t: "hypofuzz-default" in t))
-    assert " 1m " in f.shows(lambda t: " 1m " in t, within=40)
+    assert " 35s " in f.shows(lambda t: "hypofuzz-default" in t)
+    clock.advance(25)
+    assert " 1m " in f.shows(lambda t: " 1m " in t)
     drawn, printed = f.matches_ps()
     assert drawn == printed
 
 
-def test_a_silent_host_holds_up_no_other_and_comes_back_on_one_more_login(tmp_path: Path, follow):
+def test_a_silent_host_holds_up_no_other_and_comes_back_on_one_more_login(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P1 and P2: a change reaches the table over the one login; while a host is
     silent the other hosts' rows still move; it turns `unreachable` once its keepalive drops it, and
     its reconnect is the only other login."""
     home = tmp_path / "home"
-    aged(home / ROOT, "agents", "hypofuzz-default", 7200)
+    aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
     far = remote(home, "agent@far")
-    aged(far / ROOT, "jarvis", "far-one", 7200)
+    aged(far / ROOT, "jarvis", "far-one", 7200, clock)
     stuck = remote(home, "agent@stuck")
-    aged(stuck / ROOT, "jarvis", "stuck-one", 7200)
+    aged(stuck / ROOT, "jarvis", "stuck-one", 7200, clock)
     f = follow(home, f"{SELF} agent@far agent@stuck")
     assert "stuck-one" in f.shows(lambda t: "far-one" in t and "stuck-one" in t)
-    aged(stuck / ROOT, "jarvis", "stuck-two", 7200)
+    aged(stuck / ROOT, "jarvis", "stuck-two", 7200, clock)
     assert "stuck-two" in f.shows(lambda t: "stuck-two" in t)
     assert f.logins("agent@stuck") == 1
 
     stuck.with_suffix(".hung").touch()
     assert until(stuck.with_suffix(".silent").exists)
-    aged(far / ROOT, "jarvis", "far-two", 7200)
-    aged(home / ROOT, "agents", "here-two", 7200)
-    table = f.shows(lambda t: "far-two" in t and "here-two" in t, within=8)
+    aged(far / ROOT, "jarvis", "far-two", 7200, clock)
+    aged(home / ROOT, "agents", "here-two", 7200, clock)
+    table = f.shows(lambda t: "far-two" in t and "here-two" in t)
     assert "far-two" in table and "here-two" in table and "stuck-one" in table
+    assert "unreachable" not in table, "the keepalive dropped the host before its time"
 
+    clock.advance(30)
     table = f.shows(lambda t: "unreachable" in t)
     assert "stuck-one" not in table and "no answer from the host" in table
     stuck.with_suffix(".hung").unlink()
-    assert "stuck-one" in f.shows(lambda t: "stuck-one" in t, within=30)
+    (back,) = waited(clock, "backoff agent@stuck", 1)
+    assert back == clock.now + 2, "the first reconnect waits 2 s"
+    clock.advance(2)
+    assert "stuck-one" in f.shows(lambda t: "stuck-one" in t)
     assert f.logins("agent@stuck") == 2
 
 
-def test_a_host_that_is_off_is_asked_less_and_less_often(tmp_path: Path, follow):
-    """dispatch-ps-follow P1: a host that stays off costs a login per backoff, which doubles: 0, 2,
-    6 and 14 seconds in, where a fixed retry would be twice as many."""
+def test_a_host_that_is_off_is_asked_less_and_less_often(tmp_path: Path, follow, clock: Clock):
+    """dispatch-ps-follow P1: a host that stays off costs a login per backoff, which doubles: 2,
+    then 4, then 8 seconds after each failed login, where a fixed retry would wait 2 each time."""
     home = tmp_path / "home"
-    aged(home / ROOT, "agents", "hypofuzz-default", 7200)
+    aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
     f = follow(home, f"{SELF} agent@off")
-    assert "agent@off" in f.shows(lambda t: "unreachable" in t)
-    time.sleep(12)
-    assert 2 <= f.logins("agent@off") <= 3
+    for logins, wait in ((1, 2), (2, 4), (3, 8)):
+        waits = waited(clock, "backoff agent@off", logins)
+        assert waits[-1] == clock.now + wait, waits
+        assert f.logins("agent@off") == logins
+        clock.advance(wait)
+    assert until(lambda: f.logins("agent@off") == 4), f.logins("agent@off")
 
 
-def test_a_host_silent_from_the_start_holds_up_no_other(tmp_path: Path, follow):
+@pytest.mark.parametrize(("delay", "held", "then"), [
+    (None, 0, 2), (2, 0, 4), (4, 59, 8), (16, 3, 32), (32, 3, 60), (60, 3, 60), (60, 60, 2),
+])
+def test_the_backoff_doubles_up_to_a_minute_and_starts_over_after_a_connection_that_held_one(
+        delay: int | None, held: int, then: int):
+    """dispatch-ps-follow P1: a host that stays off is asked less and less often, where a fixed
+    retry would ask as often at the end as at the start."""
+    assert backoff(delay, held) == then
+
+
+def test_a_host_silent_from_the_start_holds_up_no_other(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P2 before the first frame: the hosts that answered are drawn at once, the
     silent one as `connecting` until its connection drops."""
     home = tmp_path / "home"
-    aged(home / ROOT, "agents", "hypofuzz-default", 7200)
+    aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
     stuck = remote(home, "agent@stuck")
-    aged(stuck / ROOT, "jarvis", "stuck-one", 7200)
+    aged(stuck / ROOT, "jarvis", "stuck-one", 7200, clock)
     stuck.with_suffix(".hung").touch()
     f = follow(home, f"{SELF} agent@stuck")
-    table = f.shows(lambda t: "hypofuzz-default" in t, within=5)
+    table = f.shows(lambda t: "hypofuzz-default" in t)
     assert "hypofuzz-default" in table
     assert re.search(r"agent@stuck +- +- +connecting", table), table
+    assert until(stuck.with_suffix(".silent").exists)
+    clock.advance(30)
     assert "unreachable" in f.shows(lambda t: "unreachable" in t)
 
 
-def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow):
+def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow, clock: Clock):
     """Its loops on the hosts end with it, rather than scanning on for nobody."""
     home = tmp_path / "home"
-    aged(home / ROOT, "agents", "hypofuzz-default", 7200)
-    aged(remote(home, "agent@far") / ROOT, "jarvis", "far-one", 7200)
+    aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
+    aged(remote(home, "agent@far") / ROOT, "jarvis", "far-one", 7200, clock)
     f = follow(home, f"{SELF} agent@far")
     assert "far-one" in f.shows(lambda t: "far-one" in t)
     assert any("--follow" in p for p in f.left())
@@ -882,25 +926,26 @@ def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow):
     assert until(lambda: not f.left(), within=10), f.left()
 
 
-def test_a_host_the_register_comes_to_publish_is_followed(tmp_path: Path, follow):
+def test_a_host_the_register_comes_to_publish_is_followed(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3: ps asks for the hosts on every run, and a follow asks again every half
     minute."""
     home = tmp_path / "home"
-    aged(home / ROOT, "agents", "hypofuzz-default", 7200)
-    aged(remote(home, "agent@far") / ROOT, "jarvis", "far-one", 7200)
+    aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
+    aged(remote(home, "agent@far") / ROOT, "jarvis", "far-one", 7200, clock)
     f = follow(home)
     assert "hypofuzz-default" in f.shows(lambda t: "hypofuzz-default" in t)
     (home / "bin" / "hosts").write_text(f"#!/usr/bin/env bash\n{TARGETS_ONLY}printf '%s\\n' {SELF} agent@far\n")
-    drawn, printed = f.matches_ps(within=45)
+    clock.advance(30)
+    drawn, printed = f.matches_ps()
     assert "far-one" in drawn
     assert drawn == printed
 
 
-def test_a_table_taller_than_the_screen_keeps_its_header_and_tally(tmp_path: Path, follow):
+def test_a_table_taller_than_the_screen_keeps_its_header_and_tally(tmp_path: Path, follow, clock: Clock):
     """Printed whole, it would scroll on every draw. LINES is the height with no terminal."""
     home = tmp_path / "home"
     for n in range(10):
-        aged(home / ROOT, "agents", f"ticket-{n}", 7200)
+        aged(home / ROOT, "agents", f"ticket-{n}", 7200, clock)
     f = follow(home, LINES="8")
     printed = f.printed().splitlines()
     assert len(printed) == 13, "a header, ten rows, a blank line and the tally"
@@ -908,12 +953,12 @@ def test_a_table_taller_than_the_screen_keeps_its_header_and_tally(tmp_path: Pat
     assert drawn == [*printed[:5], "(6 more rows than the screen holds)", *printed[-2:]]
 
 
-def test_a_table_taller_than_the_screen_folds_its_exited_workers_first(tmp_path: Path, follow):
+def test_a_table_taller_than_the_screen_folds_its_exited_workers_first(tmp_path: Path, follow, clock: Clock):
     """Ten workers of one base that exited cleanly, which a screen 9 lines tall and 100 wide holds
     in two lines under TICKET, below the running one and the one that failed."""
     home = tmp_path / "home"
     for n in range(10):
-        d = aged(home / ROOT, "agents", f"ticket-{n}", 7200)
+        d = aged(home / ROOT, "agents", f"ticket-{n}", 7200, clock)
     failed = spawned(d, "broke-one")
     (d / f"{failed}.status").write_text("attempts=1 exit=1 report=no session=ccc models=claude-opus-5-5\n")
     live = running(d, spawned(d, "busy-one"))
