@@ -36,6 +36,7 @@ main { padding-bottom: 6rem; }
 .do { min-height: 3.2em; }
 @media (max-width: 60rem) { .do { min-height: 0; } }
 .cluster { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.75rem; }
+.cluster.tight { gap: 0.5rem; }
 .out { min-height: 1.5em; }
 .delay { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .delay .v-meta { margin-right: 0.5rem; }
@@ -252,23 +253,23 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
   </section>
 
   <section class="rule" id="r5">
-    <p class="rule-text"><b>Every option is visible at once.</b> Two buttons beat a mode switch, a few good presets beat a raw slider, a filter row of pills beats a dropdown that hides two of three words, and a door opens the thing itself rather than a menu holding it.</p>
-    <p class="v-small muted found">Ambiguous: PARTS.md and demo.html keep a select as a part, and the rule does not say when a dropdown is still right, for twenty options, say.</p>
+    <p class="rule-text"><b>Every option is visible at once.</b> Two buttons beat a mode switch, a few good presets beat a raw slider, a filter row of pills beats a dropdown that hides two of three words, and a door opens the thing itself rather than a menu holding it. From about seven options on, a dropdown is right again, since a row of them crowds the page.</p>
     <div class="pair">
       <div class="side">
         <span class="v-meta label against">against the rule</span>
-        <p class="v-small muted do">Find out what each control offers without clicking it.</p>
+        <p class="v-small muted do">Find out what each control offers without clicking it, then find Rosaceae among the families.</p>
         <div class="rows">
           <span class="v-meta">view</span><div><button class="button" id="r5-bad-view">View: list</button></div>
           <span class="v-meta">rows</span><div class="labelled"><input type="range" min="5" max="100" value="25" id="r5-bad-rows" aria-label="rows per page"><span class="v-num" id="r5-bad-rows-n">25</span></div>
           <span class="v-meta">filter</span><div><select class="input" id="r5-bad-filter" aria-label="filter"><option>all</option><option>open</option><option>done</option></select></div>
           <span class="v-meta">open</span><div class="menu-wrap"><button class="button" id="r5-bad-menu">Open …</button><div class="menu" id="r5-bad-menu-list"><button data-say="r5-bad-out:opened the board">Board</button><button data-say="r5-bad-out:opened the report">Report</button></div></div>
+          <span class="v-meta">family</span><div class="cluster tight" id="r5-bad-family"><button class="pill">asteraceae</button><button class="pill">brassicaceae</button><button class="pill">caryophyllaceae</button><button class="pill">cyperaceae</button><button class="pill">fabaceae</button><button class="pill">gentianaceae</button><button class="pill">orobanchaceae</button><button class="pill">poaceae</button><button class="pill">primulaceae</button><button class="pill">ranunculaceae</button><button class="pill">rosaceae</button><button class="pill">saxifragaceae</button></div>
         </div>
         <p class="v-meta out" id="r5-bad-out"></p>
       </div>
       <div class="side">
         <span class="v-meta label follows">follows the rule</span>
-        <p class="v-small muted do">The same four choices, every option on the page.</p>
+        <p class="v-small muted do">The same choices: every option on the page, and the twelve families in a dropdown.</p>
         <div class="rows">
           <span class="v-meta">view</span><div class="cluster" id="r5-view">
             <button class="icon-button" aria-pressed="true" data-icon="list" data-name="list view" data-key="l" data-tip="One sheet a line, with its family and altitude." data-v="list"></button>
@@ -288,6 +289,7 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
             <button class="button" data-icon="kanban" data-name="board" data-key="b" data-tip="Opens the board: every sheet by the step it is at." data-say="r5-out:opened the board">Board</button>
             <button class="button" data-icon="file" data-name="report" data-key="q" data-tip="Opens this year's collecting report." data-say="r5-out:opened the report">Report</button>
           </div>
+          <span class="v-meta">family</span><div><select class="input" id="r5-family" aria-label="family"><option>Asteraceae</option><option>Brassicaceae</option><option>Caryophyllaceae</option><option>Cyperaceae</option><option>Fabaceae</option><option>Gentianaceae</option><option>Orobanchaceae</option><option>Poaceae</option><option>Primulaceae</option><option>Ranunculaceae</option><option>Rosaceae</option><option>Saxifragaceae</option></select></div>
         </div>
         <p class="v-meta out" id="r5-out"></p>
       </div>
@@ -481,6 +483,11 @@ $("r5-bad-rows").addEventListener("input", (e) => { $("r5-bad-rows-n").textConte
 $("r5-bad-filter").addEventListener("change", (e) => say("r5-bad-out", `filter: ${e.target.value}`))
 $("r5-bad-menu").addEventListener("click", () => $("r5-bad-menu-list").classList.toggle("open"))
 $("r5-bad-menu-list").addEventListener("click", () => $("r5-bad-menu-list").classList.remove("open"))
+$("r5-family").addEventListener("change", (e) => say("r5-out", `family: ${e.target.value}`))
+for (const b of $("r5-bad-family").querySelectorAll("button")) b.addEventListener("click", () => {
+  for (const o of $("r5-bad-family").querySelectorAll("button")) o.classList.toggle("active", o === b)
+  say("r5-bad-out", `family: ${b.textContent}`)
+})
 for (const b of $("r5-view").querySelectorAll("button")) b.addEventListener("click", () => {
   for (const o of $("r5-view").querySelectorAll("button")) o.setAttribute("aria-pressed", o === b)
   say("r5-out", `${b.dataset.v} view`)
