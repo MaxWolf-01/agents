@@ -1,6 +1,6 @@
 [run]
 source = mx
-patch = subprocess
+patch = subprocess, execv
 parallel = true
 branch = true
 

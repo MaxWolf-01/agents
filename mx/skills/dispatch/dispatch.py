@@ -94,7 +94,8 @@ from pathlib import Path
 from typing import TypeVar
 
 T = TypeVar("T")
-SKILL = Path(__file__).resolve().parent
+# Where the scripts it stages are: beside this file as it was named, a link to it included.
+SKILL = Path(os.path.abspath(__file__)).parent
 sys.path.insert(0, str(SKILL.parent / "tracker"))
 
 import landing  # noqa: E402  what a round landed as, decided over the tickets and the repos' history
@@ -352,8 +353,7 @@ def ctl_on(here: Here, host: str, call: Call, setup: str, args: list[str]) -> in
         carried = compose_round(here, call.sub, name, message, listed_prompt)
         if carried is None:
             raise die(f"could not assemble {name}'s prompt; `tracker context {name}` says why")
-        if not copy_to(host, scratch, carried):
-            raise die(f"copying {name}'s prompt and context to {host} failed")
+        copy_to(host, scratch, carried)
     # Only what is set here travels; unset, the host's default holds.
     env = [f"{key}={os.environ[key]}" for key in ("DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if os.environ.get(key)]
     runner = os.environ.get("DISPATCH_RUNNER", "")
@@ -363,8 +363,7 @@ def ctl_on(here: Here, host: str, call: Call, setup: str, args: list[str]) -> in
         with tempfile.TemporaryDirectory() as aside:
             copy = Path(aside) / f"runner-{name}"
             shutil.copy(runner, copy)
-            if not copy_to(host, scratch, [copy]):
-                raise die(f"copying the runner to {host} failed")
+            copy_to(host, scratch, [copy])
         env.append(f"DISPATCH_RUNNER=runner-{name}")
     ran = on_host(host, "env", *env, "bash", f"{scratch}/dispatch-ctl", *args, *extra, shown=True)
     if ran.returncode != 0:
@@ -545,10 +544,7 @@ def tracker_said(*args: str, shown: bool = False) -> str | None:
         echo(str(TRACKER), *args)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        try:
-            rc = tracker.cli(args)
-        except SystemExit as exited:
-            rc = exited.code if isinstance(exited.code, int) else 1
+        rc = tracker.cli(args)
     return out.getvalue() if rc == 0 else None
 
 
@@ -795,22 +791,18 @@ def host_said(host: str, *command: str) -> str | None:
     return said.stdout if said.returncode == 0 else None
 
 
-def copy_to(host: str, into: str, files: Sequence[Path | str]) -> bool:
+def copy_to(host: str, into: str, files: Sequence[Path | str]) -> None:
     """Copies through a side directory and a rename, never in place: bash reads a running runner by
     offset, so new bytes under it would run from the middle. The side directory carries this pid, so
     two dispatchers staging one scratch dir never publish each other's files."""
     staging = f"{into}/.staging.{os.getpid()}"
-    if on_host(host, "mkdir", "-p", staging, shown=True).returncode != 0:
-        return False
     names = [str(one) for one in files]
-    copied = run("cp", *names, f"{staging}/") if is_here(host) else run("scp", "-q", *names, f"{host}:{staging}/")
-    if copied.returncode != 0:
-        return False
-    for one in names:
-        base = os.path.basename(one)
-        if on_host(host, "mv", f"{staging}/{base}", f"{into}/{base}", shown=True).returncode != 0:
-            return False
-    return on_host(host, "rmdir", staging).returncode == 0
+    if not (on_host(host, "mkdir", "-p", staging, shown=True).returncode == 0
+            and (run("cp", *names, f"{staging}/") if is_here(host) else run("scp", "-q", *names, f"{host}:{staging}/")).returncode == 0
+            and all(on_host(host, "mv", f"{staging}/{os.path.basename(one)}", f"{into}/{os.path.basename(one)}", shown=True).returncode == 0
+                    for one in names)
+            and on_host(host, "rmdir", staging).returncode == 0):
+        raise die(f"copying {', '.join(os.path.basename(one) for one in names)} to {host}:{into} failed")
 
 
 def stage(here: Here, host: str, setup: str) -> None:
@@ -833,29 +825,19 @@ def stage(here: Here, host: str, setup: str) -> None:
                 raise die(f"staging {host} stopped at its git remotes; the line above says why")
         if (host_said(host, "cat", f"{scratch}/stamp") or "").strip() == stamp:
             # A new --setup-cmd is all a staged host still takes.
-            if setup and not copy_to(host, scratch, [Path(aside) / "setup"]):
-                raise die(f"staging the setup command on {host} failed")
+            if setup:
+                copy_to(host, scratch, [Path(aside) / "setup"])
             return
-        if is_here(host):
-            echo("mkdir", "-p", scratch)
-            Path(scratch).mkdir(parents=True, exist_ok=True)
-            if not copy_to(host, scratch, staged):
-                raise die(f"copy into {scratch} failed")
-            if run("bash", f"{scratch}/dispatch-ctl", "init", here.repo, here.base, str(here.root), str(here.root.parent),
-                   str(here.agent), here.agent_base).returncode != 0:
-                raise die("init failed")
-        else:
-            # A locked host fails here, before anything is written: its login lands in `/`.
-            if on_host(host, "mkdir", "-p", scratch, shown=True).returncode != 0:
-                if host_gap(here, host) == 3:
-                    raise die(f"{host}: {locked_said(host)}")
-                raise die(f"cannot reach {host}")
-            if not copy_to(host, scratch, staged):
-                raise die(f"copy to {host}:{scratch} failed")
-            # The empty three take the host's defaults for its bare repos and worktree dir.
-            if on_host(host, "bash", f"{scratch}/dispatch-ctl", "init", here.repo, here.base, "", "", "", here.agent_base,
-                       shown=True).returncode != 0:
-                raise die(f"init on {host} failed")
+        # A locked host fails here, before anything is written: its login lands in `/`.
+        if on_host(host, "mkdir", "-p", scratch, shown=True).returncode != 0:
+            raise die(f"{host}: {locked_said(host)}" if host_gap(here, host) == 3 else f"cannot reach {host}")
+        copy_to(host, scratch, staged)
+        # This machine's checkouts are its own; the empty three take a remote host's defaults for its
+        # bare repos and worktree dir.
+        checkouts = (str(here.root), str(here.root.parent), str(here.agent)) if is_here(host) else ("", "", "")
+        if on_host(host, "bash", f"{scratch}/dispatch-ctl", "init", here.repo, here.base, *checkouts, here.agent_base,
+                   shown=True).returncode != 0:
+            raise die(f"init on {host} failed")
     # Last, so a staging that broke halfway is redone.
     on_host(host, "tee", f"{scratch}/stamp", input=f"{stamp}\n", stdout=subprocess.DEVNULL, text=True)
 
@@ -1511,13 +1493,10 @@ def gather() -> tuple[list[str], list[str], list[str]]:
     answers: dict[str, tuple[int, str]] = {}
 
     def ask(host: str) -> None:
-        try:
-            # The root travels relative, so the home it is under is the host's.
-            with open(SKILL / "dispatch-ps") as script:
-                said = look(host, "bash", "-s", STATE_ROOT, stdin=script, stdout=subprocess.PIPE, text=True)
-            answers[host] = (said.returncode, said.stdout)
-        except OSError:
-            answers[host] = (SSH_LOST, "")
+        # The root travels relative, so the home it is under is the host's.
+        with open(SKILL / "dispatch-ps") as script:
+            said = look(host, "bash", "-s", STATE_ROOT, stdin=script, stdout=subprocess.PIPE, text=True)
+        answers[host] = (said.returncode, said.stdout)
 
     asking = [threading.Thread(target=ask, args=(host,)) for host in targets]
     for one in asking:

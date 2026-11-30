@@ -457,7 +457,9 @@ def skill_copy(toy: Path) -> Path:
     if not shutil.which("tmux"):
         pytest.skip("no tmux here, and a spawn types its runner into a tmux pane")
     skill = toy.parent / "skills"
-    shutil.copytree(SKILL, skill / "dispatch", ignore=shutil.ignore_patterns("test_*", "__pycache__"))
+    shutil.copytree(SKILL, skill / "dispatch", ignore=shutil.ignore_patterns("test_*", "__pycache__", "dispatch.py"))
+    # A link, so the copy stages the scripts beside it and coverage reads the run as this repo's file.
+    (skill / "dispatch" / "dispatch.py").symlink_to(DISPATCH)
     # The tracker dispatch imports, and the commit hook it stages, are this repo's own.
     (skill / "tracker").symlink_to(SKILL.parent / "tracker")
     (skill / "model-runs").mkdir()
@@ -1957,6 +1959,15 @@ def test_an_accept_checks_with_the_command_it_is_given_in_place_of_the_makefile(
     assert status_of(toy, "warm-preset") == "done"
 
 
+def test_an_accept_in_a_repo_with_no_check_merges_unchecked_and_says_so(toy: Path) -> None:
+    _, tip = reviewed_unmerged(toy)
+    accepted = run(toy, "accept", "warm-preset")
+
+    assert accepted.returncode == 0, accepted.stderr
+    assert "code has no check (no --verify, no Makefile check or test target), so its merge goes in unchecked" in accepted.stderr
+    assert git(toy, "merge-base", "--is-ancestor", tip, "main") == ""
+
+
 def test_an_accept_whose_check_goes_red_merges_nothing_and_says_so(toy: Path) -> None:
     main, _ = reviewed_unmerged(toy, "check:\n\tfalse\n")
 
@@ -2955,6 +2966,30 @@ def test_each_help_states_the_interface_within_its_budget(script: str, budget: i
     assert int(words.stdout) <= budget, f"{script} --help is {words.stdout.strip()} words"
 
 
+@pytest.mark.parametrize(("args", "says"), [
+    (["light"], "unknown command: light"),
+    (["claim"], "claim takes a ticket's slug"),
+    (["ctl", "--host"], "--host takes user@host"),
+    (["ctl", "--account", ""], "--account takes the account a record names"),
+    (["ctl", "--needs"], "--needs takes a capability a host offers (`hosts`)"),
+    (["ctl", "--setup-cmd", ""], "--setup-cmd takes the project's setup line"),
+    (["ctl", "--host", "agent@far", "spawn"], "spawn takes a ticket's slug"),
+    (["review", "warm-preset", "--verify", "true"], "review takes --merge, then --verify <cmd>, after the slug, or nothing"),
+    (["review", "warm-preset", "--merge", "--verify"], "--verify takes the command that checks a merge"),
+    (["accept", "warm-preset", "--merge"], "accept takes --verify <cmd> after the slug, or nothing"),
+    (["accept", "warm-preset", "--verify"], "--verify takes the command that checks a merge"),
+    (["ps", "--wide"], "ps takes --color and --follow and nothing else"),
+    (["peek", "warm-preset", "ten"], "peek takes a number of lines, not `ten`"),
+    (["claim", "warm-preset"], "not in a git worktree"),
+])
+def test_a_command_typed_wrong_is_refused_before_it_reads_or_writes_anything(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], args: list[str], says: str) -> None:
+    """Outside any repo, so a refusal that came after a read of one would fail on that read instead."""
+    monkeypatch.chdir(tmp_path)
+    assert dispatch.main(args) == 1
+    assert capsys.readouterr().err == f"dispatch: {says}\n"
+
+
 def test_a_remote_spawn_runs_the_runner_it_was_given(toy: Path, staged: Path) -> None:
     """DISPATCH_RUNNER set on the orchestrator reaches a remote host and is the one its worker runs.
     It is renamed after the ticket whatever its own name: this one is called `manifest`, the file
@@ -3351,6 +3386,26 @@ def test_a_run_recorded_on_local_is_found_on_this_machine_by_its_name(tmp_path: 
 
     assert dispatch.host_of(here, "warm-preset") == HERE
     assert (tmp_path / "runs").read_text() == f"main\twarm-preset\t{HERE}\nmain\tdim-preset\tagent@far\n"
+
+
+def test_a_ticket_with_no_run_or_no_message_says_what_starts_one(toy: Path, staged: Path) -> None:
+    """Before anything was spawned, a push has no host to go to, a fetch no host to come from, and a
+    spawn no message to carry."""
+    pushed = run(toy, "push")
+    assert (pushed.returncode, pushed.stdout) == (0, "no run recorded for main: no host holds it yet\n")
+    fetched = run(toy, "fetch", "warm-preset")
+    assert fetched.returncode == 1
+    assert "no run of warm-preset recorded here; spawn it: dispatch ctl spawn warm-preset <model>" in fetched.stderr
+    unprompted = subprocess.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"],
+                                cwd=toy, capture_output=True, text=True, env=environment(toy), timeout=180)
+    assert unprompted.returncode == 1
+    assert "no message for warm-preset here; write one: dispatch prompt warm-preset < <file>" in unprompted.stderr
+
+
+def test_a_table_with_no_workers_says_so_and_a_narrow_one_is_cut_to_the_width() -> None:
+    assert dispatch.table([], 0, 0, False) == "no workers"
+    row = f"{HERE}\tlamp/main\twarm-preset\trunning\t60\t5\tdispatch-lamp-warm-preset\ty\tbuilding the preset"
+    assert [len(line) for line in dispatch.table([row], 20, 0, False).splitlines()[:2]] == [20, 20]
 
 
 def test_a_spawn_naming_this_machine_local_is_refused_with_its_name(toy: Path, staged: Path) -> None:
