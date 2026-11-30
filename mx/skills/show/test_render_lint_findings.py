@@ -30,8 +30,8 @@ class Tab:
     """A tab holding a page `tall` pixels high, opened scrolled `scrolled` down, whose in-page
     measurement finds `found[width]` at each window width. At the widths in `moving` it never comes
     to rest, and at every width it moves for `settling` seconds after the window changes; a `slow`
-    page never loads; a `pending` one starts a request that never finishes. Its clock moves only
-    while render-lint waits on it."""
+    page never loads; a `pending` one starts a request that never finishes. Its own clock moves only
+    as render-lint runs it forward, and the real one only while render-lint waits on a request."""
 
     def __init__(self, found: dict[int, list[dict]] | None = None, tall: int = 900, scrolled: int = 0,
                  moving: tuple[int, ...] = (), settling: float = 0, slow: bool = False, pending: bool = False) -> None:
@@ -39,14 +39,12 @@ class Tab:
         self.slow, self.pending, self.settling = slow, pending, settling
         self.resized = 0.0
         self.viewport_size: dict = {}
-        self.now, self.ticks = 0.0, 0
+        self.now, self.real, self.ticks = 0.0, 0.0, 0
+        self.clock = PageClock(self)
         self.handlers: dict = {}
         self.url = ""
         self.read: list[tuple[int, int, int]] = []  # (width, height, scrolled) at each measurement
         self.crops: list[dict] = []
-
-    def clock(self) -> float:
-        return self.now
 
     def on(self, event: str, handler) -> None:
         self.handlers[event] = handler
@@ -63,6 +61,7 @@ class Tab:
 
     def wait_for_timeout(self, ms: float) -> None:
         self.now += ms / 1000
+        self.real += ms / 1000
 
     def screenshot(self, path: str, full_page: bool, clip: dict) -> None:
         self.crops.append({"path": path, "clip": clip})
@@ -85,6 +84,16 @@ class Tab:
         return [dict(f) for f in self.found.get(width, [])]
 
 
+class PageClock:
+    """The page's own clock, as Playwright's `page.clock` runs it forward."""
+
+    def __init__(self, tab: Tab) -> None:
+        self.tab = tab
+
+    def run_for(self, ms: float) -> None:
+        self.tab.now += ms / 1000
+
+
 def finding(kind: str, el: str, text: str = "Row label") -> dict:
     """A finding as the in-page measurement reports it."""
     return {"kind": kind, "where": "html", "el": el, "text": text, "by": 3, "box": {"x": 40, "y": 600, "w": 120, "h": 18}}
@@ -94,7 +103,7 @@ def lint(tab: Tab, spec: str = "page.html", **flags) -> list[dict]:
     """measure() on the tab, opened as wide as --width says, the way chromium() opens it."""
     args = Args(files=[Path(spec)], **flags)
     tab.viewport_size = {"width": args.width, "height": 900}
-    return measure(tab, Path(spec), args, Slow, tab.clock)
+    return measure(tab, Path(spec), args, Slow, lambda: tab.real)
 
 
 def widths_read(tab: Tab) -> list[int]:
