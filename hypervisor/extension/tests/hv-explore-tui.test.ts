@@ -1,5 +1,5 @@
 // `hv explore` against a real pi TUI in real tmux, on a tmux server of the check's own, with the live extension and a
-// stand-in for the Anthropic endpoint. It needs tmux, so it runs from `make test-full-path`, not the fast suite.
+// stand-in for the Anthropic endpoint.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -7,9 +7,9 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { standInAnthropic, standInModels } from "../stand-in-anthropic.ts";
+import { standInAnthropic, standInModels } from "./stand-in-anthropic.ts";
 
-const EXTENSION = path.resolve(import.meta.dirname, "../..");
+const EXTENSION = path.resolve(import.meta.dirname, "..");
 const HV_EXPLORE = path.join(EXTENSION, "src/hv-explore.ts");
 const PI = path.join(EXTENSION, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 

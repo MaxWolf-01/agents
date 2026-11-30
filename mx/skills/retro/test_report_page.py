@@ -489,7 +489,6 @@ print(json.dumps(seen))
 """
 
 
-@pytest.mark.full_path
 def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_and_reaches_everything_by_key(
         agent: Path) -> None:
     """Acceptance criteria 2 and 4: j opens the first entry, its area beside its id, its timeline in its

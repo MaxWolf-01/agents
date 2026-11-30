@@ -31,9 +31,6 @@ from session_checks import SESSION, with_write
 from live_hook import LIVE, PREFIX
 from session_page import PAGE, chat_path, chat_record, read_session, render_session, write_page
 
-# Every check here starts a browser.
-pytestmark = pytest.mark.full_path
-
 SHOW = Path(__file__).resolve().parents[1] / "show"
 
 ARTEFACTS = (

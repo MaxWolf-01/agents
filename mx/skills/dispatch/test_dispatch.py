@@ -30,11 +30,14 @@ import json
 import os
 import pwd
 import re
+import select
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from typing import TypeVar
 
 import pytest
 from hypothesis import example, given, settings
@@ -47,6 +50,7 @@ HERE = f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 from dispatch_checks import mx, stage_runner
 
 SKILL = Path(__file__).parent
+T = TypeVar("T")
 DISPATCH = SKILL / "dispatch"
 
 # Git with no configuration of the machine's, for the commits a check makes and the ones dispatch makes in
@@ -63,7 +67,7 @@ UV_PYTHONS = subprocess.run(["uv", "python", "dir"], capture_output=True, text=T
 
 # A worker as dispatch-ctl leaves the seam for one: argv and the log-then-status contract are the
 # real runner's, and it keeps the prompt it was sent and the context file its worker would read, so
-# the check can read what a round carried.
+# the check can read what a round carried. Past its status line it signals `ran` (`ended`).
 RUNNER = """#!/usr/bin/env bash
 set -eu
 message=$1 slug=$2 run_id=$4
@@ -71,7 +75,9 @@ state=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cp "$message" "$state/$run_id.prompt"
 cp "$DISPATCH_CONTEXT" "$state/$run_id.context"
 printf 'stub: built %s\\n' "$slug" >> "$state/$run_id.log"
+tmux wait-for -S "$run_id"
 printf 'attempts=1 exit=0 report=no session=stub\\n' > "$state/$run_id.status"
+tmux wait-for -S ran
 """
 
 # The same stub with something to show and nothing to review: the commits a worker makes in the two
@@ -236,17 +242,17 @@ def project(repo: Path) -> Iterator[Path]:
     git(repo / "agent", "commit", "-q", "-m", "the tracker")
     yield repo
     socket = tmux_dir(repo) / f"tmux-{os.getuid()}" / "default"
-    if socket.exists():
-        # Named by its socket and run outside the check's environment: a tmux guard that reads
-        # TMUX_TMPDIR takes the default socket under it for the user's own server and refuses.
+    # Named by its socket and run outside the check's environment: a tmux guard that reads
+    # TMUX_TMPDIR takes the default socket under it for the user's own server and refuses.
+    server = subprocess.run(["tmux", "-S", str(socket), "display-message", "-p", "#{pid}"],
+                            capture_output=True, text=True).stdout.strip() if socket.exists() else ""
+    if server:
+        alive = os.pidfd_open(int(server))
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
-        for _ in range(20):
-            if subprocess.run(["tmux", "-S", str(socket), "list-sessions"], capture_output=True).returncode:
-                break
-            time.sleep(0.1)
-        else:
+        if not select.select([alive], [], [], 2)[0]:
             # The socket stays, since it is the only handle left on that server.
             pytest.fail(f"the check's tmux server outlived its kill-server: tmux -S {socket} kill-server")
+        os.close(alive)
     shutil.rmtree(tmux_dir(repo), ignore_errors=True)
 
 
@@ -298,6 +304,8 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
     (bin_dir / "host-slots").write_text(FAKE_HOST_SLOTS)
     (bin_dir / "host-slots").chmod(0o755)
     (toy.parent / "home").mkdir(exist_ok=True)
+    # An interactive zsh with no .zshrc in ZDOTDIR starts its new-user wizard in the pane.
+    (toy.parent / "home" / ".zshrc").touch()
     plugin = mx(toy.parent)
     tmux_dir(toy).mkdir(exist_ok=True)
     env = {**HERMETIC_GIT, "HOME": str(toy.parent / "home"), "UV_CACHE_DIR": UV_CACHE,
@@ -327,15 +335,24 @@ def waited(toy: Path, state: Path | None = None) -> Path:
     without it would read a worker that timed out or died as one that finished. `state` is the
     scratch dir, this machine's unless given."""
     state = state or toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
-    for _ in range(60):
-        if list(state.glob("*.status")):
-            break
-        time.sleep(0.5)
-    left = list(state.glob("*.status"))
-    assert left, "no status line 30s after the spawn: " + subprocess.run(
-        ["tmux", "capture-pane", "-p", "-J", "-t", f"=dispatch-{toy.name}-warm-preset:"],
-        capture_output=True, text=True, env=environment(toy)).stdout
-    return left[0]
+    return ended(toy, lambda: next(iter(state.glob("*.status")), None))
+
+
+def ended(toy: Path, done: Callable[[], T | None]) -> T:
+    """What `done()` answers once it answers something, read again each time a stub runner signals
+    `ran` past its status line. tmux keeps a signal no client waited on until one does, so one sent
+    before this waits is not lost; one left over from an earlier run is a wake that reads `done()`
+    again and waits on."""
+    env = environment(toy)
+    while (found := done()) is None:
+        try:
+            woke = subprocess.run(["tmux", "wait-for", "ran"], capture_output=True, text=True, env=env, timeout=30)
+        except subprocess.TimeoutExpired:
+            woke = None
+        assert woke and woke.returncode == 0, "no runner ended within 30s: " + subprocess.run(
+            ["tmux", "capture-pane", "-p", "-J", "-t", f"=dispatch-{toy.name}-warm-preset:"],
+            capture_output=True, text=True, env=env).stdout + (woke.stderr if woke else "")
+    return found
 
 
 def status_of(toy: Path, slug: str) -> str:
@@ -416,6 +433,7 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
     (bin_dir / "claude").chmod(0o755)
     environ = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path)}
     environ.pop("DISPATCH_EFFORT", None)  # whatever the shell running these checks carries
+    environ.pop("TMUX", None)  # the server of the pane pytest runs in, where the runner would signal its start
     if "DISPATCH_PLUGIN_DIR" not in env:
         environ["DISPATCH_PLUGIN_DIR"] = str(mx(tmp_path))
     for key, value in env.items():
@@ -438,10 +456,8 @@ def skill_copy(toy: Path) -> Path:
     if not shutil.which("tmux"):
         pytest.skip("no tmux here, and a spawn types its runner into a tmux pane")
     skill = toy.parent / "skills"
-    (skill / "dispatch").mkdir(parents=True)
+    shutil.copytree(SKILL, skill / "dispatch", ignore=shutil.ignore_patterns("test_*", "__pycache__"))
     (skill / "tracker").mkdir()
-    for name in ("dispatch", "dispatch-ctl", "landing.py", "worker-prompt.md"):
-        shutil.copy(SKILL / name, skill / "dispatch" / name)
     # uv keys a script's environment by its path, so a copy of tracker.py would install one per test.
     (skill / "tracker" / "tracker.py").write_text(f'#!/bin/sh\nexec "{SKILL.parent / "tracker" / "tracker.py"}" "$@"\n')
     (skill / "tracker" / "tracker.py").chmod(0o755)
@@ -492,21 +508,13 @@ def resume(toy: Path, staged: Path, slug: str, message: str, resume_args: Sequen
     model: the new run's id, once its status line is there."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     before = set(state.glob("*.status"))
-    # A run id is the second it started in, so a resume within the second of the run before it
-    # would write over that run's files.
-    time.sleep(max(0.0, max(int(one.stem.rsplit("-", 1)[1]) for one in before) + 1 - time.time()))
     subprocess.run([str(staged), "prompt", slug], cwd=toy, input=message, text=True, check=True, env=environment(toy))
     resumed = subprocess.run([str(staged), "ctl", "resume", slug, "sonnet", *resume_args],
                              cwd=toy, capture_output=True, text=True, timeout=180, env=environment(toy))
     assert resumed.returncode == 0, resumed.stderr
-    for _ in range(60):
-        if new := set(state.glob("*.status")) - before:
-            return state / next(iter(new)).stem
-        time.sleep(0.5)
-    raise AssertionError("no status line 30s after the resume")
+    return state / ended(toy, lambda: next(iter(set(state.glob("*.status")) - before), None)).stem
 
 
-@pytest.mark.full_path
 def test_a_spawn_starts_the_worker_on_its_tickets_context_with_the_orchestrators_message_under_it(
     toy: Path, staged: Path
 ) -> None:
@@ -523,7 +531,27 @@ def test_a_spawn_starts_the_worker_on_its_tickets_context_with_the_orchestrators
     assert run_id.with_suffix(".prompt").read_text() == read
 
 
-@pytest.mark.full_path
+def test_a_run_takes_the_next_second_no_run_of_its_ticket_holds(toy: Path, staged: Path) -> None:
+    """A run id is the second its run started in, as dispatch-ps reads its age off it; a run of the
+    same ticket already holding that second, as a resume straight after a run's end does, moves it
+    to the next free one and leaves that run's files as they were."""
+    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
+    state.mkdir(parents=True)
+    now = int(time.time())
+    held = [state / f"dispatch-lamp-warm-preset-{now + n}.{kind}" for n in range(4) for kind in ("log", "status")[n % 2:]]
+    for one in held:
+        one.write_text("an earlier run's\n")
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
+    started = int(waited_for(toy, state, held).stem.rsplit("-", 1)[1])
+    assert started >= now + 4, started
+    assert all(one.read_text() == "an earlier run's\n" for one in held)
+
+
+def waited_for(toy: Path, state: Path, held: list[Path]) -> Path:
+    return ended(toy, lambda: next(iter(set(state.glob("*.status")) - set(held)), None))
+
+
 def test_a_resumed_worker_reads_its_ticket_as_amended_since_its_last_round(toy: Path, staged: Path) -> None:
     """`rounds-read-a-staged-context`: a ticket amended between rounds reaches the resumed worker
     with no push and no pasted text. Its message says so at the top while the context is new to
@@ -554,7 +582,6 @@ def test_a_resumed_worker_reads_its_ticket_as_amended_since_its_last_round(toy: 
     assert unrecorded.endswith("\n\ncontinue\n")
 
 
-@pytest.mark.full_path
 def test_a_resume_stages_a_host_another_plugin_version_staged(toy: Path, staged: Path) -> None:
     """A resumed round runs on the contract and the dispatch-ctl of the orchestrator resuming it, as
     a spawned one does: an older contract would point the worker at no context file."""
@@ -569,7 +596,6 @@ def test_a_resume_stages_a_host_another_plugin_version_staged(toy: Path, staged:
     assert (scratch / "worker-prompt.md").read_text() == (staged.parent / "worker-prompt.md").read_text()
 
 
-@pytest.mark.full_path
 def test_a_resumed_rounds_context_names_the_listed_repos_its_spawn_cut(toy: Path, staged: Path) -> None:
     """The worker is sent back to its context file whole, so a resumed round's file says where its
     listed repos are as the spawn's did."""
@@ -584,7 +610,6 @@ def test_a_resumed_rounds_context_names_the_listed_repos_its_spawn_cut(toy: Path
     assert "- jarvis: `../jarvis-warm-preset`, beside your worktree" in read
 
 
-@pytest.mark.full_path
 @pytest.mark.parametrize("fails", [False, True])
 def test_a_spawn_brings_claude_current_before_the_worker_starts(toy: Path, staged: Path, fails: bool) -> None:
     """`worker-hosts-run-the-current-claude`: a model alias is whatever the host's claude resolves
@@ -606,7 +631,6 @@ def test_a_spawn_brings_claude_current_before_the_worker_starts(toy: Path, stage
     assert ("claude update failed" in said.stderr) == fails, said.stderr
 
 
-@pytest.mark.full_path
 def test_the_effort_a_spawn_names_reaches_the_runner_medium_unless_given(toy: Path, staged: Path) -> None:
     """`model-effort-defaults`: the worker's effort is set where its model is, at the spawn, `medium`
     when the orchestrator says nothing, and it reaches the runner with the permission mode."""
@@ -628,16 +652,12 @@ def test_the_effort_a_spawn_names_reaches_the_runner_medium_unless_given(toy: Pa
 
     said = subprocess.run([str(staged), "ctl", "spawn", "warm-preset", "sonnet", "--effort", "low"],
                           cwd=toy, capture_output=True, text=True, env=env, timeout=180)
-    for _ in range(60):
-        if "at low" in logs():
-            break
-        time.sleep(0.5)
+    ended(toy, lambda: True if "at low" in logs() else None)
     assert said.returncode == 0, said.stderr
     assert "effort=low" in said.stdout, said.stdout
     assert "stub: built warm-preset at low" in logs()
 
 
-@pytest.mark.full_path
 def test_the_effort_set_in_the_orchestrators_environment_reaches_a_remote_host(toy: Path, staged: Path) -> None:
     """`dispatch-forwards-effort`: `DISPATCH_EFFORT=medium dispatch ctl spawn` started five workers at
     high, since ssh carries none of the caller's environment to the host."""
@@ -652,7 +672,6 @@ def test_the_effort_set_in_the_orchestrators_environment_reaches_a_remote_host(t
     assert "stub: built warm-preset at low" in "".join(p.read_text() for p in state.glob("*.log"))
 
 
-@pytest.mark.full_path
 def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path, staged: Path) -> None:
     """D1, ruled: a worker sent back resumes with what it was started with, or with what it is
     explicitly resumed with. Every resume once fell back to `medium`."""
@@ -673,7 +692,6 @@ def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path
     assert again.with_suffix(".log").read_text() == "stub: built warm-preset at low\n"
 
 
-@pytest.mark.full_path
 def test_a_spawn_hands_the_runner_the_hosts_mx_install(toy: Path, staged: Path) -> None:
     """`unattended-launch`: a worker reads no user settings, so the mx its contract names skills from
     reaches it by path, and the path travels on the line the spawn types into the pane. The spawn
@@ -729,7 +747,6 @@ def test_a_ticket_no_reader_can_read_reaches_no_worker(toy: Path, staged: Path) 
     assert not list((toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main").glob("*.prompt"))
 
 
-@pytest.mark.full_path
 def test_a_worker_reports_and_the_orchestrator_writes_the_ticket(toy: Path, staged: Path) -> None:
     """One ticket end to end: claim, spawn, the report, the import, a question ruled before the
     merge, and the landing with the range the ticket keeps.
@@ -804,7 +821,6 @@ BUILDING_ITS_OWN = BUILDING.replace(
 )
 
 
-@pytest.mark.full_path
 def test_a_parent_ruled_whole_lands_its_tree_on_its_accept(toy: Path, staged: Path) -> None:
     """`speculative-first`'s review unit through the toy: three child tickets in a chain, each built
     on the one before while that one waits unruled in its parent's branch, and the parent's accept
@@ -907,7 +923,6 @@ def test_a_parent_ruled_whole_lands_its_tree_on_its_accept(toy: Path, staged: Pa
             assert not git(at, "branch", "--list", f"ticket/{slug}")
 
 
-@pytest.mark.full_path
 def test_a_run_that_left_no_report_is_said_and_imported_from_nowhere(toy: Path, staged: Path) -> None:
     """The other half of the finished signal: a worker that stopped short leaves no report, the
     fetch says so and exits 0, and the review that follows writes nothing of a worker's into the
@@ -926,7 +941,6 @@ def test_a_run_that_left_no_report_is_said_and_imported_from_nowhere(toy: Path, 
     assert "## Questions" not in (tracked(toy) / "warm-preset.md").read_text()
 
 
-@pytest.mark.full_path
 def test_a_resumed_round_that_wrote_no_report_imports_the_round_before_it_nowhere(
     toy: Path, staged: Path
 ) -> None:
@@ -955,11 +969,7 @@ def test_a_resumed_round_that_wrote_no_report_imports_the_round_before_it_nowher
                              env=environment(toy, DISPATCH_RUNNER=str(quiet)))
     assert resumed.returncode == 0, resumed.stderr
     assert status_of(toy, "warm-preset") == "claimed", "a resumed build holds its ticket again"
-    for _ in range(60):
-        if fresh := set(state.glob("*.status")) - before:
-            break
-        time.sleep(0.5)
-    assert fresh, "no status line 30s after the resume"
+    ended(toy, lambda: set(state.glob("*.status")) - before or None)
 
     assert run(toy, "fetch", "warm-preset").returncode == 0
     said = run(toy, "review", "warm-preset")
@@ -975,7 +985,6 @@ SECOND_ROUND = BUILDING.replace("the lamp, warm\\n", "the lamp, warm and dim\\n"
     "**Warm at what temperature?**", "**Dim to what?**")
 
 
-@pytest.mark.full_path
 def test_a_round_sent_back_before_its_review_keeps_its_report_beside_the_next(toy: Path, staged: Path) -> None:
     """`land-takes-a-round-whole`'s first two criteria through dispatch: the orchestrator's read sends
     round one back unreviewed, the resume brings its report in before the worker can write over it,
@@ -990,12 +999,7 @@ def test_a_round_sent_back_before_its_review_keeps_its_report_beside_the_next(to
     assert status_of(toy, "warm-preset") == "claimed", "the resumed build holds its ticket again"
     sent = resumed.with_suffix(".context").read_text()
     assert "The warm preset lands, unmerged" in sent, "round one reached the ticket the resumed round reads"
-    for _ in range(60):
-        if resumed.with_suffix(".status").exists():
-            break
-        time.sleep(0.5)
-    else:
-        pytest.fail("round two left no status line 30s after its resume")
+    ended(toy, lambda: True if resumed.with_suffix(".status").exists() else None)
 
     assert run(toy, "fetch", "warm-preset").returncode == 0
     said = run(toy, "review", "warm-preset")
@@ -1008,7 +1012,6 @@ def test_a_round_sent_back_before_its_review_keeps_its_report_beside_the_next(to
     assert len(read.meta["reports"]) == 2 and status_of(toy, "warm-preset") == "review"
 
 
-@pytest.mark.full_path
 def test_a_review_after_the_ticket_branches_were_deleted_lands_from_their_merges(toy: Path, staged: Path) -> None:
     """`land-takes-a-round-whole`'s fifth criterion: merged by hand, the run cleaned up and its
     branches gone with it, `dispatch review` reads each repo's tip off the merge that names it."""
@@ -1034,7 +1037,6 @@ def test_a_review_after_the_ticket_branches_were_deleted_lands_from_their_merges
     assert ranges_of(toy, "warm-preset") == [f"{at}@{cut}..{tip}" for at, (cut, tip) in tips.items()]
 
 
-@pytest.mark.full_path
 def test_a_ticket_file_written_on_an_agent_branch_stops_the_import(toy: Path, staged: Path) -> None:
     """`ticket-file-contract#P7` where the orchestrator reads the branch: a worker that wrote a
     ticket file wrote a second copy of one, and nothing of that round is imported. That read is the
@@ -1362,13 +1364,14 @@ def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runn
     run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\nsetsid sleep 3600 > /dev/null 2>&1 &\necho $! > {left}\nexit 0\n',
                run_id=f"check-{tmp_path.name}", model="sonnet")
     pid = left.read_text().strip()
-    for _ in range(20):
-        if not Path(f"/proc/{pid}").exists():
-            break
-        time.sleep(0.25)
-    else:
+    try:
+        alive = os.pidfd_open(int(pid))
+    except ProcessLookupError:
+        return
+    if not select.select([alive], [], [], 5)[0]:
         subprocess.run(["kill", pid])
         pytest.fail(f"the worker's detached sleep (pid {pid}) outlived the run")
+    os.close(alive)
 
 
 def test_a_worktree_with_no_agent_repo_says_so_in_the_worklog(runner: Path) -> None:
@@ -1388,7 +1391,6 @@ def test_a_runner_staged_without_model_runs_refuses_to_start(runner: Path) -> No
     assert (runner / "run-1.status").read_text().startswith("attempts=0 exit=1 report=no handoff=no session=- error=no model-runs beside run-worker.sh")
 
 
-@pytest.mark.full_path
 def test_a_hosts_model_runs_lines_come_back_on_a_fetch_and_a_cleanup_and_a_local_host_has_none_to_pull(toy: Path, staged: Path) -> None:
     """`run-log`: a worker host's lines reach this machine's log when its ticket is fetched or
     cleaned up, each once; a pull that fails is said and stops nothing; a local host writes this
@@ -1424,7 +1426,6 @@ def test_a_hosts_model_runs_lines_come_back_on_a_fetch_and_a_cleanup_and_a_local
     subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
 
 
-@pytest.mark.full_path
 def test_a_worker_of_a_repo_with_a_dot_in_its_name_is_found_by_its_session_name(dotted: Path) -> None:
     """tmux reads a `.` in a target as the window separator, so `.lamp`'s worker session is named
     whole only with a `:` after it: a respawn reuses it, a cleanup kills it, and the spawn after
@@ -1459,7 +1460,6 @@ def test_a_worker_of_a_repo_with_a_dot_in_its_name_is_found_by_its_session_name(
     assert sessions() == ["dispatch-.lamp-warm-preset"]
 
 
-@pytest.mark.full_path
 def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others(toy: Path, staged: Path) -> None:
     """Workers rarely `job rm` their builds and test runs, so the cleanup does: every job whose cwd
     is the ticket's worktree or under it, running or done. A sibling worktree whose name extends
@@ -1493,7 +1493,6 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
     assert sorted(s for s in sessions if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
 
 
-@pytest.mark.full_path
 def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_deletes_it(toy: Path, staged: Path) -> None:
     """A worker once made worktrees of a mirror on the host inside its ticket worktree, and the
     cleanup deleted them with everything in them. Such a worktree, and a change not committed, stop
@@ -1533,7 +1532,6 @@ def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_dele
     assert git(mirror, "branch", "--list", "pr-1")
 
 
-@pytest.mark.full_path
 def test_a_done_on_a_remote_host_retires_its_run_there_and_here_and_one_that_fails_is_said(toy: Path, staged: Path) -> None:
     """A done ticket has nothing left to resume: its `done` takes the host's worktrees and branches,
     the run record, and the fetched branches here. A host that does not answer leaves the `done`
@@ -1590,7 +1588,6 @@ def tracker_writes(toy: Path, env: dict[str, str], *args: str) -> None:
     assert not git(toy / "agent", "status", "--porcelain", "--", "tickets"), args
 
 
-@pytest.mark.full_path
 @pytest.mark.parametrize("host", [HERE, "agent@far"])
 @pytest.mark.parametrize("left", ["done", "retired"])
 def test_a_run_whose_ticket_was_closed_outside_dispatch_leaves_its_host_at_the_next_probe(
@@ -1622,7 +1619,6 @@ def test_a_run_whose_ticket_was_closed_outside_dispatch_leaves_its_host_at_the_n
     assert "dispatch-lamp-warm-preset" not in sessions
 
 
-@pytest.mark.full_path
 @pytest.mark.parametrize("host, why", [
     (HERE, "ticket/warm-preset in code has not merged into main here"),
     ("agent@far", "ticket/warm-preset in code holds commits this machine lacks"),
@@ -1642,29 +1638,22 @@ def test_a_run_of_a_ticket_gone_from_the_tracker_with_its_work_merged_nowhere_st
     assert git(worktree, "log", "-1", "--format=%s").strip() == "warm-preset: the warm preset"
 
 
-@pytest.mark.full_path
 def test_a_run_of_a_ticket_gone_from_the_tracker_whose_worker_is_running_stays(toy: Path, staged: Path) -> None:
     """A worker still at it when its ticket left the tracker, its branch no further than main: the
     probe leaves it running in its worktree, and says why."""
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
-        "printf 'attempts=1", 'until [ -e "$state/release" ]; do sleep 0.2; done\nprintf \'attempts=1'))
-    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
+        "printf 'attempts=1", 'tmux wait-for release\nprintf \'attempts=1'))
     run(toy, "claim", "warm-preset")
     assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
-    for _ in range(60):
-        if list(state.glob("*.log")):
-            break
-        time.sleep(0.5)
     tracker_writes(toy, environment(toy), "drop", "warm-preset")
 
     probed = run(toy, "ctl", "probe")
-    (state / "release").touch()
+    subprocess.run(["tmux", "wait-for", "-S", "release"], env=environment(toy), check=True)
     assert f"warm-preset is gone from the tracker, and its run on {HERE} stays: its worker is still running" in probed.stderr, probed.stderr
     assert "dispatch-lamp-warm-preset running" in probed.stdout
     assert (toy.parent / "lamp-warm-preset").is_dir()
 
 
-@pytest.mark.full_path
 def test_a_local_host_writes_this_machines_log_itself_so_a_fetch_pulls_nothing(toy: Path, staged: Path) -> None:
     run(toy, "claim", "warm-preset")
     assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
@@ -1689,7 +1678,6 @@ def test_a_project_whose_agent_directory_is_not_a_repo_is_refused_by_name(toy: P
     assert "not two repos yet" in said.stderr and "project-setup" in said.stderr, said.stderr
 
 
-@pytest.mark.full_path
 def test_a_round_that_built_nothing_is_no_landing(toy: Path, staged: Path) -> None:
     """A worker that died before its first commit: both branches are the base, so there is no range,
     nothing to render and nothing to rule on, and the ticket keeps the claim it had."""
@@ -1705,7 +1693,6 @@ def test_a_round_that_built_nothing_is_no_landing(toy: Path, staged: Path) -> No
     assert status_of(toy, "warm-preset") == "claimed"
 
 
-@pytest.mark.full_path
 def test_a_round_with_no_code_gets_no_review_page(toy: Path, staged: Path) -> None:
     """A research ticket's round: the agent branch carries the report and nothing in the code repo
     moved, so there is no diff of code to show and `review` says so rather than rendering one. A
@@ -2185,7 +2172,6 @@ def moved_on(repos: dict[str, Path]) -> str:
     return git(repos["jarvis"], "rev-parse", "origin/main").strip()
 
 
-@pytest.mark.full_path
 def test_a_remote_host_receives_the_listed_repos_a_ticket_names_and_gives_their_branches_back(
         toy: Path, staged: Path) -> None:
     """`tickets-land-in-listed-repos#P5`: the host gets a bare repo for each repo warm-preset names
@@ -2246,7 +2232,6 @@ def test_a_remote_host_receives_the_listed_repos_a_ticket_names_and_gives_their_
         assert not git(repos[name], "branch", "--list", "ticket/warm-preset"), name
 
 
-@pytest.mark.full_path
 def test_a_local_host_cuts_the_listed_repos_from_their_checkouts_here(toy: Path, staged: Path) -> None:
     """A child of lamp-ui, dispatched from lamp-ui's worktree onto this machine: `Backend` is cut
     from lamp-ui's branch there, which is ahead of its trunk, into the ticket worktree,
@@ -2286,7 +2271,6 @@ def test_a_local_host_cuts_the_listed_repos_from_their_checkouts_here(toy: Path,
     assert not git(repos["secrets"], "branch", "--list", "ticket/warm-preset")
 
 
-@pytest.mark.full_path
 def test_a_respawn_holds_only_the_listed_repos_its_ticket_names_now(toy: Path, staged: Path) -> None:
     """`tickets-land-in-listed-repos#P5` across spawns: `jarvis` named by mistake and dropped from
     `repos:` leaves the worker's tree at the next spawn, worktree and branch, and the prompt stops
@@ -2305,12 +2289,8 @@ def test_a_respawn_holds_only_the_listed_repos_its_ticket_names_now(toy: Path, s
         before = set(state.glob("*.status"))
         said = spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env)
         assert (said.returncode != 0) == refused, said.stdout + said.stderr
-        for _ in range(60):
-            if refused or set(state.glob("*.status")) - before:
-                break
-            time.sleep(0.5)
-        else:
-            pytest.fail("no status line 30s after the respawn")
+        if not refused:
+            ended(toy, lambda: set(state.glob("*.status")) - before or None)
         return said
 
     respawn("Backend, jarvis")
@@ -2338,7 +2318,6 @@ def test_a_respawn_holds_only_the_listed_repos_its_ticket_names_now(toy: Path, s
     assert calls == ["spawn warm-preset sonnet"], said.stderr
 
 
-@pytest.mark.full_path
 def test_a_spawn_that_finds_its_branch_in_a_listed_repo_starts_on_it_and_one_unwound_keeps_it(
         toy: Path, staged: Path) -> None:
     """On a local host a listed repo is the user's own checkout, and a `ticket/<slug>` there is the
@@ -2434,7 +2413,6 @@ def test_a_parents_accept_takes_a_tree_built_in_a_listed_repo_alone_with_the_par
     assert git(toy / "agent", "merge-base", "--is-ancestor", "ticket/lamp-ui", "main") == ""
 
 
-@pytest.mark.full_path
 def test_a_listed_repo_dropped_from_repos_after_the_spawn_is_fetched_and_its_run_kept_until_merged(
         toy: Path, staged: Path) -> None:
     """`jarvis` named at the spawn and dropped from `repos:` before the review: the fetch still
@@ -2470,7 +2448,6 @@ def test_a_listed_repo_dropped_from_repos_after_the_spawn_is_fetched_and_its_run
     assert git(repos["jarvis"], "log", "-1", "--format=%s", "ticket/warm-preset").strip() == work
 
 
-@pytest.mark.full_path
 def test_a_nested_repos_place_the_code_repo_already_fills_is_cut_there(toy: Path, staged: Path) -> None:
     """The code repo records `Backend` as a submodule, so its worktree comes with an empty `Backend/`:
     the spawn cuts Backend's ticket branch into it all the same, where the prompt says it is."""
@@ -2800,7 +2777,6 @@ def test_a_parents_squashed_pull_request_lands_it_and_the_tickets_under_it_on_it
     assert f"Backend@{fork}..{tip}" not in landed("warm-preset")
 
 
-@pytest.mark.full_path
 def test_a_ticket_whose_branch_in_a_listed_repo_landed_as_a_squash_retires_its_run_on_the_host(
         toy: Path, staged: Path) -> None:
     """Backend's branch was squashed into `development` here and deleted, its range the squash,
@@ -2836,7 +2812,6 @@ def test_a_ticket_whose_branch_in_a_listed_repo_landed_as_a_squash_retires_its_r
     assert not (hosted / "jarvis-warm-preset").exists()
 
 
-@pytest.mark.full_path
 def test_a_host_staged_before_the_agent_repo_says_so(toy: Path, staged: Path) -> None:
     """The version skew a host is left in when an older plugin staged it: its config carries no
     agent repo, and every command on that host says which one it is."""
@@ -2852,7 +2827,6 @@ def test_a_host_staged_before_the_agent_repo_says_so(toy: Path, staged: Path) ->
     assert "predates the agent repo" in said.stderr, said.stderr
 
 
-@pytest.mark.full_path
 def test_the_first_spawn_on_a_remote_host_stages_it_whole(toy: Path, staged: Path) -> None:
     """The first spawn on a remote host passes `dispatch-ctl init` empty arguments for the host's
     own defaults; each has to arrive as the argument it was, or the agent repo's branch lands in
@@ -2875,7 +2849,6 @@ def test_the_first_spawn_on_a_remote_host_stages_it_whole(toy: Path, staged: Pat
     assert git(worktree / "agent", "branch", "--show-current").strip() == "ticket/warm-preset"
 
 
-@pytest.mark.full_path
 def test_a_remote_hosts_agent_repo_gets_the_trackers_commit_hook(toy: Path, staged: Path) -> None:
     """`report-checked-before-commit`: a worker commits its report in the host's agent repo, and
     that repo's commit hook refuses a report the import would."""
@@ -2888,7 +2861,6 @@ def test_a_remote_hosts_agent_repo_gets_the_trackers_commit_hook(toy: Path, stag
     assert os.access(installed, os.X_OK)
 
 
-@pytest.mark.full_path
 def test_a_commit_hook_the_agent_repo_already_has_is_its_owners(toy: Path, staged: Path) -> None:
     """On a local host the agent repo is the user's own checkout, and a hook in it stays as it was."""
     theirs = toy / "agent" / ".git" / "hooks" / "pre-commit"
@@ -2985,7 +2957,6 @@ def test_each_help_states_the_interface_within_its_budget(script: str, budget: i
     assert int(words.stdout) <= budget, f"{script} --help is {words.stdout.strip()} words"
 
 
-@pytest.mark.full_path
 def test_a_remote_spawn_runs_the_runner_it_was_given(toy: Path, staged: Path) -> None:
     """DISPATCH_RUNNER set on the orchestrator reaches a remote host and is the one its worker runs.
     It is renamed after the ticket whatever its own name: this one is called `manifest`, the file
@@ -3009,7 +2980,6 @@ def test_a_remote_spawn_runs_the_runner_it_was_given(toy: Path, staged: Path) ->
     assert record[3] == f"{state}/runner-warm-preset", record
 
 
-@pytest.mark.full_path
 def test_push_brings_both_repos_tips_to_the_host_a_run_is_on(toy: Path, staged: Path) -> None:
     """What a worker resumed to rebase is rebasing onto: this branch's tip in each repo, on its host."""
     remote, env = fake_remote(toy)
@@ -3029,7 +2999,6 @@ def test_push_brings_both_repos_tips_to_the_host_a_run_is_on(toy: Path, staged: 
     assert git(bare / "lamp-agent.git", "rev-parse", "main") == git(toy / "agent", "rev-parse", "main")
 
 
-@pytest.mark.full_path
 def test_a_resume_given_no_runner_runs_the_one_the_run_was_spawned_on(toy: Path, staged: Path) -> None:
     """A resume hands the worker its old session id, which only the harness that made it knows."""
     replacement = toy.parent / "replacement.sh"
@@ -3047,10 +3016,7 @@ def test_a_resume_given_no_runner_runs_the_one_the_run_was_spawned_on(toy: Path,
     assert resumed.returncode == 0, resumed.stderr
     assert "effort=low" in resumed.stdout, resumed.stdout
     (log,) = set(state.glob("*.log")) - before
-    for _ in range(60):
-        if "at low" in log.read_text():
-            break
-        time.sleep(0.5)
+    ended(toy, lambda: True if "at low" in log.read_text() else None)
     assert "replacement: built warm-preset at low" in log.read_text(), "a resume takes --effort as a spawn does"
 
 
@@ -3063,7 +3029,6 @@ def test_a_runner_that_is_no_file_stops_the_spawn_before_the_host_is_touched(toy
     assert not (toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main").exists()
 
 
-@pytest.mark.full_path
 def test_push_that_a_host_refuses_for_one_repo_names_it_and_brings_the_other_there(toy: Path, staged: Path) -> None:
     """`dispatch push`'s exit 1: a host refused (named); the rest have it. The agent repo's bare
     repo on the host refuses every push, as a full disk or a hook there would."""
@@ -3090,7 +3055,6 @@ def test_push_that_a_host_refuses_for_one_repo_names_it_and_brings_the_other_the
     assert git(bare / "lamp-agent.git", "rev-parse", "main") != git(toy / "agent", "rev-parse", "main")
 
 
-@pytest.mark.full_path
 def test_a_spawn_on_a_host_whose_worker_checked_out_the_base_says_the_push_was_refused_for_it(
         toy: Path, staged: Path) -> None:
     """A worker on the host made a worktree of the bare code repo on `main` for a baseline run;
@@ -3115,7 +3079,6 @@ def test_a_spawn_on_a_host_whose_worker_checked_out_the_base_says_the_push_was_r
     assert "has no main" not in said.stderr, said.stderr
 
 
-@pytest.mark.full_path
 def test_a_fetch_whose_branch_one_of_the_hosts_repos_lacks_names_that_repo(toy: Path, staged: Path) -> None:
     """`dispatch fetch`'s exit 1: a branch did not come (named). The agent repo's ticket branch is
     gone from the host, as a cleanup run there by hand would leave it."""
@@ -3142,7 +3105,6 @@ def dispatched(toy: Path, staged: Path, env: dict[str, str], *args: str, message
     return subprocess.run([str(staged), *args], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
 
 
-@pytest.mark.full_path
 def test_a_fetch_brings_a_workers_rebase_and_moves_no_branch_that_would_drop_a_commit_made_here(
         toy: Path, staged: Path) -> None:
     """The retro's A28: a fetch moves a local ticket branch to the host's tip wherever nothing was
@@ -3197,7 +3159,6 @@ def test_a_fetch_brings_a_workers_rebase_and_moves_no_branch_that_would_drop_a_c
     assert git(toy, "rev-parse", "refs/remotes/agent-far/ticket/warm-preset") == marked
 
 
-@pytest.mark.full_path
 def test_a_host_whose_home_is_locked_probes_each_run_locked_and_takes_no_round_until_unlocked(
         toy: Path, staged: Path) -> None:
     """xmg19 after a boot: its encrypted /home stays locked until `hosts unlock xmg19`, and a login
@@ -3225,7 +3186,6 @@ def test_a_host_whose_home_is_locked_probes_each_run_locked_and_takes_no_round_u
     assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset exited  "), probed.stdout
 
 
-@pytest.mark.full_path
 def test_a_host_that_lost_its_home_probes_each_run_it_held_gone_until_a_cleanup_forgets_it(
         toy: Path, staged: Path) -> None:
     """The host's home emptied between a spawn and a probe, as a host reinstalled or lost outright
@@ -3267,7 +3227,6 @@ done
 printf 'stub: built""")
 
 
-@pytest.mark.full_path
 def test_a_respawn_onto_a_host_whose_branch_has_moved_past_this_machines_starts_no_worker(
         toy: Path, staged: Path) -> None:
     """The spawn's push of the ticket branches is never forced (A7): a host holding a commit this
@@ -3288,7 +3247,6 @@ def test_a_respawn_onto_a_host_whose_branch_has_moved_past_this_machines_starts_
     assert git(worktree, "rev-parse", "HEAD").strip() == unfetched
 
 
-@pytest.mark.full_path
 @pytest.mark.parametrize("respawn", ["on the host that lost its home", "on another host"])
 def test_a_respawn_starts_the_worker_on_the_tickets_branches_here_in_every_repo(
         toy: Path, staged: Path, respawn: str) -> None:
@@ -3485,9 +3443,9 @@ def placer_calls(toy: Path) -> list[str]:
 
 
 def slot_runner(toy: Path) -> Path:
-    """A runner whose worker runs in the worktree until the file `released/<worktree>` exists, and
-    which writes `started <worktree>` and `ended <worktree>` to `workers`, and the permission mode
-    and CPU weight it was given to `modes` and `weights`."""
+    """A runner whose worker runs in the worktree until it is released (`release`), and which writes
+    `started <worktree>` and `ended <worktree>` to `workers`, and the permission mode and CPU weight
+    it was given to `modes` and `weights`, all of it but the end before the spawn returns."""
     (toy.parent / "released").mkdir()
     runner = toy.parent / "slot-runner"
     runner.write_text(f"""#!/usr/bin/env bash
@@ -3497,31 +3455,57 @@ echo "slot runner: started" >> "$state/$run_id.log"
 echo "$DISPATCH_PERMISSION_MODE" >> {toy.parent / "modes"}
 echo "$DISPATCH_CPU_WEIGHT" >> {toy.parent / "weights"}
 echo "started ${{PWD##*/}}" >> {toy.parent / "workers"}
-while [ ! -e "{toy.parent}/released/${{PWD##*/}}" ]; do sleep 0.1; done
+tmux wait-for -S "$run_id"
+[ -e "{toy.parent}/released/${{PWD##*/}}" ] || tmux wait-for "released-${{PWD##*/}}"
 echo "ended ${{PWD##*/}}" >> {toy.parent / "workers"}
 printf 'attempts=1 exit=0 report=no session=stub\\n' > "$state/$run_id.status"
+tmux wait-for -S ran
 """)
     return runner
 
 
-def until(what: Callable[[], bool], said: Callable[[], str]) -> None:
-    """Returns once `what()` holds; fails with `said()` after a minute."""
-    for _ in range(600):
-        if what():
-            return
-        time.sleep(0.1)
-    raise AssertionError(said())
+def release(toy: Path) -> None:
+    """Lets the slot runner's worker in lamp-warm-preset end: at once if it has not started, and on
+    the signal it waits on if it has."""
+    (toy.parent / "released" / "lamp-warm-preset").touch()
+    subprocess.run(["tmux", "wait-for", "-S", "released-lamp-warm-preset"], capture_output=True, env=environment(toy))
+
+
+class Said:
+    """What a command started in the background says on stderr, as it says it: a thread of its own
+    reads the pipe and wakes `until` with each chunk."""
+
+    def __init__(self, started: subprocess.Popen) -> None:
+        self.started, self.text, self.heard = started, "", threading.Condition()
+        self.listener = threading.Thread(target=self.listen, daemon=True)
+        self.listener.start()
+
+    def listen(self) -> None:
+        for chunk in iter(lambda: os.read(self.started.stderr.fileno(), 4096), b""):
+            with self.heard:
+                self.text += chunk.decode()
+                self.heard.notify_all()
+
+    def read_text(self) -> str:
+        """All it said so far, and all it ever said once it has exited."""
+        if self.started.poll() is not None:
+            self.listener.join(timeout=10)
+        return self.text
+
+    def until(self, what: Callable[[str], bool]) -> None:
+        """Returns once `what` holds of what it said; fails with what it said after a minute."""
+        with self.heard:
+            assert self.heard.wait_for(lambda: what(self.text), timeout=60), self.text
 
 
 def in_background(toy: Path, staged: Path, slug: str, message: str, env: dict[str, str], *args: str,
-                  ) -> tuple[subprocess.Popen, Path]:
+                  ) -> tuple[subprocess.Popen, Said]:
     """`dispatch ctl <args>` started on `message` in a session of its own, so `stopped` ends its
-    `sleep` too, and the file its stderr goes to."""
+    `sleep` too, and what it says on stderr."""
     subprocess.run([str(staged), "prompt", slug], cwd=toy, input=message, text=True, check=True, env=env)
-    err = toy.parent / "ctl.err"
     started = subprocess.Popen([str(staged), "ctl", *args], cwd=toy, env=env, stdout=subprocess.DEVNULL,
-                               stderr=err.open("w"), start_new_session=True)
-    return started, err
+                               stderr=subprocess.PIPE, start_new_session=True)
+    return started, Said(started)
 
 
 def stopped(started: subprocess.Popen) -> None:
@@ -3534,7 +3518,6 @@ def slots_said(toy: Path) -> list[str]:
     return (toy.parent / "home" / "host-slots.calls").read_text().splitlines()
 
 
-@pytest.mark.full_path
 def test_a_spawn_on_a_full_machine_waits_and_its_runner_holds_the_slot_it_takes(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P1 and #P3 at the host: a spawn that names its host is held to that
     machine's slots too. While `host-slots` says every slot is held the spawn waits, and once one
@@ -3547,21 +3530,20 @@ def test_a_spawn_on_a_full_machine_waits_and_its_runner_holds_the_slot_it_takes(
     spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", env,
                                   "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        until(lambda: err.read_text().count(f"no slot free on the machine of {HERE}") >= 2, err.read_text)
+        err.until(lambda said: said.count(f"no slot free on the machine of {HERE}") >= 2)
         assert spawning.poll() is None, err.read_text()
         assert not (toy.parent / "workers").exists()
 
         full.unlink()
         assert spawning.wait(timeout=60) == 0, err.read_text()
-        until(lambda: (toy.parent / "workers").exists(), err.read_text)
+        assert (toy.parent / "workers").exists(), err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
         assert slots_said(toy)[:-2] and set(slots_said(toy)[:-2]) == {"take full"}, slots_said(toy)
     finally:
-        (toy.parent / "released" / "lamp-warm-preset").touch()
+        release(toy)
         stopped(spawning)
 
 
-@pytest.mark.full_path
 def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P1 for a sent-back ticket: its resume is held to the machine's slots
     as its spawn was, waiting while every slot is held and taking one, handed to its runner, once
@@ -3573,14 +3555,14 @@ def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: 
     env = environment(toy, DISPATCH_RUNNER=str(slot_runner(toy)), DISPATCH_SLOT_WAIT="1")
     resuming, err = in_background(toy, staged, "warm-preset", "Again.\n", env, "resume", "warm-preset", "sonnet")
     try:
-        until(lambda: err.read_text().count(f"no slot free on the machine of {HERE}") >= 2, err.read_text)
+        err.until(lambda said: said.count(f"no slot free on the machine of {HERE}") >= 2)
         assert resuming.poll() is None, err.read_text()
 
         full.unlink()
         assert resuming.wait(timeout=60) == 0, err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
     finally:
-        (toy.parent / "released" / "lamp-warm-preset").touch()
+        release(toy)
         stopped(resuming)
 
 
@@ -3598,7 +3580,6 @@ def test_a_spawn_whose_slot_cannot_be_taken_starts_no_worker(toy: Path, staged: 
     assert not (toy.parent / "workers").exists()
 
 
-@pytest.mark.full_path
 def test_a_spawn_without_a_host_is_placed_and_prints_the_readings_it_chose_from(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P2 through `dispatch ctl spawn`: the spawn starts on the first host
     `hosts place` names, on the personal account unless told otherwise, and shows what the
@@ -3615,7 +3596,6 @@ def test_a_spawn_without_a_host_is_placed_and_prints_the_readings_it_chose_from(
     assert run(toy, "ctl", "probe").stdout.startswith(f"{HERE}  dispatch-lamp-warm-preset exited")
 
 
-@pytest.mark.full_path
 @pytest.mark.parametrize(("flags", "account"), [([], "helferline"), (["--account", "other"], "other")])
 def test_a_placed_spawn_takes_its_account_from_the_flag_else_the_environment(toy: Path, staged: Path,
                                                                              flags: list[str], account: str) -> None:
@@ -3631,7 +3611,6 @@ def test_a_placed_spawn_takes_its_account_from_the_flag_else_the_environment(toy
     waited(toy)
 
 
-@pytest.mark.full_path
 def test_a_placed_spawn_its_best_machine_turns_away_goes_to_the_next(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P1 over #P2: a reading is a moment old, so the best machine may have
     filled since. Its spawn is turned away, and the worker starts on the next machine, which the run
@@ -3660,14 +3639,13 @@ def test_a_placed_spawn_every_machine_turned_away_leaves_no_run_recorded(toy: Pa
     spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", environment(toy, DISPATCH_SLOT_WAIT="30"),
                                   "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        until(lambda: "no slot free on any machine warm-preset may go to" in err.read_text(), err.read_text)
+        err.until(lambda said: "no slot free on any machine warm-preset may go to" in said)
     finally:
         stopped(spawning)
 
     assert "no run of warm-preset recorded here" in run(toy, "ctl", "log", "warm-preset").stderr
 
 
-@pytest.mark.full_path
 @pytest.mark.parametrize(("isolated", "given", "mode"), [
     ("true", None, "bypassPermissions"), ("true", "auto", "auto"), ("false", None, "auto"), (None, None, "auto")])
 def test_a_worker_on_an_isolated_host_bypasses_permissions_unless_told_otherwise(
@@ -3685,7 +3663,6 @@ def test_a_worker_on_an_isolated_host_bypasses_permissions_unless_told_otherwise
 
     assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
 
-    until(lambda: (toy.parent / "modes").exists(), lambda: "the runner never started")
     assert (toy.parent / "modes").read_text().split() == [mode]
 
 
@@ -3733,7 +3710,6 @@ def test_a_spawn_option_dispatch_ctl_does_not_take_is_refused(toy: Path, staged:
     assert "--needs is no option of dispatch-ctl" in spawned.stderr, spawned.stderr
 
 
-@pytest.mark.full_path
 def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#D5: with every machine it may go to full, a placed spawn asks again
     after a while, and starts its worker once the placer names a machine."""
@@ -3743,7 +3719,7 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
     spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", environment(toy, DISPATCH_SLOT_WAIT="1"),
                                   "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        until(lambda: err.read_text().count("no slot free on any machine warm-preset may go to") >= 2, err.read_text)
+        err.until(lambda said: said.count("no slot free on any machine warm-preset may go to") >= 2)
         assert spawning.poll() is None, err.read_text()
 
         full.unlink()
@@ -3755,7 +3731,6 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
         stopped(spawning)
 
 
-@pytest.mark.full_path
 @pytest.mark.parametrize(("given", "weights"), [([], ["100"]), (["--cpu-weight", "400"], ["400"])])
 def test_a_spawn_gives_its_worker_the_cpu_weight_it_asks_for(toy: Path, staged: Path, given: list[str],
                                                             weights: list[str]) -> None:
@@ -3767,7 +3742,6 @@ def test_a_spawn_gives_its_worker_the_cpu_weight_it_asks_for(toy: Path, staged: 
     spawned = spawn(toy, staged, "warm-preset", "Work it.\n", env=env, spawn_args=given)
 
     assert spawned.returncode == 0, spawned.stderr
-    until(lambda: (toy.parent / "weights").exists(), lambda: "the runner never started")
     assert (toy.parent / "weights").read_text().split() == weights
 
 

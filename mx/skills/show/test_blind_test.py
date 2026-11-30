@@ -113,7 +113,6 @@ def probe(tmp_path: Path, data: dict, scenario: str) -> object:
     return json.loads(done.stdout)
 
 
-@pytest.mark.full_path
 def test_the_page_hides_the_sides_until_the_reveal_and_names_each_rows_pick(tmp_path: Path) -> None:
     """Rows r1 and r2 picked b, r3 picked a, and the fourth, which has no ref, picked and then
     unpicked, so it is named by its row number."""
@@ -125,7 +124,6 @@ def test_the_page_hides_the_sides_until_the_reveal_and_names_each_rows_pick(tmp_
 
 
 
-@pytest.mark.full_path
 def test_the_sides_are_shuffled_per_row(tmp_path: Path) -> None:
     """A column that always held the same side would give the side away. Over 40 rows both sides
     lead some row, unless the shuffle is broken or a 2^-39 chance comes up."""
