@@ -40,7 +40,12 @@
     "fewer-permission-prompts": "off",
     "artifact-design": "off",
     "keybindings-help": "user-invocable-only",
-    "init": "user-invocable-only"
+    "init": "user-invocable-only",
+    "schedule": "off",
+    "ship": "off",
+    "steward": "off",
+    "run": "off",
+    "plugin-authoring": "off"
   },
   "worktree": {
     "baseRef": "head"
