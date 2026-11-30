@@ -20,7 +20,7 @@ edge; one tracker directory holds every ticket the board shows, a build in fligh
 ticket the tracker's own parser refuses is refused here, with its file and its line.
 
 The watcher is checked at its pass (`look`, `turn`), its loop (`watch`) and its restart's
-hand-over, and, as a full-path check, run as a process on a copy of its code changed under it.
+hand-over, and run as a process on a copy of its code changed under it.
 
 Under "properties" at the end sit the executable Properties of
 mx/skills/tracker/corpus/board-orients.md that belong to these seams; that spec is their oracle.
@@ -2772,7 +2772,6 @@ def test_a_hand_over_the_new_code_cannot_read_keeps_the_tabs_address(
     assert not held.exists()
 
 
-@pytest.mark.full_path
 def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
 ) -> None:
@@ -2817,7 +2816,6 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     assert "Traceback" not in log, log
 
 
-@pytest.mark.full_path
 def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_started(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
 ) -> None:

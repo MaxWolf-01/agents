@@ -182,7 +182,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`show/house-style`](skills/show/house-style/SKILL.md) | the house style: the look of your own pages, tools and figures; reached from `/mx:show`, not invoked by name |
 | [`show/mermaid`](skills/show/mermaid/SKILL.md) | Mermaid diagrams, validated with Pele before they go anywhere; reached from `/mx:show`, not invoked by name |
 | [`show/struktogramm`](skills/show/struktogramm/SKILL.md) | a procedure drawn as a Nassi-Shneiderman diagram; reached from `/mx:show`, not invoked by name |
-| [`/mx:testing`](skills/testing/SKILL.md) | what makes a test worth keeping, and the fast suite against the full-path checks |
+| [`/mx:testing`](skills/testing/SKILL.md) | what makes a test worth keeping, the one suite, and the external checks kept apart from it |
 | [`/mx:to-questionnaire`](skills/to-questionnaire/SKILL.md) | turn a decision someone else must answer into a questionnaire |
 | [`/mx:unslop`](skills/unslop/SKILL.md) | the writing-for-humans pass over a file, a diff or a message |
 | [`/mx:verify`](skills/verify/SKILL.md) | make a change fully verifiable |

@@ -150,15 +150,15 @@ _Avoid_: integration branch, mainline
 What a test compares the code's behaviour against, chosen so that it is not the code itself: a property the ticket states, a worked example, a reference implementation, a round trip, a model.
 _Avoid_: expected value, ground truth, reference (an oracle may be one)
 
-**Fast suite**:
-The tests that run on every change: nothing outside the checkout and a scratch directory, with no browser, desktop, network or sleeps. A test that runs a project script as a subprocess in the scratch directory is one.
-_Avoid_: unit tests (a fast test may enter at any seam)
-_In code_: `make test`, `make test-affected`
+**Suite**:
+Every test that needs nothing outside this machine, run whole on every change: a headless browser on a page and a tmux server of the test's own are inside it.
+_Avoid_: fast suite, unit tests (a test in it may enter at any seam)
+_In code_: `make test`
 
-**Full-path check**:
-A check that drives the real thing end to end (a browser on the page, tmux, a paid API), kept out of the fast suite.
-_Avoid_: integration test, e2e test, slow test
-_In code_: `make test-full-path`, `@pytest.mark.full_path`
+**External check**:
+A check that reaches what this machine does not own (another machine, the network, a paid API, a VPN), run on demand and kept out of the suite.
+_Avoid_: full-path check, integration test, e2e test, slow test
+_In code_: `make test-network`, `@pytest.mark.network`
 
 ### Showing
 
