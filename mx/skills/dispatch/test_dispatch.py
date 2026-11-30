@@ -304,6 +304,8 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
     (bin_dir / "host-slots").write_text(FAKE_HOST_SLOTS)
     (bin_dir / "host-slots").chmod(0o755)
     (toy.parent / "home").mkdir(exist_ok=True)
+    # An interactive zsh with no .zshrc in ZDOTDIR starts its new-user wizard in the pane.
+    (toy.parent / "home" / ".zshrc").touch()
     plugin = mx(toy.parent)
     tmux_dir(toy).mkdir(exist_ok=True)
     env = {**HERMETIC_GIT, "HOME": str(toy.parent / "home"), "UV_CACHE_DIR": UV_CACHE,
@@ -527,6 +529,27 @@ def test_a_spawn_starts_the_worker_on_its_tickets_context_with_the_orchestrators
     assert read == context_of(toy, "warm-preset") + "\n## this round's message\n\nWork the ticket warm-preset.\n"
     assert read.index("One preset, warm.") < read.index("The whole of giving the lamp presets.") < read.index("Work the ticket")
     assert run_id.with_suffix(".prompt").read_text() == read
+
+
+def test_a_run_takes_the_next_second_no_run_of_its_ticket_holds(toy: Path, staged: Path) -> None:
+    """A run id is the second its run started in, as dispatch-ps reads its age off it; a run of the
+    same ticket already holding that second, as a resume straight after a run's end does, moves it
+    to the next free one and leaves that run's files as they were."""
+    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
+    state.mkdir(parents=True)
+    now = int(time.time())
+    held = [state / f"dispatch-lamp-warm-preset-{now + n}.{kind}" for n in range(4) for kind in ("log", "status")[n % 2:]]
+    for one in held:
+        one.write_text("an earlier run's\n")
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
+    started = int(waited_for(toy, state, held).stem.rsplit("-", 1)[1])
+    assert started >= now + 4, started
+    assert all(one.read_text() == "an earlier run's\n" for one in held)
+
+
+def waited_for(toy: Path, state: Path, held: list[Path]) -> Path:
+    return ended(toy, lambda: next(iter(set(state.glob("*.status")) - set(held)), None))
 
 
 def test_a_resumed_worker_reads_its_ticket_as_amended_since_its_last_round(toy: Path, staged: Path) -> None:

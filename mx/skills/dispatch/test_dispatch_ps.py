@@ -71,6 +71,8 @@ def tmux(tmp_path: Path) -> Iterator[dict[str, str]]:
     env["TMUX_TMPDIR"] = str(sockets)
     env["JOB_STATE_DIR"] = str(tmp_path / "jobs")
     (tmp_path / "zdotdir").mkdir()
+    # An interactive zsh with no .zshrc in ZDOTDIR starts its new-user wizard in the pane.
+    (tmp_path / "zdotdir" / ".zshrc").touch()
     env["ZDOTDIR"] = str(tmp_path / "zdotdir")
     yield env
     subprocess.run(["tmux", "-S", str(sockets / f"tmux-{os.getuid()}" / "default"), "kill-server"],
