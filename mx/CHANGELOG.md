@@ -1,3 +1,7 @@
+## 1.0.161
+
+- A fuzzy idea gets its expert words before it gets options
+
 ## 1.0.160
 
 - Five audited skill rules are cut or rewritten as max ruled them
