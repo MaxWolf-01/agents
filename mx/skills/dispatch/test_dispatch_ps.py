@@ -22,6 +22,7 @@ import hashlib
 import os
 import pwd
 import re
+import select
 import shutil
 import subprocess
 import time
@@ -82,6 +83,11 @@ def tmux(tmp_path: Path) -> Iterator[dict[str, str]]:
 
 def session(env: dict[str, str], name: str, command: str = "sleep 30") -> None:
     subprocess.run(["tmux", "new-session", "-d", "-s", name, command], env=env, check=True)
+
+
+def signalled(env: dict[str, str], channel: str) -> None:
+    """Returns once a pane has run `tmux wait-for -S <channel>`, before this wait or during it."""
+    subprocess.run(["tmux", "wait-for", channel], env=env, check=True, timeout=60)
 
 
 def scratch(root: Path, repo: str, base: str) -> Path:
@@ -504,8 +510,8 @@ def test_a_run_recorded_on_local_is_listed_under_this_machines_name(home: Path, 
 
 
 def test_peek_prints_the_last_lines_of_the_workers_pane(home: Path, tmux: dict[str, str]):
-    session(tmux, "dispatch-agents-hypofuzz-default", "seq 1 40; sleep 30")
-    time.sleep(0.5)
+    session(tmux, "dispatch-agents-hypofuzz-default", "seq 1 40; tmux wait-for -S printed; sleep 30")
+    signalled(tmux, "printed")
 
     out = dispatch(tmux, home, "peek", "hypofuzz-default", "3")
     assert out.returncode == 0, out.stderr
@@ -546,7 +552,7 @@ def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
     login = shutil.which(shell)
     if login is None:
         pytest.skip(f"no {shell} here; the escaped form is pinned by the remote attach check")
-    session(tmux, "dispatch-agents-hypofuzz-default", "printf 'said on far\\n'; sleep 30")
+    session(tmux, "dispatch-agents-hypofuzz-default", "printf 'said on far\\n'; tmux wait-for -S printed; sleep 30")
     here = tmp_path / "here"
     fakes = here / "bin"
     fakes.mkdir(parents=True)
@@ -568,7 +574,7 @@ def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
     listed = dispatched("ps")
     assert listed.returncode == 0, listed.stderr
     assert "agent@far" in listed.stdout and "hypofuzz-default" in listed.stdout
-    time.sleep(0.5)
+    signalled(tmux, "printed")
     peeked = dispatched("peek", "hypofuzz-default", "12")
     assert peeked.returncode == 0, peeked.stderr
     assert "said on far" in peeked.stdout
@@ -601,27 +607,22 @@ def test_ctrl_c_in_a_pane_ends_the_run_the_way_stop_does(tmp_path: Path, tmux: d
     state.mkdir()
     stage_runner(state)
     (tmp_path / "message.md").write_text("Work it.\n")
-    started = tmp_path / "started"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "claude").write_text(f'#!/bin/sh\n[ "$1" = --version ] && exit 0\ntouch {started}\nsleep 30\n')
+    (bin_dir / "claude").write_text('#!/bin/sh\n[ "$1" = --version ] && exit 0\ntmux wait-for -S started\nsleep 30\n')
     (bin_dir / "claude").chmod(0o755)
     env = {**tmux, "PATH": f"{bin_dir}:{tmux['PATH']}", "HOME": str(tmp_path), "DISPATCH_PLUGIN_DIR": str(mx(tmp_path))}
     subprocess.run(
         ["tmux", "new-session", "-d", "-s", "runner", "-c", str(tmp_path),
-         f"bash {state / 'run-worker.sh'} {tmp_path / 'message.md'} warm-preset opus therun; sleep 30"],
+         f"exec bash {state / 'run-worker.sh'} {tmp_path / 'message.md'} warm-preset opus therun"],
         env=env, check=True)
     status = state / "therun.status"
-    for _ in range(80):
-        if started.exists():
-            break
-        time.sleep(0.25)
-    assert started.exists(), "the worker never started"
+    signalled(env, "started")
+    runner = os.pidfd_open(int(subprocess.run(["tmux", "display", "-p", "-t", "=runner:", "#{pane_pid}"], env=env,
+                                              capture_output=True, text=True, check=True).stdout))
     subprocess.run(["tmux", "send-keys", "-t", "=runner:", "C-c"], env=env, check=True)
-    for _ in range(80):
-        if status.exists():
-            break
-        time.sleep(0.25)
+    # a pidfd turns readable once its process has exited
+    assert select.select([runner], [], [], 60)[0], "the runner outlived the Ctrl-C"
     assert status.exists(), "no status line: the run reads as a crash and cannot be resumed"
     written = status.read_text()
     assert "exit=stopped" in written
