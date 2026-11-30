@@ -179,7 +179,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`/mx:research`](skills/research/SKILL.md) | primary-source investigation of a question a decision waits on |
 | [`/mx:session-name`](skills/session-name/SKILL.md) | a `/rename` for the session |
 | [`/mx:sharpen`](skills/sharpen/SKILL.md) | aim the work at what the best expert would do |
-| [`show/house-style`](skills/show/house-style/SKILL.md) | the house style: the look of your own pages, tools and figures; reached from `/mx:show`, not invoked by name |
+| [`show/house-style`](skills/show/house-style/SKILL.md) | the house style: the look of your own pages, tools and figures, and how they behave, each rule shown broken beside kept in [`docs/how-a-ui-behaves.html`](../docs/how-a-ui-behaves.html); reached from `/mx:show`, not invoked by name |
 | [`show/mermaid`](skills/show/mermaid/SKILL.md) | Mermaid diagrams, validated with Pele before they go anywhere; reached from `/mx:show`, not invoked by name |
 | [`show/struktogramm`](skills/show/struktogramm/SKILL.md) | a procedure drawn as a Nassi-Shneiderman diagram; reached from `/mx:show`, not invoked by name |
 | [`/mx:testing`](skills/testing/SKILL.md) | what makes a test worth keeping, and the fast suite against the full-path checks |

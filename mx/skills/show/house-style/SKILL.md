@@ -70,7 +70,7 @@ Copy on the page is artefact text: `/mx:writing-for-humans` binds every label an
 
 ## How a UI behaves
 
-Every page or app of max's that the user clicks, types into or reads more than once behaves like this; `PARTS.md` says how each part looks doing it.
+Every page or app of max's that the user clicks, types into or reads more than once behaves like this; `PARTS.md` says how each part looks doing it, and [`docs/how-a-ui-behaves.html`](../../../../docs/how-a-ui-behaves.html), in this repo, shows each rule broken beside kept.
 
 - **Anything clickable is a control and looks like one.** It answers hover, its on and off states differ at a glance, and an action is a button rather than a bare click zone.
 - **Every action carries an icon**, from the project's one icon set ([Lucide](https://lucide.dev) where it has none). A word joins the icon only where the icon alone would be a guess.
