@@ -1,3 +1,8 @@
+## 1.0.163
+
+- The house style's UI rules have a living demo in docs, and six of them say what building it found
+  docs/how-a-ui-behaves.html shows each rule of the house style's "How a UI behaves" as a live pair, the same small piece of UI against the rule and following it. It is its own source, links tokens.css, and is linked from the README and from the rules; docs/test_how_a_ui_behaves.py, in make check, fails when a rule is changed on the page or in the house style alone. Six rules are reworded, each in one commit with its pair: icons and tooltips are for actions (a pill, a switch, a select and a field are none); a tooltip waits a second of hover or half a second of keyboard focus; the key rule names the keys left to the browser and where a list's keys show; a dropdown is right again from about seven options; a click acts before the server confirms, and a refusal puts the thing back and says why; focus and the 700px width are two rules, the second defining "works". house-style/demo.html follows them: its worded buttons are actions with an icon, a tooltip and a key, the scheme toggle has both, and search moved from / to s.
+
 ## 1.0.162
 
 - The session page's title lines are icons with values, and a turn's meta stacks in its left column
