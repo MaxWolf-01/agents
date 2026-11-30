@@ -379,7 +379,11 @@ def fork_of(directory: Path) -> "Fork | None":
         return None
     if not page.is_absolute():
         return None
-    return Fork(host=host, session=session, page=page / PAGE, title=title_of(page))
+    try:
+        pulled = datetime.fromisoformat(str(record["pulled"]))
+    except (KeyError, ValueError):
+        pulled = None
+    return Fork(host=host, session=session, page=page / PAGE, title=title_of(page), pulled=pulled)
 
 
 def successors(directory: Path) -> dict[str, Path]:
@@ -639,6 +643,7 @@ class Fork:
     session: str
     page: Path  # the copy of its page this host keeps
     title: str  # the H1 of the copy's session.md; empty where it has none
+    pulled: datetime | None  # when this host pulled the copy; None where the record does not say
 
 
 @dataclass(frozen=True)
@@ -1588,7 +1593,7 @@ class View:
     waiting: tuple[tuple[Turn, Question | TicketQuestion], ...]  # open_questions
     todos: tuple[tuple[Turn, ToDo], ...]  # open_todos
     looks: tuple[tuple[Turn, Shown], ...]  # to_look_at
-    span: str  # the dates the turns fall on: one, or the first and the last; empty with no turn
+    span: tuple[str, ...]  # the dates the turns fall on: one, or the first and the last; none with no turn
 
     @property
     def column(self) -> tuple[Row, ...]:
@@ -1612,7 +1617,7 @@ def view(session: Session) -> View:
         waiting=tuple(open_questions(session)),
         todos=tuple(open_todos(session)),
         looks=tuple(to_look_at(session)),
-        span="" if not dates else dates[0] if len(dates) == 1 else f"{dates[0]} to {dates[-1]}",
+        span=tuple(dates) if len(dates) < 2 else (dates[0], dates[-1]),
     )
 
 
@@ -1680,7 +1685,7 @@ def assemble(v: View, now: datetime) -> str:
     <div class="pane" id="turns-pane">
       <section class="intro">
         <h1 class="v-title">{title}</h1>{handoffs(session)}
-        <p class="v-meta">{turns} turn{'s' * (turns != 1)} · {f"{esc(v.span)} · " if v.span else ""}<span class="nowrap">rendered {f"{now:%H:%M}" if v.span.endswith(f"{now:%Y-%m-%d}") else f"{now:%Y-%m-%d %H:%M}"}</span></p>
+{meta_line(v, now)}
       </section>
       <section class="turns" aria-label="turns">
         {body}
@@ -1711,22 +1716,42 @@ def sources(v: View) -> str:
     return json.dumps({**turns, "session": "\n\n".join(t.strip() for t in whole) + "\n"}).replace("<", "\\u003c")
 
 
+def meta_line(v: View, now: datetime) -> str:
+    """The line under the title: how many turns, the dates they fall on, and when the page was
+    rendered, each an icon and its value, what it is in its tooltip."""
+    turns = len(v.rows)
+    today = bool(v.span) and v.span[-1] == f"{now:%Y-%m-%d}"
+    items = [item("turns", f"{turns} turn{'s' * (turns != 1)}", str(turns))]
+    if v.span:
+        items.append(item("calendar", "The days the turns fall on", " – ".join(v.span)))
+    items.append(item("clock", f"Rendered {now:%Y-%m-%d %H:%M}", f"{now:%H:%M}" if today else f"{now:%Y-%m-%d %H:%M}"))
+    return f'\n        <p class="v-meta meta" id="meta">{"".join(items)}</p>'
+
+
+def item(icon: str, says: str, value: str) -> str:
+    """A value of the meta line: its icon, then the value, and what it is in the tooltip."""
+    return f'<span class="m"{tip(says)}><span role="img" aria-label="{esc(says)}">{ICONS[icon]}</span>{esc(value)}</span>'
+
+
 def handoffs(session: Session) -> str:
     """The links to the page of the session this one continued from, to each that continued from
     it, and to the copy of the page of the session it forks, as their file URLs, which the hub routes
-    to their units: a line each under the title, by the session's title where it has one. Nothing
-    where none is there."""
-    def line(label: str, other: str, page: Path, title: str, where: str = "") -> str:
+    to their units: each an icon and the session's title where it has one, what kind of link it is
+    in its tooltip. Nothing where none is there."""
+    def line(icon: str, kind: str, other: str, page: Path, title: str, detail: str) -> str:
         text = inline(title, paths=False) if title else esc(other[:8])
-        return (f'<span class="handoff"><span class="v-meta">{label}</span> '
-                f'<a href="{esc(page.as_uri())}" title="{esc(strip_tags(text))} · {esc(other)}">{text}</a>{where}</span>')
-    def handoff(label: str, other: str) -> str:
-        return line(label, other, session.others[other] / PAGE, session.titles.get(other, ""))
-    lines = ([handoff("previous", session.previous)] if session.previous else []) + [handoff("next", s) for s in session.following]
+        return (f'<span class="handoff"{tip(f"{kind}{chr(10)}{detail}{other}")}><span role="img" aria-label="{esc(kind)}">{ICONS[icon]}</span>'
+                f'<a href="{esc(page.as_uri())}">{text}</a></span>')
+    def handoff(icon: str, kind: str, other: str, detail: str) -> str:
+        return line(icon, kind, other, session.others[other] / PAGE, session.titles.get(other, ""), detail)
+    lines = ([handoff("previous", "The session this one continues", session.previous, "It wrote the handoff this one picked up.\n")]
+             if session.previous else [])
+    lines += [handoff("following", "A session that continues this one", s, "It picked up a handoff this one wrote.\n") for s in session.following]
     if fork := session.forked:
-        # worded as the container hub's own line, which this one takes over
         title = fork.title or f"session {fork.session[:8]}"
-        lines.append(line("forks", fork.session, fork.page, title, f' <span class="v-meta">of {esc(fork.host)}</span>'))
+        pulled = f" as pulled {fork.pulled.astimezone():%Y-%m-%d %H:%M}" if fork.pulled else ""
+        lines.append(line("fork", f"Forks a session of {fork.host}", fork.session, fork.page, title,
+                          f"This one started from its transcript{pulled}.\n"))
     return f'\n      <p class="handoffs" id="handoffs">{"".join(lines)}</p>' if lines else ""
 
 
@@ -1844,6 +1869,12 @@ ICONS = {
     "right": svg('<path d="m9 18 6-6-6-6"/>'),
     "left": svg('<path d="m15 18-6-6 6-6"/>'),
     "log": svg('<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>'),
+    "previous": svg('<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>', 14),
+    "following": svg('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>', 14),
+    "fork": svg('<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/>'
+                '<path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>', 14),
+    "calendar": svg('<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>', 14),
+    "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
 }
 # What an artefact is, by its path, as its icon says: (the icon, its name in the tooltip).
 TYPES = (
@@ -2117,9 +2148,8 @@ def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     return f"""
 <details class="turn blk" id="t{r.key}" data-block{ended(r)}{' open' if r.open else ''}>
   <summary class="head">
-    <span class="rail v-num">{r.key}{COPY_TURN}{LOG_TURN}</span>
-    <span class="hl v-h3">{inline(t.headline)}</span>
-    <span class="v-meta date">{esc(r.when)}{spent(r.spent)}</span>{chips(r)}
+    {rail(r, f'<span class="v-num">{r.key}</span>')}
+    <span class="hl v-h3">{inline(t.headline)}</span>{chips(r)}
   </summary>
   <div class="turn-body">
     {you(r)}{"".join(map(peer, t.sent))}{answers(t)}{details}{links(r.links)}{asked}
@@ -2133,11 +2163,32 @@ def chat_row(r: Row) -> str:
     nothing to open or close."""
     return f"""
 <article class="turn chat blk" id="{r.key}" tabindex="-1" data-block{ended(r)}>
-  <span class="rail v-meta">chat{COPY_TURN}{LOG_TURN}</span>
+  {rail(r, '<span class="v-meta">chat</span>')}
   <div class="chat-head">{you(r)}{"".join(map(peer, r.turn.sent))}</div>
-  <span class="v-meta date">{esc(r.when)}{spent(r.spent)}</span>
   <div class="reply prose">{block(r.turn.reply)}</div>
 </article>"""
+
+
+def rail(r: Row, key: str) -> str:
+    """A turn's left column, stacked: its number or `chat`, the time it ended with the date on hover, the size of
+    what the user sent it, and what its requests took."""
+    when = r.when[11:] or r.when  # a record the transcript has no time for has only its date
+    return (f'<span class="rail">{key}<span class="meta v-meta"><span class="when"{tip(r.when)}>{esc(when)}</span>'
+            f'{what_you_sent(r)}{spent(r.spent)}</span>{COPY_TURN}{LOG_TURN}</span>')
+
+
+def what_you_sent(r: Row) -> str:
+    """How many messages the user sent the turn, where more than one, and their size."""
+    messages = () if r.silence else r.turn.messages
+    if not messages:
+        return ""
+    count = f'<span{tip(f"{len(messages)} messages")}>{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
+    return f'<span class="sent">{count}{weight("".join(messages))}</span>'
+
+
+def weight(text: str, cls: str = "size") -> str:
+    """A text's size in bytes, its tokens on hover."""
+    return f'<span class="{cls}"{tip(f"{len(text.encode()):,} bytes, {about_tokens(text)}")}>{size(len(text.encode()))}</span>'
 
 
 def spent(s: Spent | None) -> str:
@@ -2202,27 +2253,23 @@ def you(r: Row) -> str:
     messages = r.turn.messages
     if not messages:
         return ""
-    lead = f'<span data-tip="{len(messages)} messages">{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
-    return message_block("said you", "you", messages, lead)
+    return message_block("said you", "you", messages, "")
 
 
 def peer(s: Sent) -> str:
     """A message another session sent, behind one click, under that session's name."""
-    return message_block("said peer", s.name, (s.text,), "another session")
+    return message_block("said peer", s.name, (s.text,), f'<span class="v-meta count"><span class="lead">another session</span>{weight(s.text)}</span>')
 
 
-def message_block(cls: str, who: str, messages: tuple[str, ...], lead: str) -> str:
-    """Messages behind one click, each whole, its paragraphs and line breaks kept, and its size in bytes, its tokens on
-    hover."""
-    weigh = lambda text: (f'<span class="v-meta size" data-tip="{len(text.encode()):,} bytes, {about_tokens(text)}">'
-                          f'{size(len(text.encode()))}</span>')
+def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> str:
+    """Messages behind one click, each whole, its paragraphs and line breaks kept, each of several with its size."""
     parts = "".join(
-        '<div class="msg">' + (weigh(m) if len(messages) > 1 else "") + "".join(f"<p>{esc(p.strip()).replace(chr(10), '<br>')}</p>"
-                                      for p in re.split(r"\n[ \t]*\n+", m) if p.strip()) + "</div>"
+        '<div class="msg">' + (weight(m, "v-meta size") if len(messages) > 1 else "")
+        + "".join(f"<p>{esc(p.strip()).replace(chr(10), '<br>')}</p>" for p in re.split(r"\n[ \t]*\n+", m) if p.strip()) + "</div>"
         for m in messages)
     return f"""
 <details class="{cls}">
-  <summary><span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span><span class="v-meta count"><span class="lead">{lead}</span>{weigh("".join(messages))}</span></summary>
+  <summary><span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
   <div class="said-text">{parts}</div>
 </details>"""
 

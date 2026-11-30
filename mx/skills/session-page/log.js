@@ -139,9 +139,8 @@
     if (!b) return "no turn yet"
     return `${esc(b.matches("details.turn") ? `turn ${b.id.slice(1)}` : "chat turn")} <span class="hl">· ${esc(gist(b))}</span>`
   }
-  // a turn's headline, or a chat turn's date without the sizes beside it
-  const gist = (b) => b.matches("details.turn") ? b.querySelector(".hl").textContent
-    : [...b.querySelector(".date").childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("")
+  // a turn's headline, or when a chat turn ended, its date and time
+  const gist = (b) => b.matches("details.turn") ? b.querySelector(".hl").textContent : b.querySelector(".rail .when").dataset.tip
   let shownFor = null
 
   // what a step wrote and read, as the model sees it: a thought or a call's request written, and the call's result read

@@ -315,7 +315,7 @@ with sync_playwright() as pw:
         context, page = open_page(args["width"], 800)
         if page.locator("#view-toggle").is_visible():
             page.click("#view-toggle")  # a phone opens on the tasks
-        out["sizes"] = page.evaluate('''[...document.querySelectorAll(".said > summary .count .size")]
+        out["sizes"] = page.evaluate('''[...document.querySelectorAll(".rail .sent .size")]
             .filter((el) => el.checkVisibility()).map((el) => [!!el.querySelector("svg"), el.textContent])''')
     elif scenario == "layout":
         # P3, P7, P8 at one width: the columns, the control at both ends of the turns, the tasks' rows
