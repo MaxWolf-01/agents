@@ -11,8 +11,6 @@ for a page, the page diffview renders, its sources pinned to short SHAs, and the
 renders by hand beside it.
 """
 
-import io
-import json
 import os
 import re
 import subprocess
@@ -587,24 +585,6 @@ def test_on_a_first_fetch_every_commit_here_the_host_lacks_is_one_made_here() ->
     assert fetched(fetching("mine", also=("mine",)), "rebased", last=None)["lost"] == {"code": ["mine mine", "round round"]}
 
 
-# The command line, whose wiring into `dispatch` test_dispatch.py runs.
-
-
-def test_the_help_states_every_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
-    assert landing.main(["--help"]) == 0
-    said = capsys.readouterr().out
-    assert all(f"landing.py {one} <slug>" in said for one in ("github", "accept", "specs", "page"))
-    assert landing.main(["merge", "warm-preset"]) == 2
-
-
-def test_a_refused_decision_is_said_and_exits_1(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    world = {"tickets": [{"slug": "warm-preset", "status": "review", "repos": ["Helix"], "gh": []}],
-             "repos": {}, "code": "/p/lamp", "agent": "/p/lamp/agent", "onto": {}}
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(world)))
-    assert landing.main(["accept", "warm-preset"]) == 1
-    assert capsys.readouterr().err == "dispatch: warm-preset's repos: names Helix, which `tracker repos` does not list; nothing is merged\n"
-
-
 # The adapters to what dispatch asks outside itself, each refusing as its command does.
 
 
@@ -631,16 +611,13 @@ def test_a_page_diffview_cannot_read_shows_no_sources_and_no_page_is_none(tmp_pa
     assert landing.sources_of(str(tmp_path / "gone.html")) is None
 
 
-def test_a_fetch_is_decided_over_the_repos_git_holds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                     capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_fetch_is_decided_over_the_repos_git_holds(tmp_path: Path) -> None:
     git(tmp_path, "init", "-q", "-b", "main", str(tmp_path / "lamp"))
     git(tmp_path / "lamp", "commit", "-q", "--allow-empty", "-m", "the round, on the host")
     tip = git(tmp_path / "lamp", "rev-parse", "HEAD").strip()
-    world = {"repos": {}, "code": str(tmp_path / "lamp"), "agent": str(tmp_path / "agent"),
-             "fetching": {"code": {"fetched": tip, "last": None}}}
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(world)))
-    assert landing.main(["fetch", "ticket/warm-preset"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"moves": {"code": {"to": tip, "had": None}}, "ahead": [], "lost": {}}
+    history = landing.Git({"code": str(tmp_path / "lamp"), "agent": str(tmp_path / "agent")})
+    assert landing.fetch_of("ticket/warm-preset", {"code": {"fetched": tip, "last": None}}, history) == \
+        {"moves": {"code": {"to": tip, "had": None}}, "ahead": [], "lost": {}}
 
 
 # `Graph` held to git: the same history built in a real repo, and each read asked of both.
@@ -650,7 +627,7 @@ def git(at: Path, *args: str) -> str:
     done = subprocess.run(["git", "-C", str(at), "-c", "user.email=toy@toy", "-c", "user.name=toy",
                            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
                           capture_output=True, text=True, env={"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-                                                                "PATH": "/run/current-system/sw/bin:/usr/bin:/bin"})
+                                                                "PATH": os.environ["PATH"]})
     assert done.returncode == 0, f"git {' '.join(args)}: {done.stderr}"
     return done.stdout
 
