@@ -132,7 +132,6 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
 .trow + .trow { border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); padding-top: 0.4rem; }
 .formrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.75rem; }
 .formrow .input { flex: 1 1 14rem; min-width: 0; }
-.wide-bad .formrow .input { flex: 0 0 30rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .tip, .over, .scrollbox li, .button, .icon-button, .pill, .switch, .switch i, .chrome { transition: none !important; }
@@ -354,24 +353,35 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
   </section>
 
   <section class="rule" id="r8">
-    <p class="rule-text"><b>Focus always shows, and the page works at 700px wide.</b></p>
-    <p class="v-small muted found">Ambiguous: two rules share one bullet, and "works" is not defined; the frames below read it as no sideways scroll and nothing cut off. Each frame is 700px wide and can be dragged wider at its corner.</p>
-    <div class="pair stacked">
+    <p class="rule-text"><b>Focus always shows</b>, on everything Tab reaches.</p>
+    <div class="pair">
       <div class="side">
         <span class="v-meta label against">against the rule</span>
-        <p class="v-small muted do">Click into the field and press Tab twice: where is the focus? Then scroll the frame sideways to find the altitude.</p>
-        <div class="frame700 nofocus"><div class="wide-bad">
-          <div class="formrow"><input class="input" placeholder="a note on this list" aria-label="note"><button class="button" data-icon="save" data-say="r8-bad-out:note saved">Save</button><span class="v-meta out" id="r8-bad-out"></span></div>
-          <div class="sheets"></div>
-        </div></div>
+        <p class="v-small muted do">Click into the field and press Tab twice: where is the focus?</p>
+        <div class="formrow nofocus"><input class="input" placeholder="a note on this list" aria-label="note"><button class="button" data-icon="save" data-say="r8-bad-out:note saved">Save</button></div>
+        <p class="v-meta out" id="r8-bad-out"></p>
       </div>
       <div class="side">
         <span class="v-meta label follows">follows the rule</span>
         <p class="v-small muted do">Click into the field and press Tab twice. Ctrl+Enter in the field saves.</p>
-        <div class="frame700"><div class="fit">
-          <form class="formrow" id="r8-form"><input class="input" placeholder="a note on this list" aria-label="note"><button class="button" data-icon="save" data-name="save the note" data-key="ctrl ↵" data-nokey data-tip="Stores the note with the list. Ctrl+Enter does the same from inside the field.">Save</button><span class="v-meta out" id="r8-out"></span></form>
-          <div class="sheets"></div>
-        </div></div>
+        <form class="formrow" id="r8-form"><input class="input" placeholder="a note on this list" aria-label="note"><button class="button" data-icon="save" data-name="save the note" data-key="ctrl ↵" data-nokey data-tip="Stores the note with the list. Ctrl+Enter does the same from inside the field.">Save</button></form>
+        <p class="v-meta out" id="r8-out"></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="rule" id="r9">
+    <p class="rule-text"><b>The page works at 700px wide</b>: nothing scrolls sideways and nothing is cut off.</p>
+    <div class="pair stacked">
+      <div class="side">
+        <span class="v-meta label against">against the rule</span>
+        <p class="v-small muted do">The frame is 700px wide. Find each sheet's altitude, then drag the frame wider at its corner.</p>
+        <div class="frame700"><div class="wide-bad sheets"></div></div>
+      </div>
+      <div class="side">
+        <span class="v-meta label follows">follows the rule</span>
+        <p class="v-small muted do">The same table at 700px, its rows wrapping to fit.</p>
+        <div class="frame700"><div class="fit sheets"></div></div>
       </div>
     </div>
   </section>
@@ -559,7 +569,7 @@ const mini = (id, good) => {
 mini("r7-bad", false)
 mini("r7-good", true)
 
-/* Rule 8 */
+/* Rules 8 and 9 */
 const TABLE = [["h-0114", "Silene acaulis", "Caryophyllaceae", "2050 m", "1998-07-12"], ["h-0115", "Gentiana clusii", "Gentianaceae", "1840 m", "1998-07-12"], ["h-0120", "Dryas octopetala", "Rosaceae", "1910 m", "1998-07-19"]]
 for (const el of document.querySelectorAll(".sheets"))
   el.innerHTML = TABLE.map(([no, n, f, a, d]) => `<div class="trow v-small"><span class="v-num">${no}</span><span>${n}</span><span class="muted">${f}</span><span class="v-num">${a}</span><span class="v-num">${d}</span></div>`).join("")

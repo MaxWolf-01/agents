@@ -79,7 +79,8 @@ Every page or app of max's that the user clicks, types into or reads more than o
 - **Every option is visible at once.** Two buttons beat a mode switch, a few good presets beat a raw slider, a filter row of pills beats a dropdown that hides two of three words, and a door opens the thing itself rather than a menu holding it. From about seven options on, a dropdown is right again, since a row of them crowds the page.
 - **Nothing moves but what answers the user**: a colour on hover, an overlay fading in place. Nothing shifts the layout as it appears, a jump is instant, and `prefers-reduced-motion` turns the fades off.
 - **The page appears at once.** A slow part arrives when it is ready, in a place held for it, and a click or a key acts in the page before the server confirms it; where the server refuses, the page puts the thing back and says why.
-- **Focus always shows, and the page works at 700px wide.**
+- **Focus always shows**, on everything Tab reaches.
+- **The page works at 700px wide**: nothing scrolls sideways and nothing is cut off.
 
 ## Ruled out
 
