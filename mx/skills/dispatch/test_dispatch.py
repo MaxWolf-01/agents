@@ -3403,9 +3403,9 @@ def test_a_ticket_with_no_run_or_no_message_says_what_starts_one(toy: Path, stag
 
 
 def test_a_table_with_no_workers_says_so_and_a_narrow_one_is_cut_to_the_width() -> None:
-    assert dispatch.table([], 0, 0, False) == "no workers"
+    assert dispatch.table([], 0, False) == "no workers"
     row = f"{HERE}\tlamp/main\twarm-preset\trunning\t60\t5\tdispatch-lamp-warm-preset\ty\tbuilding the preset"
-    assert [len(line) for line in dispatch.table([row], 20, 0, False).splitlines()[:2]] == [20, 20]
+    assert [len(line) for line in dispatch.table([row], 20, False).splitlines()[:2]] == [20, 20]
 
 
 def test_a_spawn_naming_this_machine_local_is_refused_with_its_name(toy: Path, staged: Path) -> None:

@@ -1438,8 +1438,8 @@ def ps(args: list[str]) -> int:
     color = (color or "--color" in args) and not os.environ.get("NO_COLOR")
     if "--follow" in args:
         follow(color)
-    rows, missing, _ = gather()
-    print(table(rows, *measure(), color))
+    rows, missing = gather()
+    print(table(rows, measure()[0], color))
     return 1 if missing else 0
 
 
@@ -1485,10 +1485,10 @@ def unanswered(host: str, rc: int) -> str:
     return host_row(host, "unreachable", "no answer from the host (ssh exit 255)" if rc == SSH_LOST else f"dispatch-ps failed there (exit {rc})")
 
 
-def gather() -> tuple[list[str], list[str], list[str]]:
+def gather() -> tuple[list[str], list[str]]:
     """dispatch-ps's row per worker with its host in front, and what went unread, over every
-    scratch dir of every repo and branch on every host; and the hosts asked. Every host at once, so
-    one that is off costs only its own timeout."""
+    scratch dir of every repo and branch on every host. Every host at once, so one that is off costs
+    only its own timeout."""
     targets, rows, missing = fleet_hosts()
     answers: dict[str, tuple[int, str]] = {}
 
@@ -1509,11 +1509,11 @@ def gather() -> tuple[list[str], list[str], list[str]]:
             missing.append(host)
             rows.append(unanswered(host, rc))
             continue
-        lines = [line for line in said.splitlines()]
+        lines = said.splitlines()
         rows += [f"{host}\t{line}" for line in lines]
         # An `unreadable` scratch dir on a host that answered.
         missing += [f"{host}/{cells[0]}" for line in lines if len(cells := line.split("\t")) > 2 and cells[2] == "unreadable"]
-    return rows, missing, targets
+    return rows, missing
 
 
 def measure() -> tuple[int, int]:
@@ -1549,11 +1549,9 @@ def sort_number(cell: str) -> int:
     return int(found[0]) if found else 0
 
 
-def table(rows: Sequence[str], cols: int, lines: int, color: bool, folded: bool = False) -> str:
+def table(rows: Sequence[str], cols: int, color: bool, folded: bool = False) -> str:
     """gather's rows as a table: running first, exited last, youngest first; cut to <cols>, painted
-    with <color>. <folded> packs the cleanly exited onto a few lines per host and base. <lines> is
-    unused here, as `fit` cuts a table to it."""
-    del lines
+    with <color>. <folded> packs the cleanly exited onto a few lines per host and base."""
 
     def paint(text: str, code: str) -> str:
         return f"\033[{code}m{text}\033[0m" if color and code else text
@@ -1628,7 +1626,7 @@ def fit(out: str, rows: Sequence[str], cols: int, lines: int, color: bool) -> st
     """<out> fitted to <lines>, so it never scrolls: folded first, then cut between header and tally."""
     if lines < 5 or len(out.split("\n")) <= lines:
         return out
-    out = table(rows, cols, lines, color, folded=True)
+    out = table(rows, cols, color, folded=True)
     drawn = out.split("\n")
     if len(drawn) <= lines:
         return out
@@ -1673,7 +1671,7 @@ def follow(color: bool) -> None:
                         if len(cells) > at and re.fullmatch(r"[0-9]+", cells[at]):
                             cells[at] = str(int(cells[at]) + now - stamp)
                     drawing.append("\t".join(cells))
-            out = fit(table(drawing, cols, lines, color), drawing, cols, lines, color)
+            out = fit(table(drawing, cols, color), drawing, cols, lines, color)
             # Drawn over the last frame, each line cleared to its end, so it does not flicker.
             if out != shown:
                 sys.stdout.write("\033[H" + out.replace("\n", "\033[K\n") + "\033[K\033[J")
@@ -1755,7 +1753,7 @@ def resolve(args: list[str], cmd: str) -> list[str]:
     if not args:
         raise die(f"{cmd} takes a worker: a ticket's slug, as `dispatch ps` lists them")
     asked = args[0]
-    rows, missing, _ = gather()
+    rows, missing = gather()
     hits = [cells for row in rows if (cells := (row.split("\t") + [""] * 9)[:9])[2] != "-"
             and asked in (cells[2], cells[6], f"{cells[0]}/{cells[2]}", f"{cells[0]}/{cells[6]}")]
     if not hits:
