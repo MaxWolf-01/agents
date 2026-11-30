@@ -2849,22 +2849,28 @@ def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_
             pytest.fail(f"the watcher outlived its group's TERM:\n{said.text()}")
         # a pidfd turns readable once its process has exited
         assert all(select.select([fd], [], [], 60)[0] for fd in ending), f"a process the watcher started outlived it:\n{said.text()}"
+        assert not members(groups), f"a process started after the TERM outlived the watcher:\n{said.text()}"
     finally:
         for group in filter(occupied, groups):
             os.killpg(group, signal.SIGKILL)
 
 
 def group_of(pid: int) -> int:
-    # the fields after the command's closing parenthesis: state, parent, process group
-    return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[2])
+    return int(stat_of(pid)[2])
+
+
+def stat_of(pid: int) -> list[str]:
+    # the fields after the command's closing parenthesis: state, parent, process group, ...
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
 
 
 def members(groups: list[int]) -> list[int]:
-    """Every process now in one of <groups>."""
+    """Every process now running in one of <groups>. One that has exited and is not yet reaped is
+    none: it stays in its group until its parent reaps it."""
     found = []
     for entry in Path("/proc").iterdir():
         try:
-            if entry.name.isdigit() and group_of(int(entry.name)) in groups:
+            if entry.name.isdigit() and (stat := stat_of(int(entry.name)))[2] in map(str, groups) and stat[0] != "Z":
                 found.append(int(entry.name))
         except (FileNotFoundError, ProcessLookupError):  # it exited while the list was read
             pass
