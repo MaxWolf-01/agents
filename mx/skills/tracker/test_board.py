@@ -32,13 +32,13 @@ import http.server
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
 import socket
 import subprocess
 import threading
-import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -589,8 +589,10 @@ def test_board_open_opens_the_page_in_the_browser_diffview_pages_open_in(
         path_with("diffview", f'echo "diffview: serving $2 at {listening}/"')
     opens = path_with("browser")
     monkeypatch.setenv("DIFFVIEW_BROWSER", str(opens.with_suffix("")))
+    started = launched(monkeypatch)
     board.main(board.Args(tickets_root=tracker, out=out, open=True, watch=False))
-    assert until(lambda: runs(opens) != [], 10), "no browser was opened"
+    for process in started:
+        process.wait(60)
     assert runs(opens) == [f"{listening}/board.html" if serving else str(out)]
 
 
@@ -2790,27 +2792,29 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     serves = path_with("diffview", f'echo "diffview: serving $2 at http://127.0.0.1:{server.getsockname()[1]}/"')
     opens = path_with("browser")
 
-    said = tmp_path / "watcher.log"
-    with said.open("w") as log:
-        watcher = subprocess.Popen(
-            [str(skills / "tracker" / "board.py"), str(tracker)], stdout=log, stderr=subprocess.STDOUT,
-            env=os.environ | {"DIFFVIEW_BROWSER": str(opens.with_suffix(""))},
-        )
+    watcher = subprocess.Popen(
+        [str(skills / "tracker" / "board.py"), str(tracker)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env=os.environ | {"DIFFVIEW_BROWSER": str(opens.with_suffix("")), "PYTHONUNBUFFERED": "1"},
+    )
+    said = Said(watcher)
     try:
-        assert until(lambda: (tracker.parent / "board.html").exists()), said.read_text()
+        # the page's path, which a render prints once it has written the page
+        assert said.says(str(tracker.parent / "board.html")), said.text()
         module.write_text(loaded + "\ndef (\n")
-        assert until(lambda: "does not start" in said.read_text()), said.read_text()
-        assert watcher.poll() is None, said.read_text()
+        assert said.says("does not start"), said.text()
+        assert watcher.poll() is None, said.text()
 
         module.write_text(loaded + '\nprint("tracker: the new code", file=sys.stderr)\n')
-        assert until(lambda: "tracker: the new code" in said.read_text()), said.read_text()
+        assert said.says("tracker: the new code"), said.text()
         server.close()
-        assert until(lambda: len(runs(serves)) == 2), said.read_text()
+        # the pass that finds the server gone runs diffview, and says what it answered
+        assert said.says("diffview does not serve"), said.text()
+        assert len(runs(serves)) == 2, said.text()
     finally:
         server.close()
         watcher.terminate()
         watcher.wait(10)
-    log = said.read_text()
+    log = said.text()
     assert log.count("does not start") == 1, log
     assert len(runs(opens)) == 1, "the restart opened a second tab"
     assert "Traceback" not in log, log
@@ -2826,27 +2830,45 @@ def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_
     if not shutil.which("uv"):
         pytest.skip("no uv to run the board's script with")
     model = tmp_path / "model.pid"
+    os.mkfifo(model)
     path_with("claude", f'echo $$ > "{model}"; exec tail -f /dev/null')
-    said = tmp_path / "watcher.log"
-    with said.open("w") as log:
-        watcher = subprocess.Popen(
-            [str(Path(board.__file__).resolve()), str(tracker), "--no-open"], stdout=log, stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+    watcher = subprocess.Popen(
+        [str(Path(board.__file__).resolve()), str(tracker), "--no-open"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    said = Said(watcher)
     groups = [watcher.pid]
     try:
-        assert until(lambda: model.exists() and model.read_text().strip() != ""), said.read_text()
-        # the fields after the command's closing parenthesis: state, parent, process group
-        groups.append(int(Path(f"/proc/{model.read_text().strip()}/stat").read_text().rsplit(")", 1)[1].split()[2]))
+        pid = int(written(model) or pytest.fail(f"no model run started:\n{said.text()}"))
+        groups.append(group_of(pid))
+        ending = [os.pidfd_open(p) for p in members(groups)]
         os.killpg(watcher.pid, signal.SIGTERM)
         try:
             watcher.wait(5)
         except subprocess.TimeoutExpired:
-            pytest.fail(f"the watcher outlived its group's TERM:\n{said.read_text()}")
-        assert until(lambda: not any(map(occupied, groups)), 5), f"a process the watcher started outlived it:\n{said.read_text()}"
+            pytest.fail(f"the watcher outlived its group's TERM:\n{said.text()}")
+        # a pidfd turns readable once its process has exited
+        assert all(select.select([fd], [], [], 60)[0] for fd in ending), f"a process the watcher started outlived it:\n{said.text()}"
     finally:
         for group in filter(occupied, groups):
             os.killpg(group, signal.SIGKILL)
+
+
+def group_of(pid: int) -> int:
+    # the fields after the command's closing parenthesis: state, parent, process group
+    return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[2])
+
+
+def members(groups: list[int]) -> list[int]:
+    """Every process now in one of <groups>."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        try:
+            if entry.name.isdigit() and group_of(int(entry.name)) in groups:
+                found.append(int(entry.name))
+        except (FileNotFoundError, ProcessLookupError):  # it exited while the list was read
+            pass
+    return found
 
 
 def occupied(group: int) -> bool:
@@ -2857,13 +2879,49 @@ def occupied(group: int) -> bool:
     return True
 
 
-def until(holds: Callable[[], bool], seconds: float = 60) -> bool:
-    deadline = time.monotonic() + seconds
-    while not holds():
-        if time.monotonic() > deadline:
-            return False
-        time.sleep(0.2)
-    return True
+class Said:
+    """What <process> says on its stdout, read as it arrives."""
+
+    def __init__(self, process: subprocess.Popen):
+        self.lines: list[str] = []
+        self.arrived = threading.Condition()
+        threading.Thread(target=self._read, args=(process.stdout,), daemon=True).start()
+
+    def _read(self, stream) -> None:
+        for line in iter(stream.readline, b""):
+            with self.arrived:
+                self.lines.append(line.decode(errors="replace"))
+                self.arrived.notify_all()
+
+    def says(self, words: str, within: float = 60) -> bool:
+        """Whether a line holding <words> has been said, or is within <within> seconds."""
+        with self.arrived:
+            return self.arrived.wait_for(lambda: any(words in line for line in self.lines), timeout=within)
+
+    def text(self) -> str:
+        return "".join(self.lines)
+
+
+def written(fifo: Path, within: float = 60) -> str:
+    """What the first writer of <fifo> wrote, or "" when none has written within <within> seconds."""
+    fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        return os.read(fd, 4096).decode().strip() if select.select([fd], [], [], within)[0] else ""
+    finally:
+        os.close(fd)
+
+
+def launched(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen]:
+    """Every process started from here on, so a check can wait on the ones it started without
+    waiting for."""
+    started: list[subprocess.Popen] = []
+    real = subprocess.Popen
+
+    def recorded(*args, **kwargs) -> subprocess.Popen:
+        started.append(real(*args, **kwargs))
+        return started[-1]
+    monkeypatch.setattr(subprocess, "Popen", recorded)
+    return started
 
 
 def test_a_cache_file_the_board_cannot_read_leaves_it_the_boards_own_count(
