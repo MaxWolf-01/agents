@@ -193,7 +193,7 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
         <span class="v-meta label follows">follows the rule</span>
         <p class="v-small muted do">The same four. The last keeps its word, since its icon alone would be a guess.</p>
         <div class="cluster">
-          <button class="icon-button" data-icon="search" data-name="search" data-key="/" data-tip="Finds a sheet by its name, family or collector." data-say="r2-out:searched"></button>
+          <button class="icon-button" data-icon="search" data-name="search" data-key="s" data-tip="Finds a sheet by its name, family or collector." data-say="r2-out:searched"></button>
           <button class="icon-button" data-icon="copy" data-name="copy citation" data-key="y" data-tip="The sheet's citation in the herbarium's own form, ready to paste." data-say="r2-out:citation copied"></button>
           <button class="icon-button" data-icon="trash" data-name="remove sheet" data-key="x" data-tip="Takes the sheet off this list. The record itself stays." data-say="r2-out:sheet removed"></button>
           <button class="button" data-icon="refresh" data-name="rebuild index" data-key="r" data-tip="Reads every sheet again and rebuilds the search index. Needed after an import." data-say="r2-out:index rebuilt">Rebuild index</button>
@@ -226,8 +226,7 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
   </section>
 
   <section class="rule" id="r4">
-    <p class="rule-text"><b>Every action has a key</b>, read from the project's config where it keeps one, and moving through a list is vim-shaped (<code>j</code>/<code>k</code>). The keys show while Alt is held, beside their controls, and nowhere otherwise. Enter confirms the highlighted choice and Ctrl+Enter submits; no key shadows one the page underneath already takes.</p>
-    <p class="v-small muted found">Ambiguous: <code>j</code>, <code>k</code> and Enter have no control to show beside; here they sit at the end of the highlighted row. Following the rule, this page needed 29 keys for its own specimens, and <code>/</code> is also Firefox's quick-find key.</p>
+    <p class="rule-text"><b>Every action has a key</b>, read from the project's config where it keeps one, and moving through a list is vim-shaped (<code>j</code>/<code>k</code>). The keys show while Alt is held, beside their controls, and nowhere otherwise; a key with no control of its own (<code>j</code>, <code>k</code>, Enter) shows at the end of the highlighted row. Enter confirms the highlighted choice and Ctrl+Enter submits. A page leaves alone the keys the browser takes (Firefox's quick find on <code>/</code> and <code>'</code>, Space, the arrows) and those of the page underneath.</p>
     <div class="pair">
       <div class="side">
         <span class="v-meta label against">against the rule</span>
@@ -241,7 +240,7 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
       </div>
       <div class="side">
         <span class="v-meta label follows">follows the rule</span>
-        <p class="v-small muted do">Press <kbd>j</kbd> and <kbd>k</kbd> to move, Enter to open, <kbd>d</kbd> and <kbd>u</kbd> to remove and restore. Hold Alt.</p>
+        <p class="v-small muted do">Press <kbd>j</kbd> and <kbd>k</kbd> to move, Enter to open, <kbd>d</kbd> and <kbd>u</kbd> to remove and restore. Hold Alt: the list's own keys sit at the end of its highlighted row.</p>
         <div class="cluster">
           <button class="icon-button" id="r4-remove" data-icon="trash" data-name="remove the highlighted sheet" data-key="d" data-tip="Takes the highlighted sheet off the list. Restore puts it back."></button>
           <button class="icon-button" id="r4-restore" data-icon="undo" data-name="restore" data-key="u" data-tip="Puts the sheet removed last back where it was."></button>
