@@ -87,6 +87,11 @@ runners=("Bash(make test)" "Bash(make check)"
          "Bash(npm test)" "Bash(npm test *)" "Bash(node --test *)"
          "Bash(cargo test)" "Bash(cargo test *)" "Bash(go test)" "Bash(go test *)")
 
+# The same list as the Tests reviewer's prompt reads it, so the commands it
+# reaches for are ones it may run.
+runner_list=$(for r in "${runners[@]}"; do r=${r#Bash(}; printf '`%s`, ' "${r%)}"; done)
+runner_list=${runner_list%, }
+
 die() { echo "review: $1" >&2; exit 1; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
 
@@ -298,6 +303,7 @@ render() { # <reviewer>
         one=${one//'{{STANDARDS}}'/$sources_block}
         one=${one//'{{SPEC}}'/$spec}
         one=${one//'{{CHECKOUT}}'/$checkout}
+        one=${one//'{{RUNNERS}}'/$runner_list}
         one=${one//'{{MINUTES}}'/$minutes}
         one=${one//'{{ID}}'/$id}
         left=$(printf '%s' "$one" | grep -o '{{[A-Z_]*}}' | sort -u | grep -v '^{{COMMITS}}$' | tr '\n' ' ')

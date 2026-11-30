@@ -402,6 +402,17 @@ def test_the_tests_reviewer_is_allowed_no_command_that_restores_a_file(repo):
     assert not [rule for rule in allowed if "restore" in rule or "checkout" in rule], allowed
 
 
+def test_the_tests_reviewer_is_told_the_test_commands_it_may_run(repo):
+    """A reviewer told only to run the tests reached for `python3 -m pytest`, which it may not
+    run, and reported every test unrun."""
+    assert run(repo, "--reviewers", "tests").returncode == 0
+
+    prompt = (review_dir(repo) / "prompts" / "tests.md").read_text()
+    allowed = launched(repo)[launched(repo).index("--allowedTools") + 1:]
+    tests = [rule[len("Bash("):-1] for rule in allowed if rule.startswith(("Bash(make test", "Bash(pytest", "Bash(uv run"))]
+    assert tests and all(f"`{command}`" in prompt for command in tests), tests
+
+
 @pytest.mark.parametrize(("touches_tests", "args", "handed"), [
     (True, ("--reviewers", "read"), True),
     (True, (), False),
