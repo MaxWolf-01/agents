@@ -34,7 +34,7 @@ from dispatch_checks import mx, stage_runner
 
 SKILL = Path(__file__).parent
 PS = SKILL / "dispatch-ps"
-DISPATCH = SKILL / "dispatch"
+DISPATCH = SKILL / "dispatch.py"
 ROOT = ".local/state/dispatch"
 # This machine as a register names it, which `dispatch` reads locally under that name.
 SELF = f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
@@ -267,7 +267,7 @@ def dispatch(env: dict[str, str], home: Path, *args: str, hosts: str = SELF, reg
     for host, (said, rc) in (answers or {}).items():
         (home / "bin" / "ssh-answers" / host).write_text(said + "\n")
         (home / "bin" / "ssh-answers" / f"{host}.rc").write_text(f"{rc}\n")
-    return subprocess.run(["bash", str(DISPATCH), *args], capture_output=True, text=True, cwd=str(cwd or home),
+    return subprocess.run([str(DISPATCH), *args], capture_output=True, text=True, cwd=str(cwd or home),
                           timeout=60, env=env)
 
 
@@ -562,7 +562,7 @@ def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
            "REMOTE_SHELL": login}
 
     def dispatched(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["bash", str(DISPATCH), *args], capture_output=True, text=True, cwd=here,
+        return subprocess.run([str(DISPATCH), *args], capture_output=True, text=True, cwd=here,
                               env=env, timeout=60)
 
     listed = dispatched("ps")
@@ -680,7 +680,7 @@ class Following:
         self.out = home / "follow.out"
         with self.out.open("w") as out:
             # A session of its own, so the check can see what of it is left once it is stopped.
-            self.proc = subprocess.Popen(["bash", str(DISPATCH), "ps", "--follow"], stdout=out,
+            self.proc = subprocess.Popen([str(DISPATCH), "ps", "--follow"], stdout=out,
                                          stderr=subprocess.STDOUT, cwd=home, env=self.env, start_new_session=True)
 
     def drawn(self) -> str:
@@ -690,7 +690,7 @@ class Following:
 
     def printed(self) -> str:
         """What `dispatch ps` prints now, over the same hosts."""
-        return subprocess.run(["bash", str(DISPATCH), "ps"], capture_output=True, text=True, cwd=self.home,
+        return subprocess.run([str(DISPATCH), "ps"], capture_output=True, text=True, cwd=self.home,
                               env=self.env, timeout=60).stdout.rstrip("\n")
 
     def shows(self, check, within: float = 20) -> str:

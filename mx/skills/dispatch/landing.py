@@ -1,41 +1,8 @@
-#!/usr/bin/env python3
-"""What a ticket's round landed as, what an accept merges, and what the review page shows,
-decided over the tickets and a reading of the repos' history: `dispatch` runs the commands around
-each decision, and this module makes none of them itself. Each subcommand reads a world on stdin,
-`tracker data`'s output with the repos beside it: `repos`, the listed repos by name, each
-`{"top": <checkout>}`; `code` and `agent`, the two checkouts; `onto`, by repo, the branches its
-ticket branch merges into. It prints its decision as JSON; what it finds is said on stderr.
-
-    landing.py github <slug> <listed repo>...
-
-What the ticket's `gh:` pull requests landed as in the unmerged listed repos named: each ticket's
-`diff:` where it changes, and the branches the pull requests carried, for `dispatch` to write and
-delete; `"failed": true` for a pull request it could not read, or a branch holding commits its pull
-request did not carry.
-
-    landing.py accept <slug>
-
-What an accept of the childless ticket merges, each `{"repo", "out"}`.
-
-    landing.py fetch <branch>
-
-Where a fetch of `<branch>` moves it in each repo the world's `fetching` names, each
-`{"fetched", "last"}`: the host's tip and the one fetched before it. Each repo's move (`to`, from
-the tip it `had`), each repo whose branch is `ahead` of the host's, and, by repo, the commits made
-here a move would drop (`lost`), when nothing moves.
-
-    landing.py specs <slug>
-    landing.py page <slug>
-
-The sources of the ticket's review page, each `{"repo", "spec"}`, from its recorded ranges and the
-world's `written`, the round's; `page` adds whether the page at the world's `page` is rendered over
-them (`render`: `render`, `keep` where it shows a source neither they nor the world's `shown` do,
-`none` where no range carries code), and the notes it carries.
-
-Exit 1: the world does not parse, or the decision is refused (said).
+"""What a ticket's round landed as, what an accept merges, what a fetch moves, and what the review
+page shows, decided over the tickets as `tracker data` gives them and a reading of the repos'
+history: `dispatch` runs the commands around each decision, and this module makes none of them
+itself. A refused decision raises `Refused`, said as `dispatch` says it.
 """
-
-
 
 from __future__ import annotations
 
@@ -419,39 +386,3 @@ def sources_of(page: str) -> list[str] | None:
         return None
     said = subprocess.run(["diffview", "--sources-of", page], stdout=subprocess.PIPE, text=True)
     return said.stdout.split() if said.returncode == 0 else []
-
-
-def main(argv: Sequence[str]) -> int:
-    if argv[:1] in (["-h"], ["--help"]):
-        print(__doc__.strip())
-        return 0
-    if len(argv) < 2 or argv[0] not in ("github", "specs", "page", "accept", "fetch"):
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
-    world = json.load(sys.stdin)
-    listed = {name: one["top"] for name, one in world["repos"].items()}
-    tops = {"code": world["code"], "agent": world["agent"], **listed}
-    git, slug = Git(tops), argv[1]
-    if argv[0] == "fetch":
-        print(json.dumps(fetch_of(argv[1], world["fetching"], git)))
-        return 0
-    ticket = next(one for one in world["tickets"] if one["slug"] == slug)
-    try:
-        if argv[0] == "github":
-            landed = on_github(slug, world["tickets"], list(listed), argv[2:], git, Gh(git), say)
-            said = {"diffs": landed.diffs, "drops": landed.drops, "failed": landed.failed}
-        elif argv[0] == "accept":
-            said = merges_of(slug, ticket, list(listed), world["onto"], git)
-        elif argv[0] == "specs":
-            said = page_specs(slug, ticket, world["written"], tops)
-        else:
-            said = page_of(slug, ticket, world["written"], world["shown"], sources_of(world["page"]), tops, list(listed), git)
-    except Refused as refused:
-        say(str(refused))
-        return 1
-    print(json.dumps(said))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
