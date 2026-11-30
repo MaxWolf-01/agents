@@ -392,20 +392,13 @@ def test_the_tests_reviewer_reads_the_test_smells_and_the_testing_skill(repo):
     assert named and not [name for name in named if f"**{name}**" in smells], "a smell is stated in both files"
 
 
-# tests-review-under-ten-minutes D1: the mutations go to a runner
+# the retro of 2026-11-02, A57: a reviewer's loop reverted someone's uncommitted edits
 
 
-def test_the_tests_reviewer_runs_its_mutations_through_mutate_and_never_restores_a_file_itself(repo):
-    """The mutation runner its prompt names is one it may run, and a mutation never touches a
-    tree it would have to restore, so no command that restores one is allowed it."""
+def test_the_tests_reviewer_is_allowed_no_command_that_restores_a_file(repo):
     assert run(repo, "--reviewers", "tests").returncode == 0
 
-    prompt = (review_dir(repo) / "prompts" / "tests.md").read_text()
-    mutate = REVIEW.parent.resolve() / "mutate"
-    assert f"`{mutate} <patch>... -- <command>`" in prompt
-    assert f"`{review_dir(repo) / 'mutations'}/`" in prompt
     allowed = launched(repo)[launched(repo).index("--allowedTools") + 1:]
-    assert f"Bash({mutate} *)" in allowed
     assert not [rule for rule in allowed if "restore" in rule or "checkout" in rule], allowed
 
 

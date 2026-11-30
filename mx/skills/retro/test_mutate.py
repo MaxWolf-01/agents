@@ -1,10 +1,10 @@
-"""Checks for `mutate`, the Tests reviewer's mutation runner. Run: uv run --with pytest pytest test_mutate.py
+"""Checks for `mutate`, the mutation runner the retro's tests lens calls. Run: uv run --with pytest pytest test_mutate.py
 
 The seam is the script itself, run in a scratch repo whose one function has one test. The oracle
-is the user's ruling D1 in `agent/tickets/tests-review-under-ten-minutes.md`: the reviewer writes
+is the user's ruling D1 in `agent/tickets/tests-review-under-ten-minutes.md`: the caller writes
 each mutation as a patch, and the script applies each in its own copy of the pinned tip, runs the
 named tests there, and reports per patch whether a test failed and which; and the lost-work case
-the retro of 2026-11-02 names, a reviewer's mutation loop reverting edits in the tree it stood in.
+the retro of 2026-11-02 names, a mutation loop reverting edits in the tree it stood in.
 """
 
 import contextlib
@@ -39,7 +39,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def patch(repo: Path, name: str, old: str, new: str) -> Path:
-    """A mutation of m.py's return line, written as a reviewer writes one: by hand, with no
+    """A mutation of m.py's return line, written as a model writes one: by hand, with no
     context, its header's line and counts wrong."""
     path = repo.parent / f"{name}.patch"
     path.write_text(f"--- a/m.py\n+++ b/m.py\n@@ -7,9 +7,9 @@\n-    {old}\n+    {new}\n")
@@ -56,7 +56,7 @@ def verdicts(done: subprocess.CompletedProcess) -> dict[str, str]:
 
 
 def test_each_patch_reads_killed_naming_its_failed_test_survived_or_not_applied_in_the_order_given(repo):
-    """Run, as the Tests reviewer runs it, from a worktree of the tip on no branch."""
+    """Run from a worktree of the tip on no branch, as a review's checkout is."""
     minus = patch(repo, "minus", "return a + b", "return a - b")
     swapped = patch(repo, "swapped", "return a + b", "return b + a")
     stale = patch(repo, "stale", "return a * b", "return a / b")

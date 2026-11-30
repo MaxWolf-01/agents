@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs a test command against mutations of HEAD, all at once: the Tests
-# reviewer's mutation loop, with the applying, running and restoring done here
-# and the choice of mutation left to the reviewer.
+# Runs a test command against mutations of HEAD, all at once, for the retro's
+# tests lens: the applying, running and restoring are done here, and the choice
+# of mutation is the caller's.
 #
 # Usage: mutate [--jobs <n>] [--timeout <secs>] <patch>... -- <command>...
 #   <patch>     a mutation as a diff against HEAD of the repo this runs in,
