@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-from dispatch import backoff
+from dispatch import Clock as MachineClock, backoff
 from dispatch_checks import Clock, mx, stage_runner
 
 SKILL = Path(__file__).parent
@@ -894,6 +894,17 @@ def test_the_backoff_doubles_up_to_a_minute_and_starts_over_after_a_connection_t
     """dispatch-ps-follow P1: a host that stays off is asked less and less often, where a fixed
     retry would ask as often at the end as at the start."""
     assert backoff(delay, held) == then
+
+
+def test_the_machines_clock_ends_a_wait_at_its_deadline_or_once_it_is_stopped():
+    """What every loop of dispatch waits through when no check stands in for it, on deadlines
+    already past, so the check waits on nothing."""
+    clock, stop = MachineClock(), threading.Event()
+    assert abs(clock.now() - time.time()) < 5
+    assert clock.wait_until(clock.now() - 1) is False
+    assert clock.wait_until(clock.now() - 1, stop) is False
+    stop.set()
+    assert clock.wait_until(clock.now() + 3600, stop) is True
 
 
 def test_a_host_silent_from_the_start_holds_up_no_other(tmp_path: Path, follow, clock: Clock):
