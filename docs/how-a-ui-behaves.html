@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="../mx/skills/show/house-style/tokens.css">
 <style>
-:root { --page: 78rem; --size-body: 17px; --leading-body: 1.55; --tip-delay: 1000ms; }
+:root { --page: 78rem; --size-body: 17px; --leading-body: 1.55; --tip-delay: 750ms; }
 p { margin: 0; }
 input[type="range"] { accent-color: var(--accent); }
 .page { max-width: var(--page); margin: 0 auto; padding: 0 2rem; box-sizing: border-box; }
@@ -202,7 +202,7 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
   </section>
 
   <section class="rule" id="r3">
-    <p class="rule-text"><b>Every action has a tooltip</b>, shown after a second of hover or half a second of keyboard focus. It says what the name does not: what the thing does and when it matters, in several lines where the meaning needs them, with the key, an icon or a small graphic where that says it faster.</p>
+    <p class="rule-text"><b>Every action has a tooltip</b>, shown after 750 ms of hover or 500 ms of keyboard focus. It says what the name does not: what the thing does and when it matters, in several lines where the meaning needs them, with the key, an icon or a small graphic where that says it faster.</p>
     <div class="pair">
       <div class="side">
         <span class="v-meta label against">against the rule</span>
@@ -216,7 +216,7 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
         <div class="cluster"><button class="icon-button" data-icon="download" data-name="export" data-key="e" data-tip="Saves every sheet in the list as one CSV file. Takes a minute past a thousand sheets." data-say="r3-out:exported"></button></div>
         <p class="v-meta out" id="r3-out"></p>
         <div class="delay" id="r3-delay"><span class="v-meta">hover delay</span>
-          <button class="pill">500 ms</button><button class="pill">750 ms</button><button class="pill active">1000 ms</button><button class="pill">1250 ms</button><button class="pill">1500 ms</button>
+          <button class="pill">500 ms</button><button class="pill active">750 ms</button><button class="pill">1000 ms</button><button class="pill">1250 ms</button><button class="pill">1500 ms</button>
         </div>
         <p class="v-small muted">Sets the hover delay of every tooltip on this page, to find the one that reads well.</p>
       </div>
