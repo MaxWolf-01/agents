@@ -77,7 +77,7 @@
     .tool:hover .tip { display: grid; opacity: 1; transition: opacity 200ms 750ms, display 0s 750ms allow-discrete; }
     .tool:has(:focus-visible) .tip { display: grid; opacity: 1; transition: opacity 200ms 500ms, display 0s 500ms allow-discrete; }
     @starting-style { .tool:hover .tip, .tool:has(:focus-visible) .tip { opacity: 0; } }
-    /* A key chip shows only while Alt is held, right beside its button, in the gap the row
+    /* A key chip shows only while Ctrl is held, right beside its button, in the gap the row
        keeps for it, so nothing shifts. */
     .key { position: absolute; top: 50%; left: 100%; translate: 0.125rem -50%; display: none; }
     .keys .key { display: block; }
@@ -282,7 +282,7 @@
             <button class="switch" role="switch" aria-checked="true" aria-label="pressed" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')"><i></i></button>
           </label>
           <div class="field">
-            <span class="v-meta">actions: hover one, or hold alt</span>
+            <span class="v-meta">actions: hover one, or hold ctrl</span>
             <div class="tools">
             <div class="tool">
               <button class="icon-button" aria-label="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
@@ -309,7 +309,7 @@
           <div class="note caution">
             <p class="v-small muted">Caution wears the second colour, and nothing else does.</p>
           </div>
-          <p class="v-small muted">Hold <kbd>alt</kbd> to see each action's key.</p>
+          <p class="v-small muted">Hold <kbd>ctrl</kbd> to see each action's key.</p>
         </div>
         <div class="stack">
           <figure>
@@ -443,15 +443,21 @@
       button.addEventListener("click", () => { button.closest(".stack, .field").querySelector(".said").textContent = button.parentElement.querySelector(".tip p").firstChild.textContent.trim() })
     for (const pills of document.querySelectorAll(".pills"))
       pills.addEventListener("click", (e) => { if (e.target.matches(".pill")) for (const pill of pills.children) pill.classList.toggle("active", pill === e.target) })
-    const keys = (on) => root.classList.toggle("keys", on)
+    /* Keys: shown once Ctrl (Cmd) is held alone for 400 ms; any other key, a pointer press or the release hides them */
+    let held
+    const hideKeys = () => { clearTimeout(held); root.classList.remove("keys") }
     addEventListener("keydown", (e) => {
-      if (e.key === "Alt") { e.preventDefault(); keys(true); return }
+      if (e.key === "Control" || e.key === "Meta") { if (!e.repeat) { hideKeys(); held = setTimeout(() => root.classList.add("keys"), 400) } return }
+      hideKeys()
+    }, true)
+    addEventListener("keyup", (e) => { if (e.key === "Control" || e.key === "Meta") hideKeys() })
+    addEventListener("pointerdown", hideKeys)
+    addEventListener("blur", hideKeys)
+    addEventListener("keydown", (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches("input, textarea, select")) return
       const action = actions.get(e.key)
       if (action) { e.preventDefault(); action.click() }
     })
-    addEventListener("keyup", (e) => { if (e.key === "Alt") keys(false) })
-    addEventListener("blur", () => keys(false))
   </script>
 </body>
 </html>
