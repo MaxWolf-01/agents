@@ -1,3 +1,8 @@
+## 1.0.165
+
+- The house style's keys show on a held Ctrl instead of Alt
+  The keys beside each control now show once Ctrl (Cmd on a Mac) is held alone for 400 ms, and any other key or a pointer press hides them; Alt no longer shows them. SKILL.md's rule, the living demo in docs/how-a-ui-behaves.html and house-style/demo.html all change together.
+
 ## 1.0.164
 
 - A tooltip shows after 750 ms of hover
