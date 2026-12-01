@@ -1,3 +1,8 @@
+## 1.0.164
+
+- A tooltip shows after 750 ms of hover
+  The house style's rule "Every action has a tooltip" gave one second of hover; it now gives 750 ms, and states the keyboard-focus delay as 500 ms beside it. The living demo in docs starts at 750 ms with that pill active in its delay picker, and the house style's own demo waits the same.
+
 ## 1.0.163
 
 - The house style's UI rules have a living demo in docs, and six of them say what building it found
