@@ -24,9 +24,6 @@ import turn_review  # noqa: E402
 from session_page import left_alone, session_directory  # noqa: E402
 
 RULES = Path(__file__).resolve().parent / "RULES.md"
-# Claude Code saves a hook's additionalContext past this many characters to a file and gives the
-# session its path and the first 2,000 characters alone: https://code.claude.com/docs/en/hooks#json-output
-CAP = 10_000
 
 
 def context(cwd: Path, session: str) -> tuple[str, str]:
