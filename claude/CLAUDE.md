@@ -81,7 +81,9 @@ A turn ends when the work asked for is done, or when what remains waits on a cal
 </workflow>
 
 <session-page>
+
 @~/repos/github/MaxWolf-01/agents/mx/skills/session-page/RULES.md
+
 </session-page>
 
 <git>
