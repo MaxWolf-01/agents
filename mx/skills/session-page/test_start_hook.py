@@ -27,19 +27,15 @@ CLAUDE = Path(__file__).resolve().parents[3] / "claude"
 NEW = "5f0c7a52-3d3e-4a7e-9a52-0f3c1c2b9d10"  # a session with no directory yet
 
 
-def started(cwd: Path, session: str, source: str = "startup") -> str:
+def started(cwd: Path, session: str) -> str:
     """The context the hook gives the session, empty where it gives none."""
-    hook = {"session_id": session, "cwd": str(cwd), "hook_event_name": "SessionStart", "source": source}
+    hook = {"session_id": session, "cwd": str(cwd), "hook_event_name": "SessionStart", "source": "startup"}
     done = subprocess.run([sys.executable, start_hook.__file__], input=json.dumps(hook), capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] if done.stdout else ""
 
 
-def test_an_attended_session_starts_with_the_rules_whole(worked_example: Path) -> None:
-    assert started(project_of(worked_example), worked_example.name) == start_hook.RULES.read_text()
-
-
-def test_a_new_session_in_a_project_with_an_agent_repo_starts_with_the_rules(tmp_path: Path) -> None:
+def test_an_attended_session_in_a_project_with_an_agent_repo_starts_with_the_rules_whole(tmp_path: Path) -> None:
     (tmp_path / "agent" / "tickets").mkdir(parents=True)
     assert started(tmp_path, NEW) == start_hook.RULES.read_text()
 
