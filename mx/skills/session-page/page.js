@@ -255,8 +255,9 @@ window.waitingChanged = () => {
 window.waitingBatch = () => (loaded ? batch() : "")
 window.waitingStaged = () => (loaded ? items().filter((r) => goes(r.dataset.handle)).length + orphans().length : 0)
 window.waitingSent = (text) => read.then(() => {
-  const sent = new Set(text.split("\n")), now = Date.now(), keys = inBand()
-  for (const h of new Set([...Object.keys(state.staged), ...state.seen])) if (sent.has(line(h))) {
+  // a line runs over several where its note does
+  const sent = `\n${text}\n`, now = Date.now(), keys = inBand()
+  for (const h of new Set([...Object.keys(state.staged), ...state.seen])) if (sent.includes(`\n${line(h)}\n`)) {
     if (handles.has(h)) state.sent[h] = now
     delete state.staged[h]
     state.seen = state.seen.filter((x) => x !== h)
@@ -393,8 +394,9 @@ const note = (row) => {
   const h = row.dataset.handle, c = open && cardOf(row)
   noting = h
   before = st(h).note || ""
-  const field = Object.assign(document.createElement("input"), { className: "note-in", value: before,
-    placeholder: `a note on ${row.dataset.kind === "look" ? "it" : h}; ↵ keeps it, Esc drops the edit` })
+  const field = Object.assign(document.createElement("textarea"), { className: "note-in", value: before, rows: 1,
+    placeholder: `a note on ${row.dataset.kind === "look" ? "it" : h}; ↵ keeps it, ⇧↵ a new line, Esc drops the edit` })
+  const fit = () => { field.style.height = "auto"; field.style.height = `${field.scrollHeight + 2}px` }
   field.setAttribute("aria-label", "note")
   const done = (keep) => {
     noting = null
@@ -403,9 +405,10 @@ const note = (row) => {
     ;(c || waiting).focus({ preventScroll: true })
   }
   // kept as typed, so a crash loses nothing; it belongs to the item it was opened on whatever moves
-  field.addEventListener("input", () => stage(h, { note: field.value.trim() }, false))
+  field.addEventListener("input", () => { fit(); stage(h, { note: field.value.trim() }, false) })
   field.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== "Escape") return
+    if (e.key === "Enter" && e.shiftKey) return e.stopPropagation()
     e.preventDefault()
     e.stopPropagation()
     done(e.key === "Enter")
@@ -413,6 +416,7 @@ const note = (row) => {
   field.addEventListener("blur", () => { if (noting === h) done(true) })
   if (c) { const out = c.querySelector(".staged"); out.hidden = false; out.replaceChildren(field) }
   else { field.classList.add("t-note"); row.after(field) }
+  fit()
   field.focus()
 }
 

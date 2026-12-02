@@ -327,8 +327,8 @@ button.id:hover { color: var(--accent); }
 .keys-row > * { white-space: nowrap; }
 .keys-row .key { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 .keys-row .key:hover, .keys-row .key:hover kbd { color: var(--accent); }
-.staged { margin-top: 0.7rem; color: var(--accent); max-width: var(--measure); }
-.note-in { display: block; width: 100%; box-sizing: border-box; padding: 0.3rem 0.55rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--ground); color: var(--strong); font: inherit; }
+.staged { margin-top: 0.7rem; color: var(--accent); max-width: var(--measure); white-space: pre-wrap; }
+.note-in { display: block; width: 100%; box-sizing: border-box; padding: 0.3rem 0.55rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--ground); color: var(--strong); font: inherit; resize: none; max-height: 50vh; overflow-y: auto; }
 .note-in:focus { outline: none; }
 .review { flex: none; }
 .review:focus { outline: none; }
