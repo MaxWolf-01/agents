@@ -524,6 +524,8 @@ with sync_playwright() as pw:
                 page.keyboard.press("]")
                 page.keyboard.press("n")
                 page.keyboard.type("mine")
+                page.keyboard.press("Shift+Enter")
+                page.keyboard.type("too")
                 told(args["while_noting"])
                 out["noting"] = inner.evaluate("document.querySelector('.note-in').value")
                 page.keyboard.press("Enter")
@@ -1263,15 +1265,15 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     the batch with the box's words below it, as they stand when the box last changed; once the hub
     sent it, the lines it sent leave the tasks and the staging, and one it left out (A1's) stays
     staged; the tasks start again at the first item still waiting, the keys in them."""
-    staged = {"Q1": {"pick": "b", "note": "kept by the hub"}, "agent/show/old/fig.html": {"note": "the axis is off"}}
+    staged = {"Q1": {"pick": "b", "note": "kept by the hub\nover two lines"}, "agent/show/old/fig.html": {"note": "the axis is off"}}
     kept = {"staged": staged, "seen": [], "sent": {}}
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, kept), send=True, keys=["]", "]", "d", "r"])
-    assert seen["loaded"]["picked"] == ["b"] and seen["loaded"]["note"] == "Your note\nkept by the hub", seen["loaded"]
-    message = "Q1: b, kept by the hub\nA1: done\nagent/show/old/fig.html: the axis is off\n\nand go on"
+    assert seen["loaded"]["picked"] == ["b"] and seen["loaded"]["note"] == "Your note\nkept by the hub\nover two lines", seen["loaded"]
+    message = "Q1: b, kept by the hub\nover two lines\nA1: done\nagent/show/old/fig.html: the axis is off\n\nand go on"
     assert seen["typed"] == message[: -len(" on")] and seen["review"] == message and seen["before"] is None, seen
     assert seen["reviewing"] and not seen["reviewing_after"], "the hub's box reads whether the review is open to send what it shows"
     assert seen["stays"] == "Not answered, so they stay: The six PR texts, The stack's diff", seen["stays"]
-    assert seen["sent"] == "Q1: b, kept by the hub\nagent/show/old/fig.html: the axis is off\n\nand go on", seen["sent"]
+    assert seen["sent"] == "Q1: b, kept by the hub\nover two lines\nagent/show/old/fig.html: the axis is off\n\nand go on", seen["sent"]
     assert seen["saved"]["staged"] == {"A1": {"act": "done"}} and set(seen["saved"]["sent"]) == {"Q1"}, seen["saved"]
     after = seen["after"]
     assert (after["shown"], after["staged"], after["row"], after["badge"]) == (
@@ -1281,15 +1283,15 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
 
 def test_a_change_staged_in_another_browser_shows_without_a_reload_and_leaves_a_note_being_typed(waiting_page: Path) -> None:
     """Told that another browser changed the staging, the page shows what the hub now holds. A note being typed stays as
-    typed, the other browser's pick on that item taken beside it; and a staging the hub dropped empties the tasks."""
+    typed, its new lines too, the other browser's pick on that item taken beside it; and a staging the hub dropped empties the tasks."""
     doc = lambda staged: {"staged": staged, "seen": [], "sent": {}}
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, doc({})),
                  elsewhere=doc({"Q1": {"pick": "b"}}), while_noting=doc({"Q1": {"pick": "a", "note": "theirs"}}), emptied=None)
     assert (seen["loaded"]["staged"], seen["loaded"]["badge"]) == ([], ""), seen["loaded"]
     told = seen["told"]
     assert (told["shown"][0], told["picked"], told["staged"], told["badge"]) == ("Q1", ["b"], ["Q1"], "1"), told
-    assert seen["noting"] == "mine", seen
-    assert seen["saved"]["staged"] == {"Q1": {"pick": "a", "note": "mine"}}, seen["saved"]
+    assert seen["noting"] == "mine\ntoo", seen
+    assert seen["saved"]["staged"] == {"Q1": {"pick": "a", "note": "mine\ntoo"}}, seen["saved"]
     assert (seen["emptied"]["staged"], seen["emptied"]["badge"]) == ([], ""), seen["emptied"]
 
 
