@@ -15,6 +15,8 @@ context (`CAP`).
 
 import io
 import json
+import os
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -49,6 +51,17 @@ def started(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> C
 def test_an_attended_session_in_a_project_with_an_agent_repo_starts_with_the_rules_whole(tmp_path: Path, started) -> None:
     (tmp_path / "agent" / "tickets").mkdir(parents=True)
     assert started(tmp_path, NEW) == start_hook.RULES.read_text()
+
+
+def test_the_hook_as_claude_code_runs_it_gives_the_rules(tmp_path: Path) -> None:
+    """The script itself, in a process of its own with the SessionStart JSON on stdin, as the
+    plugin's hooks.json has Claude Code run it; its home is the check's, so its log is too."""
+    (tmp_path / "agent" / "tickets").mkdir(parents=True)
+    hook = {"session_id": NEW, "cwd": str(tmp_path), "hook_event_name": "SessionStart", "source": "compact"}
+    done = subprocess.run([sys.executable, start_hook.__file__], input=json.dumps(hook), capture_output=True, text=True,
+                          timeout=60, env={**os.environ, "HOME": str(tmp_path)})
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] == start_hook.RULES.read_text()
 
 
 def test_outside_any_agent_repo_only_a_session_with_a_page_gets_the_rules(
