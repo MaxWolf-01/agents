@@ -1311,6 +1311,17 @@ def test_a_worker_runs_under_its_run_id_whatever_run_spawned_it(tmp_path: Path, 
     assert seen.read_text().splitlines() == ["run-7"]
 
 
+def test_a_worker_is_marked_as_spawned(tmp_path: Path, runner: Path) -> None:
+    """MX_SPAWNED keeps a worker's long shell calls blocking (mx/hooks/long_calls.py), since nothing wakes a `-p`
+    session once its turn ends."""
+    seen = tmp_path / "spawned"
+
+    run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\necho "$MX_SPAWNED" >> {seen}\n',
+               MX_SPAWNED=None)
+
+    assert seen.read_text().splitlines() == ["1"]
+
+
 @pytest.mark.parametrize("resumed", [False, True])
 def test_the_status_line_names_the_models_the_worker_ran_on(tmp_path: Path, runner: Path, resumed: bool) -> None:
     """`worker-hosts-run-the-current-claude`: `opus` on the command line says nothing about what
