@@ -1,3 +1,8 @@
+## 1.0.166
+
+- The session page's and the board's tooltips wait 750 ms of hover
+  Both pages now hold a tooltip back for the 750 ms the house style gives: the session page waited 500 ms, and the tracker board showed its tooltips the moment the pointer arrived. The board's wait is a zero-length CSS animation with a 750 ms delay on the tooltip's pseudo-element, seen holding in headless Chromium (hidden at 300 ms, visible at 900 ms).
+
 ## 1.0.165
 
 - The house style's keys show on a held Ctrl instead of Alt
