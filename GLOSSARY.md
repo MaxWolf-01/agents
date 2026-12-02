@@ -113,6 +113,16 @@ _Avoid_: archive, clean up
 The one-line header that marks a file as historical and names its successor.
 _Avoid_: deprecation notice, banner
 
+### Harness
+
+**Base harness**:
+The program that runs a coding agent's model loop and its tools, such as Claude Code, pi or Codex.
+_Avoid_: host (the machine an agent runs on), coding agent, runner
+
+**Harness**:
+Everything an agent runs inside: a base harness with mx on top.
+_Avoid_: setup, environment
+
 ### Dispatch
 
 **Orchestrator**:
