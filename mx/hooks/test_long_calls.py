@@ -76,10 +76,9 @@ def test_the_rest_of_the_call_is_kept_and_a_timeout_inside_the_window_is_raised_
 @pytest.mark.parametrize("tool_input, call, env", [
     ({"command": "make test"}, {}, {"MX_SPAWNED": "1"}),
     ({"command": "make test"}, {"agent_id": "a6095b8c661ea9d1f", "agent_type": "general-purpose"}, {}),
-    ({"command": "make test", "run_in_background": True}, {}, {}),
 ])
-def test_a_spawned_session_a_subagent_and_a_background_call_are_left_as_written(tool_input: dict, call: dict,
-                                                                                env: dict, path: str) -> None:
+def test_a_spawned_session_and_a_subagent_are_left_as_written(tool_input: dict, call: dict, env: dict,
+                                                              path: str) -> None:
     assert rewritten(tool_input, path, call, **env) is None
 
 

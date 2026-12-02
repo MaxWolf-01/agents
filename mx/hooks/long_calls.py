@@ -29,8 +29,7 @@ def rewrite(call: dict) -> dict | None:
     """The PreToolUse output that runs this Bash call under `job call`, or None to leave it as written."""
     tool_input = call.get("tool_input", {})
     command = tool_input.get("command", "")
-    if os.environ.get("MX_SPAWNED") or call.get("agent_id") or tool_input.get("run_in_background") \
-            or not command.strip() or not shutil.which("job"):
+    if os.environ.get("MX_SPAWNED") or call.get("agent_id") or not command.strip() or not shutil.which("job"):
         return None
     name = job_name(command, call.get("tool_use_id", ""))
     updated = tool_input | {"command": f". {shlex.quote(str(SOURCED))} {name} {shlex.quote(command)}"}
