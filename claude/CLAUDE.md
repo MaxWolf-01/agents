@@ -132,7 +132,7 @@ To avoid auto-mode false positives, and for general best practice (safety and ef
 
 Installed here, each with a `--help` to read before guessing at flags: `tre` (gitignore-aware tree, for a codebase overview), `ast-grep` (syntax-aware search and rewrite that never matches inside strings or comments), `memex` (alias `mx`), `diffview`, `container-hub open`, `gh-asset`, `job` (`/mx:tmux`), `browsers` (kills only the stuck browsers this checkout launched).
 
-Run a command that takes more than a few seconds in the background (a `job`, or the harness's own background run) and do the next thing while it runs: even a minute or two almost always has other work in it.
+A shell call still running after 30 s comes back as a `job`, and a message tells you when it ends: do the next thing while it runs, since even a minute or two almost always has other work in it, and end your turn once nothing is left.
 
 `with-secrets` holds max's API keys and tokens: when you need one, look there before asking him; it is rarely a blocker.
 
