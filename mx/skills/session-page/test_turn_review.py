@@ -50,7 +50,7 @@ def test_the_shape_runs_to_the_next_heading_past_the_example_records_own() -> No
 
 def test_the_turn_record_the_rules_give_the_agent_parses(tmp_path: Path) -> None:
     """The oracle is the renderer's own reader: the example record the agent is shown is a record
-    it accepts, and it uses every part the rules give a record, so the rules and the parser cannot drift
+    it accepts, and it uses every part a record can hold, so the rules and the parser cannot drift
     apart unnoticed."""
     shape = turn_review.record_shape(turn_review.RULES.read_text())
     example = re.search(r"```markdown\n(.*?)```", shape, re.S).group(1)
@@ -59,7 +59,8 @@ def test_the_turn_record_the_rules_give_the_agent_parses(tmp_path: Path) -> None
     turn = session_page.read_turn(record)
     assert turn.headline and turn.details and turn.links and turn.answered and turn.superseded
     question, cited = turn.questions
-    assert len(question.options) >= 2
+    full, *rest = question.options
+    assert rest and full.leads and full.gives and full.costs, "the example's first option shows all three parts an option takes"
     assert question.recap and question.links and turn.todos[0].recap and turn.todos[0].links
     assert cited.ticket and not question.ticket, "a ticket's question put to the user as a session Qn"
     session_page.check_current_forms(record)
