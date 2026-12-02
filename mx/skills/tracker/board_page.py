@@ -780,7 +780,9 @@ ${columns}
     width: max-content; max-width: min(28rem, 100%); white-space: pre-line; background: var(--ground); color: var(--body);
     border: 1px solid var(--edge); border-radius: var(--radius); padding: .5rem .7rem;
     font: .8rem/1.5 var(--font-mono); text-decoration: none; pointer-events: none;
-    box-shadow: 0 2px 10px color-mix(in srgb, var(--strong) 14%, transparent); }
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--strong) 14%, transparent);
+    animation: tip-waits 0s 750ms backwards; }
+  @keyframes tip-waits { from { visibility: hidden; } }
 
   .log { margin: 0; font-size: .8rem; line-height: 1.8; overflow-x: auto; white-space: pre-wrap; }
   .hash { color: var(--muted); }

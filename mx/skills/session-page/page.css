@@ -69,7 +69,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 /* under the link or code the pointer or the focus is on, the key that copies it */
 .key-hint { position: fixed; z-index: 15; padding: 0.1rem 0.4rem; border: 1px solid var(--edge); border-radius: 4px; background: var(--ground); font: 400 0.72rem/1.5 var(--font-mono); color: var(--muted); white-space: nowrap; pointer-events: none; }
 .key-hint kbd { font-size: 0.66rem; }
-/* a size's detail, under it after half a second of hover (page.js), over the tool-call log */
+/* a size's detail, under it after 750 ms of hover (page.js), over the tool-call log */
 .tip { position: fixed; z-index: 50; left: 0; top: 0; max-width: min(26rem, calc(100vw - 1rem)); box-sizing: border-box; padding: 0.4rem 0.65rem;
   border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); color: var(--body);
   font: 400 0.72rem/1.5 var(--font-mono); white-space: pre-line; pointer-events: none; visibility: hidden; opacity: 0; transition: opacity 200ms; }
