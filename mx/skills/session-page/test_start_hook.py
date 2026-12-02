@@ -7,8 +7,8 @@
 The seam is the hook at its input: the SessionStart JSON on stdin, `main` run the way Claude Code
 runs it, and the context it answers with, under the hooks.json registration it runs by. The oracle
 is agent/tickets/session-rules-load-where-a-page-is-read.md, its Properties: an attended session in
-a project the page serves starts with RULES.md whole, from every start Claude Code gives it; a
-session nobody reads as a page gets none of it; no user config imports RULES.md (a reworded
+a project the page serves starts with RULES.md whole, and has it again after a `/clear` or a
+compaction, where its context does not already hold it; a session nobody reads as a page gets none of it; no user config imports RULES.md (a reworded
 restatement is the reviewer's to catch). The size limit is Claude Code's documented cap on a hook's
 context (`CAP`).
 """
@@ -16,6 +16,7 @@ context (`CAP`).
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -81,13 +82,14 @@ def test_a_session_nobody_reads_as_a_page_gets_no_rules(
     assert started(project_of(worked_example), worked_example.name) == ""
 
 
-def test_the_rules_are_given_at_every_start_and_to_no_subagent() -> None:
-    """SessionStart with no matcher fires on startup, resume, fork, `/clear` and compaction; a
-    subagent starts with SubagentStart, which the hook is not under."""
+def test_the_rules_are_given_where_the_context_lacks_them_and_to_no_subagent() -> None:
+    """A resumed or forked session carries the rules in the transcript it continues, so only a new
+    session, a `/clear` and a compaction get them; a subagent starts with SubagentStart, which the hook
+    is not under. The matcher is read as Claude Code reads a list of exact strings."""
     hooks = json.loads(HOOKS.read_text())["hooks"]
-    under = {(event, group.get("matcher")) for event, groups in hooks.items() for group in groups
-             for hook in group["hooks"] if hook["command"].endswith("/skills/session-page/start_hook.py")}
-    assert under == {("SessionStart", None)}
+    under = {(event, frozenset(re.split(r"\s*[|,]\s*", group.get("matcher") or "*"))) for event, groups in hooks.items()
+             for group in groups for hook in group["hooks"] if hook["command"].endswith("/skills/session-page/start_hook.py")}
+    assert under == {("SessionStart", frozenset({"startup", "clear", "compact"}))}
 
 
 def test_the_rules_fit_under_claude_codes_cap_on_hook_context() -> None:

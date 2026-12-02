@@ -5,8 +5,9 @@
 # ///
 """SessionStart hook: a session whose page someone reads starts with the session page's rules.
 
-It reads the SessionStart hook JSON on stdin and answers with RULES.md as context for the session,
-which Claude Code gives as a session starts, resumes, forks, and after a `/clear` or a compaction.
+It reads the SessionStart hook JSON on stdin and answers with RULES.md as context for the session.
+hooks.json runs it where the context lacks them: a new session, a `/clear` and a compaction. A resumed
+or forked session continues a transcript that already carries the context its start was given.
 It answers nothing for a session nobody reads the page of (`session_page.left_alone`), nor for one
 the session page does not serve: no directory yet, and outside a project with an agent repo. A
 subagent starts no session, so it never reads them.
