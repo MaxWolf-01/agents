@@ -62,6 +62,8 @@ def test_a_rewritten_call_that_ends_reads_as_the_command_run_in_place(shell: str
 def test_the_job_is_named_after_the_command_and_the_call(path: str) -> None:
     assert ". " in (command := rewritten({"command": "cd /x && FOO=1 /usr/bin/make test"}, path)["command"])
     assert command.split()[2] == "make-mGnoVr"
+    assert rewritten({"command": "echo 'unclosed"}, path)["command"].split()[2] == "echo-mGnoVr", \
+        "a command the shell will refuse is still run, for the shell to say so"
 
 
 def test_the_rest_of_the_call_is_kept_and_a_timeout_inside_the_window_is_raised_past_it(path: str) -> None:
@@ -108,6 +110,7 @@ def test_a_job_still_running_at_the_wakers_deadline_says_nothing_more_will_come(
     lambda path: came_back(path, "built\n"),
     lambda path: came_back(path, "job make-other is still running after 30s: ..."),
     lambda path: {"tool_input": {"command": "make test"}, "tool_response": {"stdout": "job make-mGnoVr is still running after 30s"}},
+    lambda path: {"tool_input": {"command": "echo 'unclosed"}, "tool_response": {"stdout": ""}},
 ])
 def test_any_other_call_ends_the_waker_at_once_and_silently(call, path: str) -> None:
     woke = hook("wake", call(path), path)
