@@ -16,12 +16,21 @@ HOOKS = Path(__file__).resolve().parent
 MX = HOOKS.parent
 HOOK = HOOKS / "long_calls.py"
 SHELLS = [s for s in ("bash", "zsh") if shutil.which(s)]
+NAME = "make-mGnoVr"  # what the hook names `make test`, called as toolu_01Rhm2YHm8jdrVEHJPmGnoVr
 
-# `call` runs the command in place and says it ended; `wait` prints what the real one prints of an ended job.
+# Answers as the real `job` does, from what it is asked. `call` takes the 30 s window and runs the command in place,
+# its stderr merged into its output as the real job's log merges it. `wait` on a job the test left in $FAKE_JOBS
+# reports it done with exit 3, or, where its file says `never`, outlasts the --deadline it was given; on a name with
+# no job it exits 64, as the real one does for a call that ended in its window.
 FAKE_JOB = r"""#!/usr/bin/env bash
 case $1 in
-    call) while [ "$1" != -- ]; do shift; done; shift; "$@" ;;
-    wait) [ -z "${FAKE_DEADLINE:-}" ] || { echo "deadline  not finished 60s into this wait"; exit 5; }
+    call) [ "$3 $4 $5" = "--within 30 --" ] || { echo "fake job: unexpected call: $*" >&2; exit 99; }
+          shift 5; "$@" 2>&1 ;;
+    wait) [ -e "$FAKE_JOBS/$2" ] || { echo "job: no job '$2'" >&2; exit 64; }
+          if [ "$(cat "$FAKE_JOBS/$2")" = never ]; then
+              [[ " $* " == *" --deadline "* ]] || { echo "fake job: a wait with no deadline never ends" >&2; exit 99; }
+              echo "deadline  not finished"; exit 5
+          fi
           echo "done  exit=3 ended=2026-12-02T10:00:00+00:00 secs=41"; echo "-- log tail"; echo "built"; exit 1 ;;
 esac
 """
@@ -35,11 +44,17 @@ def path(tmp_path: Path) -> str:
     return f"{tmp_path / 'bin'}:{os.environ['PATH']}"
 
 
+@pytest.fixture
+def jobs_left(tmp_path: Path) -> Path:
+    (tmp_path / "jobs").mkdir()
+    return tmp_path / "jobs"
+
+
 def hook(mode: str, call: dict, path: str, **env: str) -> subprocess.CompletedProcess:
     environ = {k: v for k, v in os.environ.items() if k != "MX_SPAWNED"} | {"PATH": path} | env
     args = [HOOK, mode] + (["--deadline", "60"] if mode == "wake" else [])
     return subprocess.run(args, input=json.dumps({"tool_name": "Bash", "tool_use_id": "toolu_01Rhm2YHm8jdrVEHJPmGnoVr"}
-                                                 | call), capture_output=True, text=True, env=environ)
+                                                 | call), capture_output=True, text=True, env=environ, timeout=60)
 
 
 def rewritten(tool_input: dict, path: str, call: dict | None = None, **env: str) -> dict | None:
@@ -49,19 +64,20 @@ def rewritten(tool_input: dict, path: str, call: dict | None = None, **env: str)
 
 @pytest.mark.parametrize("shell", SHELLS)
 def test_a_rewritten_call_that_ends_reads_as_the_command_run_in_place(shell: str, path: str, tmp_path: Path) -> None:
-    """Output, exit code, and the directory a `cd` leaves for the next call, as the tool's own shell would have."""
+    """Output, exit code, the shell that reads it, and the directory a `cd` leaves for the next call, as the tool's
+    own shell would have; nothing left behind in the temp directory."""
     (tmp_path / "it's here").mkdir()
-    agent_wrote = f"cd {tmp_path}/\"it's here\" && echo 'a \"quoted\" $word'; echo err >&2; exit 3"
+    (tmp_path / "tmp").mkdir()
+    agent_wrote = f"cd {tmp_path}/\"it's here\" && echo 'a \"quoted\" $word' ${{ZSH_NAME:-bash}}; echo err >&2; exit 3"
     command = rewritten({"command": agent_wrote}, path)["command"]
     ran = subprocess.run([shell, "-c", f"{command}; echo \"exit=$? cwd=$PWD\""], capture_output=True, text=True,
-                         env=os.environ | {"PATH": path}, cwd=tmp_path)
-    assert ran.stdout.splitlines() == ['a "quoted" $word', f"exit=3 cwd={tmp_path}/it's here"]
-    assert ran.stderr == "err\n"
+                         env=os.environ | {"PATH": path, "TMPDIR": str(tmp_path / "tmp")}, cwd=tmp_path, timeout=60)
+    assert ran.stdout.splitlines() == [f'a "quoted" $word {shell}', "err", f"exit=3 cwd={tmp_path}/it's here"]
+    assert list((tmp_path / "tmp").iterdir()) == []
 
 
 def test_the_job_is_named_after_the_command_and_the_call(path: str) -> None:
-    assert ". " in (command := rewritten({"command": "cd /x && FOO=1 /usr/bin/make test"}, path)["command"])
-    assert command.split()[2] == "make-mGnoVr"
+    assert rewritten({"command": "cd /x && FOO=1 /usr/bin/make test"}, path)["command"].split()[2] == NAME
     assert rewritten({"command": "echo 'unclosed"}, path)["command"].split()[2] == "echo-mGnoVr", \
         "a command the shell will refuse is still run, for the shell to say so"
 
@@ -73,47 +89,54 @@ def test_the_rest_of_the_call_is_kept_and_a_timeout_inside_the_window_is_raised_
     assert rewritten({"command": "make", "timeout": 600_000}, path)["timeout"] == 600_000
 
 
-@pytest.mark.parametrize("tool_input, call, env", [
-    ({"command": "make test"}, {}, {"MX_SPAWNED": "1"}),
-    ({"command": "make test"}, {"agent_id": "a6095b8c661ea9d1f", "agent_type": "general-purpose"}, {}),
+@pytest.mark.parametrize("call, env", [
+    ({}, {"MX_SPAWNED": "1"}),
+    ({"agent_id": "a6095b8c661ea9d1f", "agent_type": "general-purpose"}, {}),
 ])
-def test_a_spawned_session_and_a_subagent_are_left_as_written(tool_input: dict, call: dict, env: dict,
-                                                              path: str) -> None:
-    assert rewritten(tool_input, path, call, **env) is None
+def test_a_spawned_session_and_a_subagent_are_left_as_written(call: dict, env: dict, path: str) -> None:
+    assert rewritten({"command": "make test"}, path, call, **env) is None
 
 
-def test_without_job_on_path_a_call_is_left_as_written() -> None:
-    assert rewritten({"command": "make test"}, os.path.dirname(shutil.which("uv"))) is None
+def test_without_job_on_path_a_call_is_left_as_written(tmp_path: Path) -> None:
+    (tmp_path / "uv-only").mkdir()
+    (tmp_path / "uv-only" / "uv").symlink_to(shutil.which("uv"))
+    assert rewritten({"command": "make test"}, str(tmp_path / "uv-only")) is None
 
 
-def came_back(path: str, stdout: str) -> dict:
-    return {"tool_input": rewritten({"command": "make test"}, path), "tool_response": {"stdout": stdout}}
+def came_back(path: str) -> dict:
+    return {"tool_input": rewritten({"command": "make test"}, path),
+            "tool_response": {"stdout": f"job {NAME} is still running after 30s: ..."}}
 
 
-def test_a_call_that_came_back_still_running_wakes_the_agent_with_its_job_and_how_it_ended(path: str) -> None:
-    name = "make-mGnoVr"
-    woke = hook("wake", came_back(path, f"building\njob {name} is still running after 30s: `job log {name}` ..."),
-                path)
+def test_a_call_that_came_back_still_running_wakes_the_agent_with_its_job_and_how_it_ended(
+        path: str, jobs_left: Path) -> None:
+    (jobs_left / NAME).write_text("ends")
+    woke = hook("wake", came_back(path), path, FAKE_JOBS=str(jobs_left))
     assert woke.returncode == 2
-    assert woke.stderr.splitlines()[:2] == [f"Job {name} (`make test`) ended.", "done  exit=3 ended=2026-12-02T10:00:00+00:00 secs=41"]
-    assert "built" in woke.stderr
+    assert woke.stderr.splitlines() == [f"Job {NAME} (`make test`) ended.",
+                                        "done  exit=3 ended=2026-12-02T10:00:00+00:00 secs=41", "-- log tail", "built"]
 
 
-def test_a_job_still_running_at_the_wakers_deadline_says_nothing_more_will_come(path: str) -> None:
-    woke = hook("wake", came_back(path, "job make-mGnoVr is still running after 30s: ..."), path, FAKE_DEADLINE="1")
+def test_a_job_still_running_at_the_wakers_deadline_says_nothing_more_will_come(path: str, jobs_left: Path) -> None:
+    (jobs_left / NAME).write_text("never")
+    woke = hook("wake", came_back(path), path, FAKE_JOBS=str(jobs_left))
     assert woke.returncode == 2
-    assert "nothing will say when it ends: `job wait make-mGnoVr" in woke.stderr
+    assert f"nothing will say when it ends: `job wait {NAME}" in woke.stderr
 
 
 @pytest.mark.parametrize("call", [
-    lambda path: came_back(path, "built\n"),
-    lambda path: came_back(path, "job make-other is still running after 30s: ..."),
-    lambda path: {"tool_input": {"command": "make test"}, "tool_response": {"stdout": "job make-mGnoVr is still running after 30s"}},
+    lambda path: came_back(path),  # its job ended in the window, and `call` forgot it
+    lambda path: {"tool_input": {"command": "make test"}, "tool_response": {"stdout": ""}},
     lambda path: {"tool_input": {"command": "echo 'unclosed"}, "tool_response": {"stdout": ""}},
 ])
-def test_any_other_call_ends_the_waker_at_once_and_silently(call, path: str) -> None:
-    woke = hook("wake", call(path), path)
+def test_any_other_call_ends_the_waker_at_once_and_silently(call, path: str, jobs_left: Path) -> None:
+    woke = hook("wake", call(path), path, FAKE_JOBS=str(jobs_left))
     assert (woke.returncode, woke.stderr.strip()) == (0, "")
+
+
+def test_a_mode_it_does_not_have_is_refused(path: str) -> None:
+    refused = subprocess.run([HOOK, "rewite"], input="{}", capture_output=True, text=True, timeout=60)
+    assert refused.returncode == 1 and "usage" in refused.stderr
 
 
 # --- with the real job, and a real claude
@@ -142,6 +165,17 @@ def test_a_call_that_ends_in_its_window_reads_as_the_command_run_in_place(shell:
                          env=jobs, cwd="/")
     assert ran.stdout.splitlines() == [jobs["JOB_STATE_DIR"], f"exit=4 cwd={tmp_path}"]
     assert list(Path(jobs["JOB_STATE_DIR"]).iterdir()) == [], "a call that ended leaves no job behind"
+
+
+@full_path
+def test_a_process_a_call_leaves_running_outlives_the_call(jobs: dict) -> None:
+    """As a `cmd &` outlives a Bash call run in place, though `job call` closes the tmux session it ran in."""
+    command = rewritten({"command": "sleep 6137 >/dev/null 2>&1 & echo $!"}, os.environ["PATH"])["command"]
+    left = int(subprocess.run(["bash", "-c", command], capture_output=True, text=True, env=jobs, timeout=60).stdout)
+    try:
+        os.kill(left, 0)
+    finally:
+        os.kill(left, 15)
 
 
 @full_path

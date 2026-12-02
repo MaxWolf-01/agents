@@ -4,11 +4,11 @@
 # ///
 """Bash hooks that move a shell call still running after 30 s to `job`, and wake the agent when it ends.
 
-`rewrite` (PreToolUse) runs each call through long_call.sh, which runs it with `job call` and returns within the
-window. `wake` (PostToolUse, async, asyncRewake) waits on a call that came back still running, and exits 2 with a
-message once it ends: Claude Code shows an async hook's exit-2 stderr to the agent, mid-turn at the next tool result,
-or as a new turn when the agent is idle. A session with MX_SPAWNED set, and a subagent inside a session (its calls
-carry an agent_id), await by blocking, since nothing wakes them once their turn ends: their calls stay as written.
+`rewrite` (PreToolUse) runs each call through long_calls_sourced.sh, which runs it with `job call` and returns within
+the window. `wake` (PostToolUse, async, asyncRewake) waits on the job of a call that came back still running, and exits
+2 with a message once it ends: Claude Code shows an async hook's exit-2 stderr to the agent, mid-turn at the next tool
+result, or as a new turn when the agent is idle. A session with MX_SPAWNED set, and a subagent inside a session (its
+calls carry an agent_id), await by blocking, since nothing wakes them once their turn ends: their calls stay as written.
 """
 
 import json
@@ -20,17 +20,18 @@ import subprocess
 import sys
 from pathlib import Path
 
-SOURCED = Path(__file__).resolve().parent / "long_call.sh"
+SOURCED = Path(__file__).resolve().parent / "long_calls_sourced.sh"
 # The window plus the job's start and its output, so the tool's own timeout never cuts the call off inside it.
 LEAST_TIMEOUT_MS = 60_000
+NO_SUCH_JOB = 64
 
 
 def rewrite(call: dict) -> dict | None:
     """The PreToolUse output that runs this Bash call under `job call`, or None to leave it as written."""
     tool_input = call.get("tool_input", {})
-    command = tool_input.get("command", "")
-    if os.environ.get("MX_SPAWNED") or call.get("agent_id") or not command.strip() or not shutil.which("job"):
+    if os.environ.get("MX_SPAWNED") or call.get("agent_id") or not shutil.which("job"):
         return None
+    command = tool_input.get("command", "")
     name = job_name(command, call.get("tool_use_id", ""))
     updated = tool_input | {"command": f". {shlex.quote(str(SOURCED))} {name} {shlex.quote(command)}"}
     if "timeout" in tool_input:
@@ -52,43 +53,40 @@ def job_name(command: str, tool_use_id: str) -> str:
     return f"{first}-{re.sub(r'[^A-Za-z0-9]', '', tool_use_id)[-6:]}"
 
 
-def backgrounded(call: dict) -> tuple[str, str] | None:
-    """The job name and the agent's command of a rewritten call that came back still running."""
+def wake(call: dict, deadline: int) -> tuple[int, str]:
+    """Waits for the job of a rewritten call to end: the hook's exit code and the message for the agent. A call that
+    ended in its window left no job, so `job wait` finds none and the hook ends at once, silently."""
     try:
         words = shlex.split(call.get("tool_input", {}).get("command", ""))
     except ValueError:
-        return None
-    if len(words) != 4 or words[:2] != [".", str(SOURCED)]:
-        return None
-    name, command = words[2], words[3]
-    last = (call.get("tool_response", {}).get("stdout") or "").rstrip().rpartition("\n")[2]
-    return (name, command) if last.startswith(f"job {name} is still running after ") else None
-
-
-def wake(call: dict, deadline: int) -> tuple[int, str]:
-    """Waits for a backgrounded call's job to end: the hook's exit code and the message for the agent."""
-    if not (found := backgrounded(call)):
         return 0, ""
-    name, command = found
+    if len(words) != 4 or words[:2] != [".", str(SOURCED)]:
+        return 0, ""
+    name, command = words[2], words[3]
     shown = command if len(command) <= 200 else command[:200] + "…"
     done = subprocess.run(["job", "wait", name, "--interval", "1", "--deadline", str(deadline)],
                           capture_output=True, text=True)
+    if done.returncode == NO_SUCH_JOB:
+        return 0, ""
     if done.returncode == 5:
         return 2, (f"Job {name} (`{shown}`) is still running {deadline // 3600} h on, and nothing will say when it "
                    f"ends: `job wait {name} --deadline <secs>` waits on it.")
-    return 2, f"Job {name} (`{shown}`) ended.\n{done.stdout.rstrip()}{done.stderr.rstrip()}"
+    return 2, f"Job {name} (`{shown}`) ended.\n{done.stdout.rstrip()}"
 
 
 def main() -> None:
     call = json.load(sys.stdin)
-    if sys.argv[1] == "rewrite":
-        if out := rewrite(call):
-            print(json.dumps(out))
-        return
-    code, message = wake(call, int(sys.argv[sys.argv.index("--deadline") + 1]))
-    if message:
-        print(message, file=sys.stderr)
-    sys.exit(code)
+    match sys.argv[1:]:
+        case ["rewrite"]:
+            if out := rewrite(call):
+                print(json.dumps(out))
+        case ["wake", "--deadline", secs]:
+            code, message = wake(call, int(secs))
+            if message:
+                print(message, file=sys.stderr)
+            sys.exit(code)
+        case _:
+            sys.exit("usage: long_calls.py rewrite | wake --deadline <secs>")
 
 
 if __name__ == "__main__":
