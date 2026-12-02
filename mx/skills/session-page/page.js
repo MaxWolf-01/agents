@@ -654,7 +654,7 @@ const byNumber = (e) => {
 
 // ---- tooltips
 
-// An element's `data-tip` shows below it after half a second of hover, centred on it and kept inside the window: an
+// An element's `data-tip` shows below it after 750 ms of hover, centred on it and kept inside the window: an
 // overlay fixed to the window, so a pane that clips its overflow cannot cut it off.
 const tipBox = Object.assign(document.createElement("div"), { className: "tip", role: "tooltip" })
 document.body.append(tipBox)
@@ -675,7 +675,7 @@ document.addEventListener("pointermove", (e) => {
     tipBox.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`
     tipBox.style.top = `${r.bottom + 6}px`
     tipBox.classList.add("on")
-  }, 500)
+  }, 750)
 })
 document.addEventListener("pointerout", (e) => { if (!e.relatedTarget) hideTip() })
 document.addEventListener("scroll", hideTip, true)
