@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# in_place <shell> <cwd file> <command>: runs a shell call's command under <shell> as the Bash tool would, and when
+# it exits leaves the directory it ended in in <cwd file>, if that file is still there, for long_call.sh to cd to.
+exec "$1" -c 'trap "[ -e \"\$0\" ] && pwd -P >| \"\$0\"" EXIT
+eval "$1"' "$2" "$3"
