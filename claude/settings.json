@@ -4,7 +4,6 @@
   "env": {
     "CLAUDE_CODE_SHELL": "bash",
     "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "128000",
-    "MAX_MCP_OUTPUT_TOKENS": "50000",
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
     "CLAUDE_CODE_FORK_SUBAGENT": "1",
     "CLAUDE_CODE_SUBAGENT_MODEL": "opus",
@@ -27,7 +26,16 @@
       "ReportFindings",
       "ScheduleWakeup",
       "SendFeedback",
-      "EnterPlanMode"
+      "EnterPlanMode",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "DesignSync",
+      "EnterWorktree",
+      "ExitWorktree",
+      "Monitor",
+      "NotebookEdit",
+      "PushNotification"
     ],
     "defaultMode": "auto"
   },
