@@ -29,7 +29,7 @@ NO_SUCH_JOB = 64
 def rewrite(call: dict) -> dict | None:
     """The PreToolUse output that runs this Bash call under `job call`, or None to leave it as written."""
     tool_input = call.get("tool_input", {})
-    if os.environ.get("MX_SPAWNED") or call.get("agent_id") or not shutil.which("job"):
+    if os.environ.get("MX_SPAWNED") or call.get("agent_id") or not has_call():
         return None
     command = tool_input.get("command", "")
     name = job_name(command, call.get("tool_use_id", ""))
@@ -37,6 +37,12 @@ def rewrite(call: dict) -> dict | None:
     if "timeout" in tool_input:
         updated["timeout"] = max(tool_input["timeout"], LEAST_TIMEOUT_MS)
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}}
+
+
+def has_call() -> bool:
+    """Whether the `job` on PATH has `call`: mx and the `job` a host has installed are released apart."""
+    return bool(shutil.which("job")) and "job call <name>" in subprocess.run(
+        ["job", "--help"], capture_output=True, text=True).stdout
 
 
 def job_name(command: str, tool_use_id: str) -> str:

@@ -24,6 +24,7 @@ NAME = "make-mGnoVr"  # what the hook names `make test`, called as toolu_01Rhm2Y
 # no job it exits 64, as the real one does for a call that ended in its window.
 FAKE_JOB = r"""#!/usr/bin/env bash
 case $1 in
+    --help) echo "Usage: job run  <name> -- <command>"; echo "       job call <name> [--within SECS] -- <command>" ;;
     call) [ "$3 $4 $5" = "--within 30 --" ] || { echo "fake job: unexpected call: $*" >&2; exit 99; }
           shift 5; "$@" 2>&1 ;;
     wait) [ -e "$FAKE_JOBS/$2" ] || { echo "job: no job '$2'" >&2; exit 64; }
@@ -97,10 +98,14 @@ def test_a_spawned_session_and_a_subagent_are_left_as_written(call: dict, env: d
     assert rewritten({"command": "make test"}, path, call, **env) is None
 
 
-def test_without_job_on_path_a_call_is_left_as_written(tmp_path: Path) -> None:
+def test_without_a_job_that_has_call_a_call_is_left_as_written(tmp_path: Path) -> None:
     (tmp_path / "uv-only").mkdir()
     (tmp_path / "uv-only" / "uv").symlink_to(shutil.which("uv"))
     assert rewritten({"command": "make test"}, str(tmp_path / "uv-only")) is None
+    shutil.copytree(tmp_path / "uv-only", tmp_path / "old-job", symlinks=True)
+    (tmp_path / "old-job" / "job").write_text('#!/bin/sh\necho "Usage: job run  <name> -- <command>"\n')
+    (tmp_path / "old-job" / "job").chmod(0o755)
+    assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None
 
 
 def came_back(path: str) -> dict:
