@@ -22,6 +22,8 @@ from long_calls import as_written
 INLINE = 10_000
 HEAD = TAIL = 2_000
 RANGE = re.compile(r"\d+(,(\d+|\$))?p|\$p")
+# A word the shell can expand to several files, or that is a flag rather than a file.
+NOT_ONE_FILE = re.compile(r"^-|[*?\[{`$]")
 
 
 def shortened(call: dict) -> dict | None:
@@ -48,20 +50,18 @@ def shortened(call: dict) -> dict | None:
 
 
 def prints_one_file(command: str) -> bool:
-    """`cat <file>` or `sed -n <range> <file>`, and nothing piped, chained or redirected."""
+    """`cat <file>` or `sed -n <range> <file>`, and nothing piped, chained, redirected or expanded to more files."""
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
         words = list(lexer)
     except ValueError:
         return False
-    if any(set(word) <= set(lexer.punctuation_chars) for word in words):
-        return False
     match words:
-        case ["cat", file] if not file.startswith("-"):
-            return True
-        case ["sed", "-n", lines, file] if RANGE.fullmatch(lines) and not file.startswith("-"):
-            return True
+        case ["cat", file]:
+            return not NOT_ONE_FILE.search(file)
+        case ["sed", "-n", lines, file]:
+            return bool(RANGE.fullmatch(lines)) and not NOT_ONE_FILE.search(file)
     return False
 
 
@@ -70,8 +70,8 @@ def head_and_tail(whole: str, path: Path) -> str:
     the file that holds it."""
     head = whole[:HEAD]
     head = head[:head.rfind("\n") + 1] or head
-    tail = whole[-TAIL:]
-    tail = tail[tail.find("\n") + 1:] or tail
+    before_tail = whole.find("\n", len(whole) - TAIL - 1)
+    tail = whole[before_tail + 1:] if before_tail != -1 else whole[-TAIL:]
     left_out = whole[len(head):len(whole) - len(tail)]
     return (f"{head}\n[… {left_out.count(chr(10))} lines, {len(left_out):,} characters left out of "
             f"{len(whole):,}; the whole output is in {path} …]\n\n{tail}")
