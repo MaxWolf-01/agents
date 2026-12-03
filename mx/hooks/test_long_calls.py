@@ -183,28 +183,49 @@ def test_a_process_a_call_leaves_running_outlives_the_call(jobs: dict) -> None:
         os.kill(left, 15)
 
 
-@full_path
-def test_a_40s_command_comes_back_as_a_job_and_its_end_reaches_the_agent_mid_turn(jobs: dict, tmp_path: Path) -> None:
+def claude_p(prompt: str, env: dict, cwd: Path) -> tuple[list[str], list[tuple[int, str]]]:
+    """A `claude -p` session on this checkout's mx plugin and the env of the user settings (claude/settings.json), as
+    a session max starts has them: its transcript's lines, and each tool result with the line it is on."""
     session = str(uuid.uuid4())
-    env = {k: v for k, v in jobs.items() if k not in {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "MX_SPAWNED"}}
-    prompt = ("Run exactly these four Bash commands, each as its own call, and no other command: "
-              "`sleep 40; echo slept-40`, `sleep 12; echo a`, `sleep 12; echo b`, `sleep 12; echo c`. The first comes "
-              "back as a job while it still runs: go straight on to the next command, without waiting for it or "
-              "reading its log. After the fourth, reply with one line.")
+    settings = {"env": json.loads((MX.parent / "claude" / "settings.json").read_text())["env"]}
     ran = subprocess.run(
         ["claude", "-p", "--setting-sources", "", "--strict-mcp-config", "--plugin-dir", str(MX),
-         "--settings", json.dumps({"env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}}),
-         "--permission-mode", "bypassPermissions", "--model", "sonnet", "--session-id", session, prompt],
-        capture_output=True, text=True, env=env, cwd=tmp_path, timeout=400, stdin=subprocess.DEVNULL)
+         "--settings", json.dumps(settings), "--permission-mode", "bypassPermissions", "--model", "sonnet",
+         "--session-id", session, prompt],
+        capture_output=True, text=True, env=env, cwd=cwd, timeout=600, stdin=subprocess.DEVNULL)
     assert ran.returncode == 0, ran.stderr
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
     lines = next(config.glob(f"projects/*/{session}.jsonl")).read_text().splitlines()
     results = [(at, json.dumps(block.get("content"))) for at, line in enumerate(lines)
                for block in (json.loads(line).get("message") or {}).get("content") or []
                if isinstance(block, dict) and block.get("type") == "tool_result"]
+    return lines, results
+
+
+def unspawned(env: dict) -> dict:
+    return {k: v for k, v in env.items() if k not in {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "MX_SPAWNED"}}
+
+
+@full_path
+def test_a_40s_command_comes_back_as_a_job_and_its_end_reaches_the_agent_mid_turn(jobs: dict, tmp_path: Path) -> None:
+    lines, results = claude_p(
+        "Run exactly these four Bash commands, each as its own call, and no other command: "
+        "`sleep 40; echo slept-40`, `sleep 12; echo a`, `sleep 12; echo b`, `sleep 12; echo c`. The first comes "
+        "back as a job while it still runs: go straight on to the next command, without waiting for it or "
+        "reading its log. After the fourth, reply with one line.", unspawned(jobs), tmp_path)
     assert len(results) == 4, results
     assert "is still running after 30s" in results[0][1] and "slept-40" not in results[0][1], results[0]
     assert [r for _, r in results[1:]] == ['"a"', '"b"', '"c"'], "a 12 s call returns its output in place"
     notice = next(at for at, line in enumerate(lines) if "(`sleep 40; echo slept-40`) ended." in line)
     assert "slept-40" in lines[notice].split("ended.", 1)[1], "the notice carries the job's log tail"
     assert notice < results[-1][0], "the notice arrived while the agent was still at work"
+
+
+@full_path
+def test_a_spawned_session_blocks_on_a_150s_command_to_its_end(jobs: dict, tmp_path: Path) -> None:
+    """A spawned session's calls stay as written, and with background tasks off the Bash tool kills a call at its
+    timeout, 120 s unless the user settings raise it."""
+    lines, results = claude_p(
+        "Run exactly this Bash command once, without a timeout parameter, and no other command: "
+        "`sleep 150; echo slept-150`. Then reply with one line.", unspawned(jobs) | {"MX_SPAWNED": "1"}, tmp_path)
+    assert [r for _, r in results] == ['"slept-150"'], results
