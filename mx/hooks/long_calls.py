@@ -59,16 +59,23 @@ def job_name(command: str, tool_use_id: str) -> str:
     return f"{first}-{re.sub(r'[^A-Za-z0-9]', '', tool_use_id)[-6:]}"
 
 
+def as_written(command: str) -> tuple[str, str] | None:
+    """The job name and the command as the agent wrote it, of a command `rewrite` made; None for any other."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    if len(words) != 4 or words[:2] != [".", str(SOURCED)]:
+        return None
+    return words[2], words[3]
+
+
 def wake(call: dict, deadline: int) -> tuple[int, str]:
     """Waits for the job of a rewritten call to end: the hook's exit code and the message for the agent. A call that
     ended in its window left no job, so `job wait` finds none and the hook ends at once, silently."""
-    try:
-        words = shlex.split(call.get("tool_input", {}).get("command", ""))
-    except ValueError:
+    if not (rewritten := as_written(call.get("tool_input", {}).get("command", ""))):
         return 0, ""
-    if len(words) != 4 or words[:2] != [".", str(SOURCED)]:
-        return 0, ""
-    name, command = words[2], words[3]
+    name, command = rewritten
     shown = command if len(command) <= 200 else command[:200] + "…"
     done = subprocess.run(["job", "wait", name, "--interval", "1", "--deadline", str(deadline)],
                           capture_output=True, text=True)

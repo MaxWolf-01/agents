@@ -32,6 +32,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/long_outputs.py",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/long_calls.py wake --deadline 86340",
             "async": true,
             "asyncRewake": true,
