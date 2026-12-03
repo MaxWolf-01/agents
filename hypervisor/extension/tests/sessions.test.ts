@@ -26,7 +26,7 @@ for (const program of ["tmux", "claude"]) {
 		`#!${process.execPath}
 const fs = require("node:fs");
 const argv = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ program: ${JSON.stringify(program)}, argv, cwd: process.cwd() }) + "\\n");
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ program: ${JSON.stringify(program)}, argv, cwd: process.cwd(), spawned: process.env.MX_SPAWNED }) + "\\n");
 const said = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, "utf8"))[${JSON.stringify(program)} + " " + argv[0]] ?? { out: "" };
 process.stdout.write(said.out ?? "");
 process.exit(said.code ?? 0);
@@ -41,7 +41,7 @@ function answering(said: Record<string, { out?: string; code?: number }>) {
 	writeFileSync(answers, JSON.stringify(said));
 	rmSync(calls, { force: true });
 }
-const called = (): { program: string; argv: string[]; cwd: string }[] =>
+const called = (): { program: string; argv: string[]; cwd: string; spawned?: string }[] =>
 	readFileSync(calls, "utf8")
 		.trim()
 		.split("\n")
@@ -168,7 +168,7 @@ test("look lists what claude agents lists, the sessions of other config director
 	assert.deepEqual(called().find((c) => c.argv[0] === "capture-pane")!.argv, ["capture-pane", "-p", "-J", "-t", "%5", "-S", "-50"]);
 });
 
-test("delegate runs claude -p in auto mode, in the directory given or home, and answers with what it printed", async () => {
+test("delegate runs claude -p in auto mode, marked as spawned, in the directory given or home, and answers with what it printed", async () => {
 	const { home: at, store, repo } = home();
 	answering({ "claude -p": { out: "4\n" } });
 	assert.equal(await (await delegation({ home: at, store }, { task: "2 + 2?", dir: "~/my.repo" }))(), "4\n");
@@ -177,6 +177,7 @@ test("delegate runs claude -p in auto mode, in the directory given or home, and 
 	assert.deepEqual(inRepo.argv.slice(0, 6), ["-p", "--permission-mode", "auto", "--output-format", "text", "--"]);
 	assert.match(inRepo.argv[6], /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);
 	assert.deepEqual([inRepo.cwd, inHome.cwd], [repo, at]);
+	assert.equal(inRepo.spawned, "1", "its long shell calls block, since nothing wakes a -p session once its turn ends");
 });
 
 const session = (pid: number, name: string, window?: string): Session => ({ pid, name, cwd: "/r", status: "idle", ...(window ? { window } : {}) });
