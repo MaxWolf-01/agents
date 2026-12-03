@@ -27,8 +27,8 @@ RANGE = re.compile(r"\d+(,(\d+|\$))?p|\$p")
 def shortened(call: dict) -> dict | None:
     """The PostToolUse output that replaces this Bash call's output with its head, tail and file, or None to leave it
     as it is."""
-    response = call.get("tool_response")
-    if not isinstance(response, dict) or response.get("isImage"):
+    response = call["tool_response"]
+    if response.get("isImage"):
         return None
     if saved := response.get("persistedOutputPath"):
         path = Path(saved)
