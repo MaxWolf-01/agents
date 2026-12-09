@@ -1,3 +1,11 @@
+## 1.0.167
+
+- The pdf skill's chromium launch carries its run
+- A pdf skill names the local tool for each kind of PDF job
+  New mx skill `pdf`: chromium print-to-pdf for designed HTML, pandoc into it for Markdown, xelatex for paper-grade text, qpdf for merge, split and encrypt, ghostscript for PDF/A. It warns that qpdf merges and gs PDF/A drop Chromium's tag tree. Chosen over a Gotenberg service (session Q1).
+- Session page notes keep their new lines
+  The note field on a task or card is a growing textarea instead of a one-line input, so a pasted multi-line note (a review's comments) keeps its new lines, shows them under the card, and clears its item once sent. Enter keeps the note, Shift+Enter breaks the line.
+
 ## 1.0.166
 
 - The session page's and the board's tooltips wait 750 ms of hover
