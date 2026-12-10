@@ -72,7 +72,7 @@ A few lines of plain markdown: what the reader needs beyond the headline and the
 
 ## The plan
 
-The session keeps its plan in `plan`, in the directory `session-page` prints: its steps, one line each, which the page's tasks draw in the order the user should look at them. Write it once the work has more than one step, and update it when a step starts, ends or comes to wait on a question: a line a step, never a log of the work.
+The session keeps its plan in `plan`, in the directory `session-page` prints: its steps, one line each, which the page's tasks draw in the order the user should look at them. Write it once the work has more than one step, and update it when a step starts, ends or comes to wait on a question.
 
 ```
 wait  Prototype the new top of the session page | waits Q12 Q13 | see agent/show/top/index.html
