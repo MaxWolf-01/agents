@@ -28,7 +28,7 @@ The spec reaches the reviewers as a file: write a fetched issue body or pasted t
 
 ### 3. What binds the review
 
-The script gathers the standards sources by what the diff touches, and the prompt it writes for each reviewer records which ones bound this review. Two are this skill's own: [`SMELLS.md`](SMELLS.md), the **smell baseline**, which the standards pass applies to every diff even when the repo documents nothing; and [`TEST-SMELLS.md`](TEST-SMELLS.md), the **test-smell baseline**, read by the tests reviewer, or by read where no tests reviewer runs. The standards pass checks a glossary entry or an ADR the diff touches against its format, because its author reads it through the mechanism it has just settled, and only the reviewer reads it cold.
+The script gathers the standards sources by what the diff touches, and the prompt it writes for each reviewer records which ones bound this review. Two are this skill's own: [`SMELLS.md`](SMELLS.md), the **smell baseline**, which the standards pass applies to every diff even when the repo documents nothing; and [`TEST-SMELLS.md`](TEST-SMELLS.md), the **test-smell baseline**, read by the tests reviewer, or by read where no tests reviewer runs.
 
 ### 4. Run the reviewers
 
@@ -50,7 +50,7 @@ Read the reports, each pass of read's on its own, since one ranked list would le
 
 - **Fixed**: a follow-up commit carrying `Workflow-stage: review`, never an amend, so the commit's diff is the review's measurable effect. A bug is fixed once a run shows it: its failing test, which stays as its regression test, or the lightest run that can (a command and its output, a skill's step done as written). A fix corrects or removes.
 - **Filed**: worth acting on and not this commit's, so it becomes a proposed ticket (`/mx:tracker`): too large for it; a bug no run shows, with the steps that would; a fix that would add a guard, an abstraction or a test for behaviour the spec does not name; a module boundary.
-- **Declined**: the finding's premise is wrong, or the fix costs more than the finding is worth, and the entry says which. It goes, anchored, in the `Assumptions` block of the caller's closing comment (`` - A7 `src/importer.py:118`: the finding, and why it stands ``; ids continue from the highest already in the ticket, the id rule of the worker contract, [`worker-prompt.md`](../dispatch/worker-prompt.md)), so the ticket's review page projects it onto its line, and the landing shows it to the user when it is theirs to rule on (`/mx:dispatch`).
+- **Declined**: the finding's premise is wrong, or the fix costs more than the finding is worth, and the entry says which. It goes, anchored, in the `Assumptions` block of the caller's closing comment (in the form and with the ids the worker contract gives an assumption, [`worker-prompt.md`](../dispatch/worker-prompt.md)), so the ticket's review page projects it onto its line, and the landing shows it to the user when it is theirs to rule on (`/mx:dispatch`).
 
 Two callers hold no ticket. A bare "review this branch" anchors its declines and its index on the review page as notes. A review of a branch the caller does not own, an incoming PR, delivers every finding where the review is happening, in the PR's comments or the reply: nothing there is the caller's to fix, so every finding is one of the user's calls.
 

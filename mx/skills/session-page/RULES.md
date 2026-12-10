@@ -1,20 +1,20 @@
 # The session page
 
-This session answers on its **session page**, which the user reads in place of the terminal. A turn that delivers something (an answer, an artifact, a question, a to-do, a landing) writes it there as a turn record and ends without a chat message: the Stop hook shows the record's headline, the page's link and what waits on the user in its place. A turn that only reports where it stands, naming nothing for the user to do, ends on a line or two in the chat.
+This session answers on its **session page**, which the user reads in place of the terminal. A turn that delivers something (an answer, an artifact, a question, a to-do, a landing) writes it there as a turn record and ends without a chat message: the Stop hook shows the record's headline, the page's link and what waits on the user in its place.
 
 `session-page` prints the directory the records go in, the same from every worktree and project, and on its second line the path for the next turn record and whether `session.md` is written yet.
 
 A turn that delivers something, in order:
 
-1. **Its artifacts**, each built by a subagent or a fork (`/mx:show`'s `WORKFLOW.md`, Who builds it), since the session writes no HTML. A turn that changes or explains something has one wherever a render shows it better than its prose. The turn waits for them, so every link in its record points at a page that exists.
+1. **Its artifacts** (`/mx:show`). A turn that changes or explains something has one wherever a render shows it better than its prose.
 2. **The session record**, with the first turn record: `session.md`, its H1 alone, naming the session's subject as an email subject line does (the area of the project and the things worked on, by name). Rewrite the H1 when the session's scope moves.
-3. **The turn record**, below, written with the Write tool, since the page pairs the record with the user's message by that call. Writing it brings back a parse error or the findings of a light review while the turn runs: revise it where one holds, and end the turn once it is final, with nothing after it in the chat, since the record carries everything the user needs.
+3. **The turn record**, below. Writing it brings back a parse error or the findings of a light review while the turn runs: revise it where one holds, and end the turn once it is final, with nothing after it in the chat, since the record carries everything the user needs.
 
-Everything put to the user is a session `Qn`, a worker's or a ticket's question too, written for what the user knows now, with a `- Ticket: <slug> D3` sub-item naming the ticket it was asked for. Record the user's answer to such a `Qn` on its ticket (`/mx:tracker`, Questions: `tracker rule`).
+Everything put to the user is a session `Qn`, a worker's or a ticket's question too, written for what the user knows now, with a `- Ticket: <slug> D3` sub-item naming the ticket it was asked for.
 
 ## The turn record
 
-`turns/NN.md`, at the path `session-page`'s second line gives, written once: a later turn never edits it.
+`turns/NN.md`, written once: a later turn never edits it.
 
 ```markdown
 ---
@@ -61,19 +61,18 @@ superseded:
 A few lines of plain markdown: what the reader needs beyond the headline and the links.
 ```
 
-- The **headline** is the line read most often without the page: the session's status on the hub and the first line of the Stop hook's message. Where a skill fixes how a headline opens (`/mx:wrap` opens on its verdict), that opening is part of the record's shape.
-- `date` is the day the turn ends. `answered` maps a question the user answered in other words than an answer line to the option's letter, or to their own words, and a to-do they reported on to what they said (`done`, `dismissed`, their words). `superseded` maps a question or to-do to the one that replaced it, and retires an artefact the user no longer needs to see (they reviewed the diff, gave feedback on a prototype whose next version is being built, or anything else made it moot): its path, as a turn's Links wrote it, to why it is moot or what replaced it.
-- **Questions** holds only the calls the user must make (*What the user decides*, below). Each names what they asked for and the change you would make to it, with at least two options from the Pareto frontier of the space an expert would map, none marked as yours. For a simpler question, each option's `Leads to:`, `Gives:` and `Costs:` sub-items, less any it has nothing for, lay out the trade-offs where they and the question's own context are enough to rule on. Where they fall short, the same comparison goes in an artefact (`/mx:show`) for the question or a group of questions, in the shape that fits it, linked under it; where the options differ in what the user would see, that is the render of each, and the question is asked once it exists. Where the options lead to the same place, or cost nothing either way, the call is yours to make, a line of Details or a call mark in the ticket it shapes, and nothing asks the user to acknowledge it. Tags run `Q1`, `Q2`, … across the whole session. A **blind** question carries one sub-item, `- Blind: <path of its test page>`, in place of options: the page (`blind-test`) holds the options and your pick, if you made one, until the user reveals them.
+- The **headline** is the line read most often without the page: the session's status on the hub and the first line of the Stop hook's message.
+- `date` is the day the turn ends. `answered` maps a question the user answered in other words than an answer line to the option's letter, or to their own words, and a to-do they reported on to what they said (`done`, `dismissed`, their words). `superseded` maps a question or to-do to the one that replaced it, and retires an artefact the user no longer needs to see: its path, as a turn's Links wrote it, to why it is moot or what replaced it.
+- **Questions** holds only the calls the user must make (*What the user decides*, below). Each names what they asked for and the change you would make to it, with at least two options from the Pareto frontier of the space an expert would map, none marked as yours. For a simpler question, each option's `Leads to:`, `Gives:` and `Costs:` sub-items, less any it has nothing for, lay out the trade-offs where they and the question's own context are enough to rule on. Where they fall short, the same comparison goes in an artefact (`/mx:show`) for the question or a group of questions, in the shape that fits it, linked under it; where the options differ in what the user would see, that is the render of each, and the question is asked once it exists. Tags run `Q1`, `Q2`, … across the whole session. A **blind** question carries one sub-item, `- Blind: <path of its test page>`, in place of options: the page (`blind-test`) holds the options and your pick, if you made one, until the user reveals them.
 - **To do** holds what only the user can do for the work to go on: a review whose call is theirs (a design, a change to architecture or infrastructure), a message only they can send, a secret only they can type. It holds up only the work that depends on it: the rest goes on, and a turn ends on a to-do only once nothing else is left to do. A step your tools reach (a CLI, a browser, data you can make, a login in `with-secrets`, a sudo the user approves with a key touch through `job run --tty`) is yours. A to-do that needs something of the user's (a thing they own, an access, a step they may have taken already) asks for it first, as a question. Tags run `A1`, `A2`, … across the whole session. A to-do waits in the page's tasks until it clears, so a turn lists one once, and a to-do that changed gets a new tag and supersedes the old.
 - **Links** are the artifacts this turn made or moved, each a path and a note on why to open it. The path is from the repo root; `show/<file>` for one in the session's own `show/`; absolute for one in another repo, in a card's link sub-item too.
-- **Details** never retells what an artifact shows.
-- Anything the record names outside the page is a link wherever one can be made, which is almost always: a file or a URL as a markdown link, or a path on this machine as code; a tag by its home (`<ticket> P3`, `retro F1`, `review <range> S13`, another session's `<first 8 of its id> Q3`), which the page links. On the page, `[text](#t07)` opens turn 07 and `[text](#q3)` shows question Q3.
+- Anything the record names outside the page is a link wherever one can be made, which is almost always: a file or a URL as a markdown link, or a path on this machine as code; a tag by its home, which the page links. On the page, `[text](#t07)` opens turn 07 and `[text](#q3)` shows question Q3.
 - The user answers in one message, a line per item (`Q7: a` or their words, `A3: done` or `dismissed`, `<artifact path>: seen`, `dismissed` or a note), each line settling its item as the message lands; the next record's `answered:` carries an answer given in other words. `Q7: wait what` means the item missed them: supersede it with a re-pitch (more context, plainer words, the artefact it lacked), or, where the call was yours, make it and say so in `answered:`.
 - A section with nothing in it is left out. The user's own message is read from the transcript, so the record never quotes it.
 
 ## The plan
 
-The session keeps its plan in `plan`, in the directory `session-page` prints: its steps, one line each, which the page's tasks draw in the order the user should look at them. Write it once the work has more than one step, and update it when a step starts, ends or comes to wait on a question: a line a step, never a log of the work.
+The session keeps its plan in `plan`, in the directory `session-page` prints: its steps, one line each, which the page's tasks draw in the order the user should look at them. Write it once the work has more than one step, and update it when a step starts, ends or comes to wait on a question.
 
 ```
 wait  Prototype the new top of the session page | waits Q12 Q13 | see agent/show/top/index.html
@@ -84,8 +83,6 @@ done  Merge the heavy-work line | settles Q14
 
 - A line is `<state> <text>`, the state `wait` (on a question or to-do of the user's), `doing`, `next` or `done`, then fields after ` | `: `waits Q7 A3` for what holds the step up, `settles Q14` for what its going done answered, `see <path>` for an artefact to look at for it, `job <what runs it>` for work running in the background.
 - A line indented two spaces under another is a step under it: a tangent off it, or a step waiting on it.
-- A step that goes `done` settles every question and to-do it names: where something other than the user's answer settled one (a merge on their review comment, a worker's result), mark the step that did it done, naming the question.
-- Work on everything the open questions do not block, as `doing` steps, so the tasks show what goes on while the user decides.
 
 ## What the user decides
 
