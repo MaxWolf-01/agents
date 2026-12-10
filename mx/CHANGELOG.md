@@ -1,3 +1,8 @@
+## 1.0.168
+
+- A plan step's long job label no longer runs over the step's words
+  The session page's tasks column drew a plan step's `job` label on the step's row and never wrapped it, so a long one squeezed the step's words to one per line and was drawn over them. The label now sits on its own line under the words and wraps anywhere.
+
 ## 1.0.167
 
 - The pdf skill's chromium launch carries its run
