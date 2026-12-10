@@ -280,14 +280,17 @@ def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path) -> 
 
 def test_a_bare_run_without_its_own_system_prompt_is_refused(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
-    done = model_runs(tmp_path, "run", "--site", "clawd", "--bare", "--", "claude", "-p", "ping", "--model", "haiku")
-    assert done.returncode == 1 and "--system-prompt" in done.stderr
-    assert not (tmp_path / "argv").exists(), "claude never started"
+    for keeps_the_default in ([], ["--append-system-prompt", "Answer in one word."]):
+        done = model_runs(tmp_path, "run", "--site", "clawd", "--bare", "--", "claude", "-p", "ping", *keeps_the_default)
+        assert done.returncode == 1 and "--system-prompt" in done.stderr
+        assert not (tmp_path / "argv").exists(), "claude never started"
+    assert model_runs(tmp_path, "run", "--site", "clawd", "--bare", "--", "claude", "-p", "ping",
+                      "--system-prompt=Answer in one word.").returncode == 0, "claude takes the option's = form too"
 
 
 @pytest.mark.full_path
 def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_no_session(tmp_path: Path) -> None:
-    """P1 of the bare-model-calls ticket, against the claude on PATH, which costs one haiku call.
+    """P1 of bare-model-calls-strip-claude-in-one-place, against the claude on PATH, which costs one haiku call.
     Run it on each new claude: a kind of customisation the flags miss shows up in the init event."""
     real = shutil.which("claude")
     if real is None:

@@ -20,7 +20,7 @@
 #           --json prints claude's own result object instead of the answer
 #           text, for a caller that reads the session id or the cost itself.
 #           --bare adds the flags `bare` prints, for a call that wants one
-#           answer and none of Claude Code: the command line has to carry
+#           answer and no tools, settings or plugins: the command line has to carry
 #           its own --system-prompt, since Claude Code's default one is
 #           written for a session with tools.
 #           A run that ends without a result (killed, crashed, cut off) still
@@ -32,9 +32,10 @@
 #           caller once claude has ended, not as it is written.
 #   bare    prints, one per line, the flags that make a claude command line
 #           bare: no tool, setting, plugin, hook, MCP server, skill, slash
-#           command, CLAUDE.md or saved session. Each names what to load
-#           (nothing) or turns every customisation off, so a kind of either
-#           that a later Claude Code adds stays out too. For a caller that
+#           command, CLAUDE.md or saved session. --tools "" and
+#           --setting-sources "" name what to load, and --safe-mode turns
+#           every customisation off, so a tool or customisation a later
+#           Claude Code adds stays out too. For a caller that
 #           runs claude where this script is not, such as another host.
 #   pull    appends the lines a worker host's log holds that this one does
 #           not, by id, reading the same path there over ssh.
@@ -134,7 +135,7 @@ run() {
     [ $# -gt 0 ] || die "run takes the claude command line after --"
     if [ -n "$bare" ]; then
         local own= a
-        for a in "$@"; do [ "$a" = --system-prompt ] && own=1; done
+        for a in "$@"; do case $a in --system-prompt|--system-prompt=*) own=1 ;; esac; done
         [ -n "$own" ] || die "a --bare run takes its own --system-prompt: Claude Code's default one is written for a session with tools"
         set -- "$@" "${BARE[@]}"
     fi
