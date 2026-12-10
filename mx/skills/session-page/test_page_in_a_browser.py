@@ -490,6 +490,10 @@ with sync_playwright() as pw:
                   note: shown[0] ? shown[0].querySelector("[data-act=note]").dataset.tip : null,
                   shown: shown.map((x) => x.dataset.handle), staged: [...t.querySelectorAll(".t-row.st")].map((x) => x.dataset.handle),
                   badge: t.querySelector(".rv b")?.textContent ?? "", scroll: t.scrollTop, inBand: t.contains(document.activeElement)} })()'''
+        # the row in focus, its wait-what button, and the open card's staged line
+        STAGED = '''(() => { const r = document.querySelector("#open-questions .t-row.at"), c = document.querySelector("#card-dialog:not([hidden]) .card:not([hidden])")
+          return {row: r?.dataset.handle ?? null, waitWhat: !!r?.querySelector("[data-act=wait].on"),
+                  card: c ? c.id : null, staged: c && !c.querySelector(".staged").hidden ? c.querySelector(".staged").textContent : null} })()'''
         try:
             context, page = open_page(1280, 900, f"http://127.0.0.1:{server.server_address[1]}/{args['tab']}")
             # the frame's script runs as it parses; its load waits on fonts, which the page cache answers for the tab alone
@@ -499,8 +503,10 @@ with sync_playwright() as pw:
             out["loaded"] = inner.evaluate(SHOWN)
             if args.get("send"):
                 inner.focus("#open-questions")
+                out["steps"] = []
                 for key in args["keys"]:
-                    page.keyboard.press(key)
+                    page.keyboard.type(key[5:]) if key.startswith("type:") else page.keyboard.press(key)
+                    out["steps"].append(inner.evaluate(STAGED))
                 out["typed"] = inner.evaluate("document.querySelector('#review pre').textContent")
                 out["reviewing"] = inner.evaluate("window.waitingReviewing()")  # what the box's Enter asks before it sends
                 page.evaluate("window.words = 'and go on'")
@@ -1279,6 +1285,24 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     assert (after["shown"], after["staged"], after["row"], after["badge"]) == (
         ["A1", "agent/show/lint/texts.html", "agent/show/lint/diff.html"], ["A1"], "A1", "1"), after
     assert after["inBand"] and after["scroll"] == 0, after
+
+
+def test_w_sends_wait_what_for_a_question_a_to_do_and_an_artefact(waiting_page: Path) -> None:
+    """session-page-wait-what-key#P1 at the page's seam with the hub tab: w stages `wait what` on the item in focus, over a
+    pick or a seen mark, the open card shows it, u clears it, and a note typed on the item goes on its line. The batch
+    the send carries holds Q1's and the artefact's lines; the hub's send leaves out A1's, as it does in every framed run."""
+    keys = ["]", "a", "w", "Enter", "n", "type:the options read the same", "Enter", "Escape",
+            "]", "w", "u", "w", "]", "s", "w", "r"]
+    seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "seen": [], "sent": {}}),
+                 send=True, keys=keys)
+    steps = dict(zip(range(len(keys)), seen["steps"]))
+    assert (steps[2]["row"], steps[2]["waitWhat"]) == ("Q1", True), steps[2]
+    assert steps[3]["card"] == "q1" and steps[3]["staged"] == "staged: wait what", steps[3]
+    assert steps[6]["staged"] == "staged: wait what · note: the options read the same", steps[6]
+    assert [(steps[n]["row"], steps[n]["waitWhat"]) for n in (9, 10, 11)] == [("A1", True), ("A1", False), ("A1", True)]
+    assert (steps[14]["row"], steps[14]["waitWhat"]) == ("agent/show/lint/texts.html", True), steps[14]
+    assert seen["typed"] == "Q1: wait what, the options read the same\nA1: wait what\nagent/show/lint/texts.html: wait what\n\nand go"
+    assert seen["sent"] == "Q1: wait what, the options read the same\nagent/show/lint/texts.html: wait what\n\nand go on", seen["sent"]
 
 
 def test_a_change_staged_in_another_browser_shows_without_a_reload_and_leaves_a_note_being_typed(waiting_page: Path) -> None:
