@@ -508,6 +508,7 @@ with sync_playwright() as pw:
                 for key in args["keys"]:
                     page.keyboard.type(key[5:]) if key.startswith("type:") else page.keyboard.press(key)
                     out["steps"].append(inner.evaluate(STAGED))
+                inner.wait_for_function("window.waitingReviewing()", timeout=10000)  # the last key opens the review
                 out["typed"] = inner.evaluate("document.querySelector('#review pre').textContent")
                 out["reviewing"] = inner.evaluate("window.waitingReviewing()")  # what the box's Enter asks before it sends
                 page.evaluate("window.words = 'and go on'")
