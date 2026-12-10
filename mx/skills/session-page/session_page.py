@@ -1144,7 +1144,7 @@ def read_links(path: Path, start: int, text: str) -> tuple[Link, ...]:
 # `Q7: a`, `A3: done`, a note after a comma.
 ANSWER_LINE = re.compile(rf"^({TAG.pattern}): *(\S.*?)\s*$", re.M)
 # An answer line's value that says the item missed the user, which leaves it waiting for the agent to say it again (RULES.md).
-MISSED = re.compile(r"wait what\b")
+MISSED = re.compile(r"(?i:wait what)\b")
 
 
 def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: tuple[PlanStep, ...] = ()) -> dict[str, Settled]:

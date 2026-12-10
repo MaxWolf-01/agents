@@ -996,11 +996,11 @@ def test_a_line_of_the_users_message_in_the_pages_form_settles_its_item(tmp_path
 
 
 def test_a_wait_what_line_leaves_its_item_waiting(tmp_path: Path) -> None:
-    """session-page-wait-what-key#P2: `wait what` on a question, a to-do or an artefact, a note after it or not, says
-    the item missed the user, so it waits for the agent to say it again; the same message's other lines settle theirs."""
+    """session-page-wait-what-key#P2: `wait what` on a question, a to-do or an artefact, a note after it or not, and
+    typed in capitals too, says the item missed the user, so it waits for the agent to say it again; the same message's other lines settle theirs."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     write_transcript(transcript, ["Lint the repo", "Reword the message",
-                                  "Q1: wait what, the options read the same\nA3: wait what\nagent/show/lint/texts.html: wait what\n"
+                                  "Q1: wait what, the options read the same\nA3: Wait what\nagent/show/lint/texts.html: wait what\n"
                                   "https://github.com/HELFERLINE/devops/issues/2: seen"])
     v = view_of(directory, transcript)
     assert waiting(v) == ["Q1"] and [d.handle for _, d in v.todos] == ["A3"]
