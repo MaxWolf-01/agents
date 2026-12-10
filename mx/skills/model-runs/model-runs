@@ -21,8 +21,8 @@
 #           text, for a caller that reads the session id or the cost itself.
 #           --bare adds the flags `bare` prints, for a call that wants one
 #           answer and none of Claude Code: the command line has to carry
-#           its own --system-prompt (or --system-prompt-file), since Claude
-#           Code's default one is written for a session with tools.
+#           its own --system-prompt, since Claude Code's default one is
+#           written for a session with tools.
 #           A run that ends without a result (killed, crashed, cut off) still
 #           gets its line: `end` says `no result`, `tokens` are summed from
 #           the messages that did arrive, `cost_usd` is null, and `printed`
@@ -134,7 +134,7 @@ run() {
     [ $# -gt 0 ] || die "run takes the claude command line after --"
     if [ -n "$bare" ]; then
         local own= a
-        for a in "$@"; do [[ $a == --system-prompt || $a == --system-prompt-file ]] && own=1; done
+        for a in "$@"; do [ "$a" = --system-prompt ] && own=1; done
         [ -n "$own" ] || die "a --bare run takes its own --system-prompt: Claude Code's default one is written for a session with tools"
         set -- "$@" "${BARE[@]}"
     fi
