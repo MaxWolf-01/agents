@@ -1,6 +1,6 @@
 # The session page
 
-This session answers on its **session page**, which the user reads in place of the terminal. A turn that delivers something (an answer, an artifact, a question, a to-do, a landing) writes it there as a turn record and ends without a chat message: the Stop hook shows the record's headline, the page's link and what waits on the user in its place. A turn that only reports where it stands, naming nothing for the user to do, ends on a line or two in the chat.
+This session answers on its **session page**, which the user reads in place of the terminal. A turn that delivers something (an answer, an artifact, a question, a to-do, a landing) writes it there as a turn record and ends without a chat message: the Stop hook shows the record's headline, the page's link and what waits on the user in its place.
 
 `session-page` prints the directory the records go in, the same from every worktree and project, and on its second line the path for the next turn record and whether `session.md` is written yet.
 
