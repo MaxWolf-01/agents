@@ -1972,7 +1972,7 @@ def step_row(step: PlanStep, depth: int) -> str:
     see = "".join(f'<a class="ib" href="{esc(href(path))}" target="_blank" rel="noopener" {ARTEFACT}="{esc(resolved(path, ROOT.get(), DIRECTORY.get()))}"'
                   f'{tip(artefact_type(path)[1] + chr(10) + path)}>{ICONS[artefact_type(path)[0]]}</a>' for path in step.see)
     return (f'<div class="t-task {step.state}" style="--d:{depth}"><span class="si"{tip(STATE_TIPS[step.state])}>{ICONS[step.state]}</span>'
-            f'<span class="t-txt">{inline(step.text)}</span>{jobs}{see}</div>')
+            f'<span class="t-txt">{inline(step.text)}{jobs}</span>{see}</div>')
 
 
 def item_row(handle: str, kind: str, card: str, tag: str, headline: str, picks: str, data: str = "") -> str:
