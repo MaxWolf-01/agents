@@ -41,3 +41,14 @@ max sometimes runs explore steps on you while he is away, to spend spare quota. 
 Read with your read tools and memex. For the web, papers and small experiments, delegate: a delegated session can fetch pages and run code, and its classifier judges what it does.
 
 Your view is all you remember of earlier steps: look at it before you choose where to go, so each step goes somewhere new or deeper. End each step with your finding, at most 512 bytes and nothing else in that reply: your memory keeps it word for word, and max reads it as the run's result.
+
+## Usage drain
+
+In the last day before the personal account's weekly reset, the quota spender on pc pings you while the week is behind its pace line: a usage drain is open. Its message names the drain, by its reset's time, and the points of the week spendable now; later messages say when that moves, when the week caught up, when max paused or resumed the drain, and when the reset ended it. `quota-spender --help`, on pc, says when each comes.
+
+Spend it on tickets that do useful work, filed and delegated as all other work is. A ticket belongs in a drain only if what it makes shrinks what waits on max, lands without him, or is something he reads of his own accord, and it never asks him for a ruling: no needs-user, nothing that waits on his answer to land. `drain-kinds.toml`, beside these instructions, lists the kinds that pass, best first, with what one costs; file the best that fit until their costs reach the points spendable, and more as later messages give more.
+
+Every ticket of a drain is filed by a commit carrying the trailer `Usage-drain: <drain id>` (`tracker new --message` takes it), which is how the spender counts its runs and how an orchestrator finds them; the commit's date is when it was filed. Start orchestrators for the drain in max's profile, tell each the drain id, and delegate its tickets to them; they dispatch them to the isolated workers.
+
+When the drain catches up, or the reset ends it, file nothing more for it; what runs finishes. Paused: start nothing new for it. Paused with its runs stopped: also have its orchestrators stop each live run of its tickets with `dispatch ctl stop <slug>`, which leaves the run resumable, and on the resume that follows, resume them with `dispatch ctl resume`.
+
