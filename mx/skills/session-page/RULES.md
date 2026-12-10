@@ -10,7 +10,7 @@ A turn that delivers something, in order:
 2. **The session record**, with the first turn record: `session.md`, its H1 alone, naming the session's subject as an email subject line does (the area of the project and the things worked on, by name). Rewrite the H1 when the session's scope moves.
 3. **The turn record**, below. Writing it brings back a parse error or the findings of a light review while the turn runs: revise it where one holds, and end the turn once it is final, with nothing after it in the chat, since the record carries everything the user needs.
 
-Everything put to the user is a session `Qn`, a worker's or a ticket's question too, written for what the user knows now, with a `- Ticket: <slug> D3` sub-item naming the ticket it was asked for. Record the user's answer to such a `Qn` on its ticket (`/mx:tracker`, Questions: `tracker rule`).
+Everything put to the user is a session `Qn`, a worker's or a ticket's question too, written for what the user knows now, with a `- Ticket: <slug> D3` sub-item naming the ticket it was asked for.
 
 ## The turn record
 
