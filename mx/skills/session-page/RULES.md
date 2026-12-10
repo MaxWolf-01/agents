@@ -14,7 +14,7 @@ Everything put to the user is a session `Qn`, a worker's or a ticket's question 
 
 ## The turn record
 
-`turns/NN.md`, at the path `session-page`'s second line gives, written once: a later turn never edits it.
+`turns/NN.md`, written once: a later turn never edits it.
 
 ```markdown
 ---
