@@ -28,7 +28,7 @@ The spec reaches the reviewers as a file: write a fetched issue body or pasted t
 
 ### 3. What binds the review
 
-The script gathers the standards sources by what the diff touches, and the prompt it writes for each reviewer records which ones bound this review. Two are this skill's own: [`SMELLS.md`](SMELLS.md), the **smell baseline**, which the standards pass applies to every diff even when the repo documents nothing; and [`TEST-SMELLS.md`](TEST-SMELLS.md), the **test-smell baseline**, read by the tests reviewer, or by read where no tests reviewer runs. The standards pass checks a glossary entry or an ADR the diff touches against its format, because its author reads it through the mechanism it has just settled, and only the reviewer reads it cold.
+The script gathers the standards sources by what the diff touches, and the prompt it writes for each reviewer records which ones bound this review. Two are this skill's own: [`SMELLS.md`](SMELLS.md), the **smell baseline**, which the standards pass applies to every diff even when the repo documents nothing; and [`TEST-SMELLS.md`](TEST-SMELLS.md), the **test-smell baseline**, read by the tests reviewer, or by read where no tests reviewer runs.
 
 ### 4. Run the reviewers
 
