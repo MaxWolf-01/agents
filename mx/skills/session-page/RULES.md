@@ -6,7 +6,7 @@ This session answers on its **session page**, which the user reads in place of t
 
 A turn that delivers something, in order:
 
-1. **Its artifacts** (`/mx:show`). A turn that changes or explains something has one wherever a render shows it better than its prose. The turn waits for them, so every link in its record points at a page that exists.
+1. **Its artifacts** (`/mx:show`). A turn that changes or explains something has one wherever a render shows it better than its prose.
 2. **The session record**, with the first turn record: `session.md`, its H1 alone, naming the session's subject as an email subject line does (the area of the project and the things worked on, by name). Rewrite the H1 when the session's scope moves.
 3. **The turn record**, below, written with the Write tool, since the page pairs the record with the user's message by that call. Writing it brings back a parse error or the findings of a light review while the turn runs: revise it where one holds, and end the turn once it is final, with nothing after it in the chat, since the record carries everything the user needs.
 
