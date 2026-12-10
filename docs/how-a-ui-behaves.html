@@ -129,6 +129,9 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
 .trow + .trow { border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); padding-top: 0.4rem; }
 .formrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.75rem; }
 .formrow .input { flex: 1 1 14rem; min-width: 0; }
+/* Holds the longest sheet, so the rules below stay still while either side steps through them */
+.stage { display: grid; align-content: start; gap: 0.75rem; min-height: 13rem; }
+.card p { max-width: 32rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .tip, .over, .scrollbox li, .button, .icon-button, .pill, .switch, .switch i, .chrome { transition: none !important; }
@@ -322,12 +325,34 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
   </section>
 
   <section class="rule" id="r7">
+    <p class="rule-text"><b>What is static stays static.</b> A control keeps its place when the content beside it changes length, so the hand finds it where it was: the changing part sits where it cannot push the control (below it, say) or is bounded (a fixed size, a scroll area).</p>
+    <div class="pair">
+      <div class="side">
+        <span class="v-meta label against">against the rule</span>
+        <p class="v-small muted do">Rate the sheets: click Next a few times without moving the pointer.</p>
+        <div class="stage">
+          <div class="card" id="r7-bad-card"></div>
+          <div class="cluster tight"><button class="button" id="r7-bad-prev" data-icon="left">Previous</button><button class="button" id="r7-bad-next" data-icon="right">Next</button><button class="button" id="r7-bad-comment" data-icon="comment">Comment</button><span class="v-meta out" id="r7-bad-out"></span></div>
+        </div>
+      </div>
+      <div class="side">
+        <span class="v-meta label follows">follows the rule</span>
+        <p class="v-small muted do">The same sheets, the buttons above them.</p>
+        <div class="stage">
+          <div class="cluster tight"><button class="button" id="r7-prev" data-icon="left" data-name="previous sheet" data-key="[" data-tip="Back to the sheet before this one.">Previous</button><button class="button" id="r7-next" data-icon="right" data-name="next sheet" data-key="]" data-tip="On to the next sheet; after the last, back to the first.">Next</button><button class="button" id="r7-comment" data-icon="comment" data-name="comment" data-key="m" data-tip="Leaves a note on this sheet for the curator.">Comment</button><span class="v-meta out" id="r7-out"></span></div>
+          <div class="card" id="r7-card"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="rule" id="r8">
     <p class="rule-text"><b>The page appears at once.</b> A slow part arrives when it is ready, in a place held for it, and a click or a key acts in the page before the server confirms it; where the server refuses, the page puts the thing back and says why.</p>
     <div class="pair">
       <div class="side">
         <span class="v-meta label against">against the rule</span>
         <p class="v-small muted do">Load it again and watch the star button; then click the star, and remove the first sheet, which is out on loan. The server takes over a second each time.</p>
-        <div class="mini" id="r7-bad">
+        <div class="mini" id="r8-bad">
           <div class="mini-head"><span class="v-meta">sheets</span>
             <button class="icon-button" data-icon="again" aria-label="load again" data-act="load"></button>
           </div>
@@ -338,7 +363,7 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
       <div class="side">
         <span class="v-meta label follows">follows the rule</span>
         <p class="v-small muted do">Load it again and watch the star button; then click the star, and remove the first sheet.</p>
-        <div class="mini" id="r7-good">
+        <div class="mini" id="r8-good">
           <div class="mini-head"><span class="v-meta">sheets</span>
             <button class="icon-button" data-icon="again" data-name="load again" data-key="w" data-tip="Fetches the list from the server again." data-act="load"></button>
           </div>
@@ -349,25 +374,25 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
     </div>
   </section>
 
-  <section class="rule" id="r8">
+  <section class="rule" id="r9">
     <p class="rule-text"><b>Focus always shows</b>, on everything Tab reaches.</p>
     <div class="pair">
       <div class="side">
         <span class="v-meta label against">against the rule</span>
         <p class="v-small muted do">Click into the field and press Tab twice: where is the focus?</p>
-        <div class="formrow nofocus"><input class="input" placeholder="a note on this list" aria-label="note"><button class="button" data-icon="save" data-say="r8-bad-out:note saved">Save</button></div>
-        <p class="v-meta out" id="r8-bad-out"></p>
+        <div class="formrow nofocus"><input class="input" placeholder="a note on this list" aria-label="note"><button class="button" data-icon="save" data-say="r9-bad-out:note saved">Save</button></div>
+        <p class="v-meta out" id="r9-bad-out"></p>
       </div>
       <div class="side">
         <span class="v-meta label follows">follows the rule</span>
         <p class="v-small muted do">Click into the field and press Tab twice. Ctrl+Enter in the field saves.</p>
-        <form class="formrow" id="r8-form"><input class="input" placeholder="a note on this list" aria-label="note"><button class="button" data-icon="save" data-name="save the note" data-key="ctrl ↵" data-nokey data-tip="Stores the note with the list. Ctrl+Enter does the same from inside the field.">Save</button></form>
-        <p class="v-meta out" id="r8-out"></p>
+        <form class="formrow" id="r9-form"><input class="input" placeholder="a note on this list" aria-label="note"><button class="button" data-icon="save" data-name="save the note" data-key="ctrl ↵" data-nokey data-tip="Stores the note with the list. Ctrl+Enter does the same from inside the field.">Save</button></form>
+        <p class="v-meta out" id="r9-out"></p>
       </div>
     </div>
   </section>
 
-  <section class="rule" id="r9">
+  <section class="rule" id="r10">
     <p class="rule-text"><b>The page works at 700px wide</b>: nothing scrolls sideways and nothing is cut off.</p>
     <div class="pair stacked">
       <div class="side">
@@ -416,6 +441,9 @@ const ICONS = {
   again: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
   star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>',
   save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+  left: '<path d="m15 18-6-6 6-6"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  comment: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   terminal: '<path d="m4 17 6-6-6-6M12 19h8"/>',
 }
 for (const el of document.querySelectorAll("[data-icon]"))
@@ -523,7 +551,29 @@ $("r6-jump").addEventListener("click", () => {
   requestAnimationFrame(() => requestAnimationFrame(() => li.classList.remove("landed")))
 })
 
-/* Rule 7: the server answers after 1.4s */
+/* Rule 7: the same sheets, their notes of different lengths */
+const CARDS = [
+  ["h-0114", "Silene acaulis", "Cushion on scree, 2050 m."],
+  ["h-0115", "Gentiana clusii", "On limestone turf below the Schiestlhaus, among Dryas and Carex firma. Flowers deep blue, the calyx teeth pressed to the tube, which tells it from G. acaulis at a glance. Two plants taken from a stand of some thirty; the rest left in flower."],
+  ["h-0120", "Dryas octopetala", "Mat on a north-facing ledge, in fruit."],
+  ["h-0131", "Saxifraga paniculata", "Rosettes in a crack of the summit rock, the leaf margins crusted white with lime. One flowering stem of three."],
+]
+const rater = (prefix) => {
+  let at = 0
+  const draw = () => {
+    const [no, name, note] = CARDS[at]
+    $(prefix + "card").innerHTML = `<p class="v-small"><span class="v-num">${no}</span> ${name}</p><p class="v-small muted">${note}</p>`
+    say(prefix + "out", "")
+  }
+  $(prefix + "prev").addEventListener("click", () => { at = (at + CARDS.length - 1) % CARDS.length; draw() })
+  $(prefix + "next").addEventListener("click", () => { at = (at + 1) % CARDS.length; draw() })
+  $(prefix + "comment").addEventListener("click", () => say(prefix + "out", `commenting on ${CARDS[at][0]}`))
+  draw()
+}
+rater("r7-bad-")
+rater("r7-")
+
+/* Rule 8: the server answers after 1.4s */
 const SERVER = 1400
 const mini = (id, good) => {
   const box = $(id), ol = box.querySelector(".mini-list"), star = box.querySelector("[data-act=star]"), out = box.querySelector(".out")
@@ -566,14 +616,14 @@ const mini = (id, good) => {
   })
 
 }
-mini("r7-bad", false)
-mini("r7-good", true)
+mini("r8-bad", false)
+mini("r8-good", true)
 
-/* Rules 8 and 9 */
+/* Rules 9 and 10 */
 const TABLE = [["h-0114", "Silene acaulis", "Caryophyllaceae", "2050 m", "1998-07-12"], ["h-0115", "Gentiana clusii", "Gentianaceae", "1840 m", "1998-07-12"], ["h-0120", "Dryas octopetala", "Rosaceae", "1910 m", "1998-07-19"]]
 for (const el of document.querySelectorAll(".sheets"))
   el.innerHTML = TABLE.map(([no, n, f, a, d]) => `<div class="trow v-small"><span class="v-num">${no}</span><span>${n}</span><span class="muted">${f}</span><span class="v-num">${a}</span><span class="v-num">${d}</span></div>`).join("")
-$("r8-form").addEventListener("submit", (e) => { e.preventDefault(); say("r8-out", "note saved") })
+$("r9-form").addEventListener("submit", (e) => { e.preventDefault(); say("r9-out", "note saved") })
 
 /* Keys: shown once Ctrl (Cmd) is held alone for 400 ms; any other key, a pointer press or the release hides them */
 let held
