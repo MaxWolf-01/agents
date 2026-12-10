@@ -1143,6 +1143,8 @@ def read_links(path: Path, start: int, text: str) -> tuple[Link, ...]:
 # A line of the user's message that answers an item of the page, in the form the page sends it:
 # `Q7: a`, `A3: done`, a note after a comma.
 ANSWER_LINE = re.compile(rf"^({TAG.pattern}): *(\S.*?)\s*$", re.M)
+# An answer line's value that says the item missed the user, which leaves it waiting for the agent to say it again (RULES.md).
+MISSED = re.compile(r"wait what\b")
 
 
 def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: tuple[PlanStep, ...] = ()) -> dict[str, Settled]:
@@ -1187,7 +1189,7 @@ def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: t
     written = {turn.number: turn.written for turn in turns}
     for at, text in sorted(messages, key=lambda m: m[0]):
         for tag, value in ANSWER_LINE.findall(text):
-            if tag in asked and tag not in settled and (written[asked[tag]] is None or written[asked[tag]] < at):
+            if tag in asked and tag not in settled and not MISSED.match(value) and (written[asked[tag]] is None or written[asked[tag]] < at):
                 settled[tag] = Settled("answered", value, None)
     for step in walk(plan):
         for tag in (*step.waits, *step.settles) if step.state == "done" else ():
@@ -1508,7 +1510,7 @@ def seen_since(looked: dict[str, datetime], path: str, turn: Turn) -> bool:
     return said is not None and (turn.written is None or said > turn.written)
 
 
-ARTEFACT_LINE = re.compile(r"^(\S+): *\S", re.M)
+ARTEFACT_LINE = re.compile(rf"^(\S+): *(?!{MISSED.pattern})\S", re.M)
 
 
 def looked_at(turns: list[Turn], messages: list[tuple[datetime, str]]) -> dict[str, datetime]:
