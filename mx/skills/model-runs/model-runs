@@ -2,7 +2,8 @@
 # One line per model run the workflow starts, and what those lines add up to.
 #
 # Usage: model-runs run --site <site> [--ticket <slug>] [--axis <axis>] [--attempt <n>]
-#                    [--range <a..b>] [--timeout <secs>] [--json] -- claude <args...>
+#                    [--range <a..b>] [--timeout <secs>] [--json] [--bare] -- claude <args...>
+#        model-runs bare
 #        model-runs pull <user@host>
 #        model-runs report [--since <YYYY-MM-DD>] [--repo <name>] [--site <site>] [--json]
 #        model-runs needs
@@ -18,6 +19,10 @@
 #           the line is still written and claude is not left running.
 #           --json prints claude's own result object instead of the answer
 #           text, for a caller that reads the session id or the cost itself.
+#           --bare adds the flags `bare` prints, for a call that wants one
+#           answer and none of Claude Code: the command line has to carry
+#           its own --system-prompt (or --system-prompt-file), since Claude
+#           Code's default one is written for a session with tools.
 #           A run that ends without a result (killed, crashed, cut off) still
 #           gets its line: `end` says `no result`, `tokens` are summed from
 #           the messages that did arrive, `cost_usd` is null, and `printed`
@@ -25,6 +30,12 @@
 #           even where claude exited 0, so what it printed instead of a
 #           result never passes for an answer. claude's stderr reaches the
 #           caller once claude has ended, not as it is written.
+#   bare    prints, one per line, the flags that make a claude command line
+#           bare: no tool, setting, plugin, hook, MCP server, skill, slash
+#           command, CLAUDE.md or saved session. Each names what to load
+#           (nothing) or turns every customisation off, so a kind of either
+#           that a later Claude Code adds stays out too. For a caller that
+#           runs claude where this script is not, such as another host.
 #   pull    appends the lines a worker host's log holds that this one does
 #           not, by id, reading the same path there over ssh.
 #   report  cost, time and runs per site, per ticket, per review axis and per
@@ -67,6 +78,9 @@ set -u
 
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
 
+# What `bare` prints and `run --bare` adds.
+BARE=(--safe-mode --setting-sources "" --strict-mcp-config --tools "" --disable-slash-commands --no-session-persistence)
+
 die() { echo "model-runs: $1" >&2; exit 1; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
 needs() { sed -n 's/^# Needs: //p' "${BASH_SOURCE[0]}" | tr ' ' '\n'; }
@@ -101,7 +115,7 @@ this_runs_share() {
 }
 
 run() {
-    local site= ticket= axis= attempt= range= timeout= json=
+    local site= ticket= axis= attempt= range= timeout= json= bare=
     while [ $# -gt 0 ]; do
         case $1 in
             --site)    site=${2:-};    shift 2 ;;
@@ -111,12 +125,19 @@ run() {
             --range)   range=${2:-};   shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
+            --bare)    bare=1; shift ;;
             --) shift; break ;;
             *) die "unknown argument to run: $1 (the claude command line goes after --)" ;;
         esac
     done
     [ -n "$site" ] || die "run takes --site <site>"
     [ $# -gt 0 ] || die "run takes the claude command line after --"
+    if [ -n "$bare" ]; then
+        local own= a
+        for a in "$@"; do [[ $a == --system-prompt || $a == --system-prompt-file ]] && own=1; done
+        [ -n "$own" ] || die "a --bare run takes its own --system-prompt: Claude Code's default one is written for a session with tools"
+        set -- "$@" "${BARE[@]}"
+    fi
     command -v "$1" > /dev/null || { echo "model-runs: $1 is not on PATH, so no run was started" >&2; exit 127; }
     # A standalone home-manager switch removes the profile's packages before
     # it installs the new set, so a run that ends in that gap finds no jq:
@@ -302,6 +323,7 @@ report() {
 
 case ${1:-} in
     run)    shift; run "$@" ;;
+    bare)   printf '%s\n' "${BARE[@]}" ;;
     pull)   shift; pull "$@" ;;
     report) shift; report "$@" ;;
     needs)  needs ;;

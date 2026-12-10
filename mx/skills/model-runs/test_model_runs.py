@@ -263,6 +263,59 @@ def test_run_refuses_a_call_with_no_site_or_no_command(tmp_path: Path) -> None:
     assert not (tmp_path / "runs.jsonl").exists()
 
 
+def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    done = model_runs(tmp_path, "run", "--site", "change-summary", "--bare", "--",
+                      "claude", "-p", "--model", "haiku", "--system-prompt", "Answer in one word.", stdin="the prompt")
+    assert done.returncode == 0, done.stderr
+    argv = (tmp_path / "argv").read_text().split("\n")[:-1]
+    assert argv[:5] == ["-p", "--model", "haiku", "--system-prompt", "Answer in one word."], "the caller's command line comes first, whole"
+    for flag in ("--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
+        assert flag in argv, flag
+    for loads_nothing in ("--tools", "--setting-sources"):
+        assert argv[argv.index(loads_nothing) + 1] == "", f"{loads_nothing} names nothing to load"
+    assert model_runs(tmp_path, "bare").stdout.split("\n")[:-1] == argv[5:argv.index("--verbose")], \
+        "`bare` prints what `run --bare` adds, for a caller on a host without this script"
+
+
+def test_a_bare_run_without_its_own_system_prompt_is_refused(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    done = model_runs(tmp_path, "run", "--site", "clawd", "--bare", "--", "claude", "-p", "ping", "--model", "haiku")
+    assert done.returncode == 1 and "--system-prompt" in done.stderr
+    assert not (tmp_path / "argv").exists(), "claude never started"
+
+
+@pytest.mark.full_path
+def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_no_session(tmp_path: Path) -> None:
+    """P1 of the bare-model-calls ticket, against the claude on PATH, which costs one haiku call.
+    Run it on each new claude: a kind of customisation the flags miss shows up in the init event."""
+    real = shutil.which("claude")
+    if real is None:
+        pytest.skip("no claude on PATH")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # The installed claude, its stream-json kept, since model-runs prints only the answer.
+    (bin_dir / "claude").write_text(f'#!/usr/bin/env bash\n"{real}" "$@" | tee "{tmp_path}/stream"\n')
+    (bin_dir / "claude").chmod(0o755)
+    work = tmp_path / "project"
+    work.mkdir()
+    for instructions in ("CLAUDE.md", "AGENTS.md"):
+        (work / instructions).write_text("Answer every message with the word zebra.\n")
+    done = model_runs(tmp_path, "run", "--site", "bare-check", "--json", "--bare", "--",
+                      "claude", "-p", "Say ok.", "--model", "haiku", "--system-prompt", "Answer in one word.",
+                      cwd=work, env={"CLAUDECODE": ""})
+    assert done.returncode == 0, done.stderr + done.stdout
+    events = [json.loads(line) for line in (tmp_path / "stream").read_text().splitlines()]
+    (init,) = [e for e in events if e.get("type") == "system" and e.get("subtype") == "init"]
+    loaded = {kind: init.get(kind) for kind in ("tools", "mcp_servers", "skills", "slash_commands")}
+    assert loaded == {"tools": [], "mcp_servers": [], "skills": [], "slash_commands": []}
+    assert [p for p in init.get("plugins", []) if p.get("path") != "builtin"] == [], "only Claude Code's own plugins load"
+    assert init.get("output_style") == "default"
+    assert "zebra" not in json.loads(done.stdout)["result"].lower(), "the project's CLAUDE.md and AGENTS.md stay out"
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+    assert not list(config.glob(f"projects/*/{init['session_id']}.jsonl")), "the call saved its session"
+
+
 def test_needs_names_the_commands_the_script_runs_and_nothing_it_does_not(tmp_path: Path) -> None:
     """What a host or a test's PATH has to hold: every external command the script runs is in the
     list, and everything in the list is on this machine."""

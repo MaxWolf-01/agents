@@ -76,10 +76,8 @@ def ask(model: str, effort: str, system: str, prompt: str, model_runs: Path = MO
     with tempfile.TemporaryDirectory() as empty:
         try:
             proc = subprocess.run(
-                [str(model_runs), "run", "--site", "change-summary", "--timeout", "600", "--",
-                 "claude", "-p", "--model", model, "--effort", effort, "--system-prompt", system,
-                 "--setting-sources", "", "--strict-mcp-config", "--tools", "",
-                 "--disable-slash-commands", "--no-session-persistence"],
+                [str(model_runs), "run", "--site", "change-summary", "--timeout", "600", "--bare", "--",
+                 "claude", "-p", "--model", model, "--effort", effort, "--system-prompt", system],
                 input=prompt, capture_output=True, text=True, timeout=timeout, cwd=empty,
                 # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the cache at the
                 # 5-minute rate, 1.25x input instead of the 1-hour 2x; one call, so nothing reads it later.

@@ -9,8 +9,9 @@ The launches are found by reading the files rather than running them: a Python l
 holds `claude` as its program, a shell statement (or a command in a markdown code span or fence)
 that runs `claude` with a flag after it. A launch is print mode when it carries `-p` or `--print`,
 or takes arguments this reading cannot see (`*args`, `"${common[@]}"`), and it states what it
-inherits when it carries `--setting-sources`, in its own text or in a shell array it expands. Test
-files are left out: their launches run a stub on PATH.
+inherits when it carries `--setting-sources`, in its own text or in a shell array it expands, or
+runs through `model-runs run --bare`, which adds the flags that load nothing. Test files are left
+out: their launches run a stub on PATH.
 """
 
 import ast
@@ -24,12 +25,14 @@ RULE = """\
 Every `claude` mx starts unattended names what it inherits from the machine it runs on with
 `--setting-sources`: "" for nothing, `project` for the project's own settings and AGENTS.md or CLAUDE.md.
 `--strict-mcp-config` keeps every MCP server out beside it, and the code-review reviewers' launch
-(mx/skills/code-review/review) is the whole pattern. These state nothing:"""
+(mx/skills/code-review/review) is the whole pattern. A call that wants one answer and no tools runs
+through `model-runs run --bare` instead. These state nothing:"""
 
 # What a `claude` followed by one of these runs is a command of its own, never a model.
 SUBCOMMANDS = {"--version", "-v", "--help", "-h", "plugin", "update", "mcp", "config", "doctor", "install"}
 PRINT = {"-p", "--print"}
 STATES = "--setting-sources"
+BARE = "--bare"  # before `claude`, an option of `model-runs run`
 WORD = re.compile(r"(?<![\w./$-])claude(?![\w.-])")
 EXPANDED = re.compile(r"\$\{(\w+)\[@\]\}")
 
@@ -38,7 +41,7 @@ EXPANDED = re.compile(r"\$\{(\w+)\[@\]\}")
 class Launch:
     path: Path
     line: int
-    states: bool  # carries --setting-sources
+    states: bool  # carries --setting-sources, or runs through `model-runs run --bare`
 
     def __str__(self) -> str:
         return f"  {self.path.relative_to(MX.parent) if self.path.is_relative_to(MX.parent) else self.path}:{self.line}"
@@ -78,12 +81,13 @@ def python_launches(path: Path, text: str) -> list[Launch]:
                    or (isinstance(item, ast.Name) and item.id in aliases)), None)
         if at is None:
             continue
+        before = [item.value for item in items[:at] if isinstance(item, ast.Constant)]
         after = [item.value for item in items[at + 1:] if isinstance(item, ast.Constant)]
         if after[:1] and after[0] in SUBCOMMANDS:
             continue
         unseen = any(isinstance(item, ast.Starred) for item in items[at + 1:])
         if unseen or PRINT & set(after):
-            found.append(Launch(path, node.lineno, STATES in after))
+            found.append(Launch(path, node.lineno, STATES in after or BARE in before))
     return found
 
 
@@ -122,7 +126,8 @@ def shell_launches(path: Path, text: str, commands: list[tuple[int, str]], menti
                 continue
             seen = " ".join([rest, *(arrays.get(name, "") for name in EXPANDED.findall(rest))])
             if PRINT & {w.strip("\"'") for w in seen.split()} or EXPANDED.search(rest):
-                found.append(Launch(path, line, STATES in seen))
+                bare = BARE in body[:m.start()].split()
+                found.append(Launch(path, line, STATES in seen or bare))
     return found
 
 
@@ -175,12 +180,14 @@ COMMAND = "claude"
 FLAGS = ["--setting-sources", ""]
 subprocess.run(["claude", "-p", "--model", "opus"])
 subprocess.run(["model-runs", "--", "claude", "-p", "--setting-sources", "", "--strict-mcp-config"])
+subprocess.run(["model-runs", "run", "--bare", "--", "claude", "-p", "--system-prompt", "x"])
+subprocess.run(["model-runs", "run", "--", "claude", "-p", "--bare"])
 subprocess.run([COMMAND, *args, "--model", "opus"])
 subprocess.run(["claude", "--version"])
 subprocess.run(["claude", "plugin", "list", "-p"])
 print(f"claude -p {x}")
 ''')
-    assert [(l.line, l.states) for l in launches(path)] == [(5, False), (6, True), (7, False)]
+    assert [(l.line, l.states) for l in launches(path)] == [(5, False), (6, True), (7, True), (8, False), (9, False)]
 
 
 def test_a_shell_launch_states_what_it_inherits_in_its_statement_or_the_arrays_it_expands(tmp_path: Path) -> None:
@@ -195,12 +202,13 @@ claude "${bare[@]}" < "$message"
 cmd=(bash model-runs run --
      claude -p --model "$model"
      --effort high)
+model-runs run --site s --bare -- claude -p --system-prompt "$system"
 version=$(claude --version 2> /dev/null)
 echo "spawn: claude update failed; $name runs on the claude this host has" >&2
 # claude -p in a comment
 claude --resume "$id"
 ''')
-    assert [(l.line, l.states) for l in launches(path)] == [(7, True), (8, False), (9, False)]
+    assert [(l.line, l.states) for l in launches(path)] == [(7, True), (8, False), (9, False), (12, True)]
 
 
 def test_markdown_mentions_are_not_launches_and_its_commands_are(tmp_path: Path) -> None:
