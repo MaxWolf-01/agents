@@ -995,6 +995,18 @@ def test_a_line_of_the_users_message_in_the_pages_form_settles_its_item(tmp_path
     assert "on second thought" in text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
 
 
+def test_a_wait_what_line_leaves_its_item_waiting(tmp_path: Path) -> None:
+    """session-page-wait-what-key#P2: `wait what` on a question, a to-do or an artefact, a note after it or not, and
+    typed in capitals too, says the item missed the user, so it waits for the agent to say it again; the same message's other lines settle theirs."""
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    write_transcript(transcript, ["Lint the repo", "Reword the message",
+                                  "Q1: wait what, the options read the same\nA3: Wait what\nagent/show/lint/texts.html: wait what\n"
+                                  "https://github.com/HELFERLINE/devops/issues/2: seen"])
+    v = view_of(directory, transcript)
+    assert waiting(v) == ["Q1"] and [d.handle for _, d in v.todos] == ["A3"]
+    assert [s.link.text for _, s in v.looks] == ["The six PR texts, reworded"]
+
+
 def test_a_question_leaves_the_top_once_the_plan_step_naming_it_is_done(tmp_path: Path) -> None:
     """what-waits-on-you-rethought, max's Q3: a question settled by what happened, a merge on his
     review comment, leaves once the plan step naming it goes done, with no answer line. While the

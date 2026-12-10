@@ -1143,6 +1143,8 @@ def read_links(path: Path, start: int, text: str) -> tuple[Link, ...]:
 # A line of the user's message that answers an item of the page, in the form the page sends it:
 # `Q7: a`, `A3: done`, a note after a comma.
 ANSWER_LINE = re.compile(rf"^({TAG.pattern}): *(\S.*?)\s*$", re.M)
+# An answer line's value that says the item missed the user, which leaves it waiting for the agent to say it again (RULES.md).
+MISSED = re.compile(r"(?i:wait what)\b")
 
 
 def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: tuple[PlanStep, ...] = ()) -> dict[str, Settled]:
@@ -1187,7 +1189,7 @@ def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: t
     written = {turn.number: turn.written for turn in turns}
     for at, text in sorted(messages, key=lambda m: m[0]):
         for tag, value in ANSWER_LINE.findall(text):
-            if tag in asked and tag not in settled and (written[asked[tag]] is None or written[asked[tag]] < at):
+            if tag in asked and tag not in settled and not MISSED.match(value) and (written[asked[tag]] is None or written[asked[tag]] < at):
                 settled[tag] = Settled("answered", value, None)
     for step in walk(plan):
         for tag in (*step.waits, *step.settles) if step.state == "done" else ():
@@ -1461,6 +1463,7 @@ KEYS = [
     ("d x", "on a to-do: done, dismissed"),
     ("o O s x", "on an artefact: open it, open it in a new tab, mark it seen, dismiss it; it leaves once the batch is sent"),
     ("n", "a note on the item in focus, from anywhere, or the answer in words where there is no option; Enter keeps it, Esc drops the edit"),
+    ("w", "on an item: wait what, something is off with it, and the agent says it again; a note says what, where you know"),
     ("u", "on an item: clear what is staged"),
     ("q", "fold or show the tasks"),
     ("Q", "fold or show the timeline"),
@@ -1508,7 +1511,7 @@ def seen_since(looked: dict[str, datetime], path: str, turn: Turn) -> bool:
     return said is not None and (turn.written is None or said > turn.written)
 
 
-ARTEFACT_LINE = re.compile(r"^(\S+): *\S", re.M)
+ARTEFACT_LINE = re.compile(rf"^(\S+): *(?!{MISSED.pattern})\S", re.M)
 
 
 def looked_at(turns: list[Turn], messages: list[tuple[datetime, str]]) -> dict[str, datetime]:
@@ -1874,6 +1877,7 @@ ICONS = {
     "fork": svg('<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/>'
                 '<path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>', 14),
     "calendar": svg('<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>', 14),
+    "what": svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
     "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
 }
 # What an artefact is, by its path, as its icon says: (the icon, its name in the tooltip).
@@ -1975,13 +1979,18 @@ def step_row(step: PlanStep, depth: int) -> str:
             f'<span class="t-txt">{inline(step.text)}{jobs}</span>{see}</div>')
 
 
+def wait_button() -> str:
+    """What sends "wait what" for an item: something is off with it, which RULES.md has the agent work out."""
+    return button("what", "w", "wait", "Wait what\nSomething is off with it, and the agent says it again. A note says what, where you know.")
+
+
 def item_row(handle: str, kind: str, card: str, tag: str, headline: str, picks: str, data: str = "") -> str:
     """One item of the tasks column: its tag, which opens its card, its headline, its note, and what
     picks an answer for it. Its height stays the same whatever has the focus."""
     return (f'<div class="t-row" data-handle="{esc(handle)}" data-kind="{kind}" data-card="{card}"{data}>'
             f'<a class="qt v-num" href="#{card}">{tag}</a><span class="t-h">{headline}</span>'
             f'<span class="t-acts">{button("note", "n", "note", "Add a note" + chr(10) + "n works from anywhere on the page.")}</span>'
-            f'<span class="t-pick">{picks}</span></div>')
+            f'<span class="t-pick">{picks}{wait_button()}</span></div>')
 
 
 def decide_row(turn: Turn, q: Question | TicketQuestion) -> str:
@@ -2010,7 +2019,7 @@ def look_row(turn: Turn, s: Shown) -> str:
             f'{button("x", "x", "dismissed", "Dismiss it" + chr(10) + "You need not look at it. It leaves this list when you send, and the agent is told.")}'
             f'<a class="ib" href="{esc(s.href)}" target="_blank" rel="noopener" aria-keyshortcuts="o" aria-label="open it"{tip("Open it" + chr(10) + "Nothing opens by itself.")}>{ICONS["open"]}</a></span>'
             f'<span class="t-pick"><button type="button" class="seen-btn" data-act="seen" aria-pressed="false" aria-keyshortcuts="s"'
-            f'{tip("Mark it seen" + chr(10) + "It leaves this list when you send, and the agent is told.")}>{ICONS["eye"]}<span>Mark seen</span></button></span></div>')
+            f'{tip("Mark it seen" + chr(10) + "It leaves this list when you send, and the agent is told.")}>{ICONS["eye"]}<span>Mark seen</span></button>{wait_button()}</span></div>')
 
 
 def strip_links(html_text: str) -> str:
@@ -2032,7 +2041,7 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     <h3 class="v-h2">{headline}</h3>
     <p class="v-meta from">{kind} · {meta}</p>
     <div class="card-body">{body}</div>
-    <p class="keys-row v-meta">{keys}<span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>
+    <p class="keys-row v-meta">{keys}<span><kbd>w</kbd> wait what</span><span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>
     <p class="staged v-small" hidden></p>
   </div>
 </article>"""
