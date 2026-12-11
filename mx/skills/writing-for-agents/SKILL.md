@@ -9,10 +9,10 @@ When the document is a skill, also read [`SKILL-MECHANICS.md`](SKILL-MECHANICS.m
 
 A **context pointer** is a reference in the agent's context that names material outside it and encodes the condition for reaching it: a skill's description, or a line in `AGENTS.md` naming a doc. The pointer's _wording_, not its target, decides when the agent reaches the material, and how reliably. A must-have target behind a weakly worded pointer is a variance bug: sharpen the wording first, and inline the material only if that fails.
 
-A pointer states what the material is and lists the **branches** that should trigger reaching it (a branch is a distinct case the document handles, so different runs take different paths through it). An always-loaded pointer costs on every turn, so prune it harder than the body:
+An always-loaded pointer costs on every turn, so prune it harder than the body:
 
 - **Front-load the leading word**: the pointer is where it triggers.
-- **One trigger per branch.** Synonyms that rename one branch collapse into one trigger.
+- **One trigger per branch**, a **branch** being a distinct case the document handles, so different runs take different paths through it. Synonyms that rename one branch collapse into one trigger.
 - **Cut identity the body already carries.**
 
 ## The two loads
