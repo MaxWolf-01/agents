@@ -1,6 +1,6 @@
 {
   "name": "mx",
-  "version": "1.0.168",
+  "version": "1.0.169",
   "description": "Agent workflow for multi-session work. File-based tickets, domain glossary and ADRs, research artefacts, session continuity.",
   "author": {
     "name": "MaxWolf-01"

@@ -1,3 +1,11 @@
+## 1.0.169
+
+- Nineteen audited skill rules cut or reworded
+  Seventeen of the nineteen changes max accepted on the rule audit's rating page (2026-12-10) are made: fifteen to mx/skills/session-page/RULES.md, which goes from 9,784 to 8,257 characters, and two to mx/skills/code-review/SKILL.md, from 6,070 to 5,787. Each cuts or shortens a rule another place already states or a hook already enforces.
+- Controls hold their place as content changes
+- Session page wait-what key
+- Session rules load where a page is read
+
 ## 1.0.168
 
 - A plan step's long job label no longer runs over the step's words
