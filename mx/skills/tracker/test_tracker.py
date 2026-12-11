@@ -3352,9 +3352,8 @@ def test_a_refusal_after_the_agent_branch_merged_says_that_merge_stands(split: P
     assert reached_in(agent, "ticket/lamp-ui", "main")
 
 
-def test_an_agent_branch_that_does_not_merge_is_aborted_and_refused_and_nothing_is_written(split: Path) -> None:
-    """`merge_agent`: a merge that stops is aborted, and refused, so the main checkout is left as it
-    was for the merge by hand the refusal asks for."""
+def test_an_agent_branch_that_does_not_merge_is_refused_and_nothing_is_written(split: Path) -> None:
+    """`merge_agent`: a merge that conflicts is refused, and the main checkout never held it."""
     agent = split / "agent"
     path = in_review(split, "one-flow")
     built(split, "ticket/one-flow", "main", "the flow")
@@ -3369,7 +3368,7 @@ def test_an_agent_branch_that_does_not_merge_is_aborted_and_refused_and_nothing_
 
     said = run(split, "land", "one-flow")
     assert said.code == 1 and "ticket/one-flow" in said.err and said.out == "", said.said
-    assert not git(agent, "status", "--porcelain") and tip(agent) == agent_tip, "the stopped merge is aborted"
+    assert not git(agent, "status", "--porcelain") and tip(agent) == agent_tip, "the main checkout never held the merge"
     assert path.read_text() == before
 
 

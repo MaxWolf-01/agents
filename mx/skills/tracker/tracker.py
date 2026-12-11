@@ -71,6 +71,7 @@ STATUSES, SIZES, PRIORITIES = get_args(Status), get_args(Size), get_args(Priorit
 FIELDS = get_args(Field)
 LIST_FIELDS = ("blocked-by", "repos", "diff", "gh", "reports")
 
+MERGE_QUEUE = Path(__file__).resolve().parents[1] / "merge-queue/merge_queue.py"
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 GH_REF = re.compile(r"[\w.-]+/[\w.-]+#\d+")
 REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -706,14 +707,18 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
 
 
 def merge_agent(top: Path, slug: str) -> None:
-    """`ticket/<slug>` merged --no-ff into the branch the agent repo `top` has out, under git's own
-    subject, which names the branch for a reader of the merge once the branch is gone (`merged_tip`).
-    A merge that stops is aborted, and refused."""
-    try:
-        run(top, "git", "merge", "-q", "--no-ff", "--no-edit", f"ticket/{slug}", aside=True)
-    except Refused:
-        tried(top, "merge", "--abort")
-        raise Refused([f"ticket/{slug} did not merge into {head(top)} in {top}, and nothing of it is written; merge it there by hand and land it again"])
+    """`ticket/<slug>` landed through `merge-queue` on the branch the agent repo `top` has out, under
+    the subject git gives a merge, which names the branch for a reader of the merge once the branch is
+    gone (`merged_tip`). Refused where it did not land, and where it landed and left `top` behind."""
+    onto = head(top)
+    print(f"+ merge-queue merge ticket/{slug} --into {onto}", file=sys.stderr, flush=True)
+    done = subprocess.run([MERGE_QUEUE, "merge", f"ticket/{slug}", "--into", onto, "--check", "true", "--json"],
+                          cwd=top, input=f"Merge branch 'ticket/{slug}'\n", stdout=subprocess.PIPE, text=True)
+    if done.returncode != 0:
+        raise Refused([f"ticket/{slug} did not merge into {onto} in {top}, and nothing of it is written; merge-queue says why above"])
+    if json.loads(done.stdout)["left"]:
+        raise Refused([f"ticket/{slug} merged into {onto} in {top}, whose checkout could not follow and is off {onto}; "
+                       f"catch it up as merge-queue says above, and land the ticket again"])
 
 
 def refuse_open(ticket: Ticket) -> None:
