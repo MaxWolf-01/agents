@@ -217,7 +217,7 @@ test("a run starts no session: start_session is refused while it is in flight", 
 test("a message from max ends the run after the step in flight", async () => {
 	assert.match(notes.at(-1)!, /^explore run ended after 1 step, .*: stopped by a message from max\./);
 	const requests = fixtures.get("interrupted")!.requests;
-	assert.ok(requests.some((r) => said(r).some((text) => text.includes("\n\nmax here, what did you find?"))), "his message reaches the hypervisor");
+	assert.ok(requests.some((r) => said(r).some((text) => /^(.*\n)?Now: [^\n]*\n\nmax here, what did you find\?/.test(text))), "his message reaches the hypervisor");
 	assert.ok(!requests.some((r) => said(r).some((text) => text.includes("Explore step 2"))), "no second step");
 	const [step] = await journal("interrupted");
 	assert.ok(step && "finding" in step);
@@ -227,7 +227,7 @@ test("a message from max ends the run after the step in flight", async () => {
 test("a run asked for while max's turn is in flight begins once that turn ends, leaves its tool calls alone, and journals its own step's finding", async () => {
 	const requests = fixtures.get("busy")!.requests;
 	assert.equal(requests.length, 3, runs.get("busy") ?? "");
-	assert.match(said(requests[0]!).at(-1)!, /\n\nmax here, what is in flight\?/);
+	assert.match(said(requests[0]!).at(-1)!, /^(.*\n)?Now: [^\n]*\n\nmax here, what is in flight\?/);
 	assert.doesNotMatch(JSON.stringify(requests[1]!.messages.at(-1)), /explore run is in flight/, "max's start_session ran");
 	assert.equal(stepSaid(requests[2]!), "Explore step 1 of at most 1, toward the default goal.", "the step is a turn of its own");
 	const [step] = await journal("busy");

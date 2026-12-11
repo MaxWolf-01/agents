@@ -21,12 +21,19 @@ function downtimeNotice(lastAlive: Date | undefined, started: Date): string {
 	return `The hypervisor was not running. It was last seen running at ${formatLocal(lastAlive)} (it notes that every ${ALIVE_MS / 60_000} minutes, so it stopped by ${formatLocal(stoppedBy)}); ${startedLine}.`;
 }
 
-/** The time in the store: when the hypervisor last ran and was last in a turn, and the downtime notice waiting for a turn. */
-export function turns(store: string, clock: () => number) {
+/**
+ * The time in the store: when the hypervisor last ran and was last in a turn, and the downtime notice waiting for a turn.
+ * A write that fails goes to `failed`, and the turn goes on without it.
+ */
+export function turns(store: string, clock: () => number, failed: (error: unknown) => void) {
 	const file = (name: string) => path.join(store, name);
 	const write = (name: string, text: string) => {
-		mkdirSync(store, { recursive: true });
-		writeFileSync(file(name), text);
+		try {
+			mkdirSync(store, { recursive: true });
+			writeFileSync(file(name), text);
+		} catch (error) {
+			failed(error);
+		}
 	};
 	const readTime = (name: string) => {
 		const at = new Date(read(file(name)).trim());
@@ -60,7 +67,11 @@ export function turns(store: string, clock: () => number) {
 		},
 		/** A turn showed the opening: the next start no longer repeats its downtime notice. */
 		shown() {
-			rmSync(file(PENDING), { force: true });
+			try {
+				rmSync(file(PENDING), { force: true });
+			} catch (error) {
+				failed(error);
+			}
 		},
 	};
 }

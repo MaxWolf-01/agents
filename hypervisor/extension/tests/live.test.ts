@@ -108,51 +108,75 @@ test("every turn opens with the time now and when the last turn was, the first a
 		for (const handler of extension.handlers.get(type) ?? []) results.push(await handler({ type, messages: [], ...event }, extension.context));
 		return results;
 	};
+	const resultOf = async (extension: Awaited<ReturnType<typeof loaded>>, toolCallId: string, text: string) => {
+		const [result] = (await fire(extension, "tool_result", { toolCallId, content: [{ type: "text", text }] })) as { content: { text: string }[] }[];
+		return result.content.map((c) => c.text).join("");
+	};
 
-	// The first start on record, a ping waiting for it.
+	// The first start on record, a ping waiting for it, and no profile open to take the report.
 	await inbox(store).post({ at: "2026-11-16T22:05:00Z", from: "/home/max", text: "drain open", ping: true, via: "hv tell" });
-	const first = await loaded(() => true, store, () => now);
-	assert.ok(await until(() => first.reports.length > 0));
-	assert.deepEqual(first.reports.map((r) => r.text), [
-		[
-			"The hypervisor has no record of when it last ran; it started at Tue, 17 Nov 2026, 10:30 CET.",
-			"Now: Tue, 17 Nov 2026, 10:30 CET. No earlier turn of yours on record.",
-			"[/home/max] (sent Mon, 16 Nov 2026, 23:05 CET) hv tell: drain open",
-		].join("\n"),
+	const refusing = await loaded(() => false, store, () => now);
+	assert.ok(await until(() => refusing.reports.length > 0));
+	const first = "The hypervisor has no record of when it last ran; it started at Tue, 17 Nov 2026, 10:30 CET.";
+	assert.deepEqual(refusing.reports[0].text.split("\n"), [first, "Now: Tue, 17 Nov 2026, 10:30 CET. No earlier turn of yours on record.", "[/home/max] (sent Mon, 16 Nov 2026, 23:05 CET) hv tell: drain open"]);
+	await refusing.stop();
+
+	// Started again before any turn showed that notice: both open the report that is taken.
+	now = Date.parse("2026-11-17T09:35:00Z");
+	const second = await loaded(() => true, store, () => now);
+	assert.ok(await until(() => second.reports.length > 0));
+	assert.deepEqual(second.reports[0].text.split("\n"), [
+		first,
+		"The hypervisor was not running. It was last seen running at Tue, 17 Nov 2026, 10:30 CET (it notes that every 5 minutes, so it stopped by Tue, 17 Nov 2026, 10:35 CET); it started at Tue, 17 Nov 2026, 10:35 CET.",
+		"Now: Tue, 17 Nov 2026, 10:35 CET. No earlier turn of yours on record.",
+		"[/home/max] (sent Mon, 16 Nov 2026, 23:05 CET) hv tell: drain open",
 	]);
-	await fire(first, "agent_start");
-	await fire(first, "tool_execution_start", { toolCallId: "quick" });
-	await fire(first, "tool_execution_start", { toolCallId: "slow" });
-	now = Date.parse("2026-11-17T09:30:40Z");
-	const [quick] = (await fire(first, "tool_result", { toolCallId: "quick", content: [{ type: "text", text: "done" }] })) as { content: { text: string }[] }[];
-	assert.equal(quick.content.map((c) => c.text).join(""), "done\n\n(finished Tue, 17 Nov 2026, 10:30 CET, took 40.0s)");
-	now = Date.parse("2026-11-17T09:42:00Z");
-	const [slow] = (await fire(first, "tool_result", { toolCallId: "slow", content: [{ type: "text", text: "4" }] })) as { content: { text: string }[] }[];
-	assert.equal(slow.content.map((c) => c.text).join(""), "4\n\n(finished Tue, 17 Nov 2026, 10:42 CET, took 12m)");
-	await fire(first, "agent_end");
+	await fire(second, "agent_start");
+	await fire(second, "tool_execution_start", { toolCallId: "quick" });
+	await fire(second, "tool_execution_start", { toolCallId: "slow" });
+	now = Date.parse("2026-11-17T09:35:40Z");
+	assert.equal(await resultOf(second, "quick", "done"), "done\n\n(finished Tue, 17 Nov 2026, 10:35 CET, took 40.0s)");
+	now = Date.parse("2026-11-17T09:47:00Z");
+	assert.equal(await resultOf(second, "slow", "4"), "4\n\n(finished Tue, 17 Nov 2026, 10:47 CET, took 12m)");
+	// The process ends inside the turn: the turn's start is the last on record.
+	await second.stop();
 
-	// max's message, the downtime notice already shown: the time now and the last turn only.
-	now = Date.parse("2026-11-17T10:00:00Z");
-	const typed = (await fire(first, "input", { text: "what runs?", source: "interactive" }))[0] as { text: string };
-	const opening = "Now: Tue, 17 Nov 2026, 11:00 CET. Your last turn was 18m ago, Tue, 17 Nov 2026, 10:42 CET.";
+	// A day and a bit later, max's message opens with the notice and the time.
+	now = Date.parse("2026-11-18T15:35:00Z");
+	const third = await loaded(() => true, store, () => now);
+	const typed = (await fire(third, "input", { text: "what runs?", source: "interactive" }))[0] as { text: string };
+	const opening = [
+		"The hypervisor was not running. It was last seen running at Tue, 17 Nov 2026, 10:35 CET (it notes that every 5 minutes, so it stopped by Tue, 17 Nov 2026, 10:40 CET); it started at Wed, 18 Nov 2026, 16:35 CET.",
+		"Now: Wed, 18 Nov 2026, 16:35 CET. Your last turn was 30h ago, Tue, 17 Nov 2026, 10:35 CET.",
+	].join("\n");
 	assert.ok(typed.text.startsWith(`${opening}\n\nwhat runs?\n\n(saved as `), typed.text);
-	const again = (await fire(first, "input", { text: typed.text, source: "interactive" }))[0] as { text: string };
-	assert.equal(again.text.split(opening).length, 2, "a message handed back and sent again opens once");
-	await first.stop();
+	const again = (await fire(third, "input", { text: typed.text, source: "interactive" }))[0] as { text: string };
+	assert.ok(again.text.startsWith("Now: Wed, 18 Nov 2026, 16:35 CET. Your last turn was 30h ago, Tue, 17 Nov 2026, 10:35 CET.\n\nwhat runs?\n\n(saved as "), "a message handed back and sent again opens once, without the notice it already showed");
+	now = Date.parse("2026-11-18T15:36:00Z");
+	await fire(third, "agent_start");
+	await fire(third, "agent_end");
+	await third.stop();
 
-	// Weeks later, the hypervisor started again: it says when it was last seen running.
+	// Weeks later, a ping starts it again.
 	now = Date.parse("2026-12-11T14:07:00Z");
 	await inbox(store).post({ at: "2026-12-11T14:06:00Z", from: "wait", text: "20 minutes are up.", ping: true });
 	const later = await loaded(() => true, store, () => now);
 	assert.ok(await until(() => later.reports.length > 0));
-	assert.deepEqual(later.reports.map((r) => r.text), [
-		[
-			"The hypervisor was not running. It was last seen running at Tue, 17 Nov 2026, 10:30 CET (it notes that every 5 minutes, so it stopped by Tue, 17 Nov 2026, 10:35 CET); it started at Fri, 11 Dec 2026, 15:07 CET.",
-			"Now: Fri, 11 Dec 2026, 15:07 CET. Your last turn was 24d ago, Tue, 17 Nov 2026, 10:42 CET.",
-			"[wait] (sent Fri, 11 Dec 2026, 15:06 CET) 20 minutes are up.",
-		].join("\n"),
+	assert.deepEqual(later.reports[0].text.split("\n"), [
+		"The hypervisor was not running. It was last seen running at Wed, 18 Nov 2026, 16:35 CET (it notes that every 5 minutes, so it stopped by Wed, 18 Nov 2026, 16:40 CET); it started at Fri, 11 Dec 2026, 15:07 CET.",
+		"Now: Fri, 11 Dec 2026, 15:07 CET. Your last turn was 22d ago, Wed, 18 Nov 2026, 16:36 CET.",
+		"[wait] (sent Fri, 11 Dec 2026, 15:06 CET) 20 minutes are up.",
 	]);
 	await later.stop();
+});
+
+test("a write of the time that fails is logged in the store, and the turn goes on", async () => {
+	const store = newStore();
+	mkdirSync(path.join(store, "alive"));
+	const { stop } = await loaded(() => true, store);
+	await stop();
+	assert.ok(await until(() => existsSync(path.join(store, "time.jsonl"))));
+	assert.match(readFileSync(path.join(store, "time.jsonl"), "utf8"), /EISDIR.*alive/);
 });
 
 test("a wait still running when the hypervisor's session ends posts that it stopped, for the next session's watch", async () => {

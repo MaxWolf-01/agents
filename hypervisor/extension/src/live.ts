@@ -32,7 +32,7 @@ const STATUS_CHANNEL = "optchat:status";
 /** How often the watch takes the inbox's pings. */
 const WATCH_MS = 3000;
 
-/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`). `config.clock` tells the time. `config.usage` is OptChat's usage log for the profile, which an explore run's token cap reads. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says. */
+/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed. `config.clock` tells the time. `config.usage` is OptChat's usage log for the profile, which an explore run's token cap reads. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says. */
 export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisConfig; clock?: () => number }): (pi: ExtensionAPI) => void {
 	const clock = config.clock ?? Date.now;
 	return (pi) => {
@@ -44,7 +44,7 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 			const line = messages.statusLine();
 			if (line) (data as { lines: string[] }).lines.push(line);
 		});
-		const time = turns(config.store, clock);
+		const time = turns(config.store, clock, (error) => void append(config.store, "time.jsonl", { at: new Date(clock()).toISOString(), error: String(error) }).catch(() => {}));
 		/** The openings max's messages went out with, so one pi hands back to the editor and he sends again gets only a new one. */
 		const opened = new Set<string>();
 		const open = () => {
@@ -62,13 +62,8 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 			return { action: "transform", text: `${open()}\n\n${saved}` };
 		});
 		// Every turn, max's or the harness's, is the hypervisor's last turn while it runs and once it ended.
-		const turned = () => {
-			try {
-				time.turned();
-			} catch {}
-		};
-		pi.on("agent_start", turned);
-		pi.on("agent_end", turned);
+		pi.on("agent_start", () => time.turned());
+		pi.on("agent_end", () => time.turned());
 		/** When each tool call in flight began, by its id. */
 		const begun = new Map<string, number>();
 		pi.on("tool_execution_start", (event) => void begun.set(event.toolCallId, clock()));
@@ -80,9 +75,7 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 		});
 		let watching: ReturnType<typeof watch> | undefined;
 		pi.on("session_start", () => {
-			try {
-				time.started();
-			} catch {}
+			time.started();
 			pi.setActiveTools([...MEMORY, ...tools.map((tool) => tool.name)]);
 			watching ??= watch(
 				messages,
