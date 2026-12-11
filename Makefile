@@ -5,7 +5,7 @@ HOOKS := mx/hooks/hooks.json
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
 
-.PHONY: check test test-affected test-full-path coverage version release-patch release-minor release-major
+.PHONY: check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit
 
 check:
 	@jq -e . $(PLUGIN) >/dev/null
@@ -17,7 +17,7 @@ check:
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml --with tyro pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_run_stage.py tools/test_coverage_target.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml --with tyro pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_run_stage.py tools/test_coverage_target.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@uv run --quiet tools/show_conventions.py
 	@echo "manifests parse, hooks point at executables, bin/ answers --help, every claude launch names what it inherits, every skill approves its own ! lines, CLAUDE.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no model-invoked one but dispatch carries allowed-tools, no two scripts under mx share a name and no check imports another, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source"
@@ -106,7 +106,20 @@ release-patch: PART = patch
 release-minor: PART = minor
 release-major: PART = major
 
-release-patch release-minor release-major: check test test-full-path
+# What a release has to pass, run on the release commit itself, in merge-queue's scratch worktree. Never read from the
+# environment, so an exported RELEASE_CHECK cannot narrow a release.
+RELEASE_CHECK = make check test test-full-path
+
+# The release commit lands through merge-queue on the branch this checkout has out, and is tagged where it landed.
+release-patch release-minor release-major:
+	@set -e; landed=$$(mx/bin/merge-queue commit --into "$$(git branch --show-current)" \
+	  --build 'make release-commit PART=$(PART)' --check '$(RELEASE_CHECK)'); \
+	V=$$(git show "$$landed:$(PLUGIN)" | jq -r .version); \
+	git tag -a "mx-v$$V" -m "mx v$$V" "$$landed"; \
+	echo "mx v$$V"
+
+# The release's commit on HEAD of the tree it runs in, which is merge-queue's scratch worktree.
+release-commit:
 	@set -e; V=$$(jq -r .version $(PLUGIN)); \
 	NEW=$$(echo $$V | awk -F. -v part=$(PART) '{ \
 	  if (part == "major") { printf "%d.0.0", $$1+1 } \
@@ -117,6 +130,4 @@ release-patch release-minor release-major: check test test-full-path
 	tmp=$$(mktemp); jq --arg v "$$NEW" '.version = $$v' $(PLUGIN) >$$tmp && mv $$tmp $(PLUGIN); \
 	{ printf '%s\n\n' "$$section"; [ ! -f $(CHANGELOG) ] || cat $(CHANGELOG); } >$$tmp; mv $$tmp $(CHANGELOG); \
 	git add $(CHANGELOG); \
-	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(CHANGELOG); \
-	git tag -a "mx-v$$NEW" -m "mx v$$NEW"; \
-	echo "$$V -> $$NEW"
+	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(CHANGELOG)
