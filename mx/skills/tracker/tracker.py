@@ -538,7 +538,7 @@ def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_ru
     do. A range the ticket records that its branch in that repo no longer holds, from a round since
     reset, is replaced by the round's own.
 
-    The agent branch merges --no-ff into the branch the agent repo has out, under git's own subject,
+    The agent branch lands through `merge-queue` on the branch the agent repo has out, as a merge commit,
     once the round's other branches have all merged and one of them carries a commit: the code
     merge is the sign the build was read. A round with no code gives no such sign, so its agent
     branch merges only with --merge, which is refused while another branch of the round has not
@@ -605,7 +605,7 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     for one in own:
         where = "" if one.repo == "code" else f" in {one.repo}"
         if not one.merged:
-            refused.append(f"{slug} is not merged into {' or '.join(one.bases)}{where}; merge it --no-ff first, on the user's accept")
+            refused.append(f"{slug} is not merged into {' or '.join(one.bases)}{where}; land it with `merge-queue merge` first, on the user's accept")
     refuse(refused)
     ruled = [child for child in tracker.children(slug) if child.status == "review"]
     # A ticket that ran a round of its own before it was cut into children holds a `ticket/<slug>`
@@ -665,7 +665,7 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
     elsewhere = [one for one in branches if one.repo != "agent"]
     agent = next((one for one in branches if one.repo == "agent"), None)
     if merge and (waiting := [one.repo for one in elsewhere if not one.merged]):
-        raise Refused([f"ticket/{slug} is not merged in the {', '.join(waiting)} repo; merge it --no-ff first, and the agent branch merges after it"])
+        raise Refused([f"ticket/{slug} is not merged in the {', '.join(waiting)} repo; land it with `merge-queue merge` first, and the agent branch merges after it"])
     base = head(repos_of(tracker)[0])
     ruled_with_parent = ticket.parent == base
     merging = bool(agent and not agent.merged and all(one.merged for one in elsewhere)

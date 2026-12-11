@@ -2031,6 +2031,66 @@ def test_an_accept_leaves_another_sessions_merge_in_progress_in_the_checkout_as_
     assert status_of(toy, "warm-preset") == "done"
 
 
+def test_an_accept_that_leaves_the_checkout_behind_stops_there_and_a_second_run_finishes(toy: Path) -> None:
+    """merge-queue lands a merge past a checkout whose uncommitted change is in its way and takes that
+    checkout off the branch; the accept says so before anything is written from a detached checkout."""
+    _, tip = reviewed_unmerged(toy)
+    (toy / "warm.txt").write_text("words nobody committed\n")
+
+    accepted = run(toy, "accept", "warm-preset")
+
+    assert accepted.returncode == 1
+    assert "merged into main in code, whose checkout could not follow" in accepted.stderr
+    assert git(toy, "rev-parse", "main^2").strip() == tip
+    assert (toy / "warm.txt").read_text() == "words nobody committed\n"
+    assert status_of(toy, "warm-preset") == "review"
+
+    (toy / "warm.txt").unlink()
+    git(toy, "checkout", "-q", "main")
+    again = run(toy, "accept", "warm-preset")
+
+    assert again.returncode == 0, again.stderr
+    assert git(toy, "rev-list", "--count", "--merges", "main").strip() == "1"
+    assert status_of(toy, "warm-preset") == "done"
+
+
+def test_an_accept_refused_in_a_listed_repo_names_the_repo_already_merged_and_a_second_run_takes_up_there(toy: Path) -> None:
+    """A ticket's repos land one after another, so a red check in a later one finds the earlier ones
+    merged: the refusal says which, and the next accept merges none of them twice."""
+    agent = toy / "agent"
+    (toy / ".gitignore").write_text("/agent/\n/Backend/\n")
+    git(toy, "commit", "-q", "-am", "Backend is a repo of its own")
+    backend = listed_repo(toy / "Backend", "development").resolve()
+    git(backend, "config", "user.name", "the orchestrator")
+    git(backend, "config", "user.email", "orchestrator@example.com")
+    (backend / "Makefile").write_text("check:\n\tfalse\n")
+    git(backend, "add", "Makefile")
+    git(backend, "commit", "-q", "-m", "a check that fails")
+    listing(toy, "warm-preset", '[Backend]\npath = "Backend"\nintegration = "development"\n', "Backend")
+    _, tip = built_on(toy, "ticket/warm-preset", "main", "warm.txt")
+    built_on(agent, "ticket/warm-preset", "main", "warm.md")
+    _, backend_tip = built_on(backend, "ticket/warm-preset", "development", "warm.py")
+    assert run(toy, "review", "warm-preset").returncode == 0
+    development = git(backend, "rev-parse", "development").strip()
+
+    accepted = run(toy, "accept", "warm-preset")
+
+    assert accepted.returncode == 1
+    assert "the check went red on ticket/warm-preset merged into development in Backend, so it is merged in code alone" in accepted.stderr
+    assert git(toy, "rev-parse", "main^2").strip() == tip
+    assert git(backend, "rev-parse", "development").strip() == development
+    assert status_of(toy, "warm-preset") == "review"
+
+    (backend / "Makefile").write_text("check:\n\ttrue\n")
+    git(backend, "commit", "-q", "-am", "a check that passes")
+    again = run(toy, "accept", "warm-preset")
+
+    assert again.returncode == 0, again.stderr
+    assert git(toy, "rev-list", "--count", "--merges", "main").strip() == "1"
+    assert git(backend, "rev-parse", "development^2").strip() == backend_tip
+    assert status_of(toy, "warm-preset") == "done"
+
+
 def test_a_claim_in_a_project_kept_on_two_machines_is_pushed_and_its_integration_branch_is_not(toy: Path) -> None:
     """`two-main-checkouts-synced-by-git` in the dotfiles tracker: every commit in the agent repo
     goes to its upstream at once, and an integration branch is pushed by whoever merges into it,

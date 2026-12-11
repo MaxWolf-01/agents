@@ -113,7 +113,6 @@ def main(args: Merge | Commit) -> int:
         result = land(args.into, what, candidate, args.check)
     except Outcome as refusal:
         result = refusal
-        result.target = args.into
     report(result)
     if args.json:
         print(json.dumps(asdict(result)))
@@ -262,7 +261,9 @@ def follow(ref: str, old: str, new: str) -> tuple[list[str], list[dict[str, str]
         if fields.get("branch") != ref or not Path(checkout).is_dir():
             continue
         # A two-tree read-tree moves the index and the files from old to new as a checkout of new would, and touches
-        # nothing where a local change is in the way.
+        # nothing where a local change is in the way. Unlike a checkout it trusts the index's timestamps, so they are
+        # refreshed first: a file rewritten with the content it had is no local change.
+        git("update-index", "-q", "--refresh", cwd=checkout)
         moved = git("read-tree", "-m", "-u", old, new, cwd=checkout)
         if moved.returncode:
             must("update-ref", "--no-deref", "-m", f"merge-queue: left on {old}, local changes in the way of {new}", "HEAD", old, cwd=checkout)

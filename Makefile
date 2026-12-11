@@ -106,8 +106,9 @@ release-patch: PART = patch
 release-minor: PART = minor
 release-major: PART = major
 
-# What a release has to pass, run on the release commit itself, in merge-queue's scratch worktree. Never read from the
-# environment, so an exported RELEASE_CHECK cannot narrow a release.
+# What a release has to pass, run on the release commit itself, in merge-queue's scratch worktree. That tree holds
+# nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
+# the environment, so an exported RELEASE_CHECK cannot narrow a release.
 RELEASE_CHECK = make check test test-full-path
 
 # The release commit lands through merge-queue on the branch this checkout has out, and is tagged where it landed.

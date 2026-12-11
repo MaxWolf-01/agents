@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 from pathlib import Path
@@ -91,6 +92,7 @@ def test_a_repo_with_no_check_lands_the_merge_and_says_it_went_unchecked(repo: P
 
     run = queue(repo, "merge", "feature", "--into", "master")
 
+    assert run.returncode == 0, run.stderr
     assert git(repo, "rev-parse", "master^2") == tip
     assert "lands unchecked" in run.stderr
 
@@ -146,16 +148,31 @@ def test_a_tip_that_moved_during_the_check_sends_the_merge_round_again_on_the_ne
     assert git(repo, "rev-parse", "master^2") == tip
 
 
-def test_a_checkout_with_the_target_out_follows_it_and_keeps_its_unrelated_changes(repo: Path) -> None:
+def test_a_checkout_with_the_target_out_follows_it_and_keeps_its_unrelated_changes(repo: Path, tmp_path: Path) -> None:
     branch(repo, "feature", "feature.txt")
     (repo / "base.txt").write_text("uncommitted\n")
     (repo / "notes.txt").write_text("untracked\n")
+    git(repo, "worktree", "add", "-q", "--force", str(tmp_path / "deleted"), "master")
+    shutil.rmtree(tmp_path / "deleted")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout)["followed"] == [str(repo)]
+    assert (repo / "feature.txt").read_text() == "feature.txt on feature\n"
+    assert git(repo, "status", "--porcelain", "--branch") == "## master\n M base.txt\n?? notes.txt"
+
+
+def test_a_checkout_follows_past_a_file_that_was_rewritten_with_the_content_it_had(repo: Path) -> None:
+    """A build or an editor's save leaves a file's content as committed and its timestamp new, which git takes for a
+    change until the index is refreshed."""
+    branch(repo, "feature", "base.txt")
+    os.utime(repo / "base.txt", (1, 1))
 
     run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
 
     assert json.loads(run.stdout)["followed"] == [str(repo)]
-    assert (repo / "feature.txt").read_text() == "feature.txt on feature\n"
-    assert git(repo, "status", "--porcelain", "--branch") == "## master\n M base.txt\n?? notes.txt"
+    assert (repo / "base.txt").read_text() == "base.txt on feature\n"
 
 
 def test_a_checkout_with_a_change_in_the_merges_way_stays_on_the_old_tip_untouched(repo: Path) -> None:
@@ -191,7 +208,7 @@ def test_another_sessions_merge_in_progress_in_the_shared_checkout_is_still_ther
 
 def test_a_command_builds_the_commit_on_the_tip_and_runs_again_on_a_tip_that_moved(repo: Path, tmp_path: Path) -> None:
     """The release's shape: the commit is made from what the tip holds, so it is made again when the tip moves."""
-    counts_the_files = "ls *.txt | wc -l > count && git add count && git commit -q -m count"
+    counts_the_files = "ls *.txt | wc -l > count && touch left-by-the-build.txt && git add count && git commit -q -m count"
     moves_master_once = tmp_path / "check"
     moves_master_once.write_text(
         f"[ -e {tmp_path}/moved ] && exit 0\n"
@@ -277,6 +294,7 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
 
     assert run.returncode == 0 and "behind" not in run.stderr
     assert git(repo, "rev-parse", "master^2") == tip
+    assert list((repo / ".git/merge-queue/master").glob("*.json")) == [], "the dead caller's request went with the next one"
 
 
 def queue(repo: Path, *args: str, message: str = "a merge\n") -> subprocess.CompletedProcess[str]:

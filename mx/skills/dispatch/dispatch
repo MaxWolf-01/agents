@@ -1098,7 +1098,9 @@ merge_ticket() { # <slug> [<check cmd for the code repo>]
         so="nothing is merged"
         [ ${#merged[@]} -eq 0 ] || so="it is merged in ${merged[*]} alone, where \`git revert -m 1\` undoes it"
         case $rc in
-            0) merged+=("$name") ;;
+            0) [ "$(git -C "$top" branch --show-current)" = "$out" ] ||
+                   die "ticket/$id is merged into $out in $name, whose checkout could not follow, as merge-queue says above: catch it up, then run this again"
+               merged+=("$name") ;;
             3) die "ticket/$id does not merge cleanly into $out in $name, so $so: \`dispatch push\`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\"" ;;
             4) die "the check went red on ticket/$id merged into $out in $name, so $so: fix it on the ticket's branch, by a resume of its worker" ;;
             *) die "merge-queue refused ticket/$id into $out in $name, so $so" ;;

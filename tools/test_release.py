@@ -15,7 +15,8 @@ ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COM
 
 def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_and_the_changelog_alone(tmp_path: Path) -> None:
     """2026-11-29: a release run in the master checkout while another session's merge was in progress there failed to
-    commit and left its changelog section staged, which that merge's commit swept in."""
+    commit and left its changelog section staged, which that merge's commit swept in. Here the checkout holds an
+    uncommitted changelog line, so it cannot follow the release, and the tag has to name the commit that landed."""
     repo = tmp_path / "repo"
     for path in RELEASE_RUNS:
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
@@ -33,6 +34,7 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "wip")
     git(repo, "checkout", "-q", "master")
+    (repo / "mx/CHANGELOG.md").write_text("a line nobody committed\n")
     gate = tmp_path / "gate"
     os.mkfifo(gate)
 
@@ -51,12 +53,11 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     assert git(repo, "log", "--first-parent", "--format=%s", "master").splitlines() == [
         "mx v1.0.1", "feat: the feature the release ships", "mx v1.0.0"]
     assert git(repo, "show", "--format=", "--name-only", "master").splitlines() == ["mx/.claude-plugin/plugin.json", "mx/CHANGELOG.md"]
-    assert json.loads((repo / PLUGIN).read_text()) == {"version": "1.0.1"}
-    assert (repo / "mx/CHANGELOG.md").read_text() == (
-        "## 1.0.1\n\n- feat: the feature the release ships\n\n## 1.0.0\n\n- the first release\n\n")
+    assert json.loads(git(repo, "show", f"master:{PLUGIN}")) == {"version": "1.0.1"}
+    assert git(repo, "show", "master:mx/CHANGELOG.md") == "## 1.0.1\n\n- feat: the feature the release ships\n\n## 1.0.0\n\n- the first release"
     assert git(repo, "rev-parse", "mx-v1.0.1^{commit}") == git(repo, "rev-parse", "master")
     assert git(repo, "cat-file", "-t", "mx-v1.0.1") == "tag"
-    assert git(repo, "status", "--porcelain") == ""
+    assert (repo / "mx/CHANGELOG.md").read_text() == "a line nobody committed\n"
 
 
 def until(run: subprocess.Popen, word: str) -> None:
