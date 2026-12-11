@@ -158,7 +158,7 @@ test("the inbox tool lists what waits without its text, and reads one message or
 });
 
 
-test("hv starts pi in tmux with the fork's OptChat and this extension, on the profile, its turns cached for an hour", () => {
+test("hv starts pi in tmux with the fork's OptChat and this extension, on the profile, its turns cached for an hour, and hv tell --ping starts it when it does not run", async () => {
 	const at = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-launch-")));
 	try {
 		const bin = path.join(at, "bin"), fork = path.join(at, "fork"), hvStore = path.join(at, "store"), calls = path.join(at, "tmux.calls");
@@ -190,6 +190,25 @@ test("hv starts pi in tmux with the fork's OptChat and this extension, on the pr
 		assert.deepEqual(exploring, [...started, "/explore 3 papers"]);
 		assert.equal(readFileSync(path.join(hvStore, "optchat", "profiles", "hv", "config.json"), "utf8"), readFileSync(path.resolve(import.meta.dirname, "../../live/config.json"), "utf8"));
 
+		// hv tell --ping, while the hypervisor does not run, leaves the ping and starts the same TUI, taking nobody there.
+		rmSync(calls);
+		const hv = path.resolve(import.meta.dirname, "../../hv");
+		const tmuxCalls = () => readFileSync(calls, "utf8").split("--\n").filter(Boolean).map((call) => call.trimEnd().split("\n"));
+		const pinging = spawnSync(hv, ["tell", "--ping", "drain open"], { env, cwd: at, encoding: "utf8" });
+		assert.equal(pinging.status, 0, pinging.stderr);
+		assert.deepEqual(tmuxCalls().find((args) => args[0] === "new-session"), started);
+		assert.deepEqual(tmuxCalls().filter((args) => ["select-window", "attach", "switch-client"].includes(args[0])), [], "nobody is taken to it");
+		assert.deepEqual(await waitingPings(hvStore), [`[${at}] hv tell: drain open`], "the ping waits for the hypervisor's watch");
+
+		// A plain hv tell starts nothing, nor does a ping while the hypervisor runs.
+		rmSync(calls);
+		assert.equal(spawnSync(hv, ["tell", "done"], { env, cwd: at, encoding: "utf8" }).status, 0);
+		assert.equal(existsSync(calls), false, "no tmux call");
+		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\nexit 0\n`, { mode: 0o755 });
+		assert.equal(spawnSync(hv, ["tell", "--ping", "needs max"], { env, cwd: at, encoding: "utf8" }).status, 0);
+		assert.deepEqual(tmuxCalls(), [["has-session", "-t", "=hypervisor:=hv"]]);
+
+		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\n[ "$1" = has-session ] && exit 1\nexit 0\n`, { mode: 0o755 });
 		// A command hv does not have, as a timer of a newer hv would run on this one starts nothing.
 		rmSync(calls);
 		for (const command of ["summarize", "offer"]) {
