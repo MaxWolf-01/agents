@@ -1,3 +1,8 @@
+## 1.0.170
+
+- P1 test of bare calls runs behind the claude token wrapper
+- Bare model calls strip Claude Code in one place
+
 ## 1.0.169
 
 - Nineteen audited skill rules cut or reworded
