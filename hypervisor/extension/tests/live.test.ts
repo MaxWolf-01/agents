@@ -11,9 +11,11 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { inbox } from "../src/inbox.ts";
 import { live, MEMORY } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
-import { resultText, until, waitingPings } from "./helpers.ts";
+import { resultText, unsent, until, waitingPings } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
 
+// The times the hypervisor is told are local; UTC here, so the expected ones read straight off the ISO times.
+process.env.TZ = "UTC";
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-home-")));
 const stores: string[] = [];
 /** A store of the test's own, so no test reads what another left in its inbox. */
@@ -31,8 +33,8 @@ function optchat(pi: ExtensionAPI) {
 	for (const name of OPTCHAT) pi.registerTool({ name, label: name, description: name, parameters: {} as never, execute: async () => ({ content: [], details: undefined }) });
 }
 
-/** The extension loaded after OptChat's tools, with pi's event bus answering each report with `takes()`. */
-async function loaded(takes: () => boolean, store = newStore()) {
+/** The extension loaded after OptChat's tools, with pi's event bus answering each report with `takes()`, on the clock `clock`. */
+async function loaded(takes: () => boolean, store = newStore(), clock?: () => number) {
 	const reports: { channel: string; text: string }[] = [];
 	const listeners = new Map<string, (data: unknown) => void>();
 	const bus = {
@@ -47,7 +49,7 @@ async function loaded(takes: () => boolean, store = newStore()) {
 	};
 	const extension = await load((pi) => {
 		optchat(pi);
-		live({ store, home })(new Proxy(pi, { get: (target, key) => (key === "events" ? bus : target[key as keyof ExtensionAPI]) }));
+		live({ store, home, clock })(new Proxy(pi, { get: (target, key) => (key === "events" ? bus : target[key as keyof ExtensionAPI]) }));
 	}, home);
 	/** The lines the extension adds when OptChat asks for the status line, as OptChat builds a request. */
 	const status = () => {
@@ -77,7 +79,7 @@ test("a plain hv tell starts no turn and is listed on the status line; a ping go
 	const { reports, status, stop } = await loaded(() => false, store);
 	try {
 		assert.ok(await until(() => reports.length > 0), "the watch's first take reports the ping");
-		assert.deepEqual(reports, [{ channel: "optchat:report", text: "[agents:board-fix] hv tell: the migration needs max" }]);
+		assert.deepEqual(reports.map((r) => ({ ...r, text: unsent(r.text.split("\n").slice(1).join("\n")) })), [{ channel: "optchat:report", text: "[agents:board-fix] hv tell: the migration needs max" }]);
 		assert.deepEqual(await waitingPings(store), ["[agents:board-fix] hv tell: the migration needs max"], "nothing took the ping: the inbox keeps it for the next take");
 		assert.deepEqual(status(), ["Unread in your inbox: agents:board-fix 1 message, 20 B, 0m old."], "the ping is not listed: it is on its way");
 	} finally {
@@ -97,6 +99,30 @@ test("a ping OptChat takes leaves the inbox for read/", async () => {
 	} finally {
 		await stop();
 	}
+});
+
+test("a report opens with the time now and how long ago the hypervisor's last turn was, its pings each saying when they were sent", async () => {
+	const store = newStore();
+	let now = Date.parse("2026-11-17T09:30:00Z");
+	const turn = async (extension: Awaited<ReturnType<typeof loaded>>, type: string) => {
+		for (const handler of extension.handlers.get(type) ?? []) await handler({ type, messages: [] }, extension.context);
+	};
+	await inbox(store).post({ at: "2026-11-16T22:05:00Z", from: "/home/max", text: "drain open", ping: true, via: "hv tell" });
+	const first = await loaded(() => true, store, () => now);
+	assert.ok(await until(() => first.reports.length > 0));
+	assert.deepEqual(first.reports.map((r) => r.text), ["Now Tue 2026-11-17 09:30 +00:00; no earlier turn of yours on record.\n[/home/max] (sent Mon 2026-11-16 22:05 +00:00) hv tell: drain open"]);
+	await turn(first, "agent_start");
+	now = Date.parse("2026-11-17T09:42:00Z");
+	await turn(first, "agent_end");
+	await first.stop();
+
+	// Weeks later, the hypervisor started again: the report counts from the end of that turn.
+	now = Date.parse("2026-12-11T14:07:00Z");
+	await inbox(store).post({ at: "2026-12-11T14:06:00Z", from: "wait", text: "20 minutes are up.", ping: true });
+	const later = await loaded(() => true, store, () => now);
+	assert.ok(await until(() => later.reports.length > 0));
+	assert.deepEqual(later.reports.map((r) => r.text), ["Now Fri 2026-12-11 14:07 +00:00; your last turn was 24d ago, Tue 2026-11-17 09:42 +00:00.\n[wait] (sent Fri 2026-12-11 14:06 +00:00) 20 minutes are up."]);
+	await later.stop();
 });
 
 test("a wait still running when the hypervisor's session ends posts that it stopped, for the next session's watch", async () => {
@@ -121,10 +147,10 @@ test("the inbox tool lists what waits without its text, and reads one message or
 	const ids = listed.split("\n").map((line) => line.split("  ")[0]);
 	assert.equal(new Set(ids).size, 3, "each message its own id");
 	const one = await call({ id: ids[1] });
-	const sent = `(sent ${at.slice(0, 16)}Z)`;
-	assert.equal(resultText(one), `[agents:b] hv tell: b's only ${sent}`);
+	const sent = `(sent ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(at).getUTCDay()]} ${at.slice(0, 10)} ${at.slice(11, 16)} +00:00)`;
+	assert.equal(resultText(one), `[agents:b] ${sent} hv tell: b's only`);
 	assert.deepEqual(one.details, { optchat: "work" }, "pi-optchat logs it as work");
-	assert.equal(resultText(await call({ from: "agents:a" })), `[agents:a] hv tell: a's first ${sent}\n\n[agents:a] hv tell: a's second ${sent}`);
+	assert.equal(resultText(await call({ from: "agents:a" })), `[agents:a] ${sent} hv tell: a's first\n\n[agents:a] ${sent} hv tell: a's second`);
 	assert.equal(resultText(await call({})), "The inbox is empty.");
 	assert.equal(readdirSync(path.join(store, "inbox", "read")).length, 3);
 	assert.match(resultText(await call({ id: ids[1] })), /No unread message with id/);

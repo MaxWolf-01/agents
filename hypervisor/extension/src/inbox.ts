@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { age, stamp } from "./when.ts";
 
 /** A message for the hypervisor: what `hv tell` or background work left. */
 export interface Told {
@@ -61,7 +62,7 @@ export function inbox(store: string): Inbox {
 		async read({ id, from }) {
 			const chosen = plain().filter((m) => (id === undefined || m.id === id) && (from === undefined || m.from === from));
 			await markRead(chosen);
-			return chosen.map((m) => `${delivered(m)} (sent ${m.at.slice(0, 16)}Z)`);
+			return chosen.map(delivered);
 		},
 		async takePings(deliver) {
 			if (taking.has(dir)) return;
@@ -118,17 +119,9 @@ function waiting(dir: string): Waiting[] {
 	});
 }
 
-/** A message as the hypervisor gets it, and as memory keeps it: `[from] text`, or `[from] hv tell: text`. */
-function delivered(told: Told): string {
-	return `[${told.from}] ${told.via ? `${told.via}: ` : ""}${told.text}`;
-}
-
-/** A span of `ms` as the inbox shows an age: in minutes, in hours below two days, else in days. */
-function age(ms: number): string {
-	const minutes = Math.max(0, Math.floor(ms / 60_000));
-	if (minutes < 60) return `${minutes}m`;
-	if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;
-	return `${Math.floor(minutes / (24 * 60))}d`;
+/** A message as the hypervisor gets it, and as memory keeps it: `[from] (sent <stamp>) text`, `hv tell: ` before the text when it came so. */
+export function delivered(told: Told): string {
+	return `[${told.from}] (sent ${stamp(Date.parse(told.at))}) ${told.via ? `${told.via}: ` : ""}${told.text}`;
 }
 
 /** A size as the inbox shows it. */

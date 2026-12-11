@@ -2,7 +2,7 @@
 // registers the session tools, the inbox, tell_jarvis, wait and the explorer's read tools, and makes them, with
 // OptChat's `zoom` and `date`, the whole active set: OptChat's own `spawn` and `tell` run pi subagents with pi's coding tools, which
 // lifelong-hypervisor#P4 rules out. A message waits in the inbox, listed on OptChat's status line, until the hypervisor
-// reads it; a ping reaches OptChat as a report and starts a turn, as does what wait and a background delegate post.
+// reads it; a ping reaches OptChat as a report and starts a turn, as does what wait and a background delegate post; the report opens with the time now and how long ago the hypervisor's last turn was, and each ping says when it was sent.
 // Either way memory logs it as `work`, not as max's. Each message max types is saved as a numbered file and reaches
 // the hypervisor with that file's path under it, so it passes a message on by path. `hv` loads this extension before
 // OptChat, whose input handler journals the message as it will arrive, path line included. `/explore` runs explore steps
@@ -18,6 +18,7 @@ import { fromEnvironment, type SessionConfig } from "./sessions.ts";
 import { background, waitTool } from "./pace.ts";
 import { save } from "./inputs.ts";
 import { inboxTool, jarvisTool, sessionTools } from "./tools.ts";
+import { markTurn, opening } from "./turns.ts";
 import { watch } from "./watch.ts";
 
 /** OptChat's memory tools, which stay active. */
@@ -29,8 +30,9 @@ const STATUS_CHANNEL = "optchat:status";
 /** How often the watch takes the inbox's pings. */
 const WATCH_MS = 3000;
 
-/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings that failed; `explore.jsonl`, what explore runs found. `config.usage` is OptChat's usage log for the profile, which an explore run's token cap reads. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says. */
-export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisConfig }): (pi: ExtensionAPI) => void {
+/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings that failed; `explore.jsonl`, what explore runs found; `last-turn`, when the hypervisor was last in a turn, which the line opening each report counts from. `config.clock` tells the time. `config.usage` is OptChat's usage log for the profile, which an explore run's token cap reads. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says. */
+export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisConfig; clock?: () => number }): (pi: ExtensionAPI) => void {
+	const clock = config.clock ?? Date.now;
 	return (pi) => {
 		const messages = inbox(config.store);
 		const work = background(messages);
@@ -45,6 +47,10 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 			if (event.source === "extension" || !event.text.trim()) return { action: "continue" };
 			return { action: "transform", text: await save(config.home, event.text) };
 		});
+		// Every turn, max's or the harness's, is the hypervisor's last turn while it runs and once it ended.
+		const turned = () => markTurn(config.store, clock()).catch(() => {});
+		pi.on("agent_start", turned);
+		pi.on("agent_end", turned);
 		let watching: ReturnType<typeof watch> | undefined;
 		pi.on("session_start", () => {
 			pi.setActiveTools([...MEMORY, ...tools.map((tool) => tool.name)]);
@@ -53,7 +59,7 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 				WATCH_MS,
 				(pings) => {
 					// No profile open yet, or an import running: nothing takes the report, and the inbox keeps the pings for the next take.
-					const report: { text: string; taken?: boolean } = { text: pings.join("\n") };
+					const report: { text: string; taken?: boolean } = { text: [opening(config.store, clock()), ...pings].join("\n") };
 					pi.events.emit(REPORT_CHANNEL, report);
 					return report.taken === true;
 				},

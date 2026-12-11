@@ -11,6 +11,7 @@ import { after, beforeEach, test } from "node:test";
 import fc from "fast-check";
 import { inbox } from "../src/inbox.ts";
 import { delegation, find, frame, look, registry, reportBack, type Session, slug, spawn, spawnedWindows, tell } from "../src/sessions.ts";
+import { unsent } from "./helpers.ts";
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-sessions-")));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -244,10 +245,10 @@ test("hv tell leaves its words in the store's inbox, a ping with --ping, from th
 		assert.equal(ran.status, 0, ran.stderr);
 	}
 	const pings: string[][] = [];
-	await inbox(store).takePings((taken) => void pings.push(taken));
+	await inbox(store).takePings((taken) => void pings.push(taken.map(unsent)));
 	assert.deepEqual(pings, [[`[${repo}] hv tell: the migration needs max`]]);
 	assert.deepEqual(
-		(await inbox(store).read({ from: repo })).map((read) => read.replace(/ \(sent .*\)$/, "")),
+		(await inbox(store).read({ from: repo })).map(unsent),
 		[`[${repo}] hv tell: done, see the ticket`],
 	);
 	const unset = spawnSync(process.execPath, [script, "hello"], { cwd: repo, env, encoding: "utf8" });
