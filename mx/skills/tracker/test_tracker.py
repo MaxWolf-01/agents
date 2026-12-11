@@ -3392,6 +3392,18 @@ def test_an_agent_branch_merged_past_an_uncommitted_change_in_the_main_checkout_
     assert (agent / "README.md").read_text() == "words nobody committed\n" and path.read_text() == before
 
 
+def test_a_write_whose_commit_a_hook_refuses_is_refused_naming_the_command(split: Path) -> None:
+    agent = split / "agent"
+    in_review(split, "one-flow")
+    hook = Path(git(agent, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit").strip())
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+
+    said = run(split, "set", "one-flow", "priority=2")
+    assert said.code == 1 and "git commit" in said.err and "failed" in said.err, said.said
+
+
 def test_a_ticket_branch_sharing_no_history_with_the_branch_it_merges_into_is_refused(split: Path) -> None:
     """A branch fetched from another repository, or cut with --orphan, has no fork point, so no range
     can say what it built: nothing is written rather than a range that starts nowhere."""
