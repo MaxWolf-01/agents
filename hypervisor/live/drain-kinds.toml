@@ -9,8 +9,8 @@ admits = "shrinks what waits on max"
 cost = 2
 
 [[kind]]
-name = "tracker-gardening"
-makes = "a page preparing the next triage of a tracker: stale tickets and why, merges of tickets that are one piece of work, links between dependent ones; no ticket edited"
+name = "triage"
+makes = "one tracker triaged, unattended, by the mx triage skill: its bookkeeping applied, its design calls as `## Questions` on their tickets, and its summary on the page instructions.md, Usage drain, names"
 admits = "shrinks what waits on max"
 cost = 3
 
@@ -21,8 +21,8 @@ admits = "he reads it of his own accord"
 cost = 2
 
 [[kind]]
-name = "literature-research"
-makes = "a research note on an open question of the knowledge base or soup, from primary sources (mx research)"
+name = "research"
+makes = "an open question of one of max's repos or notes answered (dotfiles, jarvis, agents, the knowledge base, soup, ...), or what waits to be read read: his newsboat feeds' unread posts, the talks and videos scribe transcribed, the papers in his scholar inbox; what is worth his attention written, with sources, where he already reads: the knowledge base, or the repo the question belongs to"
 admits = "he reads it of his own accord"
 cost = 4
 
