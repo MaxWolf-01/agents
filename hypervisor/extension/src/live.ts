@@ -2,7 +2,9 @@
 // registers the session tools, the inbox, tell_jarvis, wait and the explorer's read tools, and makes them, with
 // OptChat's `zoom` and `date`, the whole active set: OptChat's own `spawn` and `tell` run pi subagents with pi's coding tools, which
 // lifelong-hypervisor#P4 rules out. A message waits in the inbox, listed on OptChat's status line, until the hypervisor
-// reads it; a ping reaches OptChat as a report and starts a turn, as does what wait and a background delegate post; each ping says when it was sent. Every turn, max's, a report's or an explore step's, opens with the time now and when the last one was, the first after a start with when the hypervisor last ran; a tool that ran over a minute says when it finished and how long it took.
+// reads it; a ping reaches OptChat as a report and starts a turn, as does what wait and a background delegate post.
+// Every turn, max's, a report's or an explore step's, opens with what `turns.ts` tells of the time, and
+// every tool result ends with when it finished and how long it took.
 // Either way memory logs it as `work`, not as max's. Each message max types is saved as a numbered file and reaches
 // the hypervisor with that file's path under it, so it passes a message on by path. `hv` loads this extension before
 // OptChat, whose input handler journals the message as it will arrive, path line included. `/explore` runs explore steps
@@ -56,7 +58,8 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 			if (event.source === "extension" || !event.text.trim()) return { action: "continue" };
 			const given = [...opened].find((opening) => event.text.startsWith(`${opening}\n\n`));
 			const text = given === undefined ? event.text : event.text.slice(given.length + 2);
-			return { action: "transform", text: `${open()}\n\n${await save(config.home, text)}` };
+			const saved = await save(config.home, text);
+			return { action: "transform", text: `${open()}\n\n${saved}` };
 		});
 		// Every turn, max's or the harness's, is the hypervisor's last turn while it runs and once it ended.
 		const turned = () => {
@@ -72,9 +75,8 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 		pi.on("tool_result", (event) => {
 			const started = begun.get(event.toolCallId);
 			begun.delete(event.toolCallId);
-			const line = started === undefined ? undefined : took(started, clock());
-			if (!line) return undefined;
-			return { content: [...event.content, { type: "text" as const, text: `\n\n${line}` }], structuredContent: event.structuredContent };
+			if (started === undefined) return undefined;
+			return { content: [...event.content, { type: "text" as const, text: `\n\n${took(started, clock())}` }], structuredContent: event.structuredContent };
 		});
 		let watching: ReturnType<typeof watch> | undefined;
 		pi.on("session_start", () => {

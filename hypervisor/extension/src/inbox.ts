@@ -120,7 +120,7 @@ function waiting(dir: string): Waiting[] {
 }
 
 /** A message as the hypervisor gets it, and as memory keeps it: `[from] (sent <stamp>) text`, `hv tell: ` before the text when it came so. */
-export function delivered(told: Told): string {
+function delivered(told: Told): string {
 	return `[${told.from}] (sent ${formatLocalFromISO(told.at)}) ${told.via ? `${told.via}: ` : ""}${told.text}`;
 }
 

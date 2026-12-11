@@ -1,6 +1,6 @@
 // `hv tell`: an orchestrator leaves the hypervisor a message, which waits in its inbox until it reads it, or with
-// `--ping` reaches it within seconds, starting a turn of its own when none runs; `hv` starts the hypervisor for a ping when it does not run. Run from a tmux pane, the message says
-// which window it came from.
+// `--ping` reaches it within seconds, starting a turn of its own when none runs (`hv` starts the hypervisor for it). Run
+// from a tmux pane, the message says which window it came from.
 
 import { execFileSync } from "node:child_process";
 import { inbox } from "./inbox.ts";

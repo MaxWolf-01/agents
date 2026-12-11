@@ -1,20 +1,20 @@
 // What the hypervisor is told of time passing between its turns, as Jarvis's harness tells its agent (Jarvis's
 // src/downtime.ts): each turn opens with the time now and when its last turn was, and the first after a start with when
-// the hypervisor was last seen running.
+// the hypervisor was last seen running. And how long each tool took, which no tool of its own says.
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { age, formatLocal } from "./time.ts";
 
 /** How often a running hypervisor notes that it runs; a stop is known to within this much. */
-export const ALIVE_MS = 5 * 60_000;
+const ALIVE_MS = 5 * 60_000;
 /** The store's files: when it was last seen running, when it was last in a turn, and the notice no turn has shown yet. */
 const ALIVE = "alive";
 const LAST_TURN = "last-turn";
 const PENDING = "downtime-notice.txt";
 
 /** The notice of a start: when the hypervisor was last seen running, and when it started again. */
-export function downtimeNotice(lastAlive: Date | undefined, started: Date): string {
+function downtimeNotice(lastAlive: Date | undefined, started: Date): string {
 	const startedLine = `it started at ${formatLocal(started)}`;
 	if (!lastAlive) return `The hypervisor has no record of when it last ran; ${startedLine}.`;
 	const stoppedBy = new Date(lastAlive.getTime() + ALIVE_MS);
@@ -74,10 +74,8 @@ function read(file: string): string {
 	}
 }
 
-/** How long a tool runs before its result says when it finished and how long it took; a quicker one says nothing. */
-export const LONG_TOOL_MS = 60_000;
-
-/** The line a tool's result ends with when it ran from `started` to `finished` for longer than `LONG_TOOL_MS`. */
-export function took(started: number, finished: number): string | undefined {
-	return finished - started > LONG_TOOL_MS ? `(finished ${formatLocal(new Date(finished))}, took ${age(finished - started)})` : undefined;
+/** The line a tool's result ends with when it ran from `started` to `finished`: below a minute in seconds, else as an age. */
+export function took(started: number, finished: number): string {
+	const ms = finished - started;
+	return `(finished ${formatLocal(new Date(finished))}, took ${ms < 60_000 ? `${(Math.max(0, ms) / 1000).toFixed(1)}s` : age(ms)})`;
 }

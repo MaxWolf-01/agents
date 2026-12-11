@@ -3,17 +3,17 @@
 // to a local now line gets read as local: Jarvis once read one two hours off, and invented a fault to explain it.
 
 /** max's zone, which Jarvis's agent tells its times in too. */
-export const AGENT_TIMEZONE = "Europe/Vienna";
+const AGENT_TIMEZONE = "Europe/Vienna";
 
 /** Wall-clock time in max's zone with the zone named: `Sun, 16 Aug 2026, 07:00 CEST`. */
-export function formatLocal(date: Date, timeZone: string = AGENT_TIMEZONE): string {
-	return date.toLocaleString("en-GB", { timeZone, weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+export function formatLocal(date: Date): string {
+	return date.toLocaleString("en-GB", { timeZone: AGENT_TIMEZONE, weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 }
 
 /** `formatLocal` of an ISO time, or the string as it came when it is no time, so one bad stamp breaks no delivery. */
-export function formatLocalFromISO(iso: string, timeZone: string = AGENT_TIMEZONE): string {
+export function formatLocalFromISO(iso: string): string {
 	const date = new Date(iso);
-	return Number.isNaN(date.getTime()) ? iso : formatLocal(date, timeZone);
+	return Number.isNaN(date.getTime()) ? iso : formatLocal(date);
 }
 
 /** A span of `ms`: in minutes, in hours below two days, else in days. */

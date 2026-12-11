@@ -100,7 +100,7 @@ test("a ping OptChat takes leaves the inbox for read/", async () => {
 	}
 });
 
-test("every turn opens with the time now and when the last turn was, the first after a start with when the hypervisor last ran; a tool that ran over a minute says when it finished and how long it took", async () => {
+test("every turn opens with the time now and when the last turn was, the first after a start with when the hypervisor last ran; every tool result says when it finished and how long it took", async () => {
 	const store = newStore();
 	let now = Date.parse("2026-11-17T09:30:00Z");
 	const fire = async (extension: Awaited<ReturnType<typeof loaded>>, type: string, event: object = {}) => {
@@ -124,7 +124,8 @@ test("every turn opens with the time now and when the last turn was, the first a
 	await fire(first, "tool_execution_start", { toolCallId: "quick" });
 	await fire(first, "tool_execution_start", { toolCallId: "slow" });
 	now = Date.parse("2026-11-17T09:30:40Z");
-	assert.deepEqual(await fire(first, "tool_result", { toolCallId: "quick", content: [{ type: "text", text: "done" }] }), [undefined], "a quick tool says nothing");
+	const [quick] = (await fire(first, "tool_result", { toolCallId: "quick", content: [{ type: "text", text: "done" }] })) as { content: { text: string }[] }[];
+	assert.equal(quick.content.map((c) => c.text).join(""), "done\n\n(finished Tue, 17 Nov 2026, 10:30 CET, took 40.0s)");
 	now = Date.parse("2026-11-17T09:42:00Z");
 	const [slow] = (await fire(first, "tool_result", { toolCallId: "slow", content: [{ type: "text", text: "4" }] })) as { content: { text: string }[] }[];
 	assert.equal(slow.content.map((c) => c.text).join(""), "4\n\n(finished Tue, 17 Nov 2026, 10:42 CET, took 12m)");
