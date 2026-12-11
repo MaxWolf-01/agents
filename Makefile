@@ -52,7 +52,7 @@ TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
 NODE_ERRORS := '/^ERROR /p'
 PYTEST_REPORT := -vv -rfE --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
-NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) node --test --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
+NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 
 # The whole fast suite.
 test: $(EXTENSION)/node_modules

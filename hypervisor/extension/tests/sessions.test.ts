@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import fc from "fast-check";
@@ -239,7 +239,7 @@ test("the report-back line runs hv tell on the store this hypervisor watches, qu
 test("hv tell leaves its words in the store's inbox, a ping with --ping, from the directory it ran in outside tmux; without a store it refuses", async () => {
 	const { store, repo } = home();
 	const script = path.resolve(import.meta.dirname, "../src/hv-tell.ts");
-	const { TMUX_PANE: _, ...env } = process.env;
+	const { TMUX_PANE: _, HV_STORE: __, ...env } = process.env;
 	for (const args of [["done,", "see", "the ticket"], ["--ping", "the migration needs max"]]) {
 		const ran = spawnSync(process.execPath, [script, ...args], { cwd: repo, env: { ...env, HV_STORE: store }, encoding: "utf8" });
 		assert.equal(ran.status, 0, ran.stderr);
@@ -254,4 +254,15 @@ test("hv tell leaves its words in the store's inbox, a ping with --ping, from th
 	const unset = spawnSync(process.execPath, [script, "hello"], { cwd: repo, env, encoding: "utf8" });
 	assert.equal(unset.status, 2);
 	assert.match(unset.stderr, /HV_STORE is not set/);
+});
+
+test("no test posts into the live store: hv tell, left to find its store as it would in max's shell, posts into the test file's scratch one", () => {
+	const live = path.join(userInfo().homedir, ".local", "share", "hypervisor");
+	// Checked before anything posts, so a file run without tests/scratch-home.ts fails here instead of reaching max's inbox.
+	assert.notEqual(homedir(), userInfo().homedir, "the test file runs in a home of its own");
+	assert.ok(process.env.HV_STORE && !process.env.HV_STORE.startsWith(live), "HV_STORE is not the live store");
+	const { TMUX_PANE: _, ...env } = process.env;
+	const ran = spawnSync(path.resolve(import.meta.dirname, "../../hv"), ["tell", "from a test"], { cwd: dir, env, encoding: "utf8" });
+	assert.equal(ran.status, 0, ran.stderr);
+	assert.deepEqual(inbox(process.env.HV_STORE).list().map((line) => line.split("  ")[1]), [dir]);
 });
