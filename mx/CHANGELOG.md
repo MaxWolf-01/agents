@@ -1,3 +1,7 @@
+## 1.0.172
+
+- Prose keeps one sentence per line
+
 ## 1.0.171
 
 - Session log: the size glyphs hold one place per column
