@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE_RUNS = ("Makefile", "tools/changelog_section.py", "mx/bin/merge-queue", "mx/skills/merge-queue/merge_queue.py")
+RELEASE_RUNS = ("Makefile", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py")
 PLUGIN = "mx/.claude-plugin/plugin.json"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
@@ -38,14 +38,14 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     gate = tmp_path / "gate"
     os.mkfifo(gate)
 
-    merge = subprocess.Popen(["mx/bin/merge-queue", "merge", "feature", "--into", "master", "--check", f"cat {gate}"],
+    merge = subprocess.Popen(["mx/bin/mq", "merge", "feature", "--into", "master", "--check", f"cat {gate}"],
                              cwd=repo, env=env, stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     merge.stdin.write("feat: the feature the release ships\n")
     merge.stdin.close()
     until(merge, "checking")
     release = subprocess.Popen(["make", "release-patch", "RELEASE_CHECK=grep -q 1.0.1 " + PLUGIN], cwd=repo, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    until(release, "behind 1")
+    until(release, "position 2")
     gate.write_text("")
     merge.stderr.read(), release.stderr.read()
 

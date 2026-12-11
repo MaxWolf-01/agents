@@ -2032,7 +2032,7 @@ def test_an_accept_leaves_another_sessions_merge_in_progress_in_the_checkout_as_
 
 
 def test_an_accept_that_leaves_the_checkout_behind_stops_there_and_a_second_run_finishes(toy: Path) -> None:
-    """merge-queue lands a merge past a checkout whose uncommitted change is in its way and takes that
+    """mq lands a merge past a checkout whose uncommitted change is in its way and takes that
     checkout off the branch; the accept says so before anything is written from a detached checkout."""
     _, tip = reviewed_unmerged(toy)
     (toy / "warm.txt").write_text("words nobody committed\n")

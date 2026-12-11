@@ -1,4 +1,4 @@
-"""merge-queue, run as its callers run it, on throwaway repos: what lands, in which order, and what it leaves alone."""
+"""mq, run as its callers run it, on throwaway repos: what lands, in which order, and what it leaves alone."""
 
 import json
 import os
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent / "merge_queue.py"
+SCRIPT = Path(__file__).resolve().parent / "mq.py"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
@@ -103,15 +103,59 @@ def test_merges_into_one_target_land_in_the_order_queued_each_checked_on_top_of_
     os.mkfifo(gate)
 
     first = start(repo, "merge", "first", "--into", "master", "--check", f"cat {gate}")
+    assert "running now: first into master" in until(first, "running")
     until(first, "checking")
     second = start(repo, "merge", "second", "--into", "master", "--check", "test -f first.txt")
-    assert "behind 1: first" in until(second, "behind")
+    assert "queued into master at position 2, behind: first" in until(second, "queued")
     third = start(repo, "merge", "third", "--into", "master", "--check", "test -f first.txt -a -f second.txt")
-    assert "behind 2: first, second" in until(third, "behind")
+    assert "queued into master at position 3, behind: first, second" in until(third, "queued")
     gate.write_text("")
 
+    assert "its turn: running second into master" in until(second, "turn")
     assert [finish(run) for run in (first, second, third)] == [0, 0, 0]
     assert git(repo, "log", "--first-parent", "--format=%P", "-3", "master").split()[1::2] == tips[::-1]
+
+
+def test_status_lists_each_targets_running_request_and_those_waiting_and_joins_no_queue(repo: Path, tmp_path: Path) -> None:
+    git(repo, "branch", "dev")
+    for name in ("first", "second", "third", "other"):
+        branch(repo, name, f"{name}.txt")
+    gate = tmp_path / "gate"
+    os.mkfifo(gate)
+    first = start(repo, "merge", "first", "--into", "master", "--check", f"cat {gate}")
+    until(first, "checking")
+    waiting = []
+    for name in ("second", "third"):
+        waiting.append(start(repo, "merge", name, "--into", "master", "--check", "true"))
+        until(waiting[-1], "queued")
+    other = start(repo, "merge", "other", "--into", "dev", "--check", f"cat {gate}")
+    until(other, "checking")
+
+    listed = json.loads(queue(repo, "status", "--json").stdout)
+    said = queue(repo, "status").stdout
+    requests_after = sorted(path.name for path in (repo / ".git/mq/master").glob("*.json"))
+    gate.write_text("")
+    gate.write_text("")
+
+    assert [finish(run) for run in (first, *waiting, other)] == [0, 0, 0, 0]
+    assert [(one["target"], one["running"]["what"], [request["what"] for request in one["waiting"]]) for one in listed] == [
+        ("dev", "other", []), ("master", "first", ["second", "third"])]
+    running = listed[1]["running"]
+    assert running["check"] == f"cat {gate}" and Path(running["log"]).name == "check.log" and running["started"] >= running["queued"]
+    assert listed[1]["waiting"][0]["started"] is None
+    assert said.splitlines()[2:] == [
+        "master",
+        f"  running  first, since {running['started']}, check `cat {gate}`, its output in {running['log']}",
+        f"  2        second, queued {listed[1]['waiting'][0]['queued']}",
+        f"  3        third, queued {listed[1]['waiting'][1]['queued']}"]
+    assert requests_after == ["1.json", "2.json", "3.json"]
+    assert queue(repo, "status").stdout == "no request is running or queued in this repo\n"
+
+
+def test_status_outside_a_repo_says_so(tmp_path: Path) -> None:
+    run = queue(tmp_path, "status")
+
+    assert run.returncode == 1 and "is in no git repo" in run.stderr
 
 
 def test_merges_into_different_targets_run_at_the_same_time(repo: Path, tmp_path: Path) -> None:
@@ -267,7 +311,7 @@ def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_wor
     stopped = start(repo, "merge", "stopped", "--into", "master", "--check", f"exec cat {gate} > {held}")
     until(stopped, "checking")
     waiting = start(repo, "merge", "next", "--into", "master", "--check", "true")
-    until(waiting, "behind")
+    until(waiting, "queued")
     with open(held) as held_open_by_the_check:
         stopped.send_signal(signal.SIGTERM)
         assert held_open_by_the_check.read() == "", "reads to its end once the check is gone"
@@ -288,13 +332,15 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
     with open(held) as held_open_by_the_check:
         os.killpg(killed.pid, signal.SIGKILL)
         finish(killed)
+        listed_after_the_kill = queue(repo, "status", "--json").stdout
         run = queue(repo, "merge", "next", "--into", "master", "--check", "true")
         gate.write_text("")
         held_open_by_the_check.read()
 
-    assert run.returncode == 0 and "behind" not in run.stderr
+    assert json.loads(listed_after_the_kill) == [], "a request with no caller is in no list"
+    assert run.returncode == 0 and "running now: next into master" in run.stderr
     assert git(repo, "rev-parse", "master^2") == tip
-    assert list((repo / ".git/merge-queue/master").glob("*.json")) == [], "the dead caller's request went with the next one"
+    assert list((repo / ".git/mq/master").glob("*.json")) == [], "the dead caller's request went with the next one"
 
 
 def queue(repo: Path, *args: str, message: str = "a merge\n") -> subprocess.CompletedProcess[str]:

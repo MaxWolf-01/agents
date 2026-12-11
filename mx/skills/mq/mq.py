@@ -5,7 +5,7 @@
 # ///
 """Land a merge, or the commits a command makes, on a branch of this repo through that branch's queue.
 
-Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, waits for its turn, and returns when the request has landed or been refused. A call that is killed gives up its place.
+Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, says on stderr at once whether it is running or at which position it waits and behind what, says so again when its turn comes, and returns when the request has landed or been refused. A call that is killed gives up its place. `status` lists the queues without joining one.
 
 In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The check then runs in that worktree, on the exact tree the target would point at. A green check moves the target from that tip to the new commit. A tip that moved in the meantime sends the request round again on the new tip.
 
@@ -21,18 +21,26 @@ Exit codes:
 - 3: conflict: the branch does not merge into the target's tip; the target is unchanged.
 - 4: red: the check failed; the target is unchanged, and the check's whole output stays in the file stderr names.
 
-JSON schema (--json), on stdout for every outcome but a usage error:
+JSON schema (merge and commit, --json), on stdout for every outcome but a usage error:
 
     {"outcome": "landed|conflict|red|refused", "target": "str", "commit": "the landed commit, or null",
      "reason": "str, for refused", "conflicts": ["path"], "tail": "the failed command's last lines",
      "log": "the failed check's whole output, a path, or null", "followed": ["checkout"],
      "left": [{"checkout": "path", "at": "the old tip its HEAD is detached at", "why": "str"}]}
 
+JSON schema (status --json), one entry per target with a request, each queue in the order queued:
+
+    [{"target": "str", "running": REQUEST, "waiting": [REQUEST]}]
+
+    REQUEST = {"what": "the branch, or the build command", "queued": "ISO time", "started": "ISO time, or null while it waits",
+               "check": "the check running, or null before one runs", "log": "the running check's output, a path, or null"}
+
 Examples:
 
-    merge-queue merge ticket/fix-login --into master < message.txt
-    merge-queue merge hotfix --into release-2 --check 'make test' --json < message.txt | jq -r .commit
-    merge-queue commit --into master --build 'make release-commit' --check 'make check test'
+    mq status
+    mq merge ticket/fix-login --into master < message.txt
+    mq merge hotfix --into release-2 --check 'make test' --json < message.txt | jq -r .commit
+    mq commit --into master --build 'make release-commit' --check 'make check test'
 """
 
 import fcntl
@@ -46,9 +54,10 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import tyro
 
@@ -91,6 +100,14 @@ class Commit:
 
 
 @dataclass
+class Status:
+    """List each target branch's request running and those waiting, in order. It reads the queues and takes no place in one."""
+
+    json: bool = False
+    """Print the queues as JSON on stdout."""
+
+
+@dataclass
 class Outcome(Exception):
     outcome: str
     target: str
@@ -103,7 +120,9 @@ class Outcome(Exception):
     left: list[dict[str, str]] = field(default_factory=list)
 
 
-def main(args: Merge | Commit) -> int:
+def main(args: "Merge | Commit | Status") -> int:
+    if isinstance(args, Status):
+        return status(args)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         if isinstance(args, Merge):
@@ -138,7 +157,7 @@ def report(result: Outcome) -> None:
 
 
 def say(line: str) -> None:
-    print(f"merge-queue: {line}", file=sys.stderr, flush=True)
+    print(f"mq: {line}", file=sys.stderr, flush=True)
 
 
 Candidate = Callable[[Path, Path, str], None]
@@ -183,8 +202,8 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     if common.returncode or git("rev-parse", "--verify", "-q", ref).returncode:
         raise Outcome("refused", target, reason=f"{Path.cwd()} is in no git repo with a branch {target}")
-    with turn(Path(common.stdout.strip()) / "merge-queue" / quote(target, safe=""), what, target):
-        scratch = Path(tempfile.mkdtemp(prefix="merge-queue-"))
+    with turn(Path(common.stdout.strip()) / "mq" / quote(target, safe=""), what, target) as note:
+        scratch = Path(tempfile.mkdtemp(prefix="mq-"))
         tree = scratch / "tree"
         must("worktree", "add", "-q", "--detach", str(tree), ref)
         try:
@@ -198,12 +217,13 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
                 if not command:
                     say(f"{target} has no check (no --check, no Makefile check or test target), so this lands unchecked")
                 else:
+                    note(check=command, log=str(scratch / "check.log"))
                     say(f"checking {new} with `{command}`, its output in {scratch / 'check.log'}")
                     if not passes(command, tree, scratch / "check.log"):
-                        kept = tempfile.mkstemp(prefix="merge-queue-", suffix=".log")[1]
+                        kept = tempfile.mkstemp(prefix="mq-", suffix=".log")[1]
                         shutil.move(scratch / "check.log", kept)
                         raise Outcome("red", target, reason=f"`{command}` failed on {what} on top of {target} at {tip}", tail=tail(Path(kept)), log=kept)
-                if not git("update-ref", "-m", f"merge-queue: {what}", ref, new, tip).returncode:
+                if not git("update-ref", "-m", f"mq: {what}", ref, new, tip).returncode:
                     break
                 say(f"{target} moved off {tip} during the check, so the request goes round again on its new tip")
         finally:
@@ -214,43 +234,102 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
 
 
 @contextmanager
-def turn(queue: Path, what: str, target: str) -> Iterator[None]:
+def turn(queue: Path, what: str, target: str) -> Iterator[Callable[..., None]]:
     """Holds a place in the queue from the moment it is queued until the block ends, and enters the block when every
-    request queued before it has ended.
+    request queued before it has ended. The block gets a function that writes fields into the request, for `status`.
 
     A request is a file its caller holds a lock on for as long as it lives, so the kernel tells a waiter the moment the
-    request ahead of it ends, however it ended, and a file nobody holds a lock on is a dead caller's.
+    request ahead of it ends, however it ended, and a file nobody holds a lock on is a dead caller's. The queue's own
+    lock is held for each read and write of the request files, never across a wait.
     """
     queue.mkdir(parents=True, exist_ok=True)
     ahead, last = [], 0
-    with open(queue / "lock", "w") as lock:
+    request = {"what": what, "queued": now(), "started": None, "check": None, "log": None}
+    with open(queue / "lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for path in queue.glob("*.json"):
             last = max(last, int(path.stem))
-            request = open(path)
+            other = open(path)
             try:
-                fcntl.flock(request, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                ahead.append((int(path.stem), request, json.load(request)["what"]))
+                ahead.append((int(path.stem), other, json.load(other)["what"]))
             else:
                 path.unlink()
-                request.close()
+                other.close()
         mine = queue / f"{last + 1}.json"
         own = open(mine, "x")
-        json.dump({"what": what}, own)
+        json.dump(request, own)
         own.flush()
         fcntl.flock(own, fcntl.LOCK_EX)
+
+    def note(**fields: str) -> None:
+        request.update(fields)
+        with open(queue / "lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            own.seek(0)
+            own.truncate()
+            json.dump(request, own)
+            own.flush()
+
     ahead.sort()
     if ahead:
-        say(f"queued into {target} behind {len(ahead)}: {', '.join(waiting for _, _, waiting in ahead)}")
-    for _, request, _ in ahead:
-        fcntl.flock(request, fcntl.LOCK_SH)
-        request.close()
+        say(f"queued into {target} at position {len(ahead) + 1}, behind: {', '.join(waiting for _, _, waiting in ahead)}")
+    for _, other, _ in ahead:
+        fcntl.flock(other, fcntl.LOCK_SH)
+        other.close()
+    note(started=now())
+    say(f"{'its turn: running' if ahead else 'running now:'} {what} into {target}")
     try:
-        yield
+        yield note
     finally:
         mine.unlink()
         own.close()
+
+
+def queues(root: Path) -> list[dict]:
+    """Each target's live requests in the order queued, the first of them the one running."""
+    listed = []
+    for lock in sorted(root.glob("*/lock")):
+        with open(lock) as held:
+            fcntl.flock(held, fcntl.LOCK_SH)
+            live = sorted((int(path.stem), json.loads(path.read_text())) for path in lock.parent.glob("*.json") if has_a_caller(path))
+        if live:
+            listed.append({"target": unquote(lock.parent.name), "running": live[0][1], "waiting": [request for _, request in live[1:]]})
+    return listed
+
+
+def has_a_caller(request: Path) -> bool:
+    with open(request) as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+
+
+def status(args: "Status") -> int:
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common.returncode:
+        say(f"{Path.cwd()} is in no git repo")
+        return 1
+    listed = queues(Path(common.stdout.strip()) / "mq")
+    if args.json:
+        print(json.dumps(listed))
+        return 0
+    for queue in listed:
+        running = queue["running"]
+        print(queue["target"])
+        print(f"  running  {running['what']}, since {running['started']}" + (f", check `{running['check']}`, its output in {running['log']}" if running["check"] else ""))
+        for place, request in enumerate(queue["waiting"], start=2):
+            print(f"  {place}        {request['what']}, queued {request['queued']}")
+    if not listed:
+        print("no request is running or queued in this repo")
+    return 0
+
+
+def now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def follow(ref: str, old: str, new: str) -> tuple[list[str], list[dict[str, str]]]:
@@ -266,7 +345,7 @@ def follow(ref: str, old: str, new: str) -> tuple[list[str], list[dict[str, str]
         git("update-index", "-q", "--refresh", cwd=checkout)
         moved = git("read-tree", "-m", "-u", old, new, cwd=checkout)
         if moved.returncode:
-            must("update-ref", "--no-deref", "-m", f"merge-queue: left on {old}, local changes in the way of {new}", "HEAD", old, cwd=checkout)
+            must("update-ref", "--no-deref", "-m", f"mq: left on {old}, local changes in the way of {new}", "HEAD", old, cwd=checkout)
             left.append({"checkout": checkout, "at": old, "why": " ".join(moved.stderr.split())})
         else:
             followed.append(checkout)
@@ -305,8 +384,9 @@ def git(*args: str, cwd: Path | str | None = None) -> subprocess.CompletedProces
 
 if __name__ == "__main__":
     command = tyro.cli(
-        Annotated[Merge, tyro.conf.subcommand(name="merge", prefix_name=False)] | Annotated[Commit, tyro.conf.subcommand(name="commit", prefix_name=False)],
+        Annotated[Merge, tyro.conf.subcommand(name="merge", prefix_name=False)] | Annotated[Commit, tyro.conf.subcommand(name="commit", prefix_name=False)]
+        | Annotated[Status, tyro.conf.subcommand(name="status", prefix_name=False)],
         description=__doc__,
-        prog="merge-queue",
+        prog="mq",
     )
     sys.exit(main(command))

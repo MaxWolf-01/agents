@@ -71,7 +71,7 @@ STATUSES, SIZES, PRIORITIES = get_args(Status), get_args(Size), get_args(Priorit
 FIELDS = get_args(Field)
 LIST_FIELDS = ("blocked-by", "repos", "diff", "gh", "reports")
 
-MERGE_QUEUE = Path(__file__).resolve().parents[1] / "merge-queue/merge_queue.py"
+MQ = Path(__file__).resolve().parents[1] / "mq/mq.py"
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 GH_REF = re.compile(r"[\w.-]+/[\w.-]+#\d+")
 REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -538,7 +538,7 @@ def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_ru
     do. A range the ticket records that its branch in that repo no longer holds, from a round since
     reset, is replaced by the round's own.
 
-    The agent branch lands through `merge-queue` on the branch the agent repo has out, as a merge commit,
+    The agent branch lands through `mq` on the branch the agent repo has out, as a merge commit,
     once the round's other branches have all merged and one of them carries a commit: the code
     merge is the sign the build was read. A round with no code gives no such sign, so its agent
     branch merges only with --merge, which is refused while another branch of the round has not
@@ -605,7 +605,7 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     for one in own:
         where = "" if one.repo == "code" else f" in {one.repo}"
         if not one.merged:
-            refused.append(f"{slug} is not merged into {' or '.join(one.bases)}{where}; land it with `merge-queue merge` first, on the user's accept")
+            refused.append(f"{slug} is not merged into {' or '.join(one.bases)}{where}; land it with `mq merge` first, on the user's accept")
     refuse(refused)
     ruled = [child for child in tracker.children(slug) if child.status == "review"]
     # A ticket that ran a round of its own before it was cut into children holds a `ticket/<slug>`
@@ -665,7 +665,7 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
     elsewhere = [one for one in branches if one.repo != "agent"]
     agent = next((one for one in branches if one.repo == "agent"), None)
     if merge and (waiting := [one.repo for one in elsewhere if not one.merged]):
-        raise Refused([f"ticket/{slug} is not merged in the {', '.join(waiting)} repo; land it with `merge-queue merge` first, and the agent branch merges after it"])
+        raise Refused([f"ticket/{slug} is not merged in the {', '.join(waiting)} repo; land it with `mq merge` first, and the agent branch merges after it"])
     base = head(repos_of(tracker)[0])
     ruled_with_parent = ticket.parent == base
     merging = bool(agent and not agent.merged and all(one.merged for one in elsewhere)
@@ -707,18 +707,18 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
 
 
 def merge_agent(top: Path, slug: str) -> None:
-    """`ticket/<slug>` landed through `merge-queue` on the branch the agent repo `top` has out, under
+    """`ticket/<slug>` landed through `mq` on the branch the agent repo `top` has out, under
     the subject git gives a merge, which names the branch for a reader of the merge once the branch is
     gone (`merged_tip`). Refused where it did not land, and where it landed and left `top` behind."""
     onto = head(top)
-    print(f"+ merge-queue merge ticket/{slug} --into {onto}", file=sys.stderr, flush=True)
-    done = subprocess.run([MERGE_QUEUE, "merge", f"ticket/{slug}", "--into", onto, "--check", "true", "--json"],
+    print(f"+ mq merge ticket/{slug} --into {onto}", file=sys.stderr, flush=True)
+    done = subprocess.run([MQ, "merge", f"ticket/{slug}", "--into", onto, "--check", "true", "--json"],
                           cwd=top, input=f"Merge branch 'ticket/{slug}'\n", stdout=subprocess.PIPE, text=True)
     if done.returncode != 0:
-        raise Refused([f"ticket/{slug} did not merge into {onto} in {top}, and nothing of it is written; merge-queue says why above"])
+        raise Refused([f"ticket/{slug} did not merge into {onto} in {top}, and nothing of it is written; mq says why above"])
     if json.loads(done.stdout)["left"]:
         raise Refused([f"ticket/{slug} merged into {onto} in {top}, whose checkout could not follow and is off {onto}; "
-                       f"catch it up as merge-queue says above, and land the ticket again"])
+                       f"catch it up as mq says above, and land the ticket again"])
 
 
 def refuse_open(ticket: Ticket) -> None:

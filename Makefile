@@ -106,20 +106,20 @@ release-patch: PART = patch
 release-minor: PART = minor
 release-major: PART = major
 
-# What a release has to pass, run on the release commit itself, in merge-queue's scratch worktree. That tree holds
+# What a release has to pass, run on the release commit itself, in mq's scratch worktree. That tree holds
 # nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
 # the environment, so an exported RELEASE_CHECK cannot narrow a release.
 RELEASE_CHECK = make check test test-full-path
 
-# The release commit lands through merge-queue on the branch this checkout has out, and is tagged where it landed.
+# The release commit lands through mq on the branch this checkout has out, and is tagged where it landed.
 release-patch release-minor release-major:
-	@set -e; landed=$$(mx/bin/merge-queue commit --into "$$(git branch --show-current)" \
+	@set -e; landed=$$(mx/bin/mq commit --into "$$(git branch --show-current)" \
 	  --build 'make release-commit PART=$(PART)' --check '$(RELEASE_CHECK)'); \
 	V=$$(git show "$$landed:$(PLUGIN)" | jq -r .version); \
 	git tag -a "mx-v$$V" -m "mx v$$V" "$$landed"; \
 	echo "mx v$$V"
 
-# The release's commit on HEAD of the tree it runs in, which is merge-queue's scratch worktree.
+# The release's commit on HEAD of the tree it runs in, which is mq's scratch worktree.
 release-commit:
 	@set -e; V=$$(jq -r .version $(PLUGIN)); \
 	NEW=$$(echo $$V | awk -F. -v part=$(PART) '{ \

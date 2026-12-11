@@ -43,7 +43,7 @@
 #                 An unmerged branch leaves the ticket in `review`, waiting for a
 #                 ruling; a merged one is found by its --no-ff merge commit.
 #                 --merge first lands each unmerged branch, here and in listed
-#                 repos with no `gh:` PR, through `merge-queue`, <cmd> its check
+#                 repos with no `gh:` PR, through `mq`, <cmd> its check
 #                 in the code repo. Exit 1: a conflict or red check (repos
 #                 merged named), a ticket not in review, a page in the
 #                 way (named), an unread PR or one missing a commit, a tracker
@@ -74,8 +74,8 @@ state_root=.local/state/dispatch
 tracker=$skill/../tracker/tracker.py
 # A fetch or a cleanup pulls the host's model-runs log lines here (`model-runs --help`).
 model_runs=$skill/../model-runs/model-runs
-# Every merge into a branch here goes through it (`merge-queue --help`).
-merge_queue=$skill/../merge-queue/merge_queue.py
+# Every merge into a branch here goes through it (`mq --help`).
+mq=$skill/../mq/mq.py
 # This machine, as the run record and the placer name a host. Commands for it run here rather than
 # over ssh, and its ticket branches are cut from the checkouts here rather than pushed to bare repos.
 self=$(id -un)@$(uname -n)
@@ -1058,7 +1058,7 @@ retirable() { # <slug> <host> <its parent ticket, or nothing> <the probe of its 
     done
 }
 
-# Lands <slug>'s unmerged ticket branches through `merge-queue`, each into the branch out in its
+# Lands <slug>'s unmerged ticket branches through `mq`, each into the branch out in its
 # repo: the code repo and each listed repo whose work is no `gh:` PR (merged on GitHub, which
 # `landed_round` reads). Each merge commit has the ticket's H1 as its subject and a `Ticket: <slug>`
 # trailer, by which the tracker finds the merge once the branch is gone. A ticket not in review or a
@@ -1093,17 +1093,17 @@ merge_ticket() { # <slug> [<check cmd for the code repo>]
         check=()
         [ "$name" != code ] || [ -z "${2:-}" ] || check=(--check "$2")
         printf '%s\n\nTicket: %s\n' "$(field "$id" title)" "$id" |
-            (cd "$top" && run "$merge_queue" merge "ticket/$id" --into "$out" "${check[@]}")
+            (cd "$top" && run "$mq" merge "ticket/$id" --into "$out" "${check[@]}")
         rc=$?
         so="nothing is merged"
         [ ${#merged[@]} -eq 0 ] || so="it is merged in ${merged[*]} alone, where \`git revert -m 1\` undoes it"
         case $rc in
             0) [ "$(git -C "$top" branch --show-current)" = "$out" ] ||
-                   die "ticket/$id is merged into $out in $name, whose checkout could not follow, as merge-queue says above: catch it up, then run this again"
+                   die "ticket/$id is merged into $out in $name, whose checkout could not follow, as mq says above: catch it up, then run this again"
                merged+=("$name") ;;
             3) die "ticket/$id does not merge cleanly into $out in $name, so $so: \`dispatch push\`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\"" ;;
             4) die "the check went red on ticket/$id merged into $out in $name, so $so: fix it on the ticket's branch, by a resume of its worker" ;;
-            *) die "merge-queue refused ticket/$id into $out in $name, so $so" ;;
+            *) die "mq refused ticket/$id into $out in $name, so $so" ;;
         esac
     done
 }
