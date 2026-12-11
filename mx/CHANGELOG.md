@@ -1,3 +1,8 @@
+## 1.0.171
+
+- Session log: the size glyphs hold one place per column
+  The tool-call log's wrote and read glyphs no longer shift with the width of their counts: each count is now left-aligned after its glyph instead of right-aligned in its column. Right-aligning only the number, glyph pinned, was tried and dropped: the gap made the read glyph read as part of the wrote count.
+
 ## 1.0.170
 
 - P1 test of bare calls runs behind the claude token wrapper
