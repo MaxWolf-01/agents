@@ -186,7 +186,7 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
         raise Outcome("refused", target, reason=f"{Path.cwd()} is in no git repo with a branch {target}")
     with turn(Path(common.stdout.strip()) / "merge-queue" / quote(target, safe=""), what, target):
         scratch = Path(tempfile.mkdtemp(prefix="merge-queue-"))
-        tree, keep = scratch / "tree", False
+        tree = scratch / "tree"
         must("worktree", "add", "-q", "--detach", str(tree), ref)
         try:
             while True:
@@ -201,16 +201,15 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
                 else:
                     say(f"checking {new} with `{command}`, its output in {scratch / 'check.log'}")
                     if not passes(command, tree, scratch / "check.log"):
-                        keep = True
-                        raise Outcome("red", target, reason=f"`{command}` failed on {what} on top of {target} at {tip}",
-                                      tail=tail(scratch / "check.log"), log=str(scratch / "check.log"))
+                        kept = tempfile.mkstemp(prefix="merge-queue-", suffix=".log")[1]
+                        shutil.move(scratch / "check.log", kept)
+                        raise Outcome("red", target, reason=f"`{command}` failed on {what} on top of {target} at {tip}", tail=tail(Path(kept)), log=kept)
                 if not git("update-ref", "-m", f"merge-queue: {what}", ref, new, tip).returncode:
                     break
                 say(f"{target} moved off {tip} during the check, so the request goes round again on its new tip")
         finally:
             git("worktree", "remove", "--force", str(tree))
-            if not keep:
-                shutil.rmtree(scratch)
+            shutil.rmtree(scratch)
         followed, left = follow(ref, tip, new)
         return Outcome("landed", target, commit=new, followed=followed, left=left)
 
@@ -295,10 +294,8 @@ def tail(log: Path) -> str:
 
 
 def must(*args: str, cwd: Path | str | None = None) -> str:
-    done = git(*args, cwd=cwd)
-    if done.returncode:
-        raise Outcome("refused", "", reason=f"`git {' '.join(args)}` failed: {done.stderr.strip()}")
-    return done.stdout.strip()
+    """The output of a git command that fails only where the repo is broken: git says how, and the call ends there."""
+    return subprocess.run(["git", *args], cwd=cwd, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
 
 
 def git(*args: str, cwd: Path | str | None = None) -> subprocess.CompletedProcess[str]:

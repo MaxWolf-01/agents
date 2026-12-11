@@ -13,6 +13,20 @@ ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COM
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
+STARTED: list[subprocess.Popen[str]] = []
+
+
+@pytest.fixture(autouse=True)
+def no_call_outlives_its_test():
+    """A check that fails midway leaves calls waiting on a gate nobody opens; stopping each takes its check with it."""
+    yield
+    while STARTED:
+        run = STARTED.pop()
+        if run.poll() is None:
+            run.terminate()
+            run.wait()
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """A repo with master out, one commit on it, and its scratch worktrees made under the test's own directory."""
@@ -281,6 +295,7 @@ def start(repo: Path, *args: str) -> subprocess.Popen[str]:
     """A call left running, in a process group of its own: the script runs under `uv run`, so the group is the call."""
     run = subprocess.Popen([str(SCRIPT), *args], cwd=repo, env=env(repo), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                            start_new_session=True)
+    STARTED.append(run)
     run.stdin.write("a merge\n")
     run.stdin.close()
     return run

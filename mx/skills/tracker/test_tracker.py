@@ -3372,6 +3372,26 @@ def test_an_agent_branch_that_does_not_merge_is_refused_and_nothing_is_written(s
     assert path.read_text() == before
 
 
+def test_an_agent_branch_merged_past_an_uncommitted_change_in_the_main_checkout_is_refused_with_the_change_intact(split: Path) -> None:
+    """`merge_agent`: the queue lands the merge and leaves a checkout whose uncommitted change is in its
+    way off the branch, where a ticket file committed next would land on no branch; so nothing more is written."""
+    agent = split / "agent"
+    path = in_review(split, "one-flow")
+    built(split, "ticket/one-flow", "main", "the flow")
+    merged(split, "ticket/one-flow")
+    git(agent, "checkout", "-q", "-b", "ticket/one-flow")
+    (agent / "README.md").write_text("the worker's words\n")
+    git(agent, "commit", "-q", "-am", "the worker's README")
+    git(agent, "checkout", "-q", "main")
+    (agent / "README.md").write_text("words nobody committed\n")
+    before = path.read_text()
+
+    said = run(split, "land", "one-flow")
+    assert said.code == 1 and "could not follow" in said.err and said.out == "", said.said
+    assert reached_in(agent, "ticket/one-flow", "main")
+    assert (agent / "README.md").read_text() == "words nobody committed\n" and path.read_text() == before
+
+
 def test_a_ticket_branch_sharing_no_history_with_the_branch_it_merges_into_is_refused(split: Path) -> None:
     """A branch fetched from another repository, or cut with --orphan, has no fork point, so no range
     can say what it built: nothing is written rather than a range that starts nowhere."""
