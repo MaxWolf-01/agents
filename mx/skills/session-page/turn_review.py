@@ -300,13 +300,11 @@ def user_messages(turn: Turn) -> str:
 
 
 def review(system: str, prompt: str, schema: dict = SCHEMA, site: str = "turn-review") -> list[dict]:
-    """The reviewer's findings on `prompt`, from a bare `claude -p`: no tools, settings, plugins,
-    hooks or MCP servers, and `system` in place of Claude Code's own system prompt, under which
-    the model answers the text instead of reviewing it."""
+    """The reviewer's findings on `prompt`, from a bare `claude -p` with `system` in place of Claude
+    Code's own system prompt, under which the model answers the text instead of reviewing it."""
     proc = subprocess.run(
-        [str(MODEL_RUNS), "run", "--site", site, "--json", "--timeout", str(REVIEWER_TIMEOUT_S), "--",
-         "claude", "-p", "--tools", "", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
-         "--model", MODEL, "--effort", EFFORT, "--system-prompt", system, "--json-schema", json.dumps(schema)],
+        [str(MODEL_RUNS), "run", "--site", site, "--json", "--timeout", str(REVIEWER_TIMEOUT_S), "--bare", "--",
+         "claude", "-p", "--model", MODEL, "--effort", EFFORT, "--system-prompt", system, "--json-schema", json.dumps(schema)],
         input=prompt, capture_output=True, text=True, timeout=WRAPPER_TIMEOUT_S,
         # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the cache at the
         # 5-minute rate, 1.25x input instead of the 1-hour 2x; one call, so nothing reads it later.

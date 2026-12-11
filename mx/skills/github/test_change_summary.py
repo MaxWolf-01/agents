@@ -97,7 +97,8 @@ def run(claude: Claude, diff: str = DIFF, *args: str, **env: str) -> subprocess.
     return subprocess.run(
         [str(SHIM), *args], input=diff, capture_output=True, text=True, timeout=120,
         cwd=claude.dir.parent, env={**base, "PATH": claude.path, "FAKE_DIR": str(claude.dir),
-                                    "MODEL_RUNS_LOG": str(claude.dir / "runs.jsonl"), **env},
+                                    "MODEL_RUNS_LOG": str(claude.dir / "runs.jsonl"),
+                                    "XDG_STATE_HOME": str(claude.dir.parent / "state"), **env},
     )
 
 
@@ -117,14 +118,14 @@ def test_a_diff_gives_its_paragraph_on_stdout(claude: Claude) -> None:
     assert (logged["site"], logged["model"], logged["end"]) == ("change-summary", "opus", "success"), "the call left no line in the model-runs log"
 
 
-def test_the_model_call_loads_no_settings_plugins_mcp_tools_commands_or_session(claude: Claude) -> None:
+def test_the_model_call_is_a_bare_one_with_its_own_system_prompt(claude: Claude) -> None:
     claude.replies("A paragraph.")
     run(claude)
     argv = claude.argv()
     assert argv[0] == "-p"
-    assert claude.flag("--setting-sources") == ""
-    assert claude.flag("--tools") == ""
-    assert {"--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"} <= set(argv)
+    bare = subprocess.run([str(MODEL_RUNS), "bare"], capture_output=True, text=True, check=True).stdout.split("\n")[:-1]
+    at = argv.index(bare[0])
+    assert argv[at:at + len(bare)] == bare, "the call is not a `model-runs run --bare` one"
     assert "--system-prompt" in argv
     assert (claude.dir / "cache.1").read_text() == "1", "the call writes its cache at the 5-minute rate"
 
@@ -232,7 +233,8 @@ def test_a_diff_that_is_not_utf8_still_reaches_the_model(claude: Claude) -> None
     claude.replies("A paragraph.")
     done = subprocess.run([str(SHIM)], input=DIFF.replace("world", "w\xf6rld").encode("latin-1"),
                           capture_output=True, timeout=120,
-                          env={**os.environ, "PATH": claude.path, "FAKE_DIR": str(claude.dir), "MODEL_RUNS_LOG": str(claude.dir / "runs.jsonl")})
+                          env={**os.environ, "PATH": claude.path, "FAKE_DIR": str(claude.dir), "MODEL_RUNS_LOG": str(claude.dir / "runs.jsonl"),
+                               "XDG_STATE_HOME": str(claude.dir.parent / "state")})
     assert (done.returncode, done.stdout) == (0, b"A paragraph.\n")
     assert "w\ufffdrld" in claude.stdin()
 

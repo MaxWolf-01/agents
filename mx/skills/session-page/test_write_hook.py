@@ -647,6 +647,7 @@ def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: dict | 
     (where / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", f"{where}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("MODEL_RUNS_LOG", str(where / "runs.jsonl"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(where / "state"))
     monkeypatch.setattr(turn_review, "review", REVIEW)
     return where
 
