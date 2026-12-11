@@ -14,7 +14,7 @@ Each smell reads *what it is* → *how to fix*:
 - **Primitive Obsession**: a primitive or string standing in for a domain concept that deserves its own type, including flag `bool`s a two-constructor variant would make self-describing at call sites. → give the concept its own small type.
 - **Repeated Switches**: the same `switch`/`if`-cascade on the same type recurs across the change. → replace with polymorphism, or one map both sites share.
 - **Shotgun Surgery**: one logical change forces scattered edits across many files in the diff. → gather what changes together into one module.
-- **Divergent Change**: one file or module is edited for several unrelated reasons. → split so each module changes for one reason.
+- **Divergent Change**: one file or module is edited for several unrelated reasons, or one tool gathers unrelated modes (a `--mode` flag selecting between behaviours that share no code). → split so each module changes for one reason and each tool does one thing.
 - **Speculative Generality**: an abstraction the diff doesn't earn. Either it goes *unexercised* or it is used but *doesn't pay for itself*. → collapse it to the case that exists. For the second kind, weigh it out loud: its cost (API surface, edge cases, states to test, maintenance) against the practical use it buys; a hypothetical or marginal use doesn't pay.
 - **Message Chains**: long `a.b().c().d()` navigation the caller shouldn't depend on. → hide the walk behind one method on the first object.
 - **Middle Man**: a class or function that mostly delegates onward. → cut it, call the real target direct.
@@ -42,5 +42,4 @@ Each smell reads *what it is* → *how to fix*:
 
 *More style than smell -- increasing readability for human consumers / reviewers:*
 
-- **Swiss-Army Tool**: one function, CLI, or module accumulating unrelated modes, such as a `--mode` flag selecting between behaviours that share no code, an options object whose keys are mutually exclusive, or a helper doing three jobs depending on argument shape. → split into tools that each do one thing; a one-time operation needs no abstraction at all.
 - **Needless Impurity**: a function that could be a function of its arguments but isn't, because it mutates an argument, reads or writes module-level state, or reaches for the clock, filesystem, network, or randomness in the middle of its logic. → push the effects to the edges and leave the core computing its result from its inputs, so it reads straight through and tests without setup. Not a finding where purity would cost more than it buys: in-place mutation of a large structure in a hot path, or a genuinely stateful protocol.
