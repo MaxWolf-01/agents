@@ -12,9 +12,6 @@ import { after, test } from "node:test";
 import { inbox } from "../src/inbox.ts";
 import { fetchFromJarvis, type JarvisConfig } from "../src/jarvis.ts";
 import { jarvisTool } from "../src/tools.ts";
-
-// The times a message is told in are local; UTC here, so the expected ones read straight off the times Jarvis wrote.
-process.env.TZ = "UTC";
 import { resultText } from "./helpers.ts";
 
 const MAILBOX = fileURLToPath(new URL("../../jarvis-mailbox", import.meta.url));
@@ -81,8 +78,8 @@ test("Jarvis's messages, left while the laptop was off, reach the hypervisor's i
 	assert.equal(await fetchFromJarvis(config, inbox(store)), 2);
 	assert.match(inbox(store).statusLine(Date.parse("2026-10-14T09:00:00Z")) ?? "", /^Unread in your inbox: jarvis 2 messages, .*, 12h to 1h old\.$/);
 	assert.deepEqual(await inbox(store).read({ from: "jarvis" }), [
-		"[jarvis] (sent Tue 2026-10-13 21:00 +00:00) max asked me to tell you: no coding on Sunday.",
-		"[jarvis] (sent Wed 2026-10-14 08:00 +00:00) The thesis deadline is in your calendar now.",
+		"[jarvis] (sent Tue, 13 Oct 2026, 23:00 CEST) max asked me to tell you: no coding on Sunday.",
+		"[jarvis] (sent Wed, 14 Oct 2026, 10:00 CEST) The thesis deadline is in your calendar now.",
 	]);
 	assert.deepEqual(readdirSync(outbox), [".being-written.md"], "a message Jarvis is still writing stays for the next fetch");
 	assert.equal(await fetchFromJarvis(config, inbox(store)), 0, "a fetched message arrives once");

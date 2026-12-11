@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import fc from "fast-check";
 import { inbox } from "../src/inbox.ts";
+import { formatLocalFromISO } from "../src/time.ts";
 import { watch } from "../src/watch.ts";
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-inbox-")));
@@ -15,10 +16,8 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const newStore = () => mkdtempSync(path.join(dir, "store-"));
 
 const AT = "2026-10-13T14:07:00.000Z";
-// The times a message is told in are local; UTC here, so an expected stamp reads straight off the ISO time.
-process.env.TZ = "UTC";
-/** How a message sent at the ISO time `at` says so, in UTC. */
-const sent = (at: string) => new RegExp(`^\\[[^\\]]*\\] \\(sent [A-Z][a-z]{2} ${at.slice(0, 10)} ${at.slice(11, 16)} \\+00:00\\) `);
+/** How a message sent at the ISO time `at` says so, right after its sender: tests/time.test.ts holds the format. */
+const sent = (at: string) => `] (sent ${formatLocalFromISO(at)}) `;
 /** The id a listing line gives its message. */
 const idOf = (line: string) => line.split("  ")[0];
 
@@ -51,7 +50,7 @@ test("every message is delivered or read exactly once, saying when it was sent; 
 			// Only the tag a message starts with: its generated text may hold one too.
 			const tags = (said: string[]) => said.flatMap((s) => /^\[[^\]]*\] \(sent [^)]*\) (?:hv tell: )?#(\d+)#/.exec(s)?.[1] ?? []);
 			const handOver = (said: string[]) => {
-				for (const [i, tag] of tags(said).entries()) assert.match(said[i], sent(posts.get(tag)!), "a message handed over says when it was sent");
+				for (const [i, tag] of tags(said).entries()) assert.ok(said[i].includes(sent(posts.get(tag)!)), `a message handed over says when it was sent: ${said[i]}`);
 				handled.push(...tags(said));
 			};
 			const take = async (outcome: "taken" | "refused" | "failed") => {
@@ -155,7 +154,7 @@ test("the watch hands each ping over once, the plain message beside it waiting; 
 		await box.post({ at: AT, from: "my-repo:board-fix", text: "the migration needs max", ping: true, via: "hv tell" });
 		await Promise.all([w.look(), w.look()]);
 		await w.look();
-		assert.deepEqual(delivered, [["[my-repo:board-fix] (sent Tue 2026-10-13 14:07 +00:00) hv tell: the migration needs max"]]);
+		assert.deepEqual(delivered, [["[my-repo:board-fix] (sent Tue, 13 Oct 2026, 16:07 CEST) hv tell: the migration needs max"]]);
 		assert.equal(box.list().length, 1);
 		assert.deepEqual(failures, []);
 	} finally {
@@ -185,7 +184,7 @@ test("a take whose delivery fails goes to failed, and its ping is offered again 
 		refuse = false;
 		await w.look();
 		await w.look();
-		assert.deepEqual(offered, [["[my-repo:board-fix] (sent Tue 2026-10-13 14:07 +00:00) needs max"], ["[my-repo:board-fix] (sent Tue 2026-10-13 14:07 +00:00) needs max"]]);
+		assert.deepEqual(offered, [["[my-repo:board-fix] (sent Tue, 13 Oct 2026, 16:07 CEST) needs max"], ["[my-repo:board-fix] (sent Tue, 13 Oct 2026, 16:07 CEST) needs max"]]);
 	} finally {
 		w.stop();
 	}

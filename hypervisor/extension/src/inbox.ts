@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { age, stamp } from "./when.ts";
+import { age, formatLocalFromISO } from "./time.ts";
 
 /** A message for the hypervisor: what `hv tell` or background work left. */
 export interface Told {
@@ -121,7 +121,7 @@ function waiting(dir: string): Waiting[] {
 
 /** A message as the hypervisor gets it, and as memory keeps it: `[from] (sent <stamp>) text`, `hv tell: ` before the text when it came so. */
 export function delivered(told: Told): string {
-	return `[${told.from}] (sent ${stamp(Date.parse(told.at))}) ${told.via ? `${told.via}: ` : ""}${told.text}`;
+	return `[${told.from}] (sent ${formatLocalFromISO(told.at)}) ${told.via ? `${told.via}: ` : ""}${told.text}`;
 }
 
 /** A size as the inbox shows it. */

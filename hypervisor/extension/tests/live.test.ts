@@ -11,11 +11,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { inbox } from "../src/inbox.ts";
 import { live, MEMORY } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
+import { formatLocalFromISO } from "../src/time.ts";
 import { resultText, unsent, until, waitingPings } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
 
-// The times the hypervisor is told are local; UTC here, so the expected ones read straight off the ISO times.
-process.env.TZ = "UTC";
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-home-")));
 const stores: string[] = [];
 /** A store of the test's own, so no test reads what another left in its inbox. */
@@ -79,7 +78,7 @@ test("a plain hv tell starts no turn and is listed on the status line; a ping go
 	const { reports, status, stop } = await loaded(() => false, store);
 	try {
 		assert.ok(await until(() => reports.length > 0), "the watch's first take reports the ping");
-		assert.deepEqual(reports.map((r) => ({ ...r, text: unsent(r.text.split("\n").slice(1).join("\n")) })), [{ channel: "optchat:report", text: "[agents:board-fix] hv tell: the migration needs max" }]);
+		assert.deepEqual(reports.map((r) => ({ ...r, text: unsent(r.text.split("\n").filter((line) => line.startsWith("[")).join("\n")) })), [{ channel: "optchat:report", text: "[agents:board-fix] hv tell: the migration needs max" }]);
 		assert.deepEqual(await waitingPings(store), ["[agents:board-fix] hv tell: the migration needs max"], "nothing took the ping: the inbox keeps it for the next take");
 		assert.deepEqual(status(), ["Unread in your inbox: agents:board-fix 1 message, 20 B, 0m old."], "the ping is not listed: it is on its way");
 	} finally {
@@ -101,27 +100,57 @@ test("a ping OptChat takes leaves the inbox for read/", async () => {
 	}
 });
 
-test("a report opens with the time now and how long ago the hypervisor's last turn was, its pings each saying when they were sent", async () => {
+test("every turn opens with the time now and when the last turn was, the first after a start with when the hypervisor last ran; a tool that ran over a minute says when it finished and how long it took", async () => {
 	const store = newStore();
 	let now = Date.parse("2026-11-17T09:30:00Z");
-	const turn = async (extension: Awaited<ReturnType<typeof loaded>>, type: string) => {
-		for (const handler of extension.handlers.get(type) ?? []) await handler({ type, messages: [] }, extension.context);
+	const fire = async (extension: Awaited<ReturnType<typeof loaded>>, type: string, event: object = {}) => {
+		const results = [];
+		for (const handler of extension.handlers.get(type) ?? []) results.push(await handler({ type, messages: [], ...event }, extension.context));
+		return results;
 	};
+
+	// The first start on record, a ping waiting for it.
 	await inbox(store).post({ at: "2026-11-16T22:05:00Z", from: "/home/max", text: "drain open", ping: true, via: "hv tell" });
 	const first = await loaded(() => true, store, () => now);
 	assert.ok(await until(() => first.reports.length > 0));
-	assert.deepEqual(first.reports.map((r) => r.text), ["Now Tue 2026-11-17 09:30 +00:00; no earlier turn of yours on record.\n[/home/max] (sent Mon 2026-11-16 22:05 +00:00) hv tell: drain open"]);
-	await turn(first, "agent_start");
+	assert.deepEqual(first.reports.map((r) => r.text), [
+		[
+			"The hypervisor has no record of when it last ran; it started at Tue, 17 Nov 2026, 10:30 CET.",
+			"Now: Tue, 17 Nov 2026, 10:30 CET. No earlier turn of yours on record.",
+			"[/home/max] (sent Mon, 16 Nov 2026, 23:05 CET) hv tell: drain open",
+		].join("\n"),
+	]);
+	await fire(first, "agent_start");
+	await fire(first, "tool_execution_start", { toolCallId: "quick" });
+	await fire(first, "tool_execution_start", { toolCallId: "slow" });
+	now = Date.parse("2026-11-17T09:30:40Z");
+	assert.deepEqual(await fire(first, "tool_result", { toolCallId: "quick", content: [{ type: "text", text: "done" }] }), [undefined], "a quick tool says nothing");
 	now = Date.parse("2026-11-17T09:42:00Z");
-	await turn(first, "agent_end");
+	const [slow] = (await fire(first, "tool_result", { toolCallId: "slow", content: [{ type: "text", text: "4" }] })) as { content: { text: string }[] }[];
+	assert.equal(slow.content.map((c) => c.text).join(""), "4\n\n(finished Tue, 17 Nov 2026, 10:42 CET, took 12m)");
+	await fire(first, "agent_end");
+
+	// max's message, the downtime notice already shown: the time now and the last turn only.
+	now = Date.parse("2026-11-17T10:00:00Z");
+	const typed = (await fire(first, "input", { text: "what runs?", source: "interactive" }))[0] as { text: string };
+	const opening = "Now: Tue, 17 Nov 2026, 11:00 CET. Your last turn was 18m ago, Tue, 17 Nov 2026, 10:42 CET.";
+	assert.ok(typed.text.startsWith(`${opening}\n\nwhat runs?\n\n(saved as `), typed.text);
+	const again = (await fire(first, "input", { text: typed.text, source: "interactive" }))[0] as { text: string };
+	assert.equal(again.text.split(opening).length, 2, "a message handed back and sent again opens once");
 	await first.stop();
 
-	// Weeks later, the hypervisor started again: the report counts from the end of that turn.
+	// Weeks later, the hypervisor started again: it says when it was last seen running.
 	now = Date.parse("2026-12-11T14:07:00Z");
 	await inbox(store).post({ at: "2026-12-11T14:06:00Z", from: "wait", text: "20 minutes are up.", ping: true });
 	const later = await loaded(() => true, store, () => now);
 	assert.ok(await until(() => later.reports.length > 0));
-	assert.deepEqual(later.reports.map((r) => r.text), ["Now Fri 2026-12-11 14:07 +00:00; your last turn was 24d ago, Tue 2026-11-17 09:42 +00:00.\n[wait] (sent Fri 2026-12-11 14:06 +00:00) 20 minutes are up."]);
+	assert.deepEqual(later.reports.map((r) => r.text), [
+		[
+			"The hypervisor was not running. It was last seen running at Tue, 17 Nov 2026, 10:30 CET (it notes that every 5 minutes, so it stopped by Tue, 17 Nov 2026, 10:35 CET); it started at Fri, 11 Dec 2026, 15:07 CET.",
+			"Now: Fri, 11 Dec 2026, 15:07 CET. Your last turn was 24d ago, Tue, 17 Nov 2026, 10:42 CET.",
+			"[wait] (sent Fri, 11 Dec 2026, 15:06 CET) 20 minutes are up.",
+		].join("\n"),
+	]);
 	await later.stop();
 });
 
@@ -147,7 +176,7 @@ test("the inbox tool lists what waits without its text, and reads one message or
 	const ids = listed.split("\n").map((line) => line.split("  ")[0]);
 	assert.equal(new Set(ids).size, 3, "each message its own id");
 	const one = await call({ id: ids[1] });
-	const sent = `(sent ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(at).getUTCDay()]} ${at.slice(0, 10)} ${at.slice(11, 16)} +00:00)`;
+	const sent = `(sent ${formatLocalFromISO(at)})`;
 	assert.equal(resultText(one), `[agents:b] ${sent} hv tell: b's only`);
 	assert.deepEqual(one.details, { optchat: "work" }, "pi-optchat logs it as work");
 	assert.equal(resultText(await call({ from: "agents:a" })), `[agents:a] ${sent} hv tell: a's first\n\n[agents:a] ${sent} hv tell: a's second`);
@@ -287,16 +316,19 @@ test("each message max types is saved as the next numbered file, and reaches the
 		writeFileSync(path.join(inputs, "1.txt"), "first");
 		writeFileSync(path.join(inputs, "9.txt"), "ninth");
 		writeFileSync(path.join(inputs, "notes.md"), "not one of max's messages");
-		const extension = await load((pi) => live({ store: newStore(), home: at })(pi), at);
+		const extension = await load((pi) => live({ store: newStore(), home: at, clock: () => Date.parse("2026-12-11T14:07:00Z") })(pi), at);
 		const input = async (text: string, source = "interactive") => {
 			const results = await Promise.all((extension.handlers.get("input") ?? []).map((handler) => handler({ type: "input", text, source }, extension.context)));
 			return results[0] as { action: string; text?: string };
 		};
 		const paste = "line one\nline two\n\nline four";
-		assert.deepEqual(await input(paste), { action: "transform", text: `${paste}\n\n(saved as ~/.local/share/hypervisor-inputs/10.txt)` });
+		const opened = (await input(paste)).text!;
+		const opening = opened.slice(0, opened.indexOf("\n\n"));
+		assert.match(opening, /Now: Fri, 11 Dec 2026, 15:07 CET\./, "it opens with the time now");
+		assert.equal(opened, `${opening}\n\n${paste}\n\n(saved as ~/.local/share/hypervisor-inputs/10.txt)`);
 		assert.equal(readFileSync(path.join(inputs, "10.txt"), "utf8"), paste, "the file holds the message as typed, so its line numbers are the message's");
-		const returned = await input(`${paste}\n\n(saved as ~/.local/share/hypervisor-inputs/10.txt)`);
-		assert.equal(returned.text, `${paste}\n\n(saved as ~/.local/share/hypervisor-inputs/11.txt)`, "a message pi handed back to the editor and max sent again gets one path line, its new one");
+		const returned = await input(opened);
+		assert.equal(returned.text, `${opening.split("\n").at(-1)}\n\n${paste}\n\n(saved as ~/.local/share/hypervisor-inputs/11.txt)`, "a message pi handed back to the editor and max sent again gets one opening and one path line, its new ones");
 		assert.equal(readFileSync(path.join(inputs, "11.txt"), "utf8"), paste);
 		assert.deepEqual(await input("[agents:board-fix] hv tell: the migration needs max", "extension"), { action: "continue" }, "a report another extension sends is not max's");
 		assert.deepEqual(await input("  \n"), { action: "continue" });

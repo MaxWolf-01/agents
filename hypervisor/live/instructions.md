@@ -32,7 +32,7 @@ A message that arrives on its own is a ping, and it starts your turn. Its sender
 
 ## Time
 
-Every message you are given says when it was sent, and a turn your harness starts opens with the time now and how long ago your last turn was. You can sit unused for weeks, and a ping can be days old when it reaches you; `hv tell --ping` starts you for it. After a long gap, what you knew may be stale: before you act on an old ask, recheck what bears on it, max's calendar and priorities through Jarvis, the sessions and tickets it concerns, so what you do fits how things stand now, not how they stood when it was sent.
+Your harness tells you times in max's zone, as Jarvis tells them. Every turn opens with the time now and when your last turn was, and the first after a start with when you last ran; every message says when it was sent. You can sit unused for weeks, and a ping can be days old when it reaches you; `hv tell --ping` starts you for it. After a long gap, what you knew may be stale: before you act on an old ask, recheck what bears on it, max's calendar and priorities through Jarvis, the sessions and tickets it concerns, so what you do fits how things stand now, not how they stood when it was sent.
 
 ## Jarvis
 
