@@ -1,3 +1,10 @@
+## 1.0.173
+
+- Two rulings from the rule audit's second batch are made
+  writing-for-agents loses the sentence saying a pointer lists its branches, which the section's opening sentence and its bullets already say; the definition of a branch that sentence held moves to the bullet that first needs it. In code-review's list of smells, Swiss-Army Tool becomes a case under Divergent Change, with its example of a mode flag.
+- Merge remote-tracking branch 'origin/master'
+- Prose keeps one sentence per line
+
 ## 1.0.172
 
 - Prose keeps one sentence per line
