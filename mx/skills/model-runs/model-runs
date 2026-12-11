@@ -22,7 +22,11 @@
 #           --bare adds the flags `bare` prints, for a call that wants one
 #           answer and no tools, settings or plugins: the command line has to carry
 #           its own --system-prompt, since Claude Code's default one is
-#           written for a session with tools.
+#           written for a session with tools. The call runs from the site's
+#           own empty directory, $XDG_STATE_HOME/model-runs/<site>
+#           (~/.local/state unset), so its saved sessions group under one
+#           project and no project file is in reach. A call whose session is
+#           not worth keeping adds claude's --no-session-persistence itself.
 #           A run that ends without a result (killed, crashed, cut off) still
 #           gets its line: `end` says `no result`, `tokens` are summed from
 #           the messages that did arrive, `cost_usd` is null, and `printed`
@@ -32,7 +36,7 @@
 #           caller once claude has ended, not as it is written.
 #   bare    prints, one per line, the flags that make a claude command line
 #           bare: no tool, setting, plugin, hook, MCP server, skill, slash
-#           command, CLAUDE.md or saved session. --tools "" and
+#           command or CLAUDE.md. --tools "" and
 #           --setting-sources "" name what to load, and --safe-mode turns
 #           every customisation off, so a tool or customisation a later
 #           Claude Code adds stays out too. For a caller that
@@ -80,7 +84,7 @@ set -u
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
 
 # What `bare` prints and `run --bare` adds.
-BARE=(--safe-mode --setting-sources "" --strict-mcp-config --tools "" --disable-slash-commands --no-session-persistence)
+BARE=(--safe-mode --setting-sources "" --strict-mcp-config --tools "" --disable-slash-commands)
 
 die() { echo "model-runs: $1" >&2; exit 1; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
@@ -133,7 +137,12 @@ run() {
     done
     [ -n "$site" ] || die "run takes --site <site>"
     [ $# -gt 0 ] || die "run takes the claude command line after --"
+    local repo here=
+    repo=$(repo_name)
     if [ -n "$bare" ]; then
+        [[ $site =~ ^[A-Za-z0-9._-]+$ ]] || die "a --bare run's site names its directory, so it takes letters, digits, . _ and - only"
+        here=${XDG_STATE_HOME:-$HOME/.local/state}/model-runs/$site
+        mkdir -p "$here" || die "cannot make $here, which a --bare run of $site runs from"
         local own= a
         for a in "$@"; do case $a in --system-prompt|--system-prompt=*) own=1 ;; esac; done
         [ -n "$own" ] || die "a --bare run takes its own --system-prompt: Claude Code's default one is written for a session with tools"
@@ -176,7 +185,7 @@ run() {
     # /dev/null unless its stdin is redirected, and the caller's stdin is the
     # worker's message.
     trap 'ended=stopped; kill -TERM "$child" 2>/dev/null' TERM INT
-    "$@" --verbose --output-format stream-json > "$raw" 2> "$err" <&0 &
+    ( cd "${here:-.}" && exec "$@" --verbose --output-format stream-json ) > "$raw" 2> "$err" <&0 &
     child=$!
     wait "$child"
     rc=$?
@@ -190,7 +199,7 @@ run() {
 
     local line
     line=$(jq -R -s -c \
-        --arg id "$id" --arg at "$at" --arg site "$site" --arg repo "$(repo_name)" \
+        --arg id "$id" --arg at "$at" --arg site "$site" --arg repo "$repo" \
         --arg ticket "$ticket" --arg axis "$axis" --arg attempt "$attempt" --arg range "$range" \
         --arg host "$(hostname -s)" --arg model "$model" --arg effort "$effort" \
         --arg ended "$ended" --arg rc "$rc" --arg out "$(grep -v '^{"type":' "$raw" | tail -c 2048)" --arg err "$(tail -c 2048 "$err")" \

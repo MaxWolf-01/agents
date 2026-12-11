@@ -97,7 +97,8 @@ def run(claude: Claude, diff: str = DIFF, *args: str, **env: str) -> subprocess.
     return subprocess.run(
         [str(SHIM), *args], input=diff, capture_output=True, text=True, timeout=120,
         cwd=claude.dir.parent, env={**base, "PATH": claude.path, "FAKE_DIR": str(claude.dir),
-                                    "MODEL_RUNS_LOG": str(claude.dir / "runs.jsonl"), **env},
+                                    "MODEL_RUNS_LOG": str(claude.dir / "runs.jsonl"),
+                                    "XDG_STATE_HOME": str(claude.dir.parent / "state"), **env},
     )
 
 
@@ -232,7 +233,8 @@ def test_a_diff_that_is_not_utf8_still_reaches_the_model(claude: Claude) -> None
     claude.replies("A paragraph.")
     done = subprocess.run([str(SHIM)], input=DIFF.replace("world", "w\xf6rld").encode("latin-1"),
                           capture_output=True, timeout=120,
-                          env={**os.environ, "PATH": claude.path, "FAKE_DIR": str(claude.dir), "MODEL_RUNS_LOG": str(claude.dir / "runs.jsonl")})
+                          env={**os.environ, "PATH": claude.path, "FAKE_DIR": str(claude.dir), "MODEL_RUNS_LOG": str(claude.dir / "runs.jsonl"),
+                               "XDG_STATE_HOME": str(claude.dir.parent / "state")})
     assert (done.returncode, done.stdout) == (0, b"A paragraph.\n")
     assert "w\ufffdrld" in claude.stdin()
 
