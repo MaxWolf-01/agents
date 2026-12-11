@@ -315,8 +315,10 @@ def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_
         pytest.skip("no claude on PATH")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    # The installed claude, its stream-json kept, since model-runs prints only the answer.
-    (bin_dir / "claude").write_text(f'#!/usr/bin/env bash\n"{real}" "$@" | tee "{tmp_path}/stream"\n')
+    # The installed claude, its stream-json kept, since model-runs prints only the answer. It runs with this directory
+    # off PATH: where the installed claude is the dotfiles' token wrapper, which execs the first other claude on PATH,
+    # it would find this one and the two would call each other forever.
+    (bin_dir / "claude").write_text(f'#!/usr/bin/env bash\nPATH=${{PATH#{bin_dir}:}} "{real}" "$@" | tee "{tmp_path}/stream"\n')
     (bin_dir / "claude").chmod(0o755)
     state = tmp_path / "state"
     state.mkdir()
