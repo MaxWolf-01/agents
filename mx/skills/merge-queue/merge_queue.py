@@ -238,7 +238,7 @@ def turn(queue: Path, what: str, target: str) -> Iterator[None]:
                 request.close()
         mine = queue / f"{last + 1}.json"
         own = open(mine, "x")
-        json.dump({"what": what, "pid": os.getpid()}, own)
+        json.dump({"what": what}, own)
         own.flush()
         fcntl.flock(own, fcntl.LOCK_EX)
     ahead.sort()

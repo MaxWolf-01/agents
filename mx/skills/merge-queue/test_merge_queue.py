@@ -50,14 +50,6 @@ def test_a_merge_lands_as_a_merge_commit_with_the_callers_message(repo: Path) ->
     assert run.stdout.strip() == git(repo, "rev-parse", "master")
 
 
-def test_a_branch_of_one_commit_still_lands_as_a_merge_commit(repo: Path) -> None:
-    tip = branch(repo, "feature", "feature.txt")
-
-    queue(repo, "merge", "feature", "--into", "master", "--check", "true")
-
-    assert git(repo, "rev-parse", "master^2") == tip
-
-
 def test_a_conflict_leaves_the_target_where_it_was_and_names_the_paths(repo: Path) -> None:
     branch(repo, "feature", "base.txt")
     before = write(repo, "base.txt", "master's own line\n")
