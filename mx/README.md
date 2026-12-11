@@ -35,6 +35,7 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
 - `tracker`, `board`: the tickets and the page that shows them (`/mx:tracker`).
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).
+- `merge-queue`: lands a merge or a release on a branch, built and checked outside every checkout, one at a time per branch.
 - `session-page`: the session page of the session that runs it.
 - `render-lint`, `browsers`, `blind-test`: lint a rendered page, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
