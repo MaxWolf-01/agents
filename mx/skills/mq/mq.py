@@ -346,7 +346,7 @@ def follow(ref: str, old: str, new: str) -> tuple[list[str], list[dict[str, str]
         moved = git("read-tree", "-m", "-u", old, new, cwd=checkout)
         if moved.returncode:
             must("update-ref", "--no-deref", "-m", f"mq: left on {old}, local changes in the way of {new}", "HEAD", old, cwd=checkout)
-            left.append({"checkout": checkout, "at": old, "why": " ".join(moved.stderr.split())})
+            left.append({"checkout": checkout, "at": old, "why": " ".join(moved.stderr.split()).rstrip(".")})
         else:
             followed.append(checkout)
     return followed, left
