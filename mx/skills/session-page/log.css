@@ -29,7 +29,7 @@
 .log .step .at { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .log .step .took { text-align: right; }
 .log .step .subject { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--body); }
-.log .step .size { display: grid; grid-template-columns: 1fr 1fr; justify-items: end; gap: 0.6em; align-self: center; color: var(--muted); opacity: 0.7; font-size: 0.7rem; }
+.log .step .size { display: grid; grid-template-columns: 1fr 1fr; justify-items: start; gap: 0.6em; align-self: center; color: var(--muted); opacity: 0.7; font-size: 0.7rem; }
 .log .step .took { flex: none; color: var(--muted); opacity: 0.7; }
 .log .step .failed { flex: none; color: light-dark(#9c3d22, #d98a6c); }
 .log .step .took.running { color: var(--accent); opacity: 1; }
