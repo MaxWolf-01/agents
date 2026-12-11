@@ -1,0 +1,39 @@
+# What a usage drain may be spent on: the kinds of ticket the hypervisor files for one (instructions.md, Usage drain),
+# best first. `cost` is the points of the drain's account's week one ticket of the kind is expected to take, a guess until
+# `quota-spender burn` on pc measures it; `admits` names which of the drain's tests the kind passes.
+
+[[kind]]
+name = "ticket-artefacts"
+makes = "the one artefact that lets max rule fastest on a ticket waiting on him (review, or an open question) that has none yet: an explainer page, a figure of the behaviour, a demo"
+admits = "shrinks what waits on max"
+cost = 2
+
+[[kind]]
+name = "triage"
+makes = "one tracker triaged, unattended, by the mx triage skill: its bookkeeping applied, its design calls as `## Questions` on their tickets, and its summary on the page instructions.md, Usage drain, names"
+admits = "shrinks what waits on max"
+cost = 3
+
+[[kind]]
+name = "explore"
+makes = "your own explore steps, `hv explore N --until-week <line>`; their tokens are pi's, which the drain's burn does not count"
+admits = "he reads it of his own accord"
+cost = 2
+
+[[kind]]
+name = "research"
+makes = "an open question of one of max's repos or notes answered (dotfiles, jarvis, agents, the knowledge base, soup, ...), or what waits to be read read: his newsboat feeds' unread posts, the talks and videos scribe transcribed, the papers in his scholar inbox; what is worth his attention written, with sources, where he already reads: the knowledge base, or the repo the question belongs to"
+admits = "he reads it of his own accord"
+cost = 4
+
+[[kind]]
+name = "costly-verification"
+makes = "a verification too costly on normal days: best-of-n, blind-skill-evals or reviewer-ablation from the agents tracker, or a mutation-testing run, whose cost is CPU and RAM more than tokens"
+admits = "lands without him"
+cost = 6
+
+[[kind]]
+name = "deep-retro"
+makes = "a retro deeper than the nightly one (workflow-retro), over the weeks since the last"
+admits = "he reads it of his own accord"
+cost = 5
