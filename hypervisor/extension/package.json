@@ -6,7 +6,7 @@
     "node": ">=24.20"
   },
   "scripts": {
-    "test": "node --test \"tests/**/*.test.ts\"",
+    "test": "node --test --import ./tests/scratch-home.ts \"tests/**/*.test.ts\"",
     "typecheck": "tsc"
   },
   "devDependencies": {
