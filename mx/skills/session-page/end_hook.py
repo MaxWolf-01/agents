@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script --quiet
+#!/usr/bin/env -S uv run --script --quiet --offline
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
