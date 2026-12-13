@@ -358,10 +358,12 @@ def unanswered() -> Iterator[str]:
 
 
 @pytest.fixture
-def unreachable() -> str:
-    """A proxy whose port refuses every connection, as no network does."""
-    with socket.create_server(("127.0.0.1", 0)) as server:
-        return f"http://127.0.0.1:{server.getsockname()[1]}"
+def unreachable() -> Iterator[str]:
+    """A proxy whose port refuses every connection, as no network does: bound, so no other process
+    takes it, and never listening."""
+    with socket.socket() as bound:
+        bound.bind(("127.0.0.1", 0))
+        yield f"http://127.0.0.1:{bound.getsockname()[1]}"
 
 
 def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cache: Path) -> subprocess.CompletedProcess:
@@ -381,8 +383,8 @@ def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cach
 
 
 def stale_index(where: Path) -> Path:
-    """A `uv` that runs as the real one does once its cached package index is older than PyPI lets
-    it keep one, and so asks the index again: with `--refresh`, which uv refuses beside `--offline`.
+    """A `uv` that adds `--refresh` unless `--offline` is given, so it asks the index again as the
+    real one does once its cached index is older than PyPI lets it keep one.
     Handed back is the directory holding it."""
     shim = where / "stale-index"
     shim.mkdir(exist_ok=True)
@@ -424,7 +426,8 @@ def test_a_session_that_ends_without_the_network_starts_its_commit_in_the_budget
     ran = run_as_claude_code(script, worked_example, request.getfixturevalue(network), cache)
     assert ran.returncode == 0, ran.stderr
     log = worked_example.parent / "home" / "logs" / "session-page" / "log.jsonl"
-    assert any(json.loads(line).get("why") == "commit started" for line in log.read_text().splitlines())
+    assert {"session_id": worked_example.name, "why": "commit started"}.items() <= next(
+        entry for entry in map(json.loads, log.read_text().splitlines()) if "why" in entry).items()
 
 
 @pytest.mark.full_path
