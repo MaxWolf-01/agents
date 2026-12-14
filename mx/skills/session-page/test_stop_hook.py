@@ -218,7 +218,7 @@ def test_a_sessions_first_turn_that_ends_on_a_reply_starts_its_page_with_that_re
     assert capsys.readouterr().out == ""
     [chat] = chats(directory)
     assert chat.read_text().split("---\n", 2)[2].strip() == reply
-    assert sorted(p.name for p in directory.iterdir()) == [AGENT_REPO, PAGE, LOG, "turns"]
+    assert sorted(p.name for p in directory.iterdir()) == [AGENT_REPO, PAGE, LIVE, LOG, "turns"]
     page = (directory / PAGE).read_text()
     assert rows(page) == [chat.stem]
     assert "<title>Helferline handoff continued · session page</title>" in page
@@ -287,22 +287,24 @@ def test_a_turn_record_that_does_not_parse_is_sent_back_and_never_rendered(
     assert (worked_example / PAGE).read_text() == stale_page, "the page is what the last records that parsed rendered"
 
 
-def test_a_turn_that_ends_drops_its_live_calls_and_one_sent_back_keeps_them(
+def test_a_turn_that_ends_empties_its_live_calls_and_one_sent_back_keeps_them(
     worked_example: Path, transcript: Path, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
 ) -> None:
     """The live file shows a turn while it runs: a turn sent back runs on, and one that ends is on
-    the page the hook just rendered."""
+    the page the hook just rendered. The file stays, since the page polls it and a browser logs each
+    load of a missing one as an error."""
     live = worked_example / LIVE
-    live.write_text('window.liveCalls = {"prompt": "", "steps": []}\n')
+    under_way = 'window.liveCalls = {"prompt": "", "steps": []}\n'
+    live.write_text(under_way)
     newest = worked_example / "turns" / "04.md"
     record = newest.read_text()
     newest.write_text(UNPARSEABLE["no headline"][1])
     run(payload(worked_example, transcript))
-    assert "hookSpecificOutput" in json.loads(capsys.readouterr().out) and live.exists()
+    assert "hookSpecificOutput" in json.loads(capsys.readouterr().out) and live.read_text() == under_way
     newest.write_text(record)
     run(payload(worked_example, transcript))
     shown(capsys)
-    assert not live.exists()
+    assert live.read_text() == "window.liveCalls = null\n"
 
 
 def test_a_session_that_needed_a_page_has_one_beside_its_records(
@@ -313,7 +315,7 @@ def test_a_session_that_needed_a_page_has_one_beside_its_records(
     hook = payload(worked_example, transcript)
     (worked_example / PAGE).write_text(stale_page)
     run(hook)
-    assert sorted(path.name for path in worked_example.iterdir()) == ["agent-repo", "index.html", "plan", "session.md", "tool-calls.js", "turns"]
+    assert sorted(path.name for path in worked_example.iterdir()) == ["agent-repo", "index.html", "live-calls.js", "plan", "session.md", "tool-calls.js", "turns"]
     assert (worked_example / "index.html").read_text() != stale_page
 
 
