@@ -14,19 +14,18 @@ import uuid
 from pathlib import Path
 
 import pytest
+from long_calls import has_call
 
 MX = Path(__file__).resolve().parent.parent
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
 
-pytestmark = [pytest.mark.full_path, pytest.mark.skipif(
-    not shutil.which("claude-pane") or "[--as TEXT]" not in subprocess.run(
-        ["job", "--help"], capture_output=True, text=True).stdout,
-    reason="needs a `job` on PATH that messages its agent, and claude-pane beside it")]
+pytestmark = [pytest.mark.full_path,
+              pytest.mark.skipif(not has_call(), reason="needs a `job` on PATH that messages its agent")]
 
 
 def claude_pane():
     """claude-pane's module, to read an input box as the messages do."""
-    loader = importlib.machinery.SourceFileLoader("claude_pane", shutil.which("claude-pane"))
+    loader = importlib.machinery.SourceFileLoader("claude_pane", str(Path(shutil.which("job")).parent / "claude-pane"))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader("claude_pane", loader))
     loader.exec_module(module)
     return module
@@ -129,6 +128,13 @@ def notice_in(lines: list[str], job: str) -> int | None:
     return next((at for at, line in enumerate(lines) if f"Job {job} ended with exit" in line), None)
 
 
+def results(lines: list[str]) -> list[str]:
+    """What each tool call of the transcript returned, as JSON."""
+    return [json.dumps(block.get("content")) for line in lines
+            for block in (json.loads(line).get("message") or {}).get("content") or []
+            if isinstance(block, dict) and block.get("type") == "tool_result"]
+
+
 def said(lines: list[str], at: int) -> str:
     """What the user line at `at` holds, as text."""
     content = (json.loads(lines[at]).get("message") or {}).get("content")
@@ -148,15 +154,18 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_and_resumed_in
         tmp_path: Path, jobs: Path) -> None:
     s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash")
     try:
-        s.turn("Run exactly these Bash commands, each as its own call, and no other command: `sleep 40; echo slept-40`, "
-               "then `sleep 20; echo a`, then `sleep 20; echo b`. The first comes back as a job while it still runs: "
-               "go straight on to the next command, without waiting for it or reading its log. Then reply with one "
-               "line.")
+        s.turn("Run exactly these Bash commands, each as its own call, and no other command: "
+               "`sleep 40; echo $((123456*1000))`, then `sleep 20; echo a`, then `sleep 20; echo b`. The first comes "
+               "back as a job while it still runs: go straight on to the next command, without waiting for it or "
+               "reading its log. Then reply with one line.")
         lines = s.lines()
         name = re.search(r"job (sleep-\w+) is still running", "\n".join(lines))[1]
+        assert {'"a"', '"b"'} <= set(results(lines)), "a 20 s call returns its output in place"
         last_result = max(at for at, line in enumerate(lines) if '"tool_result"' in line)
         at = notice_in(lines, name)
         assert at is not None and at < last_result, "the end notice reached the session while its turn ran"
+        assert "`sleep 40; echo $((123456*1000))`" in lines[at], "the notice names the command as the agent wrote it"
+        assert "123456000" not in lines[at], "and holds nothing of its log"
 
         s.turn("Run `job run idle-check -- sleep 15` with Bash, then reply with one word, and stop.")
         at = s.until(lambda: notice_in(s.lines(), "idle-check"), 120, "end notice for an idle session", "idle-check")
@@ -183,10 +192,13 @@ def test_a_draft_in_the_box_or_an_open_dialog_holds_the_notice_back_until_it_cle
     s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash(job run:*)",
                 env={"MX_SPAWNED": "1"})
     try:
-        s.turn("Run `job run drafted-check -- sleep 10` with Bash, then reply with one word, and stop.")
+        # Each job ends on the test's word, once the draft or the dialog is in place: a file it waits for.
+        s.turn("Run `job run drafted-check -- sh -c 'until [ -e go ]; do sleep 1; done'` with Bash, then reply with "
+               "one word, and stop.")
         s.type("half typed", enter=False)
+        (tmp_path / "go").touch()
         s.ended("drafted-check")
-        time.sleep(8)
+        time.sleep(8)  # an absence: claude-pane, which types it, starts in well under a second
         assert notice_in(s.lines(), "drafted-check") is None, "nothing is typed while the box holds a draft"
         assert s.panes.prompt_box(s.screen())[0].replace("\xa0", " ") == "❯ half typed"
         for _ in "half typed":
@@ -194,9 +206,10 @@ def test_a_draft_in_the_box_or_an_open_dialog_holds_the_notice_back_until_it_cle
         at = s.until(lambda: notice_in(s.lines(), "drafted-check"), 120, "end notice once the box is empty", "drafted-check")
         assert said(s.lines(), at).startswith("Job drafted-check ended with exit 0") and "half typed" not in said(s.lines(), at)
 
-        s.type("Run `job run dialog-check -- sleep 10` with Bash. Then run `touch dialog-file` with Bash. Then reply "
-               "with one word.")
+        s.type("Run `job run dialog-check -- sh -c 'until [ -e go-on ]; do sleep 1; done'` with Bash. Then run "
+               "`touch dialog-file` with Bash. Then reply with one word.")
         s.until(lambda: (s.entry() or {}).get("status") == "waiting", 120, "the permission dialog")
+        (tmp_path / "go-on").touch()
         s.ended("dialog-check")
         time.sleep(8)
         assert notice_in(s.lines(), "dialog-check") is None, "nothing is typed while a dialog is open"

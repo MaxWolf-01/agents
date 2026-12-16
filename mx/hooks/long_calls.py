@@ -38,10 +38,12 @@ def rewrite(call: dict) -> dict | None:
 
 
 def has_call() -> bool:
-    """Whether the `job` on PATH has `call` and messages its agent: mx and the `job` a host has installed are released
-    apart."""
-    return bool(shutil.which("job")) and "job call <name> [--within SECS] [--as TEXT]" in subprocess.run(
-        ["job", "--help"], capture_output=True, text=True).stdout
+    """Whether the `job` on PATH has `call` and messages its agent, through the `claude-pane` it runs from beside
+    itself: mx and the `job` a host has installed are released apart."""
+    job = shutil.which("job")
+    return bool(job) and (Path(job).parent / "claude-pane").exists() and \
+        "job call <name> [--within SECS] [--as TEXT]" in subprocess.run([job, "--help"], capture_output=True,
+                                                                         text=True).stdout
 
 
 def job_name(command: str, tool_use_id: str) -> str:

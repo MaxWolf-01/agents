@@ -1,6 +1,6 @@
 """long_calls.py, run as Claude Code runs it before a Bash call: the hook JSON on stdin, the rewrite on stdout. The
 fast tests put a stand-in `job` on PATH. The full-path checks at the end drive the real one (tmux) and a real `claude
--p` running this checkout's mx plugin: they need a `job` on PATH that has `call`, and the claude one a logged-in
+-p` running this checkout's mx plugin: they need a `job` on PATH that messages its agent, and the claude one a logged-in
 claude and a few minutes."""
 
 import json
@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from long_calls import has_call
 from plugin_session import claude_p, unspawned
 
 HOOKS = Path(__file__).resolve().parent
@@ -33,6 +34,7 @@ def path(tmp_path: Path) -> str:
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "job").write_text(FAKE_JOB)
     (tmp_path / "bin" / "job").chmod(0o755)
+    (tmp_path / "bin" / "claude-pane").touch()
     return f"{tmp_path / 'bin'}:{os.environ['PATH']}"
 
 
@@ -90,8 +92,13 @@ def test_without_a_job_that_has_call_and_messages_its_agent_a_call_is_left_as_wr
     (tmp_path / "old-job" / "job").write_text('#!/bin/sh\necho "Usage: job run  <name> -- <command>"\n')
     (tmp_path / "old-job" / "job").chmod(0o755)
     assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None
+    (tmp_path / "old-job" / "claude-pane").touch()
     (tmp_path / "old-job" / "job").write_text('#!/bin/sh\necho "       job call <name> [--within SECS] -- <command>"\n')
-    assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None
+    assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None, "a job that has call but no --as"
+    (tmp_path / "old-job" / "job").write_text(FAKE_JOB)
+    (tmp_path / "old-job" / "bash").symlink_to(shutil.which("bash"))
+    (tmp_path / "old-job" / "claude-pane").unlink()
+    assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None, "a job with no claude-pane beside it"
 
 
 def test_a_mode_it_does_not_have_is_refused(path: str) -> None:
@@ -102,8 +109,7 @@ def test_a_mode_it_does_not_have_is_refused(path: str) -> None:
 # --- with the real job, and a real claude
 
 def full_path(test):
-    needs_job = pytest.mark.skipif(not shutil.which("job") or "[--as TEXT]" not in subprocess.run(
-        ["job", "--help"], capture_output=True, text=True).stdout, reason="needs a `job` on PATH that has `call --as`")
+    needs_job = pytest.mark.skipif(not has_call(), reason="needs a `job` on PATH that messages its agent")
     return pytest.mark.full_path(needs_job(test))
 
 
@@ -136,18 +142,6 @@ def test_a_process_a_call_leaves_running_outlives_the_call(jobs: dict) -> None:
         os.kill(left, 0)
     finally:
         os.kill(left, 15)
-
-
-@full_path
-def test_a_40s_command_comes_back_as_a_job_and_a_12s_one_returns_in_place(jobs: dict, tmp_path: Path) -> None:
-    _, results = claude_p(
-        "Run exactly these two Bash commands, each as its own call, and no other command: "
-        "`sleep 40; echo slept-40`, `sleep 12; echo a`. The first comes back as a job while it still runs: go "
-        "straight on to the next command, without waiting for it or reading its log. After the second, reply with "
-        "one line.", unspawned(jobs), tmp_path)
-    assert len(results) == 2, results
-    assert "is still running after 30s" in results[0][1] and "slept-40" not in results[0][1], results[0]
-    assert results[1][1] == '"a"', "a 12 s call returns its output in place"
 
 
 @full_path
