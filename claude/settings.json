@@ -3,6 +3,7 @@
   "syncClaudeAiSkills": false,
   "env": {
     "CLAUDE_CODE_SHELL": "bash",
+    "CLAUDE_CODE_SHELL_PREFIX": "/home/max/repos/github/MaxWolf-01/agents/mx/hooks/long_calls_prefix.sh",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "BASH_DEFAULT_TIMEOUT_MS": "7200000",
     "BASH_MAX_TIMEOUT_MS": "7200000",

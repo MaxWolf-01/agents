@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from long_calls import has_call
+from plugin_session import settings_env
 
 MX = Path(__file__).resolve().parent.parent
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
@@ -53,7 +54,7 @@ class Session:
             raise
 
     def start(self, *which: str) -> None:
-        settings = {"env": json.loads((MX.parent / "claude" / "settings.json").read_text())["env"]}
+        settings = {"env": settings_env()}
         command = ["claude", "--setting-sources", "", "--strict-mcp-config", "--plugin-dir", str(MX), "--settings",
                    json.dumps(settings), "--model", "sonnet", *self.flags, *which]
         name = f"s{uuid.uuid4().hex[:6]}"
@@ -192,9 +193,8 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_and_resumed_in
 
 
 def test_a_draft_in_the_box_or_an_open_dialog_holds_the_notice_back_until_it_clears(tmp_path: Path, jobs: Path) -> None:
-    # Its calls stay as written (MX_SPAWNED), so the permission rule matches `job run` as the agent writes it.
-    s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash(job run:*)",
-                env={"MX_SPAWNED": "1"})
+    # The permission rule matches `job run` as the agent writes it, though the session's calls are marked for `job`.
+    s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash(job run:*)")
     try:
         # Each job ends on the test's word, once the draft or the dialog is in place: a file it waits for.
         s.turn("Run `job run drafted-check -- sh -c 'until [ -e go ]; do sleep 1; done'` with Bash, then reply with "
