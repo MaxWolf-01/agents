@@ -2,13 +2,16 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""A PreToolUse hook that moves a shell call still running after 30 s to `job`, leaving the call's input as the agent
-wrote it, so that permission rules and auto mode judge that command and no other.
+"""A PreToolUse hook that moves a shell call still running after 30 s to `job`. It leaves the call's input as the
+agent wrote it: auto mode denies, with no verdict, a call a hook changed after its review
+(code.claude.com/docs/en/hooks, PreToolUse updatedInput in auto mode), and judges a changed one by the change.
 
 `mark` leaves a mark naming the job for long_calls_prefix.sh, Claude Code's CLAUDE_CODE_SHELL_PREFIX, which runs a
 marked call with `job call` and returns within the window; the job's runner types a message into the agent's pane
 when it ends (`job --help`, Messages). A session with MX_SPAWNED set, and a subagent inside a session (its calls carry
-an agent_id), await by blocking, since nothing reaches them once their turn ends: their calls stay unmarked.
+an agent_id), await by blocking, since nothing reaches them once their turn ends, and a call whose own timeout falls
+inside the window gets what it asked for: these run in place, and take away the marks their command has, which a
+call refused after its hook ran leaves behind.
 """
 
 import hashlib
@@ -19,27 +22,33 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 PREFIX = Path(__file__).resolve().parent / "long_calls_prefix.sh"
+# The window plus the job's start and its output.
+LEAST_TIMEOUT_MS = 60_000
 
 
 def mark(call: dict) -> None:
     """Mark this Bash call for long_calls_prefix.sh to run under `job call`, unless it is to run in place."""
     agent = os.environ.get("CLAUDE_PID")
-    if os.environ.get("MX_SPAWNED") or call.get("agent_id") or not agent or not prefixed() or not has_call():
+    if not agent or not prefixed():
         return
-    command = call.get("tool_input", {}).get("command", "")
+    tool_input = call.get("tool_input", {})
+    command = tool_input.get("command", "")
     marked = marks(agent) / hashlib.sha256(command.encode()).hexdigest()
-    marked.parent.mkdir(parents=True, exist_ok=True)
-    marked.write_text(job_name(command, call.get("tool_use_id", "")))
+    if os.environ.get("MX_SPAWNED") or call.get("agent_id") or \
+            tool_input.get("timeout", LEAST_TIMEOUT_MS) < LEAST_TIMEOUT_MS or not has_call():
+        shutil.rmtree(marked, ignore_errors=True)
+        return
+    marked.mkdir(parents=True, exist_ok=True)
+    (marked / call["tool_use_id"]).write_text(job_name(command, call["tool_use_id"]))
 
 
 def marks(agent: str) -> Path:
-    """Where the marks of the Claude Code process `agent` wait for the prefix, which finds them by the same names. A
-    process keeps its pid across a /clear, which gives it a new session."""
-    return Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / "mx-long-calls" / agent
+    """Where the marks of the Claude Code process `agent` wait for the prefix, one directory per command and one mark
+    per call in it, found by the same names. A process keeps its pid across a /clear, which gives it a new session."""
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("TMPDIR") or "/tmp") / "mx-long-calls" / agent
 
 
 def prefixed() -> bool:

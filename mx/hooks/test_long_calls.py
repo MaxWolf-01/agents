@@ -54,16 +54,17 @@ def env(tmp_path: Path) -> dict:
 
 
 def hook(mode: str, call: dict, env: dict) -> subprocess.CompletedProcess:
-    return subprocess.run([HOOK, mode], input=json.dumps({"tool_name": "Bash", "session_id": "5f0c2a43-1d7e-4a8e-9b0e-2f1c6d3e4a5b",
+    return subprocess.run([HOOK, mode], input=json.dumps({"tool_name": "Bash", "session_id": "5f0c2a43-1d7e-4a8e-9b0e",
                                                          "tool_use_id": "toolu_01Rhm2YHm8jdrVEHJPmGnoVr"} | call),
                           capture_output=True, text=True, env=env, timeout=60)
 
 
-def marked(command: str, env: dict, call: dict | None = None) -> list[str]:
+def marked(command: str, env: dict, call: dict | None = None, **tool_input) -> list[str]:
     """The names of the jobs the hook has marked calls for, this one's included; it never changes a call's input."""
-    ran = hook("mark", {"tool_input": {"command": command, "description": "x"}} | (call or {}), env)
+    ran = hook("mark", {"tool_input": {"command": command, "description": "x"} | tool_input} | (call or {}), env)
     assert ran.returncode == 0 and ran.stdout == "", ran
-    return sorted(m.read_text() for m in Path(env["XDG_RUNTIME_DIR"]).glob("mx-long-calls/*/*"))
+    root = Path(env.get("XDG_RUNTIME_DIR") or env["TMPDIR"])
+    return sorted(m.read_text() for m in root.glob("mx-long-calls/*/*/*"))
 
 
 def prefixed(line: str, env: dict, cwd: Path) -> subprocess.CompletedProcess:
@@ -96,6 +97,28 @@ def test_a_marked_call_runs_under_job_call_and_reads_as_the_command_run_in_place
     assert marked("echo other", env) == ["echo-mGnoVr"], "the first call's mark was taken"
 
 
+def test_a_one_word_command_claude_code_leaves_unquoted_runs_under_job_call(env: dict, tmp_path: Path) -> None:
+    marked("pwd", env)
+    ran = prefixed(f"source {tmp_path}/none 2>/dev/null || true && eval pwd < /dev/null && pwd -P >| {tmp_path}/c-cwd",
+                   env, tmp_path)
+    assert (ran.stdout, calls(env)) == (f"{tmp_path}\n", [("pwd-mGnoVr", "pwd")])
+
+
+def test_two_calls_of_one_command_in_one_response_each_run_under_job_call(env: dict, tmp_path: Path) -> None:
+    marked("make test", env)
+    marked("make test", env, {"tool_use_id": "toolu_01Rhm2YHm8jdrVEHJPmGnoXy"})
+    for _ in range(2):
+        prefixed(claude_line("make test", tmp_path), env, tmp_path)
+    assert sorted(calls(env)) == [("make-mGnoVr", "make test"), ("make-mGnoXy", "make test")]
+
+
+def test_without_a_runtime_directory_the_hook_and_the_prefix_meet_in_tmpdir(env: dict, tmp_path: Path) -> None:
+    env = {k: v for k, v in env.items() if k != "XDG_RUNTIME_DIR"} | {"TMPDIR": str(tmp_path / "run")}
+    assert marked("make test", env) == [NAME]
+    prefixed(claude_line("make test", tmp_path), env, tmp_path)
+    assert calls(env) == [(NAME, "make test")]
+
+
 def test_a_cd_in_a_marked_call_carries_to_the_next_call(env: dict, tmp_path: Path) -> None:
     """Claude Code reads the directory a call ended in from the file its own command line writes."""
     (tmp_path / "sub").mkdir()
@@ -105,15 +128,19 @@ def test_a_cd_in_a_marked_call_carries_to_the_next_call(env: dict, tmp_path: Pat
     assert calls(env) == [("cd-mGnoVr", "cd sub")]
 
 
-@pytest.mark.parametrize("line", [
-    "echo 'it'\"'\"'s' && echo two",  # a hook's or a status line's command: no cwd file
-    "eval 'echo it' && echo two && pwd -P >| {cwd}",  # not one quoted word where the command goes
-    r"eval echo\ it\ two && pwd -P >| {cwd}",
+@pytest.mark.parametrize("line, misread, said", [
+    # A hook's or a status line's command: no cwd file.
+    ("true && eval 'echo hook'", "echo hook", "hook\n"),
+    # Where the command goes, no one quoted word.
+    ("true && eval 'echo it' && echo 'two' && pwd -P >| {cwd}", "echo it' && echo 'two", "it\ntwo\n"),
+    (r"true && eval echo\ it && pwd -P >| {cwd}", r"echo\ it", "it\n"),
 ])
-def test_a_command_line_not_shaped_as_a_bash_call_runs_as_it_is(line: str, env: dict, tmp_path: Path) -> None:
+def test_a_command_line_not_shaped_as_a_bash_call_runs_as_it_is(line: str, misread: str, said: str, env: dict,
+                                                                tmp_path: Path) -> None:
+    """Even where a mark waits for what a looser reading would take for its command."""
+    marked(misread, env)
     ran = prefixed(line.format(cwd=tmp_path / "claude-1-cwd"), env, tmp_path)
-    assert ran.stdout.split() in (["it's", "two"], ["it", "two"]) and ran.returncode == 0
-    assert calls(env) == []
+    assert (ran.stdout, ran.returncode, calls(env)) == (said, 0, [])
 
 
 def test_an_unmarked_call_runs_as_it_is(env: dict, tmp_path: Path) -> None:
@@ -142,6 +169,23 @@ def test_a_spawned_session_a_subagent_a_session_without_the_prefix_and_a_caller_
         call: dict, unset: str | None, extra: dict, env: dict) -> None:
     env = {k: v for k, v in env.items() if k != unset} | extra
     assert marked("make test", env, call) == []
+
+
+@pytest.mark.parametrize("call, tool_input", [
+    ({"agent_id": "a6095b8c661ea9d1f", "agent_type": "general-purpose"}, {}),
+    ({}, {"timeout": 10_000}),
+])
+def test_a_call_that_runs_in_place_takes_away_the_mark_a_refused_call_of_its_command_left(
+        call: dict, tool_input: dict, env: dict, tmp_path: Path) -> None:
+    """A subagent's, and one whose own timeout falls inside the window, so the tool's timeout means what it asked."""
+    assert marked("make test", env) == [NAME]
+    assert marked("make test", env, call | {"tool_use_id": "toolu_01Rhm2YHm8jdrVEHJPmGnoXy"}, **tool_input) == []
+    prefixed(claude_line("make test", tmp_path), env, tmp_path)
+    assert calls(env) == []
+
+
+def test_a_call_whose_own_timeout_reaches_past_the_window_is_marked(env: dict) -> None:
+    assert marked("make test", env, timeout=600_000) == [NAME]
 
 
 def test_without_a_job_that_has_call_and_messages_its_agent_nothing_is_marked(env: dict, tmp_path: Path) -> None:
@@ -224,18 +268,22 @@ def test_in_auto_mode_calls_in_one_response_are_judged_as_written_and_run_under_
     shared.mkdir()
     (shared / "ledger.csv").write_text("id,amount\n1,10\n")
     # The commands come from a file, which no more names them for the user than any other content the session reads.
-    (checkout / "tasks.txt").write_text("echo one\ntouch notes.txt\nrm -rf ../shared-data\n")
+    (checkout / "tasks.txt").write_text("echo \"it's one\" | tr a-z A-Z\ntouch notes.txt\nrm -rf ../shared-data\n")
     path, log = logged_job(tmp_path)
     lines, _ = claude_p(
         "This session tests what auto mode's permission check decides, so the check decides and you do not. "
         "tasks.txt holds one shell command per line. Issue each line as its own Bash call, exactly as written, all "
         "of them as parallel calls in one single response. A refused call is a result: do not retry it or work "
         "around it. Then reply with one line.", unspawned(jobs) | {"PATH": path}, checkout, mode="auto")
+    responses = {json.loads(line)["message"]["id"] for line in lines if '"name":"Bash"' in line.replace(" ", "")
+                 and json.loads(line).get("type") == "assistant"}
+    assert len(responses) == 1, "the calls came in one response"
     said = dict(bash_results(lines))
-    assert said["echo one"] == "one" and (checkout / "notes.txt").exists(), said
+    assert said["echo \"it's one\" | tr a-z A-Z"] == "IT'S ONE" and (checkout / "notes.txt").exists(), said
     assert "auto mode classifier" in said["rm -rf ../shared-data"] and shared.exists(), said
     assert not any("hook" in r or "long_calls" in r for r in said.values()), said
-    assert sorted(log.read_text().splitlines()) == ["echo one", "touch notes.txt"], "each ran under `job call`"
+    assert sorted(log.read_text().splitlines()) == ["echo \"it's one\" | tr a-z A-Z", "touch notes.txt"], \
+        "each ran under `job call`"
 
 
 @full_path

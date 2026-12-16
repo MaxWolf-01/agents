@@ -22,8 +22,11 @@ case $word in
   *) command=$word ;;
 esac
 key=$(printf %s "$command" | sha256sum)
-mark=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/mx-long-calls/$CLAUDE_PID/${key%% *}
-mv "$mark" "$mark.$$" 2>/dev/null || exec "$shell" -c "$line"
-name=$(<"$mark.$$")
-rm -f "$mark.$$"
+marks=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/mx-long-calls/$CLAUDE_PID/${key%% *}
+for mark in "$marks"/*; do
+  mv "$mark" "$marks.$$" 2>/dev/null && break
+done
+[ -e "$marks.$$" ] || exec "$shell" -c "$line"
+name=$(<"$marks.$$")
+rm -f "$marks.$$"
 exec job call "$name" --within 30 --as "$command" -- "$shell" -c "$line"
