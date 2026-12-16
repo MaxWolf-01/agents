@@ -46,7 +46,11 @@ class Session:
         self.env = {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "CLAUDE_PID", "MX_SPAWNED", "TMUX",
                     "TMUX_PANE", "AI_AGENT"} and not (k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN")}
         self.env |= {"JOB_STATE_DIR": str(jobs)} | (env or {})
-        self.start("--session-id", self.session)
+        try:
+            self.start("--session-id", self.session)
+        except BaseException:
+            self.close()
+            raise
 
     def start(self, *which: str) -> None:
         settings = {"env": json.loads((MX.parent / "claude" / "settings.json").read_text())["env"]}
