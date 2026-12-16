@@ -1,3 +1,9 @@
+## 1.0.174
+
+- Session pages stop logging 404s while no turn runs
+  The Stop hook no longer deletes live-calls.js as a turn ends; it writes `window.liveCalls = null` there, under the lock the live hook holds. The page's log loads that file every two seconds, so every open page of an idle session logged a 404 and a failed script every two seconds, which max saw as a console full of errors in the hub tab. A late tool result still starts no turn, now because the file says none is under way.
+- Session records commit without the network
+
 ## 1.0.173
 
 - Two rulings from the rule audit's second batch are made
