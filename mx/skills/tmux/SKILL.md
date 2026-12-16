@@ -11,9 +11,9 @@ How long you expect it to take is the wrong test: this exists for the command yo
 
 ## Anything you will wait on: `job`
 
-`job --help` is the manual: run it before your first job. Where `job` is not found, install https://raw.githubusercontent.com/MaxWolf-01/dotfiles/master/bin/job into a directory on PATH, executable.
+`job --help` is the manual: run it before your first job. Where `job` is not found, install https://raw.githubusercontent.com/MaxWolf-01/dotfiles/master/bin/job into a directory on PATH, executable, and `claude-pane` from beside it in the same directory, which types its messages.
 
-Where a shell call still running after 30 s comes back as a job and a message says when it ends, that message is the wait: a job a call came back as needs no other, and a `job wait <name>` on one you started with `job run` comes back the same way. Elsewhere, run `job wait` as a background task of your session, so its exit wakes you; a foreground call is cut off by the tool's own timeout, whatever `--deadline` says. Where nothing run in the background can wake you, wait in the foreground with a `--deadline` inside any timeout the tool has, and wait again until the job has ended: a wait that ends leaves the job running.
+In a main session that runs in a tmux pane a job you start messages you there when it ends (`job --help`, Messages), and that message is the wait: a job, a shell call that came back as one or one you started with `job run`, needs no other. A subagent's job messages its parent's pane, and a `-p` session takes nothing typed, so these wait as below. Elsewhere, run `job wait` as a background task of your session, so its exit wakes you; a foreground call is cut off by the tool's own timeout, whatever `--deadline` says. Where nothing run in the background can wake you, wait in the foreground with a `--deadline` inside any timeout the tool has, and wait again until the job has ended: a wait that ends leaves the job running.
 
 ## A secret only the user can type
 

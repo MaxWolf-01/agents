@@ -1,7 +1,7 @@
-"""long_calls.py, run as Claude Code runs it around a Bash call: the hook JSON on stdin, the rewrite on stdout, the
-wake as an exit code and stderr. The fast tests put a stand-in `job` on PATH. The full-path checks at the end drive
-the real one (tmux) and a real `claude -p` running this checkout's mx plugin: they need a `job` on PATH that has
-`call`, and the claude one a logged-in claude and a minute and a half."""
+"""long_calls.py, run as Claude Code runs it before a Bash call: the hook JSON on stdin, the rewrite on stdout. The
+fast tests put a stand-in `job` on PATH. The full-path checks at the end drive the real one (tmux) and a real `claude
+-p` running this checkout's mx plugin: they need a `job` on PATH that messages its agent, and the claude one a logged-in
+claude and a few minutes."""
 
 import json
 import os
@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from long_calls import has_call
 from plugin_session import claude_p, unspawned
 
 HOOKS = Path(__file__).resolve().parent
@@ -18,20 +19,12 @@ SHELLS = [s for s in ("bash", "zsh") if shutil.which(s)]
 NAME = "make-mGnoVr"  # what the hook names `make test`, called as toolu_01Rhm2YHm8jdrVEHJPmGnoVr
 
 # Answers as the real `job` does, from what it is asked. `call` takes the 30 s window and runs the command in place,
-# its stderr merged into its output as the real job's log merges it. `wait` on a job the test left in $FAKE_JOBS
-# reports it done with exit 3, or, where its file says `never`, outlasts the --deadline it was given; on a name with
-# no job it exits 64, as the real one does for a call that ended in its window.
+# its stderr merged into its output as the real job's log merges it; the command as written is its --as.
 FAKE_JOB = r"""#!/usr/bin/env bash
 case $1 in
-    --help) echo "Usage: job run  <name> -- <command>"; echo "       job call <name> [--within SECS] -- <command>" ;;
-    call) [ "$3 $4 $5" = "--within 30 --" ] || { echo "fake job: unexpected call: $*" >&2; exit 99; }
-          shift 5; "$@" 2>&1 ;;
-    wait) [ -e "$FAKE_JOBS/$2" ] || { echo "job: no job '$2'" >&2; exit 64; }
-          if [ "$(cat "$FAKE_JOBS/$2")" = never ]; then
-              [[ " $* " == *" --deadline "* ]] || { echo "fake job: a wait with no deadline never ends" >&2; exit 99; }
-              echo "deadline  not finished"; exit 5
-          fi
-          echo "done  exit=3 ended=2026-12-02T10:00:00+00:00 secs=41"; echo "-- log tail"; echo "built"; exit 1 ;;
+    --help) echo "Usage: job run  <name> -- <command>"; echo "       job call <name> [--within SECS] [--as TEXT] -- <command>" ;;
+    call) [ "$3 $4 $5 $7" = "--within 30 --as --" ] && [ "$6" = "${*: -1}" ] || { echo "fake job: unexpected call: $*" >&2; exit 99; }
+          shift 7; "$@" 2>&1 ;;
 esac
 """
 
@@ -41,19 +34,13 @@ def path(tmp_path: Path) -> str:
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "job").write_text(FAKE_JOB)
     (tmp_path / "bin" / "job").chmod(0o755)
+    (tmp_path / "bin" / "claude-pane").touch()
     return f"{tmp_path / 'bin'}:{os.environ['PATH']}"
-
-
-@pytest.fixture
-def jobs_left(tmp_path: Path) -> Path:
-    (tmp_path / "jobs").mkdir()
-    return tmp_path / "jobs"
 
 
 def hook(mode: str, call: dict, path: str, **env: str) -> subprocess.CompletedProcess:
     environ = {k: v for k, v in os.environ.items() if k != "MX_SPAWNED"} | {"PATH": path} | env
-    args = [HOOK, mode] + (["--deadline", "60"] if mode == "wake" else [])
-    return subprocess.run(args, input=json.dumps({"tool_name": "Bash", "tool_use_id": "toolu_01Rhm2YHm8jdrVEHJPmGnoVr"}
+    return subprocess.run([HOOK, mode], input=json.dumps({"tool_name": "Bash", "tool_use_id": "toolu_01Rhm2YHm8jdrVEHJPmGnoVr"}
                                                  | call), capture_output=True, text=True, env=environ, timeout=60)
 
 
@@ -97,7 +84,7 @@ def test_a_spawned_session_and_a_subagent_are_left_as_written(call: dict, env: d
     assert rewritten({"command": "make test"}, path, call, **env) is None
 
 
-def test_without_a_job_that_has_call_a_call_is_left_as_written(tmp_path: Path) -> None:
+def test_without_a_job_that_has_call_and_messages_its_agent_a_call_is_left_as_written(tmp_path: Path) -> None:
     (tmp_path / "uv-only").mkdir()
     (tmp_path / "uv-only" / "uv").symlink_to(shutil.which("uv"))
     assert rewritten({"command": "make test"}, str(tmp_path / "uv-only")) is None
@@ -105,37 +92,13 @@ def test_without_a_job_that_has_call_a_call_is_left_as_written(tmp_path: Path) -
     (tmp_path / "old-job" / "job").write_text('#!/bin/sh\necho "Usage: job run  <name> -- <command>"\n')
     (tmp_path / "old-job" / "job").chmod(0o755)
     assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None
-
-
-def came_back(path: str) -> dict:
-    return {"tool_input": rewritten({"command": "make test"}, path),
-            "tool_response": {"stdout": f"job {NAME} is still running after 30s: ..."}}
-
-
-def test_a_call_that_came_back_still_running_wakes_the_agent_with_its_job_and_how_it_ended(
-        path: str, jobs_left: Path) -> None:
-    (jobs_left / NAME).write_text("ends")
-    woke = hook("wake", came_back(path), path, FAKE_JOBS=str(jobs_left))
-    assert woke.returncode == 2
-    assert woke.stderr.splitlines() == [f"Job {NAME} (`make test`) ended.",
-                                        "done  exit=3 ended=2026-12-02T10:00:00+00:00 secs=41", "-- log tail", "built"]
-
-
-def test_a_job_still_running_at_the_wakers_deadline_says_nothing_more_will_come(path: str, jobs_left: Path) -> None:
-    (jobs_left / NAME).write_text("never")
-    woke = hook("wake", came_back(path), path, FAKE_JOBS=str(jobs_left))
-    assert woke.returncode == 2
-    assert f"nothing will say when it ends: `job wait {NAME}" in woke.stderr
-
-
-@pytest.mark.parametrize("call", [
-    lambda path: came_back(path),  # its job ended in the window, and `call` forgot it
-    lambda path: {"tool_input": {"command": "make test"}, "tool_response": {"stdout": ""}},
-    lambda path: {"tool_input": {"command": "echo 'unclosed"}, "tool_response": {"stdout": ""}},
-])
-def test_any_other_call_ends_the_waker_at_once_and_silently(call, path: str, jobs_left: Path) -> None:
-    woke = hook("wake", call(path), path, FAKE_JOBS=str(jobs_left))
-    assert (woke.returncode, woke.stderr.strip()) == (0, "")
+    (tmp_path / "old-job" / "claude-pane").touch()
+    (tmp_path / "old-job" / "job").write_text('#!/bin/sh\necho "       job call <name> [--within SECS] -- <command>"\n')
+    assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None, "a job that has call but no --as"
+    (tmp_path / "old-job" / "job").write_text(FAKE_JOB)
+    (tmp_path / "old-job" / "bash").symlink_to(shutil.which("bash"))
+    (tmp_path / "old-job" / "claude-pane").unlink()
+    assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None, "a job with no claude-pane beside it"
 
 
 def test_a_mode_it_does_not_have_is_refused(path: str) -> None:
@@ -146,8 +109,7 @@ def test_a_mode_it_does_not_have_is_refused(path: str) -> None:
 # --- with the real job, and a real claude
 
 def full_path(test):
-    needs_job = pytest.mark.skipif(not shutil.which("job") or "job call" not in subprocess.run(
-        ["job", "--help"], capture_output=True, text=True).stdout, reason="needs a `job` on PATH that has `call`")
+    needs_job = pytest.mark.skipif(not has_call(), reason="needs a `job` on PATH that messages its agent")
     return pytest.mark.full_path(needs_job(test))
 
 
@@ -180,21 +142,6 @@ def test_a_process_a_call_leaves_running_outlives_the_call(jobs: dict) -> None:
         os.kill(left, 0)
     finally:
         os.kill(left, 15)
-
-
-@full_path
-def test_a_40s_command_comes_back_as_a_job_and_its_end_reaches_the_agent_mid_turn(jobs: dict, tmp_path: Path) -> None:
-    lines, results = claude_p(
-        "Run exactly these four Bash commands, each as its own call, and no other command: "
-        "`sleep 40; echo slept-40`, `sleep 12; echo a`, `sleep 12; echo b`, `sleep 12; echo c`. The first comes "
-        "back as a job while it still runs: go straight on to the next command, without waiting for it or "
-        "reading its log. After the fourth, reply with one line.", unspawned(jobs), tmp_path)
-    assert len(results) == 4, results
-    assert "is still running after 30s" in results[0][1] and "slept-40" not in results[0][1], results[0]
-    assert [r for _, r in results[1:]] == ['"a"', '"b"', '"c"'], "a 12 s call returns its output in place"
-    notice = next(at for at, line in enumerate(lines) if "(`sleep 40; echo slept-40`) ended." in line)
-    assert "slept-40" in lines[notice].split("ended.", 1)[1], "the notice carries the job's log tail"
-    assert notice < results[-1][0], "the notice arrived while the agent was still at work"
 
 
 @full_path
