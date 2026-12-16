@@ -17,6 +17,7 @@
 # `hv fetch` brings Jarvis's messages to the hypervisor into its inbox; a timer runs it (`hv fetch --help`).
 # `hv mail` prints what the hypervisor and Jarvis sent each other, as one timeline (`hv mail --help`).
 set -euo pipefail
+case ${1:-} in -h|--help) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;; esac
 
 here=$(dirname "$(readlink -f "$0")")
 extension=$here/extension
