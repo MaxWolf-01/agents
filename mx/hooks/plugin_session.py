@@ -10,7 +10,8 @@ from pathlib import Path
 MX = Path(__file__).resolve().parent.parent
 
 
-def claude_p(prompt: str, env: dict, cwd: Path, mode: str = "bypassPermissions") -> tuple[list[str], list[tuple[int, str]]]:
+def claude_p(prompt: str, env: dict, cwd: Path,
+             mode: str = "bypassPermissions") -> tuple[list[str], list[tuple[int, str]]]:
     """A `claude -p` session on this checkout's mx plugin and the env of the user settings (claude/settings.json), as
     a session max starts has them: its transcript's lines, and each tool result with the line it is on."""
     session = str(uuid.uuid4())

@@ -25,17 +25,15 @@ from pathlib import Path
 PREFIX = Path(__file__).resolve().parent / "long_calls_prefix.sh"
 
 
-def mark(call: dict) -> Path | None:
-    """Mark this Bash call for long_calls_prefix.sh to run under `job call`: the mark's path, or None for a call left
-    to run in place."""
+def mark(call: dict) -> None:
+    """Mark this Bash call for long_calls_prefix.sh to run under `job call`, unless it is to run in place."""
     agent = os.environ.get("CLAUDE_PID")
     if os.environ.get("MX_SPAWNED") or call.get("agent_id") or not agent or not prefixed() or not has_call():
-        return None
+        return
     command = call.get("tool_input", {}).get("command", "")
     marked = marks(agent) / hashlib.sha256(command.encode()).hexdigest()
     marked.parent.mkdir(parents=True, exist_ok=True)
     marked.write_text(job_name(command, call.get("tool_use_id", "")))
-    return marked
 
 
 def marks(agent: str) -> Path:

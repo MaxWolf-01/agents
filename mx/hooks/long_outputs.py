@@ -17,7 +17,6 @@ import shlex
 import sys
 from pathlib import Path
 
-
 INLINE = 10_000
 HEAD = TAIL = 2_000
 RANGE = re.compile(r"\d+(,(\d+|\$))?p|\$p")
