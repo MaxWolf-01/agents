@@ -241,7 +241,8 @@ def real(jobs: dict, tmp_path: Path) -> dict:
 def test_a_call_that_ends_in_its_window_reads_as_the_command_run_in_place(shell: str, real: dict,
                                                                          tmp_path: Path) -> None:
     command = 'cd .. && echo "$JOB_STATE_DIR"; exit 4'
-    assert marked(command, real) == ["echo-mGnoVr"]
+    # Each shell's job a name of its own: the tmux server is the host's.
+    assert marked(command, real, {"tool_use_id": f"toolu_01{shell:0>6}"}) == [f"echo-{shell:0>6}"]
     ran = prefixed(claude_line(command, tmp_path), real | {"CLAUDE_CODE_SHELL": shell}, tmp_path / "run")
     assert (ran.stdout.splitlines(), ran.returncode) == ([real["JOB_STATE_DIR"]], 4)
     assert list(Path(real["JOB_STATE_DIR"]).iterdir()) == [], "a call that ended leaves no job behind"
