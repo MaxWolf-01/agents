@@ -82,7 +82,9 @@ def test_a_prompt_before_the_turn_ended_keeps_its_calls(directory: Path, run: Ca
 def test_a_prompt_after_the_turn_ended_starts_anew(directory: Path, run: Callable[..., None]) -> None:
     run("UserPromptSubmit", prompt="fix the log")
     run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
-    (directory / LIVE).unlink()  # as the Stop hook does once the page holds the turn
+    live_hook.no_turn(directory)  # as the Stop hook does once the page holds the turn
+    run("PostToolBatch", tool_calls=[{"tool_name": "Read", "tool_input": READ, "tool_use_id": "b", "tool_response": "x"}])
+    assert live(directory) is None, "a late result starts no turn"
     run("UserPromptSubmit", prompt="next")
     assert live(directory) == {"prompt": "next", "steps": []}
 
@@ -95,7 +97,7 @@ def test_a_result_before_its_calls_own_event_adds_the_call(directory: Path, run:
 
 
 def test_only_a_prompt_starts_the_file(directory: Path, run: Callable[..., None]) -> None:
-    """After the Stop hook took the file away, a late result leaves it away."""
+    """In a session whose first turn has not ended, which has no file yet, a result starts none."""
     run("PostToolBatch", tool_calls=[{"tool_name": "Read", "tool_input": READ, "tool_use_id": "b", "tool_response": "x"}])
     run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
     assert live(directory) is None

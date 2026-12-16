@@ -640,7 +640,7 @@ with sync_playwright() as pw:
         page.wait_for_function("document.querySelector('#log.open .which')?.textContent.startsWith('live')", timeout=10000)
         out["clicked"] = page.evaluate(SHOWN)["which"]
         out["edges"] = page.evaluate('[document.getElementById("log").getBoundingClientRect().left, document.querySelector(".tasks").getBoundingClientRect().left]')
-        live.unlink()
+        live.write_text("window.liveCalls = null\n")  # as the Stop hook leaves it
         page.wait_for_function("!document.querySelector('#log .which').textContent.startsWith('live')", timeout=10000)
         out["ended"] = page.evaluate(SHOWN)
         out["box_after"] = page.evaluate("document.getElementById('working').checkVisibility()")
