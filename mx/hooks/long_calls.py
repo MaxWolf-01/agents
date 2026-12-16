@@ -2,13 +2,12 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Bash hooks that move a shell call still running after 30 s to `job`, and wake the agent when it ends.
+"""A PreToolUse hook that moves a shell call still running after 30 s to `job`.
 
-`rewrite` (PreToolUse) runs each call through long_calls_sourced.sh, which runs it with `job call` and returns within
-the window. `wake` (PostToolUse, async, asyncRewake) waits on the job of a call that came back still running, and exits
-2 with a message once it ends: Claude Code shows an async hook's exit-2 stderr to the agent, mid-turn at the next tool
-result, or as a new turn when the agent is idle. A session with MX_SPAWNED set, and a subagent inside a session (its
-calls carry an agent_id), await by blocking, since nothing wakes them once their turn ends: their calls stay as written.
+`rewrite` runs each call through long_calls_sourced.sh, which runs it with `job call` and returns within the window;
+the job's runner types a message into the agent's pane when it ends (`job --help`, Messages). A session with
+MX_SPAWNED set, and a subagent inside a session (its calls carry an agent_id), await by blocking, since nothing
+reaches them once their turn ends: their calls stay as written.
 """
 
 import json
@@ -23,7 +22,6 @@ from pathlib import Path
 SOURCED = Path(__file__).resolve().parent / "long_calls_sourced.sh"
 # The window plus the job's start and its output, so the tool's own timeout never cuts the call off inside it.
 LEAST_TIMEOUT_MS = 60_000
-NO_SUCH_JOB = 64
 
 
 def rewrite(call: dict) -> dict | None:
@@ -40,8 +38,9 @@ def rewrite(call: dict) -> dict | None:
 
 
 def has_call() -> bool:
-    """Whether the `job` on PATH has `call`: mx and the `job` a host has installed are released apart."""
-    return bool(shutil.which("job")) and "job call <name>" in subprocess.run(
+    """Whether the `job` on PATH has `call` and messages its agent: mx and the `job` a host has installed are released
+    apart."""
+    return bool(shutil.which("job")) and "job call <name> [--within SECS] [--as TEXT]" in subprocess.run(
         ["job", "--help"], capture_output=True, text=True).stdout
 
 
@@ -70,36 +69,14 @@ def as_written(command: str) -> tuple[str, str] | None:
     return words[2], words[3]
 
 
-def wake(call: dict, deadline: int) -> tuple[int, str]:
-    """Waits for the job of a rewritten call to end: the hook's exit code and the message for the agent. A call that
-    ended in its window left no job, so `job wait` finds none and the hook ends at once, silently."""
-    if not (rewritten := as_written(call.get("tool_input", {}).get("command", ""))):
-        return 0, ""
-    name, command = rewritten
-    shown = command if len(command) <= 200 else command[:200] + "…"
-    done = subprocess.run(["job", "wait", name, "--interval", "1", "--deadline", str(deadline)],
-                          capture_output=True, text=True)
-    if done.returncode == NO_SUCH_JOB:
-        return 0, ""
-    if done.returncode == 5:
-        return 2, (f"Job {name} (`{shown}`) is still running {deadline // 3600} h on, and nothing will say when it "
-                   f"ends: `job wait {name} --deadline <secs>` waits on it.")
-    return 2, f"Job {name} (`{shown}`) ended.\n{done.stdout.rstrip()}"
-
-
 def main() -> None:
     call = json.load(sys.stdin)
     match sys.argv[1:]:
         case ["rewrite"]:
             if out := rewrite(call):
                 print(json.dumps(out))
-        case ["wake", "--deadline", secs]:
-            code, message = wake(call, int(secs))
-            if message:
-                print(message, file=sys.stderr)
-            sys.exit(code)
         case _:
-            sys.exit("usage: long_calls.py rewrite | wake --deadline <secs>")
+            sys.exit("usage: long_calls.py rewrite")
 
 
 if __name__ == "__main__":
