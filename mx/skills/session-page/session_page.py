@@ -61,9 +61,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 import tracker  # noqa: E402  finds the agent repo a session's directory is in, as `tracker root` does
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from steps import Spent, Step, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
-from live_hook import LIVE, PAGE  # noqa: E402  the turn under way's tool calls, which the log polls; the rendered page
+from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
+PAGE = "index.html"  # the rendered page, in the session's own directory
 # The turns' tool calls, beside the page as a script setting `window.toolCalls`, which the page
 # loads only once its log is first opened, so the page's own size never grows with them.
 # The turn under way's, which no render holds, are the live hook's (`live_hook.LIVE`).
@@ -731,8 +732,8 @@ def read_turn(path: Path) -> Turn:
 
 
 # A turn record no Write call covers carries its write time in its own frontmatter, `written`,
-# which a hook stamps once from the file's modification time as it first sees the file changed this
-# turn: a copy of the session's directory keeps the stamp and loses the file's times.
+# which the Stop hook stamps from the file's modification time as the turn that wrote it ends: a
+# copy of the session's directory keeps the stamp and loses the file's times.
 STAMP = "written"
 
 
@@ -758,11 +759,11 @@ def changed_this_turn(session: "Session") -> list[tuple["Turn", datetime]]:
     return [(t, at) for t, at in changed if at > session.began]
 
 
-def read_stamped(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
+def read_stamped(directory: Path, transcript: Path) -> "Session":
     """The session as `read_session` reads it, once every record this turn wrote carries its write
     time (`stamp_written`)."""
-    session = read_session(directory, transcript, pending)
-    return read_session(directory, transcript, pending) if stamp_written(session) else session
+    session = read_session(directory, transcript)
+    return read_session(directory, transcript) if stamp_written(session) else session
 
 
 def read_time(path: Path, front: dict, key: str) -> datetime:
