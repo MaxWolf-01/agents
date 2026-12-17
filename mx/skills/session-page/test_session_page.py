@@ -648,23 +648,41 @@ def test_a_code_block_sits_in_a_box_with_its_copy_button() -> None:
     assert rendered.count('class="copy-code"') == 2
 
 
-def test_each_turn_and_the_whole_session_copy_as_the_markdown_they_were_written_in(worked_example: Path, transcript: Path) -> None:
+def test_each_turn_copies_as_its_record_and_the_session_as_one_conversation(worked_example: Path, transcript: Path) -> None:
     """Each turn's block, a chat turn's too, holds the button that copies it, and the page carries what it copies:
-    every record as written, under the block's id, and the whole session, its session.md and then every record in the
-    order the turns happened. A record quoting `</script>`, or a comment's opening before a `<script>`, stays inside
-    the data. Pins the format: page.js reads the
-    data by its script's id and a turn's text by its block's."""
+    every record as written, under the block's id, and the whole session as one conversation, oldest turn first, each
+    message the user said before the turn that answered it and each record's body under its agent's label. Without
+    metadata it carries no time, token count or frontmatter; with it, the session's id, each turn's time and tokens,
+    and the frontmatter a record holds besides its date. A record quoting `</script>`, or a comment's opening before a
+    `<script>`, stays inside the data. Pins the format: page.js reads the data by its script's id and a turn's text by
+    its block's."""
     at = datetime.now(UTC)
     chat = chat_path(worked_example / "turns", at)
-    chat.write_text(chat_record("A reply quoting `<!--<script>` and `</script>`, which must not end the page's data.", at))
+    reply = "A reply quoting `<!--<script>` and `</script>`, which must not end the page's data."
+    chat.write_text(chat_record(reply, at))
     page = render_session(worked_example, transcript, now=NOW)
     data = json.loads(re.search(r'<script type="application/json" id="sources">(.*?)</script>', page, re.S)[1])
     records = sorted((worked_example / "turns").glob("[0-9][0-9].md"))
     turns = {**{f"t{p.stem}": p.read_text() for p in records}, chat.stem: chat.read_text()}
-    assert {k: v for k, v in data.items() if k != "session"} == turns
-    assert data["session"] == "\n\n".join(p.read_text().strip() for p in [worked_example / "session.md", *records, chat]) + "\n"
+    assert {k: v for k, v in data.items() if not k.startswith("session")} == turns
     blocks = elements(page, TURN_ANCHOR)
     assert set(blocks) == set(turns) and all('class="copy-turn"' in b for b in blocks.values())
+
+    bodies = {f"t{p.stem}": p.read_text().split("---\n", 2)[2].strip() for p in records}
+    answered_by = {m: next(k for k, b in blocks.items() if m in b) for m in SAID}  # the turn the page shows each message in
+    for whole in data["session"], data["session-meta"]:
+        assert whole.startswith("# ") and whole.endswith(reply + "\n")
+        agent = {k: whole.index(b) for k, b in bodies.items()}
+        assert list(agent.values()) == sorted(agent.values())
+        for m, turn in answered_by.items():
+            before = [a for k, a in agent.items() if k < turn]
+            assert max(before, default=-1) < whole.index(m) < agent[turn], f"{m[:30]!r} is not between turn {turn}'s body and the one before"
+        assert whole.count("**Agent** · turn") == len(records) and "**Agent** · chat" in whole
+    plain, meta = data["session"], data["session-meta"]
+    assert not re.search(r"\d\d:\d\d|tokens:|```yaml|session [0-9a-f-]{36}", plain)
+    assert SESSION in meta and "tokens:" in meta and re.search(r"\*\*User\*\* · \d{4}-\d\d-\d\d \d\d:\d\d", meta)
+    fronts = [p.read_text().split("---\n", 2)[1] for p in records]
+    assert meta.count("```yaml") == sum(any(not line.startswith("date:") for line in f.splitlines()) for f in fronts)
 
 
 # What the user said in each of the worked example's four turns, the last of them queued mid-turn,
