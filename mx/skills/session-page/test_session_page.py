@@ -431,7 +431,9 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
     meta = elements(rendered, "meta")["meta"]
     assert text_of(meta).startswith(f"5 {days[0]} – {days[-1]} "), "the first and the last day"
     assert [html.unescape(t) for t in re.findall(r'data-tip="([^"]+)"', meta)] == [
-        "5 turns", "The days the turns fall on", f"Rendered {NOW:%Y-%m-%d %H:%M}"], "what each value is, on hover"
+        "5 turns", "The days the turns fall on", f"Rendered {NOW:%Y-%m-%d %H:%M}",
+        "Copy the session as markdown (Y)\nEvery message and every turn, oldest first.",
+        "Copy it with its metadata (M)\nEach turn's times and tokens, and each record's frontmatter."], "what each value and button is, on hover"
     assert text_of(elements(rendered, "tl01")["tl01"]) == "01 Round 1, as text: two axes, and a page per session"
     assert text_of(elements(rendered, f"tl-{chat.stem}")[f"tl-{chat.stem}"]) == "Still building.", "a chat turn is a row of the timeline"
     # when each turn ended, to the second, which the hub reads; none for record 3, whose write the transcript lacks
@@ -680,7 +682,8 @@ def test_each_turn_copies_as_its_record_and_the_session_as_one_conversation(work
         assert whole.count("**Agent** · turn") == len(records) and "**Agent** · chat" in whole
     plain, meta = data["session"], data["session-meta"]
     assert not re.search(r"\d\d:\d\d|tokens:|```yaml|session [0-9a-f-]{36}", plain)
-    assert SESSION in meta and "tokens:" in meta and re.search(r"\*\*User\*\* · \d{4}-\d\d-\d\d \d\d:\d\d", meta)
+    first = meta.index("**User**")
+    assert SESSION in meta and "tokens:" in meta and re.match(r" · \d{4}-\d{2}-\d{2} \d{2}:\d{2}", meta[first + len("**User**"):])
     fronts = [p.read_text().split("---\n", 2)[1] for p in records]
     assert meta.count("```yaml") == sum(any(not line.startswith("date:") for line in f.splitlines()) for f in fronts)
 
