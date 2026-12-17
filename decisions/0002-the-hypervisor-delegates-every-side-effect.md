@@ -25,6 +25,6 @@ Delegating to orchestrators is the hypervisor's job anyway, so a rule that sends
 
 ## 5 Costs
 
-The hypervisor carries little machinery of its own: waiting and waking, its inbox, talking to sessions and to Jarvis, and reading files.
+The hypervisor is left with little machinery of its own: waiting and waking, its inbox, talking to sessions and to Jarvis, and reading files.
 max: "that's more or less it".
 The work lives with the orchestrators; the hypervisor starts them, introduces them to each other, and talks to max.
