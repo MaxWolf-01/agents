@@ -93,3 +93,16 @@ def test_a_spawned_session_blocks_on_a_150s_command_to_its_end(jobs: dict, tmp_p
         "Run exactly this Bash command once, without a timeout parameter, and no other command: "
         "`sleep 150; echo slept-150`. Then reply with one line.", unspawned(jobs) | {"MX_SPAWNED": "1"}, tmp_path)
     assert [r for _, r in results] == ['"slept-150"'], results
+
+
+def test_a_call_that_asks_for_the_terminal_returns_at_once_and_waits_in_its_pane(jobs: dict, tmp_path: Path) -> None:
+    """A command that reads from the terminal is stopped by the kernel as it asks: the call comes back at once with
+    the job waiting for input in its pane, not after its window as a job that never ends."""
+    lines, _ = claude_p(
+        "Run exactly this Bash command once, without a timeout parameter, and no other command: "
+        "`read -r answer < /dev/tty; echo \"got $answer\"`. Then reply with one line.", unspawned(jobs), tmp_path)
+    result = bash_results(lines)[0][1]
+    assert "waits for input in its pane, which `tmux attach -t job-read-" in result, result
+    name = result.split("`job stop ")[1].split("`")[0]
+    meta = (Path(jobs["JOB_STATE_DIR"]) / name / "meta").read_text()
+    assert "\ntty=1\n" in meta, meta
