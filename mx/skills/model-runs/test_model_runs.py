@@ -172,7 +172,7 @@ def test_a_term_ends_the_run_and_the_line_says_stopped(tmp_path: Path) -> None:
     # claude says it is ready on a pipe it inherits through model-runs, once its own trap is set
     ready, ready_w = os.pipe()
     fake_claude(tmp_path, stream(INIT, TURN_A),
-                then=f"trap 'sleep 0.5; cat {tmp_path}/late; exit 143' TERM\necho >&{ready_w}\nsleep 30 & wait $!")
+                then=f"trap 'kill $!; sleep 0.5; cat {tmp_path}/late; exit 143' TERM\necho >&{ready_w}\nsleep 30 & wait $!")
     proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", "--", "claude", "-p"], cwd=tmp_path,
                             env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"),
                                  "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
@@ -193,7 +193,7 @@ def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_pat
     """The callers with a limit of their own (the briefing, change-summary) give it to model-runs,
     which is what can still write the line and stop claude; a kill from above would leave claude
     running and the line unwritten."""
-    fake_claude(tmp_path, stream(INIT, TURN_A), then="trap 'exit 143' TERM\nsleep 30 & wait $!")
+    fake_claude(tmp_path, stream(INIT, TURN_A), then="trap 'kill $!; exit 143' TERM\nsleep 30 & wait $!")
     done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", "--", "claude", "-p")
     assert done.returncode == 124
     (line,) = lines(tmp_path)
