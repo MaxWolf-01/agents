@@ -170,8 +170,7 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
 # Full-path checks: a real `claude` and the `job` on PATH, which has to be one that messages its agent (`job --help`,
 # Messages), from a dotfiles bin/ that holds Claude Code's shell beside it.
 
-from plugin_session import claude_shell  # noqa: E402
-from test_job_messages import Session, jobs, notice_in  # noqa: E402, F401  (jobs: the fixture)
+from plugin_session import Session, claude_shell, notice_in  # noqa: E402
 
 needs_job = pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")
 
@@ -181,6 +180,15 @@ def real(tmp_path: Path, jobs: Path, **env: str) -> dict:
             and not (k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN")} | {
         "JOB_STATE_DIR": str(jobs), "SPAWN_STATE_DIR": str(tmp_path / "state"),
         "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "CLAUDE_CODE_SHELL": str(claude_shell())} | env
+
+
+@pytest.fixture
+def jobs(tmp_path: Path):
+    state = tmp_path / "jobs"
+    state.mkdir()
+    yield state
+    for job in state.glob("*"):
+        subprocess.run(["job", "rm", job.name], env=os.environ | {"JOB_STATE_DIR": str(state)}, capture_output=True)
 
 
 def logged_in(tmp_path: Path) -> Path:
