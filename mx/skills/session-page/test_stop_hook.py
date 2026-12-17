@@ -39,7 +39,7 @@ import stop_hook
 import turn_review
 from live_hook import LIVE
 from session_checks import (
-    BEFORE_IT, DRAWN, LEFT_ALONE, LISTS_A_QUESTION, LONG, SPOKEN_AFTER, TASK_DONE, TURN_ANCHOR, TURN_ENDED, TURN_STARTS,
+    BEFORE_IT, DRAWN, RECORD_05, LEFT_ALONE, LISTS_A_QUESTION, LONG, SPOKEN_AFTER, TASK_DONE, TURN_ANCHOR, TURN_ENDED, TURN_STARTS,
     UNPARSEABLE, appended, asked_in_order, elements, logged, messages_of, payload, project_of, sessions, text_of, turns_on,
     WOKEN, unreachable, view_of, with_write, write_tickets,
 )
@@ -948,28 +948,17 @@ def test_the_turn_after_a_chat_turn_numbers_on_from_the_agents_own_last_record(
     assert "Yes, the second bank." in chat.read_text()
 
 
-RECORD_05 = "---\ndate: 2026-09-23\n---\n\n# Round 4\n\n## Details\n\nThe second bank.\n"
-
-
-def test_a_record_written_through_the_shell_is_sent_back_once_to_be_written_with_write(
+def test_a_record_written_through_the_shell_renders_as_the_turns_and_is_never_sent_back(
     worked_example: Path, unrecorded: Path, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
 ) -> None:
-    """stop-hook-reads-writes-from-the-transcript-only: a record counts as written this turn only by
-    its write call in the transcript, as the page pairs messages. One written through the shell goes
-    back once naming that record, to be written again with Write (that ticket's D1), whatever the
-    reply beside it, and the turn the Stop hook continued renders; written with Write, it carries
-    the user's message."""
+    """session-page-pairs-a-record-however-it-was-written#P3: no Write call in the transcript, and
+    the turn ends on its record's line with the user's message on it, stamped with its time."""
     record = worked_example / "turns" / "05.md"
     record.write_text(RECORD_05)
-    for reply in ("Round 4 is on the page.", LONG):
-        run(payload(worked_example, unrecorded, reply=reply))
-        said = said_back(capsys)
-        assert str(record) in said and "Write" in said and "06.md" not in said
-    run(payload(worked_example, unrecorded, reply=LONG, stop_hook_active=True))
-    assert capsys.readouterr().out == ""
-    assert "Round 4" in (worked_example / PAGE).read_text()
-    with_write(unrecorded, "Write", record)
-    assert messages_of(view_of(worked_example, unrecorded))["05"] == [SPOKEN_AFTER["message"]["content"]]
+    run(payload(worked_example, unrecorded, reply=LONG))
+    assert shown(capsys).startswith("Round 4\nsession page · ")
+    assert "written: " in record.read_text()
+    assert SPOKEN_AFTER["message"]["content"] in turns_on((worked_example / PAGE).read_text())["t05"]
 
 
 def test_a_turn_that_answers_by_editing_an_earlier_record_gets_its_reply_as_a_chat_turn(
@@ -1162,7 +1151,7 @@ PATHS = {
     "a session with no directory that said nothing": (with_no_directory, "allow", "no session directory", True),
     "a session's first reply": (first_reply, "render", "chat reply recorded", True),
     "a record that does not parse": (unparsed, "send back", "record does not parse", True),
-    "a record written through the shell": (through_the_shell, "send back", "record written outside Write", True),
+    "a record written through the shell": (through_the_shell, "render", "record not reviewed this turn", True),
     "a turn that wrote no record": (no_record, "render", "no record written this turn", True),
     "a chat reply and no record": (chat_reply, "render", "chat reply recorded", True),
     "a record reviewed when it was written": (reviewed, "render", "record reviewed this turn", True),
@@ -1186,7 +1175,7 @@ def test_every_decision_is_one_line_in_the_session_pages_log(
     assert entries == [{"ts": entries[0]["ts"], "session_id": hook["session_id"], "verb": verb, "why": why, "directory": directory}]
 
 
-SENT_BACK_AT_THE_END = {"a record that does not parse": unparsed, "a record written through the shell": through_the_shell}
+SENT_BACK_AT_THE_END = {"a record that does not parse": unparsed}
 
 
 @pytest.mark.parametrize("arrange", SENT_BACK_AT_THE_END.values(), ids=SENT_BACK_AT_THE_END)

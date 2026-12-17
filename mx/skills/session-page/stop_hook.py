@@ -48,7 +48,7 @@ import turn_review  # noqa: E402
 from live_hook import no_turn  # noqa: E402
 from session_page import (  # noqa: E402
     PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, inline, left_alone, open_questions,
-    open_todos, read_session, write_page, make_session_directory, note_account, session_directory, strip_tags,
+    open_todos, read_session, read_stamped, write_page, make_session_directory, note_account, session_directory, strip_tags,
     written_this_turn,
 )
 
@@ -86,10 +86,6 @@ UNRECORDED = (
     "The user answered {answered}, put to them for a ticket, and the ticket holds it open still. Record each "
     f"answer on its ticket (`tracker rule`), then {END}."
 )
-OUTSIDE_WRITE = (
-    "This turn wrote {record} without the Write tool, so the page pairs the user's message with no turn. "
-    f"Write it again with Write, then {END}."
-)
 
 
 def decide(hook: dict, directory: Path | None) -> Decision:
@@ -100,11 +96,9 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     session with no directory whose turn ended on no text. Otherwise:
 
     - A record that does not parse is sent back with the reason the reader gives, every time, and
-      nothing renders. The write hook catches one written with a tool; this catches one written
-      through the shell.
-    - A record written without the Write tool is sent back, named, to be written again with Write,
-      once per turn: a turn a Stop hook already continued renders, so an agent that keeps writing
-      it through the shell is not held in a loop.
+      nothing renders. The write hook catches one as it is written; this catches one it never saw.
+    - A record this turn wrote that no Write call covers gets its write time stamped
+      (`session_page.stamp_written`), so it is the turn's whatever wrote it.
     - Otherwise the page renders. Where this turn wrote no record and ended on a reply, the reply
       is written first as a chat turn (`session_page.CHAT`), which takes no
       number of the agent's records; `main` creates the session's directory for it where there is
@@ -121,16 +115,13 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     if not directory.is_dir() and not reply:
         return Decision("allow", "no session directory")
     try:
-        session = read_session(directory, Path(hook["transcript_path"]))
+        session = read_stamped(directory, Path(hook["transcript_path"]))
     except RecordError as e:
         return Decision("send back", "record does not parse", f"{e}\n{UNPARSED}")
     if (unrecorded := answered_for_tickets(session)) and not hook.get("stop_hook_active"):
         return Decision("send back", "ticket question answered, unrecorded", UNRECORDED.format(answered=", ".join(unrecorded)))
     turn = written_this_turn(session)
-    outside = written_outside_write(session) if turn is None else None
-    if outside and not hook.get("stop_hook_active"):
-        return Decision("send back", "record written outside Write", OUTSIDE_WRITE.format(record=outside.path))
-    if turn is None and reply and not outside:
+    if turn is None and reply:
         now = datetime.now(UTC)
         return Decision("render", "chat reply recorded", chat=(chat_path(directory / "turns", now), chat_record(hook["last_assistant_message"], now)))
     if turn is None:
@@ -173,7 +164,7 @@ def plain(markdown: str) -> str:
 
 def asked_since_spoke(session: Session, turn: Turn) -> bool:
     """Whether the turn's record was written by the turn that holds the user's last message or a
-    later one. A record the transcript never shows written is not."""
+    later one. A record with no write time is not."""
     return turn.written is not None and (session.spoke is None or turn.written > session.spoke)
 
 
@@ -206,19 +197,6 @@ def hub_unit(session_id: str) -> str:
         hub.close()
     url = said.get("url") if isinstance(said, dict) else None
     return url + HUB_UNIT.format(session=session_id) if isinstance(url, str) and url else ""
-
-
-def written_outside_write(session: Session) -> Turn | None:
-    """The newest record the transcript never writes whose file changed since this turn began:
-    one written through the shell. Its modification time names it in a send-back and decides
-    nothing else."""
-    if session.began is None:
-        return None
-    outside = [
-        t for t in session.turns
-        if t.written is None and datetime.fromtimestamp(t.path.stat().st_mtime, UTC) > session.began
-    ]
-    return outside[-1] if outside else None
 
 
 def open_in_browser(target: str) -> str:

@@ -281,7 +281,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     chats = read_chats(directory / "turns")
     turns = held_in_tickets(turns, root / tracker.TICKETS)
     written = written_at(entries, directory, turns)
-    turns = [replace(t, written=written.get(t.number)) for t in turns]
+    turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
     plan = read_plan(directory)
     settled = settle(turns, spoken, plan)
@@ -445,8 +445,8 @@ def left_alone() -> str:
 
 
 def written_this_turn(session: "Session") -> "Turn | None":
-    """The newest record the transcript writes after this turn began, by the write time the page
-    pairs messages by. With no turn begun yet, the newest record the transcript writes."""
+    """The newest record written after this turn began, by the write time the page pairs messages
+    by. With no turn begun yet, the newest record with a write time."""
     written = [t for t in session.turns if t.written and (session.began is None or t.written > session.began)]
     return written[-1] if written else None
 
@@ -583,7 +583,7 @@ class Turn:
     path: Path
     date: str
     headline: str  # the record's H1
-    written: datetime | None = None  # when the transcript shows the record written, where it shows it
+    written: datetime | None = None  # its earliest write call in the transcript, or its stamp (`STAMP`), whichever is earlier
     messages: tuple[str, ...] = ()  # what the user said that this turn answered, whole, oldest first
     sent: tuple[Sent, ...] = ()  # what other sessions sent in the same stretch, oldest first
     questions: tuple[Question | TicketQuestion, ...] = ()  # in the order the record asks them
@@ -695,7 +695,7 @@ def numbered(turns: Path) -> list[Path]:
 
 
 def read_turn(path: Path) -> Turn:
-    front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded"})
+    front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded", STAMP})
     headline, sections = split_sections(path, body, offset, {"Questions", "To do", "Links", "Details"})
     tables = {}
     for name in ("answered", "superseded"):
@@ -726,8 +726,49 @@ def read_turn(path: Path) -> Turn:
         links=read_links(path, *sections["Links"]) if "Links" in sections else (),
         details=sections.get("Details", (0, ""))[1],
         retired=retired,
+        written=read_time(path, front, STAMP) if STAMP in front else None,
         **tables,
     )
+
+
+# A turn record no Write call covers carries its write time in its own frontmatter, `written`,
+# which a hook stamps once from the file's modification time as it first sees the file changed this
+# turn: a copy of the session's directory keeps the stamp and loses the file's times.
+STAMP = "written"
+
+
+def stamp_written(session: "Session") -> list[Path]:
+    """Stamp `written` into each record that changed since this turn began and has no write time
+    yet, from its modification time; the records stamped. A record with a time keeps it."""
+    if session.began is None:
+        return []
+    stamped = []
+    for turn in session.turns:
+        changed = datetime.fromtimestamp(turn.path.stat().st_mtime, UTC)
+        if turn.written is None and changed > session.began:
+            text = turn.path.read_text()
+            end = text.index("\n---\n", 3) + 1
+            turn.path.write_text(f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
+            stamped.append(turn.path)
+    return stamped
+
+
+def read_stamped(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
+    """The session as `read_session` reads it, once every record this turn wrote carries its write
+    time (`stamp_written`)."""
+    session = read_session(directory, transcript, pending)
+    return read_session(directory, transcript, pending) if stamp_written(session) else session
+
+
+def read_time(path: Path, front: dict, key: str) -> datetime:
+    """The time with its zone the frontmatter's `key` holds."""
+    try:
+        at = datetime.fromisoformat(str(front[key]))
+    except ValueError:
+        at = None
+    if at is None or at.tzinfo is None:
+        raise RecordError(path, line_of(path, key), f"{key}: {front[key]!r} is not a time with its zone, like 2026-10-05T14:02:00+00:00")
+    return at
 
 
 # A chat turn's record, which the Stop hook writes for a turn that ended on a chat reply and wrote
@@ -756,19 +797,12 @@ def read_chat(path: Path) -> Chat:
     """A chat turn's record. The body is never split into sections, so a heading in the reply
     stays the reply's own."""
     front, body, _ = read_frontmatter(path, required={"date", CHAT}, allowed={"date", CHAT})
-    try:
-        at = datetime.fromisoformat(str(front[CHAT]))
-    except ValueError:
-        at = None
-    if at is None or at.tzinfo is None:
-        raise RecordError(path, line_of(path, CHAT), f"{CHAT}: {front[CHAT]!r} is not a time with its zone, like 2026-10-05T14:02:00+00:00")
-    return Chat(path=path, date=str(front["date"]), reply=body.strip(), written=at)
+    return Chat(path=path, date=str(front["date"]), reply=body.strip(), written=read_time(path, front, CHAT))
 
 
 def in_order(turns: list[Turn], chats: list[Chat]) -> list[Turn | Chat]:
     """The turn records and chat turns as they happened: each chat turn before the first record
-    written after it. A record the transcript shows no write for has no time, and holds its place
-    in the numbered order."""
+    written after it. A record with no write time holds its place in the numbered order."""
     timeline: list[Turn | Chat] = []
     waiting = sorted(chats, key=lambda c: c.written)
     for turn in turns:
@@ -1572,7 +1606,7 @@ class Row:
     when: str  # its date, with its time to the minute where the transcript has the turn
     open: bool  # the newest numbered turn, the one the page opens
     # What the page says where it shows no message of the user's: that it pairs none, since the
-    # transcript shows no write of the record; or, from the newest of a run of turns with none
+    # record has no write time; or, from the newest of a run of turns with none
     # before them, that there was none.
     silence: Literal["", "unwritten", "unanswered"]
     links: tuple[Shown, ...]
