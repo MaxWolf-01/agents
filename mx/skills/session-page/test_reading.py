@@ -31,7 +31,7 @@ from hypothesis import HealthCheck, given, settings, strategies as st
 import session_page
 import steps
 from session_page import Chat, RecordError, chat_path, chat_record, read_chat, read_session, read_turn, render_session, stamp_written
-from session_checks import BEFORE_IT, RECORD_05, SESSION, SPOKEN_AFTER, TURN_ENDED, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
+from session_checks import BEFORE_IT, RECORD_05, SESSION, SPOKEN_AFTER, TASK_DONE, TURN_ENDED, appended, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
 
 NOW = datetime(2026, 9, 23, 2, 30)
 
@@ -181,38 +181,44 @@ def test_a_records_stamp_is_never_moved(worked_example: Path, unrecorded: Path) 
 #
 # Turn 05 of the worked example, as a transcript with Claude Code's `turn_duration` lines draws it:
 # turn 04 ends, the user's message (SPOKEN_AFTER, 01:35) starts turn 05, which writes record 05 and
-# takes a message the user queued mid-turn, and ends at 01:45; the user's next message starts turn
-# 06, which writes record 06.
+# takes a message queued mid-turn, and ends at 01:45; a prompt at 01:50 starts turn 06, which writes
+# record 06 at 01:55.
 QUEUED_TEXT = "And the third bank?"
 NEXT_TEXT = "Now the ledger's totals."
-TURN_06 = [
-    TURN_ENDED | {"timestamp": "2026-09-23T01:45:00.000Z"},
-    {"type": "user", "message": {"role": "user", "content": NEXT_TEXT}, "timestamp": "2026-09-23T01:50:00.000Z"},
-    {"type": "assistant", "timestamp": "2026-09-23T01:55:00.000Z",
-     "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Write", "input": {"file_path": "{record_06}"}}]}},
-]
+NEXT = {"type": "user", "message": {"role": "user", "content": NEXT_TEXT}}
+PEER_QUEUED = ('<cross-session-message from="uds:/run/user/1000/cc-socks/77.sock" from-name="agents-d2">\n'
+               "The ledger is merged.\n</cross-session-message>")
 
 
-def entry_at(entry: dict, at: datetime) -> str:
-    return json.dumps(entry | {"timestamp": at.isoformat()}) + "\n"
+def timed(entry: dict, when: datetime) -> dict:
+    return entry | {"timestamp": when.isoformat()}
 
 
-def queued_at(at: datetime) -> str:
-    return entry_at({"type": "attachment", "attachment": {"type": "queued_command", "prompt": QUEUED_TEXT}}, at)
+def queued(prompt: str, when: datetime) -> dict:
+    return timed({"type": "attachment", "attachment": {"type": "queued_command", "prompt": prompt}}, when)
 
 
-def in_turns(directory: Path, transcript: Path, out: Path, record_05: Callable[[Path, Path], None], queued: datetime) -> Path:
-    """The worked example's transcript through turn 06, record 05 written by `record_05` over the
-    transcript of turn 05 as it stands when the turn's Stop hook runs."""
+def tool_call(tool: str, path: Path | str, when: datetime) -> dict:
+    return timed({"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": f"toolu_{tool}_{when:%H%M%S}", "name": tool, "input": {"file_path": str(path)}}]}}, when)
+
+
+def hm(minute: int, second: int = 0) -> datetime:
+    return datetime(2026, 9, 23, 1, minute, second, tzinfo=UTC)
+
+
+def in_turns(directory: Path, transcript: Path, out: Path, record_05: Callable[[Path, Path], None],
+             during_05: tuple[dict, ...], turn_06: dict | None = NEXT) -> Path:
+    """The worked example's transcript through turn 05, with `during_05` in it and record 05 written
+    by `record_05` over the transcript as it stands when the turn's Stop hook runs, then turn 06
+    started by the prompt `turn_06`, or no turn 06 where that is None."""
     (directory / "turns" / "06.md").unlink(missing_ok=True)
-    turn_05 = out.with_suffix(".turn-05.jsonl")
-    turn_05.write_text(transcript.read_text() + entry_at(TURN_ENDED, datetime(2026, 9, 23, 1, 34, tzinfo=UTC))
-                       + json.dumps(SPOKEN_AFTER) + "\n" + queued_at(queued))
+    turn_05 = appended(transcript, out.with_suffix(".turn-05.jsonl"), timed(TURN_ENDED, hm(34)), SPOKEN_AFTER, *during_05)
     record_05(directory, turn_05)
+    if turn_06 is None:
+        return appended(turn_05, out)
     (directory / "turns" / "06.md").write_text(RECORD_05.replace("Round 4", "Round 5"))
-    record_06 = str(directory / "turns" / "06.md")
-    out.write_text(turn_05.read_text() + "".join(json.dumps(e).replace("{record_06}", record_06) + "\n" for e in TURN_06))
-    return out
+    return appended(turn_05, out, timed(TURN_ENDED, hm(45)), timed(turn_06, hm(50)), tool_call("Write", directory / "turns" / "06.md", hm(55)))
 
 
 def written_with(tool_calls: list[tuple[str, datetime]]) -> Callable[[Path, Path], None]:
@@ -220,9 +226,7 @@ def written_with(tool_calls: list[tuple[str, datetime]]) -> Callable[[Path, Path
     def write(directory: Path, transcript: Path) -> None:
         record = directory / "turns" / "05.md"
         record.write_text(RECORD_05)
-        calls = [{"type": "assistant", "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "name": tool, "input": {"file_path": str(record)}}]}} for tool, _ in tool_calls]
-        transcript.write_text(transcript.read_text() + "".join(entry_at(call, at) for call, (_, at) in zip(calls, tool_calls)))
+        appended(transcript, transcript, *(tool_call(tool, record, when) for tool, when in tool_calls))
     return write
 
 
@@ -237,44 +241,49 @@ def through_the_shell_at(changed: datetime) -> Callable[[Path, Path], None]:
 
 
 IN_TURN_05 = st.datetimes(min_value=datetime(2026, 9, 23, 1, 35, 1), max_value=datetime(2026, 9, 23, 1, 44, 59)).map(
-    lambda at: at.replace(microsecond=0, tzinfo=UTC))
+    lambda when: when.replace(microsecond=0, tzinfo=UTC))
 
 
 @settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
-@given(first=IN_TURN_05, last=IN_TURN_05, queued=IN_TURN_05, shell=st.booleans())
+@given(first=IN_TURN_05, last=IN_TURN_05, queued_at=IN_TURN_05, shell=st.booleans())
 def test_a_message_is_on_the_record_of_its_turn_wherever_in_the_turn_the_record_was_written(
-    first: datetime, last: datetime, queued: datetime, shell: bool,
+    first: datetime, last: datetime, queued_at: datetime, shell: bool,
     worked_example: Path, transcript: Path, tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     """session-page-pairs-messages-by-turn#P1 and P2: record 05 written with Write at one time in its
     turn and edited at another, or through the shell and last changed at one, and the user's
-    message queued at a third, before or after either: record 05 carries the message that started
-    its turn and the one queued in it, and record 06 the one that started its own."""
+    message and another session's queued at a third, before or after either: record 05 carries the
+    message that started its turn and the ones queued in it, and record 06 the one that started its
+    own."""
     first, last = min(first, last), max(first, last)
     record_05 = through_the_shell_at(last) if shell else written_with([("Write", first), ("Edit", last)])
-    t = in_turns(worked_example, transcript, tmp_path_factory.mktemp("t") / "t.jsonl", record_05, queued)
-    said = messages_of(view_of(worked_example, t))
-    assert (said["05"], said["06"]) == ([SPOKEN_AFTER["message"]["content"], QUEUED_TEXT], [NEXT_TEXT])
+    t = in_turns(worked_example, transcript, tmp_path_factory.mktemp("t") / "t.jsonl", record_05,
+                 (queued(QUEUED_TEXT, queued_at), queued(PEER_QUEUED, queued_at)))
+    rows = rows_of(view_of(worked_example, t))
+    assert (list(rows["05"].turn.messages), list(rows["06"].turn.messages)) == (
+        [SPOKEN_AFTER["message"]["content"], QUEUED_TEXT], [NEXT_TEXT])
+    assert ([s.text for s in rows["05"].turn.sent], rows["06"].turn.sent) == (["The ledger is merged."], ())
 
 
+# Who starts turn 06, after which turn 05's work stays its own: the user, a finished task, or nobody
+# yet, turn 05 being the newest.
+NEXT_TURNS = {"the user": NEXT, "a finished task": TASK_DONE, "nobody yet": None}
+
+
+@pytest.mark.parametrize("turn_06", NEXT_TURNS.values(), ids=NEXT_TURNS)
 def test_the_work_after_a_message_queued_mid_turn_is_its_turns(
-    worked_example: Path, transcript: Path, tmp_path: Path,
+    turn_06: dict | None, worked_example: Path, transcript: Path, tmp_path: Path,
 ) -> None:
     """session-page-pairs-messages-by-turn#P2: a message queued after record 05 was written is on
-    record 05, and the tool call the turn made after it is in turn 05's log, not turn 06's."""
-    queued = datetime(2026, 9, 23, 1, 38, tzinfo=UTC)
-    after = datetime(2026, 9, 23, 1, 40, tzinfo=UTC)
-    read = {"type": "assistant", "message": {"role": "assistant", "content": [
-        {"type": "tool_use", "id": "toolu_read_after", "name": "Read", "input": {"file_path": "/elsewhere/ledger.md"}}]}}
-    record_05 = written_with([("Write", datetime(2026, 9, 23, 1, 36, tzinfo=UTC))])
-    t = in_turns(worked_example, transcript, tmp_path / "t.jsonl", record_05, queued)
-    lines = t.read_text().splitlines(keepends=True)
-    ended = next(i for i, line in enumerate(lines) if '"turn_duration"' in line and "01:45:00" in line)
-    t.write_text("".join(lines[:ended]) + entry_at(read, after) + "".join(lines[ended:]))
+    record 05, and the tool call the turn made after it is in turn 05's log, whoever starts the
+    next turn."""
+    read = tool_call("Read", "/elsewhere/ledger.md", hm(40))
+    t = in_turns(worked_example, transcript, tmp_path / "t.jsonl", written_with([("Write", hm(36))]),
+                 (queued(QUEUED_TEXT, hm(38)), read), turn_06)
     session = read_session(worked_example, t)
     assert messages_of(view_of(worked_example, t))["05"] == [SPOKEN_AFTER["message"]["content"], QUEUED_TEXT]
-    assert [step.at for step in session.log["t05"] if step.tool == "Read"] == [after]
-    assert [step for step in session.log["t06"] if step.tool == "Read"] == []
+    assert {key: [step.at for step in steps if step.tool == "Read"] for key, steps in session.log.items() if key in ("t05", "t06")} == (
+        {"t05": [hm(40)], "t06": []} if turn_06 else {"t05": [hm(40)]})
 
 
 def test_a_turns_date_and_the_pages_span_come_from_the_clock_its_time_does(

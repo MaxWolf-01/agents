@@ -288,11 +288,11 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     settled = settle(turns, spoken, plan)
     timeline = in_order(turns, chats)
     times = [t.written for t in timeline]
-    turn = turn_of(turn_starts(entries))
-    messages, peers = pair(spoken, times, turn), bucket(sent(entries), times, turn)
+    starts = sorted(turn_starts(entries))
+    messages, peers = pair(spoken, times, starts), bucket(sent(entries), times, starts)
     said_at = [when for when, _ in spoken]
-    work = worked_for(timeline, said_at, steps_of(entries), turn)
-    spent = {key: sum(pieces[1:], pieces[0]) for key, pieces in worked_for(timeline, said_at, spent_of(entries), turn).items() if pieces}
+    work = worked_for(timeline, said_at, steps_of(entries), starts)
+    spent = {key: sum(pieces[1:], pieces[0]) for key, pieces in worked_for(timeline, said_at, spent_of(entries), starts).items() if pieces}
     paired = {t.path: replace(t, messages=tuple(said_before), sent=tuple(sent_before))
               for t, said_before, sent_before in zip(timeline, messages, peers)}
     session = str(front.get("session", directory.name))
@@ -1425,11 +1425,11 @@ def writes(entries: list[dict]) -> Iterator[tuple[datetime, Path]]:
                     yield datetime.fromisoformat(entry["timestamp"]), Path(target)
 
 
-def pair(messages: list[tuple[datetime, str]], written: list[datetime | None], turn: Callable[[datetime], int]) -> list[list[str]]:
+def pair(messages: list[tuple[datetime, str]], written: list[datetime | None], starts: list[datetime]) -> list[list[str]]:
     """Each record's messages, as `bucket` pairs them. Within a turn, a prompt the next one repeats
     whole and extends past the end of a word, as a resubmission does, is shown as the next
     one; `a` then `also, …` are two messages."""
-    return [[m for m, later in zip(said, said[1:] + [""]) if not resubmitted(m, later)] for said in bucket(messages, written, turn)]
+    return [[m for m, later in zip(said, said[1:] + [""]) if not resubmitted(m, later)] for said in bucket(messages, written, starts)]
 
 
 def resubmitted(message: str, later: str) -> bool:
@@ -1439,14 +1439,19 @@ def resubmitted(message: str, later: str) -> bool:
 T = TypeVar("T")
 
 
-def turn_of(starts: list[datetime]) -> Callable[[datetime], int]:
-    """Which turn a time falls in, as an ordinal: the number of turn starts (`turn_starts`) at or
-    before it. A prompt is in the turn it starts, a message queued mid-turn in the turn it arrived in."""
-    ordered = sorted(starts)
-    return lambda at: bisect.bisect_right(ordered, at)
+def turn_of(starts: list[datetime], at: datetime) -> int:
+    """Which turn `at` falls in, as an ordinal: the number of turn starts (`turn_starts`, sorted) at
+    or before it. A prompt is in the turn it starts, a message queued mid-turn in the turn it
+    arrived in."""
+    return bisect.bisect_right(starts, at)
 
 
-def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None], turn: Callable[[datetime], int]) -> list[list[T]]:
+def began(starts: list[datetime], at: datetime) -> datetime:
+    """When the turn `at` falls in began (`turn_of`); `at` itself before the first start."""
+    return starts[i - 1] if (i := turn_of(starts, at)) else at
+
+
+def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None], starts: list[datetime]) -> list[list[T]]:
     """Each record's messages: each message is on the first record written in the turn it was said
     in, wherever in that turn the record was written, or, where that turn wrote none, in the
     first turn after it that did. A record with no write time pairs none. A message said in a turn
@@ -1454,7 +1459,7 @@ def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None], t
     out: list[list[T]] = [[] for _ in written]
     for when, message in messages:
         for i, at in enumerate(written):
-            if at is not None and turn(when) <= turn(at):
+            if at is not None and turn_of(starts, when) <= turn_of(starts, at):
                 out[i].append(message)
                 break
     return out
@@ -1466,21 +1471,22 @@ def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None], t
 W = TypeVar("W", Step, Spent)
 
 
-def worked_for(timeline: list["Turn | Chat"], said_at: list[datetime], steps: list[W], turn: Callable[[datetime], int]) -> dict[str, tuple[W, ...]]:
-    """Each turn's steps, by the id of its block: the steps from its first message, as the page
-    pairs messages with it (`bucket`, over `said_at`, when the user said each), to the next turn's
-    first. A turn with no message of the user's starts where the turn before it was written; a step
-    before every turn's start belongs to the first. A message on no turn yet (`bucket`) leaves the
-    work from it on on none either."""
+def worked_for(timeline: list["Turn | Chat"], said_at: list[datetime], steps: list[W], starts: list[datetime]) -> dict[str, tuple[W, ...]]:
+    """Each turn's steps, by the id of its block: the steps from the start of the turn of its first
+    message, as the page pairs messages with it (`bucket`, over `said_at`, when the user said each),
+    to the next block's start. A block with no message of the user's starts where the turn that
+    wrote it began, and one with no write time where the record before it was written; a step before
+    every block's start belongs to the first. Work from a message on no turn yet is on none either."""
     times = [t.written for t in timeline]
-    starts, before = [], None
-    for t, said_for in zip(timeline, bucket([(when, when) for when in said_at], times, turn)):
-        starts.append(said_for[0] if said_for else before)
+    opened, before = [], None
+    for t, said_for in zip(timeline, bucket([(when, when) for when in said_at], times, starts)):
+        anchor = said_for[0] if said_for else t.written
+        opened.append(began(starts, anchor) if anchor is not None else before)
         before = t.written or before
     newest = max((at for at in times if at is not None), default=None)
-    end = next((when for when in said_at if newest is not None and turn(when) > turn(newest)), None)
+    end = next((when for when in said_at if newest is not None and turn_of(starts, when) > turn_of(starts, newest)), None)
     owned: dict[str, list[W]] = {block_id(t): [] for t in timeline}
-    latest_first = list(reversed(list(zip(timeline, starts))))
+    latest_first = list(reversed(list(zip(timeline, opened))))
     for step in steps:
         if end is not None and step.at >= end:
             continue
