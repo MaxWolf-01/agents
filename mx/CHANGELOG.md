@@ -1,3 +1,9 @@
+## 1.0.176
+
+- dispatch push no longer runs a repo's pre-push hook
+  A push to a worker host ran the pushing repo's own pre-push hook, and the knowledge-base's syncs the vault and publishes mwolf.dev. dispatch's pushes now pass --no-verify, with a test that a pre-push hook stays unrun.
+- Session page pairs a record however it was written
+
 ## 1.0.175
 
 - Master tests stay green under load
