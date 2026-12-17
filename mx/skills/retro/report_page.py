@@ -392,7 +392,7 @@ STATE_TIPS = {
     "taken up": "Taken up: a ticket was filed for it.",
     "fix landed": "Fix landed: a commit addresses it; the next runs read whether it holds.",
     "held": "Held: a landed fix has held since.",
-    "to take up": "To take up: max asked for it to be taken up, in a comment on the page; a session files its ticket.",
+    "to take up": "To take up: max asked for it to be taken up, in a comment on the page; the next run files its ticket.",
     "dismissed": "Dismissed by max; returns only on newer evidence.",
 }
 

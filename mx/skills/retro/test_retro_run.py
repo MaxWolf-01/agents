@@ -251,9 +251,9 @@ SLOW_SUITE = ("## Findings\n\n### F1 The suite is slow\n\n- **State**: {state}\n
               "- **History**: first seen 2026-10-05{history}\n")
 
 
-def took_up(*slugs: str) -> str:
-    """Synthesis's take-ups: one ticket per slug for max's comment C1 on F1."""
-    return json.dumps([dict(entry="F1", comment="C1", slug=slug, title="Run the suite in parallel", priority=2, size="S",
+def took_up(*slugs: str, comment: str = "C1") -> str:
+    """Synthesis's take-ups: one ticket per slug for max's comment on F1."""
+    return json.dumps([dict(entry="F1", comment=comment, slug=slug, title="Run the suite in parallel", priority=2, size="S",
                             brief="The suite takes nine minutes.", criteria=["The suite runs in under two minutes"])
                        for slug in slugs])
 
@@ -301,19 +301,25 @@ def test_a_hypervisor_that_cannot_be_told_leaves_the_ticket_filed_and_the_run_lo
         (stub / "bin/hv").unlink()
     else:
         (stub / "bin/hv").write_text("#!/usr/bin/env bash\necho 'HV_STORE is not set' >&2; exit 1\n")
-    retro(tmp_path, repo, FIRST + WEEK)
+    with pytest.raises(SystemExit) as untold:
+        retro(tmp_path, repo, FIRST + WEEK)
+    assert untold.value.code == retro_run.UNTOLD, "a run whose take-ups nobody heard of reads apart from one that went through"
+    assert git(ruled, "log", "-1", "--format=%s").startswith("retro: "), "the report is committed"
     assert (ruled / "tickets/parallel-suite.md").is_file()
     assert last_logged(tmp_path).startswith(f"the hypervisor was not told of parallel-suite (F1, C1): {why}")
 
 
 @pytest.mark.parametrize("wrong", ["the entry is not taken up as its ticket", "an entry is left to take up",
-                                   "a comment the changes do not name", "take-ups that are no list of them"])
+                                   "a comment the changes do not name", "take-ups that are no list of them",
+                                   "a take-up answering no comment of max's"])
 def test_a_synthesis_whose_take_ups_and_report_disagree_files_nothing_and_its_resume_runs_it_again(
         tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch, wrong: str) -> None:
     state, take_ups = {"the entry is not taken up as its ticket": ("live", took_up("parallel-suite")),
                        "an entry is left to take up": ("to take up, C1", "[]"),
                        "a comment the changes do not name": ("live", "[]"),
-                       "take-ups that are no list of them": ("live", '[{"entry": "F1"}]')}[wrong]
+                       "take-ups that are no list of them": ("live", '[{"entry": "F1"}]'),
+                       "a take-up answering no comment of max's": ("taken up as parallel-suite",
+                                                                   took_up("parallel-suite", comment="C9"))}[wrong]
     monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state=state, history=""))
     monkeypatch.setenv("STUB_TAKE_UPS", take_ups)
     if wrong == "a comment the changes do not name":
@@ -330,6 +336,45 @@ def test_a_synthesis_whose_take_ups_and_report_disagree_files_nothing_and_its_re
                         resume=tmp_path / "data/agents/runs" / retro_run.dirname(FIRST + WEEK))
     assert (stub / "order").read_text().split() == ["synthesize"]
     assert (ruled / "tickets/parallel-suite.md").is_file()
+
+
+def test_an_entry_an_earlier_report_left_to_take_up_is_filed_by_the_next_run(
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Before runs filed take-ups, a run answered max's comment and left the entry `to take up, C1`
+    for a session to file; the comment is no longer open, and the next run files it all the same."""
+    agent = repo / "agent"
+    git(agent, "reset", "-q")
+    commit(agent, {"tickets/a.md": ticket("proposed")}, "a ticket", SINCE)
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="live", history=""))
+    retro(tmp_path, repo, FIRST, SINCE)
+    older = (agent / "retro/report.md").read_text().replace(
+        "**State**: live", "**State**: to take up, C1").replace("2026-10-05\n", "2026-10-05; answered C1 2026-10-12: to take up, as he asked\n")
+    commit(agent, {"retro/report.md": older}, "the report as an older run left it", FIRST)
+    (agent / "retro/report.html.state.json").write_text(json.dumps({"comments": [
+        {"id": "C1", "entry": "F1", "at": "2026-10-11T09:00:00Z", "report": "2026-10-05", "text": "definitely fix this please"}]}))
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
+    monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
+    retro(tmp_path, repo, FIRST + WEEK)
+    assert "> definitely fix this please" in (agent / "tickets/parallel-suite.md").read_text()
+
+
+def test_a_fresh_run_after_one_that_filed_and_failed_to_commit_files_no_second_ticket(
+        tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The report never answered the comment, so the next run reads it again and takes up the same slug."""
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
+    monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
+    hook = ruled / ".git/hooks/pre-commit"
+    hook.write_text('#!/bin/sh\ngit diff --cached --name-only | grep -q "^retro/" && exit 1; exit 0\n')
+    hook.chmod(0o755)
+    with pytest.raises(SystemExit):
+        retro(tmp_path, repo, FIRST + WEEK)
+    assert (ruled / "tickets/parallel-suite.md").is_file()
+    hook.unlink()
+
+    retro(tmp_path, repo, FIRST + 2 * WEEK)
+
+    assert git(ruled, "log", "--format=%s").count("file parallel-suite") == 1
+    assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
 
 
 def test_a_take_up_the_tracker_refuses_leaves_the_report_uncommitted_and_its_resume_files_the_rest_once(

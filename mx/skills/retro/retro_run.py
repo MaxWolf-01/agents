@@ -41,9 +41,10 @@ changes of its own there, or when the report was committed to while the run ran.
 
 Just before it, the run files a ticket, `open`, with `tracker new` in the agent repo, for each entry
 a comment of max's took up, as synthesis's `take-ups.json` lists them; a ticket the tracker refuses
-leaves the report uncommitted, and the resume files those not yet filed. Once committed, the run
-pings the hypervisor with `hv tell --ping`, naming the tickets for it to delegate; the log's last
-line says whether it was told.
+leaves the report uncommitted, and a ticket already filed for the same entry and comment, by an
+attempt that did not commit, stays as it is. Once committed, the run pings the hypervisor with `hv
+tell --ping`, naming the tickets for it to delegate; one it could not tell exits {untold}, and the
+log's last line says why.
 
 A run that ends without its commit, there, in collect or at a stage that failed, left out a file
 it owes or wrote take-ups its report disagrees with, exits 1, and its last line in the log says why. A run stopped by TERM, INT or HUP ends the
@@ -99,6 +100,7 @@ from retro_collect import git, parse_time, stamp  # noqa: E402
 MODEL = "claude-opus-5-5"
 EFFORT = "high"
 SKIPPED = 3  # the exit status of an --after-merges run that was not due, or was held
+UNTOLD = 4  # the exit status of a run that committed and filed take-ups the hypervisor could not be told of
 BACKSTOP = timedelta(days=14)  # a gated run with any commit since the period's start is due this long after it
 CAPS = ((1, 1), (3, 7))  # (runs, days): a gated run is held once this many started in the last this many days, today included
 RUN_NAME = "%Y-%m-%dT%H%M%SZ"  # a run's directory and its name in the log: the end of its period, in UTC
@@ -280,7 +282,10 @@ def retro(repo: Path, data: Path, projects: Sequence[Path], since: datetime | No
     if not committed:
         sys.exit(1)
     if take_ups := read_take_ups(run):
-        log(tell_hypervisor(take_ups, kind, repo, agent))
+        told, line = tell_hypervisor(take_ups, kind, repo, agent)
+        log(line)
+        if not told:
+            sys.exit(UNTOLD)
     return run
 
 
@@ -657,10 +662,14 @@ def take_up_problems(run: Path) -> list[str]:
         take_ups = read_take_ups(run)
     except (ValueError, TypeError) as e:
         return [f"{TAKE_UPS} is no list of take-ups ({e})"]
-    comments = run / "previous" / "comments.md"
+    comments, current = run / "previous" / "comments.md", run / "previous" / "current.md"
     open_ids = re.findall(r"^- (C\d+),", comments.read_text(), flags=re.M) if comments.is_file() else []
+    # an older run answered such a comment and left its entry for a session to file
+    left = {e.id: m[1] for e in (report_page.load(current.read_text())[4] if current.is_file() else [])
+            if (m := re.search(r"\bto take up, (C\d+)", e.state))}
     states = {e.id: e.state for e in report_page.load((run / "report.md").read_text())[4] if e.id}
-    problems = [f"{t.slug} answers {t.comment}, which is no open comment of max's" for t in take_ups if t.comment not in open_ids]
+    problems = [f"{t.slug} answers {t.comment}, which is no open comment of max's" for t in take_ups
+                if t.comment not in open_ids and left.get(t.entry) != t.comment]
     problems += [f"{t.entry}'s State does not say `taken up as {t.slug}`" for t in take_ups
                  if f"taken up as {t.slug}" not in states.get(t.entry, "")]
     problems += [f"{eid}'s State is `{state}`, and the run files a take-up itself" for eid, state in states.items()
@@ -672,18 +681,19 @@ def take_up_problems(run: Path) -> list[str]:
 
 def file_take_ups(agent: Path, run: Path, until: datetime) -> str:
     """File each take-up's ticket, open, in the tracker `agent` holds, its brief opening on the entry,
-    the report and max's comment; what refused one, or nothing. A ticket an earlier attempt at this
-    commit filed, which opens the same way, stays as it is."""
+    the report and max's comment; what refused one, or nothing. A ticket already filed for the same
+    entry and comment stays as it is."""
     saved = agent / COMMENTS_PATH
     said = {c["id"]: c for c in (json.loads(saved.read_text()).get("comments", []) if saved.is_file() else [])}
     for t in read_take_ups(run):
-        comment = said.get(t.comment, {})
-        quoted = "\n".join(f"> {line}".rstrip() for line in comment.get("text", "").splitlines())
-        opening = (f"From the retro's {t.entry}, `{REPORT_PATH}` of {until.date()}, which max took up in his comment "
-                   f"{t.comment} on its page, {comment.get('at', '')[:10]}:\n\n{quoted}")
+        if not (comment := said.get(t.comment)):
+            return f"{t.slug} takes up {t.comment}, which the page's comments do not hold"
+        took = f"which max took up in his comment {t.comment} on its page"
         ticket = agent / "tickets" / f"{t.slug}.md"
-        if ticket.is_file() and opening in ticket.read_text():
-            continue
+        if ticket.is_file() and re.search(rf"^From the retro's {t.entry}, .*, {took}", ticket.read_text(), flags=re.M):
+            continue  # filed by an earlier run that failed to commit, or an earlier attempt at this one
+        quoted = "\n".join(f"> {line}".rstrip() for line in comment["text"].splitlines())
+        opening = f"From the retro's {t.entry}, `{REPORT_PATH}` of {until.date()}, {took}, {comment['at'][:10]}:\n\n{quoted}"
         criteria = run / "take-ups" / f"{t.slug}.criteria.md"
         criteria.parent.mkdir(exist_ok=True)
         criteria.write_text("".join(f"- [ ] {c}\n" for c in t.criteria))
@@ -696,17 +706,17 @@ def file_take_ups(agent: Path, run: Path, until: datetime) -> str:
     return ""
 
 
-def tell_hypervisor(take_ups: list[TakeUp], kind: Kind, repo: Path, agent: Path) -> str:
-    """Ping the hypervisor with the tickets the run filed, for it to delegate; the run log's line on it."""
+def tell_hypervisor(take_ups: list[TakeUp], kind: Kind, repo: Path, agent: Path) -> tuple[bool, str]:
+    """Ping the hypervisor with the tickets the run filed, for it to delegate: whether it was told, and the run log's line on it."""
     filed = ", ".join(f"{t.slug} ({t.entry}, {t.comment})" for t in take_ups)
     message = (f"The {kind.name} of {repo} filed tickets in {agent / 'tickets'}, each open since max's comment on the "
                f"report's page took its entry up: {filed}. Delegate each to an orchestrator of {repo}, which dispatches it.")
     if not (hv := shutil.which(HV)):
-        return f"the hypervisor was not told of {filed}: no hv on PATH"
+        return False, f"the hypervisor was not told of {filed}: no hv on PATH"
     done = subprocess.run([hv, "tell", "--ping", message], capture_output=True, text=True)
     if done.returncode != 0:
-        return f"the hypervisor was not told of {filed}: hv tell exited {done.returncode}: {done.stderr.strip()}"
-    return f"told the hypervisor of {filed}"
+        return False, f"the hypervisor was not told of {filed}: hv tell exited {done.returncode}: {done.stderr.strip()}"
+    return True, f"told the hypervisor of {filed}"
 
 
 def link_tags(agent: Path) -> None:
@@ -775,6 +785,6 @@ class Args:
 
 if __name__ == "__main__":
     caps = " or ".join(f"{n} run{'s' * (n > 1)} in {'a day' if days == 1 else f'{days} days'}" for n, days in CAPS)
-    args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, caps=caps))
+    args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, caps=caps, untold=UNTOLD))
     run_retro(args.repo, args.data, args.projects, parse_time(args.since) if args.since else None, args.focus, args.seed,
               resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks)
