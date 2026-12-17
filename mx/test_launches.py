@@ -51,7 +51,7 @@ def launches(path: Path) -> list[Launch]:
     except (UnicodeDecodeError, OSError):
         return []
     shebang = text.split("\n", 1)[0] if text.startswith("#!") else ""
-    if path.suffix == ".py" or "python" in shebang:
+    if path.suffix == ".py" or re.search(r"python|uv run", shebang):
         return python_launches(path, text)
     if path.suffix == ".md":
         return markdown_launches(path, text)
@@ -154,12 +154,12 @@ def test_every_claude_launch_in_mx_states_what_it_inherits() -> None:
 
 
 def test_the_launches_read_include_every_one_mx_is_known_to_make() -> None:
-    """The launches `unattended-launch` lists, and the fork's: a reading that finds none of them
+    """The launches `unattended-launch` lists, and spawn's: a reading that finds none of them
     would pass the check above by finding nothing."""
     read = {launch.path.relative_to(MX).as_posix() for launch in mx_launches()}
     assert read >= {"skills/code-review/review", "skills/dispatch/run-worker.sh", "skills/tracker/briefing.py",
                     "skills/github/change_summary.py", "skills/session-page/turn_review.py", "skills/retro/retro_run.py",
-                    "skills/fork/CLI.md"}, read
+                    "skills/spawn/spawn"}, read
 
 
 def write(tmp_path: Path, name: str, text: str) -> Path:

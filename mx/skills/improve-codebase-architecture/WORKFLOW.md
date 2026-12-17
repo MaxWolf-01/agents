@@ -15,4 +15,4 @@ Run by hand on such a repo, the scan works in `report.md`:
 
 Elsewhere, step 2 writes `candidates.md` to the work's show directory, slug `architecture-review-<date>`, and the page step 3 builds from it goes beside it.
 
-In step 3 a fork (`/mx:fork`) builds the page [`REPORT.md`](REPORT.md) describes, by `/mx:show`: it inherits the scan's reading, and the build loop stays out of this session, which grills from that same reading in step 4.
+In step 3 a fork (`spawn --fork`) builds the page [`REPORT.md`](REPORT.md) describes, by `/mx:show`: it inherits the scan's reading, and the build loop stays out of this session, which grills from that same reading in step 4.

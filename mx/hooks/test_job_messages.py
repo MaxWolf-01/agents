@@ -2,134 +2,19 @@
 interactive Claude Code session running this checkout's mx plugin in a tmux server of the test's own. They need a
 `job` that has `call --as` and `claude-pane` on PATH, a logged-in claude, and several minutes each."""
 
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
-import shutil
 import subprocess
 import time
-import uuid
 from pathlib import Path
 
 import pytest
-from plugin_session import claude_shell, logged_job, settings_env
+from plugin_session import Session, claude_shell, logged_job, notice_in
 
-MX = Path(__file__).resolve().parent.parent
-CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
 
 pytestmark = [pytest.mark.full_path,
               pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")]
-
-
-def claude_pane():
-    """claude-pane's module, to read an input box as the messages do."""
-    loader = importlib.machinery.SourceFileLoader("claude_pane", str(Path(shutil.which("job")).parent / "claude-pane"))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("claude_pane", loader))
-    loader.exec_module(module)
-    return module
-
-
-class Session:
-    """An interactive Claude Code session in a pane of a tmux server of its own, typed into as its user would."""
-
-    def __init__(self, cwd: Path, jobs: Path, *flags: str, env: dict | None = None) -> None:
-        self.cwd, self.jobs, self.flags = cwd, jobs, flags
-        self.socket = f"jm-{uuid.uuid4().hex[:8]}"
-        self.session = str(uuid.uuid4())
-        self.panes = claude_pane()
-        self.panes.tmux = lambda command, *args, given=None: subprocess.run(
-            ["tmux", "-L", self.socket, command, *args], input=given, capture_output=True, text=True, timeout=10)
-        # What a session running these checks set for itself, its entrypoint (`sdk-cli` for `claude -p`) included,
-        # stays out: the session started here is a terminal's.
-        self.env = {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "CLAUDE_PID", "MX_SPAWNED", "TMUX",
-                    "TMUX_PANE", "AI_AGENT"} and not (k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN")}
-        self.env |= {"JOB_STATE_DIR": str(jobs)} | (env or {})
-        try:
-            self.start("--session-id", self.session)
-        except BaseException:
-            self.close()
-            raise
-
-    def start(self, *which: str) -> None:
-        settings = {"env": settings_env()}
-        command = ["claude", "--setting-sources", "", "--strict-mcp-config", "--plugin-dir", str(MX), "--settings",
-                   json.dumps(settings), "--model", "sonnet", *self.flags, *which]
-        name = f"s{uuid.uuid4().hex[:6]}"
-        self.tmux("new-session", "-d", "-s", name, "-x", "200", "-y", "50", "-c", str(self.cwd), *command)
-        self.pane = self.tmux("display-message", "-p", "-t", f"={name}:", "#{pane_id}").strip()
-        self.until(self.ready, 90, "the session's input box")
-
-    def tmux(self, *args: str) -> str:
-        return subprocess.run(["tmux", "-L", self.socket, *args], capture_output=True, text=True, env=self.env,
-                              check=True).stdout
-
-    def screen(self) -> str:
-        return self.tmux("capture-pane", "-p", "-t", self.pane)
-
-    def ready(self) -> bool:
-        """Its input box is drawn and empty; a first start's dialogs are answered on the way."""
-        shown = self.screen()
-        if "Yes, I trust this folder" in shown:
-            self.tmux("send-keys", "-t", self.pane, "Down", "Enter")
-        return self.panes.holds_nothing(self.pane)
-
-    def idle(self) -> bool:
-        entry = self.entry()
-        return bool(entry) and entry.get("status") == "idle" and self.panes.holds_nothing(self.pane)
-
-    def entry(self) -> dict | None:
-        """Its process's entry in Claude Code's session registry."""
-        pid = int(self.tmux("display-message", "-p", "-t", self.pane, "#{pane_pid}"))
-        for path in CONFIG.glob("sessions/*.json"):
-            try:
-                entry = json.loads(path.read_text())
-            except (OSError, ValueError):  # one written as it was read
-                continue
-            if entry.get("pid") and self.panes.descends(int(entry["pid"]), pid):
-                return entry
-        return None
-
-    def type(self, text: str, enter: bool = True) -> None:
-        self.tmux("send-keys", "-t", self.pane, "-l", text)
-        if enter:
-            time.sleep(0.5)
-            self.tmux("send-keys", "-t", self.pane, "Enter")
-
-    def turn(self, prompt: str) -> None:
-        """Send a prompt, and wait for the turn it starts to end."""
-        before = len(self.lines())
-        self.type(prompt)
-        self.until(lambda: len(self.lines()) > before and self.idle(), 300, "the turn's end")
-
-    def lines(self, session: str | None = None) -> list[str]:
-        found = next(CONFIG.glob(f"projects/*/{session or self.session}.jsonl"), None)
-        return found.read_text().splitlines() if found else []
-
-    def until(self, done, within: float, what: str, job: str | None = None):
-        """Claude Code tells nothing of its screen or its transcript changing: both are looked at every second."""
-        deadline = time.monotonic() + within
-        while not (got := done()):
-            if time.monotonic() > deadline:
-                kept = self.jobs / (job or "-") / "kept"
-                pytest.fail(f"no {what} within {within}s\n{kept.read_text() if kept.exists() else ''}\n"
-                            f"{self.screen()[-1500:]}")
-            time.sleep(1)
-        return got
-
-    def ended(self, job: str) -> Path:
-        status = self.jobs / job / "status"
-        self.until(status.exists, 300, f"end of job {job}")
-        return status
-
-    def close(self) -> None:
-        subprocess.run(["tmux", "-L", self.socket, "kill-server"], capture_output=True)
-
-
-def notice_in(lines: list[str], job: str) -> int | None:
-    """The transcript line the job's end notice reached the session on."""
-    return next((at for at, line in enumerate(lines) if f"Job {job} ended with exit" in line), None)
 
 
 def results(lines: list[str]) -> list[str]:
