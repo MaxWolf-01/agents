@@ -33,9 +33,10 @@ def pids(run: str) -> set[str]:
 
 
 @pytest.fixture
-def restless(tmp_path: Path) -> Iterator[Callable[..., str]]:
+def restless(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[Callable[..., str]]:
     """Start render-lint on a page that never settles, under a run given by MX_RUN or by its
-    working directory; every launch is torn down with its browsers when the check ends."""
+    working directory; every launch is torn down with its browsers when the check ends, and waited
+    for until all of it, the crash handlers chromium starts on the side included, has ended."""
     page = tmp_path / "restless.html"
     page.write_text(page_of(RESTLESS))
     launched: list[tuple[subprocess.Popen, str]] = []
@@ -58,6 +59,7 @@ def restless(tmp_path: Path) -> Iterator[Callable[..., str]]:
         browsers("kill", tag)
         os.killpg(lint.pid, signal.SIGKILL)
         lint.wait()
+    awaited()
 
 
 @pytest.mark.full_path

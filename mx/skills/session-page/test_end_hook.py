@@ -411,7 +411,8 @@ def emptied(script: Path, cache: Path) -> None:
 @pytest.mark.parametrize("environment", ["new", "emptied"])
 @pytest.mark.parametrize("network", ["unreachable", "unanswered"])
 def test_a_session_that_ends_without_the_network_starts_its_commit_in_the_budget(
-        agent: Path, worked_example: Path, tmp_path: Path, request: pytest.FixtureRequest, environment: str, network: str) -> None:
+        agent: Path, worked_example: Path, tmp_path: Path, request: pytest.FixtureRequest, environment: str, network: str,
+        awaited: Callable[..., None]) -> None:
     cache = Path(subprocess.run(["uv", "cache", "dir"], check=True, capture_output=True, text=True).stdout.strip())
     script = own_copy(tmp_path)
     if environment == "emptied":
@@ -421,6 +422,7 @@ def test_a_session_that_ends_without_the_network_starts_its_commit_in_the_budget
     log = worked_example.parent / "home" / "logs" / "session-page" / "log.jsonl"
     assert {"session_id": worked_example.name, "why": "commit started"}.items() <= next(
         entry for entry in map(json.loads, log.read_text().splitlines()) if "why" in entry).items()
+    awaited("end_hook.py commit")
 
 
 @pytest.mark.full_path

@@ -20,10 +20,12 @@ import pytest
 @pytest.fixture(autouse=True)
 def no_process_left_behind() -> Iterator[set[int]]:
     """Hands on the processes running before the test started. One a higher-scoped fixture holds across tests is
-    among them, so it is left alone."""
+    among them, so it is left alone. One the test killed that the kernel has not yet taken down is waited for."""
     before = set(running_descendants(os.getpid()))
     yield before
     left = {pid: cmd for pid, cmd in running_descendants(os.getpid()).items() if pid not in before}
+    left = {pid: left[pid] for pid in still_running([pid for pid in left if dying(pid)], within=10)} | {
+        pid: cmd for pid, cmd in left.items() if not dying(pid)}
     for pid in left:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -37,38 +39,58 @@ def no_process_left_behind() -> Iterator[set[int]]:
 @pytest.fixture
 def awaited(no_process_left_behind: set[int]) -> Callable[..., None]:
     """Waits until every process this test started whose command line holds `text` has ended, for a command under
-    test that starts one in the background and waits on none. With `kill`, each is killed first, with everything
-    under it. One still running after `within` seconds fails the test."""
+    test that starts one in the background and waits on none. With `kill`, each is killed first, with its process
+    group where it leads one and with everything under it. One still running after `within` seconds fails the test."""
 
     def wait(text: str = "", kill: bool = False, within: float = 60) -> None:
         found = {pid: cmd for pid, cmd in running_descendants(os.getpid()).items()
                  if pid not in no_process_left_behind and text in cmd}
         if kill:
             found |= {d: cmd for pid in list(found) for d, cmd in running_descendants(pid).items()}
-        fds = {}
-        for pid in found:
-            try:
-                fds[os.pidfd_open(pid)] = pid
-            except ProcessLookupError:
-                pass
-        try:
-            if kill:
-                for pid in found:
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-            deadline, waiting = time.monotonic() + within, list(fds)
-            while waiting and (ended := select.select(waiting, [], [], max(0, deadline - time.monotonic()))[0]):
-                waiting = [fd for fd in waiting if fd not in ended]
-            if waiting:
-                pytest.fail(f"still running after {within} s:\n" + "\n".join(f"  {fds[fd]}  {found[fds[fd]][:160]}" for fd in waiting),
-                            pytrace=False)
-        finally:
-            for fd in fds:
-                os.close(fd)
+            for pid in found:
+                try:
+                    os.killpg(pid, signal.SIGKILL) if os.getpgid(pid) == pid else os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        if left := still_running(list(found), within):
+            pytest.fail(f"still running after {within} s:\n" + "\n".join(f"  {pid}  {found[pid][:400]}" for pid in left),
+                        pytrace=False)
 
     return wait
+
+
+def still_running(pids: list[int], within: float) -> list[int]:
+    """Those of pids still running once each has ended or `within` seconds have passed."""
+    fds = {}
+    for pid in pids:
+        try:
+            fds[os.pidfd_open(pid)] = pid
+        except ProcessLookupError:
+            pass
+    try:
+        deadline, waiting = time.monotonic() + within, list(fds)
+        while waiting and (ended := select.select(waiting, [], [], max(0, deadline - time.monotonic()))[0]):
+            waiting = [fd for fd in waiting if fd not in ended]
+        return [fds[fd] for fd in waiting]
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+PF_EXITING = 0x4
+SIGKILL_BIT = 1 << (signal.SIGKILL - 1)
+
+
+def dying(pid: int) -> bool:
+    """Whether pid is on its way out: exiting already (proc(5): stat's flags), or with a SIGKILL pending, which takes
+    it down the next time it is scheduled."""
+    try:
+        flags = int(Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()[6])
+        pending = [int(line.split()[1], 16) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+                   if line.startswith(("SigPnd:", "ShdPnd:"))]
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return bool(flags & PF_EXITING) or any(mask & SIGKILL_BIT for mask in pending)
 
 
 PR_SET_CHILD_SUBREAPER = 36
@@ -128,8 +150,7 @@ def reap_adopted(*_) -> None:
 
 
 def running_descendants(root: int) -> dict[int, str]:
-    """pid -> command line of every live process under root. A zombie is not running, and neither is a process whose
-    command line reads empty: that is one exiting, whose memory, which held it, is gone."""
+    """pid -> command line of every live process under root; a zombie is not running."""
     children: dict[int, list[int]] = {}
     for stat in Path("/proc").glob("[0-9]*/stat"):
         try:
@@ -143,11 +164,9 @@ def running_descendants(root: int) -> dict[int, str]:
     while todo:
         for pid in children.get(todo.pop(), []):
             try:
-                cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+                found[pid] = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
             except (FileNotFoundError, ProcessLookupError):
                 continue
-            if cmd:
-                found[pid] = cmd
             todo.append(pid)
     return found
 

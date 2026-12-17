@@ -48,6 +48,14 @@ def test_that_ends_what_it_started():
     proc.wait()
 
 
+def test_that_kills_a_process_group_and_moves_on():
+    '''The kernel takes a killed process down after the kill returns, the later the more memory it holds.'''
+    held = "import sys; held = bytearray(512 * 2**20); print(flush=True); sys.stdin.read()"
+    group = subprocess.Popen(["python3", "-c", held], stdin=subprocess.PIPE, stdout=subprocess.PIPE, process_group=0)
+    group.stdout.readline()
+    os.killpg(group.pid, 9)
+
+
 @pytest.fixture(scope="module")
 def server():
     proc = subprocess.Popen(["sleep", f"600.{TAG}4"])
@@ -105,7 +113,8 @@ def test_a_test_that_leaves_a_process_running_fails_naming_it_and_it_is_killed(r
     assert subprocess.run(["pgrep", "-f", f"^sleep 600\\.{tag}{sleep}$"]).returncode == 1
 
 
-@pytest.mark.parametrize("test", ["test_that_ends_what_it_started", "test_using_a_process_a_module_fixture_holds[1]",
+@pytest.mark.parametrize("test", ["test_that_ends_what_it_started", "test_that_kills_a_process_group_and_moves_on",
+                                  "test_using_a_process_a_module_fixture_holds[1]",
                                   "test_using_a_process_a_module_fixture_holds[2]",
                                   "test_waiting_for_an_orphan_to_be_gone", "test_reading_its_own_childs_exit_status"])
 def test_a_test_that_leaves_nothing_running_passes(ran, test: str) -> None:

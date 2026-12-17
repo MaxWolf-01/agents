@@ -26,7 +26,7 @@ import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -55,7 +55,7 @@ exit "$(cat "$here/ssh-answers/$host.rc" 2>/dev/null || echo 0)"
 
 
 @pytest.fixture
-def tmux(tmp_path: Path) -> Iterator[dict[str, str]]:
+def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str]]:
     """The environment every command here runs in: a tmux server of its own.
 
     $TMUX names the server of the pane the checks run in, and beats TMUX_TMPDIR, so it goes. The
@@ -77,6 +77,7 @@ def tmux(tmp_path: Path) -> Iterator[dict[str, str]]:
     yield env
     subprocess.run(["tmux", "-S", str(sockets / f"tmux-{os.getuid()}" / "default"), "kill-server"],
                    capture_output=True)
+    awaited()  # the server and its panes, which end on its kill but after it returns
     shutil.rmtree(sockets, ignore_errors=True)
 
 
