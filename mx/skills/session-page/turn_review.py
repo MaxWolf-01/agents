@@ -1,4 +1,5 @@
-"""The light review a turn record's prose gets when the agent writes it, while the turn still runs.
+"""The light review a turn record's prose gets when the agent writes it, while the turn still runs, or
+as the turn ends where the shell wrote it.
 
 A fresh model, MODEL at EFFORT, reads the records the turn wrote against the rules of
 ../writing-for-humans/CATALOGUE.md tagged `chat` or `both`, the selection that file's header
@@ -39,7 +40,7 @@ MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"  # every model run goes t
 MODEL = "claude-opus-5-5"
 EFFORT = "low"
 # The limit model-runs sets on the model call, and the caller's on model-runs, which leaves it time to write its
-# line; both under the write hook's 60 in ../../hooks/hooks.json, so a slow reviewer fails open
+# line; both under the write and Stop hooks' timeouts in ../../hooks/hooks.json, so a slow reviewer fails open
 REVIEWER_TIMEOUT_S = 45
 WRAPPER_TIMEOUT_S = 55
 MOST = 3  # prose findings handed back per record, besides at most one on the plan

@@ -29,7 +29,7 @@ import write_hook
 from session_page import PAGE
 from stop_hook import END
 from session_checks import (
-    CATALOGUE_FIXTURE, LEFT_ALONE, LISTS_A_QUESTION, LONG, RECORD_05, RULES_FIXTURE, SESSION, SPOKEN_AFTER, TICKET_QUESTION_UNPARSEABLE, TURN_STARTS,
+    CATALOGUE_FIXTURE, LEFT_ALONE, LISTS_A_QUESTION, LONG, RULES_FIXTURE, SESSION, SPOKEN_AFTER, TICKET_QUESTION_UNPARSEABLE, TURN_STARTS,
     UNATTENDED, UNPARSEABLE, appended, logged, project_of, unreachable, with_write,
 )
 from session_checks import payload as stopped
@@ -532,69 +532,6 @@ def test_a_ticket_question_written_like_the_sessions_own_goes_back_saying_it_liv
     assert answer.startswith(f"{record}:{line}: ") and said in answer
 
 
-# ---- a record written through the shell --------------------------------------
-
-
-def ran(directory: Path, transcript: Path) -> dict:
-    """The PostToolUse JSON of a shell command of the session's, which names no file."""
-    return {
-        "session_id": directory.name,
-        "cwd": str(project_of(directory)),
-        "transcript_path": str(transcript),
-        "hook_event_name": "PostToolUse",
-        "tool_name": "Bash",
-        "tool_input": {"command": "cat > \"$dir/turns/05.md\" <<'EOF' ..."},
-        "tool_use_id": "toolu_Bash",
-    }
-
-
-def test_a_record_written_through_the_shell_is_parsed_on_the_command_that_wrote_it(
-    worked_example: Path, unrecorded: Path, run: Callable[[dict], str], monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """session-page-pairs-a-record-however-it-was-written D2: the reader's error, and the check on a
-    pointer in words, come back from the shell command as they would from a Write."""
-    monkeypatch.setattr(turn_review, "review", unreachable)
-    record = worked_example / "turns" / "05.md"
-    record.write_text("no frontmatter\n")
-    assert run(ran(worked_example, unrecorded)).startswith(f"{record}:1: ")
-    record.write_text(RECORD_05 + "\nThe four ways out are under Details.\n")
-    said = run(ran(worked_example, unrecorded))
-    assert said.startswith(f"{record}:12: 'under Details' "), said
-
-
-def test_a_record_written_through_the_shell_is_reviewed_once_as_one_written_with_write_is(
-    worked_example: Path, unrecorded: Path, run: Callable[[dict], str], monkeypatch: pytest.MonkeyPatch, attended: Path,
-) -> None:
-    """session-page-pairs-a-record-however-it-was-written D2: the review's findings come back from
-    the command that wrote the record, the command that revises it is parsed and not reviewed again,
-    and the commands after that, which change no record, read nothing."""
-    monkeypatch.setattr(turn_review, "review", reviewer(finding("pivotal")))
-    record = worked_example / "turns" / "05.md"
-    record.write_text(PIVOTAL_05)
-    said = run(ran(worked_example, unrecorded))
-    assert '"pivotal"' in said and END in said
-    monkeypatch.setattr(turn_review, "review", unreachable)
-    record.write_text(record.read_text().replace(" pivotal", ""))
-    assert run(ran(worked_example, unrecorded)) == ""
-    looked = len(logged(attended, "verb"))
-    assert run(ran(worked_example, unrecorded)) == ""
-    assert len(logged(attended, "verb")) == looked
-
-
-def test_a_shell_command_after_which_no_record_is_newer_than_the_page_reads_nothing(
-    worked_example: Path, unrecorded: Path, stale_page: str, run: Callable[[dict], str], monkeypatch: pytest.MonkeyPatch,
-    attended: Path,
-) -> None:
-    """session-page-pairs-a-record-however-it-was-written D2: a command that touched no record stops
-    at the records' times, before anything is read or logged, broken records or not."""
-    monkeypatch.setattr(turn_review, "review", unreachable)
-    assert decide(ran(worked_example, unrecorded), worked_example).why == "no record changed", "with no page, the turn's start decides"
-    (worked_example / PAGE).write_text(stale_page)
-    assert run(ran(worked_example, unrecorded)) == ""
-    assert logged(attended, "verb") == []
-    assert run(ran(worked_example.parent / "0f0e0d0c-0000-0000-0000-000000000000", unrecorded)) == ""
-
-
 # ---- what it leaves alone ---------------------------------------------------
 
 
@@ -775,7 +712,7 @@ def test_the_plugin_runs_the_hook_after_every_tool_that_writes_a_file_and_waits_
     hooks = json.loads((Path(__file__).parents[2] / "hooks" / "hooks.json").read_text())["hooks"]["PostToolUse"]
     (entry,) = [e for e in hooks if any(h["command"].endswith("/skills/session-page/write_hook.py") for h in e["hooks"])]
     assert all(re.fullmatch(entry["matcher"], tool) for tool in session_page.WRITES)
-    assert re.fullmatch(entry["matcher"], "Bash"), "session-page-pairs-a-record-however-it-was-written D2"
+    assert not re.fullmatch(entry["matcher"], "Bash"), "session-page-hooks-skip-bash-calls#P1"
     assert entry["hooks"][0]["timeout"] > turn_review.WRAPPER_TIMEOUT_S
 
 
