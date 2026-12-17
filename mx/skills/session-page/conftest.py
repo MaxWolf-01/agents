@@ -24,7 +24,7 @@ def attended(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     log is the check's own, and handed back."""
     for marker in UNATTENDED:
         monkeypatch.delenv(marker, raising=False)
-    monkeypatch.setattr(turn_review, "review", lambda system, prompt: [])
+    monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=None, site="": [])
     monkeypatch.setattr(turn_review, "LOG", tmp_path / "session-page.jsonl")
     return turn_review.LOG
 

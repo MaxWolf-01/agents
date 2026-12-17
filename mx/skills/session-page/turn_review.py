@@ -93,7 +93,7 @@ SCHEMA = {
 
 SEEN_SYSTEM = """You check what the user of a coding agent sees of a turn record the agent wrote, which they read rendered on a web page. Two checks, and nothing about wording: a separate review reads the prose.
 
-The input is the session's earlier records inside <turn> tags, then the record under review inside <record> tags, then each question and to-do of that record again inside its own <card> tags.
+The input is the session's earlier records inside <turn> tags, then the record under review inside <record> tags, then each question and to-do of that record again inside its own <card> tags. A record that is the chat message a turn ended on has no cards, so only the second check applies to it.
 
 # Cards
 

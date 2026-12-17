@@ -1128,6 +1128,8 @@ def test_a_turn_that_ends_on_a_chat_reply_gets_the_review_a_record_does_and_is_s
     prose = prompts["turn-review"]
     answered = f"<user>\n{SPOKEN_AFTER['message']['content']}\n</user>\n<record>\n{HANDS_BACK}\n</record>"
     assert prose.index(answered) > prose.rindex("</turn>")
+    assert prose[prose.rindex("</turn>"):].count("<user>") == 1, "the reply answers the message that began its turn alone"
+    assert said.startswith(f"A review of {turn_review.REPLY} ") and said.endswith("Once the reply is revised, end the turn on it.")
     assert prose.count("<turn>") == len(NUMBERED)
     monkeypatch.setattr(turn_review, "review", unreachable)
     run(payload(worked_example, unrecorded, reply="Deleted `fixtures/bank2.json.bak`.", stop_hook_active=True))
