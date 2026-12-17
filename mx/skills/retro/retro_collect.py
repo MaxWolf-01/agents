@@ -432,7 +432,7 @@ class _Inline:
         return map(f, *items)
 
 
-CACHE_FORMAT = 10  # raised when a cached digest's shape changes, so every cached digest is redone
+CACHE_FORMAT = 11  # raised when a cached digest's shape changes, so every cached digest is redone
 
 
 def cache_key(transcript: Path, records: list[Path]) -> list:
@@ -482,6 +482,7 @@ def digest(transcript: Path, records: list[Path]) -> Digest | None:
     models: dict[str, dict[str, list[str]]] = {}
     messages = 0
     paths: dict[str, set[str]] = {}
+    local = session_page.local_commands(entries)
 
     def put(at: datetime | None, text: str) -> None:
         nonlocal day
@@ -544,7 +545,7 @@ def digest(transcript: Path, records: list[Path]) -> Digest | None:
                         put(at, f"! DENIED {name} ({e.get('toolDenialKind') or 'denial'}): {error}")
                     else:
                         put(at, f"! ERROR {name}: {error}")
-            if e.get("isCompactSummary") or e.get("origin", {}).get("kind", "human") != "human":
+            if e.get("isCompactSummary") or e.get("origin", {}).get("kind", "human") != "human" or e.get("uuid") in local:
                 continue
             text = session_page.flat(content)
             if text.lstrip().startswith("[Request interrupted"):
