@@ -130,6 +130,5 @@ Read the repo's Makefile or justfile before dev work: it carries the project's c
 - Represent data as data.
 - Abstractions should emerge from concrete implementations, not precede them.
 - Put each sentence on a line of its own in markdown, comments and docstrings, so a diff shows the sentence that changed; paragraphs via blank lines.
-  In a repo that carries `tools/sembr.py`, its commit hint names the lines that break this, and `tools/sembr.py <file>` breaks them apart.
 
 </taste>
