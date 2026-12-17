@@ -97,8 +97,6 @@ def main(args: Args) -> int:
         return refuse(f"bad name '{args.name}': letters, digits, dot, dash and underscore only")
     if args.fork and args.continue_:
         return refuse("--fork starts from the caller's conversation and --continue from NAME's: give one")
-    if not args.cwd.is_dir():
-        return refuse(f"no such directory: {args.cwd}")
     caller = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if args.fork and not caller:
         return refuse("--fork needs the caller's session, and $CLAUDE_CODE_SESSION_ID is unset")
@@ -154,9 +152,6 @@ def system_prompt() -> str:
     blocks = [re.search(rf"^<{tag}>\n.*?^</{tag}>\n", contract, re.M | re.S) for tag in SHARED_BLOCKS]
     rules = (MX / "skills/session-page/RULES.md").read_text()
     asking = re.search(r"^## What the user decides\n.*?(?=^#{1,2} |\Z)", rules, re.M | re.S)
-    missing = [tag for tag, block in zip(SHARED_BLOCKS, blocks) if not block] + ([] if asking else ["What the user decides"])
-    if missing:
-        raise SystemExit(f"spawn: no {', '.join(missing)} in {MX}'s worker-prompt.md or session-page/RULES.md")
     return "\n".join([(HERE / "prompt.md").read_text(), *(b.group(0) for b in blocks), asking.group(0)])
 
 

@@ -112,8 +112,8 @@ def test_a_fork_starts_from_the_callers_session_as_one_of_its_own(stub: Path) ->
     argv = started(stub)[0]
     assert after(argv, "--resume") == CALLER and "--fork-session" in argv
     assert after(argv, "--session-id") != CALLER
-    assert spawn(stub, "--fork", "page2", "x", "--model", "opus", "--effort", "low",
-                 CLAUDE_CODE_SESSION_ID="").returncode == 1, "no caller's session, no fork"
+    alone = spawn(stub, "--fork", "page2", "x", "--model", "opus", "--effort", "low", CLAUDE_CODE_SESSION_ID="")
+    assert alone.returncode == 1 and "needs the caller's session" in alone.stderr, alone.stderr
 
 
 def test_continue_resumes_the_names_latest_session_as_its_next_run(stub: Path) -> None:
@@ -147,9 +147,20 @@ def test_a_name_whose_job_runs_is_refused_with_jobs_reason_and_leaves_no_run(stu
     assert not any((stub / "state" / "busy").iterdir())
 
 
-def test_pi_is_refused_until_it_has_its_adapter(stub: Path) -> None:
-    done = spawn(stub, "p", "x", "--model", "opus", "--effort", "low", "--base", "pi")
-    assert done.returncode == 1 and "pi-moves-long-calls-to-job" in done.stderr
+@pytest.mark.parametrize("args, why", [
+    (("p", "x", "--base", "pi"), "pi-moves-long-calls-to-job"),
+    (("../up", "x"), "bad name"),
+    (("--fork", "--continue", "p", "x"), "give one"),
+])
+def test_a_spawn_it_cannot_start_as_asked_starts_nothing(stub: Path, args: tuple, why: str) -> None:
+    done = spawn(stub, *args, "--model", "opus", "--effort", "low")
+    assert done.returncode == 1 and why in done.stderr
+    assert not (stub / "claude").exists() and not (stub / "up").exists()
+
+
+def test_an_agent_definition_is_passed_on(stub: Path) -> None:
+    assert spawn(stub, "a", "x", "--model", "opus", "--effort", "low", "--agent", "mx:reader").returncode == 0
+    assert after(started(stub)[0], "--agent") == "mx:reader"
 
 
 def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Path) -> None:
