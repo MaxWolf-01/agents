@@ -292,23 +292,28 @@ def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_n
     assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
 
 
+@pytest.mark.parametrize("why", ["no hv on PATH", "hv tell exited 1"])
 def test_a_hypervisor_that_cannot_be_told_leaves_the_ticket_filed_and_the_run_log_says_so(
-        tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
     monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
     monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
-    (stub / "bin/hv").unlink()
+    if why == "no hv on PATH":
+        (stub / "bin/hv").unlink()
+    else:
+        (stub / "bin/hv").write_text("#!/usr/bin/env bash\necho 'HV_STORE is not set' >&2; exit 1\n")
     retro(tmp_path, repo, FIRST + WEEK)
     assert (ruled / "tickets/parallel-suite.md").is_file()
-    assert last_logged(tmp_path).startswith("the hypervisor was not told of parallel-suite (F1, C1): no ")
+    assert last_logged(tmp_path).startswith(f"the hypervisor was not told of parallel-suite (F1, C1): {why}")
 
 
 @pytest.mark.parametrize("wrong", ["the entry is not taken up as its ticket", "an entry is left to take up",
-                                   "a comment the changes do not name"])
+                                   "a comment the changes do not name", "take-ups that are no list of them"])
 def test_a_synthesis_whose_take_ups_and_report_disagree_files_nothing_and_its_resume_runs_it_again(
         tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch, wrong: str) -> None:
     state, take_ups = {"the entry is not taken up as its ticket": ("live", took_up("parallel-suite")),
                        "an entry is left to take up": ("to take up, C1", "[]"),
-                       "a comment the changes do not name": ("live", "[]")}[wrong]
+                       "a comment the changes do not name": ("live", "[]"),
+                       "take-ups that are no list of them": ("live", '[{"entry": "F1"}]')}[wrong]
     monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state=state, history=""))
     monkeypatch.setenv("STUB_TAKE_UPS", take_ups)
     if wrong == "a comment the changes do not name":

@@ -702,10 +702,10 @@ def tell_hypervisor(take_ups: list[TakeUp], kind: Kind, repo: Path, agent: Path)
     message = (f"The {kind.name} of {repo} filed tickets in {agent / 'tickets'}, each open since max's comment on the "
                f"report's page took its entry up: {filed}. Delegate each to an orchestrator of {repo}, which dispatches it.")
     if not (hv := shutil.which(HV)):
-        return f"the hypervisor was not told of {filed}: no {HV} on PATH"
+        return f"the hypervisor was not told of {filed}: no hv on PATH"
     done = subprocess.run([hv, "tell", "--ping", message], capture_output=True, text=True)
     if done.returncode != 0:
-        return f"the hypervisor was not told of {filed}: {HV} tell exited {done.returncode}: {done.stderr.strip()}"
+        return f"the hypervisor was not told of {filed}: hv tell exited {done.returncode}: {done.stderr.strip()}"
     return f"told the hypervisor of {filed}"
 
 
