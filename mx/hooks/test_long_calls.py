@@ -6,6 +6,7 @@ beside the `job` on PATH. They need that `job` to have `call`, a logged-in claud
 import json
 import os
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -86,10 +87,32 @@ def test_a_call_past_10k_characters_returns_its_exit_its_size_and_a_file_failing
     assert "Exit code 3" in said["seq 1 2000; exit 3"] and short in said["seq 1 2000; exit 3"], "failing or not"
 
 
-def test_a_spawned_session_blocks_on_a_150s_command_to_its_end(jobs: dict, tmp_path: Path) -> None:
-    """A spawned session's calls run in place, and with background tasks off the Bash tool kills a call at its
-    timeout, 120 s unless the user settings raise it."""
-    lines, results = claude_p(
+def test_a_spawned_session_runs_its_calls_under_job_to_their_end(jobs: dict, tmp_path: Path) -> None:
+    """A spawned session's calls run under `job call` with no window: one past the 30 s window blocks to its end, and
+    one past 10k returns the one line with its file."""
+    path, log = logged_job(tmp_path)
+    lines, _ = claude_p(
+        "Run exactly these two Bash commands, each as its own call, without a timeout parameter, and no other "
+        "command: `sleep 40; echo slept-40`, then `seq 1 3000`. Then reply with one line.",
+        unspawned(jobs) | {"MX_SPAWNED": "1", "PATH": path}, tmp_path)
+    said = dict(bash_results(lines))
+    assert said["sleep 40; echo slept-40"] == "slept-40", said
+    line = "exit 0, 3000 lines and 13893 characters of output, the whole of it in "
+    assert line in said["seq 1 3000"] and "\n2999\n" not in said["seq 1 3000"], said["seq 1 3000"]
+    assert sorted(c for c in log.read_text().splitlines() if c != "a shell call") == \
+        ["seq 1 3000", "sleep 40; echo slept-40"], "each ran under `job call`, and nothing else did"
+
+
+def test_a_call_that_asks_for_the_terminal_returns_at_once_and_waits_in_its_pane(jobs: dict, tmp_path: Path) -> None:
+    """A command that reads from the terminal is stopped by the kernel as it asks: the call comes back at once with
+    the job waiting for input in its pane, not after its window as a job that never ends."""
+    lines, _ = claude_p(
         "Run exactly this Bash command once, without a timeout parameter, and no other command: "
-        "`sleep 150; echo slept-150`. Then reply with one line.", unspawned(jobs) | {"MX_SPAWNED": "1"}, tmp_path)
-    assert [r for _, r in results] == ['"slept-150"'], results
+        "`read -r answer < /dev/tty; echo \"got $answer\"`. Then reply with one line.", unspawned(jobs), tmp_path)
+    result = bash_results(lines)[0][1]
+    assert "waits for input in its pane, which `tmux attach -t job-read-" in result, result
+    # The transcript stamps the call as the agent makes it and its result as it lands.
+    stamps = [datetime.fromisoformat(entry["timestamp"]) for entry in map(json.loads, lines)
+              for block in (entry.get("message") or {}).get("content") or []
+              if isinstance(block, dict) and block.get("type") in {"tool_use", "tool_result"}]
+    assert (stamps[1] - stamps[0]).total_seconds() < 10, stamps
