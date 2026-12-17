@@ -27,7 +27,6 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -115,23 +114,21 @@ def rows(root: Path, env: dict[str, str]) -> list[list[str]]:
     return [line.split("\t") for line in out.stdout.splitlines()]
 
 
-@contextmanager
-def running(d: Path, run: str) -> Iterator[subprocess.Popen]:
-    """A live runner for <run>, as probe finds one: a process whose command line is the runner's.
-    Killed on the way out with the sleep it waits on, which is in its process group."""
+def running(d: Path, run: str) -> subprocess.Popen:
+    """A live runner for <run>, as probe finds one: a process whose command line is the runner's."""
     runner = d / "run-worker.sh"
     runner.write_text("#!/usr/bin/env bash\nsleep 30\n")
-    proc = subprocess.Popen(["bash", str(runner), "prompt", "slug", "opus", run], process_group=0)
-    try:
-        yield proc
-    finally:
-        ended(proc)
+    return Runner(["bash", str(runner), "prompt", "slug", "opus", run], process_group=0)
 
 
-def ended(runner: subprocess.Popen) -> None:
-    with suppress(ProcessLookupError):
-        os.killpg(runner.pid, signal.SIGKILL)
-    runner.wait()
+class Runner(subprocess.Popen):
+    """Killed with its process group, so the sleep it waits on goes with it."""
+
+    def kill(self) -> None:
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 # --- the host's side: dispatch-ps --------------------------------------------
@@ -166,8 +163,12 @@ def test_a_live_runner_reports_its_worklogs_last_line(tmp_path: Path, tmux: dict
     d = scratch(tmp_path, "agents", "master")
     run = spawned(d, "attach-and-peek")
     (d / f"{run}.log").write_text("first line\nreview round 2: make test 45 passed\n")
-    with running(d, run):
+    worker = running(d, run)
+    try:
         (row,) = rows(tmp_path, tmux)
+    finally:
+        worker.kill()
+        worker.wait()
     assert row[2] == "running"
     assert row[7] == "review round 2: make test 45 passed", "the worklog's last line, without the probe's `log:`"
 
@@ -179,8 +180,12 @@ def test_an_empty_worklog_reads_apart_from_an_absent_one(tmp_path: Path, tmux: d
     run = spawned(d, "hypofuzz-default")
     if worklog is not None:
         (d / f"{run}.log").write_text(worklog)
-    with running(d, run):
+    worker = running(d, run)
+    try:
         (row,) = rows(tmp_path, tmux)
+    finally:
+        worker.kill()
+        worker.wait()
     assert row[2] == "running"
     assert row[7] == said
 
@@ -792,8 +797,9 @@ def test_following_draws_what_ps_prints(tmp_path: Path, follow):
     log = d / f"{live}.log"
     log.write_text("working\n")
     os.utime(log, (time.time() - 7200, time.time() - 7200))
-    with running(d, live) as worker:
-        f = follow(home, f"{SELF} agent@far")
+    worker = running(d, live)
+    f = follow(home, f"{SELF} agent@far")
+    try:
         drawn, printed = f.matches_ps()
         assert re.search(r"dns-filter-toggle +running", drawn), drawn
         assert drawn == printed
@@ -804,7 +810,8 @@ def test_following_draws_what_ps_prints(tmp_path: Path, follow):
         assert "review round 2" in drawn
         assert drawn == printed
 
-        ended(worker)
+        worker.kill()
+        worker.wait()
         drawn, printed = f.matches_ps()
         assert re.search(r"dns-filter-toggle +gone", drawn)
         assert drawn == printed
@@ -813,6 +820,8 @@ def test_following_draws_what_ps_prints(tmp_path: Path, follow):
         drawn, printed = f.matches_ps()
         assert "late-comer" in drawn
         assert drawn == printed
+    finally:
+        worker.kill()
 
 
 @pytest.mark.full_path
@@ -938,7 +947,8 @@ def test_a_table_taller_than_the_screen_folds_its_exited_workers_first(tmp_path:
         d = aged(home / ROOT, "agents", f"ticket-{n}", 7200)
     failed = spawned(d, "broke-one")
     (d / f"{failed}.status").write_text("attempts=1 exit=1 report=no session=ccc models=claude-opus-5-5\n")
-    with running(d, spawned(d, "busy-one")):
+    live = running(d, spawned(d, "busy-one"))
+    try:
         f = follow(home, LINES="9", COLUMNS="100")
         drawn = f.shows(lambda t: "ticket-9" in t and "busy-one" in t).splitlines()
         assert len(drawn) == 8, drawn
@@ -949,6 +959,8 @@ def test_a_table_taller_than_the_screen_folds_its_exited_workers_first(tmp_path:
         assert drawn[4][:ticket].split() == [SELF, "agents/master"] and not drawn[5][:ticket].strip()
         assert sorted(re.findall(r"ticket-\d 2h", drawn[4] + drawn[5])) == [f"ticket-{n} 2h" for n in range(10)]
         assert drawn[-2:] == ["", "1 running  11 exited"]
+    finally:
+        live.kill()
 
 
 if __name__ == "__main__":
