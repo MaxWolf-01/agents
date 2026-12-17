@@ -1103,7 +1103,8 @@ REVIEW = turn_review.review  # the real one, which the autouse stub replaces
 # Replies to SPOKEN_AFTER, as a turn that wrote no record ends on them.
 HANDS_BACK = ("The second bank is the `Bank` at `ledger.py:12`, and its fixture now lives in `fixtures/bank2.json`. "
               "The old copy at `fixtures/bank2.json.bak` can go; delete it whenever you like.")
-STATUS_LINE = "The second bank holds the savings balance, and the first bank reads its total from it."
+STATUS_LINE = "Not yet: `make test` is still running, and none of its tests has failed so far."
+ASKED = "Is `make test` done yet?"  # what STATUS_LINE answers, in place of the worked example's last prompt
 HANDED_BACK = {"rule": "57", "quote": "delete it whenever you like", "note": "delete it yourself"}
 
 
@@ -1138,6 +1139,10 @@ def test_a_turn_that_ends_on_a_chat_reply_gets_the_review_a_record_does_and_is_s
     assert "Deleted" in chat.read_text()
 
 
+LOGIN_CONFIG = os.environ.get("CLAUDE_CONFIG_DIR")
+"""The Claude config dir this run started under, read before any fixture replaces it."""
+
+
 @pytest.mark.full_path
 @pytest.mark.parametrize("reply, flagged", [(HANDS_BACK, True), (STATUS_LINE, False)], ids=["hands work back", "a status line"])
 def test_the_reviewer_flags_a_reply_that_hands_the_user_work_and_lets_a_status_line_through(
@@ -1149,6 +1154,20 @@ def test_the_reviewer_flags_a_reply_that_hands_the_user_work_and_lets_a_status_l
     sent back for nothing. Costs four model calls."""
     if shutil.which("claude") is None:
         pytest.skip("no claude on PATH")
+    # The registry fixture's empty config dir holds no login, which the reviewer's claude needs where no token is
+    # set; the hook itself keeps reading the fixture's registry.
+    started = subprocess.run
+
+    def with_login(argv, *args, **kwargs):
+        if argv[0] == str(turn_review.MODEL_RUNS):
+            env = {k: v for k, v in kwargs["env"].items() if k != "CLAUDE_CONFIG_DIR"}
+            kwargs["env"] = env if LOGIN_CONFIG is None else {**env, "CLAUDE_CONFIG_DIR": LOGIN_CONFIG}
+        return started(argv, *args, **kwargs)
+    monkeypatch.setattr(turn_review.subprocess, "run", with_login)
+    lines = unrecorded.read_text().splitlines()
+    asked = json.loads(lines[-1])
+    asked["message"]["content"] = ASKED
+    unrecorded.write_text("\n".join([*lines[:-1], json.dumps(asked)]) + "\n")
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
     monkeypatch.setattr(turn_review, "review", REVIEW)
     run(payload(worked_example, unrecorded, reply=reply))
