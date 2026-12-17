@@ -30,9 +30,21 @@ def claude_p(prompt: str, env: dict, cwd: Path,
 
 
 def settings_env() -> dict:
-    """The env of the user settings, with the shell prefix they name taken from this checkout."""
+    """The env of the user settings, with the shell they name taken from beside the `job` on PATH, where it is."""
     env = json.loads((MX.parent / "claude" / "settings.json").read_text())["env"]
-    return env | {"CLAUDE_CODE_SHELL_PREFIX": str(MX / "hooks" / Path(env["CLAUDE_CODE_SHELL_PREFIX"]).name)}
+    shell = claude_shell()
+    return env | {"CLAUDE_CODE_SHELL": str(shell)} if shell else env
+
+
+def claude_shell() -> Path | None:
+    """Claude Code's shell that moves a long Bash call to `job`, from the dotfiles bin/ the `job` on PATH is in, when
+    that `job` has `call`: dotfiles and mx are released apart."""
+    job = shutil.which("job")
+    if not job or "job call <name> [--within SECS] [--as TEXT]" not in subprocess.run(
+            [job, "--help"], capture_output=True, text=True).stdout:
+        return None
+    shell = Path(job).parent / "claude-shell" / "bash"
+    return shell if shell.exists() else None
 
 
 def unspawned(env: dict) -> dict:

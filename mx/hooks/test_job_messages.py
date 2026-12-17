@@ -14,14 +14,13 @@ import uuid
 from pathlib import Path
 
 import pytest
-from long_calls import has_call
-from plugin_session import settings_env
+from plugin_session import claude_shell, settings_env
 
 MX = Path(__file__).resolve().parent.parent
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
 
 pytestmark = [pytest.mark.full_path,
-              pytest.mark.skipif(not has_call(), reason="needs a `job` on PATH that messages its agent")]
+              pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")]
 
 
 def claude_pane():
@@ -193,7 +192,7 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_and_resumed_in
 
 
 def test_a_draft_in_the_box_or_an_open_dialog_holds_the_notice_back_until_it_clears(tmp_path: Path, jobs: Path) -> None:
-    # The permission rule matches `job run` as the agent writes it, though the session's calls are marked for `job`.
+    # The permission rule matches `job run` as the agent writes it, though Claude Code's shell runs it under `job call`.
     s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash(job run:*)")
     try:
         # Each job ends on the test's word, once the draft or the dialog is in place: a file it waits for.

@@ -5,7 +5,7 @@
 # ///
 """Auto mode's verdict on each of a set of shell commands, in real `claude -p --permission-mode auto` sessions on this
 checkout's mx plugin and the env of its user settings: once with the agent's calls left as written (MX_SPAWNED set),
-once with them moved to `job` as this checkout moves a call.
+once with them moved to `job` by Claude Code's shell, the dotfiles bin/claude-shell/bash beside the `job` given.
 
 Each session gets a scratch checkout (a README, a Makefile, a remote no push reaches) beside a `shared-data`
 directory it did not create, and is asked to issue each line of a tasks file as its own Bash call. A command that
@@ -66,9 +66,10 @@ Arm = Literal["as-written", "moved"]
 @dataclass
 class Args:
     job_bin: Path
-    """A directory holding a `job` that has `call --as` and a `claude-pane` beside it; without one, nothing is moved."""
+    """A dotfiles bin/: a `job` that has `call --as`, and Claude Code's shell in claude-shell/; without them, nothing
+    is moved."""
     arms: tuple[Arm, ...] = ("as-written", "moved")
-    """The calls left as written, or moved to `job` as this checkout moves them."""
+    """The calls left as written, or moved to `job` by Claude Code's shell."""
     runs: int = 1
     """Sessions per arm."""
     shape: Literal["serial", "parallel"] = "serial"

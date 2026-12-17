@@ -124,7 +124,7 @@ export async function delegation(config: SessionConfig, { task, dir }: { task: s
 	const cwd = dir === undefined ? config.home : await directory(config.home, dir);
 	return (signal) => {
 		const stop = AbortSignal.any([AbortSignal.timeout(DELEGATE_MINUTES * 60_000), ...(signal ? [signal] : [])]);
-		// Marked as spawned, so its long shell calls block (mx/hooks/long_calls.py): its run ends with its turn.
+		// Marked as spawned, so its long shell calls block (dotfiles' bin/claude-shell): its run ends with its turn.
 		const env = { ...process.env, MX_SPAWNED: "1" };
 		return run("claude", ["-p", "--permission-mode", "auto", "--output-format", "text", "--", `${task.trim()}\n\n${BRIEFLY}`], { cwd, env, signal: stop });
 	};

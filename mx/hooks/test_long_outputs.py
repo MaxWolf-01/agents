@@ -8,8 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from long_calls import has_call
-from plugin_session import bash_results, claude_p, logged_job, unspawned
+from plugin_session import bash_results, claude_p, claude_shell, logged_job, unspawned
 
 HOOK = Path(__file__).resolve().parent / "long_outputs.py"
 CALL_ID = "toolu_01Rhm2YHm8jdrVEHJPmGnoVr"
@@ -63,7 +62,7 @@ def test_output_up_to_10k_lands_inline(tmp_path: Path) -> None:
     assert after("make test", "x" * 10_001, tmp_path) is not None
 
 
-@pytest.mark.parametrize("command", ["cat mx/hooks/long_calls.py", "cat 'a file.md'", "sed -n '1,400p' notes.md",
+@pytest.mark.parametrize("command", ["cat mx/hooks/long_outputs.py", "cat 'a file.md'", "sed -n '1,400p' notes.md",
                                      "sed -n 120,\\$p notes.md", "sed -n '$p' notes.md"])
 def test_a_call_that_prints_one_file_lands_inline_up_to_30k(command: str, tmp_path: Path) -> None:
     assert after(command, "x" * 30_000, tmp_path) is None
@@ -115,7 +114,7 @@ def test_a_real_call_over_10k_or_30k_returns_head_tail_and_file_and_one_under_it
 
 
 @pytest.mark.full_path
-@pytest.mark.skipif(not has_call(), reason="needs a `job` on PATH that messages its agent")
+@pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")
 def test_a_real_call_that_came_back_through_job_call_is_cut_the_same(tmp_path: Path) -> None:
     path, log = logged_job(tmp_path)
     env = unspawned(dict(os.environ)) | {"JOB_STATE_DIR": str(tmp_path / "jobs"), "PATH": path}
