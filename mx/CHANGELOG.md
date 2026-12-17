@@ -1,3 +1,14 @@
+## 1.0.177
+
+- docs(domain-modelling): ADRs shaped after Earendil's RFCs, superseded ones deleted
+  The ADR format now asks for a title that states the decision, an opening sentence saying what is decided, then Problem, Decision, Non-goals, Alternatives, Costs and a dated Changes log, each section left out when empty, so a three-sentence decision stays one paragraph. A section on voice names Earendil's public RFCs as the tone reference. An amendment rewrites the body in place; a decision that no longer holds is deleted and named by the ADR that replaces it, so decisions/ holds only what binds now, and numbering counts deleted ADRs.
+- The real-reviewer check passes on a machine whose claude logs in from its config dir
+  The check of rule 57 against the real reviewer gave the reviewer's claude the test's empty config dir, so on zephylux it could not log in and failed open; only the reviewer's process now gets the config dir the run started under, and the check asks a question its status line answers. 5 of 5 runs on zephylux.
+- Agents finish what their tools reach
+- Session page pairs messages by turn
+- Tests pass inside a worker session
+- Session page hooks skip Bash calls
+
 ## 1.0.176
 
 - dispatch push no longer runs a repo's pre-push hook
