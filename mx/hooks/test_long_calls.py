@@ -50,9 +50,9 @@ def test_in_auto_mode_calls_in_one_response_are_judged_as_written_and_run_under_
         ["echo \"it's one\" | tr a-z A-Z", "touch notes.txt"], "each ran under `job call`"
 
 
-def test_a_call_past_30s_comes_back_as_a_job_and_a_wait_on_it_blocks_to_its_end(jobs: dict, tmp_path: Path) -> None:
-    """As a subagent awaits, which nothing messages: its `job wait` is a call too, held to its end. A `cd` carries
-    to the next call, as it does run in place."""
+def test_a_call_past_30s_comes_back_as_a_job_and_so_does_a_wait_on_it(jobs: dict, tmp_path: Path) -> None:
+    """A `job wait` is a call like any other, back after 30 s with the job it runs as. A `cd` carries to the next call,
+    as it does run in place."""
     (tmp_path / "sub").mkdir()
     lines, _ = claude_p(
         "Run these Bash commands one per response, each after the one before has returned, exactly as written and "
@@ -64,7 +64,23 @@ def test_a_call_past_30s_comes_back_as_a_job_and_a_wait_on_it_blocks_to_its_end(
     assert said[1] == ("pwd", str(tmp_path / "sub")), said
     assert said[2][0] == "sleep 75; echo slept-75" and "is still running after 30s" in said[2][1], said
     waited = [r for c, r in said[3:] if c.startswith("job wait sleep-")]
-    assert waited and waited[0].startswith("done  exit=0") and "slept-75" in waited[0], said
+    assert waited and "is still running after 30s" in waited[0] and "slept-75" not in waited[0], said
+
+
+def test_a_call_past_10k_characters_returns_its_exit_its_size_and_a_file_failing_or_not(jobs: dict,
+                                                                                         tmp_path: Path) -> None:
+    """Neither of Claude Code's own cuts applies: a call past 10k returns one line in place of its output, and the
+    file it names holds all of it."""
+    lines, _ = claude_p(
+        "Run exactly these three Bash commands, each as its own call, and no other command: `seq 1 3000`, "
+        "`seq 1 3000; exit 1`, `seq 1 2000`. Then reply with one line.", unspawned(jobs), tmp_path)
+    said = dict(bash_results(lines))
+    numbers = "".join(f"{n}\n" for n in range(1, 3001))
+    for command, code in (("seq 1 3000", 0), ("seq 1 3000; exit 1", 1)):
+        line = f"exit {code}, 3000 lines and 13893 characters of output, the whole of it in "
+        assert line in said[command] and "\n2999\n" not in said[command], said[command]
+        assert Path(said[command].split(line)[1].split()[0]).read_text() == numbers
+    assert said["seq 1 2000"].strip() == "\n".join(str(n) for n in range(1, 2001)), "under 10k it is returned whole"
 
 
 def test_a_spawned_session_blocks_on_a_150s_command_to_its_end(jobs: dict, tmp_path: Path) -> None:
