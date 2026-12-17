@@ -338,10 +338,12 @@ def test_a_synthesis_whose_take_ups_and_report_disagree_files_nothing_and_its_re
     assert (ruled / "tickets/parallel-suite.md").is_file()
 
 
+@pytest.mark.parametrize("page", ["holds the comment", "lost the comment"])
 def test_an_entry_an_earlier_report_left_to_take_up_is_filed_by_the_next_run(
-        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, page: str) -> None:
     """Before runs filed take-ups, a run answered max's comment and left the entry `to take up, C1`
-    for a session to file; the comment is no longer open, and the next run files it all the same."""
+    for a session to file; the comment is no longer open, and the next run files it all the same,
+    but never with his words missing from its brief."""
     agent = repo / "agent"
     git(agent, "reset", "-q")
     commit(agent, {"tickets/a.md": ticket("proposed")}, "a ticket", SINCE)
@@ -354,6 +356,13 @@ def test_an_entry_an_earlier_report_left_to_take_up_is_filed_by_the_next_run(
         {"id": "C1", "entry": "F1", "at": "2026-10-11T09:00:00Z", "report": "2026-10-05", "text": "definitely fix this please"}]}))
     monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
     monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
+    if page == "lost the comment":
+        (agent / "retro/report.html.state.json").write_text('{"comments": []}')
+        with pytest.raises(SystemExit):
+            retro(tmp_path, repo, FIRST + WEEK)
+        assert last_logged(tmp_path).startswith("not committed: parallel-suite takes up C1, which the page's comments do not hold")
+        assert not (agent / "tickets/parallel-suite.md").exists()
+        return
     retro(tmp_path, repo, FIRST + WEEK)
     assert "> definitely fix this please" in (agent / "tickets/parallel-suite.md").read_text()
 
