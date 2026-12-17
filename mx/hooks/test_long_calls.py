@@ -72,15 +72,18 @@ def test_a_call_past_10k_characters_returns_its_exit_its_size_and_a_file_failing
     """Neither of Claude Code's own cuts applies: a call past 10k returns one line in place of its output, and the
     file it names holds all of it."""
     lines, _ = claude_p(
-        "Run exactly these three Bash commands, each as its own call, and no other command: `seq 1 3000`, "
-        "`seq 1 3000; exit 1`, `seq 1 2000`. Then reply with one line.", unspawned(jobs), tmp_path)
+        "Run exactly these four Bash commands, each as its own call, and no other command: `seq 1 3000`, "
+        "`seq 1 3000; exit 1`, `seq 1 2000`, `seq 1 2000; exit 3`. Then reply with one line.", unspawned(jobs),
+        tmp_path)
     said = dict(bash_results(lines))
     numbers = "".join(f"{n}\n" for n in range(1, 3001))
     for command, code in (("seq 1 3000", 0), ("seq 1 3000; exit 1", 1)):
         line = f"exit {code}, 3000 lines and 13893 characters of output, the whole of it in "
         assert line in said[command] and "\n2999\n" not in said[command], said[command]
         assert Path(said[command].split(line)[1].split()[0]).read_text() == numbers
-    assert said["seq 1 2000"].strip() == "\n".join(str(n) for n in range(1, 2001)), "under 10k it is returned whole"
+    short = "\n".join(str(n) for n in range(1, 2001))
+    assert said["seq 1 2000"].strip() == short, "under 10k it is returned whole"
+    assert "Exit code 3" in said["seq 1 2000; exit 3"] and short in said["seq 1 2000; exit 3"], "failing or not"
 
 
 def test_a_spawned_session_blocks_on_a_150s_command_to_its_end(jobs: dict, tmp_path: Path) -> None:
