@@ -39,9 +39,10 @@ BASE ?= master
 # with it, however it ends and whatever session it moved to, and with no file it writes growing past
 # FILE_LIMIT bytes.
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
-# marked user_systemd run outside, in a stage of their own.
+# marked user_systemd run outside it, in a stage of their own, and under FILE_LIMIT all the same.
 FILE_LIMIT ?= 2147483648
-CONTAINED = prlimit --fsize=$(FILE_LIMIT) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc
+LIMITED = prlimit --fsize=$(FILE_LIMIT)
+CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
 UV_RUN = env PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
@@ -67,7 +68,7 @@ NODE_ERRORS := '/^ERROR /p'
 PYTEST_REPORT := -vv -rfE --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
-USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
+USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 
 # The whole fast suite.
