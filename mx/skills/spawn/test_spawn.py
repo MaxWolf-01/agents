@@ -14,6 +14,10 @@ import pytest
 SPAWN = Path(__file__).resolve().parent / "spawn"
 MX = SPAWN.parents[2]
 CALLER = "11111111-2222-3333-4444-555555555555"
+# What Claude Code sets in a shell of the caller's session, as a shell of this host's Claude Code had it.
+CALLERS_SHELL = {"CLAUDECODE": "1", "CLAUDE_PID": "4242", "CLAUDE_EFFORT": "high", "CLAUDE_CODE_SESSION_ID": CALLER,
+                 "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_CHILD_SESSION": "1",
+                 "CLAUDE_CODE_MESSAGING_SOCKET": "/run/user/1/cc-socks/4242.sock", "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
 
 # A stand-in `job`: `run NAME --cwd DIR -- CMD` notes NAME and DIR, then runs CMD in DIR, its output to the job's log.
 JOB = """#!/usr/bin/env bash
@@ -34,6 +38,7 @@ printf '%s\\n' "$@" > "$d/argv"; env > "$d/env"; cat > "$d/message"
 report=$(sed -n 's/^Your report goes to \\(.*\\)\\.$/\\1/p' "$d/message")
 [ -e "$STUB/silent" ] || echo "found it" > "$report"
 echo '{"type":"result","subtype":"success","session_id":"s","result":"done"}'
+exit $(cat "$STUB/fails" 2>/dev/null || echo 0)
 """
 
 
@@ -51,8 +56,8 @@ def spawn(stub: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
     base = {k: v for k, v in os.environ.items() if k not in {"MX_ORIGIN_SESSION", "MX_SPAWNED"}}
     return subprocess.run([str(SPAWN), *args], capture_output=True, text=True, cwd=stub / "work",
                           env=base | {"PATH": f"{stub / 'bin'}:{os.environ['PATH']}", "STUB": str(stub),
-                                      "SPAWN_STATE_DIR": str(stub / "state"), "CLAUDE_CODE_SESSION_ID": CALLER,
-                                      "CLAUDECODE": "1", "MODEL_RUNS_LOG": str(stub / "runs.jsonl")} | env)
+                                      "SPAWN_STATE_DIR": str(stub / "state"),
+                                      "MODEL_RUNS_LOG": str(stub / "runs.jsonl")} | CALLERS_SHELL | env)
 
 
 def started(stub: Path, run: int = 0) -> tuple[list[str], dict, str]:
@@ -67,23 +72,25 @@ def after(argv: list[str], flag: str) -> str:
 
 
 def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_writes_there(stub: Path) -> None:
-    done = spawn(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low")
+    (stub / "elsewhere").mkdir()
+    done = spawn(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere")
     assert done.returncode == 0, done.stderr
     told = dict(line.split(None, 1) for line in done.stdout.splitlines()[1:])
     report = Path(told["report"])
     assert report == stub / "state" / "survey" / "1" / "report.md" and Path(told["run"]) == report.parent
     assert report.read_text() == "found it\n", "the subagent wrote its answer where spawn said"
-    assert (stub / "jobs" / "survey" / "cwd").read_text().strip() == str(stub / "work")
+    assert (stub / "jobs" / "survey" / "cwd").read_text().strip() == str(stub / "elsewhere")
     assert (stub / "jobs" / "survey" / "log").read_text().splitlines()[-1] == f"report: {report}"
     assert (stub / "jobs" / "survey" / "exit").read_text().strip() == "0"
 
     argv, env, message = started(stub)
     assert argv[0] == "-p" and after(argv, "--model") == "opus" and after(argv, "--effort") == "low"
     assert after(argv, "--session-id") in done.stdout.splitlines()[0]
-    assert after(argv, "--setting-sources") == "project" and after(argv, "--plugin-dir") == str(MX)
+    assert after(argv, "--setting-sources") == "project" and "--strict-mcp-config" in argv
+    assert after(argv, "--plugin-dir") == str(MX) and json.loads(after(argv, "--settings"))["autoMemoryEnabled"] is False
     assert message.startswith("Count the files.") and message.rstrip().endswith(f"Your report goes to {report}.")
     assert env["MX_SPAWNED"] == "1" and env["MX_ORIGIN_SESSION"] == CALLER
-    assert "CLAUDECODE" not in env and "CLAUDE_CODE_SESSION_ID" not in env, "the subagent is a session of its own"
+    assert not CALLERS_SHELL.keys() & env.keys(), "the subagent is a session of its own"
     assert json.loads((stub / "runs.jsonl").read_text())["site"] == "spawn", "the run is logged by model-runs"
 
 
@@ -102,7 +109,10 @@ def test_the_subagent_is_told_the_shared_part_of_the_worker_contract_and_has_no_
         block = contract[contract.index(f"<{tag}>"):contract.index(f"</{tag}>")]
         assert block in prompt, tag
     assert "<contract>" not in prompt and "<git>" not in prompt, "a ticket's and a worktree's rules are the worker's"
-    assert "## What the user decides" in prompt
+    rules = (MX / "skills/session-page/RULES.md").read_text()
+    asking = rules[rules.index("## What the user decides"):]
+    asking = asking[:min([asking.find(h, 1) for h in ("\n# ", "\n## ") if asking.find(h, 1) > 0] or [len(asking)]) + 1]
+    assert asking in prompt, "the asking rule reaches the subagent whole"
     assert "Agent" in json.loads(after(argv, "--settings"))["permissions"]["deny"]
 
 
@@ -127,6 +137,14 @@ def test_continue_resumes_the_names_latest_session_as_its_next_run(stub: Path) -
     assert Path(first["report"]).exists() and Path(told["report"]).exists(), "each run keeps its own report"
 
 
+def test_continue_takes_the_highest_numbered_run_however_many_there_are(stub: Path) -> None:
+    for n, session in ((2, "two"), (10, "ten")):
+        (stub / "state" / "survey" / str(n)).mkdir(parents=True)
+        (stub / "state" / "survey" / str(n) / "session").write_text(session + "\n")
+    told = json.loads(spawn(stub, "--continue", "survey", "More.", "--model", "opus", "--effort", "low", "--json").stdout)
+    assert after(started(stub)[0], "--resume") == "ten" and told["run"].endswith("/survey/11")
+
+
 def test_continue_with_no_run_of_that_name_starts_nothing(stub: Path) -> None:
     done = spawn(stub, "--continue", "nobody", "x", "--model", "opus", "--effort", "low")
     assert done.returncode == 1 and "no run of nobody" in done.stderr
@@ -138,6 +156,17 @@ def test_a_run_that_wrote_no_report_ends_non_zero_and_says_so(stub: Path) -> Non
     assert spawn(stub, "quiet", "x", "--model", "opus", "--effort", "low").returncode == 0
     assert (stub / "jobs" / "quiet" / "exit").read_text().strip() == "1"
     assert (stub / "jobs" / "quiet" / "log").read_text().splitlines()[-1].startswith("no report at ")
+
+
+@pytest.mark.parametrize("silent", [False, True])
+def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Path, silent: bool) -> None:
+    (stub / "fails").write_text("3")
+    if silent:
+        (stub / "silent").touch()
+    assert spawn(stub, "broke", "x", "--model", "opus", "--effort", "low").returncode == 0
+    assert (stub / "jobs" / "broke" / "exit").read_text().strip() == "3"
+    last = (stub / "jobs" / "broke" / "log").read_text().splitlines()[-1]
+    assert last.startswith("no report at " if silent else "report: ")
 
 
 def test_a_name_whose_job_runs_is_refused_with_jobs_reason_and_leaves_no_run(stub: Path) -> None:
@@ -170,11 +199,11 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
     uv_cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True).stdout.strip()
     spawn(stub, "a", "x", "--model", "opus", "--effort", "low", HOME=str(home), UV_CACHE_DIR=uv_cache)
     assert after(started(stub)[0], "--permission-mode") == "bypassPermissions"
-    (home / "HOST.md").write_text("---\nhost: laptop\n---\n\nisolated: true\n")
-    spawn(stub, "b", "x", "--model", "opus", "--effort", "low", HOME=str(home), UV_CACHE_DIR=uv_cache)
-    assert after(started(stub, 1)[0], "--permission-mode") == "auto"
-    spawn(stub, "c", "x", "--model", "opus", "--effort", "low", "--permission-mode", "plan")
-    assert after(started(stub, 2)[0], "--permission-mode") == "plan"
+    for n, text in enumerate(["---\nhost: laptop\n---\n\nisolated: true\n", "# A host\n\nisolated: true\n",
+                              "---\nisolated: true \n---\n"], 1):
+        (home / "HOST.md").write_text(text)
+        spawn(stub, f"b{n}", "x", "--model", "opus", "--effort", "low", HOME=str(home), UV_CACHE_DIR=uv_cache)
+        assert after(started(stub, n)[0], "--permission-mode") == "auto", text
 
 
 

@@ -45,7 +45,7 @@ Everything else upstream is unadopted; flag interesting new skills, don't auto-a
 
 `https://github.com/cursor/plugins`, the path `pstack/` alone (MIT, Lauren Tan). **Baseline**: `e1cc031` (2026-11-16).
 
-Vocabulary: a playbook of `/poteto-mode` → an mx skill or flow (`claude/CLAUDE.md`'s workflow block routes); a `principle-*` skill → an mx skill or a line of `PRINCIPLES.md`; Cursor's subagents and model roles → `/mx:dispatch` and the Agent tool.
+Vocabulary: a playbook of `/poteto-mode` → an mx skill or flow (`claude/CLAUDE.md`'s workflow block routes); a `principle-*` skill → an mx skill or a line of `PRINCIPLES.md`; Cursor's subagents and model roles → `/mx:dispatch` and `spawn`.
 
 ### Mapping (mx ← upstream)
 

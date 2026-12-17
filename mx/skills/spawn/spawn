@@ -20,8 +20,8 @@ A run's directory is $SPAWN_STATE_DIR/NAME/N (default ~/.local/state/spawn), N c
 
 The subagent reads the project's settings and none of the user's, loads the mx plugin this script belongs to, and has
 no Agent tool. It runs with MX_SPAWNED=1, so its long calls run in place, and MX_ORIGIN_SESSION, the session the
-user talks to, which a spawned caller passes on. Its permission mode is auto, or bypassPermissions where ~/HOST.md says `isolated:
-true`. Every run goes through `model-runs run --site spawn`.
+user talks to, which a spawned caller passes on. Its permission mode is auto, or bypassPermissions where ~/HOST.md's front matter says
+`isolated: true`. Every run goes through `model-runs run --site spawn`.
 
 JSON schema (--json):
 
@@ -82,8 +82,6 @@ class Args:
     """claude --agent: an agent definition of the project's or the plugin's (mx:<name>)."""
     cwd: Path = Path(".")
     """The directory the subagent runs in."""
-    permission_mode: Annotated[str | None, tyro.conf.arg(metavar="MODE")] = None
-    """claude --permission-mode, over the default above."""
     base: Literal["claude", "pi"] = "claude"
     """The base harness. pi has no adapter yet."""
     json: bool = False
@@ -105,6 +103,7 @@ def main(args: Args) -> int:
     if args.continue_ and not (before and (before / "session").is_file()):
         return refuse(f"no run of {args.name} to continue under {runs}")
 
+    prompt = system_prompt()
     run = runs / str(int(before.name) + 1 if before else 1)
     run.mkdir(parents=True)
     report = run / "report.md"
@@ -119,9 +118,9 @@ def main(args: Args) -> int:
         which = ["--session-id", session]
     (run / "session").write_text(session + "\n")
     (run / "message").write_text(f"{args.task}\n\nYour report goes to {report}.\n")
-    (run / "prompt.md").write_text(system_prompt())
+    (run / "prompt.md").write_text(prompt)
     claude = ["claude", "-p", *which, "--model", args.model, "--effort", args.effort,
-              "--permission-mode", args.permission_mode or permission_mode(), "--setting-sources", "project",
+              "--permission-mode", permission_mode(), "--setting-sources", "project",
               "--strict-mcp-config", "--plugin-dir", str(MX), "--settings", json.dumps(SETTINGS),
               "--append-system-prompt-file", str(run / "prompt.md"), *(["--agent", args.agent] if args.agent else [])]
     origin = os.environ.get("MX_ORIGIN_SESSION") or caller
@@ -158,8 +157,8 @@ def system_prompt() -> str:
 def permission_mode() -> str:
     """auto, or bypassPermissions on a host whose ~/HOST.md says it isolates what runs on it."""
     host = Path.home() / "HOST.md"
-    head = host.read_text().split("\n---", 1)[0] if host.is_file() else ""
-    return "bypassPermissions" if re.search(r"^isolated:\s*true\s*$", head, re.M) else "auto"
+    front = re.match(r"---\n(.*?)^---$", host.read_text(), re.M | re.S) if host.is_file() else None
+    return "bypassPermissions" if front and re.search(r"^isolated: *true$", front[1], re.M) else "auto"
 
 
 def launch(run: Path, claude: list[str], origin: str) -> str:
