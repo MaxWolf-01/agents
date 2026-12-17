@@ -24,10 +24,10 @@ check:
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_run_stage.py tools/test_coverage_target.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@PYTHONDONTWRITEBYTECODE=1 $(CONTAINED) uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_run_stage.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@uv run --quiet tools/show_conventions.py
-	@echo "manifests parse, hooks point at executables, bin/ answers --help, every claude launch names what it inherits, every skill approves its own ! lines, CLAUDE.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no model-invoked one but dispatch carries allowed-tools, no two scripts under mx share a name and no check imports another, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file"
+	@echo "manifests parse, hooks point at executables, bin/ answers --help, every claude launch names what it inherits, every skill approves its own ! lines, CLAUDE.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no model-invoked one but dispatch carries allowed-tools, no two scripts under mx share a name and no check imports another, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
@@ -35,10 +35,17 @@ check:
 JOBS ?= $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
 # What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
+# Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends
+# with it, however it ends and whatever session it moved to, and with no file it writes growing past
+# FILE_LIMIT bytes.
+# `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
+# marked user_systemd run outside, in a stage of their own.
+FILE_LIMIT ?= 2147483648
+CONTAINED = prlimit --fsize=$(FILE_LIMIT) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
 UV_RUN = env PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
-PYTEST = $(UV_PYTEST) -n $(JOBS)
+PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS)
 # The full-path checks test-full-path runs: every one, or those in the test files TESTS names on
 # the command line. Never read from the environment, so an exported TESTS cannot narrow a release.
 TESTS = mx/ $(EXTENSION_FULL_PATH)
@@ -59,12 +66,15 @@ TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
 NODE_ERRORS := '/^ERROR /p'
 PYTEST_REPORT := -vv -rfE --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
-NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
+# pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
+USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
+NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 
 # The whole fast suite.
 test: $(EXTENSION)/node_modules
 	@: >$(TEST_LOG); s=0; \
-	$(PYTEST_STAGE) -m 'not full_path' mx/ || s=1; \
+	$(PYTEST_STAGE) -m 'not full_path and not user_systemd' mx/ || s=1; \
+	$(USER_SYSTEMD_STAGE) mx/ || s=1; \
 	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false || s=1; \
 	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; exit $$s
 
@@ -78,7 +88,8 @@ test-affected:
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
 	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '\.ts$$'); full=; \
 	if [ -n "$$py" ]; then \
-	  $(PYTEST_STAGE) -m 'not full_path' $$py || s=1; \
+	  $(PYTEST_STAGE) -m 'not full_path and not user_systemd' $$py || s=1; \
+	  $(USER_SYSTEMD_STAGE) $$py || s=1; \
 	  full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); fi; \
 	if [ -n "$$ts" ]; then \
 	  { $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts; } || s=1; \
@@ -94,7 +105,7 @@ coverage: COVERED = $(if $(filter command line,$(origin TESTS)),$(TESTS) --cov-f
 coverage:
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_RUN) --with pytest-cov python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
-	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
+	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # A .ts file in TESTS is one of the extension's full-path checks, which node runs; the rest go to pytest.

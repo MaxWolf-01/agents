@@ -1348,6 +1348,7 @@ def user_systemd() -> bool:
         ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true"], capture_output=True).returncode == 0
 
 
+@pytest.mark.user_systemd
 def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runner: Path) -> None:
     """A worker whose shell was killed before its cleanup line leaves its children behind, and a
     child that detached itself escapes even the process group `dispatch-ctl stop` signals. The
@@ -4087,6 +4088,7 @@ def test_a_spawn_asking_a_weight_outside_100_to_10000_is_refused(toy: Path, stag
     assert "--cpu-weight takes a weight from 100" in spawned.stderr, spawned.stderr
 
 
+@pytest.mark.user_systemd
 @pytest.mark.parametrize(("weight", "expected"), [(None, "100"), ("400", "400")])
 def test_a_workers_attempt_carries_a_cpu_weight_and_no_cap(tmp_path: Path, runner: Path, weight: str | None,
                                                           expected: str) -> None:
