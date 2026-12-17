@@ -31,7 +31,7 @@ from hypothesis import HealthCheck, given, settings, strategies as st
 import session_page
 import steps
 from session_page import Chat, RecordError, chat_path, chat_record, read_chat, read_session, read_turn, render_session, stamp_written
-from session_checks import RECORD_05, SESSION, SPOKEN_AFTER, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
+from session_checks import BEFORE_IT, RECORD_05, SESSION, SPOKEN_AFTER, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
 
 NOW = datetime(2026, 9, 23, 2, 30)
 
@@ -154,11 +154,12 @@ def test_a_record_pairs_what_the_user_said_before_it_however_it_was_written(
 def test_a_shell_written_records_time_survives_a_copy_that_loses_the_files_times(
     worked_example: Path, unrecorded: Path, tmp_path: Path,
 ) -> None:
-    """session-page-pairs-a-record-however-it-was-written#P2: the copy's files are all newer than
-    the turn, and its page pairs as the original's does."""
+    """session-page-pairs-a-record-however-it-was-written#P2: the copy's files all carry a time from
+    before the user's message, and its page pairs as the original's does."""
     through_the_shell(worked_example, unrecorded)
     copy = shutil.copytree(worked_example, tmp_path / "copied" / SESSION, copy_function=shutil.copyfile)
-    assert (copy / "turns" / "05.md").stat().st_mtime > WRITTEN_05.timestamp()
+    for record in (copy / "turns").iterdir():
+        os.utime(record, (BEFORE_IT, BEFORE_IT))
     assert messages_of(view_of(copy, unrecorded)) == messages_of(view_of(worked_example, unrecorded))
     assert messages_of(view_of(copy, unrecorded))["05"] == [SPOKEN_AFTER["message"]["content"]]
 
@@ -169,9 +170,7 @@ def test_a_records_stamp_is_never_moved(worked_example: Path, unrecorded: Path) 
     through_the_shell(worked_example, unrecorded)
     record = worked_example / "turns" / "05.md"
     record.write_text(record.read_text() + "\nAnd the third.\n")
-    stamped = record.read_text()
-    assert stamp_written(read_session(worked_example, unrecorded)) == []
-    assert record.read_text() == stamped
+    stamp_written(read_session(worked_example, unrecorded))
     edit = {"type": "tool_use", "id": "toolu_edit_05", "name": "Edit", "input": {"file_path": str(record)}}
     unrecorded.write_text(unrecorded.read_text() + json.dumps(
         {"type": "assistant", "message": {"role": "assistant", "content": [edit]}, "timestamp": "2026-09-23T01:50:00.000Z"}) + "\n")

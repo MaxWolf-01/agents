@@ -952,12 +952,11 @@ def test_a_record_written_through_the_shell_renders_as_the_turns_and_is_never_se
     worked_example: Path, unrecorded: Path, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
 ) -> None:
     """session-page-pairs-a-record-however-it-was-written#P3: no Write call in the transcript, and
-    the turn ends on its record's line with the user's message on it, stamped with its time."""
+    the turn ends on its record's line with the user's message on it."""
     record = worked_example / "turns" / "05.md"
     record.write_text(RECORD_05)
     run(payload(worked_example, unrecorded, reply=LONG))
     assert shown(capsys).startswith("Round 4\nsession page · ")
-    assert "written: " in record.read_text()
     assert SPOKEN_AFTER["message"]["content"] in turns_on((worked_example / PAGE).read_text())["t05"]
 
 

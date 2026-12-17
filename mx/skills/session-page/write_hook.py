@@ -31,8 +31,9 @@ the user's messages by that call.
 
 It leaves alone the sessions the Stop hook does, and every write outside this session's directory,
 which it tells from the path alone: it runs on every file edit of every session. It runs on every
-shell command too, and leaves alone one after which no turn record is newer than the page, which
-it tells from the files' times alone (`record_changed`). Each decision on a record is one JSON
+shell command too, and leaves alone one after which no turn record is newer than both the page
+and the hook's own last look after a shell command (`SEEN`), which it tells from the files' times
+alone (`record_changed`). Each decision on a record is one JSON
 line in `turn_review.LOG`.
 """
 
@@ -118,14 +119,16 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     return Decision("allow", "review found nothing")
 
 
+# In a session's directory, touched as the hook finishes with a shell command that changed a record,
+# so the commands after it, until a record changes again, stop at the files' times.
+SEEN = "records-seen"
+
+
 def record_changed(directory: Path) -> bool:
-    """Whether a turn record in the session's directory is newer than its page, as one a shell
-    command wrote this turn is: the page renders as each turn ends."""
-    try:
-        rendered = (directory / PAGE).stat().st_mtime
-    except FileNotFoundError:
-        rendered = 0
-    return any(record.stat().st_mtime > rendered for record in (directory / "turns").glob("[0-9]*.md"))
+    """Whether a turn record in the session's directory is newer than its page, which renders as
+    each turn ends, and than the hook's last look (`SEEN`)."""
+    looked = max((p.stat().st_mtime for p in (directory / PAGE, directory / SEEN) if p.exists()), default=0)
+    return any(record.stat().st_mtime > looked for record in (directory / "turns").glob("[0-9]*.md"))
 
 
 def main() -> None:
@@ -141,6 +144,8 @@ def main() -> None:
     directory = session_directory(Path(hook["cwd"]), hook["session_id"])
     decision = decide(hook, directory)
     turn_review.log(hook["session_id"], verb=decision.verb, why=decision.why, tool=hook["tool_name"], path=hook["tool_input"].get("file_path"))
+    if hook["tool_name"] == "Bash" and directory is not None:
+        (directory / SEEN).touch()
     if decision.verb == "send back":
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": decision.reason}}))
 
