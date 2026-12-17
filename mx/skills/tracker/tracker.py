@@ -375,6 +375,7 @@ def new(
     close_out: bool = False,
     title: str = "",
     brief: str = "",
+    criteria: str = "",
     message: str = "",
 ) -> int:
     """File a ticket: its frontmatter and the skeleton of its body, which the filing agent writes
@@ -394,6 +395,8 @@ def new(
         title: the ticket's name; the slug's words when not given.
         brief: a file holding the ticket's brief, or `-` for one on stdin; the brief is left to the
             filing agent when not given.
+        criteria: a file holding the ticket's acceptance criteria, its `- [ ]` items; left to the
+            filing agent when not given.
         message: the commit's message; `file <slug>` when not given.
     """
     if not SLUG.fullmatch(slug):
@@ -406,13 +409,16 @@ def new(
         raise Refused([f"{slug} is a retired ticket's slug, and a ticket that waits on it would wait on the new one; name this one apart"])
     if brief not in ("", "-") and not Path(brief).is_file():
         raise Refused([f"{brief} is no file to read a brief from"])
+    if criteria and not Path(criteria).is_file():
+        raise Refused([f"{criteria} is no file to read acceptance criteria from"])
     meta = {"status": status, "parent": parent, "blocked-by": list(blocked_by), "repos": list(repos),
             "needs-user": needs_user, "close-out": close_out, "priority": priority, "size": size}
     written = "---\n" + "".join(f"{key}: {rendered(value)}\n" for key, value in meta.items() if value not in ("", [], False)) + "---\n"
     told = (sys.stdin.read() if brief == "-" else Path(brief).read_text()).strip() if brief else ""
     written += f"\n# {title or slug.replace('-', ' ').capitalize()}\n\n## Brief\n\n"
     written += f"{told}\n\n" if told else ""
-    written += "## Acceptance criteria\n\n## Comments\n"
+    items = Path(criteria).read_text().strip() if criteria else ""
+    written += "## Acceptance criteria\n\n" + (f"{items}\n\n" if items else "") + "## Comments\n"
     filed = read(path, written)
     refuse(refusals_of(filed, tracker.with_ticket(filed)))
     path.write_text(written)
