@@ -47,9 +47,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import turn_review  # noqa: E402
 from live_hook import no_turn  # noqa: E402
 from session_page import (  # noqa: E402
-    PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, inline, left_alone, open_questions,
-    open_todos, read_session, read_stamped, write_page, make_session_directory, note_account, session_directory, strip_tags,
-    written_this_turn,
+    PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline, left_alone,
+    open_questions, open_todos, read_session, read_stamped, write_page, make_session_directory, note_account, session_directory,
+    strip_tags, written_this_turn,
 )
 
 Verb = Literal["render", "send back", "allow"]
@@ -86,6 +86,7 @@ UNRECORDED = (
     "The user answered {answered}, put to them for a ticket, and the ticket holds it open still. Record each "
     f"answer on its ticket (`tracker rule`), then {END}."
 )
+UNCHECKED = f"Fix the record, then {END}, as you would have without this error."
 REVIEWED = "{findings}\nThe user does not see this review. Once the record is revised, " + f"{END}, as you would have without it."
 
 
@@ -99,10 +100,12 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     - A record that does not parse is sent back with the reason the reader gives, every time, and
       nothing renders. The write hook catches one as it is written; this catches one it never saw.
     - A record this turn wrote that no Write call covers gets its write time stamped
-      (`session_page.stamp_written`), so it is the turn's whatever wrote it.
+      (`session_page.stamp_written`), so it is the turn's whatever wrote it, and the checks the
+      write hook makes on a Write (`session_page.check_written`), which it never saw.
     - A turn's record no review read this turn, as one the shell wrote, gets it now (`turn_review`).
-      Its findings are sent back, in one send-back with an answer to a ticket's question the ticket
-      has not recorded; a turn the hook already continued is sent back for neither, so it renders.
+      What the checks and the review find is sent back, in one send-back with an answer to a
+      ticket's question the ticket has not recorded; a turn the hook already continued is sent back
+      for none of them, so it renders.
     - Otherwise the page renders. Where this turn wrote no record and ended on a reply, the reply
       is written first as a chat turn (`session_page.CHAT`), which takes no
       number of the agent's records; `main` creates the session's directory for it where there is
@@ -119,7 +122,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     if not directory.is_dir() and not reply:
         return Decision("allow", "no session directory")
     try:
-        session = read_stamped(directory, Path(hook["transcript_path"]))
+        session, stamped = read_stamped(directory, Path(hook["transcript_path"]))
     except RecordError as e:
         return Decision("send back", "record does not parse", f"{e}\n{UNPARSED}")
     turn = written_this_turn(session)
@@ -127,6 +130,11 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     said = {}
     if not again and (unrecorded := answered_for_tickets(session)):
         said["ticket question answered, unrecorded"] = UNRECORDED.format(answered=", ".join(unrecorded))
+    if stamped and not again:
+        try:
+            check_written(session, {path.resolve() for path in stamped}, turn)
+        except RecordError as e:
+            said["reference in words, retired form, ticket question not open or link to nothing"] = f"{e}\n{UNCHECKED}"
     if turn is not None and not again and not turn_review.reviewed_since(session.id, session.began):
         if findings := turn_review.feedback_on(session, turn):
             said["review findings"] = REVIEWED.format(findings=findings)

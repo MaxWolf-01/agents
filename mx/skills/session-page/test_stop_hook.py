@@ -948,7 +948,7 @@ def test_the_turn_after_a_chat_turn_numbers_on_from_the_agents_own_last_record(
     assert "Yes, the second bank." in chat.read_text()
 
 
-def test_a_record_written_through_the_shell_renders_as_the_turns_and_is_never_sent_back(
+def test_a_record_written_through_the_shell_renders_as_the_turns(
     worked_example: Path, unrecorded: Path, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
 ) -> None:
     """session-page-pairs-a-record-however-it-was-written#P3, and this hook's stamp holding its
@@ -1007,6 +1007,52 @@ def test_the_turns_end_reviews_no_record_reviewed_this_turn_and_no_turn_it_conti
     assert [e for e in after if "verb" in e][-1]["why"] == ("record reviewed this turn" if reviewed else "record not reviewed this turn")
 
 
+def found(*findings: dict) -> Callable[..., list[dict]]:
+    """A stand-in for the reviewer's model calls, each answering `findings`."""
+    return lambda system, prompt, schema=turn_review.SCHEMA, site="": list(findings)
+
+
+SECOND_BANK = {"rule": "7", "quote": "second bank", "note": "a note on it"}
+
+
+def test_a_record_written_through_the_shell_gets_the_write_hooks_checks_as_the_turn_ends(
+    worked_example: Path, unrecorded: Path, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The checks a Write gets as it lands (session-page-pairs-a-record-however-it-was-written D2)
+    reach a record the shell wrote at the turn's end, the turn's only look at it: a pointer in words
+    goes back, once."""
+    monkeypatch.setattr(turn_review, "review", found())
+    record = worked_example / "turns" / "05.md"
+    record.write_text(RECORD_05 + "\nThe four ways out are under Details.\n")
+    run(payload(worked_example, unrecorded, reply="Round 4 is on the page."))
+    said = said_back(capsys)
+    assert said.startswith(f"{record}:12: 'under Details' ") and stop_hook.END in said
+    run(payload(worked_example, unrecorded, reply="Round 4 is on the page.", stop_hook_active=True))
+    assert shown(capsys).startswith("Round 4\n")
+
+
+def test_what_the_turns_end_finds_goes_back_in_one_send_back(
+    worked_example: Path, unrecorded: Path, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
+    monkeypatch: pytest.MonkeyPatch, attended: Path,
+) -> None:
+    """session-page-hooks-skip-bash-calls#P3: the turn's end sends back once, so an answer for a
+    ticket left unrecorded and the review's findings on a record the shell wrote go back together,
+    since the turn it continues is sent back for neither."""
+    ticket = worked_example.parents[2] / "agent" / "tickets" / "two-main-checkouts.md"
+    ticket.write_text("---\nstatus: open\n---\n\n# Two\n\n## Brief\n\nB.\n\n## Acceptance criteria\n\n- [ ] It.\n\n"
+                      "## Questions\n\n- [D5] **Sync on every commit?** Or a timer.\n")
+    asked = worked_example / "turns" / "04.md"
+    asked.write_text(asked.read_text().replace("## Questions\n\n", "## Questions\n\n- [Q8] **Sync?**\n  - Ticket: two-main-checkouts D5\n"
+                                               "  - (a) Yes\n  - (b) No\n", 1))
+    monkeypatch.setattr(turn_review, "review", found(SECOND_BANK))
+    (worked_example / "turns" / "05.md").write_text(RECORD_05.replace("---\n\n#", "answered:\n  Q8: a\n---\n\n#", 1))
+    run(payload(worked_example, unrecorded))
+    said = said_back(capsys)
+    assert "Q8 (two-main-checkouts D5)" in said and '"second bank"' in said
+    assert logged(attended, "verb")[-1]["why"] == "ticket question answered, unrecorded and review findings"
+
+
 def test_a_record_written_through_the_shell_is_reviewed_as_the_turn_ends_and_sent_back_once(
     worked_example: Path, unrecorded: Path, stale_page: str, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
     monkeypatch: pytest.MonkeyPatch,
@@ -1014,8 +1060,7 @@ def test_a_record_written_through_the_shell_is_reviewed_as_the_turn_ends_and_sen
     """session-page-hooks-skip-bash-calls#P3: no write hook saw the record, so the turn's end
     reviews it and sends its findings back; the turn it continued renders the revision without
     another review."""
-    monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=turn_review.SCHEMA, site="":
-                        [] if schema is turn_review.SEEN_SCHEMA else [{"rule": "7", "quote": "second bank", "note": "a note on it"}])
+    monkeypatch.setattr(turn_review, "review", found(SECOND_BANK))
     record = worked_example / "turns" / "05.md"
     record.write_text(RECORD_05)
     (worked_example / PAGE).write_text(stale_page)
@@ -1163,13 +1208,12 @@ def reviewed(example: Path, transcript: Path, fixtures: pytest.FixtureRequest) -
     return payload(example, transcript)
 
 
-def not_reviewed(example: Path, transcript: Path, fixtures: pytest.FixtureRequest) -> dict:
+def continued(example: Path, transcript: Path, fixtures: pytest.FixtureRequest) -> dict:
     return payload(example, transcript, stop_hook_active=True)
 
 
 def findings_at_the_end(example: Path, transcript: Path, fixtures: pytest.FixtureRequest) -> dict:
-    fixtures.getfixturevalue("monkeypatch").setattr(
-        turn_review, "review", lambda system, prompt, schema=turn_review.SCHEMA, site="": [{"rule": "7", "quote": "Round", "note": "n"}])
+    fixtures.getfixturevalue("monkeypatch").setattr(turn_review, "review", found(SECOND_BANK))
     return through_the_shell(example, transcript, fixtures)
 
 
@@ -1187,7 +1231,7 @@ PATHS = {
     "a turn that wrote no record": (no_record, "render", "no record written this turn", True),
     "a chat reply and no record": (chat_reply, "render", "chat reply recorded", True),
     "a record reviewed when it was written": (reviewed, "render", "record reviewed this turn", True),
-    "a record not reviewed this turn": (not_reviewed, "render", "record not reviewed this turn", True),
+    "a turn the hook continued, its record not reviewed": (continued, "render", "record not reviewed this turn", True),
 }
 
 

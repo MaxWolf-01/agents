@@ -759,11 +759,12 @@ def changed_this_turn(session: "Session") -> list[tuple["Turn", datetime]]:
     return [(t, at) for t, at in changed if at > session.began]
 
 
-def read_stamped(directory: Path, transcript: Path) -> "Session":
+def read_stamped(directory: Path, transcript: Path) -> tuple["Session", list[Path]]:
     """The session as `read_session` reads it, once every record this turn wrote carries its write
-    time (`stamp_written`)."""
+    time, and the records that took one now (`stamp_written`)."""
     session = read_session(directory, transcript)
-    return read_session(directory, transcript) if stamp_written(session) else session
+    stamped = stamp_written(session)
+    return (read_session(directory, transcript) if stamped else session), stamped
 
 
 def read_time(path: Path, front: dict, key: str) -> datetime:
@@ -836,6 +837,19 @@ def check_references(path: Path) -> None:
         elif not fence and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
             raise RecordError(path, n, f"{m.group()!r} points at another part of the page in words; link it instead: "
                                        "[text](#t07) opens turn 07, [text](#q3) shows question Q3")
+
+
+def check_written(session: "Session", written: set[Path], turn: "Turn | None") -> None:
+    """The checks a record gets as it is written, on the records `written` names by resolved path:
+    each turn record points at the page by linking it, and the turn's own record is in the current
+    forms, puts to the user only ticket questions held open, and links only files that exist."""
+    for path in sorted(written):
+        if path.parent == session.directory.resolve() / "turns":
+            check_references(path)
+    if turn is not None and turn.path.resolve() in written:
+        check_current_forms(turn.path)
+        check_ticket_questions(session.root, turn)
+        check_links(session.root, session.directory, turn)
 
 
 def check_links(root: Path, directory: Path, turn: "Turn") -> None:
