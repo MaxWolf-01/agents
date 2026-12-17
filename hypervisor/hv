@@ -27,6 +27,27 @@ profiles=$store/optchat/profiles
 token_file=$HOME/.dotfiles/secrets/creds/env/claude-personal.env
 
 detached=
+if [[ ${1:-} =~ ^(-h|--help)$ ]]; then
+	cat <<-'EOF'
+	hv: start the hypervisor (pi's TUI with the pi-optchat fork) in the tmux window `hv` of the session `hypervisor`,
+	or attach to it where it runs.
+
+	Usage:
+	  hv                                     start the hypervisor or attach to it
+	  hv explore N [direction] [options]     run N explore steps in the TUI, starting it when it does not run
+	  hv tell [--ping] <message>             leave the hypervisor a message; --ping starts it when it does not run
+	  hv fetch                               bring Jarvis's messages to the hypervisor into its inbox
+	  hv mail                                print what the hypervisor and Jarvis sent each other, as one timeline
+
+	Each subcommand takes --help.
+
+	Environment:
+	  HV_STORE      where everything lives (default ~/.local/share/hypervisor)
+	  HV_PROFILE    the OptChat profile that is the hypervisor's memory (default hv)
+	  OPTCHAT_FORK  the pi-optchat checkout (default ~/repos/github/MaxWolf-01/pi-optchat-fork-summaries)
+	EOF
+	exit 0
+fi
 if [[ ${1:-} == tell ]]; then
 	shift
 	HV_STORE=$store node "$extension/src/hv-tell.ts" "$@" || exit
