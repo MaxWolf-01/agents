@@ -80,3 +80,10 @@ Observability over the whole planning stack is what turns "this isn't working" i
 
 The workflow is a stack of pace layers: the code inside a turn, a ticket's build, its landing, the retro, the decisions on what to build and how the code is cut, and the workflow itself. A layer changes only its own artefacts and treats the slower layers' as fixed. It hands up evidence and proposals, never edits, and a slower layer hands down constraints: a ticket, a test, a lint rule, a principle. A concern belongs to the fastest layer whose artefacts show it whole: a bug or a mismatch with the ticket shows in one diff, a misplaced seam or a painful test only across many, so it waits for the slower pass. A slower layer reads an aggregate of the faster one, never its raw output, and must keep up with it: one whose proposals arrive faster than the layer above rules on them runs too fast, and the slowest layer is the user. On 2026-11-29, 24 builds, 35 proposed tickets and 141 retro entries waited on max while every layer below him was being made faster. So what reaches him is batched and few, a merge that needs no judgment lands without him, and a proposer stops proposing when its proposals are not being ruled on. What is slow here is the gates (a test, a review, a trigger on accumulated change, the user's judgment), since the text itself costs the same to change at every layer.
 
+
+
+## 15. Build on mx's own primitives, outside the session
+
+mx's machinery reaches a base harness through one adapter, and nothing else reads its internals (its transcript, its background tasks): what leans on them breaks at the next switch of harness.
+State that must outlive a turn lives outside the session, which is cleared, closed, moved or killed at will.
+A session that never ran `dispatch wait` drew three bolt-on fixes before `job`, which messages the agent wherever the session went, made the mistake impossible.
