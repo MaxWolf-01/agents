@@ -1,3 +1,7 @@
+## 1.0.179
+
+- Retro take-ups reach a worker without max
+
 ## 1.0.178
 
 - Retro entries read like a short RFC
