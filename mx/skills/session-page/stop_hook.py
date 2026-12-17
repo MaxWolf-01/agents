@@ -8,8 +8,8 @@
 It reads the Stop hook JSON on stdin; `decide` answers with a Verb over the session's own
 directory, and `main` applies it. A session's first turn that ends on a reply creates its
 directory, holding that reply as a chat turn, so every session someone sits at has a page from then
-on. The prose review of the turn's record ran when the agent wrote it (write_hook.py), so it is over
-by the time the turn ends. A turn that ends, rather than being sent back, empties the live file its
+on. The prose review of the turn's record ran when the agent wrote it (write_hook.py), unless the
+shell wrote it, and then it runs as the turn ends. A turn that ends, rather than being sent back, empties the live file its
 calls showed in while it ran (`live_hook.no_turn`).
 
 It leaves alone a session nobody reads the page of: DISPATCH_WORKLOG set (a dispatched worker), or
@@ -86,6 +86,7 @@ UNRECORDED = (
     "The user answered {answered}, put to them for a ticket, and the ticket holds it open still. Record each "
     f"answer on its ticket (`tracker rule`), then {END}."
 )
+REVIEWED = "{findings}\nThe user does not see this review. Once the record is revised, " + f"{END}, as you would have without it."
 
 
 def decide(hook: dict, directory: Path | None) -> Decision:
@@ -99,6 +100,9 @@ def decide(hook: dict, directory: Path | None) -> Decision:
       nothing renders. The write hook catches one as it is written; this catches one it never saw.
     - A record this turn wrote that no Write call covers gets its write time stamped
       (`session_page.stamp_written`), so it is the turn's whatever wrote it.
+    - A turn's record no review read this turn, as one the shell wrote, gets it now (`turn_review`).
+      Its findings are sent back, in one send-back with an answer to a ticket's question the ticket
+      has not recorded; a turn the hook already continued is sent back for neither, so it renders.
     - Otherwise the page renders. Where this turn wrote no record and ended on a reply, the reply
       is written first as a chat turn (`session_page.CHAT`), which takes no
       number of the agent's records; `main` creates the session's directory for it where there is
@@ -118,9 +122,16 @@ def decide(hook: dict, directory: Path | None) -> Decision:
         session = read_stamped(directory, Path(hook["transcript_path"]))
     except RecordError as e:
         return Decision("send back", "record does not parse", f"{e}\n{UNPARSED}")
-    if (unrecorded := answered_for_tickets(session)) and not hook.get("stop_hook_active"):
-        return Decision("send back", "ticket question answered, unrecorded", UNRECORDED.format(answered=", ".join(unrecorded)))
     turn = written_this_turn(session)
+    again = bool(hook.get("stop_hook_active"))
+    said = {}
+    if not again and (unrecorded := answered_for_tickets(session)):
+        said["ticket question answered, unrecorded"] = UNRECORDED.format(answered=", ".join(unrecorded))
+    if turn is not None and not again and not turn_review.reviewed_since(session.id, session.began):
+        if findings := turn_review.feedback_on(session, turn):
+            said["review findings"] = REVIEWED.format(findings=findings)
+    if said:
+        return Decision("send back", " and ".join(said), "\n\n".join(said.values()))
     if turn is None and reply:
         now = datetime.now(UTC)
         return Decision("render", "chat reply recorded", chat=(chat_path(directory / "turns", now), chat_record(hook["last_assistant_message"], now)))

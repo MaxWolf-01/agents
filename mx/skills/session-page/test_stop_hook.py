@@ -951,8 +951,9 @@ def test_the_turn_after_a_chat_turn_numbers_on_from_the_agents_own_last_record(
 def test_a_record_written_through_the_shell_renders_as_the_turns_and_is_never_sent_back(
     worked_example: Path, unrecorded: Path, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
 ) -> None:
-    """session-page-pairs-a-record-however-it-was-written#P3: no Write call in the transcript, and
-    the turn ends on its record's line with the user's message on it."""
+    """session-page-pairs-a-record-however-it-was-written#P3, and this hook's stamp holding its
+    P1 (session-page-hooks-skip-bash-calls#P2): no Write call in the transcript, and the turn ends
+    on its record's line with the user's message on it."""
     record = worked_example / "turns" / "05.md"
     record.write_text(RECORD_05)
     run(payload(worked_example, unrecorded, reply=LONG))
@@ -974,22 +975,23 @@ def test_a_turn_that_answers_by_editing_an_earlier_record_gets_its_reply_as_a_ch
     assert len(chats(worked_example)) == 1
 
 
-# ---- no review at the turn's end --------------------------------------------
+# ---- the review at the turn's end -------------------------------------------
 
 
 REVIEWED_04 = {"ts": "2026-09-23T01:31:00+00:00", "decision": "feedback", "findings": [], "record": "04.md"}
-TURNS_WITH_A_RECORD = {"a record the write hook reviewed": True, "a record not reviewed this turn": False}
+NO_REVIEW_AT_THE_END = {"a record the write hook reviewed": (True, False), "a turn the hook already continued": (False, True)}
 
 
-@pytest.mark.parametrize("reviewed", TURNS_WITH_A_RECORD.values(), ids=TURNS_WITH_A_RECORD)
-def test_the_turns_end_runs_no_review(
-    reviewed: bool, worked_example: Path, transcript: Path, stale_page: str, capsys: pytest.CaptureFixture,
+@pytest.mark.parametrize("reviewed, again", NO_REVIEW_AT_THE_END.values(), ids=NO_REVIEW_AT_THE_END)
+def test_the_turns_end_reviews_no_record_reviewed_this_turn_and_no_turn_it_continued(
+    reviewed: bool, again: bool, worked_example: Path, transcript: Path, stale_page: str, capsys: pytest.CaptureFixture,
     run: Callable[[dict], None], monkeypatch: pytest.MonkeyPatch, attended: Path,
 ) -> None:
-    """turns-end-on-their-recap#P3: the review ran when the record was written, or not at all, and a
-    turn that wrote a record renders with the hook's message either way. The log says
-    which of the two it was. The log is every session's: another session's review this turn is not
-    this one's, and a line of this session's cut short by a concurrent write is no review."""
+    """turns-end-on-their-recap#P3 and session-page-hooks-skip-bash-calls#P3: the review ran when the
+    record was written, or the turn's end already sent it back once, and the turn renders with the
+    hook's message either way. The log says which of the two it was. The log is every session's:
+    another session's review this turn is not this one's, and a line of this session's cut short
+    by a concurrent write is no review."""
     others = [json.dumps(REVIEWED_04 | {"session_id": FRESH}), json.dumps({"session_id": worked_example.name} | REVIEWED_04)[:-20]]
     attended.write_text("".join(line + "\n" for line in others))
     if reviewed:
@@ -997,11 +999,35 @@ def test_the_turns_end_runs_no_review(
             log.write(json.dumps(REVIEWED_04 | {"session_id": worked_example.name}) + "\n")
     monkeypatch.setattr(turn_review, "review", unreachable)
     (worked_example / PAGE).write_text(stale_page)
-    run(payload(worked_example, transcript, reply="Round 3 is on the page.\nQ7, what reviews a turn's prose, waits on you."))
+    run(payload(worked_example, transcript, reply="Round 3 is on the page.\nQ7, what reviews a turn's prose, waits on you.",
+                stop_hook_active=again))
     assert shown(capsys)
     assert (worked_example / PAGE).read_text() != stale_page
     after = [json.loads(line) for line in attended.read_text().splitlines()[len(others):]]
     assert [e for e in after if "verb" in e][-1]["why"] == ("record reviewed this turn" if reviewed else "record not reviewed this turn")
+
+
+def test_a_record_written_through_the_shell_is_reviewed_as_the_turn_ends_and_sent_back_once(
+    worked_example: Path, unrecorded: Path, stale_page: str, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """session-page-hooks-skip-bash-calls#P3: no write hook saw the record, so the turn's end
+    reviews it and sends its findings back; the turn it continued renders the revision without
+    another review."""
+    monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=turn_review.SCHEMA, site="":
+                        [] if schema is turn_review.SEEN_SCHEMA else [{"rule": "7", "quote": "second bank", "note": "a note on it"}])
+    record = worked_example / "turns" / "05.md"
+    record.write_text(RECORD_05)
+    (worked_example / PAGE).write_text(stale_page)
+    run(payload(worked_example, unrecorded, reply="Round 4 is on the page."))
+    said = said_back(capsys)
+    assert '"second bank"' in said and stop_hook.END in said
+    assert (worked_example / PAGE).read_text() == stale_page
+    monkeypatch.setattr(turn_review, "review", unreachable)
+    record.write_text(record.read_text().replace("second bank", "other bank"))
+    run(payload(worked_example, unrecorded, reply="Round 4 is on the page.", stop_hook_active=True))
+    assert shown(capsys).startswith("Round 4\n")
+    assert "other bank" in (worked_example / PAGE).read_text()
 
 
 def test_the_records_as_the_turn_ended_are_logged_beside_their_review(
@@ -1138,7 +1164,13 @@ def reviewed(example: Path, transcript: Path, fixtures: pytest.FixtureRequest) -
 
 
 def not_reviewed(example: Path, transcript: Path, fixtures: pytest.FixtureRequest) -> dict:
-    return payload(example, transcript)
+    return payload(example, transcript, stop_hook_active=True)
+
+
+def findings_at_the_end(example: Path, transcript: Path, fixtures: pytest.FixtureRequest) -> dict:
+    fixtures.getfixturevalue("monkeypatch").setattr(
+        turn_review, "review", lambda system, prompt, schema=turn_review.SCHEMA, site="": [{"rule": "7", "quote": "Round", "note": "n"}])
+    return through_the_shell(example, transcript, fixtures)
 
 
 # Each path the hook takes, and the line it logs for it: the verb, why, and whether it resolved a
@@ -1150,7 +1182,8 @@ PATHS = {
     "a session with no directory that said nothing": (with_no_directory, "allow", "no session directory", True),
     "a session's first reply": (first_reply, "render", "chat reply recorded", True),
     "a record that does not parse": (unparsed, "send back", "record does not parse", True),
-    "a record written through the shell": (through_the_shell, "render", "record not reviewed this turn", True),
+    "a record written through the shell": (through_the_shell, "render", "record reviewed this turn", True),
+    "a record whose review at the turn's end found something": (findings_at_the_end, "send back", "review findings", True),
     "a turn that wrote no record": (no_record, "render", "no record written this turn", True),
     "a chat reply and no record": (chat_reply, "render", "chat reply recorded", True),
     "a record reviewed when it was written": (reviewed, "render", "record reviewed this turn", True),

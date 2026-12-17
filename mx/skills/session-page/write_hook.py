@@ -73,7 +73,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
         SESSIONS, RecordError, agent_repo_of, changed_this_turn, check_current_forms, check_links, check_references,
         check_ticket_questions, left_alone, read_stamped, written_this_turn,
     )
-    from stop_hook import END
+    from stop_hook import END, REVIEWED
 
     if unread := left_alone():
         return Decision("allow", unread)
@@ -115,7 +115,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     if turn_review.reviewed_since(session.id, session.began):
         return Decision("allow", "record reviewed this turn")
     if said := turn_review.feedback_on(session, turn):
-        return Decision("send back", "review findings", f"{said}\nThe user does not see this review. Once the record is revised, {END}, as you would have without it.")
+        return Decision("send back", "review findings", REVIEWED.format(findings=said))
     return Decision("allow", "review found nothing")
 
 
