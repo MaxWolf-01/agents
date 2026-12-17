@@ -581,6 +581,7 @@ def test_a_shell_command_after_which_no_record_is_newer_than_the_page_reads_noth
     """session-page-pairs-a-record-however-it-was-written D2: a command that touched no record stops
     at the records' times, before anything is read or logged, broken records or not."""
     monkeypatch.setattr(turn_review, "review", unreachable)
+    assert decide(ran(worked_example, unrecorded), worked_example).why == "no record changed", "with no page, the turn's start decides"
     monkeypatch.setattr(session_page, "read_session", unreachable)
     (worked_example / PAGE).write_text(stale_page)
     assert run(ran(worked_example, unrecorded)) == ""
