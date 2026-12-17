@@ -79,10 +79,15 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_resumed_in_ano
         s.turn("Run `job run closed-check -- sleep 20` with Bash, then reply with one word, and stop.")
         s.tmux("kill-pane", "-t", s.pane)
         s.ended("closed-check")
+        assert notice_in(s.lines(), "closed-check") is None, "the job ended while its session was closed"
         time.sleep(5)  # an absence: a message with no session to wait for is kept at once
         assert not (jobs / "closed-check" / "kept").exists(), "the end waits for the session to come back"
         s.start("--resume", s.session)
         s.until(lambda: notice_in(s.lines(), "closed-check") is not None, 120, "end notice once resumed", "closed-check")
+        time.sleep(5)  # an absence: a second copy would follow the first within a second
+        assert [json.loads(line)["type"] for line in s.lines() if "Job closed-check ended with exit" in line].count(
+            "user") == 1, "the notice comes once"
+        assert not (jobs / "closed-check" / "kept").exists()
     finally:
         s.close()
 
