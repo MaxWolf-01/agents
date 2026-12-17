@@ -43,7 +43,8 @@ Just before it, the run files a ticket, `open`, with `tracker new` in the agent 
 a comment of max's took up, as synthesis's `take-ups.json` lists them; a ticket the tracker refuses
 leaves the report uncommitted, and a ticket already filed for the same entry and comment, by an
 attempt that did not commit, stays as it is. Once committed, the run pings the hypervisor with `hv
-tell --ping`, naming the tickets for it to delegate; one it could not tell exits {untold}, and the
+tell --ping`, its `hv` the agents repo's `hypervisor/hv` beside this mx, or the one on PATH where
+that is absent, naming the tickets for it to delegate; one it could not tell exits {untold}, and the
 log's last line says why.
 
 A run that ends without its commit, there, in collect or at a stage that failed, left out a file
@@ -114,7 +115,9 @@ COMMENTS_PATH = f"{qualified.RETRO}/report.html.state.json"  # the container hub
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
 TRACKER = HERE.parent / "tracker" / "tracker.py"
 TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for max's take-ups
-HV = "hv"  # the hypervisor's command, which a run tells of the tickets it filed
+# The hypervisor's command, which a run tells of the tickets it filed: the agents repo's own, beside the mx this
+# file is in, since the nightly units' PATH lacks the `~/bin` that links to it; `hv` on PATH for an installed plugin copy.
+HV = str(OWN_HV) if (OWN_HV := HERE.parents[2] / "hypervisor" / "hv").is_file() else "hv"
 AUTO_MODE_CRITIQUE = HERE / "auto_mode_critique.py"
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
 # path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;

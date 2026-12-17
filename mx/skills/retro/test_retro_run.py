@@ -292,6 +292,14 @@ def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_n
     assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
 
 
+def test_a_run_from_the_agents_repo_finds_the_hypervisor_beside_it_with_nothing_on_path(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The nightly unit's PATH lacks `~/bin`, where max's `hv` links to this repo's; only the command is
+    resolved here, since running it would ping the live hypervisor."""
+    monkeypatch.setenv("PATH", "")
+    assert retro_run.shutil.which(retro_run.HV) == str(Path(__file__).resolve().parents[3] / "hypervisor/hv")
+
+
 @pytest.mark.parametrize("why", ["no hv on PATH", "hv tell exited 1"])
 def test_a_hypervisor_that_cannot_be_told_leaves_the_ticket_filed_and_the_run_log_says_so(
         tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
