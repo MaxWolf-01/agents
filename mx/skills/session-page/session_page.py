@@ -1611,8 +1611,8 @@ class Row:
     when: str  # its date, with its time to the minute where the transcript has the turn
     open: bool  # the newest numbered turn, the one the page opens
     # What the page says where it shows no message of the user's: that it pairs none, since the
-    # record has no write time; or, from the newest of a run of turns with none
-    # before them, that there was none.
+    # record has no write time; or, from the newest of a run of turns with none before them, that
+    # there was none.
     silence: Literal["", "unwritten", "unanswered"]
     links: tuple[Shown, ...]
     spent: Spent | None = None  # None where the transcript shows none of the turn's work

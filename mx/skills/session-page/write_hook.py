@@ -9,8 +9,8 @@ It reads the PostToolUse JSON of a Write, Edit, MultiEdit or Bash call on stdin;
 with a Decision over the session's own directory, and `main` hands its reason to the agent as added
 context. A Bash call counts as writing each turn record whose file changed since the turn began,
 and the record it writes gets its write time stamped (`session_page.stamp_written`), so a record
-written through the shell is checked and reviewed as one written with Write is. The agent fixes the record before the turn ends, so the turn never ends on a report of the
-fix.
+written through the shell is checked and reviewed as one written with Write is. The agent fixes
+the record before the turn ends, so the turn never ends on a report of the fix.
 
 - A write that leaves a record of the session unparseable is sent back with the reader's error,
   every time.
@@ -32,8 +32,8 @@ the user's messages by that call.
 It leaves alone the sessions the Stop hook does, and every write outside this session's directory,
 which it tells from the path alone: it runs on every file edit of every session. It runs on every
 shell command too, and leaves alone one after which no turn record is newer than the page, which
-it tells from the files' times alone (`record_changed`). Each decision on a
-record is one JSON line in `turn_review.LOG`.
+it tells from the files' times alone (`record_changed`). Each decision on a record is one JSON
+line in `turn_review.LOG`.
 """
 
 import json
