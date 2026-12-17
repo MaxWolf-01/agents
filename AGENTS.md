@@ -1,6 +1,6 @@
 
 This is my coding agent setup (mainly claude code).
-`mx` is a plugin for skills, commands, etc. `claude/` is the global `~/.claude` config, symlinked live, so edits apply everywhere. The rest of my regular setup is in ~/.dotfiles, which will occasionaly be referenced here (./zsh/aliases ./zsh/functions bin/ ./setup interact with my agent setup)
+`mx` is a plugin for skills, commands, etc. `claude/` is the global `~/.claude` config, symlinked live, so edits apply everywhere. `base-harness/AGENTS.md` holds the lines every base harness gets: `claude/CLAUDE.md` imports it, and pi loads it as `~/.pi/agent/AGENTS.md`, symlinked; a line only one base harness needs goes in that base harness's own file (`claude/CLAUDE.md`; pi's `~/.pi/agent/APPEND_SYSTEM.md`). The rest of my regular setup is in ~/.dotfiles, which will occasionaly be referenced here (./zsh/aliases ./zsh/functions bin/ ./setup interact with my agent setup)
 
 Audiences: `mx/README.md` is for humans learning the workflow and may restate what the skills say; agents learn the flow from intent to merge and where each artefact lives from `claude/CLAUDE.md`'s workflow block, and the skills stay the home of the process. `PRINCIPLES.md` is for agents changing the workflow or its harness.
 

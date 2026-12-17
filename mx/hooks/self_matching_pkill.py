@@ -20,7 +20,7 @@ from itertools import takewhile
 OPERATORS = {";", "&", "&&", "|", "||", "(", ")", ";;", "|&"}
 REASON = ("`pkill -f {pattern}` would kill the shell running it (exit 144), whose command line holds the pattern. "
           "Stop a background process by its handle (`job stop <name>` for one started with `job run`, `kill $pid` "
-          "with the `$!` saved after `&`, the task's own stop for a `run_in_background` one), or match it by "
+          "with the `$!` saved after `&`), or match it by "
           "name with `[c]ontainer-hub`, which as a regex still finds container-hub and not its own text.")
 
 
