@@ -24,8 +24,9 @@ def no_process_left_behind() -> Iterator[set[int]]:
     before = set(running_descendants(os.getpid()))
     yield before
     left = {pid: cmd for pid, cmd in running_descendants(os.getpid()).items() if pid not in before}
-    left = {pid: left[pid] for pid in still_running([pid for pid in left if dying(pid)], within=10)} | {
-        pid: cmd for pid, cmd in left.items() if not dying(pid)}
+    going = [pid for pid in left if dying(pid)]
+    gone = set(going) - set(still_running(going, within=10))
+    left = {pid: cmd for pid, cmd in left.items() if pid not in gone}
     for pid in left:
         try:
             os.kill(pid, signal.SIGKILL)

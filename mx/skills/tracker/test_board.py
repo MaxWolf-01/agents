@@ -2760,6 +2760,7 @@ def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing
     board.turn(resumed, tracker, repo, out)
     if resumed.session.running:
         resumed.session.running.join(30)
+        assert not resumed.session.running.is_alive(), "the briefing run the first pass started did not end in 30 s"
     assert out.stat().st_mtime_ns != rendered, "the new code's first pass did not draw the page"
 
 

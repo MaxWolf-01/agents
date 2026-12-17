@@ -59,7 +59,7 @@ def restless(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[Callable[
         browsers("kill", tag)
         os.killpg(lint.pid, signal.SIGKILL)
         lint.wait()
-    awaited()
+    awaited("chrome_crashpad_handler", within=10)
 
 
 @pytest.mark.full_path

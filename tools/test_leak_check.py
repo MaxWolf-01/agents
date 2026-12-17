@@ -5,6 +5,7 @@ import os
 import random
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -88,14 +89,16 @@ def test_reading_its_own_childs_exit_status():
 
 
 @pytest.fixture(scope="module")
-def ran(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    """The stand-ins' run, its output and the tag their processes carry."""
+def ran(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[str, str]]:
+    """The stand-ins' run, its output and the tag their processes carry. Whatever of them a broken leak check
+    left is killed once the checks are done, since the leak check over these checks counts it as this fixture's."""
     tag, d = str(random.randrange(10**9)), tmp_path_factory.mktemp("leaks")
     (d / "conftest.py").write_text(CONFTEST)
     (d / "test_stand_ins.py").write_text(STAND_INS)
     done = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-rA", "--rootdir", d, d],
                           cwd=d, env={**os.environ, "TAG": tag}, capture_output=True, text=True, timeout=120)
-    return done.stdout, tag
+    yield done.stdout, tag
+    subprocess.run(["pkill", "-KILL", "-f", rf"^sleep 600\.{tag}"])
 
 
 def outcome(report: str, test: str) -> str:
