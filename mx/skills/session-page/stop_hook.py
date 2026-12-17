@@ -9,8 +9,8 @@ It reads the Stop hook JSON on stdin; `decide` answers with a Verb over the sess
 directory, and `main` applies it. A session's first turn that ends on a reply creates its
 directory, holding that reply as a chat turn, so every session someone sits at has a page from then
 on. The prose review of the turn's record ran when the agent wrote it (write_hook.py), unless the
-shell wrote it, and then it runs as the turn ends. A turn that ends, rather than being sent back, empties the live file its
-calls showed in while it ran (`live_hook.no_turn`).
+shell wrote it, and then it runs as the turn ends. A turn that ends, rather than being sent back,
+empties the live file its calls showed in while it ran (`live_hook.no_turn`).
 
 It leaves alone a session nobody reads the page of: DISPATCH_WORKLOG set (a dispatched worker), or
 CLAUDE_CODE_SESSION_ATTENDED set to 0 (a print-mode session).
