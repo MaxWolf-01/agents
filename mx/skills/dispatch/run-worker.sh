@@ -112,7 +112,8 @@ export DISPATCH_WORKLOG="$here/$run_id.log"
 # The run every browser the worker's checks launch is tagged with, so `browsers kill` takes this
 # run's and leaves another run's on the same host.
 export MX_RUN=$run_id
-# A spawned session, whose run ends with its turn: mx/hooks/long_calls.py leaves its shell calls blocking.
+# A spawned session, whose run ends with its turn: Claude Code's shell (dotfiles' bin/claude-shell)
+# leaves its calls blocking.
 export MX_SPAWNED=1
 # What the worker has to say about the ticket: its closing comment and the questions its build
 # raised, committed in the agent repo, which is a repo of its own at

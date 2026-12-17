@@ -17,8 +17,6 @@ import shlex
 import sys
 from pathlib import Path
 
-from long_calls import as_written
-
 INLINE = 10_000
 HEAD = TAIL = 2_000
 RANGE = re.compile(r"\d+(,(\d+|\$))?p|\$p")
@@ -39,7 +37,7 @@ def shortened(call: dict) -> dict | None:
         stdout, stderr = response.get("stdout", ""), response.get("stderr", "")
         whole = stdout + ("\n" if stdout and stderr and not stdout.endswith("\n") else "") + stderr
         command = call.get("tool_input", {}).get("command", "")
-        if len(whole) <= INLINE or prints_one_file(rewritten[1] if (rewritten := as_written(command)) else command):
+        if len(whole) <= INLINE or prints_one_file(command):
             return None
         path = Path(call["transcript_path"]).with_suffix("") / "tool-results" / f"{call['tool_use_id']}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)

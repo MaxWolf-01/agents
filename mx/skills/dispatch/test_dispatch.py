@@ -1312,7 +1312,7 @@ def test_a_worker_runs_under_its_run_id_whatever_run_spawned_it(tmp_path: Path, 
 
 
 def test_a_worker_is_marked_as_spawned(tmp_path: Path, runner: Path) -> None:
-    """MX_SPAWNED keeps a worker's long shell calls blocking (mx/hooks/long_calls.py), since nothing wakes a `-p`
+    """MX_SPAWNED keeps a worker's long shell calls blocking (dotfiles' bin/claude-shell), since nothing wakes a `-p`
     session once its turn ends."""
     seen = tmp_path / "spawned"
 

@@ -4,14 +4,11 @@ the result text the agent got."""
 
 import json
 import os
-import shlex
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
-from long_calls import SOURCED, as_written
-from plugin_session import claude_p, unspawned
+from plugin_session import bash_results, claude_p, claude_shell, logged_job, unspawned
 
 HOOK = Path(__file__).resolve().parent / "long_outputs.py"
 CALL_ID = "toolu_01Rhm2YHm8jdrVEHJPmGnoVr"
@@ -65,7 +62,7 @@ def test_output_up_to_10k_lands_inline(tmp_path: Path) -> None:
     assert after("make test", "x" * 10_001, tmp_path) is not None
 
 
-@pytest.mark.parametrize("command", ["cat mx/hooks/long_calls.py", "cat 'a file.md'", "sed -n '1,400p' notes.md",
+@pytest.mark.parametrize("command", ["cat mx/hooks/long_outputs.py", "cat 'a file.md'", "sed -n '1,400p' notes.md",
                                      "sed -n 120,\\$p notes.md", "sed -n '$p' notes.md"])
 def test_a_call_that_prints_one_file_lands_inline_up_to_30k(command: str, tmp_path: Path) -> None:
     assert after(command, "x" * 30_000, tmp_path) is None
@@ -77,15 +74,6 @@ def test_a_call_that_prints_one_file_lands_inline_up_to_30k(command: str, tmp_pa
                                      "cat {a,b}.md", "cat `git ls-files`", "cat $files", "sed -n 1,400p src/*.py"])
 def test_a_call_doing_more_than_printing_one_file_is_cut_at_10k(command: str, tmp_path: Path) -> None:
     assert after(command, LONG, tmp_path) is not None
-
-
-def test_a_call_long_calls_ran_under_job_is_judged_by_the_command_as_the_agent_wrote_it(tmp_path: Path) -> None:
-    def under_job(command: str) -> str:
-        return f". {shlex.quote(str(SOURCED))} make-mGnoVr {shlex.quote(command)}"
-    assert after(under_job("cat notes.md"), "x" * 20_000, tmp_path) is None
-    still_running = LONG + "job make-mGnoVr is still running after 30s: `job log make-mGnoVr` reads its output\n"
-    given = after(under_job("make test"), still_running, tmp_path)
-    assert given["stdout"].endswith("is still running after 30s: `job log make-mGnoVr` reads its output\n")
 
 
 def test_output_claude_code_saved_past_30k_comes_back_as_its_head_and_tail_from_that_file(tmp_path: Path) -> None:
@@ -105,19 +93,6 @@ def test_an_image_is_left_as_it_is(tmp_path: Path) -> None:
 
 # --- with a real claude
 
-def results_by_command(lines: list[str]) -> dict[str, str]:
-    """Each Bash call's result text, by the command the agent wrote: an agent may read a saved file on its own."""
-    blocks = [block for line in lines for block in (json.loads(line).get("message") or {}).get("content") or []
-              if isinstance(block, dict)]
-    commands = {b["id"]: b["input"].get("command") for b in blocks if b.get("type") == "tool_use" and b["name"] == "Bash"}
-    def text(content) -> str:
-        return content if isinstance(content, str) else "".join(part.get("text", "") for part in content)
-    def written(command: str) -> str:
-        return rewritten[1] if (rewritten := as_written(command)) else command
-    return {written(commands[b["tool_use_id"]]): text(b["content"]) for b in blocks
-            if b.get("type") == "tool_result" and b["tool_use_id"] in commands}
-
-
 @pytest.mark.full_path
 def test_a_real_call_over_10k_or_30k_returns_head_tail_and_file_and_one_under_it_or_printing_a_file_lands_whole(
         tmp_path: Path) -> None:
@@ -126,7 +101,7 @@ def test_a_real_call_over_10k_or_30k_returns_head_tail_and_file_and_one_under_it
         "Run exactly these four Bash commands, each as its own call, and no other command: `seq 1 3000`, "
         "`seq 1 2000`, `cat numbers.txt`, `seq 1 8000`. Then reply with one line.", unspawned(dict(os.environ)) | {"MX_SPAWNED": "1"},
         tmp_path)
-    results = results_by_command(lines)
+    results = dict(bash_results(lines))
     over, under, printed, past_30k = (results[c] for c in ("seq 1 3000", "seq 1 2000", "cat numbers.txt", "seq 1 8000"))
     assert over.startswith("1\n2\n") and over.rstrip().endswith("2999\n3000") and len(over) < 5_000, over
     assert Path(over.split("the whole output is in ")[1].split(" …]")[0]).read_text() == LONG.rstrip("\n"), \
@@ -139,16 +114,16 @@ def test_a_real_call_over_10k_or_30k_returns_head_tail_and_file_and_one_under_it
 
 
 @pytest.mark.full_path
-@pytest.mark.skipif(not shutil.which("job") or "job call" not in subprocess.run(
-    ["job", "--help"], capture_output=True, text=True).stdout, reason="needs a `job` on PATH that has `call`")
+@pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")
 def test_a_real_call_that_came_back_through_job_call_is_cut_the_same(tmp_path: Path) -> None:
-    env = unspawned(dict(os.environ)) | {"JOB_STATE_DIR": str(tmp_path / "jobs")}
+    path, log = logged_job(tmp_path)
+    env = unspawned(dict(os.environ)) | {"JOB_STATE_DIR": str(tmp_path / "jobs"), "PATH": path}
     (tmp_path / "numbers.txt").write_text(LONG)
     lines, _ = claude_p(
         "Run exactly these two Bash commands, each as its own call, and no other command: `seq 1 3000`, "
         "`cat numbers.txt`. Then reply with one line.", env, tmp_path)
-    assert sum("long_calls_sourced.sh" in line for line in lines) >= 2, "both calls ran under `job call`"
-    results = results_by_command(lines)
+    assert sorted(log.read_text().splitlines()) == ["cat numbers.txt", "seq 1 3000"], "both calls ran under `job call`"
+    results = dict(bash_results(lines))
     over, printed = results["seq 1 3000"], results["cat numbers.txt"]
     assert over.startswith("1\n2\n") and "the whole output is in " in over and len(over) < 5_000, over
     assert printed.strip() == LONG.strip()

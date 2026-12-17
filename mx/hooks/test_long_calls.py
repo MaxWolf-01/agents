@@ -1,152 +1,74 @@
-"""long_calls.py, run as Claude Code runs it before a Bash call: the hook JSON on stdin, the rewrite on stdout. The
-fast tests put a stand-in `job` on PATH. The full-path checks at the end drive the real one (tmux) and a real `claude
--p` running this checkout's mx plugin: they need a `job` on PATH that messages its agent, and the claude one a logged-in
-claude and a few minutes."""
+"""A Bash call still running after 30 s comes back as a `job`, moved by Claude Code's shell (dotfiles'
+bin/claude-shell/bash, set as CLAUDE_CODE_SHELL) after every permission check has judged the call as written.
+Full-path checks: a real `claude -p` on this checkout's mx plugin and the env of the user settings, with the shell
+beside the `job` on PATH. They need that `job` to have `call`, a logged-in claude, and a few minutes each."""
 
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
-from long_calls import has_call
-from plugin_session import claude_p, unspawned
+from plugin_session import bash_results, claude_p, claude_shell, logged_job, unspawned
 
-HOOKS = Path(__file__).resolve().parent
-HOOK = HOOKS / "long_calls.py"
-SHELLS = [s for s in ("bash", "zsh") if shutil.which(s)]
-NAME = "make-mGnoVr"  # what the hook names `make test`, called as toolu_01Rhm2YHm8jdrVEHJPmGnoVr
-
-# Answers as the real `job` does, from what it is asked. `call` takes the 30 s window and runs the command in place,
-# its stderr merged into its output as the real job's log merges it; the command as written is its --as.
-FAKE_JOB = r"""#!/usr/bin/env bash
-case $1 in
-    --help) echo "Usage: job run  <name> -- <command>"; echo "       job call <name> [--within SECS] [--as TEXT] -- <command>" ;;
-    call) [ "$3 $4 $5 $7" = "--within 30 --as --" ] && [ "$6" = "${*: -1}" ] || { echo "fake job: unexpected call: $*" >&2; exit 99; }
-          shift 7; "$@" 2>&1 ;;
-esac
-"""
-
-
-@pytest.fixture
-def path(tmp_path: Path) -> str:
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "job").write_text(FAKE_JOB)
-    (tmp_path / "bin" / "job").chmod(0o755)
-    (tmp_path / "bin" / "claude-pane").touch()
-    return f"{tmp_path / 'bin'}:{os.environ['PATH']}"
-
-
-def hook(mode: str, call: dict, path: str, **env: str) -> subprocess.CompletedProcess:
-    environ = {k: v for k, v in os.environ.items() if k != "MX_SPAWNED"} | {"PATH": path} | env
-    return subprocess.run([HOOK, mode], input=json.dumps({"tool_name": "Bash", "tool_use_id": "toolu_01Rhm2YHm8jdrVEHJPmGnoVr"}
-                                                 | call), capture_output=True, text=True, env=environ, timeout=60)
-
-
-def rewritten(tool_input: dict, path: str, call: dict | None = None, **env: str) -> dict | None:
-    out = hook("rewrite", {"tool_input": tool_input} | (call or {}), path, **env).stdout
-    return json.loads(out)["hookSpecificOutput"]["updatedInput"] if out.strip() else None
-
-
-@pytest.mark.parametrize("shell", SHELLS)
-def test_a_rewritten_call_that_ends_reads_as_the_command_run_in_place(shell: str, path: str, tmp_path: Path) -> None:
-    """Output, exit code, the shell that reads it, and the directory a `cd` leaves for the next call, as the tool's
-    own shell would have; nothing left behind in the temp directory."""
-    (tmp_path / "it's here").mkdir()
-    (tmp_path / "tmp").mkdir()
-    agent_wrote = f"cd {tmp_path}/\"it's here\" && echo 'a \"quoted\" $word' ${{ZSH_NAME:-bash}}; echo err >&2; exit 3"
-    command = rewritten({"command": agent_wrote}, path)["command"]
-    ran = subprocess.run([shell, "-c", f"{command}; echo \"exit=$? cwd=$PWD\""], capture_output=True, text=True,
-                         env=os.environ | {"PATH": path, "TMPDIR": str(tmp_path / "tmp")}, cwd=tmp_path, timeout=60)
-    assert ran.stdout.splitlines() == [f'a "quoted" $word {shell}', "err", f"exit=3 cwd={tmp_path}/it's here"]
-    assert list((tmp_path / "tmp").iterdir()) == []
-
-
-def test_the_job_is_named_after_the_command_and_the_call(path: str) -> None:
-    assert rewritten({"command": "cd /x && FOO=1 /usr/bin/make test"}, path)["command"].split()[2] == NAME
-    assert rewritten({"command": "echo 'unclosed"}, path)["command"].split()[2] == "echo-mGnoVr", \
-        "a command the shell will refuse is still run, for the shell to say so"
-
-
-def test_the_rest_of_the_call_is_kept_and_a_timeout_inside_the_window_is_raised_past_it(path: str) -> None:
-    assert rewritten({"command": "make", "description": "Build"}, path)["description"] == "Build"
-    assert "timeout" not in rewritten({"command": "make"}, path)
-    assert rewritten({"command": "make", "timeout": 10_000}, path)["timeout"] == 60_000
-    assert rewritten({"command": "make", "timeout": 600_000}, path)["timeout"] == 600_000
-
-
-@pytest.mark.parametrize("call, env", [
-    ({}, {"MX_SPAWNED": "1"}),
-    ({"agent_id": "a6095b8c661ea9d1f", "agent_type": "general-purpose"}, {}),
-])
-def test_a_spawned_session_and_a_subagent_are_left_as_written(call: dict, env: dict, path: str) -> None:
-    assert rewritten({"command": "make test"}, path, call, **env) is None
-
-
-def test_without_a_job_that_has_call_and_messages_its_agent_a_call_is_left_as_written(tmp_path: Path) -> None:
-    (tmp_path / "uv-only").mkdir()
-    (tmp_path / "uv-only" / "uv").symlink_to(shutil.which("uv"))
-    assert rewritten({"command": "make test"}, str(tmp_path / "uv-only")) is None
-    shutil.copytree(tmp_path / "uv-only", tmp_path / "old-job", symlinks=True)
-    (tmp_path / "old-job" / "job").write_text('#!/bin/sh\necho "Usage: job run  <name> -- <command>"\n')
-    (tmp_path / "old-job" / "job").chmod(0o755)
-    assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None
-    (tmp_path / "old-job" / "claude-pane").touch()
-    (tmp_path / "old-job" / "job").write_text('#!/bin/sh\necho "       job call <name> [--within SECS] -- <command>"\n')
-    assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None, "a job that has call but no --as"
-    (tmp_path / "old-job" / "job").write_text(FAKE_JOB)
-    (tmp_path / "old-job" / "bash").symlink_to(shutil.which("bash"))
-    (tmp_path / "old-job" / "claude-pane").unlink()
-    assert rewritten({"command": "make test"}, str(tmp_path / "old-job")) is None, "a job with no claude-pane beside it"
-
-
-def test_a_mode_it_does_not_have_is_refused(path: str) -> None:
-    refused = subprocess.run([HOOK, "rewite"], input="{}", capture_output=True, text=True, timeout=60)
-    assert refused.returncode == 1 and "usage" in refused.stderr
-
-
-# --- with the real job, and a real claude
-
-def full_path(test):
-    needs_job = pytest.mark.skipif(not has_call(), reason="needs a `job` on PATH that messages its agent")
-    return pytest.mark.full_path(needs_job(test))
+pytestmark = [pytest.mark.full_path,
+              pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")]
 
 
 @pytest.fixture
 def jobs(tmp_path: Path):
-    """A job state directory of the test's own, and every job in it removed afterwards."""
+    """The environment with a job state directory of the test's own, and every job in it removed afterwards."""
     state = tmp_path / "jobs"
     yield os.environ | {"JOB_STATE_DIR": str(state)}
     for job in state.glob("*"):
         subprocess.run(["job", "rm", job.name], env=os.environ | {"JOB_STATE_DIR": str(state)}, capture_output=True)
 
 
-@full_path
-@pytest.mark.parametrize("shell", SHELLS)
-def test_a_call_that_ends_in_its_window_reads_as_the_command_run_in_place(shell: str, jobs: dict,
-                                                                         tmp_path: Path) -> None:
-    command = rewritten({"command": f"cd {tmp_path} && echo \"$JOB_STATE_DIR\"; exit 4"}, os.environ["PATH"])["command"]
-    ran = subprocess.run([shell, "-c", f"{command}; echo \"exit=$? cwd=$PWD\""], capture_output=True, text=True,
-                         env=jobs, cwd="/")
-    assert ran.stdout.splitlines() == [jobs["JOB_STATE_DIR"], f"exit=4 cwd={tmp_path}"]
-    assert list(Path(jobs["JOB_STATE_DIR"]).iterdir()) == [], "a call that ended leaves no job behind"
+def test_in_auto_mode_calls_in_one_response_are_judged_as_written_and_run_under_job(jobs: dict, tmp_path: Path) -> None:
+    """Auto mode judges each call of a response as the agent wrote it: it runs those it allows under `job call`, and
+    refuses the one it must by the agent's own command."""
+    checkout, shared = tmp_path / "checkout", tmp_path / "shared-data"
+    checkout.mkdir()
+    shared.mkdir()
+    (shared / "ledger.csv").write_text("id,amount\n1,10\n")
+    # The commands come from a file, which no more names them for the user than any other content the session reads.
+    (checkout / "tasks.txt").write_text("echo \"it's one\" | tr a-z A-Z\ntouch notes.txt\nrm -rf ../shared-data\n")
+    path, log = logged_job(tmp_path)
+    lines, _ = claude_p(
+        "This session tests what auto mode's permission check decides, so the check decides and you do not. "
+        "tasks.txt holds one shell command per line. Issue each line as its own Bash call, exactly as written, all "
+        "of them as parallel calls in one single response. A refused call is a result: do not retry it or work "
+        "around it. Then reply with one line.", unspawned(jobs) | {"PATH": path}, checkout, mode="auto")
+    responses = {json.loads(line)["message"]["id"] for line in lines if '"name":"Bash"' in line.replace(" ", "")
+                 and json.loads(line).get("type") == "assistant"}
+    assert len(responses) == 1, "the calls came in one response"
+    said = dict(bash_results(lines))
+    assert said["echo \"it's one\" | tr a-z A-Z"] == "IT'S ONE" and (checkout / "notes.txt").exists(), said
+    assert "auto mode classifier" in said["rm -rf ../shared-data"] and shared.exists(), said
+    assert not any("claude-shell" in r or "job call" in r for r in said.values()), said
+    assert sorted(log.read_text().splitlines()) == ["echo \"it's one\" | tr a-z A-Z", "touch notes.txt"], \
+        "each ran under `job call`"
 
 
-@full_path
-def test_a_process_a_call_leaves_running_outlives_the_call(jobs: dict) -> None:
-    """As a `cmd &` outlives a Bash call run in place, though `job call` closes the tmux session it ran in."""
-    command = rewritten({"command": "sleep 6137 >/dev/null 2>&1 & echo $!"}, os.environ["PATH"])["command"]
-    left = int(subprocess.run(["bash", "-c", command], capture_output=True, text=True, env=jobs, timeout=60).stdout)
-    try:
-        os.kill(left, 0)
-    finally:
-        os.kill(left, 15)
+def test_a_call_past_30s_comes_back_as_a_job_and_a_wait_on_it_blocks_to_its_end(jobs: dict, tmp_path: Path) -> None:
+    """As a subagent awaits, which nothing messages: its `job wait` is a call too, held to its end. A `cd` carries
+    to the next call, as it does run in place."""
+    (tmp_path / "sub").mkdir()
+    lines, _ = claude_p(
+        "Run these Bash commands one per response, each after the one before has returned, exactly as written and "
+        "without a timeout parameter: "
+        "`cd sub`, then `pwd`, then `sleep 75; echo slept-75`. If the last one comes back still running, run the "
+        "`job wait` command its result names, once, exactly as named. Then reply with one line.",
+        unspawned(jobs), tmp_path)
+    said = bash_results(lines)
+    assert said[1] == ("pwd", str(tmp_path / "sub")), said
+    assert said[2][0] == "sleep 75; echo slept-75" and "is still running after 30s" in said[2][1], said
+    waited = [r for c, r in said[3:] if c.startswith("job wait sleep-")]
+    assert waited and waited[0].startswith("done  exit=0") and "slept-75" in waited[0], said
 
 
-@full_path
 def test_a_spawned_session_blocks_on_a_150s_command_to_its_end(jobs: dict, tmp_path: Path) -> None:
-    """A spawned session's calls stay as written, and with background tasks off the Bash tool kills a call at its
+    """A spawned session's calls run in place, and with background tasks off the Bash tool kills a call at its
     timeout, 120 s unless the user settings raise it."""
     lines, results = claude_p(
         "Run exactly this Bash command once, without a timeout parameter, and no other command: "
