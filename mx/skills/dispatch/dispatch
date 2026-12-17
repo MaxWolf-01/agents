@@ -353,7 +353,9 @@ push_named() { # <host> <what> <top> <remote> <refspec>
     local said why line
     # Each line is written to the inherited stderr, never a reopened /dev/stderr, which a file
     # there would have truncated; the subshell exits as git did.
-    said=$(run git -C "$3" push -q "$4" "$5" 2>&1 |
+    # --no-verify: a repo's own pre-push hook is for its pushes to its real remotes (the knowledge-base's publishes a
+    # site), never for this copy to a worker host.
+    said=$(run git -C "$3" push -q --no-verify "$4" "$5" 2>&1 |
         while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line" >&2; printf '%s\n' "$line"; done
         exit "${PIPESTATUS[0]}") && return 0
     # ` ! [remote rejected] main -> main (branch is currently checked out)`
