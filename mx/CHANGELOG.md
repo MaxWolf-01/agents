@@ -1,3 +1,7 @@
+## 1.0.175
+
+- Master tests stay green under load
+
 ## 1.0.174
 
 - Session pages stop logging 404s while no turn runs
