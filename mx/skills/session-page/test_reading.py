@@ -7,8 +7,8 @@ where a record's links point, and what it refuses. Run: uv run test_reading.py
 
 The seam is test_session_page.py's, the page as the values `render_session` formats, over its
 worked example (conftest.py); what a record's prose renders to is read off the page. The oracle for
-the pairing is the Decision on the turn record (a record carries the user's messages said after the
-record before it was written and before it was) and the prototype's sample, which holds, per
+the pairing is session-page-pairs-messages-by-turn (a record carries the user's messages of the turn
+it was written in, as the transcript's turns say) and the prototype's sample, which holds, per
 record, the messages that turn answered.
 """
 
@@ -31,7 +31,7 @@ from hypothesis import HealthCheck, given, settings, strategies as st
 import session_page
 import steps
 from session_page import Chat, RecordError, chat_path, chat_record, read_chat, read_session, read_turn, render_session, stamp_written
-from session_checks import BEFORE_IT, RECORD_05, SESSION, SPOKEN_AFTER, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
+from session_checks import BEFORE_IT, RECORD_05, SESSION, SPOKEN_AFTER, TURN_ENDED, with_write, elements, followed, messages_of, project_of, rows_of, sections_of, text_of, view_of
 
 NOW = datetime(2026, 9, 23, 2, 30)
 
@@ -175,6 +175,106 @@ def test_a_records_stamp_is_never_moved(worked_example: Path, unrecorded: Path) 
     unrecorded.write_text(unrecorded.read_text() + json.dumps(
         {"type": "assistant", "message": {"role": "assistant", "content": [edit]}, "timestamp": "2026-09-23T01:50:00.000Z"}) + "\n")
     assert {t.number: t.written for t in read_session(worked_example, unrecorded).turns}[5] == WRITTEN_05
+
+
+# ---- the turn a message is said in -----------------------------------------------
+#
+# Turn 05 of the worked example, as a transcript with Claude Code's `turn_duration` lines draws it:
+# turn 04 ends, the user's message (SPOKEN_AFTER, 01:35) starts turn 05, which writes record 05 and
+# takes a message the user queued mid-turn, and ends at 01:45; the user's next message starts turn
+# 06, which writes record 06.
+QUEUED_TEXT = "And the third bank?"
+NEXT_TEXT = "Now the ledger's totals."
+TURN_06 = [
+    TURN_ENDED | {"timestamp": "2026-09-23T01:45:00.000Z"},
+    {"type": "user", "message": {"role": "user", "content": NEXT_TEXT}, "timestamp": "2026-09-23T01:50:00.000Z"},
+    {"type": "assistant", "timestamp": "2026-09-23T01:55:00.000Z",
+     "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Write", "input": {"file_path": "{record_06}"}}]}},
+]
+
+
+def entry_at(entry: dict, at: datetime) -> str:
+    return json.dumps(entry | {"timestamp": at.isoformat()}) + "\n"
+
+
+def queued_at(at: datetime) -> str:
+    return entry_at({"type": "attachment", "attachment": {"type": "queued_command", "prompt": QUEUED_TEXT}}, at)
+
+
+def in_turns(directory: Path, transcript: Path, out: Path, record_05: Callable[[Path, Path], None], queued: datetime) -> Path:
+    """The worked example's transcript through turn 06, record 05 written by `record_05` over the
+    transcript of turn 05 as it stands when the turn's Stop hook runs."""
+    (directory / "turns" / "06.md").unlink(missing_ok=True)
+    turn_05 = out.with_suffix(".turn-05.jsonl")
+    turn_05.write_text(transcript.read_text() + entry_at(TURN_ENDED, datetime(2026, 9, 23, 1, 34, tzinfo=UTC))
+                       + json.dumps(SPOKEN_AFTER) + "\n" + queued_at(queued))
+    record_05(directory, turn_05)
+    (directory / "turns" / "06.md").write_text(RECORD_05.replace("Round 4", "Round 5"))
+    record_06 = str(directory / "turns" / "06.md")
+    out.write_text(turn_05.read_text() + "".join(json.dumps(e).replace("{record_06}", record_06) + "\n" for e in TURN_06))
+    return out
+
+
+def written_with(tool_calls: list[tuple[str, datetime]]) -> Callable[[Path, Path], None]:
+    """Record 05 written with Write, and changed with Edit, at the times given."""
+    def write(directory: Path, transcript: Path) -> None:
+        record = directory / "turns" / "05.md"
+        record.write_text(RECORD_05)
+        calls = [{"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "name": tool, "input": {"file_path": str(record)}}]}} for tool, _ in tool_calls]
+        transcript.write_text(transcript.read_text() + "".join(entry_at(call, at) for call, (_, at) in zip(calls, tool_calls)))
+    return write
+
+
+def through_the_shell_at(changed: datetime) -> Callable[[Path, Path], None]:
+    """Record 05 written through the shell, last changed at `changed`, and stamped as the turn ends."""
+    def write(directory: Path, transcript: Path) -> None:
+        record = directory / "turns" / "05.md"
+        record.write_text(RECORD_05)
+        os.utime(record, (changed.timestamp(), changed.timestamp()))
+        stamp_written(read_session(directory, transcript))
+    return write
+
+
+IN_TURN_05 = st.datetimes(min_value=datetime(2026, 9, 23, 1, 35, 1), max_value=datetime(2026, 9, 23, 1, 44, 59)).map(
+    lambda at: at.replace(microsecond=0, tzinfo=UTC))
+
+
+@settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
+@given(first=IN_TURN_05, last=IN_TURN_05, queued=IN_TURN_05, shell=st.booleans())
+def test_a_message_is_on_the_record_of_its_turn_wherever_in_the_turn_the_record_was_written(
+    first: datetime, last: datetime, queued: datetime, shell: bool,
+    worked_example: Path, transcript: Path, tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """session-page-pairs-messages-by-turn#P1 and P2: record 05 written with Write at one time in its
+    turn and edited at another, or through the shell and last changed at one, and the user's
+    message queued at a third, before or after either: record 05 carries the message that started
+    its turn and the one queued in it, and record 06 the one that started its own."""
+    first, last = min(first, last), max(first, last)
+    record_05 = through_the_shell_at(last) if shell else written_with([("Write", first), ("Edit", last)])
+    t = in_turns(worked_example, transcript, tmp_path_factory.mktemp("t") / "t.jsonl", record_05, queued)
+    said = messages_of(view_of(worked_example, t))
+    assert (said["05"], said["06"]) == ([SPOKEN_AFTER["message"]["content"], QUEUED_TEXT], [NEXT_TEXT])
+
+
+def test_the_work_after_a_message_queued_mid_turn_is_its_turns(
+    worked_example: Path, transcript: Path, tmp_path: Path,
+) -> None:
+    """session-page-pairs-messages-by-turn#P2: a message queued after record 05 was written is on
+    record 05, and the tool call the turn made after it is in turn 05's log, not turn 06's."""
+    queued = datetime(2026, 9, 23, 1, 38, tzinfo=UTC)
+    after = datetime(2026, 9, 23, 1, 40, tzinfo=UTC)
+    read = {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "toolu_read_after", "name": "Read", "input": {"file_path": "/elsewhere/ledger.md"}}]}}
+    record_05 = written_with([("Write", datetime(2026, 9, 23, 1, 36, tzinfo=UTC))])
+    t = in_turns(worked_example, transcript, tmp_path / "t.jsonl", record_05, queued)
+    lines = t.read_text().splitlines(keepends=True)
+    ended = next(i for i, line in enumerate(lines) if '"turn_duration"' in line and "01:45:00" in line)
+    t.write_text("".join(lines[:ended]) + entry_at(read, after) + "".join(lines[ended:]))
+    session = read_session(worked_example, t)
+    assert messages_of(view_of(worked_example, t))["05"] == [SPOKEN_AFTER["message"]["content"], QUEUED_TEXT]
+    assert [step.at for step in session.log["t05"] if step.tool == "Read"] == [after]
+    assert [step for step in session.log["t06"] if step.tool == "Read"] == []
 
 
 def test_a_turns_date_and_the_pages_span_come_from_the_clock_its_time_does(
