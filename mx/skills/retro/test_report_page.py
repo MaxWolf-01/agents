@@ -288,6 +288,13 @@ def test_an_entry_opens_on_its_plain_top_with_its_evidence_and_references_folded
     assert re.search(r'data-a="f3" data-area="jarvis" data-state="taken up"', page)
     assert data["entries"]["f3"]["art"][0]["name"] == "show/jarvis/lost.svg"
 
+    commit(agent, {"retro/report.md": (agent / "retro/report.md").read_text()}, "retro: the second run",
+           datetime(2026, 10, 19, 3, tzinfo=UTC))
+    (agent / "retro/report.md").write_text(SECOND.split("### F3")[0])
+    _, data = rendered(agent)
+    assert data["entries"]["f3"]["kind"] == "dropped", "a dropped entry's sheet folds its record as a standing one's does"
+    assert re.search(r'never arrives.*<details class="rec">.*taken up as jarvis-retries', data["entries"]["f3"]["prev"], re.S)
+
 
 # A report in the shapes a run writes besides one `###` per entry: a top recommendation, a finding with no
 # area field, grouped bullets under a heading with no single id, and Dismissed lines that carry an id.
