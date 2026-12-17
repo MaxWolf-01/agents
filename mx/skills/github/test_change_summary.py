@@ -17,9 +17,9 @@ format contract, with the `artifact` scope put in for `chat`.
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -217,12 +217,12 @@ def test_a_failed_model_call_fails_with_its_reason(claude: Claude) -> None:
     assert "exited 3" in done.stderr and "rate limited" in done.stderr
 
 
-def test_no_claude_on_path_fails_with_its_reason(claude: Claude) -> None:
+def test_no_claude_on_path_fails_with_its_reason(claude: Claude, machine_tool: Callable[[str], str | None]) -> None:
     tools = claude.dir.parent / "tools"
     tools.mkdir()
     needs = subprocess.run([str(MODEL_RUNS), "needs"], capture_output=True, text=True, check=True).stdout.split()
     for tool in ("uv", "readlink", *needs):  # the shim's own, then those model-runs needs, and no claude
-        (tools / tool).symlink_to(shutil.which(tool))
+        (tools / tool).symlink_to(machine_tool(tool))
     claude.path = str(tools)
     done = run(claude)
     assert (done.returncode, done.stdout) == (1, "")
