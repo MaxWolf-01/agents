@@ -68,27 +68,39 @@ The one proposal to act on first, and why it wins the weighing.
 
 ## Findings and candidates
 
-Every finding and candidate, in the order of the weighing. A finding:
+Every finding and candidate, in the order of the weighing, each its own `###` entry. A finding:
 
-### F<n> <what the friction is, in plain words>
+### F<n> <what goes wrong, in plain words, read in one glance>
+
+**Problem**: what goes wrong, for whom, how often, and what it costs max, in two to four sentences.
+
+**Suggestion**: what to do about it, and what that deletes or narrows; numbered where it is several steps, in the order to take them.
+
+**Non-goals**: what the suggestion deliberately leaves alone, so a reader who meets that gap knows it was chosen.
+
+**Alternatives**: each other way to fix it worth naming, and why it lost.
+
+**Costs**: what the suggestion costs to build and to keep, and what it gives up.
+
+#### Evidence and references
 
 - **Lens**: max | agents | mechanism
 - **Area**: what it is about, a repo or the part of one, in a word or two (`dispatch`, `jarvis`, `hub`)
 - **State**: live | to take up, C<n> | taken up as <ticket> | fix landed <sha>, <date> | held | back since <date>
 - **Evidence**: two or three quotes, each `"<verbatim>"` (<source>, <date>)
 - **Cause**: what produces it, by path and line where it is a file (`mx/skills/dispatch/SKILL.md:42`), or the habit
-- **Proposal**: the fix at the cause: what it deletes or narrows, and where it lands (a deletion, a check, a line of the reviewer's baseline, a skill line, a tool)
-- **Weighing**: cost of the friction, upkeep of the fix, how often, how robust
+- **Where it lands**: each step of the suggestion by path and line (a deletion, a check, a line of the reviewer's baseline, a skill line, a tool)
+- **Weighing**: cost of the friction, how often, how robust the fix is
 - **History**: first seen <date>; held in the runs of <dates>; taken up as <ticket> <date>; landed <sha> <date>; held or back; answered C<n> <date>: <what the run did with it>
 - **Artefacts**, where one exists: each by its path from the agent repo's root (`show/<slug>/before-after.svg`); the page shows an image or a page in the entry's sheet and links anything else
 
-A candidate, what the lens pass proposes for the code, of any code lens, is `### A<n> <the change it proposes>`:
+A candidate, what the lens pass proposes for the code, of any code lens, is `### A<n> <the change it proposes>`, with the same five parts above its Evidence and references, which hold:
 
 - **Code lens**: the section of `stages/lens-pass.md`'s The code lenses it came from
-- **Area**, as a finding's
-- **Files**, **Problem** with its evidence, **Proposal** and **Weighing**, as a finding's; an architecture candidate carries `/mx:improve-codebase-architecture`'s fields beside them, its **Proposal** standing for the solution (benefits, invariant, dependency category, strength, impact, ADR conflict, related candidates)
+- **Area**, **State**, **Evidence**, **Where it lands**, **Weighing** and **History**, as a finding's
+- **Files**: the code the problem is in, by path and line
+- an architecture candidate's fields from `/mx:improve-codebase-architecture` beyond the five parts above (benefits, invariant, dependency category, strength, impact, ADR conflict, related candidates)
 - **Pointed at by**: the commits, proposed tickets, friction or corrections of max's that pointed the pass at it, each with its date
-- **State** and **History**, as a finding's
 
 ## Proposed tickets
 
@@ -108,6 +120,13 @@ Each finding or candidate max dismissed: id, title, a candidate's code lens, his
 ```
 
 A dropped finding leaves the report: the line in its run's changes that drops it is its last mention, and the `ids:` line keeps its number from being given again.
+
+## The top of an entry
+
+The five parts above an entry's Evidence and references are what max reads to rule on it, and he may read no further, so they are written for a reader who was not there: the problem first, short sentences, plain words, a concrete case where an abstract rule would leave him guessing, the voice `../domain-modelling/ADR-FORMAT.md` sets for an ADR.
+It names things by what they are: a path, a line, a session id, a sha or a ticket slug is a reference, and stands below.
+Another entry is named by what it is, its id in brackets after (the merge queue, A139).
+A part with nothing to say is left out, and the whole of the top, title included, fits in about 300 words.
 
 ## The run's changes
 
