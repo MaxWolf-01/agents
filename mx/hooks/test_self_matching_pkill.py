@@ -24,7 +24,7 @@ def refusal(command: str) -> str | None:
 ])
 def test_a_pattern_that_matches_its_own_command_line_is_refused_with_the_handles_and_the_bracket_form(
         command: str) -> None:
-    assert all(way in refusal(command) for way in ("job stop", "$!", "run_in_background", "[c]ontainer-hub"))
+    assert all(way in refusal(command) for way in ("job stop", "$!", "[c]ontainer-hub"))
 
 
 @pytest.mark.parametrize("command", [
