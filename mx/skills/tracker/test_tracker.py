@@ -25,7 +25,7 @@ import re
 import subprocess
 import sys
 import textwrap
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
@@ -3106,7 +3106,7 @@ def test_a_push_that_loses_the_race_every_round_gives_up_for_now_and_exits_1(mac
 
 
 def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
-        machines: tuple[Machine, Machine, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+        machines: tuple[Machine, Machine, Path], monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> None:
     """A captive portal answers nothing rather than refusing (`in_step.NETWORK_SECONDS`): the push is
     given up on once that long has passed, and the commit waits. The ssh that never answers sleeps
     well past the second this check allows it; git is killed at the second and the sleep left behind
@@ -3122,6 +3122,7 @@ def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
     said = run(laptop.code, "sync")
     assert said.code == 0 and "did not answer (no answer in 1s)" in said.err, said.said
     assert upstream(origin, "agent") == before
+    awaited("portal.invalid", kill=True)
 
 
 @pytest.mark.parametrize("branch, linked", [("scratch", True), ("ticket/lamp", False)])

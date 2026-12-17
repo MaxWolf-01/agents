@@ -20,7 +20,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -60,24 +59,18 @@ def agent(worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def end(worked_example: Path, monkeypatch: pytest.MonkeyPatch, attended: Path) -> Callable[[], list[dict]]:
+def end(worked_example: Path, monkeypatch: pytest.MonkeyPatch, attended: Path,
+        awaited: Callable[..., None]) -> Callable[[], list[dict]]:
     """End the session the way Claude Code does, and hand back the log's lines once the detached
-    commit has said what came of it. A session the hook starts no commit for has nothing to wait on.
-    A commit that never says fails the check."""
+    commit has ended. A commit still running after ten seconds fails the check."""
 
     def call() -> list[dict]:
         hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
                 "transcript_path": "", "hook_event_name": "SessionEnd"}
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
         end_hook.main()
-        deadline = time.monotonic() + 10
-        while True:
-            lines = [json.loads(line) for line in attended.read_text().splitlines()]
-            if not any(entry.get("why") == "commit started" for entry in lines) or any("committed" in entry for entry in lines):
-                return lines
-            if time.monotonic() > deadline:
-                pytest.fail(f"the detached commit logged nothing in ten seconds: {lines}")
-            time.sleep(0.05)
+        awaited(f"{end_hook.__file__} commit", within=10)
+        return [json.loads(line) for line in attended.read_text().splitlines()]
 
     return call
 

@@ -58,7 +58,7 @@ def sockets() -> Iterator[Path]:
 
 
 @pytest.fixture(autouse=True)
-def browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sockets: Path) -> Iterator[Path]:
+def browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sockets: Path, awaited: Callable[..., None]) -> Iterator[Path]:
     """An `xdg-open` first on PATH that appends each open it is asked for to the file handed back,
     so no check starts a browser, then says so down
     the pipe beside it. No hub answers on the socket the hook asks, so no check reaches one running
@@ -82,6 +82,7 @@ def browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sockets: Path) -> I
     # the pipe reads as empty between opens rather than as closed.
     ends = os.open(where / "landed", os.O_RDONLY | os.O_NONBLOCK), os.open(where / "landed", os.O_WRONLY)
     yield where / "opened"
+    awaited(str(where / "xdg-open"))
     for end in ends:
         os.close(end)
 
@@ -600,6 +601,7 @@ NO_BROWSER = {
 def test_a_host_that_cannot_open_the_page_still_renders_it_and_ends_the_turn(
     script: str | None, said: str, worked_example: Path, transcript: Path, capsys: pytest.CaptureFixture,
     run: Callable[[dict], None], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, attended: Path,
+    awaited: Callable[..., None],
 ) -> None:
     """The turn ends on the hook's own time, whatever the opener does after it starts, and the log
     says which of these it was."""
@@ -616,6 +618,7 @@ def test_a_host_that_cannot_open_the_page_still_renders_it_and_ends_the_turn(
     assert shown(capsys)
     assert "Round 3" in (worked_example / PAGE).read_text()
     assert said in logged(attended, "opened")[0]["opened"]
+    awaited(str(where), kill=True)
 
 
 # ---- the sessions it leaves alone, and the reply in the chat ----------------
