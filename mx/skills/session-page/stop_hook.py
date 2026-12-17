@@ -9,7 +9,8 @@ It reads the Stop hook JSON on stdin; `decide` answers with a Verb over the sess
 directory, and `main` applies it. A session's first turn that ends on a reply creates its
 directory, holding that reply as a chat turn, so every session someone sits at has a page from then
 on. The prose review of the turn's record ran when the agent wrote it (write_hook.py), unless the
-shell wrote it, and then it runs as the turn ends. A turn that ends, rather than being sent back,
+shell wrote it, and then it runs as the turn ends; a turn that wrote no record gets the same review
+of the chat message it ended on. A turn that ends, rather than being sent back,
 empties the live file its calls showed in while it ran (`live_hook.no_turn`).
 
 It leaves alone a session nobody reads the page of: DISPATCH_WORKLOG set (a dispatched worker), or
@@ -48,7 +49,7 @@ import turn_review  # noqa: E402
 from live_hook import no_turn  # noqa: E402
 from session_page import (  # noqa: E402
     PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline, left_alone,
-    open_questions, open_todos, read_session, read_stamped, write_page, make_session_directory, note_account, session_directory,
+    open_questions, open_todos, read_session, read_stamped, read_transcript, said as user_said, write_page, make_session_directory, note_account, session_directory,
     strip_tags, written_this_turn,
 )
 
@@ -88,6 +89,7 @@ UNRECORDED = (
 )
 UNCHECKED = f"Fix the record, then {END}, as you would have without this error."
 REVIEWED = "{findings}\nThe user does not see this review. Once the record is revised, " + f"{END}, as you would have without it."
+REPLIED = "{findings}\nThe user does not see this review. Once the reply is revised, end the turn on it."
 
 
 def decide(hook: dict, directory: Path | None) -> Decision:
@@ -106,6 +108,8 @@ def decide(hook: dict, directory: Path | None) -> Decision:
       What the checks and the review find is sent back, in one send-back with an answer to a
       ticket's question the ticket has not recorded; a turn the hook already continued is sent back
       for none of them, so it renders.
+    - A turn that wrote no record and ended on a reply gets that review of its reply
+      (`turn_review.feedback_on_reply`), sent back the same way.
     - Otherwise the page renders. Where this turn wrote no record and ended on a reply, the reply
       is written first as a chat turn (`session_page.CHAT`), which takes no
       number of the agent's records; `main` creates the session's directory for it where there is
@@ -138,6 +142,9 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     if turn is not None and not again and not turn_review.reviewed_since(session.id, session.began):
         if findings := turn_review.feedback_on(session, turn):
             said["review findings"] = REVIEWED.format(findings=findings)
+    if turn is None and reply and not again and not turn_review.reviewed_since(session.id, session.began):
+        if findings := turn_review.feedback_on_reply(session, reply, messages_this_turn(Path(hook["transcript_path"]), session)):
+            said["review findings"] = REPLIED.format(findings=findings)
     if said:
         return Decision("send back", " and ".join(said), "\n\n".join(said.values()))
     if turn is None and reply:
@@ -151,6 +158,15 @@ def decide(hook: dict, directory: Path | None) -> Decision:
         return Decision("render", "record not reviewed this turn", **rendered)
     turn_review.log(session.id, decision="turn end", **turn_review.as_read(session, turn))
     return Decision("render", "record reviewed this turn", **rendered)
+
+
+def messages_this_turn(transcript: Path, session: Session) -> tuple[str, ...]:
+    """What the user said since the turn began, which a reply with no record answers; their last message where the
+    transcript marks no turn's start."""
+    spoken = user_said(read_transcript(transcript))
+    if session.began is None:
+        return tuple(m for _, m in spoken[-1:])
+    return tuple(m for when, m in spoken if when >= session.began)
 
 
 def answered_for_tickets(session: Session) -> list[str]:
