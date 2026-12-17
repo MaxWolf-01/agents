@@ -1,3 +1,9 @@
+## 1.0.178
+
+- Retro entries read like a short RFC
+- Retro digest skips local commands
+- sembr keeps only its hint
+
 ## 1.0.177
 
 - docs(domain-modelling): ADRs shaped after Earendil's RFCs, superseded ones deleted
