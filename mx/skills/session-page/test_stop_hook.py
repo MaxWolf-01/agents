@@ -1097,6 +1097,66 @@ def test_the_records_as_the_turn_ended_are_logged_beside_their_review(
         "session_record": (worked_example / "session.md").read_text()}
 
 
+# ---- the review of a turn that ends in chat -----------------------------------
+
+REVIEW = turn_review.review  # the real one, which the autouse stub replaces
+# Replies to SPOKEN_AFTER, as a turn that wrote no record ends on them.
+HANDS_BACK = ("The second bank is the `Bank` at `ledger.py:12`, and its fixture now lives in `fixtures/bank2.json`. "
+              "The old copy at `fixtures/bank2.json.bak` can go; delete it whenever you like.")
+STATUS_LINE = "The second bank is the `Bank` at `ledger.py:12`; the first bank reads its balance from it."
+HANDED_BACK = {"rule": "57", "quote": "delete it whenever you like", "note": "delete it yourself"}
+
+
+def test_a_turn_that_ends_on_a_chat_reply_gets_the_review_a_record_does_and_is_sent_back_once(
+    worked_example: Path, unrecorded: Path, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agents-finish-what-their-tools-reach#P1: the reviewer reads the reply as the record under review, after every
+    record and the user's message it answers, and its finding goes back with the catalogue's rule (P2) before any chat
+    turn is written; the turn it continued records its revised reply without another review."""
+    prompts: dict[str, str] = {}
+
+    def reviewer(system: str, prompt: str, schema: dict = turn_review.SCHEMA, site: str = "turn-review") -> list[dict]:
+        prompts[site] = prompt
+        return [HANDED_BACK] if site == "turn-review" else []
+
+    monkeypatch.setattr(turn_review, "review", reviewer)
+    run(payload(worked_example, unrecorded, reply=HANDS_BACK))
+    said = said_back(capsys)
+    assert '- rule 57: "delete it whenever you like"' in said and "**Work handed back that the agent's own tools reach.**" in said
+    assert chats(worked_example) == []
+    prose = prompts["turn-review"]
+    answered = f"<user>\n{SPOKEN_AFTER['message']['content']}\n</user>\n<record>\n{HANDS_BACK}\n</record>"
+    assert prose.index(answered) > prose.rindex("</turn>")
+    assert prose.count("<turn>") == len(NUMBERED)
+    monkeypatch.setattr(turn_review, "review", unreachable)
+    run(payload(worked_example, unrecorded, reply="Deleted `fixtures/bank2.json.bak`.", stop_hook_active=True))
+    assert shown(capsys) == ""
+    [chat] = chats(worked_example)
+    assert "Deleted" in chat.read_text()
+
+
+@pytest.mark.full_path
+@pytest.mark.parametrize("reply, flagged", [(HANDS_BACK, True), (STATUS_LINE, False)], ids=["hands work back", "a status line"])
+def test_the_reviewer_flags_a_reply_that_hands_the_user_work_and_lets_a_status_line_through(
+    reply: str, flagged: bool, worked_example: Path, unrecorded: Path, tmp_path: Path, capsys: pytest.CaptureFixture,
+    run: Callable[[dict], None], monkeypatch: pytest.MonkeyPatch, attended: Path,
+) -> None:
+    """agents-finish-what-their-tools-reach's acceptance criteria, against the claude on PATH: a reply leaving the user
+    a file to delete whenever they like is sent back under rule 57 before the turn ends, and a plain status line is
+    sent back for nothing. Costs four model calls."""
+    if shutil.which("claude") is None:
+        pytest.skip("no claude on PATH")
+    monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
+    monkeypatch.setattr(turn_review, "review", REVIEW)
+    run(payload(worked_example, unrecorded, reply=reply))
+    if flagged:
+        assert "- rule 57: " in said_back(capsys)
+    else:
+        assert shown(capsys) == "" and len(chats(worked_example)) == 1
+        assert logged(attended, "decision")[-1]["decision"] == "clean", "the reviewer answered, rather than failing open"
+
+
 # ---- which turn a record belongs to ------------------------------------------
 
 # A message the user queues while the turn runs, after it wrote its record at 01:36 (with_write).
