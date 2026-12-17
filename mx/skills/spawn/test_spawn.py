@@ -5,6 +5,7 @@ job NAME with MX_SPAWNED and MX_ORIGIN_SESSION, --fork from the caller's session
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -164,3 +165,113 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
     spawn(stub, "c", "x", "--model", "opus", "--effort", "low", "--permission-mode", "plan")
     assert after(started(stub, 2)[0], "--permission-mode") == "plan"
 
+
+
+# Full-path checks: a real `claude` and the `job` on PATH, which has to be one that messages its agent (`job --help`,
+# Messages), from a dotfiles bin/ that holds Claude Code's shell beside it.
+
+from plugin_session import claude_shell  # noqa: E402
+from test_job_messages import Session, jobs, notice_in  # noqa: E402, F401  (jobs: the fixture)
+
+needs_job = pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")
+
+
+def real(tmp_path: Path, jobs: Path, **env: str) -> dict:
+    return {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "MX_SPAWNED", "MX_ORIGIN_SESSION"}
+            and not (k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN")} | {
+        "JOB_STATE_DIR": str(jobs), "SPAWN_STATE_DIR": str(tmp_path / "state"),
+        "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "CLAUDE_CODE_SHELL": str(claude_shell())} | env
+
+
+def logged_in(tmp_path: Path) -> Path:
+    """A directory whose `claude` is the real one, given the login token of this process where it has one: an
+    interactive Claude Code session keeps the token out of its shells, and a host logged in by it alone would leave
+    the subagent that session spawns logged out."""
+    shim = tmp_path / "logged-in"
+    shim.mkdir()
+    token = shim / "token"
+    token.write_text(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""))
+    token.chmod(0o600)
+    (shim / "claude").write_text(f'#!/bin/sh\n[ -s {token} ] && CLAUDE_CODE_OAUTH_TOKEN=$(cat {token}) && '
+                                 f'export CLAUDE_CODE_OAUTH_TOKEN\nexec {shutil.which("claude")} "$@"\n')
+    (shim / "claude").chmod(0o755)
+    return shim
+
+
+def spawned(env: dict, cwd: Path, *args: str) -> dict:
+    done = subprocess.run([str(SPAWN), *args, "--model", "sonnet", "--effort", "low", "--json"], capture_output=True,
+                          text=True, env=env, cwd=cwd, timeout=60)
+    assert done.returncode == 0, done.stderr
+    told = json.loads(done.stdout)
+    waited = subprocess.run(["job", "wait", told["name"], "--deadline", "400"], capture_output=True, text=True,
+                            env=env, timeout=420)
+    assert waited.returncode == 0, waited.stdout
+    return told
+
+
+@pytest.mark.full_path
+@needs_job
+def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_and_remembers_when_continued(
+        tmp_path: Path, jobs: Path) -> None:
+    env = real(tmp_path, jobs, CLAUDE_CODE_SESSION_ID=CALLER)
+    told = spawned(env, tmp_path, "real-first", "Run `sleep 35; echo slept-$MX_SPAWNED` with Bash, then "
+                   "`echo origin-$MX_ORIGIN_SESSION`. Your report holds the codeword apricot and what each printed.")
+    report = Path(told["report"]).read_text()
+    assert "apricot" in report and "slept-1" in report, "the long call ran in place: its output came back"
+    assert f"origin-{CALLER}" in report
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+    first = next(json.loads(line) for line in next(config.glob(f"projects/*/{told['session']}.jsonl")).open()
+                 if '"entrypoint"' in line)
+    assert first["entrypoint"].startswith("sdk"), "the hub makes no unit of a session with an sdk entrypoint"
+
+    again = spawned(env, tmp_path, "--continue", "real-first", "Which codeword did your first report hold? "
+                    "This report holds it.")
+    assert "apricot" in Path(again["report"]).read_text().lower()
+
+
+@pytest.mark.full_path
+@needs_job
+def test_a_real_fork_answers_from_its_callers_conversation(tmp_path: Path, jobs: Path) -> None:
+    env = real(tmp_path, jobs)
+    caller = "a1b2c3d4-0000-4000-8000-0123456789ab"
+    said = subprocess.run(["claude", "-p", "--setting-sources", "", "--strict-mcp-config", "--model", "sonnet",
+                           "--session-id", caller, "Remember the codeword quince. Reply with one word: ok."],
+                          capture_output=True, text=True, env=env, cwd=tmp_path, timeout=300, stdin=subprocess.DEVNULL)
+    assert said.returncode == 0, said.stderr
+    told = spawned(env | {"CLAUDE_CODE_SESSION_ID": caller}, tmp_path, "--fork", "real-fork",
+                   "Which codeword were you asked to remember? Your report holds it.")
+    assert "quince" in Path(told["report"]).read_text().lower()
+
+
+@pytest.mark.full_path
+def test_a_session_on_the_user_settings_has_no_agent_tool(tmp_path: Path) -> None:
+    deny = json.loads((MX.parent / "claude/settings.json").read_text())["permissions"]["deny"]
+    ran = subprocess.run(["claude", "-p", "--setting-sources", "", "--strict-mcp-config", "--model", "sonnet",
+                          "--settings", json.dumps({"permissions": {"deny": deny}}), "--output-format", "stream-json",
+                          "--verbose", "Reply with one word: ok."],
+                         capture_output=True, text=True, cwd=tmp_path, timeout=300, stdin=subprocess.DEVNULL,
+                         env={k: v for k, v in os.environ.items() if k != "CLAUDECODE"})
+    init = next(e for e in map(json.loads, ran.stdout.splitlines()) if e.get("subtype") == "init")
+    assert "Read" in init["tools"] and not {"Agent", "Task"} & set(init["tools"]), init["tools"]
+
+
+@pytest.mark.full_path
+@needs_job
+def test_an_interactive_session_spawns_a_subagent_and_hears_once_when_it_ends(tmp_path: Path, jobs: Path) -> None:
+    state = tmp_path / "state"
+    s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash",
+                env={"SPAWN_STATE_DIR": str(state), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"),
+                     "PATH": f"{logged_in(tmp_path)}:{os.environ['PATH']}"})
+    try:
+        s.turn("Run exactly this Bash command and no other: `spawn heard 'Your report holds the word fig.' --model "
+               "sonnet --effort low`. Then reply with one word, and stop.")
+        at = s.until(lambda: notice_in(s.lines(), "heard"), 400, "the subagent's end notice", "heard")
+        returned = next(n for n, line in enumerate(s.lines()) if '"tool_result"' in line and "spawned heard" in line)
+        assert returned < at, "spawn returned, with its report's path, before its subagent ended"
+        assert "ended with exit 0" in s.lines()[at], (jobs / "heard" / "log").read_text()
+        assert "fig" in (state / "heard" / "1" / "report.md").read_text().lower()
+        s.until(s.idle, 300, "the turn the notice woke to end")
+        told = [line for line in s.lines() if json.loads(line).get("type") == "user" and "Job heard ended" in line]
+        assert len(told) == 1, "one message for one subagent"
+    finally:
+        s.close()
