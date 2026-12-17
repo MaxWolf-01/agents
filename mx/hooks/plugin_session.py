@@ -37,14 +37,11 @@ def settings_env() -> dict:
 
 
 def claude_shell() -> Path | None:
-    """Claude Code's shell that moves a long Bash call to `job`, from the dotfiles bin/ the `job` on PATH is in, when
-    that `job` has `call`: dotfiles and mx are released apart."""
+    """Claude Code's shell that moves a long Bash call to `job`, from the dotfiles bin/ the `job` on PATH is in, where
+    that bin/ has one: dotfiles and mx are released apart."""
     job = shutil.which("job")
-    if not job or "job call <name> [--within SECS] [--as TEXT]" not in subprocess.run(
-            [job, "--help"], capture_output=True, text=True).stdout:
-        return None
-    shell = Path(job).parent / "claude-shell" / "bash"
-    return shell if shell.exists() else None
+    shell = job and Path(job).parent / "claude-shell" / "bash"
+    return shell if shell and shell.exists() else None
 
 
 def unspawned(env: dict) -> dict:
@@ -71,5 +68,4 @@ def logged_job(tmp_path: Path) -> tuple[str, Path]:
     (tmp_path / "logged" / "job").write_text(f'#!/bin/sh\n[ "$1" = call ] && printf \'%s\\n\' "$6" >> {log}\n'
                                              f'exec {real} "$@"\n')
     (tmp_path / "logged" / "job").chmod(0o755)
-    (tmp_path / "logged" / "claude-pane").symlink_to(real.parent / "claude-pane")
     return f"{tmp_path / 'logged'}:{os.environ['PATH']}", log
