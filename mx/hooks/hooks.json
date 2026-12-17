@@ -26,16 +26,6 @@
             "timeout": 60
           }
         ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/long_outputs.py",
-            "timeout": 10
-          }
-        ]
       }
     ],
     "UserPromptSubmit": [
