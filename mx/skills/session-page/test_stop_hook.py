@@ -1103,7 +1103,7 @@ REVIEW = turn_review.review  # the real one, which the autouse stub replaces
 # Replies to SPOKEN_AFTER, as a turn that wrote no record ends on them.
 HANDS_BACK = ("The second bank is the `Bank` at `ledger.py:12`, and its fixture now lives in `fixtures/bank2.json`. "
               "The old copy at `fixtures/bank2.json.bak` can go; delete it whenever you like.")
-STATUS_LINE = "The second bank is the `Bank` at `ledger.py:12`; the first bank reads its balance from it."
+STATUS_LINE = "The second bank holds the savings balance, and the first bank reads its total from it."
 HANDED_BACK = {"rule": "57", "quote": "delete it whenever you like", "note": "delete it yourself"}
 
 
