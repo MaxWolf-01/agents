@@ -273,6 +273,29 @@ def test_an_artefact_an_entry_names_is_embedded_where_it_is_an_image_or_a_page_a
         {"href": "https://example.org/a.png", "name": "https://example.org/a.png", "how": "img"}]
 
 
+def test_an_entry_opens_on_its_plain_top_with_its_evidence_and_references_folded_under_it(agent: Path) -> None:
+    (agent / "retro/report.md").write_text(SECOND.replace(
+        "### F3 Jarvis loses messages\n\n- **Lens**: max\n- **Area**: jarvis\n- **State**: live\n",
+        "### F3 Jarvis loses messages\n\n**Problem**: a message sent at night never arrives.\n\n"
+        "**Suggestion**: retry once.\n\n#### Evidence and references\n\n"
+        "- **Lens**: max\n- **Area**: jarvis\n- **State**: taken up as jarvis-retries\n"
+        "- **Artefacts**: `show/jarvis/lost.svg`\n", 1))
+    page, data = rendered(agent)
+    entry = re.search(r'<section class="entry" id="full-f3">(.*?)</section>', page, re.S).group(1)
+    top, _, folded = entry.partition('<details class="rec">')
+    assert "never arrives" in top and "retry once" in top and "taken up" not in top
+    assert folded.startswith("<summary>Evidence and references</summary>") and "taken up as jarvis-retries" in folded
+    assert re.search(r'data-a="f3" data-area="jarvis" data-state="taken up"', page)
+    assert data["entries"]["f3"]["art"][0]["name"] == "show/jarvis/lost.svg"
+
+    commit(agent, {"retro/report.md": (agent / "retro/report.md").read_text()}, "retro: the second run",
+           datetime(2026, 10, 19, 3, tzinfo=UTC))
+    (agent / "retro/report.md").write_text(SECOND.split("### F3")[0])
+    _, data = rendered(agent)
+    assert data["entries"]["f3"]["kind"] == "dropped", "a dropped entry's sheet folds its record as a standing one's does"
+    assert re.search(r'never arrives.*<details class="rec">.*taken up as jarvis-retries', data["entries"]["f3"]["prev"], re.S)
+
+
 # A report in the shapes a run writes besides one `###` per entry: a top recommendation, a finding with no
 # area field, grouped bullets under a heading with no single id, and Dismissed lines that carry an id.
 GROUPED_FIRST = """# Workflow retro: agents
