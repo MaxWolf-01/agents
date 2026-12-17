@@ -30,10 +30,10 @@ def claude_p(prompt: str, env: dict, cwd: Path,
 
 
 def settings_env() -> dict:
-    """The env of the user settings, with the shell they name taken from beside the `job` on PATH, where it is."""
+    """The env of the user settings, with the shell they name taken from beside the `job` on PATH, and bash where
+    there is none: the settings name the shell by a path on max's machines."""
     env = json.loads((MX.parent / "claude" / "settings.json").read_text())["env"]
-    shell = claude_shell()
-    return env | {"CLAUDE_CODE_SHELL": str(shell)} if shell else env
+    return env | {"CLAUDE_CODE_SHELL": str(claude_shell() or "bash")}
 
 
 def claude_shell() -> Path | None:
@@ -65,7 +65,8 @@ def logged_job(tmp_path: Path) -> tuple[str, Path]:
     real = Path(shutil.which("job"))
     (tmp_path / "logged").mkdir()
     log = tmp_path / "logged" / "calls"
-    (tmp_path / "logged" / "job").write_text(f'#!/bin/sh\n[ "$1" = call ] && printf \'%s\\n\' "$6" >> {log}\n'
-                                             f'exec {real} "$@"\n')
+    (tmp_path / "logged" / "job").write_text(
+        f'#!/bin/sh\n[ "$1" = call ] && for a; do [ "$as" = 1 ] && printf \'%s\\n\' "$a" >> {log}; '
+        f'[ "$a" = --as ] && as=1 || as=; done\nexec {real} "$@"\n')
     (tmp_path / "logged" / "job").chmod(0o755)
     return f"{tmp_path / 'logged'}:{os.environ['PATH']}", log

@@ -57,14 +57,14 @@ def test_a_call_past_30s_comes_back_as_a_job_and_a_wait_on_it_blocks_to_its_end(
     lines, _ = claude_p(
         "Run these Bash commands one per response, each after the one before has returned, exactly as written and "
         "without a timeout parameter: "
-        "`cd sub`, then `pwd`, then `sleep 40; echo slept-40`. If the last one comes back still running, run the "
+        "`cd sub`, then `pwd`, then `sleep 75; echo slept-75`. If the last one comes back still running, run the "
         "`job wait` command its result names, once, exactly as named. Then reply with one line.",
         unspawned(jobs), tmp_path)
     said = bash_results(lines)
     assert said[1] == ("pwd", str(tmp_path / "sub")), said
-    assert said[2][0] == "sleep 40; echo slept-40" and "is still running after 30s" in said[2][1], said
+    assert said[2][0] == "sleep 75; echo slept-75" and "is still running after 30s" in said[2][1], said
     waited = [r for c, r in said[3:] if c.startswith("job wait sleep-")]
-    assert waited and waited[0].startswith("done  exit=0") and "slept-40" in waited[0], said
+    assert waited and waited[0].startswith("done  exit=0") and "slept-75" in waited[0], said
 
 
 def test_a_spawned_session_blocks_on_a_150s_command_to_its_end(jobs: dict, tmp_path: Path) -> None:
