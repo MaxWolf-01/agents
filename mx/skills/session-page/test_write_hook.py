@@ -532,6 +532,62 @@ def test_a_ticket_question_written_like_the_sessions_own_goes_back_saying_it_liv
     assert answer.startswith(f"{record}:{line}: ") and said in answer
 
 
+# ---- a record written through the shell --------------------------------------
+
+
+def ran(directory: Path, transcript: Path) -> dict:
+    """The PostToolUse JSON of a shell command of the session's, which names no file."""
+    return {
+        "session_id": directory.name,
+        "cwd": str(project_of(directory)),
+        "transcript_path": str(transcript),
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "cat > \"$dir/turns/05.md\" <<'EOF' ..."},
+        "tool_use_id": "toolu_Bash",
+    }
+
+
+def test_a_record_written_through_the_shell_is_parsed_on_the_command_that_wrote_it(
+    worked_example: Path, unrecorded: Path, run: Callable[[dict], str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """session-page-pairs-a-record-however-it-was-written D2: the reader's error comes back from
+    the shell command as it would from a Write."""
+    monkeypatch.setattr(turn_review, "review", unreachable)
+    record = worked_example / "turns" / "05.md"
+    record.write_text("no frontmatter\n")
+    assert run(ran(worked_example, unrecorded)).startswith(f"{record}:1: ")
+
+
+def test_a_record_written_through_the_shell_is_reviewed_once_as_one_written_with_write_is(
+    worked_example: Path, unrecorded: Path, run: Callable[[dict], str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """session-page-pairs-a-record-however-it-was-written D2: the review's findings come back from
+    the command that wrote the record, and the commands after it are parsed and not reviewed again."""
+    monkeypatch.setattr(turn_review, "review", reviewer(finding("pivotal")))
+    record = worked_example / "turns" / "05.md"
+    record.write_text(PIVOTAL_05)
+    said = run(ran(worked_example, unrecorded))
+    assert '"pivotal"' in said and END in said
+    monkeypatch.setattr(turn_review, "review", unreachable)
+    record.write_text(record.read_text().replace(" pivotal", ""))
+    assert run(ran(worked_example, unrecorded)) == ""
+
+
+def test_a_shell_command_after_which_no_record_is_newer_than_the_page_reads_nothing(
+    worked_example: Path, unrecorded: Path, stale_page: str, run: Callable[[dict], str], monkeypatch: pytest.MonkeyPatch,
+    attended: Path,
+) -> None:
+    """session-page-pairs-a-record-however-it-was-written D2: a command that touched no record stops
+    at the records' times, before anything is read or logged, broken records or not."""
+    monkeypatch.setattr(turn_review, "review", unreachable)
+    monkeypatch.setattr(session_page, "read_session", unreachable)
+    (worked_example / PAGE).write_text(stale_page)
+    assert run(ran(worked_example, unrecorded)) == ""
+    assert logged(attended, "verb") == []
+    assert run(ran(worked_example.parent / "0f0e0d0c-0000-0000-0000-000000000000", unrecorded)) == ""
+
+
 # ---- what it leaves alone ---------------------------------------------------
 
 

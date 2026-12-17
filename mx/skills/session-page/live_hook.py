@@ -46,14 +46,19 @@ from steps import Step, result_text, shown  # noqa: E402
 LIVE = "live-calls.js"
 PREFIX = "window.liveCalls = "
 PAGES = "session-pages"  # session_page.PAGES, which this does not import: it costs a third of a second
+PAGE = "index.html"  # the rendered page, in the session's own directory
+
+
+def directory_of(session: str) -> Path:
+    """The session's directory, as `session_page.session_directory` finds it once it exists."""
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / PAGES / session
 
 
 def main() -> None:
     hook = json.load(sys.stdin)
     if hook.get("agent_id"):
         return
-    account = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    directory = account / PAGES / hook["session_id"]
+    directory = directory_of(hook["session_id"])
     if not directory.is_dir():
         return
     with locked(directory):

@@ -61,10 +61,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 import tracker  # noqa: E402  finds the agent repo a session's directory is in, as `tracker root` does
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from steps import Spent, Step, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
-from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
+from live_hook import LIVE, PAGE  # noqa: E402  the turn under way's tool calls, which the log polls; the rendered page
 from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
-PAGE = "index.html"  # the rendered page, in the session's own directory
 # The turns' tool calls, beside the page as a script setting `window.toolCalls`, which the page
 # loads only once its log is first opened, so the page's own size never grows with them.
 # The turn under way's, which no render holds, are the live hook's (`live_hook.LIVE`).
@@ -740,17 +739,23 @@ STAMP = "written"
 def stamp_written(session: "Session") -> list[Path]:
     """Stamp `written` into each record that changed since this turn began and has no write time
     yet, from its modification time; the records stamped. A record with a time keeps it."""
-    if session.began is None:
-        return []
     stamped = []
-    for turn in session.turns:
-        changed = datetime.fromtimestamp(turn.path.stat().st_mtime, UTC)
-        if turn.written is None and changed > session.began:
+    for turn, changed in changed_this_turn(session):
+        if turn.written is None:
             text = turn.path.read_text()
             end = text.index("\n---\n", 3) + 1
             turn.path.write_text(f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
             stamped.append(turn.path)
     return stamped
+
+
+def changed_this_turn(session: "Session") -> list[tuple["Turn", datetime]]:
+    """Each turn record whose file changed since this turn began, with when it last changed. None
+    with no turn begun yet."""
+    if session.began is None:
+        return []
+    changed = [(t, datetime.fromtimestamp(t.path.stat().st_mtime, UTC)) for t in session.turns]
+    return [(t, at) for t, at in changed if at > session.began]
 
 
 def read_stamped(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":

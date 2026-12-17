@@ -5,9 +5,11 @@
 # ///
 """PostToolUse hook: what writing a session record does while the turn still runs.
 
-It reads the PostToolUse JSON of a Write, Edit or MultiEdit on stdin; `decide` answers with a
-Decision over the session's own directory, and `main` hands its reason to the agent as added
-context. The agent fixes the record before the turn ends, so the turn never ends on a report of the
+It reads the PostToolUse JSON of a Write, Edit, MultiEdit or Bash call on stdin; `decide` answers
+with a Decision over the session's own directory, and `main` hands its reason to the agent as added
+context. A Bash call counts as writing each turn record whose file changed since the turn began,
+and the record it writes gets its write time stamped (`session_page.stamp_written`), so a record
+written through the shell is checked and reviewed as one written with Write is. The agent fixes the record before the turn ends, so the turn never ends on a report of the
 fix.
 
 - A write that leaves a record of the session unparseable is sent back with the reader's error,
@@ -28,7 +30,9 @@ hook reads the transcript as though it ended on the call it was given; the page 
 the user's messages by that call.
 
 It leaves alone the sessions the Stop hook does, and every write outside this session's directory,
-which it tells from the path alone: it runs on every file edit of every session. Each decision on a
+which it tells from the path alone: it runs on every file edit of every session. It runs on every
+shell command too, and leaves alone one after which no turn record is newer than the page, which
+it tells from the files' times alone (`record_changed`). Each decision on a
 record is one JSON line in `turn_review.LOG`.
 """
 
@@ -41,8 +45,10 @@ from typing import Literal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# The modules beside this one cost a third of a second to import, so they are imported where they
-# are used, past the check in `main` that a write outside the session's directory stops at.
+from live_hook import PAGE, directory_of  # noqa: E402  cheap: the live hook imports on every tool call
+
+# The other modules beside this one cost a third of a second to import, so they are imported where
+# they are used, past the check in `main` that a write outside the session's directory stops at.
 
 
 @dataclass(frozen=True)
@@ -62,33 +68,42 @@ MOVED = ("{written} is in the agent repo, where session records went before mx k
 def decide(hook: dict, directory: Path | None) -> Decision:
     """What to tell the agent after the write the hook JSON describes, over the session directory."""
     import turn_review
-    from session_page import SESSIONS, RecordError, agent_repo_of, check_current_forms, check_links, check_references, check_ticket_questions, left_alone, read_session, written_this_turn
+    from session_page import (
+        SESSIONS, RecordError, agent_repo_of, changed_this_turn, check_current_forms, check_links, check_references,
+        check_ticket_questions, left_alone, read_stamped, written_this_turn,
+    )
     from stop_hook import END
 
     if unread := left_alone():
         return Decision("allow", unread)
     if directory is None:
         return Decision("allow", "no project with an agent repo")
-    written = Path(hook["cwd"], hook["tool_input"]["file_path"]).resolve()
-    if written.parent not in (directory.resolve(), directory.resolve() / "turns"):
-        agent = agent_repo_of(directory)
-        if agent and written.is_relative_to((agent / SESSIONS.name / directory.name).resolve()):
-            return Decision("send back", "record written where records went before", MOVED.format(written=written, directory=directory))
-        return Decision("allow", "no record of this session")
-    call = {"type": "assistant", "timestamp": datetime.now(UTC).isoformat(),
-            "message": {"content": [{"type": "tool_use", "name": hook["tool_name"], "input": hook["tool_input"]}]}}
+    pending: tuple[dict, ...] = ()
+    if hook["tool_name"] != "Bash":
+        written = Path(hook["cwd"], hook["tool_input"]["file_path"]).resolve()
+        if written.parent not in (directory.resolve(), directory.resolve() / "turns"):
+            agent = agent_repo_of(directory)
+            if agent and written.is_relative_to((agent / SESSIONS.name / directory.name).resolve()):
+                return Decision("send back", "record written where records went before", MOVED.format(written=written, directory=directory))
+            return Decision("allow", "no record of this session")
+        pending = ({"type": "assistant", "timestamp": datetime.now(UTC).isoformat(),
+                    "message": {"content": [{"type": "tool_use", "name": hook["tool_name"], "input": hook["tool_input"]}]}},)
     try:
-        session = read_session(directory, Path(hook["transcript_path"]), pending=(call,))
+        session = read_stamped(directory, Path(hook["transcript_path"]), pending)
     except RecordError as e:
         return Decision("send back", "record does not parse", f"{e}\nFix the record and carry on with the turn; then {END}, as you would have without this error.")
-    if written.parent == directory.resolve() / "turns":
-        try:
-            check_references(written)
-        except RecordError as e:
-            return Decision("send back", "reference in words", f"{e}\nFix the record and carry on with the turn; then {END}, as you would have without this error.")
+    changed = {written} if pending else {t.path.resolve() for t, _ in changed_this_turn(session)}
+    if not changed:
+        return Decision("allow", "no record changed")
+    for path in sorted(changed):
+        if path.parent == directory.resolve() / "turns":
+            try:
+                check_references(path)
+            except RecordError as e:
+                return Decision("send back", "reference in words", f"{e}\nFix the record and carry on with the turn; then {END}, as you would have without this error.")
     if (turn := written_this_turn(session)) is None:
         return Decision("allow", "records parse")
-    if turn.path.resolve() == written:
+    if turn.path.resolve() in changed:
         try:
             check_current_forms(turn.path)
             check_ticket_questions(session.root, turn)
@@ -103,16 +118,29 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     return Decision("allow", "review found nothing")
 
 
+def record_changed(directory: Path) -> bool:
+    """Whether a turn record in the session's directory is newer than its page, as one a shell
+    command wrote this turn is: the page renders as each turn ends."""
+    try:
+        rendered = (directory / PAGE).stat().st_mtime
+    except FileNotFoundError:
+        rendered = 0
+    return any(record.stat().st_mtime > rendered for record in (directory / "turns").glob("[0-9]*.md"))
+
+
 def main() -> None:
     hook = json.load(sys.stdin)
-    if hook["session_id"] not in Path(hook["tool_input"]["file_path"]).parts:
+    if hook["tool_name"] == "Bash":
+        if not record_changed(directory_of(hook["session_id"])):
+            return
+    elif hook["session_id"] not in Path(hook["tool_input"]["file_path"]).parts:
         return
     import turn_review
     from session_page import session_directory
 
     directory = session_directory(Path(hook["cwd"]), hook["session_id"])
     decision = decide(hook, directory)
-    turn_review.log(hook["session_id"], verb=decision.verb, why=decision.why, tool=hook["tool_name"], path=hook["tool_input"]["file_path"])
+    turn_review.log(hook["session_id"], verb=decision.verb, why=decision.why, tool=hook["tool_name"], path=hook["tool_input"].get("file_path"))
     if decision.verb == "send back":
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": decision.reason}}))
 
