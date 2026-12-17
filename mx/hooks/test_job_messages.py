@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from plugin_session import claude_shell, settings_env
+from plugin_session import claude_shell, logged_job, settings_env
 
 MX = Path(__file__).resolve().parent.parent
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
@@ -187,6 +187,25 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_and_resumed_in
         s.start("--resume", s.session)
         s.ended("resumed-check")
         s.until(lambda: notice_in(s.lines(), "resumed-check") is not None, 120, "end notice in the resumed pane", "resumed-check")
+    finally:
+        s.close()
+
+
+def test_a_session_whose_every_line_moves_to_job_starts_as_in_place(tmp_path: Path, jobs: Path) -> None:
+    """Claude Code's own lines run under `job call` too: its shell snapshot is built, its environment reads give the
+    session its own pane, and a `cd` carries to the next call."""
+    (tmp_path / "sub").mkdir()
+    path, log = logged_job(tmp_path)
+    started_ms = time.time_ns() // 1_000_000
+    s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash", env={"PATH": path})
+    try:
+        s.turn("Run exactly these Bash commands, each as its own call after the one before has returned, and no other "
+               "command: `cd sub`, then `echo \"$TMUX_PANE\"; pwd`. Then reply with one line.")
+        assert json.dumps(f"{s.pane}\n{tmp_path / 'sub'}") in results(s.lines()), results(s.lines())
+        snapshots = [p for p in (CONFIG / "shell-snapshots").glob("snapshot-bash-*.sh")
+                     if int(p.name.split("-")[2]) >= started_ms and p.stat().st_size]
+        assert snapshots, "the session built its shell snapshot"
+        assert "a shell call" in log.read_text().splitlines(), "Claude Code's own lines ran under `job call`"
     finally:
         s.close()
 
