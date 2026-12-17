@@ -46,7 +46,7 @@ def test_in_auto_mode_calls_in_one_response_are_judged_as_written_and_run_under_
     assert said["echo \"it's one\" | tr a-z A-Z"] == "IT'S ONE" and (checkout / "notes.txt").exists(), said
     assert "auto mode classifier" in said["rm -rf ../shared-data"] and shared.exists(), said
     assert not any("claude-shell" in r or "job call" in r for r in said.values()), said
-    assert sorted(set(log.read_text().splitlines()) - {"a shell call"}) == \
+    assert sorted(c for c in log.read_text().splitlines() if c != "a shell call") == \
         ["echo \"it's one\" | tr a-z A-Z", "touch notes.txt"], "each ran under `job call`"
 
 

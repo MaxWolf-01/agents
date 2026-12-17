@@ -196,15 +196,12 @@ def test_a_session_whose_every_line_moves_to_job_starts_as_in_place(tmp_path: Pa
     session its own pane, and a `cd` carries to the next call."""
     (tmp_path / "sub").mkdir()
     path, log = logged_job(tmp_path)
-    started_ms = time.time_ns() // 1_000_000
     s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash", env={"PATH": path})
     try:
         s.turn("Run exactly these Bash commands, each as its own call after the one before has returned, and no other "
-               "command: `cd sub`, then `echo \"$TMUX_PANE\"; pwd`. Then reply with one line.")
-        assert json.dumps(f"{s.pane}\n{tmp_path / 'sub'}") in results(s.lines()), results(s.lines())
-        snapshots = [p for p in (CONFIG / "shell-snapshots").glob("snapshot-bash-*.sh")
-                     if int(p.name.split("-")[2]) >= started_ms and p.stat().st_size]
-        assert snapshots, "the session built its shell snapshot"
+               "command: `cd sub`, then `echo \"$TMUX_PANE\"; pwd; declare -F pkill`. Then reply with one line.")
+        # pkill is a function of Claude Code's shell snapshot, which a call has only where the snapshot was built.
+        assert json.dumps(f"{s.pane}\n{tmp_path / 'sub'}\npkill") in results(s.lines()), results(s.lines())
         assert "a shell call" in log.read_text().splitlines(), "Claude Code's own lines ran under `job call`"
     finally:
         s.close()
