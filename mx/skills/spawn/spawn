@@ -20,8 +20,8 @@ A run's directory is $SPAWN_STATE_DIR/NAME/N (default ~/.local/state/spawn), N c
 
 The subagent reads the project's settings and none of the user's, loads the mx plugin this script belongs to, and has
 no Agent tool. It runs with MX_SPAWNED=1, so its long calls run in place, and MX_ORIGIN_SESSION, the session the
-user talks to, which a spawned caller passes on. Its permission mode is auto, or bypassPermissions where ~/HOST.md's front matter says
-`isolated: true`. Every run goes through `model-runs run --site spawn`.
+user talks to, which a spawned caller passes on. Its permission mode is auto, or bypassPermissions where ~/HOST.md's front matter says `isolated:
+true`. Every run goes through `model-runs run --site spawn`.
 
 JSON schema (--json):
 
