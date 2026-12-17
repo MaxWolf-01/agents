@@ -111,7 +111,7 @@ PAGE_PATH = f"{qualified.RETRO}/report.html"
 COMMENTS_PATH = f"{qualified.RETRO}/report.html.state.json"  # the container hub writes it as max comments on the page
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
 TRACKER = HERE.parent / "tracker" / "tracker.py"
-TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis files for max's comments that took an entry up
+TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for max's take-ups
 HV = "hv"  # the hypervisor's command, which a run tells of the tickets it filed
 AUTO_MODE_CRITIQUE = HERE / "auto_mode_critique.py"
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
@@ -467,7 +467,7 @@ def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) ->
         return f"exited {process.returncode}"
     if left := missing(stage, run):
         return f"left out {', '.join(left)}"
-    if wrong := unfinished(stage, run):
+    if stage.check and (wrong := stage.check(run)):
         return f"wrote what fails its check: {'; '.join(wrong)}"
     return ""
 
