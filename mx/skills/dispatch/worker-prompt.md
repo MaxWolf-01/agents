@@ -92,6 +92,8 @@ You work alone in your own checkout or worktree; nobody else commits into it. Co
 
 `job` (`/mx:tmux`) runs a long command in tmux and tells you how it ended. Read `job --help` before your first one. Use it for any command that might not come back on its own: a suite, a build, anything over the network, anything waiting on another process. `job wait --deadline <secs>` ends the wait whatever the command is doing. Start a command that takes more than a few seconds in the background and do other work while it runs, then wait on it before your turn ends.
 
+`spawn` (`spawn --help`) starts a subagent, a `claude -p` session running as a job whose answer is a report file; `spawn --fork` starts one from this conversation, for a task that needs its context.
+
 When the whole of a file matters (a paper, a book, a long code file), read all of it, however many calls that takes: a read that comes back cut short is a reason to read on, never to stop. The Read tool reads it in one call with `allow_large: true`.
 
 A stuck browser is killed with `browsers kill`, which takes the browsers your run's checks launched and leaves the other runs' on this host; a browser matched by name (`pkill chromium`) is every run's (`browsers --help`).
