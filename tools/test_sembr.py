@@ -33,8 +33,8 @@ def test_a_line_holds_two_sentences_where_one_ends_and_the_next_begins() -> None
 
 
 def test_frontmatter_code_and_headings_hold_no_flagged_line() -> None:
-    text = "---\na: One. Two.\n---\n\n# A. Heading\n\n```\nOne. Two.\n```\n\n| A. B |\n| - |\n\nBody. Two.\n"
-    assert sembr.flagged("x.md", text) == [(14, "two sentences")]
+    text = "---\na: One. Two.\n\nb: c\n---\n\n# A. Heading\n\n```\nOne. Two.\n```\n\n| A. B |\n| - |\n\nBody. Two.\n"
+    assert sembr.flagged("x.md", text) == [(16, "two sentences")]
 
 
 def test_a_docstring_holds_two_sentences_only_where_tyro_would_join_them_again() -> (
@@ -136,7 +136,8 @@ def test_an_excluded_file_is_never_hinted_at(prefix: str, tmp_path: Path) -> Non
 def test_the_tool_writes_no_file_it_is_handed(tmp_path: Path) -> None:
     repo = scratch_repo(tmp_path)
     (repo / "notes.md").write_text("One. Two.\n")
-    assert run(["tools/sembr.py", "notes.md"], repo).returncode != 0
+    out = run(["tools/sembr.py", "notes.md"], repo)
+    assert (out.returncode, "notes.md" in out.stderr) == (2, True)
     assert (repo / "notes.md").read_text() == "One. Two.\n"
 
 
