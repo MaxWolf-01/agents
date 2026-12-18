@@ -6,11 +6,12 @@ Only the standard library, since the live hook imports this on every tool call.
 
 import json
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
-from transcripts import SHELLS, WRITES
+from transcripts import SHELLS, WRITES, from_agy_tool, from_the_end
 
 # What an event is to a hook, whatever the base harness calls it. `calls done` gives calls their results; an event
 # no hook tells apart by its kind has none.
@@ -59,7 +60,7 @@ class Event(Protocol):
 
 
 def read(hook: dict) -> Event:
-    return ClaudeCode(hook)
+    return Antigravity(hook) if "conversationId" in hook else ClaudeCode(hook)
 
 
 class ClaudeCode:
@@ -99,6 +100,84 @@ class ClaudeCode:
             print(json.dumps(said))
 
 
+class Antigravity:
+    """Antigravity fires PreInvocation and PostInvocation around every call of the model and has no event for a turn's
+    end or a compaction: both are read off the transcript. `agy_when.py` keeps the hooks that want those two from
+    running on the rest."""
+
+    def __init__(self, hook: dict):
+        self.hook = hook
+        self.name = hook["hookEventName"]
+
+    session = property(lambda self: self.hook["rootConversationId"])
+    cwd = property(lambda self: Path(self.hook["cwd"]))
+    prompt = property(lambda self: self.hook["lastUserInput"])
+
+    @property
+    def kind(self) -> Kind:
+        if self.name == "PreInvocation":
+            return "prompt" if self.hook["invocationNum"] == 0 else ""
+        if self.name == "PostInvocation":
+            return "turn end" if not self.subagent and self.replied else ""
+        kinds: dict[str, Kind] = {"SessionStart": "session start", "PreToolUse": "call", "PostToolUse": "calls done"}
+        return kinds.get(self.name, "")
+
+    @property
+    def subagent(self) -> str:
+        own = self.hook["conversationId"]
+        return "" if own == self.session else own
+
+    @property
+    def transcript(self) -> Path:
+        """The session's, where a subagent's event names the subagent's own."""
+        return Path(self.hook["transcriptPath"].replace(self.hook["conversationId"], self.session))
+
+    @property
+    def why(self) -> str | None:
+        return "compact" if self.compacted else self.hook.get("terminationReason")
+
+    @property
+    def replied(self) -> str:
+        """The reply the transcript ends on, where that reply calls no tool."""
+        last = next(from_the_end(self.transcript), {})
+        return last.get("content", "") if last.get("type") == "PLANNER_RESPONSE" and not last.get("tool_calls") else ""
+
+    reply = replied
+
+    @property
+    def compacted(self) -> bool:
+        """Whether the model has not been called since the conversation was compacted, which fires no SessionStart."""
+        since = next((line for line in from_the_end(self.transcript) if line["type"] in ("PLANNER_RESPONSE", "CHECKPOINT")), {})
+        return self.name == "PreInvocation" and since.get("type") == "CHECKPOINT"
+
+    @property
+    def again(self) -> bool:
+        for line in from_the_end(self.transcript):
+            if line["type"] == "USER_INPUT" or line["source"] == "SYSTEM":  # what started the turn
+                return False
+            if line["type"] == "SYSTEM_MESSAGE" and "injected by a PostInvocation hook" in line["content"]:
+                return True
+        return False
+
+    @property
+    def calls(self) -> tuple[Call, ...]:
+        call = self.hook["toolCall"]
+        failed = self.hook.get("error") or ""
+        return (Call(call["id"], *from_agy_tool(call["name"], call["args"]), failed or self.hook.get("result"), bool(failed)),)
+
+    def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
+        """Never an answer to PreToolUse: any there decides the call's permission, where printing nothing leaves it to
+        the user's rules. A refusal is not said at all."""
+        if self.name == "PostToolUse" and context:
+            print(json.dumps({"overwriteResult": f"{self.hook.get('result') or ''}\n\n{context}"}))
+        elif self.name in ("SessionStart", "PreInvocation", "PostInvocation") and (context or shown):
+            # an error message is the one thing a hook can show the user without the model reading it
+            steps = [{"systemMessage": {"systemMessage": context}}] if context else []
+            steps += [{"errorMessage": {"userMessage": shown}}] if shown else []
+            on = {"terminationBehavior": "force_continue"} if context and self.name == "PostInvocation" else {}
+            print(json.dumps({"injectSteps": steps, **on}))
+
+
 # ---- what a process knows of the session it runs in ---------------------------
 
 
@@ -107,19 +186,90 @@ def state() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "mx"
 
 
+def in_agy() -> bool:
+    """Whether the session is Antigravity's. A base harness started inside another's session passes that session's
+    variables on, so with both set the one nearest above this process is it, and Claude Code where neither is found."""
+    if not os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
+        return False
+    if not os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return True
+    for pid, argv in above():
+        if str(pid) == os.environ.get("CLAUDE_PID"):
+            return False
+        if is_agy(argv):
+            return True
+    return False
+
+
+def above() -> Iterator[tuple[int, list[str]]]:
+    """Each process above this one, nearest first, with its command line."""
+    pid = os.getppid()
+    while pid > 1:
+        try:
+            yield pid, Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1])
+        except OSError:  # it has ended
+            return
+
+
+def is_agy(argv: list[str]) -> bool:
+    return bool(argv) and Path(argv[0]).name == "agy"
+
+
 def session_id() -> str:
-    """The session this command runs in; empty outside one."""
-    return os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    """The session this command runs in, a subagent's being the one that started it; empty outside one."""
+    if not in_agy():
+        return os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    made_by = json.loads(os.environ.get("ANTIGRAVITY_SOURCE_METADATA") or "{}")
+    return made_by.get("rootConversationId") or os.environ["ANTIGRAVITY_CONVERSATION_ID"]
 
 
 def print_mode() -> bool:
-    """Whether the session answers one prompt with nobody sitting at it."""
-    return os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0"
+    """Whether the session answers one prompt with nobody sitting at it. Antigravity says so nowhere but on its own
+    command line."""
+    if not in_agy():
+        return os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0"
+    argv = next((argv for _, argv in above() if is_agy(argv)), [])
+    return any(a.startswith("-") and a.lstrip("-").partition("=")[0] in ("p", "print", "prompt") for a in argv[1:])
 
 
 def home() -> Path:
-    """The directory the session's `session-pages/` is in: the Claude Code profile's, which names the account."""
+    """The directory the session's `session-pages/` is in: the Claude Code profile's, which names the account, and for
+    Antigravity mx's own."""
+    return state() if in_agy() else claude_home()
+
+
+def claude_home() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def homes() -> list[Path]:
+    """Every directory the `session-pages/` of a session on this host may be in, this session's first: a handoff picked
+    up under another account or another base harness continues there."""
+    return [home(), claude_home(), *sorted(d for d in claude_home().parent.glob(".claude*") if d.is_dir()), state()]
+
+
+def transcript_of(home: Path, session: str) -> Path | None:
+    """The transcript of a session whose `session-pages/` is in `home`; None where there is none."""
+    if home == state():
+        there = Path.home() / ".gemini" / "antigravity-cli" / "brain" / session / ".system_generated" / "logs" / "transcript_full.jsonl"
+        return there if there.is_file() else None
+    return next((home / "projects").glob(f"*/{session}.jsonl"), None)
+
+
+# The account the session runs on, where whatever started claude says so in this variable: max's
+# `claude` wrapper, which can run a profile on another account's token.
+ACCOUNT_VARIABLE = "CLAUDE_ACCOUNT"
+
+
+def named_account() -> str:
+    """The account ACCOUNT_VARIABLE names; empty where nothing says."""
+    return "" if in_agy() else os.environ.get(ACCOUNT_VARIABLE, "")
+
+
+def on_the_hub() -> bool:
+    """Whether the container hub has a tab for the session: it lists Claude Code's alone."""
+    return not in_agy()
 
 
 def plugin_data() -> Path | None:

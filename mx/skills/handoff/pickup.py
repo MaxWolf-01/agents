@@ -34,7 +34,7 @@ import tyro
 import yaml
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "hooks")]
-from base_harness import session_id  # noqa: E402
+from base_harness import session_id, transcript_of  # noqa: E402
 from session_page import (  # noqa: E402
     PAGE, PAGES, PREVIOUS, RecordError, account, left_alone, located, make_session_directory, read_session, write_page,
 )
@@ -77,7 +77,7 @@ def link(text: str) -> str:
     if unread := left_alone():
         return f"nothing: a {unread} has no page"
     if not own:
-        return "nothing: no session id, so no session directory (run it inside a Claude Code session)"
+        return "nothing: no session id, so no session directory (run it inside a Claude Code or Antigravity session)"
     if (directory := make_session_directory(Path.cwd(), own)) is None:
         return f"nothing: {Path.cwd()} is in no project with an agent repo"
     if (directory / PREVIOUS).exists():
@@ -102,13 +102,13 @@ def continues(text: str) -> str:
 
 def render(directory: Path | None) -> str:
     """Render the page of the session whose directory is `directory` again, from its transcript
-    under Claude Code's projects directory, the one of the account the directory sits under, else
-    this session's, and say what came of that."""
+    in the account or base harness the directory sits under, else this session's, and say what came
+    of that."""
     if directory is None:
         return "no session directory with a page, so no page to link forward"
-    projects = (directory.parents[1] if directory.parent.name == PAGES else account()) / "projects"
-    if (theirs := next(projects.glob(f"*/{directory.name}.jsonl"), None)) is None:
-        return f"no transcript under {projects}: it links forward from its next render"
+    held = directory.parents[1] if directory.parent.name == PAGES else account()
+    if (theirs := transcript_of(held, directory.name)) is None:
+        return f"no transcript under {held}: it links forward from its next render"
     try:
         write_page(read_session(directory, theirs), datetime.now())
     except (RecordError, OSError) as e:

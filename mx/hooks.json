@@ -1,0 +1,94 @@
+{
+  "session-page": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_when.py context-new ./skills/session-page/start_hook.py",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_when.py context-new ./skills/session-page/start_hook.py",
+        "timeout": 30
+      },
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork ./skills/session-page/live_hook.py >/dev/null 2>&1",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork ./skills/session-page/live_hook.py >/dev/null 2>&1",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/session-page/write_hook.py",
+            "timeout": 60
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork ./skills/session-page/live_hook.py >/dev/null 2>&1",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_when.py turn-end ./skills/session-page/stop_hook.py",
+        "timeout": 90
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/session-page/end_hook.py",
+        "timeout": 30
+      }
+    ]
+  },
+  "handoff": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/handoff/checkpoint.py started $PPID",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/handoff/checkpoint.py checkpoint",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/handoff/checkpoint.py ended $PPID",
+        "timeout": 30
+      }
+    ]
+  }
+}

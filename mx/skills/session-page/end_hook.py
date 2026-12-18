@@ -112,7 +112,7 @@ def commit_records(directory: Path) -> str:
     for path in tracked - wanted:
         (sessions / path).unlink(missing_ok=True)
     paths = sorted(wanted | tracked)
-    message = f"session {session_id}: its records as it ended"
+    message = f"session {session_id}: its records"
     deadline = time.monotonic() + LOCK_WAIT
     while True:
         done = git(sessions, "add", "--force", "--", *paths)

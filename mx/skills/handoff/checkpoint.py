@@ -15,12 +15,13 @@ and hears the note its contract acts on, since no user reads it. A print-mode se
 subagent's tool batches hear nothing.
 
 `ended <pid>` runs on SessionEnd with reason clear and `started <pid>` on SessionStart with source
-clear, in the same Claude Code process: the first records the session id that just ended under
-that process's pid, the second reads it back and looks for a continuation handoff that session
+clear, in the same Claude Code process, and under Antigravity, which has no event for a `/clear`, at
+every turn's end and every start: the first records the session id that just ended under that
+process's pid, the second reads it back and looks for a continuation handoff that session
 wrote in the agent repo of the working directory (`tracker root` finds it). With one there, the
 fresh session is handed the handoff skill's pickup line, which names `pickup.py` by its absolute
 path; with none, or nothing recorded, nothing.
-<pid> is the hook shell's $PPID, which is the Claude Code process.
+<pid> is the hook shell's $PPID, which is the base harness's process.
 
 State is under $XDG_STATE_HOME/mx (~/.local/state/mx): checkpoints/<session id> holds the highest
 mark said, clear/<pid> the id of the session that /clear ended, and hooks.jsonl one line per run

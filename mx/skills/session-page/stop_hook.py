@@ -46,7 +46,7 @@ from typing import Literal
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "hooks")]
 
 import turn_review  # noqa: E402
-from base_harness import read  # noqa: E402
+from base_harness import on_the_hub, read  # noqa: E402
 from live_hook import no_turn  # noqa: E402
 from session_page import (  # noqa: E402
     PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline, left_alone,
@@ -264,7 +264,7 @@ def main() -> None:
             decision.chat[0].write_text(decision.chat[1])
         note_account(directory)
         write_page(read_session(directory, event.transcript), datetime.now())
-        unit = hub_unit(event.session)
+        unit = hub_unit(event.session) if on_the_hub() else ""
         opened = ("not opened: the hub shows it" if unit
                   else open_in_browser(str(directory / PAGE)) if first else "not reopened: no hub answers")
         turn_review.log(event.session, opened=opened, page=str(directory / PAGE))
