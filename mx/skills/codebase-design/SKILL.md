@@ -31,6 +31,8 @@ Use these terms exactly, in place of the substitutes each entry's _Avoid_ names.
 
 **Cohesion**: how far a module's parts change for the same reason. The dual of coupling: coupling asks whether things that vary separately stay apart, cohesion whether things that change together stay together. _Avoid_: judging it by how alike the code looks.
 
+**Separation of concerns, with one-way dependencies**: each module does one job, and where two meet, one knows the other and never both. A recorder that knows nothing of the transcriber reading its files can be used, tested and replaced alone; a special case that needs both composes them from outside instead of adding an option to either. _Avoid_: "decoupled" alone, which does not say which way the dependency runs.
+
 **Adapter**: a concrete thing that satisfies an interface at a seam. Describes *role* (what slot it fills), not substance (what's inside).
 
 **Leverage**: what callers get from depth: more capability per unit of interface they learn.
