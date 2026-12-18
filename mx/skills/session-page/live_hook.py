@@ -37,8 +37,9 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "hooks")]
 
+from base_harness import Call, Event, home, read as event_of  # noqa: E402
 from steps import Step, result_text, shown  # noqa: E402
 
 # Beside the page, as a script setting `window.liveCalls` to {"prompt", "steps"}, or to null with no
@@ -49,15 +50,14 @@ PAGES = "session-pages"  # session_page.PAGES, which this does not import: it co
 
 
 def main() -> None:
-    hook = json.load(sys.stdin)
-    if hook.get("agent_id"):
+    event = event_of(json.load(sys.stdin))
+    if event.subagent:
         return
-    account = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    directory = account / PAGES / hook["session_id"]
+    directory = home() / PAGES / event.session
     if not directory.is_dir():
         return
     with locked(directory):
-        update(directory / LIVE, hook, datetime.now(UTC))
+        update(directory / LIVE, event, datetime.now(UTC))
 
 
 def no_turn(directory: Path) -> None:
@@ -76,33 +76,28 @@ def locked(directory: Path) -> Iterator[None]:
         os.close(lock)
 
 
-def update(path: Path, hook: dict, now: datetime) -> None:
-    """Apply the event `hook` describes to the live file at `path`, as of `now`."""
-    event = hook["hook_event_name"]
+def update(path: Path, event: Event, now: datetime) -> None:
+    """Apply the event to the live file at `path`, as of `now`."""
     live = read(path)
-    if event == "UserPromptSubmit":
-        return None if live else write(path, {"prompt": first_line(hook.get("prompt", "")), "steps": []})
-    if live is None:
+    if event.kind == "prompt":
+        return None if live else write(path, {"prompt": first_line(event.prompt), "steps": []})
+    if live is None or event.kind not in ("call", "calls done"):
         return
-    calls = {s["id"]: s for s in live["steps"]}
+    steps = {s["id"]: s for s in live["steps"]}
 
-    def call(hook_call: dict) -> dict:
+    def step_of(call: Call) -> dict:
         """The step of the call the event names, added where its own event has not come yet."""
-        key = hook_call["tool_use_id"]
-        if key not in calls:
-            step = shown(Step(now, hook_call["tool_name"], hook_call.get("tool_input") or {})) | {"id": key}
-            calls[key] = step
-            live["steps"].append(step)
-        return calls[key]
+        if call.id not in steps:
+            steps[call.id] = shown(Step(now, call.tool, call.input)) | {"id": call.id}
+            live["steps"].append(steps[call.id])
+        return steps[call.id]
 
-    if event == "PreToolUse":
-        call(hook)
-    elif event == "PostToolBatch":
-        for c in hook.get("tool_calls", []):
-            call(c).update(output=result_text(c.get("tool_response")), done=now.isoformat())
-    elif event == "PostToolUseFailure":
-        step = call(hook)
-        step.update(failed=True, done=step["done"] or now.isoformat(), output=step["output"] or str(hook.get("error", "")))
+    for call in event.calls:
+        step = step_of(call)
+        if call.failed:
+            step.update(failed=True, done=step["done"] or now.isoformat(), output=step["output"] or result_text(call.output))
+        elif event.kind == "calls done":
+            step.update(output=result_text(call.output), done=now.isoformat())
     write(path, live)
 
 

@@ -34,9 +34,10 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "hooks")]
 
 import turn_review  # noqa: E402
+from base_harness import read  # noqa: E402
 from session_page import ARTEFACTS, FORKED_FROM, SESSIONS, agent_repo_of, left_alone, session_directory  # noqa: E402
 from session_plan import PLAN  # noqa: E402
 
@@ -54,9 +55,8 @@ def main() -> None:
             committed = f"failed: {error!r}"
         turn_review.log(directory.name, committed=committed)
         return
-    hook = json.load(sys.stdin)
-    session_id = hook["session_id"]
-    directory = session_directory(Path(hook["cwd"]), session_id)
+    event = read(json.load(sys.stdin))
+    directory = session_directory(event.cwd, event.session)
     if unread := left_alone():
         why = unread
     elif directory is None:
@@ -67,7 +67,7 @@ def main() -> None:
         subprocess.Popen([sys.executable, __file__, "commit", str(directory), str(turn_review.LOG)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         why = "commit started"
-    turn_review.log(session_id, ended=hook.get("reason"), why=why, directory=directory and str(directory))
+    turn_review.log(event.session, ended=event.why, why=why, directory=directory and str(directory))
 
 
 def commit_records(directory: Path) -> str:

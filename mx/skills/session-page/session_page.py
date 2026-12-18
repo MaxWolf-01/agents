@@ -58,9 +58,11 @@ from markdown_it.rules_core import linkify
 from markdown_it.rules_inline import linkify as linkify_inline
 from markdown_it.token import Token
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "tracker"), str(Path(__file__).resolve().parents[2] / "hooks")]
 import tracker  # noqa: E402  finds the agent repo a session's directory is in, as `tracker root` does
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
+from base_harness import home as account, print_mode, session_id  # noqa: E402  where the session's directory sits, and whose it is
+from transcripts import WRITES, read_transcript  # noqa: E402  the transcript's entries, whichever base harness wrote it
 from steps import Spent, Step, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
@@ -138,7 +140,7 @@ def main() -> None:
     import tyro
 
     tyro.cli(lambda: None, description=CLI)
-    if not (session := os.environ.get("CLAUDE_CODE_SESSION_ID", "")):
+    if not (session := session_id()):
         sys.exit("no session id: run it inside a Claude Code session")
     if (directory := make_session_directory(Path.cwd(), session)) is None:
         sys.exit(f"{Path.cwd()} is in no project with an agent repo")
@@ -152,11 +154,6 @@ def where_next(directory: Path) -> str:
     path = directory / "turns" / f"{number:02d}.md"
     described = "session.md written" if (directory / "session.md").exists() else "session.md not yet written"
     return f"next record: {path} · {len(written)} written · {described}"
-
-
-def account() -> Path:
-    """The directory of the Claude Code profile this process reads its config from."""
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
 def session_directory(cwd: Path, session: str) -> Path | None:
@@ -441,7 +438,7 @@ def left_alone() -> str:
     session. Empty for a session someone is sitting at."""
     if os.environ.get("DISPATCH_WORKLOG"):
         return "dispatched worker"
-    if os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
+    if print_mode():
         return "print-mode session"
     return ""
 
@@ -1269,17 +1266,6 @@ SENT = re.compile(r"\s*(?:Another Claude session sent a message:\s*)?<cross-sess
 PEER = re.compile(r"<cross-session-message\b([^>]*)>\n?(.*?)(?:\n?</cross-session-message>|$)", re.S)
 
 
-def read_transcript(transcript: Path) -> list[dict]:
-    """The transcript's entries; a line that is not JSON, as the one being written can be, is skipped."""
-    entries = []
-    for line in transcript.read_text().splitlines():
-        try:
-            entries.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return entries
-
-
 def claude_title(entries: list[dict]) -> str:
     """The title Claude Code keeps for the session: the last one a `/rename` gave it, else the last
     one it generated. Empty where it has neither yet. The dotfiles' container hub reads the same
@@ -1398,9 +1384,6 @@ def name(attributes: str) -> str:
     return m.group(1) if m else "another session"
 
 
-WRITES = {"Write", "Edit", "MultiEdit"}  # the tools whose call on a path writes it
-
-
 def written_at(entries: list[dict], directory: Path, turns: list[Turn]) -> dict[int, datetime]:
     """When each record the transcript shows a write for was written: the earliest tool call that
     wrote its path. A later edit, as a send-back asks for, or a read leaves the time where it was."""
@@ -1420,7 +1403,7 @@ def writes(entries: list[dict]) -> Iterator[tuple[datetime, Path]]:
             continue
         for block in entry.get("message", {}).get("content") or []:
             if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in WRITES:
-                target = (block.get("input") or {}).get("file_path")
+                target = (block.get("input") or {}).get(WRITES[block["name"]])
                 if isinstance(target, str):
                     yield datetime.fromisoformat(entry["timestamp"]), Path(target)
 

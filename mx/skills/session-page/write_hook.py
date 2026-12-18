@@ -39,7 +39,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "hooks")]
+
+from base_harness import read  # noqa: E402
+from transcripts import call_entry  # noqa: E402
 
 # The modules beside this one cost a third of a second to import, so they are imported where they
 # are used, past the check in `main` that a write outside the session's directory stops at.
@@ -65,20 +68,21 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     from session_page import SESSIONS, RecordError, agent_repo_of, check_written, left_alone, read_session, written_this_turn
     from stop_hook import END, REVIEWED
 
+    event = read(hook)
+    [call] = event.calls
     if unread := left_alone():
         return Decision("allow", unread)
     if directory is None:
         return Decision("allow", "no project with an agent repo")
-    written = Path(hook["cwd"], hook["tool_input"]["file_path"]).resolve()
+    written = Path(event.cwd, call.writes).resolve()
     if written.parent not in (directory.resolve(), directory.resolve() / "turns"):
         agent = agent_repo_of(directory)
         if agent and written.is_relative_to((agent / SESSIONS.name / directory.name).resolve()):
             return Decision("send back", "record written where records went before", MOVED.format(written=written, directory=directory))
         return Decision("allow", "no record of this session")
-    call = {"type": "assistant", "timestamp": datetime.now(UTC).isoformat(),
-            "message": {"content": [{"type": "tool_use", "name": hook["tool_name"], "input": hook["tool_input"]}]}}
+    pending = call_entry(call.tool, call.input, datetime.now(UTC).isoformat())
     try:
-        session = read_session(directory, Path(hook["transcript_path"]), pending=(call,))
+        session = read_session(directory, event.transcript, pending=(pending,))
     except RecordError as e:
         return Decision("send back", "record does not parse", f"{e}\nFix the record and carry on with the turn; then {END}, as you would have without this error.")
     turn = written_this_turn(session)
@@ -98,16 +102,17 @@ def decide(hook: dict, directory: Path | None) -> Decision:
 
 def main() -> None:
     hook = json.load(sys.stdin)
-    if hook["session_id"] not in Path(hook["tool_input"]["file_path"]).parts:
+    event = read(hook)
+    [call] = event.calls
+    if call.failed or event.session not in Path(call.writes).parts:
         return
     import turn_review
     from session_page import session_directory
 
-    directory = session_directory(Path(hook["cwd"]), hook["session_id"])
+    directory = session_directory(event.cwd, event.session)
     decision = decide(hook, directory)
-    turn_review.log(hook["session_id"], verb=decision.verb, why=decision.why, tool=hook["tool_name"], path=hook["tool_input"]["file_path"])
-    if decision.verb == "send back":
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": decision.reason}}))
+    turn_review.log(event.session, verb=decision.verb, why=decision.why, tool=call.tool, path=call.writes)
+    event.answer(context=decision.reason)
 
 
 if __name__ == "__main__":
