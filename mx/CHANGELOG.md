@@ -1,3 +1,8 @@
+## 1.0.180
+
+- The session page copies the whole session as markdown, with or without metadata
+  The session page now has two buttons under its title that copy the whole session as one markdown conversation, oldest turn first: each of the user's messages (and each message another session sent) labelled before the turn record or chat reply that answered it. "markdown" (key Y) copies just that; "+ metadata" (key M) adds the session id, repo and dates, when each turn began and ended, its tokens, and a record's frontmatter beyond its date. Y used to join session.md and the records as written, with no user messages, times or tokens, and no button reached it. A turn's own copy button and y are unchanged.
+
 ## 1.0.179
 
 - Retro take-ups reach a worker without max
