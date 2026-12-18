@@ -76,8 +76,8 @@ def test_a_task_that_finishes_while_the_turn_runs_starts_none(tmp_path: Path) ->
 
 def test_calls_made_at_once_each_get_their_own_result() -> None:
     steps = steps_of(read_transcript(PARALLEL))
-    assert [(summary(s)[1].rsplit("/", 1)[-1], s.output.splitlines()[-1][:10], s.failed) for s in steps] == [
-        ("a.txt", "1: one", False), ("b.txt", "1: two", False), ("nothere.txt", "Encountere", True)]
+    assert [(summary(s)[0], summary(s)[1].rsplit("/", 1)[-1], s.output.splitlines()[-1][:10], s.failed) for s in steps] == [
+        ("read", "a.txt", "1: one", False), ("read", "b.txt", "1: two", False), ("read", "nothere.txt", "Encountere", True)]
     assert [summary(s)[0] for s in steps_of(read_transcript(SUBAGENT))] == ["subagent"]
 
 
@@ -113,6 +113,10 @@ def test_a_reply_agy_counted_no_tokens_for_leaves_the_context_at_the_one_before(
     with held.open("a") as f:
         f.write(json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-18T08:59:09Z"}) + "\n")
     assert context_tokens(held) == 10100
+
+
+def test_a_session_with_no_transcript_yet_has_no_context_to_count(tmp_path: Path) -> None:
+    assert context_tokens(tmp_path / "none.jsonl") is None
 
 
 def test_the_tokens_are_each_requests_own_and_the_context_is_the_last_ones_prompt() -> None:
