@@ -49,7 +49,6 @@ harness=${DISPATCH_HARNESS:-claude}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # A run that cannot start says why on its status line, which is what the orchestrator reads.
 refuse() {
-    [ -z "${view:-}" ] || rm -rf "$view"
     printf 'attempts=0 exit=1 report=no handoff=no session=- error=%s\n' "$1" | tee "$here/$run_id.status" >&2
     exit 1
 }
@@ -95,10 +94,7 @@ done
 
 # Empty until the run names it, for a harness that picks a new conversation's id itself.
 session=${resume_session:-$(harness_new_session)}
-# Pinned before an adapter moves HOME, so every attempt's line lands in the one log.
-export MODEL_RUNS_LOG=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
-# The harness's command line and whatever it needs beside it; a harness that cannot run this worker
-# refuses here.
+# The harness's command line and whatever it needs beside it.
 harness_prepare
 # Where the worker records what it is doing and why it stopped. Unset outside dispatch, which is
 # what makes the instruction to write it conditional rather than a path every session must know.

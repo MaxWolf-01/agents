@@ -1198,7 +1198,7 @@ def test_the_runner_passes_an_effort_to_every_attempt_medium_unless_told(
     run_worker(runner, harness=harness, DISPATCH_EFFORT=given or None)
 
     attempts = [line for line in (tmp_path / "bin" / f"{harness}.calls").read_text().splitlines() if "--model" in line]
-    assert attempts and all(f"--model {model} --effort {given or 'medium'}" in line for line in attempts), attempts
+    assert attempts and all(f"--model {model} --effort {given or 'medium'} " in line for line in attempts), attempts
     assert f"on {model} at {given or 'medium'} effort" in (runner / "run-1.log").read_text().splitlines()[0]
     # `run-log`: the attempt left its line, in the log this HOME defaults to
     (logged,) = [json.loads(l) for l in (tmp_path / "logs" / "agent" / "runs.jsonl").read_text().splitlines()]
@@ -1256,19 +1256,18 @@ def test_a_worker_lists_only_the_skills_worker_skills_names_and_reaches_every_fi
     assert not (runner / "run-1.plugin").exists(), "the worker's view of the install outlived its run"
 
 
-@pytest.mark.parametrize("harness", ["claude", "agy"])
-def test_a_runner_whose_install_names_no_worker_skills_starts_no_worker(tmp_path: Path, runner: Path, harness: str) -> None:
+def test_a_runner_whose_install_names_no_worker_skills_starts_no_worker(tmp_path: Path, runner: Path) -> None:
     """Without the list the worker would load every skill or none, so the status line says the
     install is older than the dispatcher's instead."""
     plugin = mx(tmp_path)
     (plugin / "skills" / "dispatch" / "worker-skills").unlink()
 
-    done = run_worker(runner, DISPATCH_PLUGIN_DIR=str(plugin), harness=harness)
+    done = run_worker(runner, DISPATCH_PLUGIN_DIR=str(plugin))
 
     assert done.returncode == 1
     assert (runner / "run-1.status").read_text().startswith(
         f"attempts=0 exit=1 report=no handoff=no session=- error=no {plugin}/skills/dispatch/worker-skills;")
-    assert not (tmp_path / "bin" / f"{harness}.calls").exists(), f"{harness} ran"
+    assert not (tmp_path / "bin" / "claude.calls").exists(), "claude ran"
 
 
 def worker_skills() -> set[str]:
@@ -1292,16 +1291,15 @@ def test_the_worker_prompt_names_only_skills_on_the_workers_listing() -> None:
     assert named and named <= worker_skills(), named - worker_skills()
 
 
-@pytest.mark.parametrize("harness", ["claude", "agy"])
-def test_a_runner_given_no_plugin_dir_starts_no_worker(tmp_path: Path, runner: Path, harness: str) -> None:
+def test_a_runner_given_no_plugin_dir_starts_no_worker(tmp_path: Path, runner: Path) -> None:
     """A worker without the plugin has none of the skills its contract names, so a runner started
     without DISPATCH_PLUGIN_DIR says so on the status line rather than start one."""
-    done = run_worker(runner, DISPATCH_PLUGIN_DIR=None, harness=harness)
+    done = run_worker(runner, DISPATCH_PLUGIN_DIR=None)
 
     assert done.returncode == 1
     assert (runner / "run-1.status").read_text().startswith(
         "attempts=0 exit=1 report=no handoff=no session=- error=DISPATCH_PLUGIN_DIR unset")
-    assert not (tmp_path / "bin" / f"{harness}.calls").exists(), f"{harness} ran"
+    assert not (tmp_path / "bin" / "claude.calls").exists(), "claude ran"
 
 
 def test_a_worker_is_told_the_asking_rule_from_its_one_home(tmp_path: Path, runner: Path) -> None:
@@ -1317,21 +1315,20 @@ def test_a_worker_is_told_the_asking_rule_from_its_one_home(tmp_path: Path, runn
     assert not [clause for clause in re.split(r"[.:;]", section.splitlines()[-1]) if len(clause) > 20 and clause.strip() in prompt]
 
 
-@pytest.mark.parametrize("harness", ["claude", "agy"])
-def test_a_runner_whose_install_lacks_the_asking_rule_starts_no_worker(tmp_path: Path, runner: Path, harness: str) -> None:
+def test_a_runner_whose_install_lacks_the_asking_rule_starts_no_worker(tmp_path: Path, runner: Path) -> None:
     """A worker told the rule is appended below its prompt, with nothing there, would ask the user
     by no rule at all; the status line names the section that is missing."""
     plugin = mx(tmp_path)
     rules = plugin / "skills" / "session-page" / "RULES.md"
     rules.write_text(rules.read_text().replace("## What the user decides", "## Something else"))
 
-    done = run_worker(runner, DISPATCH_PLUGIN_DIR=str(plugin), harness=harness)
+    done = run_worker(runner, DISPATCH_PLUGIN_DIR=str(plugin))
 
     assert done.returncode == 1
     assert (runner / "run-1.status").read_text().startswith(
         "attempts=0 exit=1 report=no handoff=no session=- error=no '## What the user decides' section in")
     assert "older than" in (runner / "run-1.status").read_text()
-    assert not (tmp_path / "bin" / f"{harness}.calls").exists(), f"{harness} ran"
+    assert not (tmp_path / "bin" / "claude.calls").exists(), "claude ran"
 
 
 @pytest.mark.parametrize("harness", ["claude", "agy"])
@@ -1425,12 +1422,31 @@ def test_an_agy_worker_that_stops_early_is_resumed_in_its_conversation(tmp_path:
     assert "--conversation conv-new" in resumed and "Your session ended before this round's report" in resumed, resumed
 
 
+def test_an_agy_attempt_cut_off_before_it_named_a_conversation_starts_one_again(tmp_path: Path, runner: Path) -> None:
+    """An attempt agy ended before its first event names no conversation to resume, so the next
+    starts afresh on the round's message."""
+    worktree = tmp_path / "lamp-warm-preset"
+    agent_repo(worktree)
+    agy = ('#!/bin/sh\n'
+           f'n=$(ls {tmp_path} | grep -c "^said"); {{ printf "%s\\n" "$*"; cat; }} > {tmp_path}/said$((n + 1))\n'
+           '[ "$n" -lt 1 ] && exit 1\n' + REPORTING)
+
+    run_worker(runner, claude=agy, cwd=worktree, harness="agy")
+
+    retried = (tmp_path / "said2").read_text()
+    assert "--conversation" not in retried and "Work it." in retried, retried
+    assert (runner / "run-1.status").read_text().startswith("attempts=2 exit=0 report=yes")
+
+
 def test_an_agy_worker_resumed_by_id_continues_that_conversation(tmp_path: Path, runner: Path) -> None:
     """`dispatch-ctl resume` hands the runner the status line's session id; the round's message is
     the guidance, and the status line names only this round's models."""
     worktree = tmp_path / "lamp-warm-preset"
     agent_repo(worktree)
     agy = f'#!/bin/sh\n{{ printf "%s\\n" "$*"; cat; }} > {tmp_path}/said\n' + REPORTING
+    (tmp_path / "logs" / "agent").mkdir(parents=True)
+    (tmp_path / "logs" / "agent" / "runs.jsonl").write_text(json.dumps(
+        {"site": "worker", "ticket": "warm-preset", "session": "conv-old", "ran": ["gemini-3-old"]}) + "\n")
 
     run_worker(runner, "conv-7", claude=agy, cwd=worktree, harness="agy")
 
@@ -1451,6 +1467,7 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     (config / "rules" / "10-max.md").write_text("max's own rule\n")
     (config / "plugins" / "decoy").mkdir(parents=True)
     (home / ".gemini" / "GEMINI.md").write_text("max's own rules\n")
+    (home / ".gemini" / "AGENTS.md").write_text("max's own rules\n")
     (home / ".gemini" / "antigravity-cli").mkdir()
     (home / ".gemini" / "antigravity-cli" / "login").write_text("the account\n")
     (home / "HOST.md").write_text("---\nisolated: true\n---\n")
@@ -1486,34 +1503,27 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     assert (home / ".gemini" / "antigravity-cli" / "login").exists()
 
 
-def test_an_agy_worker_never_starts_without_its_permissions_skipped(tmp_path: Path, runner: Path) -> None:
-    """P3: agy's default permission mode runs commands outside its sandbox unasked, so a runner not
-    handed the isolated host's mode refuses, on its status line, rather than start agy."""
-    done = run_worker(runner, harness="agy", DISPATCH_PERMISSION_MODE="auto")
-
-    assert done.returncode == 1
-    assert (runner / "run-1.status").read_text().startswith(
-        "attempts=0 exit=1 report=no handoff=no session=- error=a worker on agy runs with its permissions skipped")
-    assert not (tmp_path / "bin" / "agy.calls").exists(), "agy ran"
-    assert not (runner / "run-1.plugin").exists()
-
-
 def no_agy_path() -> str:
     """This machine's PATH less any directory that holds an agy."""
     return ":".join(d for d in os.environ["PATH"].split(":") if not (Path(d) / "agy").exists())
 
 
-@pytest.mark.parametrize("isolated, agy, says", [
-    (False, "signed-in", "~/HOST.md does not say isolated: true"),
-    (True, None, "no agy on PATH"),
-    (True, "signed-out", "agy is not signed in"),
+@pytest.mark.parametrize("isolated, mode, agy, says", [
+    (False, "", "signed-in", "~/HOST.md does not say isolated: true"),
+    (True, "auto", "signed-in", "a worker on agy runs with its permissions skipped, and this spawn's DISPATCH_PERMISSION_MODE is auto"),
+    (True, "", None, "no agy on PATH"),
+    (True, "", "signed-out", "agy is not signed in"),
 ])
 def test_a_gemini_spawn_on_a_host_that_cannot_run_agy_says_which_and_starts_nothing(
-    toy: Path, staged: Path, isolated: bool, agy: str | None, says: str
+    toy: Path, staged: Path, isolated: bool, mode: str, agy: str | None, says: str
 ) -> None:
+    """P3: agy's default permission mode runs commands outside its sandbox unasked, so a worker on
+    agy runs with its permissions skipped, on an isolated host and nowhere else."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     run(toy, "claim", "warm-preset")
     env = environment(toy)
+    if mode:
+        env["DISPATCH_PERMISSION_MODE"] = mode
     env["PATH"] = f"{toy.parent / 'bin'}:{no_agy_path()}"
     if isolated:
         (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
@@ -1558,6 +1568,30 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
         assert "update" not in claude_calls and "agy=1.5.29" in said.stdout, said.stdout
 
 
+@pytest.mark.full_path
+def test_a_run_resumes_only_on_the_base_harness_it_ran_on(toy: Path, staged: Path) -> None:
+    """A conversation's id is its harness's: agy's means nothing to claude, so a resume on a model
+    of the other harness is refused by name, and one on its own goes ahead."""
+    bin_dir = toy.parent / "bin"
+    env = environment(toy)
+    (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
+    (bin_dir / "agy").write_text('#!/bin/sh\n[ "$1" = --version ] && echo 1.5.29\nexit 0\n')
+    (bin_dir / "agy").chmod(0o755)
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env, model="gemini-4-neon").returncode == 0
+    waited(toy)
+    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", text=True, check=True, env=env)
+
+    refused = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "opus"],
+                             cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    assert refused.returncode == 1, refused.stderr
+    assert "ran on agy, whose conversation opus cannot resume" in refused.stderr, refused.stderr
+
+    kept = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+                          cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    assert kept.returncode == 0, kept.stderr
+
+
 def user_systemd() -> bool:
     """Whether this host has a user systemd manager that starts a scope, as the runner asks first."""
     return shutil.which("systemd-run") is not None and subprocess.run(
@@ -1586,11 +1620,10 @@ def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runn
         pytest.fail(f"the worker's detached sleep (pid {pid}) outlived the run")
 
 
-@pytest.mark.parametrize("harness", ["claude", "agy"])
-def test_a_worktree_with_no_agent_repo_says_so_in_the_worklog(runner: Path, harness: str) -> None:
+def test_a_worktree_with_no_agent_repo_says_so_in_the_worklog(runner: Path) -> None:
     """Without that repo the worker has nowhere to commit a report, so every attempt would end in
     `report=no` with nothing saying why."""
-    run_worker(runner, claude="#!/bin/sh\nexit 0\n", harness=harness)
+    run_worker(runner, claude="#!/bin/sh\nexit 0\n", model="sonnet")
     assert "no agent repo at" in (runner / "run-1.log").read_text()
     assert "report=no" in (runner / "run-1.status").read_text()
 

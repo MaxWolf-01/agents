@@ -1,7 +1,6 @@
 # Claude Code's side of a dispatch worker, sourced by dispatch-ctl for a spawn and by run-worker.sh
-# for the run; worker-agy.sh is the other base harness's. Each defines the same functions.
-# dispatch-ctl calls harness_ready and harness_update; the runner the rest, with its own variables
-# (model, effort, permission_mode, session, view, prompt_file, asking_rule, logged) set.
+# for the run; worker-agy.sh is the other base harness's. Each defines the functions below,
+# which read the variables of the script that sourced them.
 
 # Prints why this host cannot run the worker, and fails; dispatch-ctl's own checks cover Claude Code.
 harness_ready() { :; }

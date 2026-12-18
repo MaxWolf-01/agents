@@ -52,7 +52,7 @@
 set -u
 
 # State is plain text in this scratch dir: config (init), setup (--setup-cmd), stamp (the staged
-# version), manifest (name TAB run TAB worktree TAB runner TAB effort, a line per run), <run>.status and
+# version), manifest (name TAB run TAB worktree TAB runner TAB effort TAB harness, a line per run), <run>.status and
 # <run>.log (the runner's), and per ticket the files `names` sets and runner-<slug>.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 manifest=$here/manifest
@@ -108,13 +108,15 @@ names() {
     context=$here/context-$slug.md
 }
 
-# Sets `run_id`, `run_runner` (the runner that run was started with) and `run_effort` (the effort it
+# Sets `run_id`, `run_runner` (the runner that run was started with), `run_harness` (the base
+# harness it ran on, claude for a line from before the column) and `run_effort` (the effort it
 # ran at) from the newest manifest line for <name>; all empty when it never ran.
 current_run() {
-    run_id= run_runner= run_effort=
+    run_id= run_runner= run_effort= run_harness=
     [ -f "$manifest" ] || return 0
-    IFS=$'\t' read -r _ run_id _ run_runner run_effort < <(tac "$manifest" | awk -F'\t' -v n="$1" '$1 == n { print; exit }')
+    IFS=$'\t' read -r _ run_id _ run_runner run_effort run_harness < <(tac "$manifest" | awk -F'\t' -v n="$1" '$1 == n { print; exit }')
     run_runner=${run_runner:-$runner}
+    run_harness=${run_harness:-claude}
 }
 
 # The runner's pid for a run, anchored on the runner's own command line.
@@ -357,7 +359,7 @@ spawn() {
         die "no $here/$run_id.log after 15s; the pane's last lines are above"
     fi
 
-    ( flock 9; printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$run_id" "$worktree" "$runner" "$effort" >> "$manifest" ) 9>>"$manifest.lock"
+    ( flock 9; printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$run_id" "$worktree" "$runner" "$effort" "$harness" >> "$manifest" ) 9>>"$manifest.lock"
     hand_slot
     echo "spawned $name  run=$run_id  model=$model  effort=$effort  $harness=${version:-?}  mx=${plugin_dir##*/}"
 }
@@ -390,11 +392,15 @@ hand_slot() {
 
 # Sets `harness`, the base harness <model> runs on, and loads its side of the worker
 # (worker-<harness>.sh), or exits 1 naming what this host lacks for it.
-use_harness() { # <model>
+harness_of() { # <model>
     case $1 in
-        gemini-*) harness=agy ;;
-        *) harness=claude ;;
+        gemini-*) echo agy ;;
+        *) echo claude ;;
     esac
+}
+
+use_harness() { # <model>
+    harness=$(harness_of "$1")
     # shellcheck source=worker-claude.sh
     source "$here/worker-$harness.sh"
     local why
@@ -485,8 +491,11 @@ resume() {
     fi
     session=$(sed -n 's/.*session=\([^ ]*\).*/\1/p' "$here/$run_id.status")
     [ -n "$session" ] && [ "$session" != - ] || die "the status line of $name carries no session id; spawn afresh"
-    # The session id is the spawning harness's, so with no DISPATCH_RUNNER the run's runner resumes it.
+    # The session id is the spawning harness's, so with no DISPATCH_RUNNER the run's runner resumes it,
+    # and only a model of the base harness it ran on can.
     [ -n "${DISPATCH_RUNNER:-}" ] || runner=$run_runner
+    [ "$(harness_of "$2")" = "$run_harness" ] ||
+        die "$name ran on $run_harness, whose conversation $2 cannot resume; resume it on a model $run_harness runs, or spawn afresh"
     # Empty for a round started before the manifest recorded efforts: it ran at a spawn's default.
     effort=${effort:-$run_effort}
     [ ${#repos_given[@]} -eq 0 ] || die "a resume keeps the listed repos its spawn recorded; --repo is a spawn's"

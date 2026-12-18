@@ -4,10 +4,14 @@
 # agy's default permission mode runs a command outside its sandbox without asking
 # (agent/research/19-agy-1-5-29-measured.md, Permissions), so a worker on agy runs with its
 # permissions skipped, which only an isolated host can carry; dispatch-ctl reads `isolated` off
-# ~/HOST.md.
+# ~/HOST.md, and the mode from it unless the caller set one.
 harness_ready() {
     [ -n "$isolated" ] || {
         echo "~/HOST.md does not say isolated: true, and a worker on agy runs with its permissions skipped"
+        return 1
+    }
+    [ "$mode" = bypassPermissions ] || {
+        echo "a worker on agy runs with its permissions skipped, and this spawn's DISPATCH_PERMISSION_MODE is $mode"
         return 1
     }
     command -v agy > /dev/null || { echo "no agy on PATH"; return 1; }
@@ -25,8 +29,8 @@ harness_version() { agy --version 2> /dev/null | head -1; }
 # view as the one plugin and the worker's agent file, whose body is agy's system prompt (agy has no
 # flag for one); the conversations and the login are the user's, linked.
 harness_prepare() {
-    [ "$permission_mode" = bypassPermissions ] ||
-        refuse "a worker on agy runs with its permissions skipped, which dispatch-ctl gives an isolated host alone; this run's mode is $permission_mode"
+    # Pinned before HOME moves, so every attempt's line lands in the one log.
+    export MODEL_RUNS_LOG=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
     agy_home=$here/$run_id.home
     local entry config=$agy_home/.gemini/config
     mkdir -p "$config/plugins" "$config/agents"
