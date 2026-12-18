@@ -2,7 +2,8 @@
 # One line per model run the workflow starts, and what those lines add up to.
 #
 # Usage: model-runs run --site <site> [--ticket <slug>] [--axis <axis>] [--attempt <n>]
-#                    [--range <a..b>] [--timeout <secs>] [--json] -- claude <args...>
+#                    [--range <a..b>] [--timeout <secs>] [--json] -- claude|agy <args...>
+#        model-runs run --bare --system-prompt <text> --site <site> ... -- agy <args...>
 #        model-runs pull <user@host>
 #        model-runs report [--since <YYYY-MM-DD>] [--repo <name>] [--site <site>] [--json]
 #        model-runs needs
@@ -25,13 +26,30 @@
 #           even where claude exited 0, so what it printed instead of a
 #           result never passes for an answer. claude's stderr reaches the
 #           caller once claude has ended, not as it is written.
+#           An `agy` command line gets the same line, answer and statuses,
+#           with these differences. The prompt is stdin, whatever its length;
+#           -p and its aliases are refused. --json prints the result under
+#           the names claude's has (result, session_id, num_turns, usage,
+#           is_error, subtype). agy exits 0 on runs that gave no whole
+#           answer, so the status is also read off its result: 1 for an
+#           error, a cut-off or empty answer, or one refused for want of
+#           approval, and 4 for an answer that came although an action was
+#           refused that way. Each refused action is named on stderr, and so
+#           is each call a deny rule blocked, which leaves the status as it is.
+#           --bare makes an agy run one answer under --system-prompt alone:
+#           no tool named, none of the user's or the project's rules, plugins
+#           or hooks. It runs in an empty directory of its own, so a relative
+#           path on the command line finds nothing. A prompt that starts with
+#           a slash is no command there. agy's --json-schema needs a tool and
+#           does not hold here. Only an agy command line takes --bare; a claude
+#           one names its own flags for this.
 #   pull    appends the lines a worker host's log holds that this one does
 #           not, by id, reading the same path there over ssh.
 #   report  cost, time and runs per site, per ticket, per review axis and per
 #           model and effort, over the lines --since, --repo and --site keep;
 #           --json prints the rows as one JSON object instead of tables. Cost
 #           is summed over the runs that reported one; `no_result` counts the
-#           runs that did not. A line no reader can read is counted on stderr.
+#           runs that ended without a result. A line no reader can read is counted on stderr.
 #           A line written before `session_cost_usd` existed holds the
 #           session's running total in `cost_usd`; report counts such a line
 #           as that total minus the session's total on its previous line.
@@ -43,26 +61,35 @@
 #   at        when the run started, UTC
 #   site, repo, ticket, axis, attempt, range, host   where it ran and for what
 #   model, effort                             what was asked for
-#   session   the Claude Code session id, which names the transcript
+#   session   the Claude Code session id, or agy's conversation id, which
+#             names the transcript
 #   ran       the models that answered, canonical names
 #   cost_usd, api_s   this run's cost and API time. claude reports a resumed
 #             session's running total, so a run's share is that total minus
 #             the session's total on its previous line in this log; a run
 #             that ended without a result leaves its cost to the next run's
 #   session_cost_usd, session_api_s   the running totals claude reported
-#   duration_s, turns   this script's clock; the turns claude reported
-#   tokens    {input, output, cache_read, cache_write}
+#             agy reports no cost and no API time, so all four are null
+#   duration_s, turns   this script's clock; the turns claude reported, or
+#             the model calls agy made
+#   tokens    {input, output, cache_read, cache_write}; agy reports no
+#             cache_write, which is null
 #   exit      claude's exit status, `stopped` for a run ended by TERM or an
-#             interrupt, `timeout` for one --timeout ended
+#             interrupt, `timeout` for one --timeout ended; agy's own is 0 on
+#             many a run that failed, which `end` and `denied` tell
 #   end       claude's result subtype (success, error_max_turns, ...), or
-#             `no result`
+#             `no result`; for agy success, denied (no answer, an action
+#             refused for want of approval), no answer, error, or agy's own
+#             finished_reason (print_timeout, interrupted)
+#   denied, blocked   on an agy line only, where there are any: the actions
+#             refused for want of approval, and the calls a deny rule blocked
 #   printed   on a `no result` line only: {stdout, stderr}, the last 2 KB
 #             claude wrote to each, stdout without its stream-json events
 #
 # Env:
 #   MODEL_RUNS_LOG   the log file; ~/logs/agent/runs.jsonl unless set. `pull`
 #                    reads the same path on the host.
-# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm tee touch column ssh timeout kill tr
+# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm ln tee touch column ssh timeout kill tr
 set -u
 
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
@@ -100,8 +127,95 @@ this_runs_share() {
              session_cost_usd: .cost_usd, session_api_s: .api_s}' <<< "$line"
 }
 
+# The refusal of an agy command line that carries its prompt: -p takes the next
+# argument as the prompt, so claude's `-p --model x` would ask agy "--model", and
+# one argument holds 128 KiB at most (MAX_ARG_STRLEN).
+agy_takes_stdin() {
+    local a
+    for a in "$@"; do
+        case $a in
+            -p|-p=*|-i|-i=*|--print|--print=*|--prompt|--prompt=*|--prompt-interactive|--prompt-interactive=*)
+                die "agy's prompt goes on stdin, without $a" ;;
+        esac
+    done
+}
+
+# What agy wrote to the file, rewritten in place as the stream-json events claude
+# writes. Prints {exit, says, log}: the status a run agy ended with 0 gets, the
+# lines its caller is told, and what is merged into the log line. Text that is no
+# event stays where no result came.
+# Tokens and turns are summed over this run's steps: on a resumed conversation
+# agy's result holds the conversation's running totals.
+agy_as_claude() {
+    local raw=$1 out
+    out=$(jq -R -s -r '
+        def id: .conversation_id | if . == "" then null else . end;
+        split("\n") | if last == "" then .[:-1] else . end
+        | map(. as $line | (fromjson? // null) | if type == "object" and has("event") then . else {text: $line} end)
+        | (map(select(.event == "init")) | first) as $init
+        | (map(select(.event == "result").result) | last) as $res
+        | (map(select(.event == "step_update").step_update)) as $steps
+        | ($steps | map(select(.step_type == "agent_response" and .usage))) as $calls
+        | ([$steps[] | select(.step_type == "tool" and .state == "ERROR") | .tool_info.error.message // ""
+            | capture("Permission denied for (?<call>.*)\\. Matches user-configured deny rule"; "s").call]) as $blocked
+        # denied_actions says "command" alone; the refused call is a step that failed as denied, or ended with no output at all
+        | ([$steps[] | select(.tool_name == "run_command" and (
+                (.state == "ERROR" and (.tool_info.error.message // "" | test("user denied permission")))
+                or (.state == "DONE" and .tool_info.output == null and .tool_info.error == null)))
+            | "command(\(.tool_info.parameters.CommandLine))"]) as $refused
+        | ([$res.denied_actions[]? | .action] | if index("command") and $refused != [] then . - ["command"] + $refused else . end) as $denied
+        | (($res.response // "") | test("\\S")) as $answered
+        | (if $res == null then "no result"
+           elif ($res.finished_reason // "") != "" then $res.finished_reason
+           elif $res.status != "SUCCESS" then "error"
+           elif $answered then "success"
+           elif $denied != [] then "denied"
+           else "no answer" end) as $end
+        | {
+            exit: (if $end != "success" then 1 elif $denied != [] then 4 else 0 end),
+            says: ([$denied[] | "agy refused an action for want of approval: \(.)"]
+                   + [$blocked[] | "a deny rule blocked a call: \(.)"]
+                   + (if $end == "success" or $res == null then [] else ["agy gave no whole answer (\($end))\(if $res.error then ": " + $res.error else "" end)"] end)),
+            log: ({denied: $denied, blocked: $blocked} | with_entries(select(.value != [])) | .tokens.cache_write = null)
+          } as $verdict
+        | ($verdict | tojson),
+          (if $res == null then .[] | select(has("text")).text else empty end),
+          ({type: "system", subtype: "init", session_id: ($init | id)},
+           ($calls[] | {type: "assistant", message: {id: "\(.conversation_id)/\(.step_index)", model: $init.init.model, usage: {
+               input_tokens: .usage.input_tokens, output_tokens: .usage.output_tokens, cache_read_input_tokens: .usage.cache_read_tokens}}}),
+           (select($res != null) | {type: "result", subtype: $end, is_error: ($end != "success"),
+               session_id: ($res | id), num_turns: ($calls | length),
+               result: $res.response, error: $res.error,
+               usage: {input_tokens: ([$calls[].usage.input_tokens] | add // 0), output_tokens: ([$calls[].usage.output_tokens] | add // 0),
+                       cache_read_input_tokens: ([$calls[].usage.cache_read_tokens] | add // 0)}})
+           | tojson)' "$raw") || return
+    printf '%s\n' "${out#*$'\n'}" > "$raw"
+    printf '%s\n' "${out%%$'\n'*}"
+}
+
+# An agent file is the one way to give agy a system prompt, and agy finds it by
+# name under its working directory, so each bare run has a directory of its own.
+# `excludeDefaultComponents` drops the default prompt, tools, rules and plugins'
+# rules but keeps the user's and the plugins' hooks, which no flag or setting
+# of agy 1.5.29 turns off: they come from ~/.gemini/config, so the run's HOME has
+# everything else of ~/.gemini, the login included, and not that.
+bare_dir() { # <system prompt>
+    local dir entry
+    dir=$(mktemp -d) || return
+    mkdir -p "$dir/home/.gemini" "$dir/work/.agents/agents"
+    for entry in "$HOME"/.gemini/* "$HOME"/.gemini/.[!.]*; do
+        case ${entry##*/} in
+            config|GEMINI.md|AGENTS.md) ;;
+            *) [ ! -e "$entry" ] || ln -s "$entry" "$dir/home/.gemini/" ;;
+        esac
+    done
+    printf -- '---\nname: bare\ndescription: One answer.\nexcludeDefaultComponents: true\ntools: []\n---\n%s\n' "$1" \
+        > "$dir/work/.agents/agents/bare.md"
+    echo "$dir"
+}
+
 run() {
-    local site= ticket= axis= attempt= range= timeout= json=
+    local site= ticket= axis= attempt= range= timeout= json= bare= system=
     while [ $# -gt 0 ]; do
         case $1 in
             --site)    site=${2:-};    shift 2 ;;
@@ -111,13 +225,19 @@ run() {
             --range)   range=${2:-};   shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
+            --bare)    bare=1; shift ;;
+            --system-prompt) system=${2:-}; shift 2 ;;
             --) shift; break ;;
-            *) die "unknown argument to run: $1 (the claude command line goes after --)" ;;
+            *) die "unknown argument to run: $1 (the command line to run goes after --)" ;;
         esac
     done
     [ -n "$site" ] || die "run takes --site <site>"
-    [ $# -gt 0 ] || die "run takes the claude command line after --"
+    [ $# -gt 0 ] || die "run takes the claude or agy command line after --"
     command -v "$1" > /dev/null || { echo "model-runs: $1 is not on PATH, so no run was started" >&2; exit 127; }
+    local base=claude
+    [ "${1##*/}" != agy ] || { base=agy; agy_takes_stdin "${@:2}"; }
+    [ -z "$bare$system" ] || { [ -n "$bare" ] && [ -n "$system" ] && [ $base = agy ]; } ||
+        die "--bare and --system-prompt <text> go together, on an agy command line"
     # A standalone home-manager switch removes the profile's packages before
     # it installs the new set, so a run that ends in that gap finds no jq:
     # https://github.com/nix-community/home-manager/blob/master/modules/home-environment.nix
@@ -139,22 +259,36 @@ run() {
         esac
     done
 
-    local id at t0 raw err rc ended= child
+    local id at t0 raw err rc ended= child in=0 dir=
     id=$(cat /proc/sys/kernel/random/uuid)
     at=$(date -u +%FT%TZ)
     t0=$(date +%s)
     raw=$(mktemp)
     err=$(mktemp)
+    if [ -n "$bare" ]; then
+        dir=$(bare_dir "$system") || die "no directory for a bare run"
+        set -- "$@" --agent bare --disable-slash-commands
+    fi
+    if [ $base = agy ]; then
+        set -- "$@" --input-format stream-json --output-format stream-json
+        exec {in}< <(jq -R -s -c '{event: "user", message: {content: .}}')
+    else
+        set -- "$@" --verbose --output-format stream-json
+    fi
     # `timeout` wraps claude itself and sends it TERM at the limit, so nothing
     # of this script's is left holding the caller's pipes afterwards.
     [ -z "$timeout" ] || set -- timeout "$timeout" "$@"
     # TERM ends the run as `dispatch-ctl stop` does, and an interrupt the same
     # way: claude gets TERM, the line then says `stopped` and carries the
-    # session id a resume needs. `<&0`: a background command in a script reads
+    # session id a resume needs. `<&`: a background command in a script reads
     # /dev/null unless its stdin is redirected, and the caller's stdin is the
     # worker's message.
     trap 'ended=stopped; kill -TERM "$child" 2>/dev/null' TERM INT
-    "$@" --verbose --output-format stream-json > "$raw" 2> "$err" <&0 &
+    if [ -n "$dir" ]; then
+        (cd "$dir/work" && HOME=$dir/home exec "$@") > "$raw" 2> "$err" <&"$in" &
+    else
+        "$@" > "$raw" 2> "$err" <&"$in" &
+    fi
     child=$!
     wait "$child"
     rc=$?
@@ -166,12 +300,21 @@ run() {
     cat "$err" >&2
     [ -n "$timeout" ] && [ "$rc" -eq 124 ] && [ -z "$ended" ] && ended=timeout
 
+    local verdict= added={}
+    if [ $base = agy ]; then
+        exec {in}<&-
+        verdict=$(agy_as_claude "$raw")
+        [ -z "$verdict" ] || added=$(jq -c .log <<< "$verdict")
+        jq -r '.says[] | "model-runs: \(.)"' <<< "$verdict" >&2
+    fi
+
     local line
     line=$(jq -R -s -c \
         --arg id "$id" --arg at "$at" --arg site "$site" --arg repo "$(repo_name)" \
         --arg ticket "$ticket" --arg axis "$axis" --arg attempt "$attempt" --arg range "$range" \
         --arg host "$(hostname -s)" --arg model "$model" --arg effort "$effort" \
         --arg ended "$ended" --arg rc "$rc" --arg out "$(grep -v '^{"type":' "$raw" | tail -c 2048)" --arg err "$(tail -c 2048 "$err")" \
+        --argjson added "$added" \
         --argjson duration "$(( $(date +%s) - t0 ))" '
         split("\n") | map(fromjson? // empty) as $events
         | ($events | map(select(.type == "system" and .subtype == "init")) | first) as $init
@@ -199,7 +342,7 @@ run() {
                     cache_read: (.cache_read_input_tokens // 0), cache_write: (.cache_creation_input_tokens // 0)}),
             exit: (if $ended != "" then $ended else ($rc | tonumber) end),
             end: ($res.subtype // "no result")
-          } + if $res == null then {printed: {stdout: $out, stderr: $err}} else {} end' "$raw")
+          } * $added + if $res == null then {printed: {stdout: $out, stderr: $err}} else {} end' "$raw")
     mkdir -p "$(dirname "$log")"
     [ -z "$line" ] || line=$(this_runs_share "$line")
     if [ -n "$line" ]; then
@@ -223,11 +366,13 @@ run() {
         grep -v '^{"type":' "$raw"
     fi
     rm -f "$raw" "$err"
+    [ -z "$dir" ] || rm -rf "$dir"
     case $ended in
         stopped) return 143 ;;
         timeout) return 124 ;;
     esac
     [ -n "$answered" ] || [ "$rc" -ne 0 ] || return 1
+    [ -z "$verdict" ] || [ "$rc" -ne 0 ] || return "$(jq .exit <<< "$verdict")"
     return "$rc"
 }
 

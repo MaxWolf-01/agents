@@ -1,4 +1,4 @@
-"""Every `claude` that a file in mx starts in print mode states what it inherits from the machine it
+"""Every `claude` or `agy` that a file in mx starts unattended states what it inherits from the machine it
 runs on. Run: pytest test_launches.py, or `make check`.
 
 A launch that names no `--setting-sources` loads whatever the host has: the user's CLAUDE.md and
@@ -11,6 +11,12 @@ that runs `claude` with a flag after it. A launch is print mode when it carries 
 or takes arguments this reading cannot see (`*args`, `"${common[@]}"`), and it states what it
 inherits when it carries `--setting-sources`, in its own text or in a shell array it expands. Test
 files are left out: their launches run a stub on PATH.
+
+An `agy` is found the same way. Its default permission mode runs a command outside the sandbox without
+asking, so it states its permission rules, or runs under model-runs' `--bare`, or skips permissions in a
+file whose code, comments aside, says `isolated`: a reading of the file cannot tell more of the host check.
+It is taken for unattended when it follows a `--`, as under model-runs, where it carries no print flag, and
+elsewhere unless it opens an interactive session (`-i`, or nothing but a conversation to resume).
 """
 
 import ast
@@ -26,11 +32,20 @@ Every `claude` mx starts unattended names what it inherits from the machine it r
 `--strict-mcp-config` keeps every MCP server out beside it, and the code-review reviewers' launch
 (mx/skills/code-review/review) is the whole pattern. These state nothing:"""
 
+AGY_RULE = """\
+Every `agy` mx starts unattended names its permission rules (`--settings '{"permissions": ...}'`), runs under
+`model-runs run --bare`, or skips permissions where the host's HOST.md says `isolated: true`. These do none:"""
+
 # What a `claude` followed by one of these runs is a command of its own, never a model.
 SUBCOMMANDS = {"--version", "-v", "--help", "-h", "plugin", "update", "mcp", "config", "doctor", "install"}
 PRINT = {"-p", "--print"}
 STATES = "--setting-sources"
-WORD = re.compile(r"(?<![\w./$-])claude(?![\w.-])")
+AGY_INFO = {"--version", "--help", "-h"}
+AGY_INTERACTIVE = {"-i", "--prompt-interactive"}
+AGY_RESUMES = {"-c", "--continue", "-r", "--resume", "--conversation"}
+AGY_SKIPS = "--dangerously-skip-permissions"
+AGY_RULES = re.compile(r"""--settings\b.*["']permissions\\?["']""", re.S)
+WORD = re.compile(r"(?<![\w./$-])(claude|agy)(?![\w.-])")
 EXPANDED = re.compile(r"\$\{(\w+)\[@\]\}")
 
 
@@ -38,14 +53,31 @@ EXPANDED = re.compile(r"\$\{(\w+)\[@\]\}")
 class Launch:
     path: Path
     line: int
-    states: bool  # carries --setting-sources
+    states: bool  # says what it inherits: --setting-sources, or what agy_states accepts
+    program: str = "claude"
 
     def __str__(self) -> str:
         return f"  {self.path.relative_to(MX.parent) if self.path.is_relative_to(MX.parent) else self.path}:{self.line}"
 
 
+def agy_unattended(before: list[str], after: list[str]) -> bool:
+    """A word starting with `$` stands for a value the command line takes from elsewhere."""
+    if "--" in before:
+        return True
+    if not after or not after[0].startswith(("-", "$")) or after[0] in AGY_INFO or AGY_INTERACTIVE & set(after):
+        return False
+    return not (after[0] in AGY_RESUMES and len(after) <= 2)
+
+
+def agy_states(before: list[str], after: list[str], text: str) -> bool:
+    said = " ".join(after)
+    if "--bare" in before or AGY_RULES.search(said):
+        return True
+    return AGY_SKIPS in said and "isolated" in re.sub(r"#.*", "", text)
+
+
 def launches(path: Path) -> list[Launch]:
-    """The print-mode launches of `claude` in one file."""
+    """The unattended launches of `claude` and `agy` in one file."""
     try:
         text = path.read_text()
     except (UnicodeDecodeError, OSError):
@@ -61,22 +93,36 @@ def launches(path: Path) -> list[Launch]:
 
 
 def python_launches(path: Path, text: str) -> list[Launch]:
-    """Lists and tuples whose program is `claude`, as a string or a module-level name bound to one."""
+    """Lists and tuples whose program is `claude` or `agy`, as a string or a module-level name bound to one."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return []
-    aliases = {target.id for node in tree.body if isinstance(node, ast.Assign)
-               and isinstance(node.value, ast.Constant) and node.value.value == "claude"
+    aliases = {target.id: node.value.value for node in tree.body if isinstance(node, ast.Assign)
+               and isinstance(node.value, ast.Constant) and node.value.value in ("claude", "agy")
                for target in node.targets if isinstance(target, ast.Name)}
+    assigned = {target.id: ast.unparse(node.value) for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                for target in node.targets if isinstance(target, ast.Name)}
+
+    def word(item: ast.expr) -> str:
+        if isinstance(item, ast.Constant):
+            return str(item.value)
+        return " ".join(["$" + ast.unparse(item), *(assigned.get(n.id, "") for n in ast.walk(item) if isinstance(n, ast.Name))])
+
     found = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.List, ast.Tuple)):
             continue
         items = node.elts
-        at = next((i for i, item in enumerate(items) if (isinstance(item, ast.Constant) and item.value == "claude")
-                   or (isinstance(item, ast.Name) and item.id in aliases)), None)
+        named = [item.value if isinstance(item, ast.Constant) else aliases.get(item.id) if isinstance(item, ast.Name) else None
+                 for item in items]
+        at = next((i for i, name in enumerate(named) if name in ("claude", "agy")), None)
         if at is None:
+            continue
+        if named[at] == "agy":
+            words = [word(item) for item in items]
+            if agy_unattended(words[:at], words[at + 1:]):
+                found.append(Launch(path, node.lineno, agy_states(words[:at], words[at + 1:], text), "agy"))
             continue
         after = [item.value for item in items[at + 1:] if isinstance(item, ast.Constant)]
         if after[:1] and after[0] in SUBCOMMANDS:
@@ -106,16 +152,27 @@ def statements(text: str, first: int = 1) -> list[tuple[int, str]]:
 
 
 def shell_launches(path: Path, text: str, commands: list[tuple[int, str]], mention: bool = False) -> list[Launch]:
-    """`claude` followed by a flag or an array expansion, in the given statements. The arrays a
+    """`claude` or `agy` followed by a flag or an array expansion, in the given statements. The arrays a
     statement expands are read from the whole of `text`. `mention` reads a bare `claude -p` as the
     name of the mode, which is what one is in a sentence of prose."""
     arrays = {m.group(1): body for _, body in statements(text)
               if (m := re.match(r"\s*(?:local\s+)?(\w+)=\(", body))}
+    assigned = {m.group(1): m.group(2) for _, body in statements(text)
+                if (m := re.match(r"\s*(?:local\s+)?(\w+)=(.*)", body, re.S))}
     found = []
     for line, body in commands:
         for m in WORD.finditer(body):
             rest = body[m.end():]
             words = [w.strip("\"'") for w in rest.split()]
+            if m.group(1) == "agy":
+                before = [] if mention else body[:m.start()].split()
+                if mention and len(words) == 1:
+                    continue
+                after = [w if w.startswith("-") else re.sub(r"\$\{?(\w+)(\[@\])?\}?", lambda v: "$" + assigned.get(v.group(1), ""), w)
+                         for w in rest.replace('"$', "$").split()]
+                if agy_unattended(before, after):
+                    found.append(Launch(path, line, agy_states(body[:m.start()].split(), after, text), "agy"))
+                continue
             if not words or words[0] in SUBCOMMANDS or not (words[0].startswith("-") or rest.lstrip().startswith(("\"$", "$"))):
                 continue
             if mention and words in (["-p"], ["--print"]):
@@ -149,8 +206,13 @@ def mx_launches() -> list[Launch]:
 
 
 def test_every_claude_launch_in_mx_states_what_it_inherits() -> None:
-    silent = [launch for launch in mx_launches() if not launch.states]
+    silent = [launch for launch in mx_launches() if launch.program == "claude" and not launch.states]
     assert not silent, "\n".join([RULE, *map(str, silent)])
+
+
+def test_every_agy_launch_in_mx_is_held_by_rules_by_bare_or_by_its_host() -> None:
+    silent = [launch for launch in mx_launches() if launch.program == "agy" and not launch.states]
+    assert not silent, "\n".join([AGY_RULE, *map(str, silent)])
 
 
 def test_the_launches_read_include_every_one_mx_is_known_to_make() -> None:
@@ -216,3 +278,52 @@ claude -p --model opus 'bare'
 ```
 ''')
     assert [(l.line, l.states) for l in launches(path)] == [(7, True), (9, False), (4, False)]
+
+
+def test_a_python_agy_launch_names_its_rules_runs_bare_or_skips_them_on_an_isolated_host(tmp_path: Path) -> None:
+    text = '''
+subprocess.run(["model-runs", "run", "--site", "x", "--", "agy", "--model", m])
+subprocess.run(["model-runs", "run", "--site", "x", "--bare", "--system-prompt", s, "--", "agy", "--model", m])
+subprocess.run(["agy", "--model", m, "--settings", \'{"permissions": {"deny": ["command(*)"]}}\'])
+subprocess.run(["agy", "--model", m, "--settings", \'{"verbosity": "low"}\'])
+subprocess.run(["agy", *args])
+subprocess.run(["agy", "--dangerously-skip-permissions", "--model", m])
+subprocess.run(["agy", "models"])
+subprocess.run(["agy", "--conversation", c])
+subprocess.run(["agy", "-i", prompt])
+BASES = ("agy", "claude")
+subprocess.run(["agy", "--conversation", c, "--model", m])
+subprocess.run(["model-runs", "run", "--site", "x", "--", "agy", "--conversation", c])
+subprocess.run(["model-runs", "run", "--site", "x", "--", "agy"])
+'''
+    read = [(l.line, l.states) for l in launches(write(tmp_path, "ask.py", text))]
+    assert read == [(2, False), (3, True), (4, True), (5, False), (6, False), (7, False),
+                    (12, False), (13, False), (14, False)]
+    elsewhere = 'subprocess.run(["agy", "--settings", RULES])\nsubprocess.run(["agy", "--dangerously-skip-permissions"])\n'
+    unsaid = elsewhere + 'RULES = json.dumps({"verbosity": "low"})\nOTHER = {"permissions": {}}\n# not isolated\n'
+    assert [l.states for l in launches(write(tmp_path, "unsaid.py", unsaid))] == [False, False]
+    said = elsewhere + 'RULES = json.dumps({"permissions": {"deny": ["command(*)"]}})\nassert isolated(HOST)\n'
+    assert [l.states for l in launches(write(tmp_path, "said.py", said))] == [True, True]
+
+
+def test_a_shell_agy_launch_is_read_as_a_python_one_is(tmp_path: Path) -> None:
+    path = write(tmp_path, "run.sh", '''#!/usr/bin/env bash
+rules=(--settings \'{"permissions": {"deny": ["command(*)"]}}\')
+bash "$model_runs" run --site x -- agy --model "$model"
+bash "$model_runs" run --site x -- agy --model "$model" "${rules[@]}"
+bash "$model_runs" run --site x --bare --system-prompt "$s" -- agy --model "$model"
+agy --dangerously-skip-permissions --model "$model"
+settings=\'{"permissions": {"deny": ["command(*)"]}}\'
+agy --settings "$settings" --model "$model"
+quiet=\'{"verbosity": "low"}\'
+agy --settings "$quiet" --model "$model"
+agy --settings \'{"verbosity": "low"}\' --model "$model"
+agy --resume "$id"
+agy models
+bash "$model_runs" run --site x -- agy --resume "$id"
+bash "$model_runs" run --site x -- agy < "$message"
+''')
+    assert [(l.line, l.states) for l in launches(path)] == [
+        (3, False), (4, True), (5, True), (6, False), (8, True), (10, False), (11, False), (14, False), (15, False)]
+    path = write(tmp_path, "CLI.md", "`agy --effort` sets it; `model-runs run --site x -- agy --model m` does not.\n")
+    assert [(l.line, l.states) for l in launches(path)] == [(1, False)]
