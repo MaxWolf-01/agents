@@ -1,3 +1,8 @@
+## 1.0.182
+
+- feat(show, codebase-design): the established terms max wants used
+  The show skill asks for usage scenarios grouped by actor and a component diagram where a command-line tool is shown, and for one-way arrows where a module boundary is. The codebase-design glossary gains separation of concerns with one-way dependencies.
+
 ## 1.0.181
 
 - feat(principles): work backwards from the question, never up from the data
