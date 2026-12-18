@@ -222,7 +222,7 @@ def test_no_hook_decides_a_calls_permission_and_the_live_one_works_on_after_it_r
 def test_every_command_agy_runs_is_there_and_leaves_the_claude_session_that_started_agy_behind() -> None:
     events = {event for named in json.loads((MX / "hooks.json").read_text()).values() for event in named}
     for command in (c for event in events for c in registered(event)):
-        words = command.split()
+        words = [word.strip("'") for word in command.split()]
         assert words[:3] == ["env", "-u", "CLAUDE_CODE_SESSION_ID"]
         assert all(os.access(MX / word, os.X_OK) for word in words if word.startswith("./"))
 

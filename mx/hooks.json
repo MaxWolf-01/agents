@@ -15,7 +15,7 @@
       },
       {
         "type": "command",
-        "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork ./skills/session-page/live_hook.py >/dev/null 2>&1",
+        "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork sh -c 'given=$(cat); printf %s \"$given\" | ./skills/session-page/live_hook.py' >/dev/null 2>&1",
         "timeout": 10
       }
     ],
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork ./skills/session-page/live_hook.py >/dev/null 2>&1",
+            "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork sh -c 'given=$(cat); printf %s \"$given\" | ./skills/session-page/live_hook.py' >/dev/null 2>&1",
             "timeout": 10
           }
         ]
@@ -47,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork ./skills/session-page/live_hook.py >/dev/null 2>&1",
+            "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork sh -c 'given=$(cat); printf %s \"$given\" | ./skills/session-page/live_hook.py' >/dev/null 2>&1",
             "timeout": 10
           }
         ]
