@@ -64,7 +64,7 @@ For each ticket in the wave:
 
 1. `dispatch claim <slug>`.
 2. Write the ticket message (Worker contract) and hand it over: `dispatch prompt <slug> < <file>`.
-3. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--cpu-weight <n>]`, then wait on it with `dispatch wait <slug> --deadline <secs>`, run as `/mx:tmux` says a wait runs, the deadline being the longest you will go without checking on the worker; where every machine it may go to is full, run the two as one command (`dispatch ctl spawn … && dispatch wait …`). Set the worker's model and effort explicitly, never inherited from your own: Opus, or Fable only where the user names it for this run, at the effort your global CLAUDE.md gives the work. `model-runs report --site worker` shows what past workers cost and took at each model and effort.
+3. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--cpu-weight <n>]`, then wait on it with `dispatch wait <slug> --deadline <secs>`, run as `/mx:tmux` says a wait runs, the deadline being the longest you will go without checking on the worker; where every machine it may go to is full, run the two as one command (`dispatch ctl spawn … && dispatch wait …`). Set the worker's model and effort explicitly, never inherited from your own: Opus, or Fable or a Gemini model (`gemini-*`) only where the user names it for this run, at the effort your global CLAUDE.md gives the work. `model-runs report --site worker` shows what past workers cost and took at each model and effort.
 
 ### 5. Stop or sleep
 
