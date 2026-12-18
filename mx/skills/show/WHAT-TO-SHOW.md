@@ -24,9 +24,9 @@ The code level is the same for every shape, the diff on the review page, so a sh
 | A schema, a record, an API: a new entity or relation, a row, a document, a payload | ER diagram for the entities and their relations | a record the code writes, a CSV row or a JSON line; for an API, a request and its response |
 | An exchange or a flow: three or more parties, an ordering that matters, a long or interactive run | sequence diagram | the flow run: a recording, or a tmux pane to attach to |
 | A state with named transitions | state chart | |
-| A new or moved module boundary | dependency diagram | |
+| A new or moved module boundary | dependency diagram, with each arrow pointing the one way the dependency runs | |
 | A prompt, a skill, a process change | sequence or dependency diagram, when the workflow moved | a role-played exchange: what the agent answered before, what it answers now, marked as role-play; a real session is output nobody reads, and most often the diff is all such a change needs |
-| A script, a hook, a CLI | the modules it reads and writes, when that moved | what an agent or the user types, and what it produced |
+| A script, a hook, a CLI | component diagram: the modules it reads and writes, when that moved | usage scenarios grouped by actor (the user, their agents, other programs): what each types, and what it produced |
 | A page or a UI | | the page itself, running; screenshots beside it as the record; before the page exists, a prototype's render (`/mx:prototype`) |
 | A config or a keybinding | | the setting or the keystroke, and what it does |
 
