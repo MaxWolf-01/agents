@@ -471,7 +471,7 @@ def test_two_bare_runs_of_one_site_at_once_keep_their_own_system_prompts(tmp_pat
     ready, ready_w = os.pipe()
     gate, gate_w = os.pipe()
     fake_agy(tmp_path, then=f"""if grep -q 'wait' "{tmp_path}/stdin"; then echo >&{ready_w}; read -r _ <&{gate}; fi
-while [ "$1" != --agent ]; do shift; done
+while [ $# -gt 0 ] && [ "$1" != --agent ]; do shift; done
 jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c", response: .}}}}' ".agents/agents/$2.md\"""")
     def command(system: str) -> list[str]:
         return [str(SCRIPT), "run", "--site", "one", "--bare", "--system-prompt", system, "--", "agy"]
