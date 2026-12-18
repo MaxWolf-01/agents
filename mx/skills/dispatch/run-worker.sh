@@ -59,8 +59,6 @@ prompt_file=$here/worker-prompt.md
 # Every attempt runs through it, so a run nobody logged cannot happen quietly.
 model_runs=$here/model-runs
 [ -f "$model_runs" ] || refuse "no model-runs beside run-worker.sh"
-adapter=$here/worker-$harness.sh
-[ -f "$adapter" ] || refuse "no worker-$harness.sh beside run-worker.sh, so nothing runs a worker on $harness"
 # The worker reads no user settings, so the mx plugin reaches it by path or not at all, and without
 # it none of the skills its contract names exist.
 plugin=${DISPATCH_PLUGIN_DIR:-}
@@ -74,7 +72,7 @@ asking_rule=$(awk '/^## What the user decides$/ { on = 1; print; next } on && /^
 worker_skills=$plugin/skills/dispatch/worker-skills
 [ -f "$worker_skills" ] || refuse "no $worker_skills; is this host's mx older than the dispatcher's?"
 # shellcheck source=worker-claude.sh
-source "$adapter"
+source "$here/worker-$harness.sh"
 # Kept from the worker, so a `dispatch-ctl` it runs lists the host's mx for itself.
 unset DISPATCH_PLUGIN_DIR
 # The install as the worker loads it: every file of it, linked, less the SKILL.md of each skill

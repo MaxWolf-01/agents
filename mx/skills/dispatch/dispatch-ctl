@@ -395,7 +395,6 @@ use_harness() { # <model>
         gemini-*) harness=agy ;;
         *) harness=claude ;;
     esac
-    [ -f "$here/worker-$harness.sh" ] || die "no worker-$harness.sh in $here, so nothing here runs $1; \`dispatch ctl\` stages it"
     # shellcheck source=worker-claude.sh
     source "$here/worker-$harness.sh"
     local why
