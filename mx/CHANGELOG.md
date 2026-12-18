@@ -1,3 +1,10 @@
+## 1.0.181
+
+- feat(principles): work backwards from the question, never up from the data
+  The global CLAUDE.md's guiding principles open with it, and writing-for-agents gains a section: a skill brings the question an expert asks and the agent would not, and leaves the answer to the agent unless it is a fact or a ruling out of reach.
+- feat(show): pages are planned from the reader's tasks and checked against the house rules
+  Building a page now starts with a task analysis: who reads it, which questions they bring, and for each piece of content whether it is on screen, one click away or cut. The habits on progressive disclosure, on showing kinds in the item and on the order of a page hold for reports too, where they spoke of dashboards only, and a middle dot between facts joins the kit that is ruled out. A phone and a desktop each get the component that suits them. Before a page is shown, the agent goes through the habits and the rules on how a UI behaves one by one on the render. mx/skills/show/examples/ holds pages max called good, starting with the design page of rec, scribe and yoink.
+
 ## 1.0.180
 
 - The session page copies the whole session as markdown, with or without metadata
