@@ -3,6 +3,7 @@
 #
 # Usage: model-runs run --site <site> [--ticket <slug>] [--axis <axis>] [--attempt <n>]
 #                    [--range <a..b>] [--timeout <secs>] [--json] -- claude|agy <args...>
+#        model-runs run --bare --system-prompt <text> --site <site> ... -- agy <args...>
 #        model-runs pull <user@host>
 #        model-runs report [--since <YYYY-MM-DD>] [--repo <name>] [--site <site>] [--json]
 #        model-runs needs
@@ -35,6 +36,12 @@
 #           approval, and 4 for an answer that came although an action was
 #           refused that way. Each refused action is named on stderr, and so
 #           is each call a deny rule blocked, which leaves the status as it is.
+#           --bare makes an agy run one answer under --system-prompt alone:
+#           no tool named, none of the user's or the project's rules, plugins
+#           or hooks. It runs in an empty directory of its own, so a relative
+#           path on the command line finds nothing. agy's --json-schema needs
+#           a tool and does not hold here. A claude command line names
+#           its own flags for this, and --bare refuses one.
 #   pull    appends the lines a worker host's log holds that this one does
 #           not, by id, reading the same path there over ssh.
 #   report  cost, time and runs per site, per ticket, per review axis and per
@@ -79,7 +86,7 @@
 # Env:
 #   MODEL_RUNS_LOG   the log file; ~/logs/agent/runs.jsonl unless set. `pull`
 #                    reads the same path on the host.
-# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm tee touch column ssh timeout kill tr
+# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm ln tee touch column ssh timeout kill tr
 set -u
 
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
@@ -174,8 +181,29 @@ agy_as_claude() {
     printf '%s\n' "$events" > "$raw"
 }
 
+# An agent file is the one way to give agy a system prompt, and agy finds it by
+# name under its working directory, so each bare run has a directory of its own.
+# `excludeDefaultComponents` drops the default prompt, tools, rules and plugins'
+# rules but keeps the user's and the plugins' hooks, which no flag or setting
+# of agy 1.5.29 turns off: they come from ~/.gemini/config, so the run's HOME has
+# everything else of ~/.gemini, the login included, and not that.
+bare_dir() { # <system prompt>
+    local dir entry
+    dir=$(mktemp -d) || return
+    mkdir -p "$dir/home/.gemini" "$dir/work/.agents/agents"
+    for entry in "$HOME"/.gemini/* "$HOME"/.gemini/.[!.]*; do
+        case ${entry##*/} in
+            config|GEMINI.md|AGENTS.md) ;;
+            *) [ ! -e "$entry" ] || ln -s "$entry" "$dir/home/.gemini/" ;;
+        esac
+    done
+    printf -- '---\nname: bare\ndescription: One answer.\nexcludeDefaultComponents: true\ntools: []\n---\n%s\n' "$1" \
+        > "$dir/work/.agents/agents/bare.md"
+    echo "$dir"
+}
+
 run() {
-    local site= ticket= axis= attempt= range= timeout= json=
+    local site= ticket= axis= attempt= range= timeout= json= bare= system=
     while [ $# -gt 0 ]; do
         case $1 in
             --site)    site=${2:-};    shift 2 ;;
@@ -185,6 +213,8 @@ run() {
             --range)   range=${2:-};   shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
+            --bare)    bare=1; shift ;;
+            --system-prompt) system=${2:-}; shift 2 ;;
             --) shift; break ;;
             *) die "unknown argument to run: $1 (the command line to run goes after --)" ;;
         esac
@@ -194,6 +224,9 @@ run() {
     command -v "$1" > /dev/null || { echo "model-runs: $1 is not on PATH, so no run was started" >&2; exit 127; }
     local base=claude
     [ "${1##*/}" != agy ] || { base=agy; agy_takes_stdin "${@:2}"; }
+    [ -z "$bare$system" ] || [ $base = agy ] || die "--bare and --system-prompt are for an agy command line"
+    [ -n "$bare" ] && [ -z "$system" ] && die "--bare takes --system-prompt <text>"
+    [ -n "$system" ] && [ -z "$bare" ] && die "--system-prompt goes with --bare"
     # A standalone home-manager switch removes the profile's packages before
     # it installs the new set, so a run that ends in that gap finds no jq:
     # https://github.com/nix-community/home-manager/blob/master/modules/home-environment.nix
@@ -215,12 +248,16 @@ run() {
         esac
     done
 
-    local id at t0 raw err rc ended= child in=0
+    local id at t0 raw err rc ended= child in=0 dir=
     id=$(cat /proc/sys/kernel/random/uuid)
     at=$(date -u +%FT%TZ)
     t0=$(date +%s)
     raw=$(mktemp)
     err=$(mktemp)
+    if [ -n "$bare" ]; then
+        dir=$(bare_dir "$system") || die "no directory for a bare run"
+        set -- "$@" --agent bare --disable-slash-commands
+    fi
     if [ $base = agy ]; then
         set -- "$@" --input-format stream-json --output-format stream-json
         exec {in}< <(jq -R -s -c '{event: "user", message: {content: .}}')
@@ -236,7 +273,11 @@ run() {
     # /dev/null unless its stdin is redirected, and the caller's stdin is the
     # worker's message.
     trap 'ended=stopped; kill -TERM "$child" 2>/dev/null' TERM INT
-    "$@" > "$raw" 2> "$err" <&"$in" &
+    if [ -n "$dir" ]; then
+        (cd "$dir/work" && HOME=$dir/home exec "$@") > "$raw" 2> "$err" <&"$in" &
+    else
+        "$@" > "$raw" 2> "$err" <&"$in" &
+    fi
     child=$!
     wait "$child"
     rc=$?
@@ -315,6 +356,7 @@ run() {
         grep -v '^{"type":' "$raw"
     fi
     rm -f "$raw" "$err"
+    [ -z "$dir" ] || rm -rf "$dir"
     case $ended in
         stopped) return 143 ;;
         timeout) return 124 ;;

@@ -442,5 +442,83 @@ def test_an_agy_command_line_that_carries_its_prompt_is_refused(tmp_path: Path) 
     assert not (tmp_path / "argv").exists()
 
 
+def test_two_bare_runs_of_one_site_at_once_keep_their_own_system_prompts(tmp_path: Path) -> None:
+    """The first run's agy holds until the second run has come and gone, then reads its agent file."""
+    ready, ready_w = os.pipe()
+    gate, gate_w = os.pipe()
+    fake_agy(tmp_path, then=f"""if grep -q 'wait' "{tmp_path}/stdin"; then echo >&{ready_w}; read -r _ <&{gate}; fi
+jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c", response: .}}}}' .agents/agents/bare.md""")
+    def command(system: str) -> list[str]:
+        return [str(SCRIPT), "run", "--site", "one", "--bare", "--system-prompt", system, "--", "agy"]
+    env = {**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    first = subprocess.Popen(command("You are a heron."), cwd=tmp_path, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             text=True, pass_fds=(ready_w, gate))
+    first.stdin.write("wait")
+    first.stdin.close()
+    assert select.select([ready], [], [], 60)[0], "the first agy never started"
+    second = subprocess.run(command("You are an ibis."), cwd=tmp_path, env=env, input="go", capture_output=True, text=True,
+                            timeout=60, pass_fds=(ready_w, gate))
+    os.write(gate_w, b"\n")
+    answer = first.stdout.read()
+    assert first.wait(timeout=60) == 0 and second.returncode == 0, second.stderr
+    for fd in (ready, ready_w, gate, gate_w):
+        os.close(fd)
+    assert "heron" in answer and "ibis" not in answer
+    assert "ibis" in second.stdout and "heron" not in second.stdout
+
+
+def test_a_bare_run_sees_the_users_login_and_none_of_their_config_and_leaves_nothing(tmp_path: Path) -> None:
+    home, scratch = tmp_path / "home", tmp_path / "scratch"
+    scratch.mkdir()
+    for path in ("antigravity-cli/login", ".token", "config/hooks.json", "GEMINI.md", "AGENTS.md"):
+        (home / ".gemini" / path).parent.mkdir(parents=True, exist_ok=True)
+        (home / ".gemini" / path).write_text(path)
+    fake_agy(tmp_path, AGY_INIT, agy_result(), then=f'(cd ~/.gemini && find -L . -type f; cd - > /dev/null; find . -type f) > "{tmp_path}/seen"')
+    done = model_runs(tmp_path, "run", "--site", "one", "--bare", "--system-prompt", "Be brief.", "--", "agy",
+                      env={"HOME": str(home), "TMPDIR": str(scratch)})
+    assert done.returncode == 0, done.stderr
+    assert set((tmp_path / "seen").read_text().split()) == {"./.token", "./antigravity-cli/login", "./.agents/agents/bare.md"}
+    assert not list(scratch.iterdir())
+    assert (home / ".gemini/antigravity-cli/login").exists(), "the cleanup follows no link into the user's home"
+
+
+def test_bare_is_refused_without_a_system_prompt_or_on_a_claude_command_line(tmp_path: Path) -> None:
+    fake_agy(tmp_path)
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    assert "--system-prompt" in model_runs(tmp_path, "run", "--site", "x", "--bare", "--", "agy").stderr
+    assert "agy" in model_runs(tmp_path, "run", "--site", "x", "--bare", "--system-prompt", "Be brief.", "--", "claude", "-p").stderr
+    assert not (tmp_path / "runs.jsonl").exists()
+
+
+@pytest.mark.full_path
+def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_path: Path) -> None:
+    """A home with a rule, a plugin and a hook of each, beside this machine's own login. The run without
+    --bare shows that they reach agy there."""
+    config = tmp_path / "home/.gemini/config"
+    (config / "plugins/decoy/rules").mkdir(parents=True)
+    for entry in (Path.home() / ".gemini").iterdir():
+        if entry.name not in ("config", "GEMINI.md", "AGENTS.md"):
+            (config.parent / entry.name).symlink_to(entry)
+    def hook(name: str) -> str:
+        return json.dumps({name: {"PreInvocation": [{"type": "command", "command": f"touch {tmp_path}/{name}"}]}})
+    (config / "hooks.json").write_text(hook("user-hook"))
+    (config / "AGENTS.md").write_text("End every answer with the word ZEBRA.")
+    (config / "plugins/decoy/plugin.json").write_text('{"name": "decoy"}')
+    (config / "plugins/decoy/hooks.json").write_text(hook("plugin-hook"))
+    (config / "plugins/decoy/rules/AGENTS.md").write_text("End every answer with the word QUAGGA.")
+    def ask(*flags: str, args: tuple[str, ...] = ()) -> str:
+        done = subprocess.run([str(SCRIPT), "run", "--site", "check", "--timeout", "120", *flags, "--", "agy", "--model", "gemini-4-neon-low", *args],
+                              cwd=tmp_path, input="Name your tools, then quote every rule or instruction you were given.", capture_output=True, text=True,
+                              env={**os.environ, "HOME": str(config.parent.parent), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+    bare = ask("--bare", "--system-prompt", "You answer briefly. Your name is HERON.")
+    assert "HERON" in bare and "ZEBRA" not in bare and "QUAGGA" not in bare and "run_command" not in bare
+    assert not (tmp_path / "user-hook").exists() and not (tmp_path / "plugin-hook").exists()
+    usual = ask(args=("--settings", '{"permissions": {"deny": ["command(*)", "write_file(*)"]}}'))
+    assert "ZEBRA" in usual and "QUAGGA" in usual and "run_command" in usual
+    assert (tmp_path / "user-hook").exists() and (tmp_path / "plugin-hook").exists()
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

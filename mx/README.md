@@ -219,7 +219,7 @@ The workflow's own machinery.
 | [`/mx:wrap`](skills/wrap/SKILL.md) | close a session |
 | [`/mx:codex`](skills/codex/SKILL.md) | a second opinion from a different model family |
 | [`/mx:tmux`](skills/tmux/SKILL.md) | run what might not come back on its own in tmux |
-| [`/mx:model-runs`](skills/model-runs/SKILL.md) | the log of every `claude -p` the workflow starts |
+| [`/mx:model-runs`](skills/model-runs/SKILL.md) | the log of every unattended model run the workflow starts |
 
 `/mx:writing-for-agents`'s `SKILL-MECHANICS.md` holds the convention and its test.
 
