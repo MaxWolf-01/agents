@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
-from transcripts import SHELLS, WRITES, from_agy_tool, from_the_end
+from transcripts import SENT_BACK, SHELLS, WRITES, from_agy_tool, from_the_end, read_transcript
 
 # What an event is to a hook, whatever the base harness calls it. `calls done` gives calls their results; an event
 # no hook tells apart by its kind has none.
@@ -71,7 +71,8 @@ class ClaudeCode:
 
     def __init__(self, hook: dict):
         self.hook = hook
-        # a SessionStart is told by its `source` too, and a Stop by `stop_hook_active`
+        # Claude Code always sends the name. The checks of the hooks that run on one event leave it out, and say which
+        # event they mean by the field only it has.
         self.name = hook.get("hook_event_name") or ("SessionStart" if "source" in hook else "Stop" if "stop_hook_active" in hook else "PreToolUse")
         self.kind = self.KINDS.get(self.name, "")
 
@@ -151,12 +152,9 @@ class Antigravity:
 
     @property
     def again(self) -> bool:
-        for line in from_the_end(self.transcript):
-            if line["type"] == "USER_INPUT" or line["source"] == "SYSTEM":  # what started the turn
-                return False
-            if line["type"] == "SYSTEM_MESSAGE" and "injected by a PostInvocation hook" in line["content"]:
-                return True
-        return False
+        started_or_sent = (e for e in reversed(read_transcript(self.transcript))
+                           if e.get("subtype") == SENT_BACK or e["type"] == "user" and isinstance(e["message"]["content"], str))
+        return next(started_or_sent, {}).get("subtype") == SENT_BACK
 
     @property
     def calls(self) -> tuple[Call, ...]:

@@ -43,7 +43,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "hooks")]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import turn_review  # noqa: E402
 from base_harness import on_the_hub, read  # noqa: E402
@@ -124,7 +124,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     if directory is None:
         return Decision("allow", "no project with an agent repo")
     event = read(hook)
-    reply = event.reply.strip()
+    reply, again = event.reply.strip(), event.again
     if not directory.is_dir() and not reply:
         return Decision("allow", "no session directory")
     try:
@@ -133,17 +133,17 @@ def decide(hook: dict, directory: Path | None) -> Decision:
         return Decision("send back", "record does not parse", f"{e}\n{UNPARSED}")
     turn = written_this_turn(session)
     said = {}
-    if not event.again and (unrecorded := answered_for_tickets(session)):
+    if not again and (unrecorded := answered_for_tickets(session)):
         said["ticket question answered, unrecorded"] = UNRECORDED.format(answered=", ".join(unrecorded))
-    if stamped and not event.again:
+    if stamped and not again:
         try:
             check_written(session, {path.resolve() for path in stamped}, turn)
         except RecordError as e:
             said["reference in words, retired form, ticket question not open or link to nothing"] = f"{e}\n{UNCHECKED}"
-    if turn is not None and not event.again and not turn_review.reviewed_since(session.id, session.began):
+    if turn is not None and not again and not turn_review.reviewed_since(session.id, session.began):
         if findings := turn_review.feedback_on(session, turn):
             said["review findings"] = REVIEWED.format(findings=findings)
-    if turn is None and reply and not event.again and not turn_review.reviewed_since(session.id, session.began):
+    if turn is None and reply and not again and not turn_review.reviewed_since(session.id, session.began):
         if findings := turn_review.feedback_on_reply(session, reply, messages_this_turn(event.transcript, session)):
             said["review findings"] = REPLIED.format(findings=findings)
     if said:

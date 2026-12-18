@@ -4,7 +4,7 @@ gets from the same hooks, told in the answers agy reads. Run: pytest test_agy_ho
 
 import io
 import json
-import runpy
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -80,8 +80,12 @@ class Agy:
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: Path, attended: Path) -> Path:
-    """A home directory of the check's own, in the environment agy gives a hook and a command."""
+    """A home directory of the check's own, in the environment agy gives a hook and a command. uv keeps the machine's
+    cache and Pythons, so a script started under it fetches nothing."""
+    for variable, what in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python")):
+        monkeypatch.setenv(variable, subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip())
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # no signing key under this HOME
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", SESSION)
@@ -110,12 +114,15 @@ def test_a_session_starts_with_the_session_pages_rules_and_hears_them_again_afte
     assert told(agy.run(start_hook.main, "PreInvocation")) == start_hook.RULES.read_text()
 
 
-def test_a_turn_that_ends_on_a_reply_is_on_the_page_with_its_message_steps_and_tokens(agy: Agy, attended: Path) -> None:
+def test_a_turn_that_ends_on_a_reply_is_on_the_page_with_its_message_steps_and_tokens(
+    agy: Agy, attended: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(session_page.ACCOUNT_VARIABLE, "other")
     agy.prompted("load the second bank")
     agy.replied("", {"name": "run_command", "args": {"CommandLine": "make load", "toolSummary": "Load the bank"}})
     agy.wrote("GENERIC", content="Created At: 2026-12-18T09:59:09+01:00\nCompleted At: 2026-12-18T09:59:10+01:00\n2 banks")
     agy.replied("Both banks load.")
     assert agy.turn_ended() == {}
+    assert session_page.account_name(agy.directory) == "", "the account of the claude that started agy is not agy's"
     page = (agy.directory / "index.html").read_text()
     assert "load the second bank" in page and "Both banks load." in page
     assert "cached input: 18,000 tokens\nuncached input: 4,000 tokens" in page and "output: 100 tokens" in page
@@ -154,12 +161,14 @@ def test_a_turn_that_wrote_a_record_shows_the_user_its_headline_the_page_and_wha
 
 
 def test_a_review_sends_a_turn_back_once(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(turn_review, "feedback_on_reply", lambda *a: "- rule x")
-    agy.prompted("hm")
+    read: list[str] = []
+    monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=None, site="": read.append(prompt) or [{"rule": "13", "quote": "Delve", "note": "x"}])
+    agy.prompted("say it plainly")
     agy.replied("Delve.")
     said = agy.turn_ended()
-    assert "- rule x" in told(said) and said["terminationBehavior"] == "force_continue"
-    agy.wrote("SYSTEM_MESSAGE", "SYSTEM_SDK", content="The following system message was injected by a PostInvocation hook:\n- rule x")
+    assert '"Delve"' in told(said) and said["terminationBehavior"] == "force_continue"
+    assert any("say it plainly" in prompt for prompt in read), "the reviewer reads what the user asked"
+    agy.wrote("SYSTEM_MESSAGE", "SYSTEM_SDK", content="The following system message was injected by a PostInvocation hook:\n- rule 13")
     agy.replied("Look.")
     assert agy.turn_ended() == {}
     assert "Look." in (agy.directory / "index.html").read_text()
@@ -185,11 +194,19 @@ def test_the_records_are_committed_as_a_turn_ends(agy: Agy, monkeypatch: pytest.
     agy.prompted("hm")
     agy.replied("Yes.")
     agy.turn_ended()
-    started, popen = [], subprocess.Popen
-    monkeypatch.setattr(subprocess, "Popen", lambda command, **kw: started.append(command) if "commit" in command else popen(command, **kw))
+    agent = agy.project / "agent"
+    subprocess.run(["git", "init", "-q", str(agent)], check=True)
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@t")
+    children, popen = [], subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: children.append(popen(*a, **kw)) or children[-1])
     agy.run(end_hook.main, "Stop", terminationReason="NO_TOOL_CALL")
-    [command] = started
-    assert command[2:4] == ["commit", str(agy.directory)]
+    children[-1].wait(60)  # the commit runs on in a child
+    monkeypatch.undo()
+    [chat] = (agy.directory / "turns").iterdir()
+    committed = subprocess.run(["git", "-C", str(agent), "show", "--format=", "--name-only", "HEAD"], capture_output=True, text=True, check=True).stdout
+    assert committed.split() == [f"sessions/{SESSION}/turns/{chat.name}"]
 
 
 def test_a_context_past_its_mark_is_said_before_the_model_is_called(agy: Agy, home: Path) -> None:
@@ -198,7 +215,7 @@ def test_a_context_past_its_mark_is_said_before_the_model_is_called(agy: Agy, ho
     given = {"hookEventName": "PreInvocation", "conversationId": SESSION, "rootConversationId": SESSION, "cwd": str(agy.project),
              "transcriptPath": str(agy.transcript), "lastUserInput": "go", "invocationNum": 1}
     done = subprocess.run([str(HANDOFF / "checkpoint.py"), "checkpoint"], input=json.dumps(given), capture_output=True, text=True, check=True,
-                          env={**session_page.os.environ, "MX_CONTEXT_CHECKPOINTS": "10000"})
+                          env={**os.environ, "MX_CONTEXT_CHECKPOINTS": "10000"})
     assert "stands at 11k tokens" in told(json.loads(done.stdout))
 
 
@@ -217,31 +234,52 @@ def test_a_fresh_session_after_a_clear_is_handed_the_handoff_the_last_one_wrote(
 
 def test_an_agy_session_and_the_session_it_continues_link_each_other(agy: Agy, home: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """The handoff's page is drawn again from that session's own transcript, agy's or Claude Code's."""
-    pickup = runpy.run_path(str(HANDOFF / "pickup.py"))
     before = Agy(home, agy.project, capsys, monkeypatch, BEFORE)
     before.prompted("hm")
     before.replied("Yes.")
     before.turn_ended()
-    monkeypatch.chdir(agy.project)
-    said = pickup["link"](f"---\nsession: {BEFORE}\npurpose: continuation\n---\n")
-    assert "rendered again" in said
+    assert "rendered again" in picked_up(agy, BEFORE)
     assert (agy.directory / session_page.PREVIOUS).read_text() == f"{BEFORE}\n"
     agy.prompted("go on")
     agy.replied("On it.")
     agy.turn_ended()
     assert (before.directory / "index.html").as_uri() in (agy.directory / "index.html").read_text()
+
+
+def test_a_page_whose_agy_transcript_is_gone_is_linked_to_and_left_as_it_was(
+    agy: Agy, home: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = Agy(home, agy.project, capsys, monkeypatch, BEFORE)
+    before.prompted("hm")
+    before.replied("Yes.")
+    before.turn_ended()
     before.transcript.unlink()
-    assert "no transcript" in pickup["render"](before.directory)
+    assert "no transcript" in picked_up(agy, BEFORE)
+    assert (agy.directory / session_page.PREVIOUS).read_text() == f"{BEFORE}\n"
 
 
-def test_a_claude_session_finds_the_page_of_the_agy_session_it_continues(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
+def picked_up(agy: Agy, before: str) -> str:
+    """What `pickup.py` says of its work, run in `agy`'s session on a continuation `before` wrote."""
+    agent = agy.project / "agent"
+    (agent / "handoffs").mkdir()
+    handoff = agent / "handoffs" / "bank.md"
+    handoff.write_text(f"---\nsession: {before}\npurpose: continuation\n---\n\nGo on.\n")
+    git = ["git", "-C", str(agent), "-c", "user.name=t", "-c", "user.email=t@t"]
+    for command in (["init", "-q"], ["add", "handoffs"], ["commit", "-qm", "hand off"]):
+        subprocess.run([*git, *command], check=True)
+    identity = {f"GIT_{who}_{what}": "t" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+    done = subprocess.run([str(HANDOFF / "pickup.py"), str(handoff)], cwd=agy.project, capture_output=True, text=True, env={**os.environ, **identity})
+    assert (done.returncode, done.stdout) == (0, "---\nsession: " + before + "\npurpose: continuation\n---\n\nGo on.\n"), done.stderr
+    return done.stderr
+
+
+def test_a_claude_session_finds_the_page_of_the_agy_session_it_continues(agy: Agy, registry: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     agy.prompted("hm")
     agy.replied("Yes.")
     agy.turn_ended()
     monkeypatch.delenv("ANTIGRAVITY_CONVERSATION_ID")
     monkeypatch.chdir(agy.project)
     own = session_page.make_session_directory(agy.project, BEFORE)
-    assert own is not None and own.parents[1] == session_page.account()
+    assert own is not None and own.parents[1] == registry.parent
     assert session_page.located(own, SESSION) == agy.directory
 
 
@@ -252,4 +290,11 @@ def test_the_session_page_command_makes_an_agy_sessions_directory_under_mxs_stat
     session_page.main()
     assert capsys.readouterr().out.splitlines()[0] == str(agy.directory)
     assert agy.directory.is_dir()
-    assert session_page.account_name(agy.directory) == ""
+
+
+def test_the_session_page_command_names_the_session_alone_and_makes_nothing(
+    agy: Agy, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["session-page", "--id"])
+    session_page.main()
+    assert capsys.readouterr().out == f"{SESSION}\n"
+    assert not agy.directory.exists()

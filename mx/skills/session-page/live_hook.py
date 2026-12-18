@@ -7,16 +7,15 @@
 happen (`LIVE`), which the page's log polls while it is open. The page itself is rendered only as a
 turn ends, and its log (`session_page.LOG`) holds only turns that ended.
 
-It runs on four events, each handing it its JSON on stdin:
+It runs on these events (`base_harness.Kind`), each handing it its JSON on stdin:
 
-- UserPromptSubmit starts the turn, holding the prompt and no calls, where none is under way.
+- A prompt starts the turn, holding the prompt and no calls, where none is under way.
   One that finds a turn arrived before the Stop hook ended it: a message sent mid-turn, a
   background agent reporting back, or the prompt after a turn the user interrupted, which fires no
   Stop. Each continues the turn under way, which the next render pairs with the same record, so
   its calls stay.
-- PreToolUse adds the call, with no result yet.
-- PostToolBatch gives each call of the batch its result, the text the model reads.
-- PostToolUseFailure marks the call failed.
+- A call is added, with no result yet.
+- Calls done get their results, the text the model reads, and a failed one is marked so.
 
 The Stop hook empties the file (`no_turn`) once the page holds the turn, and leaves it there: the
 log polls it, and a browser logs an error for each load of a missing script. Events after it find no
@@ -37,7 +36,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "hooks")]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from base_harness import Call, Event, home, read as event_of  # noqa: E402
 from steps import Step, result_text, shown  # noqa: E402

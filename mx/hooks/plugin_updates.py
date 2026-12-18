@@ -24,7 +24,9 @@ import sys
 import time
 from pathlib import Path
 
-from base_harness import plugin_data, read
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "session-page"))
+
+from base_harness import plugin_data, read  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOWN = 20  # changelog lines the agent reads at most; the rest stay in CHANGELOG.md

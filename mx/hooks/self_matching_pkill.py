@@ -16,8 +16,11 @@ import re
 import shlex
 import sys
 from itertools import takewhile
+from pathlib import Path
 
-from base_harness import read
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "session-page"))
+
+from base_harness import read  # noqa: E402
 
 OPERATORS = {";", "&", "&&", "|", "||", "(", ")", ";;", "|&"}
 REASON = ("`pkill -f {pattern}` would kill the shell running it (exit 144), whose command line holds the pattern. "

@@ -3,9 +3,10 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
-"""SessionEnd hook: a session's records reach the agent repo's history as the session ends.
+"""SessionEnd hook, and the hook of each turn's end under Antigravity, which has no event for a session's: a session's
+records reach the agent repo's history.
 
-It reads the SessionEnd hook JSON on stdin, copies the session's `session.md`, `turns/`, `plan` and
+It reads the hook's JSON on stdin, copies the session's `session.md`, `turns/`, `plan` and
 the record of the session it forks (`FORKED_FROM`), with the artefacts of its own work under
 `show/`, from its directory, which is outside every checkout, into
 `sessions/<id>/` of the agent repo the directory names, so that they stand there as they stand in
@@ -34,7 +35,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "hooks")]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import turn_review  # noqa: E402
 from base_harness import read  # noqa: E402

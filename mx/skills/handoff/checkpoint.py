@@ -21,7 +21,8 @@ process's pid, the second reads it back and looks for a continuation handoff tha
 wrote in the agent repo of the working directory (`tracker root` finds it). With one there, the
 fresh session is handed the handoff skill's pickup line, which names `pickup.py` by its absolute
 path; with none, or nothing recorded, nothing.
-<pid> is the hook shell's $PPID, which is the base harness's process.
+<pid> is the hook shell's $PPID, which is the Claude Code process. Antigravity leaves a record behind as it
+exits, so there its start time follows the pid, which a later process may be given.
 
 State is under $XDG_STATE_HOME/mx (~/.local/state/mx): checkpoints/<session id> holds the highest
 mark said, clear/<pid> the id of the session that /clear ended, and hooks.jsonl one line per run
@@ -36,7 +37,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "session-page"))
 
 from base_harness import Event, print_mode, read, state  # noqa: E402
 from transcripts import context_tokens  # noqa: E402

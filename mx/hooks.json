@@ -15,7 +15,7 @@
       },
       {
         "type": "command",
-        "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork sh -c 'given=$(cat); printf %s \"$given\" | ./skills/session-page/live_hook.py' >/dev/null 2>&1",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_live.sh",
         "timeout": 10
       }
     ],
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork sh -c 'given=$(cat); printf %s \"$given\" | ./skills/session-page/live_hook.py' >/dev/null 2>&1",
+            "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_live.sh",
             "timeout": 10
           }
         ]
@@ -47,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "env -u CLAUDE_CODE_SESSION_ID setsid --fork sh -c 'given=$(cat); printf %s \"$given\" | ./skills/session-page/live_hook.py' >/dev/null 2>&1",
+            "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_live.sh",
             "timeout": 10
           }
         ]
@@ -72,7 +72,7 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/handoff/checkpoint.py started $PPID",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_when.py context-new ./skills/handoff/checkpoint.py started \"$PPID-$(cut -d' ' -f22 /proc/$PPID/stat)\"",
         "timeout": 30
       }
     ],
@@ -86,7 +86,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/handoff/checkpoint.py ended $PPID",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/handoff/checkpoint.py ended \"$PPID-$(cut -d' ' -f22 /proc/$PPID/stat)\"",
         "timeout": 30
       }
     ]

@@ -40,7 +40,7 @@ A handoff file, with a descriptive slug, goes in the agent repo of the project t
 
 ```markdown
 ---
-session: <the value of $CLAUDE_CODE_SESSION_ID, or under Antigravity $ANTIGRAVITY_CONVERSATION_ID>
+session: <the id `session-page --id` prints>
 purpose: continuation | fork
 ---
 ```

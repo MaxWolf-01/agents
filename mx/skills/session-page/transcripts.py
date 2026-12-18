@@ -48,6 +48,8 @@ AGY_TOOLS = {
     "search_web": ("WebSearch", {}),
     "invoke_subagent": ("Agent", {"Role": "description", "Prompt": "prompt"}),
 }
+# The subtype of the entry that stands where a hook sent an Antigravity turn back, which Claude Code marks nowhere.
+SENT_BACK = "sent_back"
 # What a tool's result opens with in an Antigravity transcript; a call still running has no second line.
 AGY_HEADER = re.compile(r"Created At: .*\n(?:Completed At: (.*)\n)?")
 
@@ -80,7 +82,8 @@ def from_agy(lines: list[dict]) -> list[dict]:
     for line in lines:
         kind, at, text = line["type"], agy_time(line, line["created_at"]), line.get("content") or ""
         if kind == "USER_INPUT":
-            entries.append(user_entry(at, agy_request(text)))
+            if not (typed := agy_request(text)).startswith("/compact"):  # agy answers that one itself
+                entries.append(user_entry(at, typed))
         elif kind == "PLANNER_RESPONSE":
             entries.append({"type": "assistant", "timestamp": at, "message": {"usage": agy_usage(line), "content": [
                 *([{"type": "thinking", "thinking": line["thinking"]}] if line.get("thinking") else []),
@@ -100,6 +103,8 @@ def from_agy(lines: list[dict]) -> list[dict]:
         elif kind == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM" and resting:  # a finished task's, which starts a turn
             entries.append(user_entry(at, text) | {"origin": {"kind": "task"}})
             resting = False
+        elif kind == "SYSTEM_MESSAGE" and "injected by a PostInvocation hook" in text:
+            entries.append({"type": "system", "subtype": SENT_BACK, "timestamp": at})
     return entries
 
 
@@ -116,8 +121,8 @@ def agy_request(text: str) -> str:
 
 
 def agy_usage(line: dict) -> dict:
-    return {"input_tokens": line.get("input_tokens") or 0, "cache_read_input_tokens": line.get("cache_read_tokens") or 0,
-            "output_tokens": line.get("output_tokens") or 0}
+    names = {"input_tokens": "input_tokens", "cache_read_input_tokens": "cache_read_tokens", "output_tokens": "output_tokens"}
+    return {name: line[own] for name, own in names.items() if own in line}
 
 
 def from_agy_tool(tool: str, given: dict) -> tuple[str, dict]:

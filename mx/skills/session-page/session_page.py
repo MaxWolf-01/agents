@@ -58,7 +58,7 @@ from markdown_it.rules_core import linkify
 from markdown_it.rules_inline import linkify as linkify_inline
 from markdown_it.token import Token
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "tracker"), str(Path(__file__).resolve().parents[2] / "hooks")]
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 import tracker  # noqa: E402  finds the agent repo a session's directory is in, as `tracker root` does
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from base_harness import ACCOUNT_VARIABLE, home as account, homes, named_account, print_mode, session_id  # noqa: E402, F401  where the session's directory sits, and whose it is
@@ -119,7 +119,7 @@ CLI = """Make the directory this session's records go in, where it is not there 
 `session-pages/<session-id>` under the Claude Code profile's directory ($CLAUDE_CONFIG_DIR, or
 ~/.claude), and for an Antigravity session under ~/.local/state/mx, the same from every directory
 the session works in. A new one is tied to the agent repo of the project the working directory
-is in, where the records are committed as the session ends.
+is in, where the records are committed as the session ends, or under Antigravity as each turn does.
 
 A second line says where the next turn record goes, how many are written, and whether session.md
 is written yet.
@@ -130,15 +130,24 @@ the working directory is in no project with an agent repo.
 Examples:
 
     session-page
+    session-page --id
 """
+
+
+@dataclass(frozen=True)
+class Args:
+    id: bool = False
+    """Print the session's id alone, and make nothing."""
 
 
 def main() -> None:
     import tyro
 
-    tyro.cli(lambda: None, description=CLI)
+    args = tyro.cli(Args, description=CLI)
     if not (session := session_id()):
         sys.exit("no session id: run it inside a Claude Code or Antigravity session")
+    if args.id:
+        return print(session)
     if (directory := make_session_directory(Path.cwd(), session)) is None:
         sys.exit(f"{Path.cwd()} is in no project with an agent repo")
     print(f"{directory}\n{where_next(directory)}")

@@ -14,8 +14,11 @@ the session page takes a fifth of a second to say it has nothing to do.
 import json
 import subprocess
 import sys
+from pathlib import Path
 
-from base_harness import Antigravity
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "session-page"))
+
+from base_harness import Antigravity  # noqa: E402
 
 WHEN = {
     "context-new": lambda event: not event.subagent and (event.kind == "session start" or event.compacted),
