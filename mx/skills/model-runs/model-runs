@@ -39,9 +39,10 @@
 #           --bare makes an agy run one answer under --system-prompt alone:
 #           no tool named, none of the user's or the project's rules, plugins
 #           or hooks. It runs in an empty directory of its own, so a relative
-#           path on the command line finds nothing. agy's --json-schema needs
-#           a tool and does not hold here. A claude command line names
-#           its own flags for this, and --bare refuses one.
+#           path on the command line finds nothing. A prompt that starts with
+#           a slash is no command there. agy's --json-schema needs a tool and
+#           does not hold here. Only an agy command line takes --bare; a claude
+#           one names its own flags for this.
 #   pull    appends the lines a worker host's log holds that this one does
 #           not, by id, reading the same path there over ssh.
 #   report  cost, time and runs per site, per ticket, per review axis and per
@@ -60,7 +61,8 @@
 #   at        when the run started, UTC
 #   site, repo, ticket, axis, attempt, range, host   where it ran and for what
 #   model, effort                             what was asked for
-#   session   the Claude Code session id, which names the transcript
+#   session   the Claude Code session id, or agy's conversation id, which
+#             names the transcript
 #   ran       the models that answered, canonical names
 #   cost_usd, api_s   this run's cost and API time. claude reports a resumed
 #             session's running total, so a run's share is that total minus
@@ -73,7 +75,8 @@
 #   tokens    {input, output, cache_read, cache_write}; agy reports no
 #             cache_write, which is null
 #   exit      claude's exit status, `stopped` for a run ended by TERM or an
-#             interrupt, `timeout` for one --timeout ended
+#             interrupt, `timeout` for one --timeout ended; agy's own is 0 on
+#             many a run that failed, which `end` and `denied` tell
 #   end       claude's result subtype (success, error_max_turns, ...), or
 #             `no result`; for agy success, denied (no answer, an action
 #             refused for want of approval), no answer, error, or agy's own
@@ -138,23 +141,29 @@ agy_takes_stdin() {
 }
 
 # What agy wrote to the file, rewritten in place as the stream-json events claude
-# writes, and one `verdict` event claude has no like of: {exit, says, log}, the
-# status a run agy ended with 0 gets, the lines its caller is told, and what the
-# log line adds. Text that is no event stays where no result came.
+# writes. Prints {exit, says, log}: the status a run agy ended with 0 gets, the
+# lines its caller is told, and what is merged into the log line. Text that is no
+# event stays where no result came.
 # Tokens and turns are summed over this run's steps: on a resumed conversation
 # agy's result holds the conversation's running totals.
 agy_as_claude() {
-    local raw=$1 events
-    events=$(jq -R -s -r '
+    local raw=$1 out
+    out=$(jq -R -s -r '
+        def id: .conversation_id | if . == "" then null else . end;
         split("\n") | if last == "" then .[:-1] else . end
         | map(. as $line | (fromjson? // null) | if type == "object" and has("event") then . else {text: $line} end)
         | (map(select(.event == "init")) | first) as $init
         | (map(select(.event == "result").result) | last) as $res
         | (map(select(.event == "step_update").step_update)) as $steps
-        | ($steps | map(select(.step_type == "agent_response" and .state == "DONE" and .usage))) as $calls
+        | ($steps | map(select(.step_type == "agent_response" and .usage))) as $calls
         | ([$steps[] | select(.step_type == "tool" and .state == "ERROR") | .tool_info.error.message // ""
             | capture("Permission denied for (?<call>.*)\\. Matches user-configured deny rule"; "s").call]) as $blocked
-        | ([$res.denied_actions[]? | .action]) as $denied
+        # denied_actions says "command" alone; the refused call is a step that failed as denied, or ended with no output at all
+        | ([$steps[] | select(.tool_name == "run_command" and (
+                (.state == "ERROR" and (.tool_info.error.message // "" | test("user denied permission")))
+                or (.state == "DONE" and .tool_info.output == null and .tool_info.error == null)))
+            | "command(\(.tool_info.parameters.CommandLine))"]) as $refused
+        | ([$res.denied_actions[]? | .action] | if index("command") and $refused != [] then . - ["command"] + $refused else . end) as $denied
         | (($res.response // "") | test("\\S")) as $answered
         | (if $res == null then "no result"
            elif ($res.finished_reason // "") != "" then $res.finished_reason
@@ -162,23 +171,26 @@ agy_as_claude() {
            elif $answered then "success"
            elif $denied != [] then "denied"
            else "no answer" end) as $end
-        | (if $res == null then .[] | select(has("text")).text else empty end),
-          ({type: "system", subtype: "init", session_id: ($init.conversation_id // null)},
-           ($calls[] | {type: "assistant", message: {id: "\(.conversation_id)/\(.step_index)", model: $init.init.model, usage: {
-               input_tokens: .usage.input_tokens, output_tokens: .usage.output_tokens, cache_read_input_tokens: .usage.cache_read_tokens}}}),
-           (select($res != null) | {type: "result", subtype: $end, is_error: ($end != "success"),
-               session_id: ($res.conversation_id | if . == "" then null else . end), num_turns: ($calls | length),
-               result: $res.response, error: $res.error,
-               usage: {input_tokens: ([$calls[].usage.input_tokens] | add // 0), output_tokens: ([$calls[].usage.output_tokens] | add // 0),
-                       cache_read_input_tokens: ([$calls[].usage.cache_read_tokens] | add // 0)}}),
-           {type: "verdict",
+        | {
             exit: (if $end != "success" then 1 elif $denied != [] then 4 else 0 end),
             says: ([$denied[] | "agy refused an action for want of approval: \(.)"]
                    + [$blocked[] | "a deny rule blocked a call: \(.)"]
                    + (if $end == "success" or $res == null then [] else ["agy gave no whole answer (\($end))\(if $res.error then ": " + $res.error else "" end)"] end)),
-            log: ({denied: $denied, blocked: $blocked} | with_entries(select(.value != [])))}
+            log: ({denied: $denied, blocked: $blocked} | with_entries(select(.value != [])) | .tokens.cache_write = null)
+          } as $verdict
+        | ($verdict | tojson),
+          (if $res == null then .[] | select(has("text")).text else empty end),
+          ({type: "system", subtype: "init", session_id: ($init | id)},
+           ($calls[] | {type: "assistant", message: {id: "\(.conversation_id)/\(.step_index)", model: $init.init.model, usage: {
+               input_tokens: .usage.input_tokens, output_tokens: .usage.output_tokens, cache_read_input_tokens: .usage.cache_read_tokens}}}),
+           (select($res != null) | {type: "result", subtype: $end, is_error: ($end != "success"),
+               session_id: ($res | id), num_turns: ($calls | length),
+               result: $res.response, error: $res.error,
+               usage: {input_tokens: ([$calls[].usage.input_tokens] | add // 0), output_tokens: ([$calls[].usage.output_tokens] | add // 0),
+                       cache_read_input_tokens: ([$calls[].usage.cache_read_tokens] | add // 0)}})
            | tojson)' "$raw") || return
-    printf '%s\n' "$events" > "$raw"
+    printf '%s\n' "${out#*$'\n'}" > "$raw"
+    printf '%s\n' "${out%%$'\n'*}"
 }
 
 # An agent file is the one way to give agy a system prompt, and agy finds it by
@@ -291,8 +303,7 @@ run() {
     local verdict= added={}
     if [ $base = agy ]; then
         exec {in}<&-
-        agy_as_claude "$raw"
-        verdict=$(grep '^{"type":"verdict"' "$raw")
+        verdict=$(agy_as_claude "$raw")
         [ -z "$verdict" ] || added=$(jq -c .log <<< "$verdict")
         jq -r '.says[] | "model-runs: \(.)"' <<< "$verdict" >&2
     fi
@@ -303,7 +314,7 @@ run() {
         --arg ticket "$ticket" --arg axis "$axis" --arg attempt "$attempt" --arg range "$range" \
         --arg host "$(hostname -s)" --arg model "$model" --arg effort "$effort" \
         --arg ended "$ended" --arg rc "$rc" --arg out "$(grep -v '^{"type":' "$raw" | tail -c 2048)" --arg err "$(tail -c 2048 "$err")" \
-        --argjson added "$added" --arg base "$base" \
+        --argjson added "$added" \
         --argjson duration "$(( $(date +%s) - t0 ))" '
         split("\n") | map(fromjson? // empty) as $events
         | ($events | map(select(.type == "system" and .subtype == "init")) | first) as $init
@@ -328,10 +339,10 @@ run() {
                 cache_read_input_tokens: ([$msgs[].usage.cache_read_input_tokens] | add),
                 cache_creation_input_tokens: ([$msgs[].usage.cache_creation_input_tokens] | add)
               }) | {input: (.input_tokens // 0), output: (.output_tokens // 0),
-                    cache_read: (.cache_read_input_tokens // 0), cache_write: (if $base == "agy" then null else .cache_creation_input_tokens // 0 end)}),
+                    cache_read: (.cache_read_input_tokens // 0), cache_write: (.cache_creation_input_tokens // 0)}),
             exit: (if $ended != "" then $ended else ($rc | tonumber) end),
             end: ($res.subtype // "no result")
-          } + $added + if $res == null then {printed: {stdout: $out, stderr: $err}} else {} end' "$raw")
+          } * $added + if $res == null then {printed: {stdout: $out, stderr: $err}} else {} end' "$raw")
     mkdir -p "$(dirname "$log")"
     [ -z "$line" ] || line=$(this_runs_share "$line")
     if [ -n "$line" ]; then

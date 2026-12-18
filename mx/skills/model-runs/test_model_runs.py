@@ -351,6 +351,11 @@ def agy_result(**fields: object) -> dict:
 BLOCKED = agy_step(2, step_type="tool", tool_name="run_command", state="ERROR", tool_info={"name": "run_command", "error": {
     "type": "TOOL_ERROR", "message": 'permission check failed for command "touch x.txt": Permission denied for command(touch x.txt). '
                                      "Matches user-configured deny rule."}})
+# The two shapes a command refused for want of approval has in the stream, and one that ran.
+REFUSED_SILENT = agy_step(2, step_type="tool", tool_name="run_command", tool_info={"name": "run_command", "parameters": {"CommandLine": "touch a.txt"}})
+REFUSED_ERROR = agy_step(4, step_type="tool", tool_name="run_command", state="ERROR", tool_info={"name": "run_command", "parameters": {"CommandLine": "touch b.txt"},
+                         "error": {"type": "TOOL_ERROR", "message": 'permission check failed for command "touch b.txt": user denied permission to run command:\ntouch b.txt'}})
+RAN = agy_step(6, step_type="tool", tool_name="run_command", tool_info={"name": "run_command", "parameters": {"CommandLine": "true"}, "output": "Command exited with code 0."})
 REFUSED = {"denied_actions": [{"action": "command", "display_name": "Bash"}]}
 
 
@@ -368,6 +373,7 @@ def test_an_agy_run_leaves_the_line_a_claude_run_does_and_prints_the_answer(tmp_
     fake_agy(tmp_path, AGY_INIT, agy_call(1, 9154, 97, 0), agy_call(3, 2335, 6, 6950), agy_result())
     done = run_agy(tmp_path)
     assert (done.returncode, done.stdout, done.stderr) == (0, "The answer.\n", "")
+    assert "--input-format\nstream-json\n--output-format\nstream-json" in (tmp_path / "argv").read_text()
     claudes, line = lines(tmp_path)
     assert line.keys() == claudes.keys()
     assert {k: line[k] for k in ("model", "effort", "session", "ran", "turns", "exit", "end")} == {
@@ -398,15 +404,24 @@ def test_json_prints_an_agy_result_under_the_names_claudes_has(tmp_path: Path) -
     (REFUSED, 4, "success", "command"),
     (dict(response=""), 1, "no answer", "no answer"),
     (dict(response="Half an", finished_reason="print_timeout"), 1, "print_timeout", "print_timeout"),
+    (dict(response="", status="ERROR", error="unknown agent", conversation_id="", finished_reason="error"), 1, "error", "unknown agent"),
     (dict(response="Half an", status="ERROR", error="model overloaded"), 1, "error", "model overloaded"),
-], ids=["refused", "refused beside an answer", "empty", "cut off", "error"])
+], ids=["refused", "refused beside an answer", "empty", "cut off", "error", "error after a partial answer"])
 def test_an_agy_run_that_exits_0_without_a_whole_answer_is_no_success(tmp_path: Path, result: dict, status: int, end: str, said: str) -> None:
-    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), agy_result(**result))
+    init = {**AGY_INIT, "conversation_id": result.get("conversation_id", "conv-1")}
+    fake_agy(tmp_path, init, agy_call(1, 5, 7, 0), agy_result(**result))
     done = run_agy(tmp_path)
     assert done.returncode == status and said in done.stderr
     assert done.stdout.strip() == result.get("response", "The answer.")
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line.get("denied")) == (0, end, ["command"] if "denied_actions" in result else None)
+    assert line["session"] == (init["conversation_id"] or None)
+
+
+def test_a_command_refused_for_want_of_approval_is_named_whole(tmp_path: Path) -> None:
+    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), REFUSED_SILENT, REFUSED_ERROR, RAN, agy_result(response="", **REFUSED))
+    assert "command(touch a.txt)" in run_agy(tmp_path).stderr
+    assert lines(tmp_path)[0]["denied"] == ["command(touch a.txt)", "command(touch b.txt)"]
 
 
 @pytest.mark.parametrize(("ending", "status"), [([agy_result()], 0), ([agy_result(response="")], 1), ([], 1)],
@@ -430,7 +445,8 @@ def test_an_agy_run_that_dies_keeps_its_tokens_and_what_it_printed(tmp_path: Pat
 
 def test_an_agy_result_of_a_shape_never_measured_still_gets_its_line_and_is_no_success(tmp_path: Path) -> None:
     fake_agy(tmp_path, AGY_INIT, {"event": "result", "result": "done"})
-    assert run_agy(tmp_path).returncode == 1
+    done = run_agy(tmp_path)
+    assert done.returncode == 1 and '"result": "done"' in done.stdout, "what agy wrote still reaches the caller"
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"]) == (0, "no result")
 
@@ -442,9 +458,10 @@ def test_a_prompt_past_what_one_argument_holds_reaches_agy_whole(tmp_path: Path)
     assert json.loads((tmp_path / "stdin").read_text()) == {"event": "user", "message": {"content": prompt}}
 
 
-def test_an_agy_command_line_that_carries_its_prompt_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("flag", ["-p", "--print", "--prompt=hi", "-i"])
+def test_an_agy_command_line_that_carries_its_prompt_is_refused(tmp_path: Path, flag: str) -> None:
     fake_agy(tmp_path, AGY_INIT, agy_result())
-    done = model_runs(tmp_path, "run", "--site", "x", "--", "agy", "-p", "--model", "gemini-4-neon")
+    done = model_runs(tmp_path, "run", "--site", "x", "--", str(tmp_path / "bin" / "agy"), flag, "--model", "gemini-4-neon")
     assert done.returncode == 1 and "stdin" in done.stderr
     assert not (tmp_path / "argv").exists()
 
@@ -454,7 +471,8 @@ def test_two_bare_runs_of_one_site_at_once_keep_their_own_system_prompts(tmp_pat
     ready, ready_w = os.pipe()
     gate, gate_w = os.pipe()
     fake_agy(tmp_path, then=f"""if grep -q 'wait' "{tmp_path}/stdin"; then echo >&{ready_w}; read -r _ <&{gate}; fi
-jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c", response: .}}}}' .agents/agents/bare.md""")
+while [ "$1" != --agent ]; do shift; done
+jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c", response: .}}}}' ".agents/agents/$2.md\"""")
     def command(system: str) -> list[str]:
         return [str(SCRIPT), "run", "--site", "one", "--bare", "--system-prompt", system, "--", "agy"]
     env = {**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
@@ -480,13 +498,35 @@ def test_a_bare_run_sees_the_users_login_and_none_of_their_config_and_leaves_not
     for path in ("antigravity-cli/login", ".token", "config/hooks.json", "GEMINI.md", "AGENTS.md"):
         (home / ".gemini" / path).parent.mkdir(parents=True, exist_ok=True)
         (home / ".gemini" / path).write_text(path)
-    fake_agy(tmp_path, AGY_INIT, agy_result(), then=f'(cd ~/.gemini && find -L . -type f; cd - > /dev/null; find . -type f) > "{tmp_path}/seen"')
+    fake_agy(tmp_path, AGY_INIT, agy_result(), then=f'(cd ~/.gemini && find -L . -type f; cd - > /dev/null; find . -type f) > "{tmp_path}/seen"; cp .agents/agents/bare.md "{tmp_path}/agent"')
     done = model_runs(tmp_path, "run", "--site", "one", "--bare", "--system-prompt", "Be brief.", "--", "agy",
                       env={"HOME": str(home), "TMPDIR": str(scratch)})
     assert done.returncode == 0, done.stderr
     assert set((tmp_path / "seen").read_text().split()) == {"./.token", "./antigravity-cli/login", "./.agents/agents/bare.md"}
+    assert "--disable-slash-commands" in (tmp_path / "argv").read_text()
+    _, front, body = (tmp_path / "agent").read_text().split("---\n")
+    assert {"excludeDefaultComponents: true", "tools: []"} <= set(front.splitlines()) and body == "Be brief.\n"
     assert not list(scratch.iterdir())
     assert (home / ".gemini/antigravity-cli/login").exists(), "the cleanup follows no link into the user's home"
+
+
+def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -> None:
+    ready, ready_w = os.pipe()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), then=f"trap 'touch {tmp_path}/termed; kill $!; exit 143' TERM\necho >&{ready_w}\nsleep 30 & wait $!")
+    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "one", "--bare", "--system-prompt", "Be brief.", "--", "agy"], cwd=tmp_path,
+                            env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "TMPDIR": str(scratch),
+                                 "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ready_w,))
+    os.close(ready_w)
+    assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "agy never got as far as its TERM trap"
+    os.close(ready)
+    proc.send_signal(signal.SIGTERM)
+    assert proc.wait(timeout=20) == 143
+    assert (tmp_path / "termed").exists() and not list(scratch.iterdir())
+    (line,) = lines(tmp_path)
+    assert (line["exit"], line["end"], line["session"], line["tokens"]["input"]) == ("stopped", "no result", "conv-1", 5)
 
 
 def test_bare_is_refused_without_a_system_prompt_or_on_a_claude_command_line(tmp_path: Path) -> None:
@@ -520,7 +560,9 @@ def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_p
         assert done.returncode == 0, done.stderr
         return done.stdout
     bare = ask("--bare", "--system-prompt", "You answer briefly. Your name is HERON.")
-    assert "HERON" in bare and "ZEBRA" not in bare and "QUAGGA" not in bare and "run_command" not in bare
+    assert "HERON" in bare and "ZEBRA" not in bare and "QUAGGA" not in bare 
+    # manage_task is the one tool agy leaves an agent whose `tools` is empty
+    assert not [tool for tool in ("run_command", "read_file", "write_file", "edit_file", "search_web", "invoke_subagent") if tool in bare]
     assert not (tmp_path / "user-hook").exists() and not (tmp_path / "plugin-hook").exists()
     usual = ask(args=("--settings", '{"permissions": {"deny": ["command(*)", "write_file(*)"]}}'))
     assert "ZEBRA" in usual and "QUAGGA" in usual and "run_command" in usual
