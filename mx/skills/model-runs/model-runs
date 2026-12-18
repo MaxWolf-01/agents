@@ -56,7 +56,7 @@
 #           lists, one per flag: the words of a command, whose last may be `*`
 #           for one argument or more (`git log *`). A listed command runs in
 #           the directory this one was called from, its words taken literally,
-#           and a git option that writes a file or starts a program is refused.
+#           and a git option that writes or starts a program is refused.
 #           agy itself starts in an empty directory, since it runs the hooks
 #           of the tree it starts in, and loads no rule, plugin or hook of the
 #           user's. A refused call is named as a blocked one is.
@@ -259,7 +259,7 @@ Give one command per call, with no pipe, chain, redirection or \`cd\`. Each runs
     config=$dir/home/.gemini/config
     # Each step or no run: without its hook agy would refuse nothing.
     mkdir "$config" &&
-    jq -n --arg writes "$writes" --arg cwd "$PWD" '{writes: $writes, cwd: $cwd, commands: $ARGS.positional}' --args -- "$@" > "$dir/rules.json" &&
+    jq -n --arg writes "$writes" --arg cwd "$PWD" --arg home "$HOME" '{writes: $writes, cwd: $cwd, home: $home, commands: $ARGS.positional}' --args -- "$@" > "$dir/rules.json" &&
     jq -n --arg gate "$gate" --arg rules "$dir/rules.json" '{gate: {PreToolUse: [{matcher: "*", hooks: [{type: "command", timeout: 30,
         command: "timeout 20 python3 \($gate | @sh) \($rules | @sh) || echo \u0027{\"decision\": \"deny\", \"reason\": \"the gate failed\"}\u0027"}]}]}}' > "$config/hooks.json" || return
     echo "$dir"
@@ -289,7 +289,8 @@ run() {
     repo=$(repo_name)
     [ "${1##*/}" != agy ] || { base=agy; agy_takes_stdin "${@:2}"; }
     [ -z "$writes" ] || { [ $base = agy ] && [ -z "$bare" ]; } || die "--writes is for an agy run without --bare: claude's own flags say what it may do"
-    [ "${writes:+1}" = "${commands[0]+1}" ] || die "--writes and --command go together"
+    if [ -n "$writes" ] && [ ${#commands[@]} -eq 0 ]; then die "--writes goes with --command"; fi
+    if [ -z "$writes" ] && [ ${#commands[@]} -gt 0 ]; then die "--command goes with --writes"; fi
     if [ -n "$bare" ]; then
         [[ $site =~ ^[A-Za-z0-9._-]+$ ]] || die "a --bare run's site names its directory, so it takes letters, digits, . _ and - only"
         for ((i = 0; i < ${#args[@]}; i++)); do

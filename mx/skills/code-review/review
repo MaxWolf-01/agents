@@ -28,7 +28,8 @@
 #            or max.
 #   --model  every reviewer's model, `opus` by default. A `gemini-*` one runs
 #            on agy, every other on Claude Code. Only read runs on a Gemini
-#            model: see the end of this text.
+#            model, held to the same reads and its report directory by
+#            `model-runs run --writes`; it then judges the tests by reading them.
 #   --minutes every reviewer's time budget, which its prompt states and it
 #            paces its work to, 10 by default; a budget, not a timeout.
 # Reports land in ${XDG_STATE_HOME:-~/.local/state}/mx/reviews/<repo>/<range>/,
@@ -55,12 +56,6 @@
 # that holds what the commit holds and nothing an install would add. Running a
 # suite runs the tree's own test files and build recipes, which makes the Tests
 # reviewer one to point at a tip you would run tests from anyway.
-#
-# On a Gemini model `model-runs run --writes` holds the reviewer to the same
-# reads, the same git commands and its report directory. No rule of agy's
-# reaches what a test command does once it runs, and the Tests reviewer runs
-# code it has just changed, so `review` refuses that reviewer there; read then
-# judges the tests by reading them.
 set -u
 
 skill=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -191,7 +186,7 @@ fi
 reviewer_list=${reviewers//,/ }
 for one in $reviewer_list; do
     case $one in read|tests) ;; *) die "no reviewer named $one: there are read and tests" ;; esac
-    [ "$one$agy" != tests1 ] || die "$no_tests; run it on a Claude model, or --reviewers read"
+    if [ "$one" = tests ] && [ -n "$agy" ]; then die "$no_tests; run it on a Claude model, or --reviewers read"; fi
 done
 
 common=$(git rev-parse --path-format=absolute --git-common-dir) || die "cannot find the git dir of $root"
@@ -359,7 +354,8 @@ reviewer() { # <reviewer>
     # cache at the 5-minute rate, 1.25x input instead of the 1-hour 2x: a
     # reviewer's calls come seconds apart and it is done in minutes. A tool
     # call over 5 minutes makes the next call write its context again.
-    local cmd=(env FORCE_PROMPT_CACHING_5M=1 bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range" --
+    local logged=(bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range")
+    local cmd=(env FORCE_PROMPT_CACHING_5M=1 "${logged[@]}" --
                claude -p --model "$model" --effort "$effort"
                --setting-sources "" --strict-mcp-config --disable-slash-commands
                --settings '{"autoMemoryEnabled": false}'
@@ -370,7 +366,7 @@ reviewer() { # <reviewer>
         for pattern in "${allowed[@]}" "${agy_reads[@]}"; do
             case $pattern in "Bash("*) pattern=${pattern#"Bash("}; runs+=(--command "${pattern%)}") ;; esac
         done
-        cmd=(bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range" --writes "$dir" "${runs[@]}" --
+        cmd=("${logged[@]}" --writes "$dir" "${runs[@]}" --
              agy --model "$model" --effort "$effort")
     fi
     # Echoed whole and quoted as a shell reads it, redirections and working
