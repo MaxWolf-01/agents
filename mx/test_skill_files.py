@@ -17,6 +17,7 @@ ANTIGRAVITY_BODY_LIMIT = 24_000
 
 def test_the_injection_pattern_finds_a_line_and_skips_a_code_span():
     assert INJECTION.findall("- Branch: !`git branch --show-current` today") == ["git branch --show-current"]
+    assert INJECTION.findall("!`job --help`") == ["job --help"]
     assert INJECTION.findall("written as ``!`cmd` `` in a code span") == []
 
 
