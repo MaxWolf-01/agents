@@ -9,8 +9,9 @@ The launches are found by reading the files rather than running them: a Python l
 holds `claude` as its program, a shell statement (or a command in a markdown code span or fence)
 that runs `claude` with a flag after it. A launch is print mode when it carries `-p` or `--print`,
 or takes arguments this reading cannot see (`*args`, `"${common[@]}"`), and it states what it
-inherits when it carries `--setting-sources`, in its own text or in a shell array it expands. Test
-files are left out: their launches run a stub on PATH.
+inherits when it carries `--setting-sources`, in its own text or in a shell array it expands, or
+runs through `model-runs run --bare`, which adds the flags that load nothing. Test files are left
+out: their launches run a stub on PATH.
 
 An `agy` is found the same way. Its default permission mode runs a command outside the sandbox without
 asking, so it states its permission rules, or runs under model-runs' `--bare`, or skips permissions in a
@@ -30,7 +31,8 @@ RULE = """\
 Every `claude` mx starts unattended names what it inherits from the machine it runs on with
 `--setting-sources`: "" for nothing, `project` for the project's own settings and AGENTS.md or CLAUDE.md.
 `--strict-mcp-config` keeps every MCP server out beside it, and the code-review reviewers' launch
-(mx/skills/code-review/review) is the whole pattern. These state nothing:"""
+(mx/skills/code-review/review) is the whole pattern. A call that wants one answer and no tools runs
+through `model-runs run --bare` instead. These state nothing:"""
 
 AGY_RULE = """\
 Every `agy` mx starts unattended names its permission rules (`--settings '{"permissions": ...}'`), runs under
@@ -46,6 +48,8 @@ AGY_RESUMES = {"-c", "--continue", "-r", "--resume", "--conversation"}
 AGY_SKIPS = "--dangerously-skip-permissions"
 AGY_RULES = re.compile(r"""--settings\b.*["']permissions\\?["']""", re.S)
 WORD = re.compile(r"(?<![\w./$-])(claude|agy)(?![\w.-])")
+# `model-runs run`'s --bare, ending just before a `claude`; Claude Code has a --bare of its own.
+BARE = re.compile(r"model[-_]runs\S*\s+run\b[^;&|]*\s--bare\b[^;&|]*\s--\s*$")
 EXPANDED = re.compile(r"\$\{(\w+)\[@\]\}")
 
 
@@ -53,7 +57,7 @@ EXPANDED = re.compile(r"\$\{(\w+)\[@\]\}")
 class Launch:
     path: Path
     line: int
-    states: bool  # says what it inherits: --setting-sources, or what agy_states accepts
+    states: bool  # says what it inherits: --setting-sources, `model-runs run --bare`, or what agy_states accepts
     program: str = "claude"
 
     def __str__(self) -> str:
@@ -124,12 +128,14 @@ def python_launches(path: Path, text: str) -> list[Launch]:
             if agy_unattended(words[:at], words[at + 1:]):
                 found.append(Launch(path, node.lineno, agy_states(words[:at], words[at + 1:], text), "agy"))
             continue
+        before = [item.value for item in items[:at] if isinstance(item, ast.Constant)]
+        bare = "--bare" in before
         after = [item.value for item in items[at + 1:] if isinstance(item, ast.Constant)]
         if after[:1] and after[0] in SUBCOMMANDS:
             continue
         unseen = any(isinstance(item, ast.Starred) for item in items[at + 1:])
         if unseen or PRINT & set(after):
-            found.append(Launch(path, node.lineno, STATES in after))
+            found.append(Launch(path, node.lineno, STATES in after or bare))
     return found
 
 
@@ -179,7 +185,8 @@ def shell_launches(path: Path, text: str, commands: list[tuple[int, str]], menti
                 continue
             seen = " ".join([rest, *(arrays.get(name, "") for name in EXPANDED.findall(rest))])
             if PRINT & {w.strip("\"'") for w in seen.split()} or EXPANDED.search(rest):
-                found.append(Launch(path, line, STATES in seen))
+                bare = bool(BARE.search(body[:m.start()]))
+                found.append(Launch(path, line, STATES in seen or bare))
     return found
 
 
@@ -237,12 +244,14 @@ COMMAND = "claude"
 FLAGS = ["--setting-sources", ""]
 subprocess.run(["claude", "-p", "--model", "opus"])
 subprocess.run(["model-runs", "--", "claude", "-p", "--setting-sources", "", "--strict-mcp-config"])
+subprocess.run(["model-runs", "run", "--bare", "--", "claude", "-p", "--system-prompt", "x"])
+subprocess.run(["model-runs", "run", "--", "claude", "-p", "--bare"])
 subprocess.run([COMMAND, *args, "--model", "opus"])
 subprocess.run(["claude", "--version"])
 subprocess.run(["claude", "plugin", "list", "-p"])
 print(f"claude -p {x}")
 ''')
-    assert [(l.line, l.states) for l in launches(path)] == [(5, False), (6, True), (7, False)]
+    assert [(l.line, l.states) for l in launches(path)] == [(5, False), (6, True), (7, True), (8, False), (9, False)]
 
 
 def test_a_shell_launch_states_what_it_inherits_in_its_statement_or_the_arrays_it_expands(tmp_path: Path) -> None:
@@ -257,12 +266,15 @@ claude "${bare[@]}" < "$message"
 cmd=(bash model-runs run --
      claude -p --model "$model"
      --effort high)
+model-runs run --site s --bare -- claude -p --system-prompt "$system"
+model-runs run --site s -- claude -p --bare
+git clone -q --bare "$src" "$dst" && claude -p "$prompt"
 version=$(claude --version 2> /dev/null)
 echo "spawn: claude update failed; $name runs on the claude this host has" >&2
 # claude -p in a comment
 claude --resume "$id"
 ''')
-    assert [(l.line, l.states) for l in launches(path)] == [(7, True), (8, False), (9, False)]
+    assert [(l.line, l.states) for l in launches(path)] == [(7, True), (8, False), (9, False), (12, True), (13, False), (14, False)]
 
 
 def test_markdown_mentions_are_not_launches_and_its_commands_are(tmp_path: Path) -> None:
@@ -283,7 +295,7 @@ claude -p --model opus 'bare'
 def test_a_python_agy_launch_names_its_rules_runs_bare_or_skips_them_on_an_isolated_host(tmp_path: Path) -> None:
     text = '''
 subprocess.run(["model-runs", "run", "--site", "x", "--", "agy", "--model", m])
-subprocess.run(["model-runs", "run", "--site", "x", "--bare", "--system-prompt", s, "--", "agy", "--model", m])
+subprocess.run(["model-runs", "run", "--site", "x", "--bare", "--", "agy", "--model", m, "--system-prompt", s])
 subprocess.run(["agy", "--model", m, "--settings", \'{"permissions": {"deny": ["command(*)"]}}\'])
 subprocess.run(["agy", "--model", m, "--settings", \'{"verbosity": "low"}\'])
 subprocess.run(["agy", *args])
@@ -311,7 +323,7 @@ def test_a_shell_agy_launch_is_read_as_a_python_one_is(tmp_path: Path) -> None:
 rules=(--settings \'{"permissions": {"deny": ["command(*)"]}}\')
 bash "$model_runs" run --site x -- agy --model "$model"
 bash "$model_runs" run --site x -- agy --model "$model" "${rules[@]}"
-bash "$model_runs" run --site x --bare --system-prompt "$s" -- agy --model "$model"
+bash "$model_runs" run --site x --bare -- agy --model "$model" --system-prompt "$s"
 agy --dangerously-skip-permissions --model "$model"
 settings=\'{"permissions": {"deny": ["command(*)"]}}\'
 agy --settings "$settings" --model "$model"

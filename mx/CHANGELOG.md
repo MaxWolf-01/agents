@@ -1,3 +1,87 @@
+## 1.0.180
+
+- The session page copies the whole session as markdown, with or without metadata
+  The session page now has two buttons under its title that copy the whole session as one markdown conversation, oldest turn first: each of the user's messages (and each message another session sent) labelled before the turn record or chat reply that answered it. "markdown" (key Y) copies just that; "+ metadata" (key M) adds the session id, repo and dates, when each turn began and ended, its tokens, and a record's frontmatter beyond its date. Y used to join session.md and the records as written, with no user messages, times or tokens, and no button reached it. A turn's own copy button and y are unchanged.
+
+## 1.0.179
+
+- Retro take-ups reach a worker without max
+
+## 1.0.178
+
+- Retro entries read like a short RFC
+- Retro digest skips local commands
+- sembr keeps only its hint
+
+## 1.0.177
+
+- docs(domain-modelling): ADRs shaped after Earendil's RFCs, superseded ones deleted
+  The ADR format now asks for a title that states the decision, an opening sentence saying what is decided, then Problem, Decision, Non-goals, Alternatives, Costs and a dated Changes log, each section left out when empty, so a three-sentence decision stays one paragraph. A section on voice names Earendil's public RFCs as the tone reference. An amendment rewrites the body in place; a decision that no longer holds is deleted and named by the ADR that replaces it, so decisions/ holds only what binds now, and numbering counts deleted ADRs.
+- The real-reviewer check passes on a machine whose claude logs in from its config dir
+  The check of rule 57 against the real reviewer gave the reviewer's claude the test's empty config dir, so on zephylux it could not log in and failed open; only the reviewer's process now gets the config dir the run started under, and the check asks a question its status line answers. 5 of 5 runs on zephylux.
+- Agents finish what their tools reach
+- Session page pairs messages by turn
+- Tests pass inside a worker session
+- Session page hooks skip Bash calls
+
+## 1.0.176
+
+- dispatch push no longer runs a repo's pre-push hook
+  A push to a worker host ran the pushing repo's own pre-push hook, and the knowledge-base's syncs the vault and publishes mwolf.dev. dispatch's pushes now pass --no-verify, with a test that a pre-push hook stays unrun.
+- Session page pairs a record however it was written
+
+## 1.0.175
+
+- Master tests stay green under load
+
+## 1.0.174
+
+- Session pages stop logging 404s while no turn runs
+  The Stop hook no longer deletes live-calls.js as a turn ends; it writes `window.liveCalls = null` there, under the lock the live hook holds. The page's log loads that file every two seconds, so every open page of an idle session logged a 404 and a failed script every two seconds, which max saw as a console full of errors in the hub tab. A late tool result still starts no turn, now because the file says none is under way.
+- Session records commit without the network
+
+## 1.0.173
+
+- Two rulings from the rule audit's second batch are made
+  writing-for-agents loses the sentence saying a pointer lists its branches, which the section's opening sentence and its bullets already say; the definition of a branch that sentence held moves to the bullet that first needs it. In code-review's list of smells, Swiss-Army Tool becomes a case under Divergent Change, with its example of a mode flag.
+- Merge remote-tracking branch 'origin/master'
+- Prose keeps one sentence per line
+
+## 1.0.172
+
+- Prose keeps one sentence per line
+
+## 1.0.171
+
+- Session log: the size glyphs hold one place per column
+  The tool-call log's wrote and read glyphs no longer shift with the width of their counts: each count is now left-aligned after its glyph instead of right-aligned in its column. Right-aligning only the number, glyph pinned, was tried and dropped: the gap made the read glyph read as part of the wrote count.
+
+## 1.0.170
+
+- P1 test of bare calls runs behind the claude token wrapper
+- Bare model calls strip Claude Code in one place
+
+## 1.0.169
+
+- Nineteen audited skill rules cut or reworded
+  Seventeen of the nineteen changes max accepted on the rule audit's rating page (2026-12-10) are made: fifteen to mx/skills/session-page/RULES.md, which goes from 9,784 to 8,257 characters, and two to mx/skills/code-review/SKILL.md, from 6,070 to 5,787. Each cuts or shortens a rule another place already states or a hook already enforces.
+- Controls hold their place as content changes
+- Session page wait-what key
+- Session rules load where a page is read
+
+## 1.0.168
+
+- A plan step's long job label no longer runs over the step's words
+  The session page's tasks column drew a plan step's `job` label on the step's row and never wrapped it, so a long one squeezed the step's words to one per line and was drawn over them. The label now sits on its own line under the words and wraps anywhere.
+
+## 1.0.167
+
+- The pdf skill's chromium launch carries its run
+- A pdf skill names the local tool for each kind of PDF job
+  New mx skill `pdf`: chromium print-to-pdf for designed HTML, pandoc into it for Markdown, xelatex for paper-grade text, qpdf for merge, split and encrypt, ghostscript for PDF/A. It warns that qpdf merges and gs PDF/A drop Chromium's tag tree. Chosen over a Gotenberg service (session Q1).
+- Session page notes keep their new lines
+  The note field on a task or card is a growing textarea instead of a one-line input, so a pasted multi-line note (a review's comments) keeps its new lines, shows them under the card, and clears its item once sent. Enter keeps the note, Shift+Enter breaks the line.
+
 ## 1.0.166
 
 - The session page's and the board's tooltips wait 750 ms of hover

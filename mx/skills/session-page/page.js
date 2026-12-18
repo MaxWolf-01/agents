@@ -204,10 +204,17 @@ const stage = (h, patch, redraw = true) => {
   persist()
   if (redraw) draw()
 }
-const toggle = (h, key, value) => stage(h, { [key]: st(h)[key] === value ? null : value })
+// a pick and an act are one answer each, so picking an option takes back a "wait what"
+const toggle = (h, key, value) => stage(h, { [key]: st(h)[key] === value ? null : value, ...(key === "pick" && { act: null }) })
+// "something is off with it": the answer in place of any other, which the agent reads as RULES.md says
+const WAIT = "wait what"
+const waitWhat = (h) => {
+  state.seen = state.seen.filter((x) => x !== h)
+  stage(h, { pick: null, act: st(h).act === WAIT ? null : WAIT })
+}
 const see = (h, on = !seenOf(h)) => {
   state.seen = state.seen.filter((x) => x !== h).concat(on ? [h] : [])
-  if (on && st(h).act === "dismissed") stage(h, { act: null }, false)  // seen and dismissed say opposite things
+  if (on && st(h).act) stage(h, { act: null }, false)  // seen says the opposite of dismissed and of wait what
   persist()
   draw()
 }
@@ -293,6 +300,7 @@ const drawRow = (row, n) => {
   row.classList.toggle("dismissed", s.act === "dismissed")
   row.querySelectorAll(".pill").forEach((p) => p.classList.toggle("on", p.dataset.pick === s.pick))
   row.querySelectorAll("[data-act=done], [data-act=dismissed]").forEach((b) => b.classList.toggle("on", b.dataset.act === s.act))
+  row.querySelector("[data-act=wait]").classList.toggle("on", s.act === WAIT)
   const noteButton = row.querySelector("[data-act=note]")
   noteButton.classList.toggle("kept", !!s.note)
   noteButton.dataset.tip = s.note ? `Your note\n${s.note}` : "Add a note\nn works from anywhere on the page."
@@ -473,6 +481,7 @@ const bandKey = (key) => {
       toggle(h, "act", key === "d" ? "done" : "dismissed"); return true
     case "s": if (kind !== "look") return false; see(h); return true
     case "n": note(row); return true
+    case "w": waitWhat(h); return true
     case "u": stage(h, { pick: null, act: null, note: null }); if (kind === "look") see(h, false); return true
   }
   return false
@@ -482,6 +491,7 @@ const rowAct = (row, act) => {
   at = items().indexOf(row)
   if (act === "note") note(row)
   else if (act === "seen") see(h)
+  else if (act === "wait") waitWhat(h)
   else {
     if (act === "dismissed" && seenOf(h)) see(h, false)
     toggle(h, "act", act)
@@ -722,6 +732,12 @@ const copyTurn = (b) => {
   write(sources[b.id], b.querySelector(".copy-turn"))
   say(`copied ${b.matches(".chat") ? "the chat turn" : "turn " + b.id.slice(1)} as markdown`)
 }
+const copySession = (source, el) => {
+  if (!blocks.length) { say("no turn yet"); return }
+  write(sources[source], el)
+  say(`copied the session as markdown${source === "session-meta" ? ", with its metadata" : ""}`)
+}
+document.querySelectorAll(".copy-all").forEach((b) => b.addEventListener("click", () => copySession(b.dataset.source, b)))
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest(".copy-turn")
   if (b) { e.preventDefault(); copyTurn(b.closest("[data-block]")) }
@@ -819,7 +835,8 @@ document.addEventListener("keydown", (e) => {
     case "Enter": if (focused && focused.matches("details")) focused.open = !focused.open; break
     case "o": { const open = !turns.every((t) => t.open); turns.forEach((t) => (t.open = open)); break }
     case "y": copyTurn(focused || blocks[0]); break
-    case "Y": if (blocks.length) { write(sources.session); say("copied the session as markdown") } else say("no turn yet"); break
+    case "Y": copySession("session"); break
+    case "M": copySession("session-meta"); break
     case "c": { const el = copyableAt(); if (el) write(copyText(el), el); else say("no link or code under the pointer"); break }
     default: {
       if (!/^[1-9]$/.test(e.key)) return

@@ -50,14 +50,14 @@ def transcribed(demo: Demo, monkeypatch: pytest.MonkeyPatch) -> Demo:
 
 
 @pytest.fixture
-def path_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Path]:
+def path_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine_tool: Callable[[str], str | None]) -> Callable[..., Path]:
     """A PATH cut down to KEPT, so the board's optional tools (diffview, gh, the model) are
     genuinely absent rather than the machine's own. Calling it puts a stub of `name` there that
     records one line per run and answers with `answer`, and returns the file it records into."""
     bin_dir = tmp_path / "path"
     bin_dir.mkdir()
     for tool in KEPT:
-        if found := shutil.which(tool):
+        if found := machine_tool(tool):
             (bin_dir / tool).symlink_to(found)
     # tr, found here while the machine's PATH still stands: the cut-down one below holds the
     # board's own tools and nothing else, so a stub that looked tr up at call time would record

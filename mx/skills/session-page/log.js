@@ -52,7 +52,7 @@
   })
   let loading = null
   const load = () => (loading ||= Promise.allSettled([script(toggleButton.dataset.src), script(HLJS, HLJS_SRI), loadLive()]))
-  // the turn under way's calls as the file has them now; no file is no turn under way
+  // the turn under way's calls as the file has them now, null with none under way; no file is none either
   const loadLive = () => {
     const src = `${toggleButton.dataset.live}?${Date.now()}`
     return script(src).catch(() => (window.liveCalls = null))

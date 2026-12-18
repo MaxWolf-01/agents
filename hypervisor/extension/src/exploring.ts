@@ -44,6 +44,8 @@ export interface RunConfig {
 	store: string;
 	/** OptChat's usage log for the profile, a line per model call with its cost; without it, a run takes no token cap. */
 	usage?: string;
+	/** The lines a turn opens with, the time now among them, which each step's message starts with. */
+	open?: () => string;
 }
 
 /** A line of `explore.jsonl`, the journal of explore runs: a step's finding or a run's end. */
@@ -203,7 +205,8 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 		return Math.round(cost / OPUS_INPUT);
 	};
 
-	const step = async (ctx: ExtensionContext, message: string) => {
+	const step = async (ctx: ExtensionContext, prompt: string) => {
+		const message = config.open ? `${config.open()}\n\n${prompt}` : prompt;
 		const started = next("start");
 		const settled = next("settled");
 		sent = message;

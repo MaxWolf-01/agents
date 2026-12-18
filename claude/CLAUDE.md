@@ -1,6 +1,5 @@
 @~/repos/github/MaxWolf-01/agents/base-harness/max.md
 @~/repos/github/MaxWolf-01/agents/base-harness/workflow.md
-@~/repos/github/MaxWolf-01/agents/claude/session-page.md
 @~/repos/github/MaxWolf-01/agents/base-harness/git.md
 @~/repos/github/MaxWolf-01/agents/base-harness/style.md
 @~/repos/github/MaxWolf-01/agents/claude/permissions.md

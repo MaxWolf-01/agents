@@ -31,6 +31,8 @@ UNATTENDED = ("DISPATCH_WORKLOG", "CLAUDE_CODE_SESSION_ATTENDED")
 SPOKEN_AFTER = {"type": "user", "message": {"role": "user", "content": "And the ledger's second bank?"},
                 "timestamp": "2026-09-23T01:35:00.000Z"}
 BEFORE_IT = datetime(2026, 9, 23, 1, 31, tzinfo=UTC).timestamp()
+# The turn's own record, after SPOKEN_AFTER, which a check writes with Write or through the shell.
+RECORD_05 = "---\ndate: 2026-09-23\n---\n\n# Round 4\n\n## Details\n\nThe second bank.\n"
 
 
 def unreachable(system: str, prompt: str, schema: dict | None = None, site: str = "") -> list[dict]:

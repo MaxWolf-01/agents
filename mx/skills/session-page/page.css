@@ -161,6 +161,10 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 .handoffs { margin-top: 0.35rem; font-size: 0.92rem; line-height: 1.5; }
 .handoffs a { overflow: hidden; text-overflow: ellipsis; color: var(--accent); text-decoration: none; }
 .handoffs a:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* the session's copy buttons, last in the line under the title: plain text that takes the accent under the pointer */
+.intro .copy-session { gap: 0.6rem; }
+.copy-all { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; border: none; background: none; color: var(--muted); font: inherit; letter-spacing: inherit; cursor: pointer; transition: color 150ms; }
+.copy-all:hover, .copy-all:focus-visible { color: var(--accent); }
 button.id { padding: 0; border: none; border-bottom: 1px dotted currentColor; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; transition: color 150ms; }
 button.id:hover { color: var(--accent); }
 
@@ -185,8 +189,9 @@ button.id:hover { color: var(--accent); }
 .t-task .si { flex: none; align-self: center; display: inline-flex; color: var(--muted); }
 .t-task.wait .si { color: var(--accent); }
 .t-task.next { color: var(--body); }
-.t-task .t-txt { min-width: 0; }
-.t-task .t-job { display: inline-flex; align-items: center; gap: 0.25rem; white-space: nowrap; }
+.t-task .t-txt { flex: 1; min-width: 0; }
+.t-task .t-job { display: flex; align-items: baseline; gap: 0.25rem; margin-top: 0.15rem; overflow-wrap: anywhere; }
+.t-task .t-job svg { flex: none; align-self: center; }
 .t-task .ib { align-self: center; width: 1.4rem; height: 1.4rem; }
 .spin { display: inline-flex; animation: spin 2.4s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

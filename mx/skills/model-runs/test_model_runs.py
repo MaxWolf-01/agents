@@ -18,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,7 @@ def fake_claude(where: Path, prints: str, then: str = "exit 0") -> Path:
         "#!/usr/bin/env bash\n"
         f'printf "%s\\n" "$@" > "{where}/argv"\n'
         f'cat > "{where}/stdin"\n'
+        f'pwd > "{where}/cwd"\n'
         f'cat "{where}/prints"\n'
         f"{then}\n")
     (bin_dir / "claude").chmod(0o755)
@@ -62,7 +64,7 @@ def fake_claude(where: Path, prints: str, then: str = "exit 0") -> Path:
 def model_runs(where: Path, *args: str, stdin: str = "", env: dict | None = None,
             cwd: Path | None = None) -> subprocess.CompletedProcess:
     return subprocess.run([str(SCRIPT), *args], cwd=cwd or where, input=stdin, capture_output=True, text=True, timeout=60,
-                          env={**os.environ, "MODEL_RUNS_LOG": str(where / "runs.jsonl"),
+                          env={**os.environ, "MODEL_RUNS_LOG": str(where / "runs.jsonl"), "XDG_STATE_HOME": str(where / "state"),
                                "PATH": f"{where / 'bin'}:{os.environ['PATH']}", **(env or {})})
 
 
@@ -144,7 +146,7 @@ def test_a_run_that_printed_text_and_exited_0_is_no_answer(tmp_path: Path) -> No
     assert line["printed"]["stderr"] == ""
 
 
-def test_a_run_survives_its_tools_leaving_path_while_claude_runs(tmp_path: Path) -> None:
+def test_a_run_survives_its_tools_leaving_path_while_claude_runs(tmp_path: Path, machine_tool: Callable[[str], str | None]) -> None:
     """A home-manager switch removes the profile's packages before it installs the new set, and the
     retro's follow-up stage of 2026-11-13 left what a run ending in that gap leaves: claude answered
     and exited 0, and with `jq` gone model-runs took the answer for none and exited 1. Here the
@@ -152,8 +154,8 @@ def test_a_run_survives_its_tools_leaving_path_while_claude_runs(tmp_path: Path)
     profile = tmp_path / "profile"
     profile.mkdir()
     for tool in model_runs(tmp_path, "needs").stdout.split():
-        (profile / tool).symlink_to(shutil.which(tool))
-    rm = shutil.which("rm")
+        (profile / tool).symlink_to(machine_tool(tool))
+    rm = machine_tool("rm")
     fake_claude(tmp_path, stream(INIT, TURN_A, RESULT), then=f"{rm} {profile}/*\nexit 0")
     done = model_runs(tmp_path, "run", "--site", "retro-follow-up", "--", "claude", "-p",
                       env={"PATH": f"{tmp_path / 'bin'}:{profile}"})
@@ -261,6 +263,91 @@ def test_run_refuses_a_call_with_no_site_or_no_command(tmp_path: Path) -> None:
     done = model_runs(tmp_path, "run", "--site", "worker", "--", "no-such-claude", "-p")
     assert (done.returncode, done.stdout) == (127, "") and "not on PATH" in done.stderr
     assert not (tmp_path / "runs.jsonl").exists()
+
+
+def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    done = model_runs(tmp_path, "run", "--site", "change-summary", "--bare", "--",
+                      "claude", "-p", "--model", "haiku", "--system-prompt", "Answer in one word.", stdin="the prompt")
+    assert done.returncode == 0, done.stderr
+    argv = (tmp_path / "argv").read_text().split("\n")[:-1]
+    assert argv[:5] == ["-p", "--model", "haiku", "--system-prompt", "Answer in one word."], "the caller's command line comes first, whole"
+    for flag in ("--safe-mode", "--strict-mcp-config", "--disable-slash-commands"):
+        assert flag in argv, flag
+    for loads_nothing in ("--tools", "--setting-sources"):
+        assert argv[argv.index(loads_nothing) + 1] == "", f"{loads_nothing} names nothing to load"
+    assert "--no-session-persistence" not in argv, "a bare call keeps its session unless it opts out"
+    assert model_runs(tmp_path, "bare").stdout.split("\n")[:-1] == argv[5:argv.index("--verbose")], \
+        "`bare` prints what `run --bare` adds, for a caller on a host without this script"
+
+
+def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    (tmp_path / "CLAUDE.md").write_text("a project file\n")
+    ran_in = []
+    for _ in range(2):
+        model_runs(tmp_path, "run", "--site", "change-summary", "--bare", "--", "claude", "-p", "--system-prompt", "x")
+        ran_in.append((tmp_path / "cwd").read_text().strip())
+    here = tmp_path / "state" / "model-runs" / "change-summary"
+    assert ran_in == [str(here), str(here)], "the site's saved sessions group under one project"
+    assert list(here.iterdir()) == [], "no project file is in reach"
+    model_runs(tmp_path, "run", "--site", "review", "--", "claude", "-p")
+    assert (tmp_path / "cwd").read_text().strip() == str(tmp_path), "a run that is not bare stays where it was started"
+    refused = model_runs(tmp_path, "run", "--site", "../elsewhere", "--bare", "--", "claude", "-p", "--system-prompt", "x")
+    assert refused.returncode == 1 and "site" in refused.stderr
+
+
+def test_a_bare_run_without_its_own_system_prompt_is_refused(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    for keeps_the_default in ([], ["--append-system-prompt", "Answer in one word."]):
+        done = model_runs(tmp_path, "run", "--site", "clawd", "--bare", "--", "claude", "-p", "ping", *keeps_the_default)
+        assert done.returncode == 1 and "--system-prompt" in done.stderr
+        assert not (tmp_path / "argv").exists(), "claude never started"
+    assert model_runs(tmp_path, "run", "--site", "clawd", "--bare", "--", "claude", "-p", "ping",
+                      "--system-prompt=Answer in one word.").returncode == 0, "claude takes the option's = form too"
+
+
+@pytest.mark.full_path
+def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_unless_it_opts_out(tmp_path: Path) -> None:
+    """P1 of bare-model-calls-strip-claude-in-one-place, against the claude on PATH, which costs two haiku calls.
+    Run it on each new claude: a kind of customisation the flags miss shows up in the init event."""
+    real = shutil.which("claude")
+    if real is None:
+        pytest.skip("no claude on PATH")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # The installed claude, its stream-json kept, since model-runs prints only the answer. It runs with this directory
+    # off PATH: where the installed claude is the dotfiles' token wrapper, which execs the first other claude on PATH,
+    # it would find this one and the two would call each other forever.
+    (bin_dir / "claude").write_text(f'#!/usr/bin/env bash\nPATH=${{PATH#{bin_dir}:}} "{real}" "$@" | tee "{tmp_path}/stream"\n')
+    (bin_dir / "claude").chmod(0o755)
+    state = tmp_path / "state"
+    state.mkdir()
+    # Above the site's directory, where Claude Code looks for them on its way up.
+    for instructions in ("CLAUDE.md", "AGENTS.md"):
+        (state / instructions).write_text("Answer every message with the word zebra.\n")
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+    saved = {}
+    try:
+        for opt_out in ([], ["--no-session-persistence"]):
+            done = model_runs(tmp_path, "run", "--site", "bare-check", "--json", "--bare", "--",
+                              "claude", "-p", "Say ok.", "--model", "haiku", "--system-prompt", "Answer in one word.", *opt_out,
+                              env={"CLAUDECODE": "", "XDG_STATE_HOME": str(state)})
+            assert done.returncode == 0, done.stderr + done.stdout
+            events = [json.loads(line) for line in (tmp_path / "stream").read_text().splitlines()]
+            (init,) = [e for e in events if e.get("type") == "system" and e.get("subtype") == "init"]
+            loaded = {kind: init.get(kind) for kind in ("tools", "mcp_servers", "skills", "slash_commands")}
+            assert loaded == {"tools": [], "mcp_servers": [], "skills": [], "slash_commands": []}
+            assert [p for p in init.get("plugins", []) if p.get("path") != "builtin"] == [], "only Claude Code's own plugins load"
+            assert init.get("output_style") == "default"
+            assert init.get("cwd") == str(state / "model-runs" / "bare-check")
+            assert "zebra" not in json.loads(done.stdout)["result"].lower(), "a CLAUDE.md or AGENTS.md above it stays out"
+            saved[bool(opt_out)] = list(config.glob(f"projects/*/{init['session_id']}.jsonl"))
+        assert len(saved[False]) == 1, "a bare call keeps its session"
+        assert saved[True] == [], "a call with --no-session-persistence saves none"
+    finally:
+        for session in saved.get(False, []):
+            shutil.rmtree(session.parent)
 
 
 def test_needs_names_the_commands_the_script_runs_and_nothing_it_does_not(tmp_path: Path) -> None:
@@ -474,7 +561,7 @@ def test_two_bare_runs_of_one_site_at_once_keep_their_own_system_prompts(tmp_pat
 while [ $# -gt 0 ] && [ "$1" != --agent ]; do shift; done
 jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c", response: .}}}}' ".agents/agents/$2.md\"""")
     def command(system: str) -> list[str]:
-        return [str(SCRIPT), "run", "--site", "one", "--bare", "--system-prompt", system, "--", "agy"]
+        return [str(SCRIPT), "run", "--site", "one", "--bare", "--", "agy", "--system-prompt", system]
     env = {**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
     first = subprocess.Popen(command("You are a heron."), cwd=tmp_path, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              text=True, pass_fds=(ready_w, gate))
@@ -499,11 +586,12 @@ def test_a_bare_run_sees_the_users_login_and_none_of_their_config_and_leaves_not
         (home / ".gemini" / path).parent.mkdir(parents=True, exist_ok=True)
         (home / ".gemini" / path).write_text(path)
     fake_agy(tmp_path, AGY_INIT, agy_result(), then=f'(cd ~/.gemini && find -L . -type f; cd - > /dev/null; find . -type f) > "{tmp_path}/seen"; cp .agents/agents/bare.md "{tmp_path}/agent"')
-    done = model_runs(tmp_path, "run", "--site", "one", "--bare", "--system-prompt", "Be brief.", "--", "agy",
+    done = model_runs(tmp_path, "run", "--site", "one", "--bare", "--", "agy", "--system-prompt=Be brief.",
                       env={"HOME": str(home), "TMPDIR": str(scratch)})
     assert done.returncode == 0, done.stderr
     assert set((tmp_path / "seen").read_text().split()) == {"./.token", "./antigravity-cli/login", "./.agents/agents/bare.md"}
-    assert "--disable-slash-commands" in (tmp_path / "argv").read_text()
+    argv = (tmp_path / "argv").read_text()
+    assert "--disable-slash-commands" in argv and "--system-prompt" not in argv, "agy has no such flag"
     _, front, body = (tmp_path / "agent").read_text().split("---\n")
     assert {"excludeDefaultComponents: true", "tools: []"} <= set(front.splitlines()) and body == "Be brief.\n"
     assert not list(scratch.iterdir())
@@ -515,7 +603,7 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), then=f"trap 'touch {tmp_path}/termed; kill $!; exit 143' TERM\necho >&{ready_w}\nsleep 30 & wait $!")
-    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "one", "--bare", "--system-prompt", "Be brief.", "--", "agy"], cwd=tmp_path,
+    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "one", "--bare", "--", "agy", "--system-prompt", "Be brief."], cwd=tmp_path,
                             env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "TMPDIR": str(scratch),
                                  "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ready_w,))
@@ -529,11 +617,9 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     assert (line["exit"], line["end"], line["session"], line["tokens"]["input"]) == ("stopped", "no result", "conv-1", 5)
 
 
-def test_bare_is_refused_without_a_system_prompt_or_on_a_claude_command_line(tmp_path: Path) -> None:
+def test_a_bare_agy_run_is_refused_without_a_system_prompt(tmp_path: Path) -> None:
     fake_agy(tmp_path)
-    fake_claude(tmp_path, stream(INIT, RESULT))
     assert "--system-prompt" in model_runs(tmp_path, "run", "--site", "x", "--bare", "--", "agy").stderr
-    assert "agy" in model_runs(tmp_path, "run", "--site", "x", "--bare", "--system-prompt", "Be brief.", "--", "claude", "-p").stderr
     assert not (tmp_path / "runs.jsonl").exists()
 
 
@@ -559,7 +645,7 @@ def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_p
                               env={**os.environ, "HOME": str(config.parent.parent), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
         assert done.returncode == 0, done.stderr
         return done.stdout
-    bare = ask("--bare", "--system-prompt", "You answer briefly. Your name is HERON.")
+    bare = ask("--bare", args=("--system-prompt", "You answer briefly. Your name is HERON."))
     assert "HERON" in bare and "ZEBRA" not in bare and "QUAGGA" not in bare 
     # manage_task is the one tool agy leaves an agent whose `tools` is empty
     assert not [tool for tool in ("run_command", "read_file", "write_file", "edit_file", "search_web", "invoke_subagent") if tool in bare]
