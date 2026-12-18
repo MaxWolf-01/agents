@@ -554,5 +554,49 @@ def test_with_no_fixed_point_and_nothing_that_leaves_a_diff_the_review_asks_for_
                                    "nor the default branch leaves a diff: name one")
 
 
+# gemini-reviews-a-diff: a Gemini model's reviewers
+
+
+def on_gemini(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    """A review on a Gemini model, whose stand-in `agy` asks the hook it was started with about each call in
+    `calls` and reports the end of a turn as agy does."""
+    agy = FAKE_CLAUDE.replace("prompt=$(cat)", """prompt=$(jq -r .message.content)
+hook=$(jq -r '.[].PreToolUse[0].hooks[0].command' ~/.gemini/config/hooks.json)
+while IFS= read -r call; do sh -c "$hook" <<< "$call"; done < "$FAKE_ARGV.calls" > "$FAKE_ARGV.answers" """).replace(
+        '{"type": "result", "subtype": "success"}', '{"event": "result", "result": {"status": "SUCCESS", "response": "Done."}}')
+    (repo.parent / "bin" / "agy").write_text(agy)
+    (repo.parent / "bin" / "agy").chmod(0o755)
+    asked = [("write_file", {"Path": str(review_dir(repo) / "read.md")}), *(("run_command", {"CommandLine": c}) for c in ("git log -1", "git grep x")),
+             ("write_file", {"Path": str(repo / "README.md")}), ("run_command", {"CommandLine": "touch x"})]
+    Path(f"{argv_file(repo)}.calls").write_text("".join(
+        json.dumps({"cwd": "/", "toolCall": {"name": name, "args": args}}) + "\n" for name, args in asked))
+    return run(repo, "--model", "gemini-4-neon", *args)
+
+
+def test_a_gemini_model_reviews_on_agy_into_the_same_report(repo):
+    assert run(repo, "--reviewers", "read").returncode == 0
+    prompt = (review_dir(repo) / "prompts" / "read.md").read_text()
+
+    done = on_gemini(repo, "--reviewers", "read", "--effort", "low")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == str(review_dir(repo) / "read.md")
+    assert (review_dir(repo) / "prompts" / "read.md").read_text() == prompt
+    assert (value(launched(repo), "--model"), value(launched(repo), "--effort")) == ("gemini-4-neon", "low")
+    answers = [json.loads(line)["decision"] for line in Path(f"{argv_file(repo)}.answers").read_text().splitlines()]
+    assert answers == ["allow"] * 3 + ["deny"] * 2, "its report, a git read and a search; not the tree, nor another command"
+
+
+def test_the_tests_reviewer_is_refused_on_a_gemini_model(repo):
+    refused = on_gemini(repo, "--reviewers", "read,tests")
+    assert refused.returncode == 1 and "holds those to its checkout" in refused.stderr
+    assert not argv_file(repo).exists()
+
+    unnamed = on_gemini(repo)
+    assert unnamed.returncode == 0 and "holds those to its checkout" in unnamed.stderr
+    assert unnamed.stdout.split() == [str(review_dir(repo) / "read.md")]
+    assert "TEST-SMELLS.md" in (review_dir(repo) / "prompts" / "read.md").read_text()
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

@@ -14,7 +14,7 @@ runs through `model-runs run --bare`, which adds the flags that load nothing. Te
 out: their launches run a stub on PATH.
 
 An `agy` is found the same way. Its default permission mode runs a command outside the sandbox without
-asking, so it states its permission rules, or runs under model-runs' `--bare`, or skips permissions in a
+asking, so it states its permission rules, or runs under model-runs' `--bare` or `--writes`, or skips permissions in a
 file whose code, comments aside, says `isolated`: a reading of the file cannot tell more of the host check.
 It is taken for unattended when it follows a `--`, as under model-runs, where it carries no print flag, and
 elsewhere unless it opens an interactive session (`-i`, or nothing but a conversation to resume).
@@ -36,7 +36,7 @@ through `model-runs run --bare` instead. These state nothing:"""
 
 AGY_RULE = """\
 Every `agy` mx starts unattended names its permission rules (`--settings '{"permissions": ...}'`), runs under
-`model-runs run --bare`, or skips permissions where the host's HOST.md says `isolated: true`. These do none:"""
+`model-runs run --bare` or `--writes <dir>`, or skips permissions where the host's HOST.md says `isolated: true`. These do none:"""
 
 # What a `claude` followed by one of these runs is a command of its own, never a model.
 SUBCOMMANDS = {"--version", "-v", "--help", "-h", "plugin", "update", "mcp", "config", "doctor", "install"}
@@ -75,7 +75,7 @@ def agy_unattended(before: list[str], after: list[str]) -> bool:
 
 def agy_states(before: list[str], after: list[str], text: str) -> bool:
     said = " ".join(after)
-    if "--bare" in before or AGY_RULES.search(said):
+    if {"--bare", "--writes"} & set(before) or AGY_RULES.search(said):
         return True
     return AGY_SKIPS in said and "isolated" in re.sub(r"#.*", "", text)
 
@@ -334,8 +334,9 @@ agy --resume "$id"
 agy models
 bash "$model_runs" run --site x -- agy --resume "$id"
 bash "$model_runs" run --site x -- agy < "$message"
+bash "$model_runs" run --site x --writes "$dir" -- agy --model "$model"
 ''')
     assert [(l.line, l.states) for l in launches(path)] == [
-        (3, False), (4, True), (5, True), (6, False), (8, True), (10, False), (11, False), (14, False), (15, False)]
+        (3, False), (4, True), (5, True), (6, False), (8, True), (10, False), (11, False), (14, False), (15, False), (16, True)]
     path = write(tmp_path, "CLI.md", "`agy --effort` sets it; `model-runs run --site x -- agy --model m` does not.\n")
     assert [(l.line, l.states) for l in launches(path)] == [(1, False)]

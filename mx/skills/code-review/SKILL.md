@@ -40,7 +40,7 @@ It takes minutes and narrates one line per reviewer, so run it where you can wat
 - **`--effort low`** for a simpler one: a few files, one idea, no contract another piece of work depends on.
 - **No review** for a trivial change: one the user dictated, or one that needed no judgment (a rename, a version bump).
 
-`--minutes` goes up for a large diff; `model-runs report --site review` shows what past rounds cost and took per reviewer and effort. For a cross-model review, run the same prompts through `/mx:codex` instead.
+`--minutes` goes up for a large diff; `model-runs report --site review` shows what past rounds cost and took per reviewer and effort. For a second model family, `--model gemini-4-neon` runs the read reviewer on Gemini, and `/mx:codex` takes the same prompts.
 
 ### 5. Aggregate
 
