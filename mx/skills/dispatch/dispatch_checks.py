@@ -9,7 +9,7 @@ SKILL = Path(__file__).parent
 
 def stage_runner(state: Path) -> None:
     """The shipped runner and what it reads beside itself, as `dispatch` stages them on a host."""
-    for name in ("run-worker.sh", "worker-claude.sh", "worker-prompt.md"):
+    for name in ("run-worker.sh", "worker-claude.sh", "worker-agy.sh", "worker-prompt.md"):
         shutil.copy(SKILL / name, state / name)
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", state / "model-runs")
 
