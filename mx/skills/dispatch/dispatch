@@ -272,7 +272,7 @@ ticket_host() { # <slug>
 stage() { # <host> [setup-command]
     h=$1 cmd=${2:-}
     scratch=$(scratch_dir "$h")
-    files=("$skill/dispatch-ctl" "$skill/run-worker.sh" "$skill/worker-prompt.md" "$model_runs" "$skill/../tracker/pre-commit")
+    files=("$skill/dispatch-ctl" "$skill/run-worker.sh" "$skill/worker-claude.sh" "$skill/worker-prompt.md" "$model_runs" "$skill/../tracker/pre-commit")
     stamp=$(cat "${files[@]}" | sha256sum | cut -d' ' -f1)
     # Staged as `setup`, which every later spawn there runs until another --setup-cmd.
     if [ -n "$cmd" ]; then

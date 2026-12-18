@@ -7,7 +7,7 @@
 # spawn <slug> <model> [session-id] [--effort <level>] [--cpu-weight <n>]
 #       [--repo <name> <base> <place> <git-dir>]...
 #                 checks out or cuts the ticket's branches, sets a new
-#                 worktree up, updates claude, and starts the worker in the
+#                 worktree up and starts the worker in the
 #                 tmux session dispatch-<repo>-<slug> on `dispatch prompt`'s
 #                 message. --cpu-weight, 100 to 10000, weighs the worker
 #                 among its user's workers. A --repo sits at <place> inside
@@ -26,7 +26,7 @@
 #                 or gone with no session id.
 # probe           a line per ticket: `running` with the worklog's last line,
 #                 `exited` with the runner's status line, or `gone`: the
-#                 runner died without one (a killed pane, a reboot).
+#                 runner died without one.
 #                 report=yes|handoff=yes: this round committed its report|handoff.
 # log <slug> [lines]
 #                 the status line and the worklog's last lines, default 20.
@@ -35,8 +35,9 @@
 #                 worktrees and bare-repo branches, forgets the run. Exit 1,
 #                 nothing touched: the worktree holds a repo no spawn cut or
 #                 an uncommitted change; --force deletes them.
-# init, bare      staging, which `dispatch` runs.
-# A host needs git, tmux and jq; init also curl, and spawn a logged-in claude.
+# init, bare      `dispatch`'s staging.
+# A host needs git, tmux and jq; init also curl, and spawn a logged-in claude; a
+# gemini-* model runs on agy, logged in, on an isolated host, or exits 1.
 #
 # Env:
 #   DISPATCH_PERMISSION_MODE  the worker's permission mode (default auto;
@@ -46,9 +47,8 @@
 #   DISPATCH_PLUGIN_DIR       the mx install a worker loads, else the
 #                             user-scope mx@MaxWolf-01
 #   CLAUDE_CONFIG_DIR         the worker's Claude profile (default ~/.claude)
-#   DISPATCH_RUNNER           the pane script, the one place a harness is named:
-#                             run-worker.sh unless set, whose header is the
-#                             contract a replacement owes
+#   DISPATCH_RUNNER           the pane script, run-worker.sh unless set, whose
+#                             header is the contract a replacement owes
 set -u
 
 # State is plain text in this scratch dir: config (init), setup (--setup-cmd), stamp (the staged
@@ -59,10 +59,12 @@ manifest=$here/manifest
 runner=${DISPATCH_RUNNER:-run-worker.sh}
 case $runner in /*) ;; *) runner=$here/$runner ;; esac
 # A host whose record says isolated: true is itself the boundary around its worker.
+isolated=
+[ "$(sed -n '2,/^---$/s/^isolated: *//p' "$HOME/HOST.md" 2> /dev/null | head -1)" != true ] || isolated=1
 mode=${DISPATCH_PERMISSION_MODE:-}
 if [ -z "$mode" ]; then
     mode=auto
-    [ "$(sed -n '2,/^---$/s/^isolated: *//p' "$HOME/HOST.md" 2> /dev/null | head -1)" != true ] || mode=bypassPermissions
+    [ -z "$isolated" ] || mode=bypassPermissions
 fi
 effort=${DISPATCH_EFFORT:-}
 cpu_weight=100
@@ -318,6 +320,7 @@ spawn() {
     [ -f "$context" ] || die "no context at $context; \`dispatch ctl\` stages one with every spawn and resume"
     # Checked here: typed into the pane, a missing runner fails where nobody reads it.
     [ -f "$runner" ] || die "no runner at $runner; \`dispatch ctl\` copies DISPATCH_RUNNER here on a spawn or resume"
+    use_harness "$model"
     current_run "$name"
     if [ -n "$run_id" ] && [ "$(run_state "$run_id" "$run_runner")" = running ]; then
         die "$name is still running run=$run_id; a line typed into its pane now would launch a second worker when it exits"
@@ -331,7 +334,8 @@ spawn() {
     else
         checkout
     fi
-    update_claude
+    harness_update
+    version=$(harness_version)
     effort=${effort:-medium}
     run_id=$name-$(date +%s)
 
@@ -340,7 +344,7 @@ spawn() {
     # The pane has the tmux server's environment, not ours, so what the worker needs goes on the
     # line. `=` makes tmux match the session name exactly, never another worker's by prefix; the
     # trailing `:` keeps a `.` in the name from being read as a window separator.
-    run tmux send-keys -t "=$name:" -l "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context bash $runner $prompt $slug $model $run_id $session_id"
+    run tmux send-keys -t "=$name:" -l "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} DISPATCH_HARNESS=$harness DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context bash $runner $prompt $slug $model $run_id $session_id"
     run tmux send-keys -t "=$name:" Enter
 
     # The runner creates its log at once; no log means the typed line never ran.
@@ -355,7 +359,7 @@ spawn() {
 
     ( flock 9; printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$run_id" "$worktree" "$runner" "$effort" >> "$manifest" ) 9>>"$manifest.lock"
     hand_slot
-    echo "spawned $name  run=$run_id  model=$model  effort=$effort  claude=$claude_version  mx=${plugin_dir##*/}"
+    echo "spawned $name  run=$run_id  model=$model  effort=$effort  $harness=${version:-?}  mx=${plugin_dir##*/}"
 }
 
 # A machine runs at most as many workers as its slots, whichever of its worker users runs them, and
@@ -384,14 +388,18 @@ hand_slot() {
         echo "dispatch-ctl: the slot did not pass to $run_id's runner, so its run goes uncounted" >&2
 }
 
-# Updates claude on every spawn, since a stale one resolves a model alias to an older model and
-# hosts running only print-mode workers fall behind. Locked per user, as a wave spawns side by
-# side; a failure leaves the installed version. Sets `claude_version`.
-update_claude() {
-    ( flock 9; run timeout 300 claude update ) 9>>"$(dirname "$here")/claude-update.lock" >&2 ||
-        echo "spawn: claude update failed; $name runs on the claude this host has" >&2
-    claude_version=$(claude --version 2>/dev/null | cut -d' ' -f1)
-    claude_version=${claude_version:-?}
+# Sets `harness`, the base harness <model> runs on, and loads its side of the worker
+# (worker-<harness>.sh), or exits 1 naming what this host lacks for it.
+use_harness() { # <model>
+    case $1 in
+        gemini-*) harness=agy ;;
+        *) harness=claude ;;
+    esac
+    [ -f "$here/worker-$harness.sh" ] || die "no worker-$harness.sh in $here, so nothing here runs $1; \`dispatch ctl\` stages it"
+    # shellcheck source=worker-claude.sh
+    source "$here/worker-$harness.sh"
+    local why
+    why=$(harness_ready) || die "$name cannot run on $1 here: $why"
 }
 
 # Sets `plugin_dir`, the mx install the worker loads by path, as it reads no user settings:
