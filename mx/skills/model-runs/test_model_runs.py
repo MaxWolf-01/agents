@@ -517,7 +517,7 @@ def test_a_call_a_deny_rule_blocked_is_named_whether_or_not_an_answer_came(tmp_p
     failed = agy_step(4, step_type="tool", state="ERROR", tool_info={"error": {"message": "open /root/x: permission denied"}})
     fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), BLOCKED, failed, *ending)
     done = run_agy(tmp_path)
-    assert done.returncode == status and "deny rule blocked a call: command(touch x.txt)" in done.stderr
+    assert done.returncode == status and "deny rule or hook blocked a call: command(touch x.txt)" in done.stderr
     (line,) = lines(tmp_path)
     assert line["blocked"] == ["command(touch x.txt)"] and "denied" not in line
 
@@ -638,14 +638,14 @@ def gated(where: Path, *calls: tuple[str, dict], gate: str = "") -> tuple[Path, 
 hook=$(jq -r '.[].PreToolUse[0].hooks[0].command' ~/.gemini/config/hooks.json)
 for n in $(seq 0 {len(calls) - 1}); do sh -c "$hook" < "{where}/call$n" > "{where}/answer$n" 2> /dev/null; done""")
     done = model_runs(where, "run", "--site", "review", "--writes", str(report), "--command", "git status", "--command", "git log *",
-                      "--command", "git grep *", "--", "agy", "--model", "gemini-4-neon", cwd=tree)
+                      "--command", "date", "--command", "git grep *", "--", "agy", "--model", "gemini-4-neon", cwd=tree)
     assert done.returncode == 0, done.stderr
     return tree, [json.loads((where / f"answer{n}").read_text()) for n in range(len(calls))]
 
 
 def test_a_gated_run_reads_anything_and_writes_only_under_its_directory(tmp_path: Path) -> None:
     report = tmp_path / "report"
-    allowed = [("read_file", "/etc/hostname"), ("write_file", f"{report}/read.md"), ("edit_file", f"{report}/new/read.md")]
+    allowed = [("read_file", "/etc/hostname"), ("manage_task", ""), ("write_file", f"{report}/read.md"), ("edit_file", f"{report}/new/read.md")]
     refused = [("write_file", f"{report}-of-another/x"), ("write_file", f"{report}/../x"), ("edit_file", f"{report}/link/x"),
                ("write_file", "x"), ("search_web", "x"), ("invoke_subagent", "x")]
     _, answers = gated(tmp_path, *((name, {"Path": path}) for name, path in allowed + refused))
@@ -655,9 +655,9 @@ def test_a_gated_run_reads_anything_and_writes_only_under_its_directory(tmp_path
 def test_a_gated_run_runs_the_listed_commands_and_no_other(tmp_path: Path) -> None:
     refused = ["touch x", "git", "git status -s", "git push", "git -c core.pager=x log -1", "X=1 git log -1", "git log", "git log 'x",
                "git log -1 && touch x", "git log -1 > x", "git log -1 | tee x",
-               "git log --output=x", "git log --out'put' x", "git grep -Otouch x", "git grep -nOtouch x", "git grep --open-files=touch x"]
-    _, answers = gated(tmp_path, *(("run_command", {"CommandLine": line, "BypassSandbox": True}) for line in ["git status", "git log -1", *refused]))
-    assert [a["decision"] for a in answers] == ["allow"] * 2 + ["deny"] * len(refused)
+               "git log --output=x", "git grep -e -- -Otouch x", "git log --out'put' x", "git grep -Otouch x", "git grep -nOtouch x", "git grep --open-files=touch x"]
+    _, answers = gated(tmp_path, *(("run_command", {"CommandLine": line, "BypassSandbox": True}) for line in ["git status", "git log -1", "date", *refused]))
+    assert [a["decision"] for a in answers] == ["allow"] * 3 + ["deny"] * len(refused)
 
 
 def test_a_listed_command_runs_in_the_tree_with_its_words_taken_literally(tmp_path: Path) -> None:
@@ -685,9 +685,12 @@ def test_a_call_the_gate_refused_is_named_and_leaves_the_status_alone(tmp_path: 
 
 
 def test_writes_is_refused_where_nothing_would_hold_it(tmp_path: Path) -> None:
+    fake_agy(tmp_path, agy_result())
     fake_claude(tmp_path, stream(RESULT))
-    for args in (["--writes", str(tmp_path), "--", "claude", "-p"], ["--command", "git log", "--", "claude", "-p"],
-                 ["--writes", str(tmp_path / "none"), "--", "agy"]):
+    for args in (["--command", "git log", "--", "agy"], ["--writes", str(tmp_path), "--", "agy"],
+                 ["--writes", str(tmp_path), "--command", "git log", "--", "claude", "-p"],
+                 ["--writes", str(tmp_path), "--command", "git log", "--bare", "--", "agy", "--system-prompt", "x"],
+                 ["--writes", str(tmp_path / "none"), "--command", "git log", "--", "agy"]):
         assert model_runs(tmp_path, "run", "--site", "x", *args).returncode == 1
     assert not (tmp_path / "argv").exists()
 

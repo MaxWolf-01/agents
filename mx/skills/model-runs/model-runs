@@ -3,7 +3,7 @@
 #
 # Usage: model-runs run --site <site> [--ticket <slug>] [--axis <axis>] [--attempt <n>]
 #                    [--range <a..b>] [--timeout <secs>] [--json] [--bare]
-#                    [--writes <dir> [--command <pattern>]...] -- claude|agy <args...>
+#                    [--writes <dir> --command <pattern>...] -- claude|agy <args...>
 #        model-runs bare
 #        model-runs pull <user@host>
 #        model-runs report [--since <YYYY-MM-DD>] [--repo <name>] [--site <site>] [--json]
@@ -205,7 +205,7 @@ agy_as_claude() {
         | {
             exit: (if $end != "success" then 1 elif $denied != [] then 4 else 0 end),
             says: ([$denied[] | "agy refused an action for want of approval: \(.)"]
-                   + [$blocked[] | "a deny rule blocked a call: \(.)"]
+                   + [$blocked[] | "a deny rule or hook blocked a call: \(.)"]
                    + (if $end == "success" or $res == null then [] else ["agy gave no whole answer (\($end))\(if $res.error then ": " + $res.error else "" end)"] end)),
             log: ({denied: $denied, blocked: $blocked} | with_entries(select(.value != [])) | .tokens.cache_write = null)
           } as $verdict
@@ -260,8 +260,8 @@ Give one command per call, with no pipe, chain, redirection or \`cd\`. Each runs
     # Each step or no run: without its hook agy would refuse nothing.
     mkdir "$config" &&
     jq -n --arg writes "$writes" --arg cwd "$PWD" '{writes: $writes, cwd: $cwd, commands: $ARGS.positional}' --args -- "$@" > "$dir/rules.json" &&
-    jq -n --arg gate "$(printf 'timeout 20 python3 %q %q' "$gate" "$dir/rules.json")" '{gate: {PreToolUse: [{matcher: "*", hooks: [{type: "command", timeout: 30,
-        command: "\($gate) || echo \u0027{\"decision\": \"deny\", \"reason\": \"the gate failed\"}\u0027"}]}]}}' > "$config/hooks.json" || return
+    jq -n --arg gate "$gate" --arg rules "$dir/rules.json" '{gate: {PreToolUse: [{matcher: "*", hooks: [{type: "command", timeout: 30,
+        command: "timeout 20 python3 \($gate | @sh) \($rules | @sh) || echo \u0027{\"decision\": \"deny\", \"reason\": \"the gate failed\"}\u0027"}]}]}}' > "$config/hooks.json" || return
     echo "$dir"
 }
 
@@ -289,7 +289,7 @@ run() {
     repo=$(repo_name)
     [ "${1##*/}" != agy ] || { base=agy; agy_takes_stdin "${@:2}"; }
     [ -z "$writes" ] || { [ $base = agy ] && [ -z "$bare" ]; } || die "--writes is for an agy run without --bare: claude's own flags say what it may do"
-    [ -n "$writes" ] || [ ${#commands[@]} -eq 0 ] || die "--command goes with --writes"
+    [ "${writes:+1}" = "${commands[0]+1}" ] || die "--writes and --command go together"
     if [ -n "$bare" ]; then
         [[ $site =~ ^[A-Za-z0-9._-]+$ ]] || die "a --bare run's site names its directory, so it takes letters, digits, . _ and - only"
         for ((i = 0; i < ${#args[@]}; i++)); do

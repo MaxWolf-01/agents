@@ -98,7 +98,7 @@ runners=("Bash(make test)" "Bash(make check)"
 
 # What searches a tree on agy, which gives a reviewer no search tool;
 # model-runs refuses the -O that keeps it out of git_reads.
-agy_reads=("git grep *")
+agy_reads=("Bash(git grep *)")
 
 die() { echo "review: $1" >&2; exit 1; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
@@ -367,7 +367,7 @@ reviewer() { # <reviewer>
                --permission-mode manual --allowedTools "${allowed[@]}")
     if [ -n "$agy" ]; then
         local pattern runs=()
-        for pattern in "${allowed[@]}" "${agy_reads[@]/#/Bash(}"; do
+        for pattern in "${allowed[@]}" "${agy_reads[@]}"; do
             case $pattern in "Bash("*) pattern=${pattern#"Bash("}; runs+=(--command "${pattern%)}") ;; esac
         done
         cmd=(bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range" --writes "$dir" "${runs[@]}" --

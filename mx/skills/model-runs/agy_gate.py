@@ -7,9 +7,9 @@ The rules: {"writes": <directory>, "commands": ["git log", "git log *", ...], "c
 """
 
 import json
-import os
 import shlex
 import sys
+from pathlib import Path
 
 SHELL = {"|", "||", "&&", ";", "&", ">", ">>", "<", "2>&1", "2>/dev/null", ">/dev/null"}
 
@@ -27,7 +27,8 @@ def listed(argv: list[str], pattern: str) -> bool:
 
 def writes_or_runs(argv: list[str]) -> str | None:
     """The option that makes a git command which reads write a file or start a program. git takes any
-    unambiguous abbreviation of a long option."""
+    unambiguous abbreviation of a long option, and a `--` ends no options where the one before it takes
+    a value (`git grep -e -- -Ox` runs x)."""
     if argv[0] != "git":
         return None
     for arg in argv[2:]:
@@ -46,7 +47,7 @@ def command(line: str, rules: dict) -> dict:
     if SHELL & set(argv):
         return deny("one command per call, with no pipe, chain or redirection")
     if not any(listed(argv, pattern) for pattern in rules["commands"]):
-        return deny(f"not one of the commands this run may use: {'; '.join(rules['commands'])}")
+        return deny("not one of the commands this run may use")
     if option := writes_or_runs(argv):
         return deny(f"{option} could write a file or start a program")
     # Every word quoted, so the shell that runs it expands, redirects and chains nothing.
@@ -60,8 +61,8 @@ def judge(payload: dict, rules: dict) -> dict:
     if name in ("read_file", "manage_task"):
         return {"decision": "allow"}
     if name in ("write_file", "edit_file"):
-        path, allowed = os.path.realpath(os.path.join(payload["cwd"], args["Path"])), os.path.realpath(rules["writes"])
-        return {"decision": "allow"} if path.startswith(allowed + os.sep) else deny(f"this run writes only under {allowed}")
+        path, allowed = Path(payload["cwd"], args["Path"]).resolve(), Path(rules["writes"]).resolve()
+        return {"decision": "allow"} if path.is_relative_to(allowed) else deny(f"this run writes only under {allowed}")
     if name == "run_command":
         return command(args["CommandLine"], rules)
     return deny(f"this run has no use for {name}")
