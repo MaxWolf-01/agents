@@ -9,21 +9,24 @@ A session loads mx's skills and hooks from one installed version, and moves to a
 installed) or on a resume. Skill text the agent read before the move stays in its context as it
 was, so it has to hear that it moved, and what changed.
 
-Per session, this keeps the version it last ran from in `$CLAUDE_PLUGIN_DATA/sessions/<session
-id>`, one line, which the container hub also reads as the version the session has loaded. Where
-the version it runs from now differs, it tells the agent (`additionalContext`) which versions it
-moved across and the CHANGELOG.md entries of those versions, and the user (`systemMessage`) the
+Per session, this keeps the version it last ran from in the plugin's data directory
+(`base_harness.plugin_data`), at `sessions/<session id>`, one line, which the container hub also
+reads as the version the session has loaded. Where the version it runs from now differs, it tells
+the agent which versions it moved across and the CHANGELOG.md entries of those versions, and the user the
 move in one line. A session's start records its version and says nothing. A prompt with no
 record yet comes from a session that started before this hook existed and has since been moved
 onto it; the agent hears that much, without entries, since the version it came from is unknown.
 """
 
 import json
-import os
 import re
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "session-page"))
+
+from base_harness import plugin_data, read  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOWN = 20  # changelog lines the agent reads at most; the rest stay in CHANGELOG.md
@@ -61,19 +64,18 @@ def told(changelog: Path, old: str | None, new: str) -> tuple[str, str]:
 
 
 def main(root: Path = ROOT) -> None:
-    hook = json.load(sys.stdin)
-    data = os.environ.get("CLAUDE_PLUGIN_DATA")
-    if not data:
+    event = read(json.load(sys.stdin))
+    if (data := plugin_data()) is None:
         return
-    sessions = Path(data) / "sessions"
+    sessions = data / "sessions"
     sessions.mkdir(parents=True, exist_ok=True)
-    record = sessions / hook["session_id"]
+    record = sessions / event.session
     now = json.loads((root / ".claude-plugin" / "plugin.json").read_text())["version"]
     try:
         before = record.read_text().strip()
     except FileNotFoundError:
         before = None
-    started = hook["hook_event_name"] == "SessionStart"
+    started = event.kind == "session start"
     if started:
         for old in sessions.iterdir():
             if old != record and time.time() - old.stat().st_mtime > KEPT:
@@ -87,8 +89,7 @@ def main(root: Path = ROOT) -> None:
     if before == now or (before is None and started):
         return
     agent, user = told(root / "CHANGELOG.md", before, now)
-    print(json.dumps({"systemMessage": user,
-                      "hookSpecificOutput": {"hookEventName": hook["hook_event_name"], "additionalContext": agent}}))
+    event.answer(context=agent, shown=user)
 
 
 if __name__ == "__main__":

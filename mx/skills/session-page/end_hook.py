@@ -3,9 +3,10 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
-"""SessionEnd hook: a session's records reach the agent repo's history as the session ends.
+"""SessionEnd hook, and the hook of each turn's end under Antigravity, which has no event for a session's: a session's
+records reach the agent repo's history.
 
-It reads the SessionEnd hook JSON on stdin, copies the session's `session.md`, `turns/`, `plan` and
+It reads the hook's JSON on stdin, copies the session's `session.md`, `turns/`, `plan` and
 the record of the session it forks (`FORKED_FROM`), with the artefacts of its own work under
 `show/`, from its directory, which is outside every checkout, into
 `sessions/<id>/` of the agent repo the directory names, so that they stand there as they stand in
@@ -37,6 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import turn_review  # noqa: E402
+from base_harness import read  # noqa: E402
 from session_page import ARTEFACTS, FORKED_FROM, SESSIONS, agent_repo_of, left_alone, session_directory  # noqa: E402
 from session_plan import PLAN  # noqa: E402
 
@@ -54,9 +56,8 @@ def main() -> None:
             committed = f"failed: {error!r}"
         turn_review.log(directory.name, committed=committed)
         return
-    hook = json.load(sys.stdin)
-    session_id = hook["session_id"]
-    directory = session_directory(Path(hook["cwd"]), session_id)
+    event = read(json.load(sys.stdin))
+    directory = session_directory(event.cwd, event.session)
     if unread := left_alone():
         why = unread
     elif directory is None:
@@ -67,7 +68,7 @@ def main() -> None:
         subprocess.Popen([sys.executable, __file__, "commit", str(directory), str(turn_review.LOG)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         why = "commit started"
-    turn_review.log(session_id, ended=hook.get("reason"), why=why, directory=directory and str(directory))
+    turn_review.log(event.session, ended=event.why, why=why, directory=directory and str(directory))
 
 
 def commit_records(directory: Path) -> str:
@@ -112,7 +113,7 @@ def commit_records(directory: Path) -> str:
     for path in tracked - wanted:
         (sessions / path).unlink(missing_ok=True)
     paths = sorted(wanted | tracked)
-    message = f"session {session_id}: its records as it ended"
+    message = f"session {session_id}: its records"
     deadline = time.monotonic() + LOCK_WAIT
     while True:
         done = git(sessions, "add", "--force", "--", *paths)

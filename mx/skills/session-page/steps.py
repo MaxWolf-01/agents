@@ -10,6 +10,8 @@ import json
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 
+from transcripts import KINDS, SUMMARIES
+
 
 @dataclass(frozen=True)
 class Step:
@@ -111,28 +113,6 @@ def result_text(content: object) -> str:
     if not isinstance(content, list):
         return content if isinstance(content, str) else ""
     return "\n".join(b.get("text", "") if b.get("type") == "text" else f"[{b.get('type')}]" for b in content if isinstance(b, dict))
-
-
-# The words a step's line opens with, by its tool, and the input field it names what it acted on by.
-SUMMARIES = {
-    "Bash": ("ran", ("description", "command")),
-    "Read": ("read", ("file_path",)),
-    "Write": ("wrote", ("file_path",)),
-    "Edit": ("edited", ("file_path",)),
-    "MultiEdit": ("edited", ("file_path",)),
-    "NotebookEdit": ("edited", ("notebook_path",)),
-    "Agent": ("subagent", ("description", "prompt")),
-    "Task": ("subagent", ("description", "prompt")),
-    "Skill": ("skill", ("skill",)),
-    "Grep": ("searched", ("pattern",)),
-    "Glob": ("listed", ("pattern",)),
-    "WebSearch": ("searched the web", ("query",)),
-    "WebFetch": ("fetched", ("url",)),
-    "ToolSearch": ("tools", ("query",)),
-}
-# What kind of step a tool's call is, which picks the icon its line shows.
-KINDS = {"Bash": "command", "Read": "read", "Grep": "read", "Glob": "read", "Write": "write", "Edit": "write",
-         "MultiEdit": "write", "NotebookEdit": "write", "Agent": "subagent", "Task": "subagent", "WebSearch": "web", "WebFetch": "web"}
 
 
 def summary(step: Step) -> tuple[str, str]:

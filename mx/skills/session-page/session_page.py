@@ -61,6 +61,8 @@ from markdown_it.token import Token
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tracker"))
 import tracker  # noqa: E402  finds the agent repo a session's directory is in, as `tracker root` does
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
+from base_harness import ACCOUNT_VARIABLE, home as account, homes, named_account, print_mode, session_id  # noqa: E402, F401  where the session's directory sits, and whose it is
+from transcripts import WRITES, read_transcript  # noqa: E402  the transcript's entries, whichever base harness wrote it
 from steps import Spent, Step, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
@@ -92,13 +94,10 @@ BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)  # libyaml's, where 
 # In a session's directory, the agent repo its records are committed into, as a path, written once
 # as the directory is made. Its parent is the repo root a record's paths are from.
 AGENT_REPO = "agent-repo"
-PAGES = "session-pages"  # where a session's directory sits, under the profile's directory
-# The account the session runs on, where whatever started claude says so in this variable: max's
-# `claude` wrapper, which can run a profile on another account's token. Without it, the account is
-# the one whose directory the session's sits under (`account_name`).
-ACCOUNT_VARIABLE = "CLAUDE_ACCOUNT"
-# In a session's directory, the account ACCOUNT_VARIABLE named as the Stop hook last rendered the
-# page, so that a render from another session (a handoff's pickup) names it too.
+PAGES = "session-pages"  # where a session's directory sits, under `base_harness.home`
+# In a session's directory, the account `base_harness.named_account` gave as the Stop hook last rendered
+# the page, so that a render from another session (a handoff's pickup) names it too. Without it, the account
+# is the one whose directory the session's sits under (`account_name`).
 ACCOUNT = "account"
 SESSIONS = Path("agent/sessions")  # where the SessionEnd hook commits its records, from the repo root
 # Where in a session's directory its own work's artefacts go (base-harness/workflow.md's artefact table). A record's path under it
@@ -118,28 +117,37 @@ TOKENS = HERE.parent / "show" / "house-style" / "tokens.css"
 
 CLI = """Make the directory this session's records go in, where it is not there yet, and print it:
 `session-pages/<session-id>` under the Claude Code profile's directory ($CLAUDE_CONFIG_DIR, or
-~/.claude), the same from every directory the session works in, the id being
-$CLAUDE_CODE_SESSION_ID. A new one is tied to the agent repo of the project the working directory
-is in, where the records are committed as the session ends.
+~/.claude), and for an Antigravity session under ~/.local/state/mx, the same from every directory
+the session works in. A new one is tied to the agent repo of the project the working directory
+is in, where the records are committed as the session ends, or under Antigravity as each turn does.
 
 A second line says where the next turn record goes, how many are written, and whether session.md
 is written yet.
 
-Exits 1, saying why, outside a Claude Code session, or where the session has no directory yet and
+Exits 1, saying why, outside a session, or where the session has no directory yet and
 the working directory is in no project with an agent repo.
 
 Examples:
 
     session-page
+    session-page --id
 """
+
+
+@dataclass(frozen=True)
+class Args:
+    id: bool = False
+    """Print the session's id alone, and make nothing."""
 
 
 def main() -> None:
     import tyro
 
-    tyro.cli(lambda: None, description=CLI)
-    if not (session := os.environ.get("CLAUDE_CODE_SESSION_ID", "")):
-        sys.exit("no session id: run it inside a Claude Code session")
+    args = tyro.cli(Args, description=CLI)
+    if not (session := session_id()):
+        sys.exit("no session id: run it inside a Claude Code or Antigravity session")
+    if args.id:
+        return print(session)
     if (directory := make_session_directory(Path.cwd(), session)) is None:
         sys.exit(f"{Path.cwd()} is in no project with an agent repo")
     print(f"{directory}\n{where_next(directory)}")
@@ -154,11 +162,6 @@ def where_next(directory: Path) -> str:
     return f"next record: {path} · {len(written)} written · {described}"
 
 
-def account() -> Path:
-    """The directory of the Claude Code profile this process reads its config from."""
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-
-
 def session_directory(cwd: Path, session: str) -> Path | None:
     """Where the session's records and page live, whether or not they exist yet, the same wherever
     the session works once they do. None where they do not and `cwd` is in no project with an agent
@@ -168,7 +171,7 @@ def session_directory(cwd: Path, session: str) -> Path | None:
 
 
 def pages_directory(account: Path, session: str) -> Path:
-    """Where a session whose profile's directory is `account` keeps its records and page."""
+    """Where a session whose `base_harness.home` is `account` keeps its records and page."""
     return account / PAGES / session
 
 
@@ -176,7 +179,7 @@ def note_account(directory: Path) -> None:
     """Record in the session's directory the account this process says the session runs on, or
     that it says none, since a session resumed on its profile's own login no longer runs on the
     account it named before."""
-    if held := os.environ.get(ACCOUNT_VARIABLE, ""):
+    if held := named_account():
         (directory / ACCOUNT).write_text(f"{held}\n")
     else:
         (directory / ACCOUNT).unlink(missing_ok=True)
@@ -409,13 +412,11 @@ def located(directory: Path, session: str) -> Path | None:
 
 
 def neighbourhoods(directory: Path) -> list[Path]:
-    """Where another session's directory may sit, seen from `directory`'s: beside it; under this
-    account or any beside it (`~/.claude*`), since a handoff picked up under another account
-    continues there; and in the agent repo it commits into, where a session that ended before mx
+    """Where another session's directory may sit, seen from `directory`'s: beside it; in any of
+    `base_harness.homes`; and in the agent repo it commits into, where a session that ended before mx
     kept the records outside the checkout left its page."""
     agent = agent_repo_of(directory)
-    accounts = [account(), *sorted(a for a in account().parent.glob(".claude*") if a.is_dir())]
-    places = [directory.parent, *(a / PAGES for a in accounts), *([agent / SESSIONS.name] if agent else [])]
+    places = [directory.parent, *(place / PAGES for place in homes()), *([agent / SESSIONS.name] if agent else [])]
     return list({place.resolve(): place for place in places}.values())
 
 
@@ -441,7 +442,7 @@ def left_alone() -> str:
     session. Empty for a session someone is sitting at."""
     if os.environ.get("DISPATCH_WORKLOG"):
         return "dispatched worker"
-    if os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
+    if print_mode():
         return "print-mode session"
     return ""
 
@@ -1269,17 +1270,6 @@ SENT = re.compile(r"\s*(?:Another Claude session sent a message:\s*)?<cross-sess
 PEER = re.compile(r"<cross-session-message\b([^>]*)>\n?(.*?)(?:\n?</cross-session-message>|$)", re.S)
 
 
-def read_transcript(transcript: Path) -> list[dict]:
-    """The transcript's entries; a line that is not JSON, as the one being written can be, is skipped."""
-    entries = []
-    for line in transcript.read_text().splitlines():
-        try:
-            entries.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return entries
-
-
 def claude_title(entries: list[dict]) -> str:
     """The title Claude Code keeps for the session: the last one a `/rename` gave it, else the last
     one it generated. Empty where it has neither yet. The dotfiles' container hub reads the same
@@ -1398,9 +1388,6 @@ def name(attributes: str) -> str:
     return m.group(1) if m else "another session"
 
 
-WRITES = {"Write", "Edit", "MultiEdit"}  # the tools whose call on a path writes it
-
-
 def written_at(entries: list[dict], directory: Path, turns: list[Turn]) -> dict[int, datetime]:
     """When each record the transcript shows a write for was written: the earliest tool call that
     wrote its path. A later edit, as a send-back asks for, or a read leaves the time where it was."""
@@ -1420,7 +1407,7 @@ def writes(entries: list[dict]) -> Iterator[tuple[datetime, Path]]:
             continue
         for block in entry.get("message", {}).get("content") or []:
             if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in WRITES:
-                target = (block.get("input") or {}).get("file_path")
+                target = (block.get("input") or {}).get(WRITES[block["name"]])
                 if isinstance(target, str):
                     yield datetime.fromisoformat(entry["timestamp"]), Path(target)
 

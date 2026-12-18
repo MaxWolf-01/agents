@@ -16,6 +16,11 @@ import re
 import shlex
 import sys
 from itertools import takewhile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "session-page"))
+
+from base_harness import read  # noqa: E402
 
 OPERATORS = {";", "&", "&&", "|", "||", "(", ")", ";;", "|&"}
 REASON = ("`pkill -f {pattern}` would kill the shell running it (exit 144), whose command line holds the pattern. "
@@ -50,11 +55,10 @@ def self_matches(command: str, text: str) -> str | None:
 
 
 def main() -> None:
-    command = json.load(sys.stdin).get("tool_input", {}).get("command", "")
-    if hit := self_matches(command, command):
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": REASON.format(pattern=hit)}}))
+    event = read(json.load(sys.stdin))
+    for call in event.calls:
+        if hit := self_matches(call.command, call.command):
+            event.answer(refuse=REASON.format(pattern=hit))
 
 
 if __name__ == "__main__":
