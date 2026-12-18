@@ -1,13 +1,13 @@
 # mx: Agent Workflow Plugin
 
-mx is a Claude Code plugin for working with many agents at once and keeping the overview. Its parts:
+mx is a plugin for Claude Code and Antigravity for working with many agents at once and keeping the overview. Its parts:
 
 - **Skills**, one directory each under [`skills/`](skills/). A knowledge skill holds in any chat with any model (how to show a thing, how to write, how to test); a workflow skill runs this setup's machinery; a skill that is both keeps its workflow text in a `WORKFLOW.md` beside its `SKILL.md`.
 - **The tracker**: file-based tickets in an agent repo at the project's `agent/`, and the board, which renders them as one page.
 - **Dispatch**: one orchestrator hands each ticket to a fresh worker in a worktree of its own, on this machine or another, and lands what comes back.
 - **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which `diffview` renders and the plugin assumes on the machine, and, unless the diff makes the change plain, a page explaining what was built.
 - **The session page**: one page per session you sit at, with what waits on you at the top.
-- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks in [`hooks/hooks.json`](hooks/hooks.json) that keep the session page and the context checkpoint current.
+- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page and the context checkpoint current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
 
 Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid, and a reviewer in a fresh context catch what a machine can check; what needs you is put in front of you as something to look at, at a few numbered stops.
 
@@ -24,7 +24,8 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
 - [`.antigravity-plugin/plugin.json`](.antigravity-plugin/plugin.json): the same plugin to Antigravity, which reads the same `skills/`; the release writes its version too.
 - [`CHANGELOG.md`](CHANGELOG.md): one section per release; a session moved to a newer mx reads the sections it skipped.
 - [`bin/`](bin/): the commands skills call, on PATH in every session with the plugin enabled, each running the script in its skill and answering `--help`.
-- [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to session events.
+- [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to Claude Code's session events, and `base_harness.py` and `transcripts.py`, the two places that know how one base harness differs from another.
+- [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
 - [`assets/`](assets/): the images this README embeds, rendered from [`../docs/figures/`](../docs/figures/).
 - [`docs/`](docs/): how the parts work in depth.

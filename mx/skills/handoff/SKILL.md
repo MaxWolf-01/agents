@@ -40,12 +40,12 @@ A handoff file, with a descriptive slug, goes in the agent repo of the project t
 
 ```markdown
 ---
-session: <the value of $CLAUDE_CODE_SESSION_ID>
+session: <the value of $CLAUDE_CODE_SESSION_ID, or under Antigravity $ANTIGRAVITY_CONVERSATION_ID>
 purpose: continuation | fork
 ---
 ```
 
-For a continuation from the current live session, the user only needs to `/clear`, then send any message: in a project whose agent repo holds the handoff, the plugin's `SessionStart` hook puts the line below in the fresh session's context, and the session acts on it at its first turn, which only the user's message starts. Give the user that line verbatim, with this skill's base directory and the handoff's path filled in, so they can also continue from a fresh `claude` started any other way (N such lines if you split the handoff into N successors):
+For a continuation from the current live session, the user only needs to `/clear`, then send any message: in a project whose agent repo holds the handoff, the plugin's `SessionStart` hook puts the line below in the fresh session's context, and the session acts on it at its first turn, which only the user's message starts. Give the user that line verbatim, with this skill's base directory and the handoff's path filled in, so they can also continue from a fresh session started any other way (N such lines if you split the handoff into N successors):
 ```
 Continue from <absolute path>: first run `<base directory>/pickup.py <absolute path>`, which prints the handoff in full, retires it and links the session pages.
 ```
