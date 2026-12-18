@@ -71,11 +71,6 @@ def test_every_shared_file_reaches_claude_code_and_agy():
     assert set(agy_includes()) == shared | {OUTPUT_STYLE}, "agy/rules/ includes other files than the shared ones"
 
 
-def test_agy_loads_no_file_only_claude_code_reads():
-    claude_own = {p for p in claude_loads() if p.is_relative_to(REPO / "claude")}
-    assert not claude_own & set(agy_includes()), f"agy includes {sorted(claude_own & set(agy_includes()))}"
-
-
 def test_no_sentence_stands_in_two_files():
     files = set(claude_loads()) | set(AGY) | {OUTPUT_STYLE}
     homes: dict[str, set[Path]] = {}
