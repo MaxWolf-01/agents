@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One code review's mechanics: two `claude -p` reviewers, each on the prompt
+# One code review's mechanics: two unattended reviewers, each on the prompt
 # composed from the templates in prompts/, each leaving a report the caller
 # reads. `read` reads the diff, its correctness, the spec, the standards and
 # what should not exist in turn; `tests` runs the suite under mutations. `/mx:code-review` is the
@@ -26,7 +26,9 @@
 #            the diff against it too, and tests reads its Testing seams.
 #   --effort every reviewer's effort: low, medium (the default), high, xhigh
 #            or max.
-#   --model  every reviewer's model, `opus` by default.
+#   --model  every reviewer's model, `opus` by default. A `gemini-*` one runs
+#            on agy, every other on Claude Code. Only read runs on a Gemini
+#            model: see the end of this text.
 #   --minutes every reviewer's time budget, which its prompt states and it
 #            paces its work to, 10 by default; a budget, not a timeout.
 # Reports land in ${XDG_STATE_HOME:-~/.local/state}/mx/reviews/<repo>/<range>/,
@@ -53,6 +55,12 @@
 # that holds what the commit holds and nothing an install would add. Running a
 # suite runs the tree's own test files and build recipes, which makes the Tests
 # reviewer one to point at a tip you would run tests from anyway.
+#
+# On a Gemini model `model-runs run --writes` holds the reviewer to the same
+# reads, the same git commands and its report directory. No rule of agy's
+# reaches what a test command does once it runs, and the Tests reviewer runs
+# code it has just changed, so `review` refuses that reviewer there; read then
+# judges the tests by reading them.
 set -u
 
 skill=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -87,6 +95,10 @@ runners=("Bash(make test)" "Bash(make check)"
          "Bash(npm test)" "Bash(npm test *)" "Bash(node --test *)"
          "Bash(cargo test)" "Bash(cargo test *)" "Bash(go test)" "Bash(go test *)"
          "Bash(git restore *)")
+
+# What searches a tree on agy, which gives a reviewer no search tool;
+# model-runs refuses the -O that keeps it out of git_reads.
+agy_reads=("git grep *")
 
 die() { echo "review: $1" >&2; exit 1; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
@@ -168,13 +180,18 @@ touches '(^|/)(tests?|spec)/|(^|/)(test_[^/]+|conftest)\.py$|_test\.(py|go|ts|js
 touches '(^|/)(SKILL|AGENTS|CLAUDE)\.md$|(^|/)skills/|(^|/)\.?claude/(commands|agents|output-styles)/|prompt[^/]*\.md$' && process=1 || process=
 touches '(^|/)GLOSSARY(-MAP)?\.md$|(^|/)decisions/' && formats=1 || formats=
 
+case $model in gemini-*) agy=1 ;; *) agy= ;; esac
+no_tests="the Tests reviewer does not run on $model: it runs test commands over code it changed, and agy has no rule that holds those to its checkout"
 if [ -z "$reviewers" ]; then
     reviewers=read
-    [ -n "$tests" ] && reviewers=$reviewers,tests
+    if [ -n "$tests" ]; then
+        [ -n "$agy" ] && echo "review: $no_tests; read judges the tests instead" >&2 || reviewers=$reviewers,tests
+    fi
 fi
 reviewer_list=${reviewers//,/ }
 for one in $reviewer_list; do
     case $one in read|tests) ;; *) die "no reviewer named $one: there are read and tests" ;; esac
+    [ "$one$agy" != tests1 ] || die "$no_tests; run it on a Claude model, or --reviewers read"
 done
 
 common=$(git rev-parse --path-format=absolute --git-common-dir) || die "cannot find the git dir of $root"
@@ -348,6 +365,14 @@ reviewer() { # <reviewer>
                --settings '{"autoMemoryEnabled": false}'
                --tools Read,Grep,Glob,Bash,Edit,Write
                --permission-mode manual --allowedTools "${allowed[@]}")
+    if [ -n "$agy" ]; then
+        local pattern runs=()
+        for pattern in "${allowed[@]}" "${agy_reads[@]/#/Bash(}"; do
+            case $pattern in "Bash("*) pattern=${pattern#"Bash("}; runs+=(--command "${pattern%)}") ;; esac
+        done
+        cmd=(bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range" --writes "$dir" "${runs[@]}" --
+             agy --model "$model" --effort "$effort")
+    fi
     # Echoed whole and quoted as a shell reads it, redirections and working
     # directory included, so the transcript holds the command that produced a
     # report, or the one that produced nothing, down to its empty argument.

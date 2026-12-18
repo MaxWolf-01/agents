@@ -554,5 +554,41 @@ def test_with_no_fixed_point_and_nothing_that_leaves_a_diff_the_review_asks_for_
                                    "nor the default branch leaves a diff: name one")
 
 
+# gemini-reviews-a-diff: a Gemini model's reviewers
+
+
+def on_gemini(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    """A review on a Gemini model, whose stand-in `agy` reports the end of a turn as agy does."""
+    agy = FAKE_CLAUDE.replace("prompt=$(cat)", "prompt=$(jq -r .message.content)").replace(
+        '{"type": "result", "subtype": "success"}', '{"event": "result", "result": {"status": "SUCCESS", "response": "Done."}}')
+    (repo.parent / "bin" / "agy").write_text(agy)
+    (repo.parent / "bin" / "agy").chmod(0o755)
+    return run(repo, "--model", "gemini-4-neon", *args)
+
+
+def test_a_gemini_model_reviews_on_agy_into_the_same_report(repo):
+    assert run(repo, "--reviewers", "read").returncode == 0
+    prompt = (review_dir(repo) / "prompts" / "read.md").read_text()
+
+    done = on_gemini(repo, "--reviewers", "read", "--effort", "low")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == str(review_dir(repo) / "read.md")
+    assert (review_dir(repo) / "prompts" / "read.md").read_text() == prompt
+    assert (value(launched(repo), "--model"), value(launched(repo), "--effort")) == ("gemini-4-neon", "low")
+    assert "--permission-mode" not in launched(repo), "claude ran"
+
+
+def test_the_tests_reviewer_is_refused_on_a_gemini_model(repo):
+    refused = on_gemini(repo, "--reviewers", "read,tests")
+    assert refused.returncode == 1 and "holds those to its checkout" in refused.stderr
+    assert not argv_file(repo).exists()
+
+    unnamed = on_gemini(repo)
+    assert unnamed.returncode == 0 and "holds those to its checkout" in unnamed.stderr
+    assert unnamed.stdout.split() == [str(review_dir(repo) / "read.md")]
+    assert "TEST-SMELLS.md" in (review_dir(repo) / "prompts" / "read.md").read_text()
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
