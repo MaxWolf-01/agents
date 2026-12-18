@@ -17,7 +17,6 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 HOME_PATH = "~/repos/github/MaxWolf-01/agents/"
 CLAUDE = REPO / "claude/CLAUDE.md"
-AGY = [REPO / "agy/AGENTS.md", *sorted((REPO / "agy/rules").glob("*.md"))]
 OUTPUT_STYLE = REPO / "claude/output-styles/max.md"
 AGY_FILE_CUT = 24_000
 AGY_RULES_BUDGET = 20_000
@@ -26,6 +25,8 @@ BYTES_PER_TOKEN = 3
 CLAUDE_IMPORT = re.compile(r"^@(\S+)$", re.M)
 AGY_INCLUDE = re.compile(r"@\[[^\]]*\]\(([^)]+)\)")
 FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.S)
+ALWAYS_ON = re.compile(r"\A---\n(?:.*\n)*?trigger: always_on\n(?:.*\n)*?---\n")
+AGY = [REPO / "agy/AGENTS.md", *(p for p in sorted((REPO / "agy/rules").glob("*.md")) if ALWAYS_ON.match(p.read_text()))]
 
 
 def resolve(path: str) -> Path:
@@ -49,7 +50,7 @@ def agy_includes() -> list[Path]:
 
 def sentences(path: Path) -> list[str]:
     text = FRONTMATTER.sub("", path.read_text())
-    lines = (line.strip().lstrip("-").strip() for line in text.splitlines())
+    lines = (re.sub(r"^(?:[-*+>]|\d+\.)\s+", "", line.strip()) for line in text.splitlines())
     prose = (line for line in lines if line and not re.fullmatch(r"</?[\w-]+>|@\S+|@\[.*\]\(.*\)", line))
     return [s for line in prose for s in re.split(r"(?<=[.!?]) (?=[A-Z`])", line)]
 
@@ -68,7 +69,7 @@ def test_agys_rules_fit_its_budget_beside_this_repos_agents_md():
 def test_every_shared_file_reaches_claude_code_and_agy():
     shared = set((REPO / "base-harness").glob("*.md"))
     assert shared <= set(claude_loads()), f"Claude Code loads none of {sorted(shared - set(claude_loads()))}"
-    assert set(agy_includes()) == shared | {OUTPUT_STYLE}, "agy/rules/ includes other files than the shared ones"
+    assert set(agy_includes()) == shared | {OUTPUT_STYLE}, "agy's always-on rules include other files than the shared ones"
 
 
 def test_no_sentence_stands_in_two_files():
