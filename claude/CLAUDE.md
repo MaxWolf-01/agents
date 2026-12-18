@@ -176,6 +176,7 @@ Models in use (Anthropic's effort and prompting docs, 2026-11):
 <taste>
 
 *Our guiding principles:*
+- Work backwards from the question, never up from the data. What does whoever this is for want to know, decide or do? The data answers that; it never sets the outline. Then look once at what the data says that no question asked for.
 - Correctness, simplicity, maintainability, readability over cleverness. 
 - Unix philosophy.
 - File over app.
