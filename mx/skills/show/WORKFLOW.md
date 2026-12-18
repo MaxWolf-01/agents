@@ -13,7 +13,7 @@ The per-shape table in `WHAT-TO-SHOW.md` says what a landing's show holds. It is
 
 ## Who builds it
 
-Every artifact is built by a subagent or a fork, never by the session answering the user, so its render and debug loop stays out of that session's context. A subagent's prompt names the artifact, its output path, and the sources on disk to read; it runs at medium effort, since its own render checks its work. A fork of the session (invoke `mx:fork`) is taken when the conversation itself is the source the artifact needs and no file carries it. The builder hands back the path once it has done all of Produce and present (`SKILL.md`).
+Every artifact is built by a subagent or a fork, never by the session answering the user, so its render and debug loop stays out of that session's context. A subagent's prompt names the artifact, its output path, and the sources on disk to read; it runs at medium effort, since its own render checks its work. A fork of the session (invoke `mx:fork`) is taken when the conversation itself is the source the artifact needs and no file carries it. The prompt says who reads the page and the questions they bring, in the order the page answers them (`PAGES.md`, Build). The builder hands back the path once it has done all of Produce and present (`SKILL.md`), with every place where drawing the thing showed its source to be unclear or to contradict itself: those go back into the design before the page is shown.
 
 ## Committing a show
 
