@@ -118,7 +118,7 @@ class Antigravity:
         if self.name == "PreInvocation":
             return "prompt" if self.hook["invocationNum"] == 0 else ""
         if self.name == "PostInvocation":
-            return "turn end" if not self.subagent and self.replied else ""
+            return "turn end" if not self.subagent and self.reply else ""
         kinds: dict[str, Kind] = {"SessionStart": "session start", "PreToolUse": "call", "PostToolUse": "calls done"}
         return kinds.get(self.name, "")
 
@@ -137,12 +137,11 @@ class Antigravity:
         return "compact" if self.compacted else self.hook.get("terminationReason")
 
     @property
-    def replied(self) -> str:
-        """The reply the transcript ends on, where that reply calls no tool."""
+    def reply(self) -> str:
+        """The text the transcript ends on, where its reply calls no tool. An empty one ends no turn: agy refuses it and
+        calls the model again."""
         last = next(from_the_end(self.transcript), {})
         return last.get("content", "") if last.get("type") == "PLANNER_RESPONSE" and not last.get("tool_calls") else ""
-
-    reply = replied
 
     @property
     def compacted(self) -> bool:
@@ -166,8 +165,7 @@ class Antigravity:
         return (Call(call["id"], *from_agy_tool(call["name"], call["args"]), failed or self.hook.get("result"), bool(failed)),)
 
     def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
-        """Never an answer to PreToolUse: any there decides the call's permission, where printing nothing leaves it to
-        the user's rules. A refusal is not said at all."""
+        """Nothing on PreToolUse, where any answer decides the call's permission, so a refusal is never said."""
         if self.name == "PostToolUse" and context:
             print(json.dumps({"overwriteResult": f"{self.hook.get('result') or ''}\n\n{context}"}))
         elif self.name in ("SessionStart", "PreInvocation", "PostInvocation") and (context or shown):

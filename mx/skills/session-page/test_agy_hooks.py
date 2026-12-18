@@ -146,7 +146,7 @@ def test_a_turn_that_wrote_a_record_shows_the_user_its_headline_the_page_and_wha
     (agy.directory / session_page.AGENT_REPO).write_text(f"{agy.project / 'agent'}\n")
     agy.prompted("load the second bank")
     assert agy.write(agy.directory / "turns" / "01.md", RECORD.format(day=datetime.now().date())) == {}
-    agy.replied("")
+    agy.replied(".")
     said = agy.turn_ended()
     assert "terminationBehavior" not in said, "the turn ends"
     assert told(said, "errorMessage", "userMessage").splitlines() == [
