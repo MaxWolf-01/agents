@@ -21,6 +21,7 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
 ## Layout
 
 - [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json): the version every machine installs by; `make release-patch` in the repo root bumps it.
+- [`.antigravity-plugin/plugin.json`](.antigravity-plugin/plugin.json): the same plugin to Antigravity, which reads the same `skills/`; the release writes its version too.
 - [`CHANGELOG.md`](CHANGELOG.md): one section per release; a session moved to a newer mx reads the sections it skipped.
 - [`bin/`](bin/): the commands skills call, on PATH in every session with the plugin enabled, each running the script in its skill and answering `--help`.
 - [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to session events.

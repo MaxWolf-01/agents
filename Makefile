@@ -1,4 +1,5 @@
 PLUGIN := mx/.claude-plugin/plugin.json
+AGY_PLUGIN := mx/.antigravity-plugin/plugin.json
 MARKETPLACE := .claude-plugin/marketplace.json
 HOOKS := mx/hooks/hooks.json
 # Each release puts its section on top, as tools/changelog_section.py writes it. A session moved to a newer mx reads the sections it
@@ -9,6 +10,8 @@ CHANGELOG := mx/CHANGELOG.md
 
 check:
 	@jq -e . $(PLUGIN) >/dev/null
+	@[ "$$(jq -r .version $(AGY_PLUGIN))" = "$$(jq -r .version $(PLUGIN))" ] || \
+	  { echo "$(AGY_PLUGIN): its version is not $(PLUGIN)'s, which the release that wrote both left equal"; exit 1; }
 	@jq -e . $(MARKETPLACE) >/dev/null
 	@jq -e . $(HOOKS) >/dev/null
 	@jq -r '.hooks[][].hooks[].command' $(HOOKS) | tr -d '"' | sed 's|$${CLAUDE_PLUGIN_ROOT}|mx|' | cut -d' ' -f1 | \
@@ -17,10 +20,10 @@ check:
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml --with tyro pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_run_stage.py tools/test_coverage_target.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml --with tyro pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_run_stage.py tools/test_coverage_target.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@uv run --quiet tools/show_conventions.py
-	@echo "manifests parse, hooks point at executables, bin/ answers --help, every claude launch names what it inherits, every skill approves its own ! lines, CLAUDE.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no model-invoked one but dispatch carries allowed-tools, no two scripts under mx share a name and no check imports another, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source"
+	@echo "manifests parse and carry one version, hooks point at executables, bin/ answers --help, every claude launch names what it inherits, every skill holds no ! line or allowed-tools and loads whole in Antigravity, CLAUDE.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
@@ -114,9 +117,9 @@ release-patch release-minor release-major: check test test-full-path
 	  else { printf "%d.%d.%d", $$1, $$2, $$3+1 } }'); \
 	last=$$(git log --first-parent --grep='^mx v[0-9]' --format=%H -1); \
 	section=$$(uv run --quiet tools/changelog_section.py $$last $$NEW); \
-	tmp=$$(mktemp); jq --arg v "$$NEW" '.version = $$v' $(PLUGIN) >$$tmp && mv $$tmp $(PLUGIN); \
+	tmp=$$(mktemp); for m in $(PLUGIN) $(AGY_PLUGIN); do jq --arg v "$$NEW" '.version = $$v' $$m >$$tmp && mv $$tmp $$m; done; \
 	{ printf '%s\n\n' "$$section"; [ ! -f $(CHANGELOG) ] || cat $(CHANGELOG); } >$$tmp; mv $$tmp $(CHANGELOG); \
 	git add $(CHANGELOG); \
-	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(CHANGELOG); \
+	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(AGY_PLUGIN) $(CHANGELOG); \
 	git tag -a "mx-v$$NEW" -m "mx v$$NEW"; \
 	echo "$$V -> $$NEW"

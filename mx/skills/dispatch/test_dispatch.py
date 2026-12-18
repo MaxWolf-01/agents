@@ -1947,7 +1947,7 @@ def test_a_childs_review_with_merge_before_its_review_merges_nothing(toy: Path) 
 
 
 def test_an_accept_merges_the_ticket_branch_after_its_check_goes_green(toy: Path) -> None:
-    """`/mx:dispatch`, The ruling, Accept: the merge, its check and its commit are the accept's own,
+    """`/mx:dispatch`'s `RULING.md`, Accept: the merge, its check and its commit are the accept's own,
     so none of them is a step the orchestrator can skip or misread."""
     main, tip = reviewed_unmerged(toy, "check:\n\ttouch checked\n")
 
