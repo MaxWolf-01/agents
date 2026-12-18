@@ -93,4 +93,4 @@ The default-page kit: a middle dot between facts, a hero with a big number and a
 - `FIGURES.md`: the house worn by a figure whose coordinates are placed by hand, and by one GitHub renders. Read it before drawing one.
 - `demo.html`: every token, role and part rendered, with the toggle and the `?theme=` reading to copy.
 
-Before presenting anything built on this, lint it, look at both schemes and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present.
+Before presenting anything built on this, lint it, look at both schemes and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present. Then go through Habits and How a UI behaves rule by rule on the render, and fix what breaks: most of what max sends back was already written here.
