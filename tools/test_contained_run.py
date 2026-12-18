@@ -68,7 +68,8 @@ def pytest_under(root: int) -> int:
 @pytest.mark.parametrize("ending", ["exited", "pytest killed", "make killed"])
 def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., None], ending: str) -> None:
     """However the run ends: on its own, or with SIGKILL, so no cleanup of its own runs, to the pytest process
-    alone or to make's whole process group. Whatever outlives it is this process's, a child subreaper's, to wait for."""
+    alone or to make's whole process group. What outlives it carries this process's leak-check mark, so is
+    this process's to wait for."""
     (tmp_path / "test_escaping.py").write_text(ESCAPING)
     tag, ready = str(random.randrange(10**9)), tmp_path / "ready"
     os.mkfifo(ready)

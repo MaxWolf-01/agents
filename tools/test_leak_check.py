@@ -13,8 +13,7 @@ import pytest
 CONFTEST = (Path(__file__).resolve().parent.parent / "conftest.py").read_text()
 
 STAND_INS = """
-import os, subprocess, time
-from pathlib import Path
+import os, subprocess
 import pytest
 
 TAG = os.environ["TAG"]
@@ -69,22 +68,6 @@ def server():
 def test_using_a_process_a_module_fixture_holds(server, n):
     assert server.poll() is None
 
-
-def test_waiting_for_an_orphan_to_be_gone():
-    '''As a script that kills a detached process and waits for its pid to go would.'''
-    pid = int(subprocess.run(["bash", "-c", "sh -c 'exec sleep 0.2' > /dev/null & echo $!"],
-                             capture_output=True, text=True).stdout)
-    deadline = time.monotonic() + 10
-    while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert not Path(f"/proc/{pid}").exists(), "the orphan's zombie was never reaped"
-
-
-def test_reading_its_own_childs_exit_status():
-    proc = subprocess.Popen(["sh", "-c", "exit 3"])
-    os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
-    subprocess.run(["true"])  # one more SIGCHLD, with proc's zombie waiting
-    assert proc.wait() == 3
 """
 
 
@@ -118,8 +101,7 @@ def test_a_test_that_leaves_a_process_running_fails_naming_it_and_it_is_killed(r
 
 @pytest.mark.parametrize("test", ["test_that_ends_what_it_started", "test_that_kills_a_process_group_and_moves_on",
                                   "test_using_a_process_a_module_fixture_holds[1]",
-                                  "test_using_a_process_a_module_fixture_holds[2]",
-                                  "test_waiting_for_an_orphan_to_be_gone", "test_reading_its_own_childs_exit_status"])
+                                  "test_using_a_process_a_module_fixture_holds[2]"])
 def test_a_test_that_leaves_nothing_running_passes(ran, test: str) -> None:
     report, _ = ran
     assert outcome(report, test) == "PASSED", report

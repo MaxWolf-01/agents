@@ -2,14 +2,10 @@
 the process; a wait for what a command under test left running in the background; and the machine's own tools, for
 a check that puts them on a PATH of its own."""
 
-import _posixsubprocess
-import ctypes
-import functools
 import os
 import select
 import shutil
 import signal
-import subprocess
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -21,9 +17,9 @@ import pytest
 def no_process_left_behind() -> Iterator[set[int]]:
     """Hands on the processes running before the test started. One a higher-scoped fixture holds across tests is
     among them, so it is left alone. One the test killed that the kernel has not yet taken down is waited for."""
-    before = set(running_descendants(os.getpid()))
+    before = set(ours())
     yield before
-    left = {pid: cmd for pid, cmd in running_descendants(os.getpid()).items() if pid not in before}
+    left = {pid: cmd for pid, cmd in ours().items() if pid not in before}
     going = [pid for pid in left if dying(pid)]
     gone = set(going) - set(still_running(going, within=10))
     left = {pid: cmd for pid, cmd in left.items() if pid not in gone}
@@ -44,10 +40,9 @@ def awaited(no_process_left_behind: set[int]) -> Callable[..., None]:
     group where it leads one and with everything under it. One still running after `within` seconds fails the test."""
 
     def wait(text: str = "", kill: bool = False, within: float = 60) -> None:
-        found = {pid: cmd for pid, cmd in running_descendants(os.getpid()).items()
-                 if pid not in no_process_left_behind and text in cmd}
+        found = {pid: cmd for pid, cmd in ours().items() if pid not in no_process_left_behind and text in cmd}
         if kill:
-            found |= {d: cmd for pid in list(found) for d, cmd in running_descendants(pid).items()}
+            found = under(processes()[0], list(found))
             for pid in found:
                 try:
                     os.killpg(pid, signal.SIGKILL) if os.getpgid(pid) == pid else os.kill(pid, signal.SIGKILL)
@@ -94,81 +89,69 @@ def dying(pid: int) -> bool:
     return bool(flags & PF_EXITING) or any(mask & SIGKILL_BIT for mask in pending)
 
 
-PR_SET_CHILD_SUBREAPER = 36
-# The children this process started itself, whose exit status is their starter's to collect.
-STARTED: set[int] = set()
-# A start whose pid is not yet in STARTED holds the reaping back until it is.
-starting = {"count": 0, "deferred": False}
+# Set in this process's environment before any fixture runs, so every process a test starts carries it, and keeps
+# it once its parent is gone, unless it was started with an environment of its own.
+MARK = "MX_LEAK_CHECK"
+TOKEN = f"{os.getpid()}.{time.time_ns()}"
 
 
 def pytest_configure() -> None:
-    """A process whose parent died is handed to the test process, a subreaper (prctl(2)), so it stays among the
-    descendants the leak check reads. Once it exits it is reaped, as init would, so that nothing waiting for it
-    to be gone waits on its zombie."""
-    for module, name in [(os, "fork"), (os, "forkpty"), (os, "posix_spawn"), (os, "posix_spawnp"),
-                         (_posixsubprocess, "fork_exec"), (subprocess, "_fork_exec")]:
-        if hasattr(module, name):
-            setattr(module, name, recording(getattr(module, name)))
-    signal.signal(signal.SIGCHLD, reap_adopted)
-    ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+    os.environ[MARK] = TOKEN
 
 
-def recording(start: Callable) -> Callable:
-    @functools.wraps(start)
-    def started(*args, **kwargs):
-        starting["count"] += 1
-        try:
-            result = start(*args, **kwargs)
-            pid = result[0] if isinstance(result, tuple) else result
-            if pid:  # 0 in the child of a fork
-                STARTED.add(pid)
-            return result
-        finally:
-            starting["count"] -= 1
-            if starting["deferred"] and not starting["count"]:
-                reap_adopted()
-    return started
+def ours() -> dict[int, str]:
+    """pid -> command line of every live process this one started: under it, or carrying its mark wherever its
+    parent is now, and whatever runs under one of those.
+    One read of the process table can miss a process: one forked after the listing whose parent ended before it was
+    read, or one between execve(2) mapping its new memory and the loader writing its environment into it, which reads
+    as having none. Nothing announces either's end, so the table is read again until two reads agree and none reads
+    empty, or a second has passed, which leaves only a process started with an empty environment as it was."""
+    deadline, last = time.monotonic() + 1, None
+    while True:
+        tree, marked, unsettled = processes()
+        found = under(tree, [os.getpid(), *marked])
+        found.pop(os.getpid(), None)
+        if (found == last and not unsettled) or time.monotonic() > deadline:
+            return found
+        last = found
+        time.sleep(0.001)
 
 
-def reap_adopted(*_) -> None:
-    if starting["count"]:
-        starting["deferred"] = True
-        return
-    starting["deferred"] = False
-    children = set()
-    for task in Path("/proc/self/task").iterdir():
-        try:
-            children.update(int(pid) for pid in (task / "children").read_text().split())
-        except FileNotFoundError:
-            pass
-    STARTED.intersection_update(children)
-    for pid in children - STARTED:
-        try:
-            if Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()[0] == b"Z":
-                os.waitpid(pid, os.WNOHANG)
-        except (FileNotFoundError, ProcessLookupError, ChildProcessError):
-            pass
-
-
-def running_descendants(root: int) -> dict[int, str]:
-    """pid -> command line of every live process under root; a zombie is not running."""
-    children: dict[int, list[int]] = {}
-    for stat in Path("/proc").glob("[0-9]*/stat"):
+def processes() -> tuple[dict[int, list[int]], list[int], bool]:
+    """Every live process's pid by its parent's, those whose environment carries this process's mark, and whether
+    any read as having no environment at all; a zombie is not running."""
+    mark = f"\0{MARK}={TOKEN}\0".encode()
+    tree: dict[int, list[int]] = {}
+    marked, unsettled = [], False
+    for proc in Path("/proc").glob("[0-9]*"):
         try:
             # The command name sits in parentheses and may hold any byte; the fields follow it.
-            state, ppid = stat.read_bytes().rsplit(b")", 1)[1].split()[:2]
+            state, ppid = (proc / "stat").read_bytes().rsplit(b")", 1)[1].split()[:2]
+            if state == b"Z":
+                continue
+            environ = b"\0" + (proc / "environ").read_bytes()
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        tree.setdefault(int(ppid), []).append(int(proc.name))
+        if mark in environ:
+            marked.append(int(proc.name))
+        elif environ == b"\0" and int(ppid) not in (0, 2):  # 0 and 2 start the kernel's own threads, which have none
+            unsettled = True
+    return tree, marked, unsettled
+
+
+def under(tree: dict[int, list[int]], roots: list[int]) -> dict[int, str]:
+    """pid -> command line of each of roots and every process under them."""
+    found, todo = {}, list(roots)
+    while todo:
+        pid = todo.pop()
+        if pid in found:
+            continue
+        try:
+            found[pid] = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
         except (FileNotFoundError, ProcessLookupError):
             continue
-        if state != b"Z":
-            children.setdefault(int(ppid), []).append(int(stat.parent.name))
-    found, todo = {}, [root]
-    while todo:
-        for pid in children.get(todo.pop(), []):
-            try:
-                found[pid] = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            todo.append(pid)
+        todo.extend(tree.get(pid, []))
     return found
 
 
