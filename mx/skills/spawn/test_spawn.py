@@ -60,6 +60,13 @@ def spawn(stub: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
                                       "MODEL_RUNS_LOG": str(stub / "runs.jsonl")} | CALLERS_SHELL | env)
 
 
+def spawned(stub: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
+    """A spawn that has to start, whose failure says why."""
+    done = spawn(stub, *args, **env)
+    assert done.returncode == 0, done.stderr
+    return done
+
+
 def started(stub: Path, run: int = 0) -> tuple[list[str], dict, str]:
     """The stand-in claude's argv, environment and message on its `run`th start."""
     d = stub / "claude" / str(run)
@@ -95,12 +102,12 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
 
 
 def test_a_spawned_caller_passes_on_the_session_the_user_talks_to(stub: Path) -> None:
-    assert spawn(stub, "inner", "x", "--model", "opus", "--effort", "low", MX_ORIGIN_SESSION="origin-id").returncode == 0
+    spawned(stub, "inner", "x", "--model", "opus", "--effort", "low", MX_ORIGIN_SESSION="origin-id")
     assert started(stub)[1]["MX_ORIGIN_SESSION"] == "origin-id"
 
 
 def test_the_subagent_is_told_the_shared_part_of_the_worker_contract_and_has_no_agent_tool(stub: Path) -> None:
-    spawn(stub, "p", "x", "--model", "opus", "--effort", "low")
+    spawned(stub, "p", "x", "--model", "opus", "--effort", "low")
     argv = started(stub)[0]
     prompt = Path(after(argv, "--append-system-prompt-file")).read_text()
     contract = (MX / "skills/dispatch/worker-prompt.md").read_text()
@@ -127,7 +134,7 @@ def test_a_fork_starts_from_the_callers_session_as_one_of_its_own(stub: Path) ->
 
 
 def test_continue_resumes_the_names_latest_session_as_its_next_run(stub: Path) -> None:
-    first = json.loads(spawn(stub, "survey", "Count.", "--model", "opus", "--effort", "low", "--json").stdout)
+    first = json.loads(spawned(stub, "survey", "Count.", "--model", "opus", "--effort", "low", "--json").stdout)
     second = spawn(stub, "--continue", "survey", "Now sum.", "--model", "opus", "--effort", "low", "--json")
     assert second.returncode == 0, second.stderr
     told = json.loads(second.stdout)
@@ -141,7 +148,7 @@ def test_continue_takes_the_highest_numbered_run_however_many_there_are(stub: Pa
     for n, session in ((2, "two"), (10, "ten")):
         (stub / "state" / "survey" / str(n)).mkdir(parents=True)
         (stub / "state" / "survey" / str(n) / "session").write_text(session + "\n")
-    told = json.loads(spawn(stub, "--continue", "survey", "More.", "--model", "opus", "--effort", "low", "--json").stdout)
+    told = json.loads(spawned(stub, "--continue", "survey", "More.", "--model", "opus", "--effort", "low", "--json").stdout)
     assert after(started(stub)[0], "--resume") == "ten" and told["run"].endswith("/survey/11")
 
 
@@ -153,7 +160,7 @@ def test_continue_with_no_run_of_that_name_starts_nothing(stub: Path) -> None:
 
 def test_a_run_that_wrote_no_report_ends_non_zero_and_says_so(stub: Path) -> None:
     (stub / "silent").touch()
-    assert spawn(stub, "quiet", "x", "--model", "opus", "--effort", "low").returncode == 0
+    spawned(stub, "quiet", "x", "--model", "opus", "--effort", "low")
     assert (stub / "jobs" / "quiet" / "exit").read_text().strip() == "1"
     assert (stub / "jobs" / "quiet" / "log").read_text().splitlines()[-1].startswith("no report at ")
 
@@ -163,7 +170,7 @@ def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Pa
     (stub / "fails").write_text("3")
     if silent:
         (stub / "silent").touch()
-    assert spawn(stub, "broke", "x", "--model", "opus", "--effort", "low").returncode == 0
+    spawned(stub, "broke", "x", "--model", "opus", "--effort", "low")
     assert (stub / "jobs" / "broke" / "exit").read_text().strip() == "3"
     last = (stub / "jobs" / "broke" / "log").read_text().splitlines()[-1]
     assert last.startswith("no report at " if silent else "report: ")
@@ -188,7 +195,7 @@ def test_a_spawn_it_cannot_start_as_asked_starts_nothing(stub: Path, args: tuple
 
 
 def test_an_agent_definition_is_passed_on(stub: Path) -> None:
-    assert spawn(stub, "a", "x", "--model", "opus", "--effort", "low", "--agent", "mx:reader").returncode == 0
+    spawned(stub, "a", "x", "--model", "opus", "--effort", "low", "--agent", "mx:reader")
     assert after(started(stub)[0], "--agent") == "mx:reader"
 
 
@@ -197,12 +204,12 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
     home.mkdir()
     (home / "HOST.md").write_text("---\nhost: pc\nisolated: true\n---\n\nisolated: false\n")
     uv_cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True).stdout.strip()
-    spawn(stub, "a", "x", "--model", "opus", "--effort", "low", HOME=str(home), UV_CACHE_DIR=uv_cache)
+    spawned(stub, "a", "x", "--model", "opus", "--effort", "low", HOME=str(home), UV_CACHE_DIR=uv_cache)
     assert after(started(stub)[0], "--permission-mode") == "bypassPermissions"
     for n, text in enumerate(["---\nhost: laptop\n---\n\nisolated: true\n", "# A host\n\nisolated: true\n",
                               "---\nisolated: true \n---\n"], 1):
         (home / "HOST.md").write_text(text)
-        spawn(stub, f"b{n}", "x", "--model", "opus", "--effort", "low", HOME=str(home), UV_CACHE_DIR=uv_cache)
+        spawned(stub, f"b{n}", "x", "--model", "opus", "--effort", "low", HOME=str(home), UV_CACHE_DIR=uv_cache)
         assert after(started(stub, n)[0], "--permission-mode") == "auto", text
 
 
