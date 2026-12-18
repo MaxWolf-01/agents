@@ -2,8 +2,8 @@
 test_skill_workflow.py, or `make check`.
 
 The convention is writing-for-agents' SKILL-MECHANICS.md, Knowledge and workflow: one line in
-claude/CLAUDE.md's workflow block says a skill's WORKFLOW.md is read with it, and
-dispatch/worker-prompt.md carries the same line for workers, who never load CLAUDE.md. Other
+base-harness/workflow.md, the workflow block every session loads, says a skill's WORKFLOW.md is
+read with it, and dispatch/worker-prompt.md carries the same line for workers, who never load it. Other
 documents name a section in one as "`/mx:<skill>`'s `WORKFLOW.md`, <heading>". The line dropped
 from either file, or a reference to a heading that moved, leaves the rules behind it unread with
 nothing failing, so both are held here.
@@ -20,6 +20,7 @@ import pytest
 
 MX = Path(__file__).parent
 SKILLS = MX / "skills"
+WORKFLOW_BLOCK = MX.parent / "base-harness/workflow.md"
 REFERENCE = re.compile(r"/mx:([\w-]+)`'s `WORKFLOW\.md`, ([^)]+)\)")
 
 
@@ -32,9 +33,9 @@ def pointer(path: Path) -> list[str]:
 
 
 def test_the_session_and_the_worker_are_told_alike_to_read_a_skills_workflow_file():
-    session, worker = pointer(MX.parent / "claude/CLAUDE.md"), pointer(SKILLS / "dispatch/worker-prompt.md")
-    assert len(session) == 1, f"claude/CLAUDE.md carries {len(session)} sentences naming `WORKFLOW.md`, not one"
-    assert worker == session, "dispatch/worker-prompt.md does not carry CLAUDE.md's line on WORKFLOW.md"
+    session, worker = pointer(WORKFLOW_BLOCK), pointer(SKILLS / "dispatch/worker-prompt.md")
+    assert len(session) == 1, f"base-harness/workflow.md carries {len(session)} sentences naming `WORKFLOW.md`, not one"
+    assert worker == session, "dispatch/worker-prompt.md does not carry base-harness/workflow.md's line on WORKFLOW.md"
 
 
 
@@ -48,8 +49,8 @@ def artefact_table(path: Path) -> str:
 
 
 def test_the_session_and_the_worker_read_one_artefact_table():
-    session, worker = artefact_table(MX.parent / "claude/CLAUDE.md"), artefact_table(SKILLS / "dispatch/worker-prompt.md")
-    assert worker == session, "dispatch/worker-prompt.md does not carry CLAUDE.md's artefact table word for word"
+    session, worker = artefact_table(WORKFLOW_BLOCK), artefact_table(SKILLS / "dispatch/worker-prompt.md")
+    assert worker == session, "dispatch/worker-prompt.md does not carry base-harness/workflow.md's artefact table word for word"
 
 @pytest.mark.parametrize("workflow", sorted(SKILLS.rglob("WORKFLOW.md")), ids=lambda p: str(p.relative_to(SKILLS)))
 def test_every_workflow_file_sits_beside_its_skill(workflow):
