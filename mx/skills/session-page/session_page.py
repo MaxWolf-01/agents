@@ -1544,7 +1544,8 @@ KEYS = [
     ("O", "open or close every step of the open tool calls"),
     ("Tab", "hand the keys to the open tool calls and back; there j k walk them, o Enter open one, g g G first, last"),
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
-    ("Y", "copy the whole session's markdown"),
+    ("Y", "copy the whole session as markdown: every message and turn, oldest first"),
+    ("M", "the same, with each turn's times and tokens and each record's frontmatter"),
     ("c", "copy the link or code under the pointer"),
     ("?", "this list"),
     ("Ctrl Alt", "held: each control's key, over it"),
@@ -1780,13 +1781,52 @@ def assemble(v: View, now: datetime) -> str:
 
 
 def sources(v: View) -> str:
-    """What the copy keys and buttons copy, as JSON: each turn's record as written, by the id of its block, and under
-    `session` its session.md and every record, oldest first. Every `<` is escaped, so nothing a record quotes ends the
-    script element the JSON sits in, `</script>` or a comment's opening before a `<script>`."""
+    """What the copy keys and buttons copy, as JSON: each turn's record as written, by the id of its block, and the
+    whole session as one conversation (`conversation`), under `session` without its metadata and under `session-meta`
+    with it. Every `<` is escaped, so nothing a record quotes ends the script element the JSON sits in, `</script>` or
+    a comment's opening before a `<script>`."""
     turns = {block_id(r.turn): r.turn.path.read_text() for r in reversed(v.rows)}
-    described = v.session.directory / "session.md"
-    whole = ([described.read_text()] if described.is_file() else []) + list(turns.values())
-    return json.dumps({**turns, "session": "\n\n".join(t.strip() for t in whole) + "\n"}).replace("<", "\\u003c")
+    whole = {"session": conversation(v, metadata=False), "session-meta": conversation(v, metadata=True)}
+    return json.dumps({**turns, **whole}).replace("<", "\\u003c")
+
+
+FRONTMATTER = re.compile(r"---\n(.*?\n)?---\n", re.S)
+
+
+def conversation(v: View, metadata: bool) -> str:
+    """The session as one markdown document, oldest turn first, a rule between turns: its title, then for each turn
+    what the user and other sessions sent it and the agent's record, each under a bold label saying who. With
+    `metadata`, the session's id, repo and dates under the title, when the turn began on the user's first message,
+    when it ended and what its requests took on the agent's, and a numbered record's frontmatter but its date, which
+    the label already says, as a YAML block."""
+    s = v.session
+    head = [f"# {s.title}"] if s.title else []
+    if metadata:
+        head.append(" · ".join([f"session {s.id}", s.repo.name, *([" – ".join(v.span)] if v.span else [])]))
+    turns = []
+    for r in reversed(v.rows):
+        t, parts = r.turn, []
+        for i, message in enumerate(() if r.silence else t.messages):
+            began = f" · {r.spent.at.astimezone():%Y-%m-%d %H:%M}" if metadata and r.spent and i == 0 else ""
+            parts.append(f"**User**{began}\n\n{message.strip()}")
+        parts += [f"**Session {p.name}**\n\n{p.text.strip()}" for p in t.sent]
+        text = t.path.read_text()
+        m = FRONTMATTER.match(text)
+        body = text[m.end():] if m else text
+        label = f"**Agent** · turn {t.key}" if isinstance(t, Turn) else "**Agent** · chat"
+        if metadata:
+            label += f" · {r.when}" + (f" · {spent_line(r.spent)}" if r.spent else "")
+            if isinstance(t, Turn) and (front := re.sub(r"^date:.*\n", "", m.group(1) or "", flags=re.M) if m else ""):
+                label += f"\n\n```yaml\n{front}```"
+        parts.append(f"{label}\n\n{body.strip()}")
+        turns.append("\n\n".join(parts))
+    return "\n\n---\n\n".join(filter(None, ["\n\n".join(head), *turns])) + "\n"
+
+
+def spent_line(s: Spent) -> str:
+    """What a turn's requests took, as `spent` splits it, in one line of text."""
+    uncached = s.cache_write_tokens + s.input_tokens
+    return f"tokens: {tokens(s.cache_read_tokens)} cached in, {tokens(uncached)} uncached in, {tokens(s.output_tokens)} out"
 
 
 def meta_line(v: View, now: datetime) -> str:
@@ -1798,7 +1838,19 @@ def meta_line(v: View, now: datetime) -> str:
     if v.span:
         items.append(item("calendar", "The days the turns fall on", " – ".join(v.span)))
     items.append(item("clock", f"Rendered {now:%Y-%m-%d %H:%M}", f"{now:%H:%M}" if today else f"{now:%Y-%m-%d %H:%M}"))
+    if v.rows:
+        items.append(copy_session())
     return f'\n        <p class="v-meta meta" id="meta">{"".join(items)}</p>'
+
+
+def copy_session() -> str:
+    """The last item of the meta line: the buttons that copy the whole session as markdown, as `Y` and `M` do,
+    without its metadata and with it."""
+    plain = tip("Copy the session as markdown (Y)\nEvery message and every turn, oldest first.")
+    meta = tip("Copy it with its metadata (M)\nEach turn's times and tokens, and each record's frontmatter.")
+    return ('<span class="m copy-session">'
+            f'<button type="button" class="copy-all" data-source="session" aria-keyshortcuts="Y"{plain}>{COPY_ICON}markdown</button>'
+            f'<button type="button" class="copy-all" data-source="session-meta" aria-keyshortcuts="M"{meta}>+ metadata</button></span>')
 
 
 def item(icon: str, says: str, value: str) -> str:
