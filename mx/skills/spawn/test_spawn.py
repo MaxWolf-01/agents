@@ -203,13 +203,16 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
     home = stub / "home"
     home.mkdir()
     (home / "HOST.md").write_text("---\nhost: pc\nisolated: true\n---\n\nisolated: false\n")
-    uv_cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True).stdout.strip()
-    launched(stub, "a", "x", "--model", "opus", "--effort", "low", HOME=str(home), UV_CACHE_DIR=uv_cache)
+    # uv's own Pythons sit under HOME: with another HOME it would fetch one there and rebuild the script's
+    # environment, which the checks running beside this one import from.
+    uv = {name: subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip()
+          for name, what in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python"))}
+    launched(stub, "a", "x", "--model", "opus", "--effort", "low", HOME=str(home), **uv)
     assert after(started(stub)[0], "--permission-mode") == "bypassPermissions"
     for n, text in enumerate(["---\nhost: laptop\n---\n\nisolated: true\n", "# A host\n\nisolated: true\n",
                               "---\nisolated: true \n---\n"], 1):
         (home / "HOST.md").write_text(text)
-        launched(stub, f"b{n}", "x", "--model", "opus", "--effort", "low", HOME=str(home), UV_CACHE_DIR=uv_cache)
+        launched(stub, f"b{n}", "x", "--model", "opus", "--effort", "low", HOME=str(home), **uv)
         assert after(started(stub, n)[0], "--permission-mode") == "auto", text
 
 
