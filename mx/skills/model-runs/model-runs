@@ -153,7 +153,7 @@ agy_as_claude() {
         | (map(select(.event == "step_update").step_update)) as $steps
         | ($steps | map(select(.step_type == "agent_response" and .state == "DONE" and .usage))) as $calls
         | ([$steps[] | select(.step_type == "tool" and .state == "ERROR") | .tool_info.error.message // ""
-            | capture("Permission denied for (?<call>.*)\\. Matches user-configured deny rule"; "s").call | .[:200]]) as $blocked
+            | capture("Permission denied for (?<call>.*)\\. Matches user-configured deny rule"; "s").call]) as $blocked
         | ([$res.denied_actions[]? | .action]) as $denied
         | (($res.response // "") | test("\\S")) as $answered
         | (if $res == null then "no result"
@@ -224,9 +224,8 @@ run() {
     command -v "$1" > /dev/null || { echo "model-runs: $1 is not on PATH, so no run was started" >&2; exit 127; }
     local base=claude
     [ "${1##*/}" != agy ] || { base=agy; agy_takes_stdin "${@:2}"; }
-    [ -z "$bare$system" ] || [ $base = agy ] || die "--bare and --system-prompt are for an agy command line"
-    [ -n "$bare" ] && [ -z "$system" ] && die "--bare takes --system-prompt <text>"
-    [ -n "$system" ] && [ -z "$bare" ] && die "--system-prompt goes with --bare"
+    [ -z "$bare$system" ] || { [ -n "$bare" ] && [ -n "$system" ] && [ $base = agy ]; } ||
+        die "--bare and --system-prompt <text> go together, on an agy command line"
     # A standalone home-manager switch removes the profile's packages before
     # it installs the new set, so a run that ends in that gap finds no jq:
     # https://github.com/nix-community/home-manager/blob/master/modules/home-environment.nix
@@ -294,8 +293,8 @@ run() {
         exec {in}<&-
         agy_as_claude "$raw"
         verdict=$(grep '^{"type":"verdict"' "$raw")
+        [ -z "$verdict" ] || added=$(jq -c .log <<< "$verdict")
         jq -r '.says[] | "model-runs: \(.)"' <<< "$verdict" >&2
-        added=$(jq -c .log <<< "$verdict")
     fi
 
     local line

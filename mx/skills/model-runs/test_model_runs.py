@@ -428,6 +428,13 @@ def test_an_agy_run_that_dies_keeps_its_tokens_and_what_it_printed(tmp_path: Pat
     assert (line["end"], line["session"], line["tokens"]["input"], line["printed"]["stdout"]) == ("no result", "conv-1", 5, "panic: lost")
 
 
+def test_an_agy_result_of_a_shape_never_measured_still_gets_its_line_and_is_no_success(tmp_path: Path) -> None:
+    fake_agy(tmp_path, AGY_INIT, {"event": "result", "result": "done"})
+    assert run_agy(tmp_path).returncode == 1
+    (line,) = lines(tmp_path)
+    assert (line["exit"], line["end"]) == (0, "no result")
+
+
 def test_a_prompt_past_what_one_argument_holds_reaches_agy_whole(tmp_path: Path) -> None:
     prompt = 'line "one"\n' + "ü" * 200_000 + "\nthe end\n"
     fake_agy(tmp_path, AGY_INIT, agy_result())
