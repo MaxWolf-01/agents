@@ -1,0 +1,72 @@
+"""The PreToolUse hook of an agy run that `model-runs run --writes` started: it refuses every call
+but a read, a write under one directory and a listed command. agy's own rules cannot say this: an
+`ask` or `deny` rule for everything beats any `allow`, and without one an unlisted command runs.
+
+Usage: agy_gate.py <rules.json>, the hook's payload on stdin, its decision on stdout.
+The rules: {"writes": <directory>, "commands": ["git log", "git log *", ...], "cwd": <where commands run>}.
+"""
+
+import json
+import os
+import shlex
+import sys
+
+SHELL = {"|", "||", "&&", ";", "&", ">", ">>", "<", "2>&1", "2>/dev/null", ">/dev/null"}
+
+
+def deny(reason: str) -> dict:
+    return {"decision": "deny", "reason": reason}
+
+
+def listed(argv: list[str], pattern: str) -> bool:
+    words = pattern.split()
+    if words[-1] == "*":
+        return len(argv) >= len(words) and argv[:len(words) - 1] == words[:-1]
+    return argv == words
+
+
+def writes_or_runs(argv: list[str]) -> str | None:
+    """The option that makes a git command which reads write a file or start a program. git takes any
+    unambiguous abbreviation of a long option."""
+    if argv[0] != "git":
+        return None
+    for arg in argv[2:]:
+        if arg.startswith("--ou"):
+            return arg
+        if argv[1] == "grep" and (arg.startswith("--op") or (arg[:1] == "-" and arg[:2] != "--" and "O" in arg)):
+            return arg
+    return None
+
+
+def command(line: str, rules: dict) -> dict:
+    try:
+        argv = shlex.split(line)
+    except ValueError as error:
+        return deny(f"the command does not parse: {error}")
+    if SHELL & set(argv):
+        return deny("one command per call, with no pipe, chain or redirection")
+    if not any(listed(argv, pattern) for pattern in rules["commands"]):
+        return deny(f"not one of the commands this run may use: {'; '.join(rules['commands'])}")
+    if option := writes_or_runs(argv):
+        return deny(f"{option} could write a file or start a program")
+    # Every word quoted, so the shell that runs it expands, redirects and chains nothing.
+    # Out of agy's sandbox, which reaches only the run's own empty directory.
+    return {"decision": "allow", "overwrite": {
+        "CommandLine": f"cd {shlex.quote(rules['cwd'])} && {shlex.join(argv)}", "BypassSandbox": True}}
+
+
+def judge(payload: dict, rules: dict) -> dict:
+    name, args = payload["toolCall"]["name"], payload["toolCall"].get("args", {})
+    if name in ("read_file", "manage_task"):
+        return {"decision": "allow"}
+    if name in ("write_file", "edit_file"):
+        path, allowed = os.path.realpath(os.path.join(payload["cwd"], args["Path"])), os.path.realpath(rules["writes"])
+        return {"decision": "allow"} if path.startswith(allowed + os.sep) else deny(f"this run writes only under {allowed}")
+    if name == "run_command":
+        return command(args["CommandLine"], rules)
+    return deny(f"this run has no use for {name}")
+
+
+if __name__ == "__main__":
+    with open(sys.argv[1]) as file:
+        print(json.dumps(judge(json.load(sys.stdin), json.load(file))))

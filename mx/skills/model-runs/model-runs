@@ -2,7 +2,8 @@
 # One line per model run the workflow starts, and what those lines add up to.
 #
 # Usage: model-runs run --site <site> [--ticket <slug>] [--axis <axis>] [--attempt <n>]
-#                    [--range <a..b>] [--timeout <secs>] [--json] [--bare] -- claude|agy <args...>
+#                    [--range <a..b>] [--timeout <secs>] [--json] [--bare]
+#                    [--writes <dir> [--command <pattern>]...] -- claude|agy <args...>
 #        model-runs bare
 #        model-runs pull <user@host>
 #        model-runs report [--since <YYYY-MM-DD>] [--repo <name>] [--site <site>] [--json]
@@ -50,6 +51,15 @@
 #           empty directory of its own, so a relative path on the command line
 #           finds nothing. A prompt that starts with a slash is no command
 #           there. agy's --json-schema needs a tool and does not hold here.
+#           --writes, for an agy command line only, holds the run to reading
+#           any file, writing under <dir> and running the commands --command
+#           lists, one per flag: the words of a command, whose last may be `*`
+#           for one argument or more (`git log *`). A listed command runs in
+#           the directory this one was called from, its words taken literally,
+#           and a git option that writes a file or starts a program is refused.
+#           agy itself starts in an empty directory, since it runs the hooks
+#           of the tree it starts in, and loads no rule, plugin or hook of the
+#           user's. A refused call is named as a blocked one is.
 #   bare    prints, one per line, the flags that make a claude command line
 #           bare: no tool, setting, plugin, hook, MCP server, skill, slash
 #           command or CLAUDE.md. --tools "" and
@@ -96,17 +106,19 @@
 #             refused for want of approval), no answer, error, or agy's own
 #             finished_reason (print_timeout, interrupted)
 #   denied, blocked   on an agy line only, where there are any: the actions
-#             refused for want of approval, and the calls a deny rule blocked
+#             refused for want of approval, and the calls a deny rule or the
+#             gate of a --writes run blocked
 #   printed   on a `no result` line only: {stdout, stderr}, the last 2 KB
 #             claude wrote to each, stdout without its stream-json events
 #
 # Env:
 #   MODEL_RUNS_LOG   the log file; ~/logs/agent/runs.jsonl unless set. `pull`
 #                    reads the same path on the host.
-# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm ln tee touch column ssh timeout kill tr
+# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm ln tee touch column ssh timeout kill tr python3
 set -u
 
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
+gate=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/agy_gate.py
 
 # What `bare` prints and `run --bare` adds.
 BARE=(--safe-mode --setting-sources "" --strict-mcp-config --tools "" --disable-slash-commands)
@@ -174,7 +186,9 @@ agy_as_claude() {
         | (map(select(.event == "step_update").step_update)) as $steps
         | ($steps | map(select(.step_type == "agent_response" and .usage))) as $calls
         | ([$steps[] | select(.step_type == "tool" and .state == "ERROR") | .tool_info.error.message // ""
-            | capture("Permission denied for (?<call>.*)\\. Matches user-configured deny rule"; "s").call]) as $blocked
+            | capture("Permission denied for (?<call>.*)\\. Matches user-configured deny rule"; "s").call]
+           + [$steps[] | select(.step_type == "tool" and (.tool_info.error.message // "" | startswith("tool call denied by pre-tool hook")))
+              | "\(.tool_name)(\(.tool_info.parameters | .CommandLine // .Path // ""))"]) as $blocked
         # denied_actions says "command" alone; the refused call is a step that failed as denied, or ended with no output at all
         | ([$steps[] | select(.tool_name == "run_command" and (
                 (.state == "ERROR" and (.tool_info.error.message // "" | test("user denied permission")))
@@ -211,12 +225,12 @@ agy_as_claude() {
 }
 
 # An agent file is the one way to give agy a system prompt, and agy finds it by
-# name under its working directory, so each bare run has a directory of its own.
+# name under its working directory, so each such run has a directory of its own.
 # `excludeDefaultComponents` drops the default prompt, tools, rules and plugins'
 # rules but keeps the user's and the plugins' hooks, which no flag or setting
 # of agy 1.5.29 turns off: they come from ~/.gemini/config, so the run's HOME has
 # everything else of ~/.gemini, the login included, and not that.
-bare_dir() { # <system prompt>
+agent_dir() { # <system prompt> [<tools>]
     local dir entry
     dir=$(mktemp -d) || return
     mkdir -p "$dir/home/.gemini" "$dir/work/.agents/agents"
@@ -226,13 +240,33 @@ bare_dir() { # <system prompt>
             *) [ ! -e "$entry" ] || ln -s "$entry" "$dir/home/.gemini/" ;;
         esac
     done
-    printf -- '---\nname: bare\ndescription: One answer.\nexcludeDefaultComponents: true\ntools: []\n---\n%s\n' "$1" \
-        > "$dir/work/.agents/agents/bare.md"
+    printf -- '---\nname: run\ndescription: One run.\nexcludeDefaultComponents: true\ntools: [%s]\n---\n%s\n' "${2:-}" "$1" \
+        > "$dir/work/.agents/agents/run.md"
+    echo "$dir"
+}
+
+# The directory of a --writes run. agy goes on without a hook that crashes or
+# times out, so the hook's own command answers for a gate that gave no answer.
+gated_dir() { # <dir it may write in> <command patterns...>
+    local writes=$1 dir config
+    shift
+    dir=$(agent_dir "You work unattended, so nobody can approve a call: one that is refused stays refused, and you go on without it.
+You read any file. You write only under $writes. You have no search tool: \`git grep\` searches, where it is listed.
+Your shell runs these commands and no other, \`*\` standing for arguments:
+$(printf -- '- `%s`\n' "$@")
+Give one command per call, with no pipe, chain, redirection or \`cd\`. Each runs in $PWD, the tree you work on; give your file tools absolute paths." \
+        "read_file, write_file, edit_file, run_command") || return
+    config=$dir/home/.gemini/config
+    # Each step or no run: without its hook agy would refuse nothing.
+    mkdir "$config" &&
+    jq -n --arg writes "$writes" --arg cwd "$PWD" '{writes: $writes, cwd: $cwd, commands: $ARGS.positional}' --args -- "$@" > "$dir/rules.json" &&
+    jq -n --arg gate "$(printf 'timeout 20 python3 %q %q' "$gate" "$dir/rules.json")" '{gate: {PreToolUse: [{matcher: "*", hooks: [{type: "command", timeout: 30,
+        command: "\($gate) || echo \u0027{\"decision\": \"deny\", \"reason\": \"the gate failed\"}\u0027"}]}]}}' > "$config/hooks.json" || return
     echo "$dir"
 }
 
 run() {
-    local site= ticket= axis= attempt= range= timeout= json= bare=
+    local site= ticket= axis= attempt= range= timeout= json= bare= writes= commands=()
     while [ $# -gt 0 ]; do
         case $1 in
             --site)    site=${2:-};    shift 2 ;;
@@ -243,6 +277,8 @@ run() {
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
             --bare)    bare=1; shift ;;
+            --writes)  writes=${2:-}; [ -d "$writes" ] || die "--writes takes a directory that is there"; writes=$(realpath "$writes"); shift 2 ;;
+            --command) [ -n "${2:-}" ] || die "--command takes a command's words"; commands+=("$2"); shift 2 ;;
             --) shift; break ;;
             *) die "unknown argument to run: $1 (the command line to run goes after --)" ;;
         esac
@@ -252,6 +288,8 @@ run() {
     local repo base=claude here= home=$HOME system= kept=() args=("$@") i
     repo=$(repo_name)
     [ "${1##*/}" != agy ] || { base=agy; agy_takes_stdin "${@:2}"; }
+    [ -z "$writes" ] || { [ $base = agy ] && [ -z "$bare" ]; } || die "--writes is for an agy run without --bare: claude's own flags say what it may do"
+    [ -n "$writes" ] || [ ${#commands[@]} -eq 0 ] || die "--command goes with --writes"
     if [ -n "$bare" ]; then
         [[ $site =~ ^[A-Za-z0-9._-]+$ ]] || die "a --bare run's site names its directory, so it takes letters, digits, . _ and - only"
         for ((i = 0; i < ${#args[@]}; i++)); do
@@ -298,10 +336,11 @@ run() {
     t0=$(date +%s)
     raw=$(mktemp)
     err=$(mktemp)
-    if [ -n "$bare" ] && [ $base = agy ]; then
-        dir=$(bare_dir "$system") || die "no directory for a bare run"
+    if [ $base = agy ] && [ -n "$bare$writes" ]; then
+        if [ -n "$bare" ]; then dir=$(agent_dir "$system"); else dir=$(gated_dir "$writes" "${commands[@]}"); fi ||
+            die "no directory for this run"
         here=$dir/work home=$dir/home
-        set -- "$@" --agent bare --disable-slash-commands
+        set -- "$@" --agent run --disable-slash-commands
     fi
     if [ $base = agy ]; then
         set -- "$@" --input-format stream-json --output-format stream-json
