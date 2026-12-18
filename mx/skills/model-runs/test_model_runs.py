@@ -330,5 +330,117 @@ def test_report_with_nothing_logged_says_so(tmp_path: Path) -> None:
     assert done.returncode == 1 and "no runs logged" in done.stderr
 
 
+# What agy 1.5.29 prints under `--output-format stream-json`, cut to the fields a run reports.
+AGY_INIT = {"event": "init", "conversation_id": "conv-1", "init": {"model": "gemini-4-neon-low", "tools": ["run_command"]}}
+
+
+def agy_step(index: int, **fields: object) -> dict:
+    return {"event": "step_update", "step_update": {"conversation_id": "conv-1", "step_index": index, "state": "DONE", **fields}}
+
+
+def agy_call(index: int, input: int, output: int, cached: int) -> dict:
+    return agy_step(index, step_type="agent_response", usage={"input_tokens": input, "output_tokens": output, "thinking_tokens": 4,
+                                                              "cache_read_tokens": cached, "total_tokens": input + output})
+
+
+def agy_result(**fields: object) -> dict:
+    return {"event": "result", "result": {"conversation_id": "conv-1", "status": "SUCCESS", "response": "The answer.\n", "num_turns": 1,
+            "usage": {"input_tokens": 11489, "output_tokens": 103, "cache_read_tokens": 6950}, **fields}}
+
+
+BLOCKED = agy_step(2, step_type="tool", tool_name="run_command", state="ERROR", tool_info={"name": "run_command", "error": {
+    "type": "TOOL_ERROR", "message": 'permission check failed for command "touch x.txt": Permission denied for command(touch x.txt). '
+                                     "Matches user-configured deny rule."}})
+REFUSED = {"denied_actions": [{"action": "command", "display_name": "Bash"}]}
+
+
+def fake_agy(where: Path, *events: dict, then: str = "exit 0") -> None:
+    (fake_claude(where, stream(*events), then) / "claude").rename(where / "bin" / "agy")
+
+
+def run_agy(where: Path, *args: str, stdin: str = "the prompt") -> subprocess.CompletedProcess:
+    return model_runs(where, "run", "--site", "review", *args, "--", "agy", "--model", "gemini-4-neon", "--effort", "low", stdin=stdin)
+
+
+def test_an_agy_run_leaves_the_line_a_claude_run_does_and_prints_the_answer(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, TURN_A, RESULT))
+    model_runs(tmp_path, "run", "--site", "review", "--", "claude", "-p")
+    fake_agy(tmp_path, AGY_INIT, agy_call(1, 9154, 97, 0), agy_call(3, 2335, 6, 6950), agy_result())
+    done = run_agy(tmp_path)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "The answer.\n", "")
+    claudes, line = lines(tmp_path)
+    assert line.keys() == claudes.keys()
+    assert {k: line[k] for k in ("model", "effort", "session", "ran", "turns", "exit", "end")} == {
+        "model": "gemini-4-neon", "effort": "low", "session": "conv-1", "ran": ["gemini-4-neon-low"], "turns": 2, "exit": 0, "end": "success"}
+    assert [line[k] for k in ("cost_usd", "api_s", "session_cost_usd", "session_api_s")] == [None] * 4
+    assert line["tokens"] == {"input": 11489, "output": 103, "cache_read": 6950, "cache_write": None}
+    (row,) = json.loads(model_runs(tmp_path, "report", "--json").stdout)["by_site"]
+    assert (row["runs"], row["cost_usd"], row["no_result"]) == (2, 0.1234, 0)
+
+
+def test_a_resumed_agy_runs_line_carries_its_own_tokens_not_the_conversations(tmp_path: Path) -> None:
+    """A resumed conversation's result reports running totals: 9882 input tokens of the first run and
+    10111 of this one came back as 19993."""
+    fake_agy(tmp_path, AGY_INIT, agy_call(4, 10111, 22, 0), agy_result(num_turns=2, usage={"input_tokens": 19993, "output_tokens": 44, "cache_read_tokens": 0}))
+    run_agy(tmp_path)
+    (line,) = lines(tmp_path)
+    assert (line["tokens"]["input"], line["tokens"]["output"], line["turns"]) == (10111, 22, 1)
+
+
+def test_json_prints_an_agy_result_under_the_names_claudes_has(tmp_path: Path) -> None:
+    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), agy_result())
+    answer = json.loads(run_agy(tmp_path, "--json").stdout)
+    assert (answer["result"], answer["session_id"], answer["is_error"], answer["subtype"]) == ("The answer.\n", "conv-1", False, "success")
+
+
+@pytest.mark.parametrize(("result", "status", "end", "said"), [
+    (dict(response="", **REFUSED), 1, "denied", "command"),
+    (REFUSED, 4, "success", "command"),
+    (dict(response=""), 1, "no answer", "no answer"),
+    (dict(response="Half an", finished_reason="print_timeout"), 1, "print_timeout", "print_timeout"),
+    (dict(response="Half an", status="ERROR", error="model overloaded"), 1, "error", "model overloaded"),
+], ids=["refused", "refused beside an answer", "empty", "cut off", "error"])
+def test_an_agy_run_that_exits_0_without_a_whole_answer_is_no_success(tmp_path: Path, result: dict, status: int, end: str, said: str) -> None:
+    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), agy_result(**result))
+    done = run_agy(tmp_path)
+    assert done.returncode == status and said in done.stderr
+    assert done.stdout.strip() == result.get("response", "The answer.")
+    (line,) = lines(tmp_path)
+    assert (line["exit"], line["end"], line.get("denied")) == (0, end, ["command"] if "denied_actions" in result else None)
+
+
+@pytest.mark.parametrize(("ending", "status"), [([agy_result()], 0), ([agy_result(response="")], 1), ([], 1)],
+                         ids=["answered", "unanswered", "no result"])
+def test_a_call_a_deny_rule_blocked_is_named_whether_or_not_an_answer_came(tmp_path: Path, ending: list[dict], status: int) -> None:
+    failed = agy_step(4, step_type="tool", state="ERROR", tool_info={"error": {"message": "open /root/x: permission denied"}})
+    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), BLOCKED, failed, *ending)
+    done = run_agy(tmp_path)
+    assert done.returncode == status and "deny rule blocked a call: command(touch x.txt)" in done.stderr
+    (line,) = lines(tmp_path)
+    assert line["blocked"] == ["command(touch x.txt)"] and "denied" not in line
+
+
+def test_an_agy_run_that_dies_keeps_its_tokens_and_what_it_printed(tmp_path: Path) -> None:
+    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 2), then="echo 'panic: lost'\nexit 2")
+    done = run_agy(tmp_path)
+    assert (done.returncode, done.stdout) == (2, "panic: lost\n")
+    (line,) = lines(tmp_path)
+    assert (line["end"], line["session"], line["tokens"]["input"], line["printed"]["stdout"]) == ("no result", "conv-1", 5, "panic: lost")
+
+
+def test_a_prompt_past_what_one_argument_holds_reaches_agy_whole(tmp_path: Path) -> None:
+    prompt = 'line "one"\n' + "ü" * 200_000 + "\nthe end\n"
+    fake_agy(tmp_path, AGY_INIT, agy_result())
+    assert run_agy(tmp_path, stdin=prompt).returncode == 0
+    assert json.loads((tmp_path / "stdin").read_text()) == {"event": "user", "message": {"content": prompt}}
+
+
+def test_an_agy_command_line_that_carries_its_prompt_is_refused(tmp_path: Path) -> None:
+    fake_agy(tmp_path, AGY_INIT, agy_result())
+    done = model_runs(tmp_path, "run", "--site", "x", "--", "agy", "-p", "--model", "gemini-4-neon")
+    assert done.returncode == 1 and "stdin" in done.stderr
+    assert not (tmp_path / "argv").exists()
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
