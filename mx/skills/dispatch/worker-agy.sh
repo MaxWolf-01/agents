@@ -1,4 +1,4 @@
-# agy's side of a dispatch worker, for a model named gemini-*: the functions worker-claude.sh
+# agy's side of a dispatch worker, for a model agy runs (`adapters/runs-on`): the functions worker-claude.sh
 # defines, which dispatch-ctl and run-worker.sh call the same way.
 
 # agy's default permission mode runs a command outside its sandbox without asking
