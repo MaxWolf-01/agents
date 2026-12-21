@@ -96,6 +96,7 @@ import tracker  # the one parser of a ticket file, and the rules it refuses one 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "session-page"))
 from session_page import PAGE as SESSION_PAGE, SESSIONS, agent_repo_at, pages_directory  # noqa: E402  where a session's page lives
+from base_harness import Session as Recorded, own_homes, read_transcript, recorded_sessions, title as kept_title  # noqa: E402  the sessions of this machine
 
 STATUS_SYMBOL = {"done": "✓", "review": "◉", "claimed": "⟳", "open": "○", "blocked": "⊘", "proposed": "◌"}
 
@@ -257,7 +258,7 @@ def read(root: Path, repo: Path, out: Path) -> Reading:
     code = project(root)
     # once per render: the sessions that committed on a ticket, and the transcripts written, while the board watches
     session_log.cache_clear()
-    transcript_index.cache_clear()
+    recorded_here.cache_clear()
     with tracker.held_still():
         tickets = load_tickets(root, repo, out.parent)
     log = git_log(code)
@@ -1043,9 +1044,6 @@ def git_log(repo: Path) -> str:
 # The seams mx/skills/tracker/corpus/board-orients.md decides. That spec is their oracle, held as the
 # properties in test_board.py.
 
-# where a session's transcript is on this machine, as the rest of the repo resolves it
-TRANSCRIPTS = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "projects"
-
 SESSION_TRAILER = "Session"  # the trailer a session's commits carry, added by the dotfiles' git hook
 
 
@@ -1069,50 +1067,53 @@ class Session:
     """A session whose commits changed a ticket, as the user resumes it."""
 
     id: str
-    title: str  # its /rename name, else Claude Code's own, else its id
+    title: str  # the one its base harness keeps for it, else its id
     cwd: str  # the working directory its transcript records
     first: str  # when it first committed on the ticket
     last: str
     page: Path | None  # its session page, where one has been rendered
+    command: str  # what resumes it, wherever it is run
 
     @property
     def resume(self) -> str:
         """The command that picks the session up where it left off, in the directory it ran in.
 
         The directory is gone once dispatch has cleaned up the worktree a session ran in, and the
-        session is still there: `claude --resume` finds it from wherever it is run, so what the
+        session is still there: its command finds it from wherever it is run, so what the
         vanished directory costs is the `cd`, not the resume.
         """
         if not self.cwd or not Path(self.cwd).is_dir():
-            return f"claude --resume {self.id}"
-        return f"cd {shlex.quote(self.cwd)} && claude --resume {self.id}"
+            return self.command
+        return f"cd {shlex.quote(self.cwd)} && {self.command}"
 
 
-def ticket_sessions(path: Path, repo: Path | None, transcripts: Path | None = None) -> list[Session]:
+def ticket_sessions(path: Path, repo: Path | None) -> list[Session]:
     """The sessions whose commits changed the ticket file, from the `Session:` trailers on every
-    branch, oldest first. A session with no transcript under `transcripts` (TRANSCRIPTS, this
-    machine's, by default) is a worker on another host and is left out: the user cannot resume it.
+    branch, oldest first. A session with no transcript here (`recorded_here`) is a worker on another
+    host and is left out: the user cannot resume it.
     """
     if repo is None or (name := repo_name(path)) is None:  # a tracker outside any checkout
         return []
     found = []
     for sid, (first, last) in session_log(repo).get(name, {}).items():
-        if written := transcript(sid, transcripts or TRANSCRIPTS):
-            title, cwds = written
-            found.append(Session(sid, title or sid, cwds[0] if cwds else "", first, last, page_of(sid, cwds, path)))
+        if written := recorded_here().get(sid):
+            # a session resumed in another directory writes a second transcript
+            recorded = max(written, key=lambda s: s.transcript.stat().st_mtime)
+            title, cwds = told(recorded.transcript, recorded.transcript.stat().st_size)
+            found.append(Session(sid, title or sid, cwds[0] if cwds else "", first, last, page_of(recorded, cwds, path), recorded.resume))
     return found
 
 
-def page_of(session: str, cwds: Sequence[str], ticket: Path) -> Path | None:
+def page_of(session: Recorded, cwds: Sequence[str], ticket: Path) -> Path | None:
     """The session's page, or None where there is none to find. The session-page Stop hook writes it
-    under the account the transcripts are read from (TRANSCRIPTS), which answers first. A session
+    under the home the session is recorded in, which answers first. A session
     that last rendered under an older mx has it in the agent repo of the project it was in when its
     turn ended, so the newest of its directories that holds one answers next; where each is gone, as a worktree dispatch removed is, the project the ticket is in
     answers. A page in another project whose every directory the session ran in is gone is not
     found."""
     places = [cwd for cwd in reversed(cwds) if Path(cwd).is_dir()] + [str(ticket.parent)]
-    earlier = (agent / SESSIONS.name / session / SESSION_PAGE for agent in map(agent_in, places) if agent)
-    pages = itertools.chain([pages_directory(TRANSCRIPTS.parent, session) / SESSION_PAGE], earlier)
+    earlier = (agent / SESSIONS.name / session.id / SESSION_PAGE for agent in map(agent_in, places) if agent)
+    pages = itertools.chain([pages_directory(session.home, session.id) / SESSION_PAGE], earlier)
     return next((page for page in pages if page.is_file()), None)
 
 
@@ -1192,48 +1193,24 @@ def toplevel(directory: Path) -> Path | None:
     return Path(done.stdout.strip()).resolve() if done.returncode == 0 else None
 
 
-TITLES = ("customTitle", "aiTitle")  # a session's /rename name, else Claude Code's own
-
-
-def transcript(session: str, transcripts: Path) -> tuple[str, tuple[str, ...]] | None:
-    """(the session's title, the directories it ran in) from its transcript on this machine, or None
-    where this machine has no transcript of it. The newest transcript answers, since a session
-    resumed in another directory writes a second one."""
-    written = sorted(transcript_index(transcripts).get(session, ()), key=lambda p: p.stat().st_mtime)
-    if not written:
-        return None
-    return read_transcript(written[-1], written[-1].stat().st_size)
-
-
 @functools.cache
-def transcript_index(transcripts: Path) -> dict[str, list[Path]]:
-    """Every transcript under `transcripts`, by session id: one walk of the projects a render asks
-    about each session against, which `read` drops once per render."""
-    found: dict[str, list[Path]] = {}
-    for path in transcripts.glob("*/*.jsonl"):
-        found.setdefault(path.stem, []).append(path)
+def recorded_here() -> dict[str, list[Recorded]]:
+    """Every session with a transcript in this account's homes, by its id, listed once per render."""
+    found: dict[str, list[Recorded]] = {}
+    for session in itertools.chain.from_iterable(map(recorded_sessions, own_homes())):
+        found.setdefault(session.id, []).append(session)
     return found
 
 
 @functools.cache
-def read_transcript(path: Path, size: int) -> tuple[str, tuple[str, ...]]:
-    """The title a transcript's records carry and the working directories they were written in, in
-    the order the session first reached each. The last title the session was given wins, and a name
-    it was given by hand wins over the model's.
+def told(transcript: Path, size: int) -> tuple[str, tuple[str, ...]]:
+    """A session's title, empty where it has none, and the working directories its transcript was written in, in the
+    order the session first reached each.
 
     `size` keys the cache: a transcript the session is still writing is read again as it grows.
     """
-    titles: dict[str, str] = {}
-    cwds: dict[str, None] = {}
-    for line in path.read_text(errors="replace").splitlines():
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:  # a line the session was still writing when the board read it
-            continue
-        titles.update({key: record[key] for key in TITLES if record.get(key)})
-        if record.get("cwd"):
-            cwds.setdefault(str(record["cwd"]))
-    return next((titles[key] for key in TITLES if key in titles), ""), tuple(cwds)
+    entries = read_transcript(transcript)
+    return kept_title(transcript, entries), tuple(dict.fromkeys(str(e["cwd"]) for e in entries if e.get("cwd")))
 
 
 # what a served page says once its polls have gone unanswered a while
@@ -1857,7 +1834,7 @@ def absences(reading: Reading) -> list[Absence]:
     """What this render did without, said once each (the board renders with any optional source
     missing). A board opened as a file opens its review pages as files, where nothing they are
     given is saved, which the page says of itself; a tracker with no review page rendered yet has
-    no server to miss, so it says nothing. A machine with no transcripts directory
+    no server to miss, so it says nothing. A machine with no transcripts
     has run no session this board could name, whatever the commits say. GitHub says its own absence
     in its own words, since what stopped the query is what the user has to fix (github.ask). A
     briefing already written is no absence whatever the machine has now: the column is not empty,
@@ -1873,10 +1850,10 @@ def absences(reading: Reading) -> list[Absence]:
             "write on one is not saved. Run board to open it served.",
             hidden=True,
         ))
-    if not TRANSCRIPTS.is_dir():
+    if not recorded_here():
         said.append(Absence(
             "transcripts",
-            f"No session transcripts at {TRANSCRIPTS}, so no ticket lists the sessions that worked on it.",
+            f"No session transcripts under {' or '.join(map(str, own_homes()))}, so no ticket lists the sessions that worked on it.",
         ))
     if reading.gh.missing:
         said.append(Absence("github", reading.gh.missing))
