@@ -138,9 +138,10 @@ def test_no_file_outside_an_adapter_names_what_it_holds() -> None:
 
 def test_the_hypervisors_extension_names_nothing_of_claude_codes() -> None:
     """No path, command or flag of it, beside the credentials the explorer denies reading."""
-    words = (*(re.escape(word) for word in ADAPTERS["claude"].HOLDS), r"\.claude\b", "--permission-mode", r"[\"'`]claude\b")
+    directory = r"\.claude\b(?!\.json)"
+    words = re.compile("|".join([directory, *(re.escape(word) for word in ADAPTERS["claude"].HOLDS), "--permission-mode", r"[\"'`]claude\b"]))
     source = MX.parent / "hypervisor" / "extension" / "src"
-    assert [path.name for path in sorted(source.glob("*.ts")) if re.search("|".join(words), path.read_text())] == ["explore.ts"]
+    assert {path.name: found for path in source.glob("*.ts") if (found := set(words.findall(path.read_text())))} == {"explore.ts": {".claude"}}
 
 
 def test_each_name_not_yet_moved_is_still_named_where_it_stands() -> None:

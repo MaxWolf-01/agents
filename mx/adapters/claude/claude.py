@@ -251,8 +251,9 @@ def one_shot(prompt: str) -> list[str]:
 def held_up(directory: Path) -> str:
     """Claude Code asks whether to trust a directory before it takes a first prompt there, unless its config records
     that for the directory or one above it."""
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
     try:
-        projects = json.loads((Path.home() / ".claude.json").read_text()).get("projects") or {}
+        projects = json.loads(config.read_text()).get("projects") or {}
     except (OSError, ValueError):
         projects = {}
     if any(projects.get(str(at), {}).get("hasTrustDialogAccepted") is True for at in (directory, *directory.parents)):

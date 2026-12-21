@@ -106,16 +106,11 @@ test("spawn names the tmux session for the repo the directory lies in, a linked 
 	}
 });
 
-test("spawn says when Claude Code has never been trusted where it starts, since its trust dialog then holds the prompt", async () => {
+test("spawn passes on what may hold the prompt, such as a trust dialog in a directory Claude Code was never trusted in", async () => {
 	const { home: at, store, repo } = home();
-	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.doesNotMatch(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /trust/, "a directory below a trusted one is trusted");
-	writeFileSync(path.join(at, ".claude.json"), JSON.stringify({ projects: { [at]: { hasTrustDialogAccepted: false }, [path.join(at, "other")]: { hasTrustDialogAccepted: true } } }));
-	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.match(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /\nClaude Code has no record of being trusted in \S+\/my\.repo, so its trust dialog may hold the prompt until it is accepted in that window\.$/);
 	rmSync(path.join(at, ".claude.json"));
 	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.match(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /trust dialog may hold the prompt/, "no config at all");
+	assert.match(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /^Started .*\n.*\/my\.repo, so its trust dialog may hold the prompt/);
 });
 
 /** A registry entry for `pid` in `home`'s Claude Code config directory `config`. */
@@ -127,7 +122,7 @@ function registered(at: string, pid: number, fields: object, config = ".claude")
 test("look lists the sessions of every profile with their base harness, those in the background last, and marks the ones spawn opened", async () => {
 	const { home: at, store, repo } = home();
 	registered(at, process.pid, { name: "orch-1", cwd: repo, tmux: "my-repo:@1.%5" });
-	registered(at, process.ppid, { name: "work-6a", status: "busy" }, ".claude-work");
+	registered(at, process.ppid, { status: "busy" }, ".claude-work"); // no name
 	mkdirSync(store);
 	writeFileSync(path.join(store, "spawned.jsonl"), `${JSON.stringify({ at: "t", pane: "%5", pid: process.pid, window: "my-repo:board-fix", dir: repo })}\n`);
 	const agents = [
@@ -137,7 +132,7 @@ test("look lists the sessions of every profile with their base harness, those in
 	answering({ "claude agents": { out: JSON.stringify(agents) }, "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" } });
 	assert.equal(
 		await look({ home: at, store }, {}),
-		["orch-1 · claude · idle · ~/my.repo · my-repo:board-fix · spawned by you", "work-6a · claude · busy · ~ · no tmux", "fix tikz · claude · blocked · /elsewhere · background"].join("\n"),
+		["orch-1 · claude · idle · ~/my.repo · my-repo:board-fix · spawned by you", `id-${process.ppid} · claude · busy · ~ · no tmux`, "fix tikz · claude · blocked · /elsewhere · background"].join("\n"),
 	);
 	answering({ "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" }, "tmux capture-pane": { out: "● READY\n\n\n\n❯\n\n" } });
 	assert.equal(await look({ home: at, store }, { session: "board-fix" }), "my-repo:board-fix (orch-1) · claude · idle · ~/my.repo\n● READY\n\n❯");
@@ -155,6 +150,7 @@ test("tell gives the session the message with the report-back line under it, and
 	try {
 		assert.equal(await tell({ home: at, store }, { session: "orch-1", message: "max says: ship it" }), "Sent to orch-1.");
 		const said = JSON.parse(received.join("")).message.content;
+		assert.match(said, /^<cross-session-message from-name="hypervisor" /);
 		assert.ok(said.includes(`\nmax says: ship it\n\n${reportBack(store)}\n`), said);
 		await assert.rejects(tell({ home: at, store }, { session: "deaf", message: "x" }), /deaf cannot be messaged: it has no inbox socket/);
 	} finally {
@@ -175,14 +171,16 @@ test("delegate runs claude -p in auto mode, marked as spawned, in the directory 
 });
 
 const session = (pid: number, name: string, window?: string): Session => ({ harness: "claude", id: `id-${pid}`, pid, name, cwd: "/r", state: "idle", pane: null, background: false, ...(window ? { window } : {}) });
-const live = [session(11, "agents-31", "agents:hypervisor-orchestrators"), session(12, "agents-46", "agents:board"), session(13, "dotfiles-c1", "dotfiles:board"), session(14, "bg-run")];
+const live = [session(11, "agents-31", "agents:hypervisor-orchestrators"), session(12, "agents-46", "agents:board"), session(13, "dotfiles-c1", "dotfiles:board"), session(14, "bg-run"), { ...session(15, ""), harness: "agy" }];
 
-test("a session is found by its window, the window alone, its name, or its pid; an ambiguous or unknown name is refused", () => {
+test("a session is found by its window, the window alone, its name, its id, or its pid; an ambiguous or unknown name is refused", () => {
 	assert.equal(find(live, "agents:hypervisor-orchestrators").pid, 11);
 	assert.equal(find(live, "hypervisor-orchestrators").pid, 11);
 	assert.equal(find(live, "agents-46").pid, 12);
 	assert.equal(find(live, "dotfiles:board").pid, 13);
 	assert.equal(find(live, "14").pid, 14);
+	assert.equal(find(live, "id-15").pid, 15);
+	assert.throws(() => find(live, ""), /live: .*, bg-run, id-15$/, "a session with no name is not called by an empty one");
 	assert.throws(() => find(live, "board"), /names several sessions: agents:board \(agents-46\), dotfiles:board \(dotfiles-c1\)/);
 	assert.throws(() => find(live, "nope"), /no live session is called "nope"/);
 });

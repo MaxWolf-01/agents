@@ -42,7 +42,7 @@ const DIRS = fc.constantFrom("", "~", home, ...NAMED, ...NAMED.map((name) => `~/
 const SESSIONS = fc.oneof(HOSTILE, fc.constantFrom("orch", "4242", "#(touch pwned)"));
 const JOBS = fc.oneof(HOSTILE, fc.constantFrom("api-build", "docs.build_2"));
 
-test("lifelong-hypervisor#P4: the session tools and wait run no shell, start nothing but tmux, job, mx's sessions, and claude in auto mode, and write only the store", async () => {
+test("lifelong-hypervisor#P4: the session tools and wait run no shell, start nothing but tmux, job, mx's sessions, and the command line it answers unaltered, and write only the store", async () => {
 	const context = standIn({ cwd: home, hasUI: false });
 	let opened = 0;
 	let captured = 0;
