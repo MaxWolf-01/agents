@@ -169,7 +169,6 @@ An in-harness subagent does read-only work that ends in a file you read. Work th
 
 Models in use (Anthropic's effort docs and the Opus 5.6 system card, 2026-12):
 - Opus 5.6, the default. Thinking is always on and effort is its dial. On agentic coding its effort barely moves the result (FrontierCode 2.0: 56% at `low`, `medium` and `high`, 58% at `xhigh`, where Opus 5.5 peaked at 47% at `max`); on research and judgment it still does (WANDR deep research: 70% at `low`, 72.5% at `high`, 76% at `max`). So `low` for coding and mechanical work whose result a test, a build or a review checks; `medium`, its default, for the rest of everyday work, and wherever a wrong claim would go unchecked; `high` for research, analysis, design and review, the work that scales with thinking; `xhigh` only when the problem is exceptionally hard or the user asks for more thinking; never `max`. Lowering effort cuts thinking more reliably than a prompt asking for less.
-- Fable 5.2, for the hypervisor, architecture review, and complex planning, grilling and orchestrating. `medium` by default, steered by effort like Opus. Turning a settled plan into code rarely needs it; Opus 5.6 is plenty there.
 - Sonnet and Haiku: rare, low-stakes lookups.
 </subagents>
 
