@@ -38,11 +38,13 @@ BASE ?= master
 # Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends
 # with it, however it ends and whatever session it moved to, and with no file it writes growing past
 # FILE_LIMIT bytes.
+# It has no user bus: a tmux asks systemd over it to move its pane, by pid, into a scope, and systemd takes the
+# namespace's pid for the host's process of that number, which then dies with the test run's scope.
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
 # marked user_systemd run outside it, in a stage of their own, and under FILE_LIMIT all the same.
 FILE_LIMIT ?= 2147483648
 LIMITED = prlimit --fsize=$(FILE_LIMIT)
-CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc
+CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
 UV_RUN = env PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
