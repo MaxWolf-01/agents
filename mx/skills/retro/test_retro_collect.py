@@ -29,9 +29,9 @@ UNTIL = datetime(2026, 10, 12, tzinfo=UTC)
 def collect(tmp_path: Path, repos: list[Path] = (), since: datetime = SINCE) -> Path:
     """What a workflow retro's collect writes of sessions, git and permissions."""
     run = tmp_path / "data" / "runs" / "1"
-    projects = [tmp_path / ".claude" / "projects"]
-    retro_collect.collect_sessions(since, UNTIL, run, tmp_path / "data" / "cache", projects, list(repos), sample_seed=0)
-    retro_collect.collect_permissions(run, projects)
+    homes = [tmp_path / ".claude"]
+    retro_collect.collect_sessions(since, UNTIL, run, tmp_path / "data" / "cache", homes, list(repos), sample_seed=0)
+    retro_collect.collect_permissions(run, homes)
     return run
 
 
@@ -193,15 +193,6 @@ def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, project
     assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid}
     assert "UNTIMED" not in everything(run)
     assert not any(s in everything(run) for s in ("WORKER", worker.sid, before.sid))
-
-
-def test_every_claude_dot_projects_directory_under_the_home_is_a_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    for d in (".claude/projects", ".claude-work/projects", ".config/claude/projects"):
-        (tmp_path / d).mkdir(parents=True)
-    (tmp_path / ".claude.json").write_text("{}")
-    monkeypatch.setenv("HOME", str(tmp_path))
-
-    assert retro_collect.profiles() == [tmp_path / ".claude/projects", tmp_path / ".claude-work/projects"]
 
 
 def test_a_session_that_started_before_the_period_holds_only_the_periods_days(tmp_path: Path, projects: Path) -> None:
@@ -458,7 +449,7 @@ def test_the_ticket_lists_name_the_agent_repos_commit_and_the_tickets_proposed_a
            "file tickets", SINCE)
     (agent / "tickets/hook-noise.md").write_text(ticket("open"))  # a session's edit, not yet committed
     run = tmp_path / "data" / "runs" / "1"
-    retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude" / "projects"],
+    retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude"],
                                    [], sample_seed=0, agent=agent)
 
     proposed = (run / "proposed.md").read_text()
@@ -483,7 +474,7 @@ def test_an_agent_repo_whose_commit_git_cannot_read_fails_the_collect_rather_tha
     run = tmp_path / "data" / "runs" / "1"
 
     with pytest.raises(subprocess.CalledProcessError, match="grep"):
-        retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude" / "projects"],
+        retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude"],
                                        [], sample_seed=0, agent=agent)
 
     assert not (run / "proposed.md").exists()
@@ -563,7 +554,7 @@ def test_a_repo_retro_reads_the_sessions_that_worked_in_its_repos_their_removed_
     git(api, "worktree", "remove", str(removed))
     run = tmp_path / "data" / "runs" / "1"
 
-    retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [projects], [project, api], sample_seed=0,
+    retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [projects.parent], [project, api], sample_seed=0,
                                    agent=project / "agent", worked=retro_collect.Worked.of([project, api]))
 
     worked = {root_edits_worktree.sid, edits_under_the_root.sid, edits_live_worktree.sid, edits_removed_worktree.sid, from_the_home.sid, a_heredoc.sid}

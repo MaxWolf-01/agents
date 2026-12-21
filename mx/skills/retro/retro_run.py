@@ -10,15 +10,15 @@ A retro is one per tracker. Its report is `retro/report.md` in the project's age
 project whose `agent/` is no git repo of its own is refused.
 
 The project's kind decides what a run reads and which stages it runs. The agents repo, which holds
-the mx plugin, gets the workflow retro: it reads every session of every Claude Code profile under
-the home (`~/.claude*/projects`), its permission data, and the git of the agents repo and of the
+the mx plugin, gets the workflow retro: it reads every session of every profile on this
+host (`base_harness.recording_homes`), their permission data, and the git of the agents repo and of the
 repos `retro/repos` lists in its agent repo, one path per line; its lens pass reads the agents
 repo's code; it runs read-fresh, follow-up, go-deep, the lens pass and synthesize. Any other project
 gets a repo retro: it reads the commits, tickets and code of the project's repo and of every repo
 its `agent/repos.toml` lists but one with `retro = false` and one with an agent repo of its own,
 which its own tracker's retro reads, and the sessions of every profile that worked in those repos
 (`retro_collect.Worked`); it runs read-fresh, follow-up, the lens pass and synthesize. A run's
-stages log in as the profile `CLAUDE_CONFIG_DIR` names, as every `claude` does. Both kinds also read
+stages log in as the profile the environment names, as every session started here does. Both kinds also read
 max's TODO files at the root of each repo whose git they read, as `retro_collect.py`'s docstring says.
 
 A run's period starts where the last run committed to the report ended, or at --since; a
@@ -70,7 +70,6 @@ Examples:
     retro_run.py ~/repos/github/MaxWolf-01/agents --since 2026-10-03 --seed ~/retro-2026-10/REPORT.md
     retro_run.py ~/.dotfiles --after-merges 10
     retro_run.py ~/.dotfiles --focus "the backup scripts"
-    CLAUDE_CONFIG_DIR=~/.claude-helferline retro_run.py ~/work/helferline --after-merges 10
     retro_run.py ~/repos/github/MaxWolf-01/agents --resume ~/.local/share/retro/agents/runs/<end of period>
 """
 
@@ -96,6 +95,7 @@ sys.path.insert(0, str(HERE))
 import report_page  # noqa: E402
 import retro_collect  # noqa: E402
 import qualified  # noqa: E402  what a qualified tag on the report's page names, which the page links
+from base_harness import recording_homes  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 
 MODEL = "claude-opus-5-5"
@@ -174,7 +174,7 @@ def kind_of(repo: Path) -> Kind:
 # ── what runs ────────────────────────────────────────────────────────────────
 
 
-def run_retro(repo: Path, data: Path, projects: Sequence[Path], since: datetime | None = None, focus: str = "",
+def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None = None, focus: str = "",
               seed: Sequence[Path] = (), until: datetime | None = None, resume: Path | None = None,
               after_merges: int = 0, model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS) -> Path:
     """A whole retro on `repo`, or the rest of the one `resume` names; returns its run directory.
@@ -183,13 +183,13 @@ def run_retro(repo: Path, data: Path, projects: Sequence[Path], since: datetime 
     stops. `model` and `effort`, where given, replace every stage's own."""
     found = {s: signal.getsignal(s) for s in STOP}
     try:
-        return retro(repo, data, projects, since, focus, seed, until, resume, after_merges, model, effort, first_weeks)
+        return retro(repo, data, homes, since, focus, seed, until, resume, after_merges, model, effort, first_weeks)
     finally:
         for s, handler in found.items():
             signal.signal(s, handler)
 
 
-def retro(repo: Path, data: Path, projects: Sequence[Path], since: datetime | None, focus: str,
+def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None, focus: str,
           seed: Sequence[Path], until: datetime | None, resume: Path | None, after_merges: int,
           model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS) -> Path:
     repo = repo.expanduser().resolve()
@@ -237,7 +237,7 @@ def retro(repo: Path, data: Path, projects: Sequence[Path], since: datetime | No
             signal.signal(s, on_stop)
         where = "collect"
         if not (run / "run.json").is_file():
-            collect(kind, since, until, run, home, list(projects), repos, code, agent, left_out)
+            collect(kind, since, until, run, home, list(homes), repos, code, agent, left_out)
             # What a resumed run keeps; written last, so its presence says collect finished.
             (run / "run.json").write_text(json.dumps(dict(repo=str(repo), since=stamp(since), until=stamp(until),
                                                           focus=focus, seed=[str(p) for p in seed], base=base)) + "\n")
@@ -332,14 +332,14 @@ def failure(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"
 
 
-def collect(kind: Kind, since: datetime, until: datetime, run: Path, home: Path, projects: list[Path],
+def collect(kind: Kind, since: datetime, until: datetime, run: Path, home: Path, homes: list[Path],
             repos: list[Path], code: list[Path], agent: Path, left_out: list[Path]) -> None:
     """Stage 1, by script: the sessions the kind reads, the git records and tickets, the workflow
     retro's permission data, and the files the period's commits touched where the lens pass reads."""
-    retro_collect.collect_sessions(since, until, run, home / "digest-cache", projects, repos, agent=agent,
+    retro_collect.collect_sessions(since, until, run, home / "digest-cache", homes, repos, agent=agent,
                                    worked=None if kind is WORKFLOW else retro_collect.Worked.of(repos, left_out))
     if kind is WORKFLOW:
-        retro_collect.collect_permissions(run, projects)
+        retro_collect.collect_permissions(run, homes)
     write_batches(run)
     retro_collect.collect_touched(since, until, run, code)
 
@@ -774,8 +774,8 @@ class Args:
     """Files the run's later stages read as earlier reports, beside those in git history; no two may share a name."""
     data: Path = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "retro"
     """The retro's data directory, outside every git repo."""
-    projects: list[Path] = field(default_factory=retro_collect.profiles)
-    """Each Claude Code profile's directory of transcripts, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every `~/.claude*/projects`."""
+    homes: list[Path] = field(default_factory=recording_homes)
+    """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. The stages log in as the profile the environment names, whichever these are."""
     after_merges: int = 0
     """Skip the run, exiting 3, unless it is due and not held, as above; due once its trunks took this many merges since the period's start. 0 runs it regardless."""
     resume: Path | None = None
@@ -789,5 +789,5 @@ class Args:
 if __name__ == "__main__":
     caps = " or ".join(f"{n} run{'s' * (n > 1)} in {'a day' if days == 1 else f'{days} days'}" for n, days in CAPS)
     args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, caps=caps, untold=UNTOLD))
-    run_retro(args.repo, args.data, args.projects, parse_time(args.since) if args.since else None, args.focus, args.seed,
+    run_retro(args.repo, args.data, args.homes, parse_time(args.since) if args.since else None, args.focus, args.seed,
               resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks)

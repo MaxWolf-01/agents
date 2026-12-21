@@ -151,7 +151,7 @@ def quartz(tmp_path: Path, code: Path) -> Path:
 def retro(tmp_path: Path, repo: Path, until: datetime, since: datetime | None = None) -> Path:
     projects = tmp_path / ".claude/projects"
     Transcript(projects, str(repo), until - timedelta(days=2)).says("why is the suite so slow").answers("Looking.")
-    return retro_run.run_retro(repo, tmp_path / "data", [projects], since, until=until)
+    return retro_run.run_retro(repo, tmp_path / "data", [projects.parent], since, until=until)
 
 
 def last_logged(tmp_path: Path, repo: str = "agents") -> str:
@@ -340,7 +340,7 @@ def test_a_synthesis_whose_take_ups_and_report_disagree_files_nothing_and_its_re
     (stub / "bin/claude").write_text(STUB)
     monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
     monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
-    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"],
+    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude"],
                         resume=tmp_path / "data/agents/runs" / retro_run.dirname(FIRST + WEEK))
     assert (stub / "order").read_text().split() == ["synthesize"]
     assert (ruled / "tickets/parallel-suite.md").is_file()
@@ -407,7 +407,7 @@ def test_a_take_up_the_tracker_refuses_leaves_the_report_uncommitted_and_its_res
     git(ruled, "rm", "-q", "tickets/a.md")
     git(ruled, "commit", "-qm", "a goes")
 
-    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"],
+    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude"],
                         resume=tmp_path / "data/agents/runs" / retro_run.dirname(FIRST + WEEK))
 
     filings = git(ruled, "log", "--format=%s", f"{head}..HEAD").splitlines()
@@ -473,7 +473,7 @@ def test_every_stage_runs_on_its_own_model_unless_the_run_names_one(
         tmp_path: Path, stub: Path, repo: Path, model: str) -> None:
     projects = tmp_path / ".claude/projects"
     Transcript(projects, str(repo), FIRST - timedelta(days=2)).says("why is the suite so slow").answers("Looking.")
-    retro_run.run_retro(repo, tmp_path / "data", [projects], SINCE, until=FIRST, model=model, effort="medium" if model else "")
+    retro_run.run_retro(repo, tmp_path / "data", [projects.parent], SINCE, until=FIRST, model=model, effort="medium" if model else "")
     for stage in retro_run.WORKFLOW.stages:
         args = (stub / f"{stage.name.replace('-', ' ')}.argv").read_text().splitlines()
         assert args[args.index("--model") + 1] == (model or stage.model), stage.name
@@ -547,7 +547,7 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
     monkeypatch.setenv("STUB_HANG", "1")
     pids = stub / "read fresh.pids"
     run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
-                            "--data", str(tmp_path / "data"), "--projects", str(tmp_path / ".claude/projects")],
+                            "--data", str(tmp_path / "data"), "--homes", str(tmp_path / ".claude")],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     started: list[int] = []
     try:
@@ -580,7 +580,7 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
         argv.unlink()
     monkeypatch.delenv("STUB_SYNTHESIS_FAILS")
 
-    assert retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"], resume=run) == run
+    assert retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude"], resume=run) == run
 
     assert [p.stem for p in stub.glob("*.argv")] == ["synthesize"], "the stages that wrote what they owe ran once"
     agent = repo / "agent"
@@ -620,7 +620,7 @@ def test_a_run_is_not_resumed_over_a_verdict_committed_since_it_began(
     git(agent, "commit", "-qm", "verdict", "--", "retro/report.md")
 
     with pytest.raises(SystemExit, match="was committed to since"):
-        retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"], resume=run)
+        retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude"], resume=run)
     assert (agent / "retro/report.md").read_text() == "F1 dismissed by max\n"
     assert git(agent, "log", "-1", "--format=%s") == "verdict\n", "nothing was committed over it"
 
@@ -645,7 +645,7 @@ def test_a_resume_of_a_run_it_cannot_continue_is_refused_naming_the_run_and_runs
         resumed = code
 
     with pytest.raises(SystemExit) as refused_:
-        retro_run.run_retro(resumed, tmp_path / "data", [tmp_path / ".claude/projects"], since, resume=run)
+        retro_run.run_retro(resumed, tmp_path / "data", [tmp_path / ".claude"], since, resume=run)
 
     assert str(run) in str(refused_.value.code)
     if why == "it is of another repo":
@@ -680,7 +680,7 @@ def test_a_repo_retro_reads_its_repos_commits_its_proposed_tickets_and_the_sessi
     worked = Transcript(projects, str(code), SINCE + timedelta(days=2)).says("no, the backup must retry once only")
     Transcript(projects, str(tmp_path / "elsewhere"), SINCE + timedelta(days=2)).says("SOMEWHERE-ELSE")
 
-    run = retro_run.run_retro(code, tmp_path / "data", [projects], SINCE, until=FIRST)
+    run = retro_run.run_retro(code, tmp_path / "data", [projects.parent], SINCE, until=FIRST)
 
     assert (stub / "order").read_text().split("\n")[:-1] == ["read fresh", "follow up", "lens pass", "synthesize"]
     assert [p.stem for p in (run / "sessions").glob("*.md")] == [worked.sid]
@@ -721,7 +721,7 @@ def test_a_repo_whose_agent_directory_is_no_repo_of_its_own_is_refused_with_the_
     head = git(code, "rev-parse", "HEAD")
 
     with pytest.raises(SystemExit, match=f"{code / 'agent'} is no agent repo"):
-        retro_run.run_retro(code, tmp_path / "data", [tmp_path / ".claude/projects"], SINCE, until=FIRST)
+        retro_run.run_retro(code, tmp_path / "data", [tmp_path / ".claude"], SINCE, until=FIRST)
 
     assert git(code, "rev-parse", "HEAD") == head, "nothing was committed in the code repo"
     assert not (code / "agent/retro").exists() and not list(stub.glob("*.argv"))
@@ -781,7 +781,7 @@ def test_a_run_refused_before_its_stages_names_what_is_wrong_and_runs_none(
         commit(code / "agent", {"repos.toml": '[quartz]\nintegration = "v4"\n'}, "list quartz", SINCE)
 
     with pytest.raises(SystemExit) as refused_:
-        retro_run.run_retro(project, tmp_path / "data", [tmp_path / ".claude/projects"], since, seed=seed, until=FIRST)
+        retro_run.run_retro(project, tmp_path / "data", [tmp_path / ".claude"], since, seed=seed, until=FIRST)
 
     assert str(names) in str(refused_.value.code)
     if wrong == "a repo retro's repo list has a repo with no path":
@@ -812,7 +812,7 @@ def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_las
     Transcript(projects, str(repo), FIRST - timedelta(days=2)).says("why is the suite so slow")
 
     with pytest.raises(OSError):
-        retro_run.run_retro(repo, tmp_path / "data", [projects], SINCE, seed=[seed], until=FIRST)
+        retro_run.run_retro(repo, tmp_path / "data", [projects.parent], SINCE, seed=[seed], until=FIRST)
 
     assert last_logged(tmp_path).startswith("failed: follow-up") and str(seed) in last_logged(tmp_path)
 
@@ -825,7 +825,7 @@ def test_the_later_stages_read_the_seed_as_earlier_reports_and_read_fresh_does_n
     projects = tmp_path / ".claude/projects"
     Transcript(projects, str(repo), FIRST - timedelta(days=2)).says("why is the suite so slow")
 
-    run = retro_run.run_retro(repo, tmp_path / "data", [projects], SINCE, seed=[seed], until=FIRST)
+    run = retro_run.run_retro(repo, tmp_path / "data", [projects.parent], SINCE, seed=[seed], until=FIRST)
 
     assert "./previous/seed/REPORT.md" in (stub / "follow up.seen").read_text().split()
     assert (run / "previous/seed/REPORT.md").read_text() == seed.read_text()
@@ -938,7 +938,7 @@ def test_a_repo_retro_leaves_out_a_listed_repo_its_own_tracker_reads_or_its_tabl
     in_quartz = Transcript(projects, str(quartz), SINCE + timedelta(days=2)).says("the graph is wrong")
     Transcript(projects, str(other), SINCE + timedelta(days=2)).says("OTHER-REPO-SESSION")
 
-    run = retro_run.run_retro(code, tmp_path / "data", [projects], SINCE, until=FIRST)
+    run = retro_run.run_retro(code, tmp_path / "data", [projects.parent], SINCE, until=FIRST)
 
     read = {"dotfiles.md", "quartz-knowledge-base.md", "secrets.md"} - {f"{other.name}.md"}
     assert {p.name for p in (run / "git").glob("*.md")} == read
