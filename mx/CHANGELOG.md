@@ -1,3 +1,13 @@
+## 1.0.185
+
+- Merges and releases go through a local queue per target branch
+  Merges into a shared branch now go through `mq`, which lands one request at a time per target branch and runs different targets in parallel. Each merge is built and checked in a scratch worktree, never in a shared checkout, and the branch moves only by compare-and-swap from the tip the check ran on. `mq status` lists the queues. `make release-*`, `dispatch accept`, `dispatch review --merge` and the tracker's merges all land through it, and the git rules name it as how a merge into a trunk is made. A listed repo now merges into its own trunk whatever branch its checkout has out, and agent/repos.toml can name a repo's own check. A checkout whose uncommitted edits overlap the merge is detached at the old tip rather than overwritten.
+- Session page task rows fit a phone: controls under the words
+  On a phone a task row's five controls sat beside its words and squeezed a title to a few characters per line; they now take a line of their own under it.
+- Session page marks a step under way with the rail's still ring
+  A step the plan has under way is now a hollow ring in the second accent, the mark the hub's rail gives a working session, with the same halo while a turn is under way; the spinner and its animation are gone, so nothing on the page moves. Its browser check now asserts the ring, the halo once a turn starts, and no animation at either point.
+- Idle hub pages cost next to no CPU
+
 ## 1.0.184
 
 - A test run leaves no process behind
