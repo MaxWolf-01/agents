@@ -1,0 +1,62 @@
+"""The common shape of a transcript's entries, which every adapter's transcript is read as, and the reading of a
+transcript's lines.
+
+The shape is Claude Code's own: `type`, `timestamp`, and a `message` of content blocks and a `usage`, its tools by the
+names and fields Claude Code gives them. The session page reads its turns, steps and token counts from entries of that
+shape. Only the standard library, since the live hook imports this on every tool call.
+"""
+
+import json
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+BLOCK = 64 * 1024
+
+# The input field each tool names its file or its command by, for the tools that write a file and run a shell command.
+WRITES = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path"}
+SHELLS = {"Bash": "command"}
+
+
+def parsed(lines: list[str]) -> list[dict]:
+    """Each line's JSON; a line that is not JSON, as the one being written can be, is skipped."""
+    return list(loaded(lines))
+
+
+def loaded(lines: Iterable[str | bytes]) -> Iterator[dict]:
+    for line in lines:
+        try:
+            yield json.loads(line)
+        except ValueError:
+            continue
+
+
+def user_entry(at: str, content: object) -> dict:
+    return {"type": "user", "timestamp": at, "message": {"content": content}}
+
+
+def call_entry(tool: str, given: dict, at: str, key: str = "") -> dict:
+    """The entry of one tool call made `at`."""
+    return {"type": "assistant", "timestamp": at, "message": {"content": [{"type": "tool_use", "id": key, "name": tool, "input": given}]}}
+
+
+def from_the_end(transcript: Path) -> Iterator[dict]:
+    """The transcript's own lines, last first, skipped as `parsed` skips them; none where there is no file."""
+    return loaded(lines_from_the_end(transcript))
+
+
+def lines_from_the_end(path: Path) -> Iterator[bytes]:
+    """Read a block at a time, since a transcript grows to megabytes and what is asked of its end is in its last
+    lines."""
+    try:
+        end = path.stat().st_size
+    except OSError:
+        return
+    with path.open("rb") as f:
+        cut = b""  # the start of a line whose beginning an earlier block holds
+        while end > 0:
+            start = max(0, end - BLOCK)
+            f.seek(start)
+            cut, *whole = (f.read(end - start) + cut).split(b"\n")
+            yield from reversed(whole)
+            end = start
+        yield cut

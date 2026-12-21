@@ -33,7 +33,7 @@ from typing import Annotated
 import tyro
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "session-page"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 from base_harness import session_id, transcript_of  # noqa: E402
 from session_page import (  # noqa: E402
     PAGE, PAGES, PREVIOUS, RecordError, account, left_alone, located, make_session_directory, read_session, write_page,

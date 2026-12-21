@@ -37,10 +37,9 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "session-page"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters"))
 
-from base_harness import Event, print_mode, read, state  # noqa: E402
-from transcripts import context_tokens  # noqa: E402
+from base_harness import Event, context_tokens, print_mode, read, state  # noqa: E402
 
 STATE = state()
 MARKS = [int(m) for m in os.environ.get("MX_CONTEXT_CHECKPOINTS", "500000,600000").split(",") if m.strip()]
