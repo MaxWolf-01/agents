@@ -7,7 +7,8 @@
 // back to the turns. The steps live beside the
 // page in tool-calls.js, which the first opening loads, with the highlighter; until then the page
 // holds none of them. The turn under way's are in live-calls.js, which the live hook rewrites as
-// each call starts and ends, and which the page loads again every POLL while it is in view. It runs after page.js
+// each call starts and ends, and which the page loads again while it is in view: every POLL while a turn is under
+// way, every IDLE while none is. It runs after page.js
 // in the same page, and uses its `pane`, `blocks` and `typing`.
 (() => {
   const toggleButton = document.getElementById("log-toggle")
@@ -15,6 +16,7 @@
   const HLJS_SRI = "sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU"
   const CUT = 1500  // the characters of a request or a result a step shows until "show all"
   const POLL = 2000  // ms between two loads of the turn under way's calls
+  const IDLE = 10000  // ms between two loads while no turn is under way, which nothing else tells the page has begun
   const NEWEST = 4  // the steps of the turn under way the tasks show
 
   const ICON = {
@@ -272,12 +274,20 @@
   }
 
   // The page is a file the hub reloads as each turn renders, so nothing tells it a turn began: while it
-  // is in view, it loads the turn under way's calls again every POLL. What changed is drawn again, the
+  // is in view, it loads the turn under way's calls again. What changed is drawn again, the
   // tasks' steps and the open log's; where nothing did, the running calls' times move on.
-  let liveWas, ready = false
+  // A hub tab keeps the session page of each unit it is not showing in a frame it hides, whose document
+  // still counts as shown.
+  const shown = () => !document.hidden && (!window.frameElement || window.frameElement.checkVisibility({ visibilityProperty: true }))
+  let liveWas, ready = false, next = null
   const poll = async () => {
-    if (document.hidden) return
+    if (shown()) await tick()
+    clearTimeout(next)  // one chain, whichever poll ends last
+    next = setTimeout(poll, window.liveCalls ? POLL : IDLE)
+  }
+  const tick = async () => {
     await loadLive()
+    root.classList.toggle("live", !!window.liveCalls)
     const live = JSON.stringify(window.liveCalls ?? null)
     if (live !== liveWas && working) drawNewest()
     if (isOpen() && ready && (live !== liveWas || target() !== shownFor)) draw()
@@ -298,7 +308,7 @@
   toggleButton.addEventListener("click", () => toggle())
   working?.addEventListener("click", () => { toLive = true; isOpen() ? draw() : toggle(true) })
   poll()
-  setInterval(poll, POLL)
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll() })
   document.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
     if (e.key === "l") { toggle(); e.preventDefault() }

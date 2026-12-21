@@ -193,7 +193,9 @@ button.id:hover { color: var(--accent); }
 .t-task .t-job { display: flex; align-items: baseline; gap: 0.25rem; margin-top: 0.15rem; overflow-wrap: anywhere; }
 .t-task .t-job svg { flex: none; align-self: center; }
 .t-task .ib { align-self: center; width: 1.4rem; height: 1.4rem; }
-.spin { display: inline-flex; animation: spin 2.4s linear infinite; }
+.spin { display: inline-flex; }
+/* a step under way turns while a turn is (log.js marks the page live) */
+.live .spin { animation: spin 2.4s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .t-gap { height: 0.9rem; }
 .tasks.folded > :not(.t-head) { display: none; }
