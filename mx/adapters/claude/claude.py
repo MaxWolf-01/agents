@@ -1,21 +1,26 @@
-"""Claude Code's adapter: its hook events, what its environment says of the session a process runs in, and where its
-transcripts are, which are written in the common shape (`transcripts.py`) already.
+"""Claude Code's adapter: its hook events, what its environment says of the session a process runs in, its transcripts,
+which are the common shape (`transcripts.py`) but for the keys an adapter adds, and the sessions on this host.
 
 Only the standard library, since the live hook imports this on every tool call.
 """
 
 import json
 import os
+import re
+from collections.abc import Iterator
 from pathlib import Path
 
-from base_harness import Call, Kind
+from base_harness import Call, Kind, LiveSession, Session, State
+from transcripts import flat
 
-IMPLEMENTS = ("hook", "transcript")
+IMPLEMENTS = ("hook", "transcript", "sessions", "permissions")
 MODELS: tuple[str, ...] = ()  # none of its own: it is the default for every model no other adapter claims
 HOLDS = (
     "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "hook_event_name", "transcript_path", "stop_hook_active", "last_assistant_message", "PostToolUseFailure",
     "permissionDecision", "permissionDecisionReason", "hookSpecificOutput", "additionalContext",
     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT",
+    "cross-session-message", "custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart",
+    "claude --resume", "claude auto-mode", '.claude"', "~/.claude",
 )
 # Files of Claude Code's outside this directory, where Claude Code looks for them.
 ELSEWHERE = ("hooks/hooks.json", ".claude-plugin/plugin.json")
@@ -88,6 +93,11 @@ def homes() -> list[Path]:
     return [home(), *sorted(d for d in home().parent.glob(".claude*") if d.is_dir())]
 
 
+def account_of(home: Path) -> str:
+    """`personal` for ~/.claude, `<x>` for ~/.claude-<x>."""
+    return "personal" if home.name == ".claude" else home.name.removeprefix(".claude-") if home.name.startswith(".claude-") else ""
+
+
 # The account the session runs on, where whatever started claude says so in this variable: max's
 # `claude` wrapper, which can run a profile on another account's token.
 ACCOUNT_VARIABLE = "CLAUDE_ACCOUNT"
@@ -108,8 +118,28 @@ def plugin_data() -> Path | None:
 # ---- transcript ---------------------------------------------------------------
 
 
+# How a prompt another session sent opens: under a line of Claude Code's where it starts a turn, bare where it was
+# queued mid-turn.
+SENT = re.compile(r"\s*(?:Another Claude session sent a message:\s*)?<cross-session-message\b")
+# One message in such a prompt, which can carry several: its attributes, its text.
+PEER = re.compile(r"<cross-session-message\b([^>]*)>\n?(.*?)(?:\n?</cross-session-message>|$)", re.S)
+FROM_NAME = re.compile(r'\bfrom-name="([^"]+)"')
+
+
 def entries(lines: list[dict]) -> list[dict]:
-    return lines
+    return [line | keys if (keys := added(line)) else line for line in lines]
+
+
+def added(line: dict) -> dict:
+    """The keys of the common shape a line's own wording amounts to."""
+    kind, queued, decision = line.get("type"), line.get("attachment") or {}, line.get("permissionDecision")
+    prompt = flat(line.get("message", {}).get("content")) if kind == "user" else flat(queued.get("prompt")) if kind == "attachment" else ""
+    keys: dict = {}
+    if SENT.match(prompt):
+        keys["peers"] = [{"name": m[1] if (m := FROM_NAME.search(own)) else "", "text": text} for own, text in PEER.findall(prompt)]
+    if isinstance(decision, dict) and decision.get("decision") == "accept" and decision.get("reasonType") == "classifier":
+        keys["classifier_allowed"] = True
+    return keys
 
 
 def usage(line: dict) -> dict | None:
@@ -117,4 +147,65 @@ def usage(line: dict) -> dict | None:
 
 
 def transcript_of(home: Path, session: str) -> Path | None:
-    return next((home / "projects").glob(f"*/{session}.jsonl"), None)
+    """The newest, since a session resumed in another directory writes a second one."""
+    return max((home / "projects").glob(f"*/{session}.jsonl"), key=lambda t: t.stat().st_mtime, default=None)
+
+
+# ---- sessions -----------------------------------------------------------------
+
+# What Claude Code's registry says of a session, as 2.1.354 writes it: `shell` is a turn that is over with a shell of
+# its own still running.
+STATES: dict[str, State] = {"busy": "busy", "waiting": "waiting", "shell": "background"}
+
+
+def recorded(home: Path) -> Iterator[Session]:
+    return (Session(t.stem, home, t, resume(t.stem)) for t in sorted((home / "projects").glob("*/*.jsonl")))
+
+
+def registry(home: Path) -> Path:
+    """One `<pid>.json` per running process."""
+    return home / "sessions"
+
+
+def live(home: Path) -> Iterator[LiveSession]:
+    for path in sorted(registry(home).glob("*.json")):
+        try:
+            entry = json.loads(path.read_text())
+            session, pid = str(entry["sessionId"]), int(entry["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # half written, or gone since the glob
+        if runs(pid, entry.get("procStart")):
+            yield LiveSession(session, home, resume(session), pid=pid, name=str(entry.get("name") or ""),
+                              state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0)
+
+
+def runs(pid: int, started: str | None) -> bool:
+    """Whether the process still runs, and is not another that took its pid since."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    return started is None or stat.rpartition(")")[2].split()[19] == str(started)
+
+
+def title(transcript: Path, entries: list[dict]) -> str:
+    """The last title a `/rename` gave the session, else the last one Claude Code generated."""
+    return next((titles[-1] for key in ("customTitle", "aiTitle") if (titles := [str(e[key]) for e in entries if e.get(key)])), "")
+
+
+def resume(session: str) -> str:
+    return f"claude --resume {session}"
+
+
+# ---- permissions --------------------------------------------------------------
+# Imported as they are called, since they need what the live hook never loads.
+
+
+def permissions(home: Path, cwd: Path) -> dict[str, str]:
+    import auto_mode
+    return auto_mode.permissions(home, cwd)
+
+
+def critique(proposed: dict[str, list[str]]) -> tuple[bool, str]:
+    import auto_mode
+    return auto_mode.critique(proposed, home())

@@ -3,16 +3,14 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro"]
 # ///
-"""Check the auto mode entries a workflow retro proposes with `claude auto-mode critique`, and write
-what the critique found beside them.
+"""Check the auto mode entries a workflow retro proposes with the base harness's own critique, and write
+what it found beside them.
 
 It reads `deep/auto-mode.json` in the run directory, the proposed entries in the shape a settings
 file's `autoMode` takes (`allow`, `environment`, `soft_deny` and `hard_deny`, each a list of
-entries), and writes `deep/critique.md`. The critique judges the rules of the profile it runs
-under, and fails on a rule set as long as max's (cut off halfway, or "No critique was
-generated"), so it runs under a throwaway profile whose settings hold the shipped defaults and the
-proposed entries alone, logged in as the profile `CLAUDE_CONFIG_DIR` names. A critique that could
-not run, or printed none, is written as that, and the script exits 1.
+entries), and writes `deep/critique.md`. The entries are judged beside the
+shipped defaults alone (`base_harness.critique`). A critique that could not run, or printed none, is
+written as that, and the script exits 1.
 
 Examples:
 
@@ -22,20 +20,18 @@ Examples:
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import tyro
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters"))
+import base_harness  # noqa: E402
+
 SECTIONS = ("allow", "environment", "soft_deny", "hard_deny")
 PROPOSED = Path("deep/auto-mode.json")
 CRITIQUE = Path("deep/critique.md")
-TIMEOUT = 600  # seconds; a critique of a few entries takes about 30
-NO_CRITIQUE = "No critique was generated"
 
 
 def critique(run: Path) -> bool:
@@ -56,23 +52,10 @@ def critique(run: Path) -> bool:
     if not entries:
         written(run, "No auto mode entries were proposed.")
         return True
-    with tempfile.TemporaryDirectory(prefix="auto-mode-critique-") as profile:
-        credentials = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / ".credentials.json"
-        if credentials.is_file():
-            (Path(profile) / credentials.name).symlink_to(credentials)
-        settings = {"autoMode": {section: ["$defaults", *rules] for section, rules in entries.items()}}
-        (Path(profile) / "settings.json").write_text(json.dumps(settings, indent=1))
-        try:
-            done = subprocess.run(["claude", "auto-mode", "critique"], capture_output=True, text=True, timeout=TIMEOUT,
-                                  stdin=subprocess.DEVNULL, cwd=profile, env={**os.environ, "CLAUDE_CONFIG_DIR": profile})
-        except (OSError, subprocess.TimeoutExpired) as e:
-            return failed(run, f"claude auto-mode critique failed: {e}")
-    if done.returncode != 0:
-        return failed(run, f"claude auto-mode critique exited {done.returncode}: {done.stderr.strip()}")
-    text = "\n".join(line for line in done.stdout.splitlines() if not line.startswith("Analyzing your auto mode rules")).strip()
-    if not text or NO_CRITIQUE in text:
-        return failed(run, f"claude auto-mode critique printed no critique: {text or 'nothing'}")
-    written(run, text)
+    ran, said = base_harness.critique(entries)
+    if not ran:
+        return failed(run, said)
+    written(run, said)
     return True
 
 

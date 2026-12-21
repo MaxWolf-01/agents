@@ -3,7 +3,11 @@ transcript's lines.
 
 The shape is Claude Code's own: `type`, `timestamp`, and a `message` of content blocks and a `usage`, its tools by the
 names and fields Claude Code gives them. The session page reads its turns, steps and token counts from entries of that
-shape. Only the standard library, since the live hook imports this on every tool call.
+shape.
+An adapter adds what Claude Code says in wording of its own under a key of the shape's: `peers`, the messages other
+sessions sent in a prompt, each a `name`, empty where the sender gave none, and a `text`; and `classifier_allowed` on a
+tool's result whose call an automatic classifier judged and let run.
+Only the standard library, since the live hook imports this on every tool call.
 """
 
 import json
@@ -37,6 +41,15 @@ def user_entry(at: str, content: object) -> dict:
 def call_entry(tool: str, given: dict, at: str, key: str = "") -> dict:
     """The entry of one tool call made `at`."""
     return {"type": "assistant", "timestamp": at, "message": {"content": [{"type": "tool_use", "id": key, "name": tool, "input": given}]}}
+
+
+def flat(content: object) -> str:
+    """A prompt's text; none for a tool result."""
+    if isinstance(content, list):
+        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+            return ""
+        content = "\n\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return content if isinstance(content, str) else ""
 
 
 def from_the_end(transcript: Path) -> Iterator[dict]:

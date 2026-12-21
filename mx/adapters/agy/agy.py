@@ -134,6 +134,10 @@ def homes() -> list[Path]:
     return [home()]
 
 
+def account_of(home: Path) -> str:
+    return ""
+
+
 def named_account() -> str:
     return ""
 

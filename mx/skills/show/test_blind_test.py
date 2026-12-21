@@ -35,12 +35,12 @@ PAIRS = {
 }
 
 
-def render(tmp_path: Path, data: object) -> subprocess.CompletedProcess:
+def render(tmp_path: Path, data: object, **env: str) -> subprocess.CompletedProcess:
     """`data` written as JSON, or as it is where it is a string."""
     pairs = tmp_path / "blind-q4.json"
     pairs.write_text(data if isinstance(data, str) else json.dumps(data))
-    return subprocess.run([str(SCRIPT), str(pairs), "--session", "0123456789abcdef"],
-                          capture_output=True, text=True, timeout=120)
+    unnamed = {k: v for k, v in os.environ.items() if k not in ("MX_ORIGIN_SESSION", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID")}
+    return subprocess.run([str(SCRIPT), str(pairs)], env=unnamed | env, capture_output=True, text=True, timeout=120)
 
 
 def test_a_pairs_file_renders_beside_itself_under_its_own_name(tmp_path: Path) -> None:
@@ -50,6 +50,11 @@ def test_a_pairs_file_renders_beside_itself_under_its_own_name(tmp_path: Path) -
     assert done.stdout.strip() == str(tmp_path / "blind-q4.html")
     assert "Q4 · Error message style" in (tmp_path / "blind-q4.html").read_text()
     assert (tmp_path / "index.html").read_text() == "the ticket's own page"
+
+
+def test_the_page_names_the_session_with_the_command_that_resumes_it(tmp_path: Path) -> None:
+    render(tmp_path, PAIRS, CLAUDE_CODE_SESSION_ID="0123456789abcdef")
+    assert 'data-copy="claude --resume 0123456789abcdef" title="copy the resume command">01234567<' in (tmp_path / "blind-q4.html").read_text()
 
 
 # Each defect the docstring names, and the words the refusal names it by: the broken field's own
