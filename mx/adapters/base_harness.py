@@ -11,7 +11,7 @@ import importlib
 import os
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Literal, Protocol
@@ -37,8 +37,9 @@ OPERATIONS = {
     "permissions": ("say what the sessions of a home may do unasked, and judge rules proposed for them",
                     ("homes", "permissions", "critique")),
     "install": ("put mx's instructions and plugin where the base harness loads them", ()),
-    "send": ("give a live session a message", ()),
-    "open": ("start or resume an interactive session", ()),
+    "send": ("give a live session a message", ("send",)),
+    "open": ("start a session whose own automatic mode judges what it does, interactive or for one answer, and list "
+             "those the base harness runs in the background", ("interactive", "one_shot", "held_up", "background")),
 }
 CLAIMS = ("owns", "owns_line")
 
@@ -115,6 +116,23 @@ class LiveSession:
     name: str  # its short name; empty where it has none
     state: State
     updated: float  # when its registry entry last changed, comparable within one base harness
+    # Where its registry says neither, `placed` reads them off the process.
+    cwd: Path | None = None
+    pane: str | None = None  # its tmux pane, as `%N`; empty outside tmux
+
+
+@dataclass(frozen=True)
+class BackgroundSession:
+    """A session the base harness runs with no terminal, which its registry does not list."""
+
+    id: str
+    name: str
+    state: str  # in the base harness's own word
+    cwd: Path | None
+
+
+class Unreachable(Exception):
+    """Why a session was given no message."""
 
 
 def for_model(model: str) -> str:
@@ -274,6 +292,24 @@ def live_sessions() -> list[LiveSession]:
     return [session for adapter, home in session_homes() for session in adapter.live(home)]
 
 
+def harness_of(session: LiveSession) -> str:
+    """The base harness that runs the session, as its adapter's directory is named."""
+    return holding("sessions", session.home).__name__
+
+
+def placed(session: LiveSession) -> LiveSession:
+    """The session with its directory and its tmux pane."""
+    cwd, pane = session.cwd, session.pane
+    try:
+        cwd = cwd or Path(f"/proc/{session.pid}/cwd").readlink()
+        if pane is None:
+            variables = Path(f"/proc/{session.pid}/environ").read_bytes().split(b"\0")
+            pane = next((v.removeprefix(b"TMUX_PANE=").decode() for v in variables if v.startswith(b"TMUX_PANE=")), "")
+    except OSError:  # it has ended, or is another user's
+        pass
+    return replace(session, cwd=cwd, pane=pane or "")
+
+
 def session_homes() -> list[tuple[object, Path]]:
     """Every home on this host whose sessions an adapter lists, each once, with that adapter."""
     return [(adapter, home) for adapter in implementing("sessions") for home in dict.fromkeys(adapter.homes())]
@@ -297,6 +333,40 @@ def resume_command(session: str) -> str:
 def origin_session() -> str:
     """The session the reader of a page made here goes back to: the one that started this subagent, else this one."""
     return os.environ.get("MX_ORIGIN_SESSION") or session_id()
+
+
+# ---- send ---------------------------------------------------------------------
+
+
+def send(session: LiveSession, text: str, sender: str) -> None:
+    """Give the session `text` as a message from `sender`; raises Unreachable where it took none."""
+    adapter = holding("sessions", session.home)
+    if "send" not in adapter.IMPLEMENTS:
+        raise Unreachable(f"{adapter.__name__} sessions take no message from outside")
+    adapter.send(session, text, sender)
+
+
+# ---- open ---------------------------------------------------------------------
+
+
+def interactive(name: str, prompt: str) -> list[str]:
+    """The command line of an interactive session called `name` whose first message is `prompt`."""
+    return implementing("open")[0].interactive(name, prompt)
+
+
+def one_shot(prompt: str) -> list[str]:
+    """The command line of a session that prints its answer to `prompt` and ends."""
+    return implementing("open")[0].one_shot(prompt)
+
+
+def held_up(directory: Path) -> str:
+    """What may keep an interactive session started in `directory` from its first message; empty where nothing does."""
+    return implementing("open")[0].held_up(directory)
+
+
+def background_sessions(live: list[LiveSession]) -> list[tuple[str, BackgroundSession]]:
+    """The sessions the base harnesses run in the background, beside the `live` ones, each with its base harness."""
+    return [(adapter.__name__, session) for adapter in implementing("open") for session in adapter.background({s.pid for s in live})]
 
 
 # ---- permissions --------------------------------------------------------------

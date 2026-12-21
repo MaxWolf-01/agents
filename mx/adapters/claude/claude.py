@@ -7,20 +7,23 @@ Only the standard library, since the live hook imports this on every tool call.
 import json
 import os
 import re
+import socket
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
-from base_harness import Call, Kind, LiveSession, Session, State, began
+from base_harness import BackgroundSession, Call, Kind, LiveSession, Session, State, Unreachable, began
 from transcripts import flat
 
-IMPLEMENTS = ("hook", "transcript", "sessions", "permissions")
+IMPLEMENTS = ("hook", "transcript", "sessions", "send", "open", "permissions")
 MODELS: tuple[str, ...] = ()  # none of its own: it is the default for every model no other adapter claims
 HOLDS = (
     "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "hook_event_name", "transcript_path", "stop_hook_active", "last_assistant_message", "PostToolUseFailure",
     "permissionDecision", "permissionDecisionReason", "hookSpecificOutput", "additionalContext",
     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT",
     "cross-session-message", "custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart",
-    "claude --resume", "claude auto-mode", '.claude"', "~/.claude",
+    "claude --resume", "claude auto-mode", "claude agents", "hasTrustDialogAccepted", "messagingSocketPath", ".claude.json",
+    '.claude"', "~/.claude",
 )
 # Files of Claude Code's outside this directory, where Claude Code looks for them.
 ELSEWHERE = ("hooks/hooks.json", ".claude-plugin/plugin.json")
@@ -177,7 +180,13 @@ def live(home: Path) -> Iterator[LiveSession]:
         now = began(pid)
         if now is not None and str(entry.get("procStart") or now) == now:
             yield LiveSession(session, home, resume(session), pid=pid, name=str(entry.get("name") or ""),
-                              state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0)
+                              state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0,
+                              cwd=Path(entry["cwd"]) if entry.get("cwd") else None, pane=pane_of(entry))
+
+
+def pane_of(entry: dict) -> str:
+    """The pane in the entry's `<session>:@<window>.%<pane>`."""
+    return m[0] if (m := re.search(r"%\d+$", entry.get("tmux") or "")) else ""
 
 
 def title(transcript: Path, entries: list[dict]) -> str:
@@ -187,6 +196,79 @@ def title(transcript: Path, entries: list[dict]) -> str:
 
 def resume(session: str) -> str:
     return f"claude --resume {session}"
+
+
+# ---- send ---------------------------------------------------------------------
+
+INBOX_SECONDS = 5  # how long a session has to take a message
+
+
+def send(session: LiveSession, text: str, sender: str) -> None:
+    """Write the message to the session's inbox socket."""
+    try:
+        inbox = json.loads((registry(session.home) / f"{session.pid}.json").read_text()).get("messagingSocketPath")
+    except (OSError, ValueError):
+        inbox = None
+    if not inbox:
+        raise Unreachable("it has no inbox socket")
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(INBOX_SECONDS)
+            connection.connect(inbox)
+            connection.sendall(framed(text, sender).encode())
+            connection.shutdown(socket.SHUT_WR)
+            while connection.recv(4096):  # it closes the connection once it has read the message
+                pass
+    except OSError as error:
+        raise Unreachable(f"{inbox}: {error}") from error
+
+
+def framed(text: str, sender: str) -> str:
+    """The line an inbox takes: a user message wrapped as Claude Code wraps a cross-session message, with no address to
+    reply to.
+
+    `from-mode` is the sender's permission class, `prompting` or `bypass`.
+    A session delivers a message whose class matches its own, or that names none while it prompts, and holds any other
+    for the user's approval.
+    So one in auto mode, which Claude Code counts as prompting, takes this message at once, and one that bypasses
+    permissions holds it.
+    """
+    content = f'<cross-session-message from-name="{sender}" from-mode="prompting">\n{text}\n</cross-session-message>'
+    return json.dumps({"type": "user", "message": {"role": "user", "content": content}, "priority": "next"}) + "\n"
+
+
+# ---- open ---------------------------------------------------------------------
+
+
+def interactive(name: str, prompt: str) -> list[str]:
+    return ["claude", "--permission-mode", "auto", "--name", name, "--", prompt]
+
+
+def one_shot(prompt: str) -> list[str]:
+    return ["claude", "-p", "--permission-mode", "auto", "--setting-sources", "user,project,local", "--output-format", "text", "--", prompt]
+
+
+def held_up(directory: Path) -> str:
+    """Claude Code asks whether to trust a directory before it takes a first prompt there, unless its config records
+    that for the directory or one above it."""
+    try:
+        projects = json.loads((Path.home() / ".claude.json").read_text()).get("projects") or {}
+    except (OSError, ValueError):
+        projects = {}
+    if any(projects.get(str(at), {}).get("hasTrustDialogAccepted") is True for at in (directory, *directory.parents)):
+        return ""
+    return f"Claude Code has no record of being trusted in {directory}, so its trust dialog may hold the prompt until it is accepted in that window."
+
+
+def background(live: set[int]) -> list[BackgroundSession]:
+    """What `claude agents` lists beside the processes in `live`."""
+    try:
+        listed = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True, check=True).stdout
+    except FileNotFoundError:  # not installed here
+        return []
+    return [BackgroundSession(id=str(a.get("id") or a.get("sessionId") or ""), name=a.get("name") or "",
+                              state=a.get("state") or a.get("status") or "", cwd=Path(a["cwd"]) if a.get("cwd") else None)
+            for a in json.loads(listed.strip() or "[]") if a.get("pid") not in live]
 
 
 # ---- permissions --------------------------------------------------------------

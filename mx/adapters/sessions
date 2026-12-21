@@ -1,0 +1,96 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""List the agent sessions on this host, give one a message, and say how to start one, whatever base harness runs them.
+
+Every command that answers prints JSON.
+
+`list`, one object per session (`harness` is the adapter's directory under mx/adapters; a session in the background has
+no pid and no pane, and its state is in its base harness's own word):
+
+    [{"harness": "str", "id": "str", "name": "str", "state": "busy|background|waiting|idle", "cwd": "str|null", "pid": "int|null", "pane": "%N|null", "background": "bool"}]
+
+`open` and `one-shot`, the command line to run, of a session whose base harness's own automatic mode judges what it does
+(`warning`, from `open` alone, says what may keep it from its prompt, and is empty where nothing does):
+
+    {"argv": ["str"], "warning": "str"}
+
+Examples:
+
+    sessions list --background | jq -r '.[] | select(.state == "idle") | .name'
+    echo "the migration is merged" | sessions tell --pid 4242 --sender hypervisor
+    echo "fix the board" | sessions open --name board-fix --dir ~/repos/agents
+    echo "what is 2 + 2?" | sessions one-shot
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import tyro
+from tyro.extras import SubcommandApp
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import base_harness  # noqa: E402
+
+app = SubcommandApp()
+
+
+@app.command(name="list")
+def list_(background: bool = False) -> None:
+    """List the running sessions.
+
+    Args:
+        background: List those a base harness runs in the background too, which takes starting it.
+    """
+    live = base_harness.live_sessions()
+    rows = [{"harness": base_harness.harness_of(s), "id": s.id, "name": s.name, "state": s.state,
+             "cwd": s.cwd and str(s.cwd), "pid": s.pid, "pane": s.pane or None, "background": False} for s in map(base_harness.placed, live)]
+    if background:
+        rows += [{"harness": harness, "id": s.id, "name": s.name, "state": s.state, "cwd": s.cwd and str(s.cwd),
+                  "pid": None, "pane": None, "background": True} for harness, s in base_harness.background_sessions(live)]
+    print(json.dumps(rows))
+
+
+@app.command
+def tell(pid: int, sender: str) -> None:
+    """Give a running session the message on stdin.
+
+    Args:
+        pid: The session's process, as `list` gives it.
+        sender: Who the message is from, as the session reads it.
+    """
+    session = next((s for s in base_harness.live_sessions() if s.pid == pid), None)
+    if session is None:
+        sys.exit(f"no session runs as process {pid}")
+    try:
+        base_harness.send(session, sys.stdin.read(), sender)
+    except base_harness.Unreachable as why:
+        sys.exit(f"{session.name or session.id} cannot be messaged: {why}")
+
+
+@app.command(name="open")
+def open_(name: str, dir: Path) -> None:
+    """Print the command line of an interactive session whose first message is stdin.
+
+    Args:
+        name: What the session is called.
+        dir: The directory it will be started in.
+    """
+    print(json.dumps({"argv": base_harness.interactive(name, sys.stdin.read()), "warning": base_harness.held_up(dir)}))
+
+
+@app.command(name="one-shot")
+def one_shot() -> None:
+    """Print the command line of a session that prints its answer to stdin and ends."""
+    print(json.dumps({"argv": base_harness.one_shot(sys.stdin.read())}))
+
+
+if __name__ == "__main__":
+    try:
+        app.cli(description=__doc__)
+    except subprocess.CalledProcessError as failed:
+        sys.exit(f"{' '.join(failed.cmd)} failed: {failed.stderr.strip()}")
