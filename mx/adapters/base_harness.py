@@ -288,11 +288,10 @@ def title(transcript: Path, entries: list[dict]) -> str:
 
 
 def resume_command(session: str) -> str:
-    """The command that resumes a session, the default's where no adapter has a transcript of it on this host; empty
-    where its adapter lists no sessions."""
+    """The command that resumes a session, the default's where no adapter has a transcript of it on this host."""
     owner = current() if session == session_id() else claimed(
         "transcript", lambda adapter: any(adapter.transcript_of(home, session) for home in adapter.homes()))
-    return owner.resume(session) if "sessions" in owner.IMPLEMENTS else ""
+    return owner.resume(session)
 
 
 def origin_session() -> str:

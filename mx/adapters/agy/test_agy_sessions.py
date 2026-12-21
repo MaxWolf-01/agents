@@ -205,3 +205,9 @@ def test_a_session_resumed_from_another_directory_still_runs_in_its_own(home: Pa
     agy.hook("PreInvocation")
     agy.runs(str(STATUS_LINE), {"conversation_id": FIRST, "cwd": str(home / "bank"), "agent_state": "idle"})
     assert {e["cwd"] for e in base_harness.read_transcript(transcript)} == {str(home / "lamp")}
+
+
+def test_a_payload_no_agy_hands_over_starts_no_session(home: Path) -> None:
+    payload = {"conversation_id": FIRST, "cwd": str(home / "lamp"), "agent_state": "working"}
+    subprocess.run([HERE / "agy_registry.py"], input=json.dumps(payload), text=True, check=True)
+    assert states() == {}

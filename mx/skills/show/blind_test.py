@@ -92,8 +92,8 @@ def check(data: object) -> list[str]:
 
 def page(data: dict, session: str) -> str:
     title = html.escape(f"{data['question']} · {data['title']}")
-    meta = (f' · session <button class="session" id="session" data-copy="{html.escape(command)}" '
-            f'title="copy the resume command">{html.escape(session[:8])}</button>') if session and (command := resume_command(session)) else ""
+    meta = (f' · session <button class="session" id="session" data-copy="{html.escape(resume_command(session))}" '
+            f'title="copy the resume command">{html.escape(session[:8])}</button>') if session else ""
     # JSON inside a <script>: a `</` in a sample would otherwise close the element early.
     embedded = json.dumps(data).replace("</", "<\\/")
     return (TEMPLATE.replace("{{TOKENS}}", TOKENS.read_text()).replace("{{TITLE}}", title)
