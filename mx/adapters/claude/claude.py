@@ -19,6 +19,8 @@ HOLDS = (
     "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "hook_event_name", "transcript_path", "stop_hook_active", "last_assistant_message", "PostToolUseFailure",
     "permissionDecision", "permissionDecisionReason", "hookSpecificOutput", "additionalContext",
     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT",
+    "cross-session-message", "custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart",
+    "claude --resume", "claude auto-mode",
 )
 # Files of Claude Code's outside this directory, where Claude Code looks for them.
 ELSEWHERE = ("hooks/hooks.json", ".claude-plugin/plugin.json")

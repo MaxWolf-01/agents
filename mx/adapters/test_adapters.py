@@ -27,19 +27,9 @@ NOT_YET_MOVED = {
     ("skills/model-runs/model-runs", "step_index"): "a-run-is-asked-for-by-what-it-needs",
     ("skills/model-runs/model-runs", "adapters/agy/"): "a-run-is-asked-for-by-what-it-needs",
     ("skills/model-runs/model-runs", ".gemini"): "a-run-is-asked-for-by-what-it-needs",
-    ("skills/show/blind_test.py", "CLAUDE_CODE_SESSION_ID"): "a-run-is-asked-for-by-what-it-needs",
     ("skills/dispatch/worker-claude.sh", "CLAUDE_CONFIG_DIR"): "dispatch-asks-the-adapter-for-its-worker",
     ("skills/dispatch/dispatch-ctl", "CLAUDE_CONFIG_DIR"): "dispatch-asks-the-adapter-for-its-worker",
     ("skills/dispatch/worker-agy.sh", ".gemini"): "dispatch-asks-the-adapter-for-its-worker",
-    ("skills/session-page/session_page.py", "CLAUDE_CONFIG_DIR"): "sessions-are-read-through-the-adapter",
-    ("skills/tracker/board.py", "CLAUDE_CONFIG_DIR"): "sessions-are-read-through-the-adapter",
-    ("skills/retro/auto_mode_critique.py", "CLAUDE_CONFIG_DIR"): "sessions-are-read-through-the-adapter",
-    ("skills/retro/retro_collect.py", "permissionDecision"): "sessions-are-read-through-the-adapter",
-    ("skills/retro/retro_collect.py", "CLAUDE_CONFIG_DIR"): "sessions-are-read-through-the-adapter",
-    ("skills/retro/retro_run.py", "CLAUDE_CONFIG_DIR"): "sessions-are-read-through-the-adapter",
-    ("skills/retro/SKILL.md", "CLAUDE_CONFIG_DIR"): "sessions-are-read-through-the-adapter",
-    ("skills/tracker/demo_tracker.py", "CLAUDE_CONFIG_DIR"): "sessions-are-read-through-the-adapter",
-    ("skills/show/PAGES.md", "CLAUDE_CODE_SESSION_ID"): "sessions-are-read-through-the-adapter",
     # An agy started in a Claude Code session inherits its variables; unset, a hook's session is agy's alone.
     ("hooks.json", "CLAUDE_CODE_SESSION_ID"): "agy's manifest keeps it",
     # The skill tells the orchestrator which models it may pick; nothing reads the pattern from there.
@@ -65,8 +55,9 @@ def is_python(path: Path) -> bool:
 
 
 def is_check(path: Path) -> bool:
-    """A test, a conftest, what a skill's checks share (`*_checks.py`, or a module that imports pytest), or a fixture."""
-    if path.name.startswith("test_") or path.name == "conftest.py" or path.stem.endswith("_checks") or "fixtures" in path.parts:
+    """A test, a conftest, what a skill's checks share (`*_checks.py`, or a module that imports pytest), or a fixture,
+    the demo tracker the board's checks render among them."""
+    if path.name.startswith("test_") or path.name in ("conftest.py", "demo_tracker.py") or path.stem.endswith("_checks") or "fixtures" in path.parts:
         return True
     return path.suffix == ".py" and "pytest" in imported(path)
 
