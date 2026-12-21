@@ -13,7 +13,7 @@ from base_harness import Call, Kind
 IMPLEMENTS = ("hook", "transcript")
 MODELS: tuple[str, ...] = ()  # none of its own: it is the default for every model no other adapter claims
 HOLDS = (
-    "hook_event_name", "transcript_path", "stop_hook_active", "last_assistant_message", "PostToolUseFailure",
+    "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "hook_event_name", "transcript_path", "stop_hook_active", "last_assistant_message", "PostToolUseFailure",
     "permissionDecision", "permissionDecisionReason", "hookSpecificOutput", "additionalContext",
     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT",
 )

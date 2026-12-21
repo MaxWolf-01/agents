@@ -23,15 +23,21 @@ HERE = Path(__file__).resolve().parent
 # or a process no other adapter claims.
 NAMES = ("claude", "agy", "pi")
 
+# Each operation, what it does, and the functions an adapter that implements it defines; `owns` and `owns_line`, by
+# which an adapter claims a payload or a transcript, every adapter but the default.
 OPERATIONS = {
-    "run": "start an unattended run of a model and read its result",
-    "hook": "read the payload a hook is handed as an Event, answer it, and say what a process knows of its session",
-    "transcript": "read a session's transcript as entries of the common shape (`transcripts.py`), and find it",
-    "sessions": "list the sessions on this host",
-    "install": "put mx's instructions and plugin where the base harness loads them",
-    "send": "give a live session a message",
-    "open": "start or resume an interactive session",
+    "run": ("start an unattended run of a model and read its result", ()),
+    "hook": ("read the payload a hook is handed as an Event, answer it, and say what a process knows of its session",
+             ("owns", "Event", "present", "is_it", "session_id", "print_mode", "home", "homes", "named_account",
+              "on_the_hub", "plugin_data")),
+    "transcript": ("read a session's transcript as entries of the common shape (`transcripts.py`), and find it",
+                   ("owns_line", "entries", "usage", "transcript_of", "homes")),
+    "sessions": ("list the sessions on this host", ()),
+    "install": ("put mx's instructions and plugin where the base harness loads them", ()),
+    "send": ("give a live session a message", ()),
+    "open": ("start or resume an interactive session", ()),
 }
+CLAIMS = ("owns", "owns_line")
 
 # What an event is to a hook, whatever the base harness calls it. `calls done` gives calls their results; an event
 # no hook tells apart by its kind has none.
@@ -193,5 +199,3 @@ def transcript_of(home: Path, session: str) -> Path | None:
 # Imported last: each adapter builds on what is defined above.
 sys.path[:0] = [str(HERE / name) for name in NAMES]
 ADAPTERS = {name: importlib.import_module(name) for name in NAMES}
-# The variable whatever starts a session names its account in, which the checks set.
-ACCOUNT_VARIABLE = ADAPTERS["claude"].ACCOUNT_VARIABLE

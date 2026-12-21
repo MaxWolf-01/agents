@@ -273,8 +273,7 @@ stage() { # <host> [setup-command]
     h=$1 cmd=${2:-}
     scratch=$(scratch_dir "$h")
     files=("$skill/dispatch-ctl" "$skill/run-worker.sh" "$skill/worker-claude.sh" "$skill/worker-agy.sh" "$skill/worker-prompt.md" "$model_runs" "$skill/../tracker/pre-commit")
-    adapter_files
-    stamp=$(cat "${files[@]}" "${interface[@]}" "${adapters[@]}" | sha256sum | cut -d' ' -f1)
+    stamp=$(cat "${files[@]}" | sha256sum | cut -d' ' -f1)
     # Staged as `setup`, which every later spawn there runs until another --setup-cmd.
     if [ -n "$cmd" ]; then
         staged=$(mktemp -d)
@@ -297,7 +296,7 @@ stage() { # <host> [setup-command]
     fi
     if is_here "$h"; then
         run mkdir -p "$scratch"
-        { copy_to "$h" "$scratch" "${files[@]}" && copy_adapters "$h" "$scratch"; } || die "copy into $scratch failed"
+        copy_to "$h" "$scratch" "${files[@]}" || die "copy into $scratch failed"
         run bash "$scratch/dispatch-ctl" init "$repo" "$base" "$repo_root" "$(dirname "$repo_root")" "$agent_top" "$agent_base" || die "init failed"
     else
         # A locked host fails here, before anything is written: its login lands in `/`.
@@ -306,31 +305,12 @@ stage() { # <host> [setup-command]
             [ $? -ne 3 ] || die "$h: $(locked_said "$h")"
             die "cannot reach $h"
         fi
-        { copy_to "$h" "$scratch" "${files[@]}" && copy_adapters "$h" "$scratch"; } || die "copy to $h:$scratch failed"
+        copy_to "$h" "$scratch" "${files[@]}" || die "copy to $h:$scratch failed"
         # The empty three take the host's defaults for its bare repos and worktree dir.
         run on_host "$h" bash "$scratch/dispatch-ctl" init "$repo" "$base" "" "" "" "$agent_base" || die "init on $h failed"
     fi
     # Last, so a staging that broke halfway is redone.
     printf '%s\n' "$stamp" | on_host "$h" tee "$scratch/stamp" > /dev/null
-}
-
-# Sets `interface` and `adapters`, the files `adapters/runs-on` needs, which dispatch-ctl asks the
-# base harness of a model.
-adapter_files() {
-    local dir=$skill/../../adapters each
-    interface=("$dir/base_harness.py" "$dir/transcripts.py" "$dir/runs-on") adapters=()
-    for each in "$dir"/*/; do
-        each=${each%/}
-        [ ! -f "$each/${each##*/}.py" ] || adapters+=("$each/${each##*/}.py")
-    done
-}
-
-copy_adapters() { # <host> <scratch>
-    local each
-    copy_to "$1" "$2/adapters" "${interface[@]}" || return 1
-    for each in "${adapters[@]}"; do
-        copy_to "$1" "$2/adapters/$(basename "$(dirname "$each")")" "$each" || return 1
-    done
 }
 
 # Adds <remote> for <url> in <top> where missing. One at another of the host's dispatch repos
@@ -660,6 +640,11 @@ ctl_on() { # <host> <dispatch-ctl args...>
     env=()
     [ -n "${DISPATCH_PERMISSION_MODE:-}" ] && env+=("DISPATCH_PERMISSION_MODE=$DISPATCH_PERMISSION_MODE")
     [ -n "${DISPATCH_EFFORT:-}" ] && env+=("DISPATCH_EFFORT=$DISPATCH_EFFORT")
+    if [ "$sub" = spawn ] || [ "$sub" = resume ]; then
+        case ${3:-} in -*|"") die "$sub takes the model right after the slug: dispatch ctl $sub $2 <model>" ;; esac
+        harness=$("$skill/../../adapters/runs-on" "$3") || die "adapters/runs-on did not name the base harness of $3"
+        env+=("DISPATCH_HARNESS=$harness")
+    fi
     # Copied as runner-<slug>, so it can replace no scratch-dir file (the manifest, say) and no
     # other ticket's runner; dispatch-ctl gets the name and finds it beside itself.
     if [ -n "$carries" ] && [ -n "${DISPATCH_RUNNER:-}" ]; then

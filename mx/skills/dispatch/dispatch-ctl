@@ -36,7 +36,7 @@
 #                 nothing touched: the worktree holds a repo no spawn cut or
 #                 an uncommitted change; --force deletes them.
 # init, bare      `dispatch`'s staging.
-# A host needs git, tmux, jq, uv; init also curl, and spawn a logged-in claude; a
+# A host needs git, tmux and jq; init also curl, and spawn a logged-in claude; a
 # model on agy (`adapters/runs-on`) needs it logged in, on an isolated host, or exits 1.
 #
 # Env:
@@ -390,14 +390,11 @@ hand_slot() {
         echo "dispatch-ctl: the slot did not pass to $run_id's runner, so its run goes uncounted" >&2
 }
 
-# Sets `harness`, the base harness <model> runs on, and loads its side of the worker
-# (worker-<harness>.sh), or exits 1 naming what this host lacks for it.
-harness_of() { # <model>
-    "$here/adapters/runs-on" "$1" || die "adapters/runs-on, staged beside dispatch-ctl, did not name the base harness of $1"
-}
-
+# Sets `harness`, the base harness <model> runs on as `dispatch ctl` found it, and loads its side
+# of the worker (worker-<harness>.sh), or exits 1 naming what this host lacks for it.
 use_harness() { # <model>
-    harness=$(harness_of "$1") || exit 1
+    harness=${DISPATCH_HARNESS:-}
+    [ -n "$harness" ] || die "DISPATCH_HARNESS is unset; \`dispatch ctl\` sets it to the base harness of $1 on every spawn and resume"
     # shellcheck source=worker-claude.sh
     source "$here/worker-$harness.sh"
     local why
@@ -491,8 +488,7 @@ resume() {
     # The session id is the spawning harness's, so with no DISPATCH_RUNNER the run's runner resumes it,
     # and only a model of the base harness it ran on can.
     [ -n "${DISPATCH_RUNNER:-}" ] || runner=$run_runner
-    ran_on=$(harness_of "$2") || exit 1
-    [ "$ran_on" = "$run_harness" ] ||
+    [ "${DISPATCH_HARNESS:-}" = "$run_harness" ] ||
         die "$name ran on $run_harness, whose conversation $2 cannot resume; resume it on a model $run_harness runs, or spawn afresh"
     # Empty for a round started before the manifest recorded efforts: it ran at a spawn's default.
     effort=${effort:-$run_effort}

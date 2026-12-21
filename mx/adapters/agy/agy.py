@@ -20,7 +20,7 @@ HOLDS = (
     "conversationId", "rootConversationId", "transcriptPath", "lastUserInput", "invocationNum",
     "terminationReason", "toolCall", "overwriteResult", "injectSteps", "terminationBehavior", "PreInvocation",
     "PostInvocation", "PLANNER_RESPONSE", "USER_INPUT", "step_index", "ANTIGRAVITY_CONVERSATION_ID",
-    "ANTIGRAVITY_SOURCE_METADATA", "transcript_full.jsonl", "antigravity-cli",
+    "ANTIGRAVITY_SOURCE_METADATA", "transcript_full.jsonl", "antigravity-cli", ".gemini", ".system_generated",
 )
 # Files of agy's outside this directory, where agy looks for them.
 ELSEWHERE = ("hooks.json", ".antigravity-plugin/plugin.json")

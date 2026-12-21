@@ -24,6 +24,8 @@ SESSION = "e5ca76dc-3093-419b-aa93-b8eb8f35811f"  # the session the worked examp
 # the sessions the hooks leave alone are marked in the environment, and the suite runs in one of
 # them whenever a dispatched worker verifies its branch
 UNATTENDED = ("DISPATCH_WORKLOG", "CLAUDE_CODE_SESSION_ATTENDED")
+# What max's `claude` wrapper names the account a session runs on in.
+ACCOUNT_VARIABLE = "CLAUDE_ACCOUNT"
 
 # The worked example's transcript ends with record 4's Write call, after the last prompt: that
 # turn wrote its record. A prompt after it, with the records last touched before it, is a turn

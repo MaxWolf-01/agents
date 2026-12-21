@@ -61,7 +61,7 @@ from markdown_it.token import Token
 sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "tracker"), str(Path(__file__).resolve().parents[2] / "adapters")]
 import tracker  # noqa: E402  finds the agent repo a session's directory is in, as `tracker root` does
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
-from base_harness import ACCOUNT_VARIABLE, home as account, homes, named_account, print_mode, read_transcript, session_id  # noqa: E402, F401  where the session's directory sits, whose it is, and its transcript's entries
+from base_harness import home as account, homes, named_account, print_mode, read_transcript, session_id  # noqa: E402, F401  where the session's directory sits, whose it is, and its transcript's entries
 from transcripts import WRITES  # noqa: E402
 from steps import Spent, Step, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
