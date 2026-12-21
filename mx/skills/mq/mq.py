@@ -9,7 +9,7 @@ Each target branch has one queue. Requests into one target land one at a time, i
 
 In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The check then runs in that worktree, on the exact tree the target would point at. A green check moves the target from that tip to the new commit. A tip that moved in the meantime sends the request round again on the new tip.
 
-Every checkout that has the target out then follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
+Every checkout that has the target out then follows it to the new commit and keeps its uncommitted changes. A checkout whose index another git holds the lock on follows once that git lets go, waiting at most --lock-wait. A checkout with an uncommitted change to a file the new commits also changed, or whose lock is still held after the wait, is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change or lock is out of the way.
 
 The landed commit's id goes to stdout, progress and refusals to stderr.
 
@@ -43,14 +43,17 @@ Examples:
     mq commit --into master --build 'make release-commit' --check 'make check test'
 """
 
+import ctypes
 import fcntl
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -63,6 +66,8 @@ import tyro
 
 EXIT = {"landed": 0, "refused": 1, "conflict": 3, "red": 4}
 TAIL = 30
+# From <sys/inotify.h>: a name in the watched directory was removed, or renamed away.
+IN_DELETE, IN_MOVED_FROM = 0x200, 0x40
 
 
 @dataclass
@@ -77,6 +82,9 @@ class Merge:
 
     check: str = ""
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
+
+    lock_wait: float = 10
+    """Seconds to wait, per checkout, for another git to let go of that checkout's index lock before the checkout follows the target. A lock still there after that leaves the checkout on the old tip, as a local change in the way would."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -94,6 +102,9 @@ class Commit:
 
     check: str = ""
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
+
+    lock_wait: float = 10
+    """Seconds to wait, per checkout, for another git to let go of that checkout's index lock before the checkout follows the target. A lock still there after that leaves the checkout on the old tip, as a local change in the way would."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -129,7 +140,7 @@ def main(args: "Merge | Commit | Status") -> int:
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
         else:
             what, candidate = args.build, building(args.build, args.into)
-        result = land(args.into, what, candidate, args.check)
+        result = land(args.into, what, candidate, args.check, args.lock_wait)
     except Outcome as refusal:
         result = refusal
     report(result)
@@ -197,7 +208,7 @@ def building(command: str, target: str) -> Candidate:
     return build
 
 
-def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
+def land(target: str, what: str, candidate: Candidate, check: str, lock_wait: float) -> Outcome:
     ref = f"refs/heads/{target}"
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     if common.returncode or git("rev-parse", "--verify", "-q", ref).returncode:
@@ -229,7 +240,7 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
         finally:
             git("worktree", "remove", "--force", str(tree))
             shutil.rmtree(scratch)
-        followed, left = follow(ref, tip, new)
+        followed, left = follow(ref, tip, new, lock_wait)
         return Outcome("landed", target, commit=new, followed=followed, left=left)
 
 
@@ -332,24 +343,63 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def follow(ref: str, old: str, new: str) -> tuple[list[str], list[dict[str, str]]]:
+def follow(ref: str, old: str, new: str, lock_wait: float) -> tuple[list[str], list[dict[str, str]]]:
     followed, left = [], []
     for entry in must("worktree", "list", "--porcelain", "-z").split("\0\0"):
         fields = dict(line.partition(" ")[::2] for line in entry.split("\0"))
         checkout = fields.get("worktree", "")
         if fields.get("branch") != ref or not Path(checkout).is_dir():
             continue
-        # A two-tree read-tree moves the index and the files from old to new as a checkout of new would, and touches
-        # nothing where a local change is in the way. Unlike a checkout it trusts the index's timestamps, so they are
-        # refreshed first: a file rewritten with the content it had is no local change.
-        git("update-index", "-q", "--refresh", cwd=checkout)
-        moved = git("read-tree", "-m", "-u", old, new, cwd=checkout)
-        if moved.returncode:
-            must("update-ref", "--no-deref", "-m", f"mq: left on {old}, local changes in the way of {new}", "HEAD", old, cwd=checkout)
-            left.append({"checkout": checkout, "at": old, "why": " ".join(moved.stderr.split()).rstrip(".")})
+        why = move(checkout, old, new, lock_wait)
+        if why:
+            must("update-ref", "--no-deref", "-m", f"mq: left on {old}, {why}", "HEAD", old, cwd=checkout)
+            left.append({"checkout": checkout, "at": old, "why": why})
         else:
             followed.append(checkout)
     return followed, left
+
+
+def move(checkout: str, old: str, new: str, lock_wait: float) -> str:
+    """Moves the checkout's index and files from old to new, and says why not where it did not, else returns ""."""
+    lock = Path(must("rev-parse", "--path-format=absolute", "--git-path", "index.lock", cwd=checkout))
+    deadline = time.monotonic() + lock_wait
+    while True:
+        # A two-tree read-tree moves the index and the files from old to new as a checkout of new would, and touches
+        # nothing where a local change is in the way. Unlike a checkout it trusts the index's timestamps, so they are
+        # refreshed first: a file rewritten with the content it had is no local change. Each fails naming the lock
+        # where another git holds it, and the refresh exits 1 on a real change, which the read-tree then meets.
+        attempt = git("update-index", "--refresh", cwd=checkout)
+        if str(lock) not in attempt.stderr:
+            attempt = git("read-tree", "-m", "-u", old, new, cwd=checkout)
+        if str(lock) not in attempt.stderr:
+            return " ".join(attempt.stderr.split()).rstrip(".") if attempt.returncode else ""
+        say(f"waiting up to {lock_wait:g}s for another git to let go of {lock} before {checkout} follows")
+        if not gone(lock, deadline):
+            return f"{lock} was still there after {lock_wait:g}s: another git holds it, or one that crashed left it behind"
+
+
+def gone(path: Path, deadline: float) -> bool:
+    """Whether the path is gone by the deadline, a time.monotonic() value. Linux tells of its removal through inotify;
+    elsewhere the path is looked at every tenth of a second, the clock standing in for the event the platform lacks."""
+    if sys.platform != "linux":
+        while path.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        return not path.exists()
+    libc = ctypes.CDLL(None, use_errno=True)
+    notices = libc.inotify_init1(os.O_CLOEXEC)
+    if notices < 0:
+        raise OSError(ctypes.get_errno(), "inotify_init1")
+    try:
+        if libc.inotify_add_watch(notices, bytes(path.parent), IN_DELETE | IN_MOVED_FROM) < 0:
+            raise OSError(ctypes.get_errno(), f"inotify_add_watch {path.parent}")
+        while path.exists():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([notices], [], [], remaining)[0]:
+                return False
+            os.read(notices, 4096)
+        return True
+    finally:
+        os.close(notices)
 
 
 def default_check(tree: Path) -> str:

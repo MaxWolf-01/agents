@@ -5,6 +5,7 @@ import os
 import shutil
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -233,6 +234,39 @@ def test_a_checkout_with_a_change_in_the_merges_way_stays_on_the_old_tip_untouch
     assert git(repo, "status", "--porcelain", "--branch") == "## HEAD (no branch)\n M base.txt"
     assert git(repo, "rev-parse", "HEAD") == before
     assert str(repo) in run.stderr and "base.txt" in run.stderr
+
+
+def test_a_checkout_whose_index_another_git_holds_follows_once_that_git_lets_go(repo: Path) -> None:
+    tip = branch(repo, "feature", "base.txt")
+    lock = repo / ".git/index.lock"
+    lock.touch()
+
+    run = start(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+    assert str(lock) in until(run, "waiting")
+    lock.unlink()
+
+    assert finish(run) == 0
+    assert json.loads(run.stdout.read())["followed"] == [str(repo)]
+    assert git(repo, "rev-parse", "HEAD^2") == tip
+    assert git(repo, "status", "--porcelain", "--branch") == "## master"
+
+
+def test_a_lock_nobody_lets_go_of_leaves_the_checkout_on_the_old_tip_once_the_wait_is_up(repo: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    before = git(repo, "rev-parse", "master")
+    lock = repo / ".git/index.lock"
+    lock.touch()
+
+    run = start(repo, "merge", "feature", "--into", "master", "--check", "true", "--lock-wait", "0.5", "--json")
+    until(run, "waiting")
+    waited_from = time.monotonic()
+    code = finish(run)
+    waited = time.monotonic() - waited_from
+
+    assert code == 0 and waited < 0.5 + 2
+    assert [(left["checkout"], left["at"]) for left in json.loads(run.stdout.read())["left"]] == [(str(repo), before)]
+    assert git(repo, "rev-parse", "HEAD") == before
+    assert lock.exists(), "a lock is git's to remove, never mq's"
 
 
 def test_another_sessions_merge_in_progress_in_the_shared_checkout_is_still_there_afterwards(repo: Path) -> None:
