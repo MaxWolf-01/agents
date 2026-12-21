@@ -78,7 +78,7 @@ def test_every_profile_that_holds_a_session_is_read_and_its_registry_watched(pro
     assert sorted(homes) == [profile, work]
     assert {(s.id, s.home, s.transcript) for home in homes for s in base_harness.recorded_sessions(home)} == {
         (RUNNING, profile, here), (ENDED, work, there)}
-    assert base_harness.own_homes() == [profile]
+    assert base_harness.own_homes() == [profile, tmp_path / "state" / "mx"]
     assert {profile / "sessions", work / "sessions"} <= set(base_harness.registries())
 
 
