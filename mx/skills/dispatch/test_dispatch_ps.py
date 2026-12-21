@@ -23,9 +23,10 @@ import os
 import pwd
 import re
 import shutil
+import signal
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,7 @@ exit "$(cat "$here/ssh-answers/$host.rc" 2>/dev/null || echo 0)"
 
 
 @pytest.fixture
-def tmux(tmp_path: Path) -> Iterator[dict[str, str]]:
+def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str]]:
     """The environment every command here runs in: a tmux server of its own.
 
     $TMUX names the server of the pane the checks run in, and beats TMUX_TMPDIR, so it goes. The
@@ -75,6 +76,7 @@ def tmux(tmp_path: Path) -> Iterator[dict[str, str]]:
     yield env
     subprocess.run(["tmux", "-S", str(sockets / f"tmux-{os.getuid()}" / "default"), "kill-server"],
                    capture_output=True)
+    awaited("tmux", kill=True, within=10)  # the server and its panes, which end on its kill but after it returns
     shutil.rmtree(sockets, ignore_errors=True)
 
 
@@ -116,7 +118,17 @@ def running(d: Path, run: str) -> subprocess.Popen:
     """A live runner for <run>, as probe finds one: a process whose command line is the runner's."""
     runner = d / "run-worker.sh"
     runner.write_text("#!/usr/bin/env bash\nsleep 30\n")
-    return subprocess.Popen(["bash", str(runner), "prompt", "slug", "opus", run])
+    return Runner(["bash", str(runner), "prompt", "slug", "opus", run], process_group=0)
+
+
+class Runner(subprocess.Popen):
+    """Killed with its process group, so the sleep it waits on goes with it."""
+
+    def kill(self) -> None:
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 # --- the host's side: dispatch-ps --------------------------------------------
@@ -741,12 +753,15 @@ def follow(tmux: dict[str, str]) -> Iterator:
         return started[-1]
 
     yield start
-    for f in started:
-        f.stop()
-        try:
-            os.killpg(f.proc.pid, 9)
-        except ProcessLookupError:
-            pass
+    try:
+        for f in started:
+            f.stop()
+    finally:
+        for f in started:
+            try:
+                os.killpg(f.proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def remote(home: Path, name: str) -> Path:

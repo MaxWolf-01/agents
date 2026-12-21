@@ -1,3 +1,8 @@
+## 1.0.184
+
+- A test run leaves no process behind
+  Every test run the Makefile starts (test, test-affected, test-full-path, coverage, check, and so each release) now runs in a PID namespace of its own (bubblewrap, --die-with-parent) under a 2 GiB limit on any file it writes, so whatever it started ends with it, however it ends. The root conftest.py adds a leak check: a test that leaves a process it started still running fails, names the process, and has it killed; it finds them under the test process and by an environment mark an orphan keeps. The 33 tests that leaked are fixed, each by waiting for or ending what its command under test started; two checks that drive `systemctl --user` run outside the namespace in a stage of their own. The testing and project-setup skills say so.
+
 ## 1.0.183
 
 - feat(clean-s2t): /mx:clean-s2t turns a dictated draft into a sendable message

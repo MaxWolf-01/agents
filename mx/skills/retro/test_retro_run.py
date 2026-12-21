@@ -543,7 +543,8 @@ def test_the_periods_sessions_are_batched_a_project_together_and_the_older_sampl
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc, and the parent-death signal is Linux's")
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL], ids=["stopped", "killed"])
 def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
-        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, sig: signal.Signals) -> None:
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, sig: signal.Signals,
+        awaited: Callable[..., None]) -> None:
     monkeypatch.setenv("STUB_HANG", "1")
     pids = stub / "read fresh.pids"
     run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
@@ -558,6 +559,7 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
         if sig == signal.SIGTERM:  # a stopped run waits for its stage, which takes a second to end
             assert not any(map(alive, started)), "the stage's model run and its child ended before the run did"
         assert eventually(lambda: not any(map(alive, started))), "the stage's model run and its child ended with the run"
+        awaited("model-runs run", within=10)  # which ran between the run and the stage's model run, and ends on its own
     finally:
         run.kill()
         for pid in filter(alive, started):
