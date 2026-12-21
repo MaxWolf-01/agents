@@ -16,7 +16,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Literal, Protocol
 
-from transcripts import SHELLS, WRITES, from_the_end, parsed
+from transcripts import SHELLS, WRITES, from_the_end, loaded, parsed
 
 HERE = Path(__file__).resolve().parent
 # Every adapter, by the name of its directory. The first is the default: the one for a model, a payload, a transcript
@@ -28,11 +28,14 @@ NAMES = ("claude", "agy", "pi")
 OPERATIONS = {
     "run": ("start an unattended run of a model and read its result", ()),
     "hook": ("read the payload a hook is handed as an Event, answer it, and say what a process knows of its session",
-             ("owns", "Event", "present", "is_it", "session_id", "print_mode", "home", "homes", "named_account",
+             ("owns", "Event", "present", "is_it", "session_id", "print_mode", "home", "homes", "account_of", "named_account",
               "on_the_hub", "plugin_data")),
     "transcript": ("read a session's transcript as entries of the common shape (`transcripts.py`), and find it",
                    ("owns_line", "entries", "usage", "transcript_of", "homes")),
-    "sessions": ("list the sessions on this host", ()),
+    "sessions": ("list the sessions on this host, the running and the recorded, with the command that resumes each",
+                 ("home", "homes", "recorded", "registry", "live", "title", "transcript_of", "resume")),
+    "permissions": ("say what the sessions of a home may do unasked, and judge rules proposed for them",
+                    ("homes", "permissions", "critique")),
     "install": ("put mx's instructions and plugin where the base harness loads them", ()),
     "send": ("give a live session a message", ()),
     "open": ("start or resume an interactive session", ()),
@@ -85,6 +88,29 @@ class Event(Protocol):
         the user alone, or why a call is refused. Prints nothing where there is nothing to say."""
 
 
+# What a running session is doing: a turn, something it started in the background with its turn over, waiting on the user
+# in its terminal, or nothing.
+State = Literal["busy", "background", "waiting", "idle"]
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    home: Path  # the directory its `session-pages/` is in
+    transcript: Path | None  # None for a running session that has written none yet
+    resume: str  # the command that resumes it
+
+
+@dataclass(frozen=True)
+class LiveSession(Session):
+    """A session a running process holds; one resumed in a second process is held twice."""
+
+    pid: int
+    name: str  # its short name; empty where it has none
+    state: State
+    updated: float  # when its registry entry last changed, comparable within one base harness
+
+
 def for_model(model: str) -> str:
     """The base harness `model` runs on."""
     return next((name for name, adapter in ADAPTERS.items() if any(fnmatch(model, p) for p in adapter.MODELS)), NAMES[0])
@@ -100,6 +126,11 @@ def claimed(operation: str, claims) -> object:
     default."""
     default, *others = implementing(operation)
     return next((adapter for adapter in others if claims(adapter)), default)
+
+
+def holding(operation: str, home: Path) -> object:
+    """The adapter that implements `operation` and has `home` among its homes."""
+    return claimed(operation, lambda adapter: home in adapter.homes())
 
 
 # ---- hook ---------------------------------------------------------------------
@@ -158,6 +189,11 @@ def homes() -> list[Path]:
     return [home(), *(place for adapter in implementing("hook") for place in adapter.homes())]
 
 
+def account_of(home: Path) -> str:
+    """The account whose sessions `home` holds, as the user names it; empty where it names none."""
+    return holding("hook", home).account_of(home)
+
+
 def named_account() -> str:
     """The account whatever started the session names; empty where nothing says."""
     return current().named_account()
@@ -178,7 +214,7 @@ def plugin_data() -> Path | None:
 
 def read_transcript(transcript: Path) -> list[dict]:
     """The transcript's entries, in the common shape."""
-    lines = parsed(transcript.read_text().splitlines())
+    lines = parsed(transcript.read_text(errors="replace").splitlines())
     return claimed("transcript", lambda adapter: bool(lines) and adapter.owns_line(lines[0])).entries(lines)
 
 
@@ -193,7 +229,74 @@ def context_tokens(transcript: Path) -> int | None:
 
 def transcript_of(home: Path, session: str) -> Path | None:
     """The transcript of a session whose `session-pages/` is in `home`; None where there is none."""
-    return claimed("transcript", lambda adapter: home in adapter.homes()).transcript_of(home, session)
+    return holding("transcript", home).transcript_of(home, session)
+
+
+# ---- sessions -----------------------------------------------------------------
+
+
+def recorded_sessions(home: Path) -> Iterator[Session]:
+    """Every session under `home`, running or ended, once per transcript it wrote."""
+    return holding("sessions", home).recorded(home)
+
+
+def recording_homes() -> list[Path]:
+    """Every home on this host a session is recorded under."""
+    return [home for _, home in session_homes() if next(recorded_sessions(home), None)]
+
+
+def own_homes() -> list[Path]:
+    """The home each base harness would give a session started from this process."""
+    return [adapter.home() for adapter in implementing("sessions")]
+
+
+def registries() -> list[Path]:
+    """The directories that hold a file per running session's process, whose changes say that `live_sessions` changed,
+    but for a process that died and left its file."""
+    return [adapter.registry(home) for adapter, home in session_homes()]
+
+
+def live_sessions() -> list[LiveSession]:
+    return [session for adapter, home in session_homes() for session in adapter.live(home)]
+
+
+def session_homes() -> list[tuple[object, Path]]:
+    """Every home on this host whose sessions an adapter lists, each once, with that adapter."""
+    return [(adapter, home) for adapter in implementing("sessions") for home in dict.fromkeys(adapter.homes())]
+
+
+def title(transcript: Path, entries: list[dict]) -> str:
+    """The title the base harness keeps for the session of `transcript`, whose entries these are; empty where it has
+    none yet."""
+    with transcript.open(errors="replace") as lines:
+        first = next(loaded(lines), {})
+    return claimed("sessions", lambda adapter: adapter.owns_line(first)).title(transcript, entries)
+
+
+def resume_command(session: str) -> str:
+    """The command that resumes a session, the default's where no adapter has a transcript of it on this host."""
+    return claimed("sessions", lambda adapter: any(adapter.transcript_of(home, session) for home in adapter.homes())).resume(session)
+
+
+def origin_session() -> str:
+    """The session the reader of a page made here goes back to: the one that started this subagent, else this one."""
+    return os.environ.get("MX_ORIGIN_SESSION") or session_id()
+
+
+# ---- permissions --------------------------------------------------------------
+
+
+def permissions(home: Path, cwd: Path) -> dict[str, str]:
+    """What the sessions of `home` may do unasked, as files, each by its name; none where its base harness says nothing.
+    `cwd` is a directory of no project."""
+    adapter = holding("hook", home)
+    return adapter.permissions(home, cwd) if "permissions" in adapter.IMPLEMENTS else {}
+
+
+def critique(proposed: dict[str, list[str]]) -> tuple[bool, str]:
+    """What the base harness finds of the rules proposed for its automatic classifier, by section; or False, and why it
+    found nothing."""
+    return implementing("permissions")[0].critique(proposed)
 
 
 # Imported last: each adapter builds on what is defined above.
