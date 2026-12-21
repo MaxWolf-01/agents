@@ -5,8 +5,7 @@
 # ///
 """Render a session directory and its transcript into the session page, `index.html` in that directory.
 
-The directory is `session-pages/<session-id>/` under the Claude Code profile's directory, the one
-the session's claude reads its config from (`account()`), outside every checkout: a copy of it
+The directory is `session-pages/<session-id>/` under `base_harness.home`, outside every checkout: a copy of it
 pulled from another host never stands in the way of a `git pull` there. It holds `session.md`, one
 `turns/NN.md` per turn the agent recorded and one `turns/chat-<time>.md` per turn the Stop hook
 recorded from a chat reply, in the shape RULES.md gives them; `previous`, which the handoff skill's
@@ -14,7 +13,7 @@ recorded from a chat reply, in the shape RULES.md gives them; `previous`, which 
 (`FORKED_FROM`), where the session forks a copy pulled from another host; `agent-repo`, the
 agent repo whose `sessions/` the SessionEnd hook commits the records into, from which a record's
 paths are read; and `account`, a file naming the account whose token the session runs on, where
-whatever started claude named it (`note_account`). A directory inside an agent repo's `sessions/`,
+whatever started the session named it (`note_account`). A directory inside an agent repo's `sessions/`,
 as that commit leaves it, reads the same without `agent-repo`, and names no account. Any of the
 records may be missing: a session's first turns are often chat turns alone, and `session.md` comes
 with the first record. The page shows the
@@ -61,8 +60,11 @@ from markdown_it.token import Token
 sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "tracker"), str(Path(__file__).resolve().parents[2] / "adapters")]
 import tracker  # noqa: E402  finds the agent repo a session's directory is in, as `tracker root` does
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
-from base_harness import home as account, homes, named_account, print_mode, read_transcript, session_id  # noqa: E402, F401  where the session's directory sits, whose it is, and its transcript's entries
-from transcripts import WRITES  # noqa: E402
+from base_harness import (  # noqa: E402  where the session's directory sits, whose it is, and its transcript's entries
+    account_of, home as account, homes, live_sessions, named_account, origin_session, print_mode, read_transcript, resume_command, session_id,
+    title as kept_title,
+)
+from transcripts import WRITES, flat  # noqa: E402
 from steps import Spent, Step, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
@@ -116,10 +118,10 @@ TOKENS = HERE.parent / "show" / "house-style" / "tokens.css"
 
 
 CLI = """Make the directory this session's records go in, where it is not there yet, and print it:
-`session-pages/<session-id>` under the Claude Code profile's directory ($CLAUDE_CONFIG_DIR, or
-~/.claude), and for an Antigravity session under ~/.local/state/mx, the same from every directory
-the session works in. A new one is tied to the agent repo of the project the working directory
-is in, where the records are committed as the session ends, or under Antigravity as each turn does.
+`session-pages/<session-id>` under the directory of the account the session runs on, or, for a base
+harness that keeps none per account, under ~/.local/state/mx, the same from every directory the
+session works in. A new one is tied to the agent repo of the project the working directory
+is in, where the records are committed as the session ends, or as each turn does.
 
 A second line says where the next turn record goes, how many are written, and whether session.md
 is written yet.
@@ -131,6 +133,7 @@ Examples:
 
     session-page
     session-page --id
+    session-page --resume
 """
 
 
@@ -138,14 +141,18 @@ Examples:
 class Args:
     id: bool = False
     """Print the session's id alone, and make nothing."""
+    resume: bool = False
+    """Print the id of the session a page made here names, and on the next line the command that resumes it, and make nothing. In a subagent that is the session $MX_ORIGIN_SESSION names, the one that started it."""
 
 
 def main() -> None:
     import tyro
 
     args = tyro.cli(Args, description=CLI)
-    if not (session := session_id()):
-        sys.exit("no session id: run it inside a Claude Code or Antigravity session")
+    if not (session := origin_session() if args.resume else session_id()):
+        sys.exit("no session id: run it inside a session")
+    if args.resume:
+        return print(f"{session}\n{resume_command(session)}")
     if args.id:
         return print(session)
     if (directory := make_session_directory(Path.cwd(), session)) is None:
@@ -187,17 +194,13 @@ def note_account(directory: Path) -> None:
 
 def account_name(directory: Path) -> str:
     """The account `directory`'s session runs on, as the bar names it: the one
-    `note_account` recorded, else the one the directory sits under, `personal` for ~/.claude and
-    `<x>` for ~/.claude-<x>. Empty for a directory under neither (a session's directory still in
-    its agent repo)."""
+    `note_account` recorded, else the one the directory sits under. Empty for a directory under none
+    (a session's directory still in its agent repo)."""
     try:
         return (directory / ACCOUNT).read_text().strip()
     except FileNotFoundError:
         pass
-    if directory.parent.name != PAGES:
-        return ""
-    held = directory.parent.parent.name
-    return "personal" if held == ".claude" else held.removeprefix(".claude-") if held.startswith(".claude-") else ""
+    return account_of(directory.parent.parent) if directory.parent.name == PAGES else ""
 
 
 def make_session_directory(cwd: Path, session: str) -> Path | None:
@@ -266,8 +269,8 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     is entries the transcript does not hold yet, read as though it ended on them: Claude Code writes
     a tool call there only after the call's PostToolUse hooks have run.
 
-    Where there is no `session.md` yet, the title is the one Claude Code keeps for the session
-    (`claude_title`); where it names no `repo`, the repo is the directory the session started
+    Where there is no `session.md` yet, the title is the one the base harness keeps for the session;
+    where it names no `repo`, the repo is the directory the session started
     in.
 
     Raises RecordError where a record does not parse.
@@ -306,7 +309,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         id=session,
         name=registered_name(session),
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
-        title=title or claude_title(entries) or f"session {session[:8]}",
+        title=title or kept_title(transcript, entries) or f"session {session[:8]}",
         turns=tuple(paired[t.path] for t in turns),
         chats=tuple(paired[c.path] for c in chats),
         settled=settled,
@@ -421,19 +424,9 @@ def neighbourhoods(directory: Path) -> list[Path]:
 
 
 def registered_name(session: str) -> str:
-    """The session's short name (the `agents-46` kind Claude Code shows), from its entry in Claude
-    Code's session registry, one `sessions/<pid>.json` per running process under the config
-    directory. A session resumed in two processes has two entries; the one updated last names it.
-    Empty where no entry is the session's."""
-    registry = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "sessions"
-    named = []
-    for path in registry.glob("*.json"):
-        try:
-            entry = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue  # an entry half written, or gone between the glob and the read
-        if isinstance(entry, dict) and entry.get("sessionId") == session and entry.get("name"):
-            named.append((entry.get("updatedAt") or 0, str(entry["name"])))
+    """The session's short name (the `agents-46` kind), while a process holds it: of two processes that do, the one
+    updated last names it. Empty where none does."""
+    named = [(s.updated, s.name) for s in live_sessions() if s.id == session and s.name]
     return max(named)[1] if named else ""
 
 
@@ -572,9 +565,9 @@ class Link:
 
 @dataclass(frozen=True)
 class Sent:
-    """A message another Claude session sent into this one."""
+    """A message another session sent into this one."""
 
-    name: str  # the sender's `from-name`, as Claude Code labels it
+    name: str  # the sender's
     text: str
 
 
@@ -655,10 +648,10 @@ class Session:
 
     id: str
     repo: Path  # the repo the session runs in, named in the bar
-    title: str  # session.md's H1, or Claude Code's title for the session where there is no session.md
+    title: str  # session.md's H1, or the base harness's title for the session where there is no session.md
     root: Path  # the repo root the directory sits under, which a record's paths are from
     directory: Path  # the session's own, which holds its records
-    name: str = ""  # its short name in Claude Code's session registry; empty where it has no entry
+    name: str = ""  # its short name; empty where it has none, or no longer runs
     turns: tuple[Turn, ...] = ()
     chats: tuple[Chat, ...] = ()  # oldest first
     settled: dict[str, Settled] = field(default_factory=dict)  # by question or to-do tag; the rest are open
@@ -1258,27 +1251,7 @@ def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: t
 # ---- reading the transcript -------------------------------------------------
 
 # What Claude Code writes as a user entry or a queued command that the user never typed.
-NOT_SAID = re.compile(r"\s*(<(task-notification|agent-message|cross-session-message|local-command-\w+|system-reminder|bash-input|bash-stdout|bash-stderr)\b|\[Request interrupted by user)")
-
-
-# How a prompt another session sent opens: the line Claude Code heads one with where it starts a
-# turn, none where it was queued mid-turn.
-SENT = re.compile(r"\s*(?:Another Claude session sent a message:\s*)?<cross-session-message\b")
-
-# How Claude Code wraps a message another session sent into this one: its attributes, its text.
-# One prompt can carry several.
-PEER = re.compile(r"<cross-session-message\b([^>]*)>\n?(.*?)(?:\n?</cross-session-message>|$)", re.S)
-
-
-def claude_title(entries: list[dict]) -> str:
-    """The title Claude Code keeps for the session: the last one a `/rename` gave it, else the last
-    one it generated. Empty where it has neither yet. The dotfiles' container hub reads the same
-    two, for its rail."""
-    for kind, key in (("custom-title", "customTitle"), ("ai-title", "aiTitle")):
-        if titles := [str(e[key]) for e in entries if e.get("type") == kind and e.get(key)]:
-            return titles[-1]
-    return ""
-
+NOT_SAID = re.compile(r"\s*(<(task-notification|agent-message|local-command-\w+|system-reminder|bash-input|bash-stdout|bash-stderr)\b|\[Request interrupted by user)")
 
 def started_in(entries: list[dict]) -> Path | None:
     """The directory the session started in, as its first entry that carries one has it."""
@@ -1295,9 +1268,8 @@ def said(entries: list[dict]) -> list[tuple[datetime, str]]:
 
 def sent(entries: list[dict]) -> list[tuple[datetime, Sent]]:
     """What other sessions sent into this one, with when, oldest first."""
-    return sorted(((when, Sent(name(m.group(1)), m.group(2))) for when, _, content in prompts(entries)
-                   if SENT.match(text := flat(content)) for m in PEER.finditer(text)),
-                  key=lambda s: s[0])
+    return sorted(((when, Sent(peer["name"] or "another session", peer["text"])) for when, origin, peers in prompts(entries)
+                   if origin == "peers" for peer in peers), key=lambda s: s[0])
 
 
 def prompted(entry: dict) -> bool:
@@ -1317,7 +1289,8 @@ def local_commands(entries: list[dict]) -> set[str]:
 
 
 def prompts(entries: list[dict]) -> list[tuple[datetime, str, object]]:
-    """Each user entry and queued prompt, with when, the kind of its origin and its content."""
+    """Each user entry and queued prompt, with when, the kind of its origin and its content: for messages other
+    sessions sent, `peers` and those messages."""
     out, local = [], local_commands(entries)
     for entry in entries:
         if prompted(entry) and entry.get("uuid") not in local:
@@ -1329,7 +1302,8 @@ def prompts(entries: list[dict]) -> list[tuple[datetime, str, object]]:
         else:
             continue
         if "timestamp" in entry:
-            out.append((datetime.fromisoformat(entry["timestamp"]), entry.get("origin", {}).get("kind", "human"), content))
+            origin, said_by = ("peers", entry["peers"]) if "peers" in entry else (entry.get("origin", {}).get("kind", "human"), content)
+            out.append((datetime.fromisoformat(entry["timestamp"]), origin, said_by))
     return out
 
 
@@ -1362,15 +1336,6 @@ def turn_starts(entries: list[dict]) -> list[datetime]:
     return [datetime.fromisoformat(entry["timestamp"]) for entry in (*started, *ended) if "timestamp" in entry]
 
 
-def flat(content: object) -> str:
-    """A prompt's text; none for a tool result."""
-    if isinstance(content, list):
-        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
-            return ""
-        content = "\n\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-    return content if isinstance(content, str) else ""
-
-
 def message_text(content: object) -> str:
     """A prompt as the user typed it: a slash command as `/name args`, pasted text unwrapped."""
     content = flat(content)
@@ -1380,12 +1345,6 @@ def message_text(content: object) -> str:
         args = re.search(r"<command-args>(.*?)</command-args>", content, re.S)
         content = f"{name.group(1)} {args.group(1) if args else ''}"
     return re.sub(r"</?pasted_content\b[^>]*>", "", content).strip()
-
-
-def name(attributes: str) -> str:
-    """Who sent a cross-session message: its `from-name`, which the sender may leave out."""
-    m = re.search(r'\bfrom-name="([^"]+)"', attributes)
-    return m.group(1) if m else "another session"
 
 
 def written_at(entries: list[dict], directory: Path, turns: list[Turn]) -> dict[int, datetime]:
