@@ -656,10 +656,14 @@ with sync_playwright() as pw:
     elif scenario == "idle":
         # a page no turn is under way on moves nothing; once one is, its step under way turns
         context, page = open_page(1280, 800)
-        page.wait_for_timeout(500)
-        out["idle"] = page.evaluate("document.getAnimations().length")
+        # the loads of the turn under way's calls, each a script the page adds to its head
+        page.evaluate('''window.loads = 0; new MutationObserver((m) => m.forEach((r) => r.addedNodes.forEach((n) =>
+          n.src?.includes("live-calls") && window.loads++))).observe(document.head, {childList: true})''')
+        page.wait_for_timeout(5000)  # past two POLLs, inside an IDLE
+        out["idle"] = page.evaluate("[document.querySelectorAll('.spin').length, document.getAnimations().length, window.loads]")
         Path(args["live"]).write_text(args["calls"])
-        page.wait_for_function("document.getAnimations().some((a) => a.animationName === 'spin')", timeout=15000)
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # as a tab coming back into view
+        page.wait_for_function("document.getAnimations().some((a) => a.animationName === 'spin')", timeout=3000)
         out["turning"] = True
     elif scenario == "phone":
         # a phone: the page opens on the tasks; an artefact opens from its row by a tap, a turn's tool calls by its
@@ -1236,8 +1240,10 @@ def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Pa
     plan.write_text(plan.read_text() + "doing  Measure the idle page\n")
     page.write_text(render_session(page.parent, transcript))
     seen = probe(page, "idle", live=str(page.parent / LIVE), calls=PREFIX + json.dumps({"prompt": "go", "steps": []}) + "\n")
-    assert seen["idle"] == 0, "nothing animates on an idle page"
-    assert seen["turning"]
+    spinners, animations, loads = seen["idle"]
+    assert spinners == 1 and animations == 0, "the step under way stands still on an idle page"
+    assert loads <= 1, "an idle page looks for a turn under way far less often than it follows one"
+    assert seen["turning"], "it turns once a turn is under way, which a page coming into view sees at once"
 
 
 def test_the_log_takes_the_keys_to_walk_open_and_close_its_steps(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
@@ -1419,4 +1425,3 @@ def test_a_questions_options_read_at_every_width(waiting_page: Path, width: int)
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
-

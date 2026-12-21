@@ -277,13 +277,16 @@
   // is in view, it loads the turn under way's calls again. What changed is drawn again, the
   // tasks' steps and the open log's; where nothing did, the running calls' times move on.
   // A hub tab keeps the session page of each unit it is not showing in a frame it hides, whose document
-  // still counts as shown.
+  // still counts as shown and hears nothing when the tab shows it again: a hidden frame only looks every
+  // POLL whether it is shown, and stands still meanwhile.
   const shown = () => !document.hidden && (!window.frameElement || window.frameElement.checkVisibility({ visibilityProperty: true }))
   let liveWas, ready = false, next = null
   const poll = async () => {
-    if (shown()) await tick()
-    clearTimeout(next)  // one chain, whichever poll ends last
-    next = setTimeout(poll, window.liveCalls ? POLL : IDLE)
+    const seen = shown()
+    if (seen) await tick()
+    else root.classList.remove("live")
+    clearTimeout(next)  // a poll the page's coming into view started, beside the timer's: one chain goes on
+    next = setTimeout(poll, window.liveCalls || !seen ? POLL : IDLE)
   }
   const tick = async () => {
     await loadLive()
