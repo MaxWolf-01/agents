@@ -26,8 +26,9 @@ export interface Seen {
  * is recorded and never started; a write is recorded and carried out only under `writable`. What happens inside
  * `during` is returned by it; anything else, such as a tool still running after its time ran out, is `stray`.
  * Install it before importing the code it watches, so a binding taken at load is the watched one.
+ * A program run with a callback prints what `reply` gives for its launch and its stdin, nothing by default.
  */
-export function watchEffects(writable: string) {
+export function watchEffects(writable: string, reply: (launch: Launch, input: string) => string = () => "") {
 	let watching = true;
 	const stray: Seen = { launches: [], writes: [] };
 	let seen = stray;
@@ -49,8 +50,8 @@ export function watchEffects(writable: string) {
 	const results: Record<string, (args: unknown[]) => unknown> = {
 		spawn: () => fakeChild(),
 		fork: () => fakeChild(),
-		execFile: (args) => answer(args),
-		exec: (args) => answer(args),
+		execFile: (args) => answer(args, reply),
+		exec: (args) => answer(args, reply),
 		spawnSync: () => ({ pid: 0, status: 0, signal: null, stdout: "", stderr: "", output: [null, "", ""] }),
 		execFileSync: () => "",
 		execSync: () => "",
@@ -149,11 +150,13 @@ function writing(flags: unknown): boolean {
 	return typeof flags === "string" && /[wa+]/.test(flags);
 }
 
-/** What a callback-style launch answers: no output, at once, and a child that has already exited. */
-function answer(args: unknown[]) {
+/** What a callback-style launch answers: `reply`'s output, at once, and a child that has already exited. */
+function answer(args: unknown[], reply: (launch: Launch, input: string) => string) {
 	const done = args.findLast((a): a is (...r: unknown[]) => void => typeof a === "function");
-	if (done) setImmediate(() => done(null, "", ""));
-	return fakeChild();
+	const child = fakeChild();
+	const launch = { program: String(args[0]), args: Array.isArray(args[1]) ? args[1].map(String) : [], shell: false };
+	if (done) setImmediate(() => done(null, reply(launch, String(child.stdin.read() ?? "")), ""));
+	return child;
 }
 
 /** A child process that exits 0 at once with no output, for a launch that is recorded and never run. */
