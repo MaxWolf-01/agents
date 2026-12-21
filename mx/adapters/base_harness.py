@@ -1,20 +1,10 @@
 """The one interface mx reaches a base harness through, whose adapters are the directories beside this file, one per
 base harness.
 
-An adapter implements some of these operations, and says which in its IMPLEMENTS:
-
-    run         start an unattended run of a model and read its result
-    hook        read the payload a hook is handed as an Event, answer it, and say what a process knows of its session
-    transcript  read a session's transcript as entries of the common shape (`transcripts.py`), and find it
-    sessions    list the sessions on this host
-    install     put mx's instructions and plugin where the base harness loads them
-    send        give a live session a message
-    open        start or resume an interactive session
-
-Each adapter also says which models it runs (MODELS, as `fnmatch` patterns), the names of the base harness's own that
-no file outside it may write (HOLDS, held by `test_adapters.py`), and its files that sit where the base harness looks
-for them, outside its directory (ELSEWHERE). Only the standard library, since the live hook imports this on every tool
-call.
+An adapter implements some of the OPERATIONS and says which in its IMPLEMENTS. It also says which models it runs
+(MODELS, as `fnmatch` patterns), the names of the base harness's own that no file outside it but a check may write
+(HOLDS, held by `test_adapters.py`), and its files that sit where the base harness looks for them, outside its
+directory (ELSEWHERE). Only the standard library, since the live hook imports this on every tool call.
 """
 
 import importlib
@@ -32,6 +22,16 @@ HERE = Path(__file__).resolve().parent
 # Every adapter, by the name of its directory. The first is the default: the one for a model, a payload, a transcript
 # or a process no other adapter claims.
 NAMES = ("claude", "agy", "pi")
+
+OPERATIONS = {
+    "run": "start an unattended run of a model and read its result",
+    "hook": "read the payload a hook is handed as an Event, answer it, and say what a process knows of its session",
+    "transcript": "read a session's transcript as entries of the common shape (`transcripts.py`), and find it",
+    "sessions": "list the sessions on this host",
+    "install": "put mx's instructions and plugin where the base harness loads them",
+    "send": "give a live session a message",
+    "open": "start or resume an interactive session",
+}
 
 # What an event is to a hook, whatever the base harness calls it. `calls done` gives calls their results; an event
 # no hook tells apart by its kind has none.

@@ -17,7 +17,7 @@ from transcripts import call_entry, from_the_end, parsed, user_entry
 IMPLEMENTS = ("hook", "transcript")
 MODELS = ("gemini-*",)
 HOLDS = (
-    "conversationId", "rootConversationId", "hookEventName", "transcriptPath", "lastUserInput", "invocationNum",
+    "conversationId", "rootConversationId", "transcriptPath", "lastUserInput", "invocationNum",
     "terminationReason", "toolCall", "overwriteResult", "injectSteps", "terminationBehavior", "PreInvocation",
     "PostInvocation", "PLANNER_RESPONSE", "USER_INPUT", "step_index", "ANTIGRAVITY_CONVERSATION_ID",
     "ANTIGRAVITY_SOURCE_METADATA", "transcript_full.jsonl", "antigravity-cli",
