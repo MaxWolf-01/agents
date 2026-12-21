@@ -211,3 +211,19 @@ def test_a_payload_no_agy_hands_over_starts_no_session(home: Path) -> None:
     payload = {"conversation_id": FIRST, "cwd": str(home / "lamp"), "agent_state": "working"}
     subprocess.run([HERE / "agy_registry.py"], input=json.dumps(payload), text=True, check=True)
     assert states() == {}
+
+
+def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its tmux pane is read off its process, which agy's registry leaves out."""
+    registry = home / ".claude" / "sessions"
+    registry.mkdir(parents=True)
+    (registry / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SECOND, "name": "agents-46", "status": "idle", "cwd": "/srv/ledger"}))
+    monkeypatch.setenv("TMUX_PANE", "%21")
+    agy = start()
+    agy.hook("PreInvocation")
+    sessions = HERE.parent / "sessions"
+    claude, other = json.loads(subprocess.run([sessions, "list"], capture_output=True, text=True, check=True).stdout)
+    assert (claude["harness"], claude["id"], claude["pane"]) == ("claude", SECOND, None)
+    assert other == {"harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.process.pid, "pane": "%21", "background": False}
+    told = subprocess.run([sessions, "tell", "--pid", str(agy.process.pid), "--sender", "hypervisor"], input="hi", capture_output=True, text=True)
+    assert (told.returncode, told.stderr) == (1, f"{FIRST} cannot be messaged: agy sessions take no message from outside\n")

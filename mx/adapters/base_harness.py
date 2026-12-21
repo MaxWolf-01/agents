@@ -33,13 +33,13 @@ OPERATIONS = {
     "transcript": ("read a session's transcript as entries of the common shape (`transcripts.py`), and find it",
                    ("owns_line", "entries", "usage", "transcript_of", "homes")),
     "sessions": ("list the sessions on this host, the running and the recorded, with the command that resumes each",
-                 ("owns_line", "home", "homes", "recorded", "registry", "live", "title", "transcript_of", "resume")),
+                 ("owns_line", "home", "homes", "recorded", "registry", "live", "background", "title", "transcript_of", "resume")),
     "permissions": ("say what the sessions of a home may do unasked, and judge rules proposed for them",
                     ("homes", "permissions", "critique")),
     "install": ("put mx's instructions and plugin where the base harness loads them", ()),
     "send": ("give a live session a message", ("send",)),
-    "open": ("start a session whose own automatic mode judges what it does, interactive or for one answer, and list "
-             "those the base harness runs in the background", ("interactive", "one_shot", "held_up", "background")),
+    "open": ("start a session whose own automatic mode judges what it does, interactive or for one answer",
+             ("interactive", "one_shot", "held_up")),
 }
 CLAIMS = ("owns", "owns_line")
 
@@ -292,6 +292,11 @@ def live_sessions() -> list[LiveSession]:
     return [session for adapter, home in session_homes() for session in adapter.live(home)]
 
 
+def background_sessions(live: list[LiveSession]) -> list[tuple[str, BackgroundSession]]:
+    """The sessions the base harnesses run in the background, beside the `live` ones, each with its base harness."""
+    return [(adapter.__name__, session) for adapter in implementing("sessions") for session in adapter.background({s.pid for s in live})]
+
+
 def harness_of(session: LiveSession) -> str:
     """The base harness that runs the session, as its adapter's directory is named."""
     return holding("sessions", session.home).__name__
@@ -362,11 +367,6 @@ def one_shot(prompt: str) -> list[str]:
 def held_up(directory: Path) -> str:
     """What may keep an interactive session started in `directory` from its first message; empty where nothing does."""
     return implementing("open")[0].held_up(directory)
-
-
-def background_sessions(live: list[LiveSession]) -> list[tuple[str, BackgroundSession]]:
-    """The sessions the base harnesses run in the background, beside the `live` ones, each with its base harness."""
-    return [(adapter.__name__, session) for adapter in implementing("open") for session in adapter.background({s.pid for s in live})]
 
 
 # ---- permissions --------------------------------------------------------------

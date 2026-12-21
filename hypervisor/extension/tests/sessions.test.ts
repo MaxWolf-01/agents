@@ -119,10 +119,13 @@ function registered(at: string, pid: number, fields: object, config = ".claude")
 	writeFileSync(path.join(at, config, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId: `id-${pid}`, cwd: at, status: "idle", ...fields }));
 }
 
-test("look lists the sessions of every profile with their base harness, those in the background last, and marks the ones spawn opened", async () => {
+test("look lists an agy session beside a Claude Code one, those in the background last, and marks the ones spawn opened", async () => {
 	const { home: at, store, repo } = home();
 	registered(at, process.pid, { name: "orch-1", cwd: repo, tmux: "my-repo:@1.%5" });
-	registered(at, process.ppid, { status: "busy" }, ".claude-work"); // no name
+	const agy = path.join(at, ".local", "state", "mx", "agy-running"); // as mx/adapters/agy/agy_registry.py writes it
+	mkdirSync(agy, { recursive: true });
+	const began = readFileSync(`/proc/${process.ppid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+	writeFileSync(path.join(agy, `${process.ppid}.json`), JSON.stringify({ session: "0ca5144a", began, state: "busy", updated: 1 }));
 	mkdirSync(store);
 	writeFileSync(path.join(store, "spawned.jsonl"), `${JSON.stringify({ at: "t", pane: "%5", pid: process.pid, window: "my-repo:board-fix", dir: repo })}\n`);
 	const agents = [
@@ -132,7 +135,7 @@ test("look lists the sessions of every profile with their base harness, those in
 	answering({ "claude agents": { out: JSON.stringify(agents) }, "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" } });
 	assert.equal(
 		await look({ home: at, store }, {}),
-		["orch-1 · claude · idle · ~/my.repo · my-repo:board-fix · spawned by you", `id-${process.ppid} · claude · busy · ~ · no tmux`, "fix tikz · claude · blocked · /elsewhere · background"].join("\n"),
+		["orch-1 · claude · idle · ~/my.repo · my-repo:board-fix · spawned by you", `0ca5144a · agy · busy · ${process.cwd()} · no tmux`, "fix tikz · claude · blocked · /elsewhere · background"].join("\n"),
 	);
 	answering({ "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" }, "tmux capture-pane": { out: "● READY\n\n\n\n❯\n\n" } });
 	assert.equal(await look({ home: at, store }, { session: "board-fix" }), "my-repo:board-fix (orch-1) · claude · idle · ~/my.repo\n● READY\n\n❯");

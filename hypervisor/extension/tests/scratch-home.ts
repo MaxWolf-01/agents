@@ -14,4 +14,5 @@ process.env.HOME = home;
 process.env.HV_STORE = path.join(home, ".local", "share", "hypervisor");
 delete process.env.HV_HOME;
 delete process.env.CLAUDE_CONFIG_DIR;
+delete process.env.XDG_STATE_HOME;
 process.on("exit", () => rmSync(home, { recursive: true, force: true }));

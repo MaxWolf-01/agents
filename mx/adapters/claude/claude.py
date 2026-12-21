@@ -189,6 +189,17 @@ def pane_of(entry: dict) -> str:
     return m[0] if (m := re.search(r"%\d+$", entry.get("tmux") or "")) else ""
 
 
+def background(live: set[int]) -> list[BackgroundSession]:
+    """What `claude agents` lists beside the processes in `live`."""
+    try:
+        listed = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True, check=True).stdout
+    except FileNotFoundError:  # not installed here
+        return []
+    return [BackgroundSession(id=str(a.get("id") or a.get("sessionId") or ""), name=a.get("name") or "",
+                              state=a.get("state") or a.get("status") or "", cwd=Path(a["cwd"]) if a.get("cwd") else None)
+            for a in json.loads(listed.strip() or "[]") if a.get("pid") not in live]
+
+
 def title(transcript: Path, entries: list[dict]) -> str:
     """The last title a `/rename` gave the session, else the last one Claude Code generated."""
     return next((titles[-1] for key in ("customTitle", "aiTitle") if (titles := [str(e[key]) for e in entries if e.get(key)])), "")
@@ -259,17 +270,6 @@ def held_up(directory: Path) -> str:
     if any(projects.get(str(at), {}).get("hasTrustDialogAccepted") is True for at in (directory, *directory.parents)):
         return ""
     return f"Claude Code has no record of being trusted in {directory}, so its trust dialog may hold the prompt until it is accepted in that window."
-
-
-def background(live: set[int]) -> list[BackgroundSession]:
-    """What `claude agents` lists beside the processes in `live`."""
-    try:
-        listed = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True, check=True).stdout
-    except FileNotFoundError:  # not installed here
-        return []
-    return [BackgroundSession(id=str(a.get("id") or a.get("sessionId") or ""), name=a.get("name") or "",
-                              state=a.get("state") or a.get("status") or "", cwd=Path(a["cwd"]) if a.get("cwd") else None)
-            for a in json.loads(listed.strip() or "[]") if a.get("pid") not in live]
 
 
 # ---- permissions --------------------------------------------------------------
