@@ -21,6 +21,8 @@ Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 
 **Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN. They stay out of `make test`, behind a target of their own (`make test-full-path`), and run deliberately on a host that has what they drive: before a release, and on a change that reaches their path. A change reaches the full-path checks in the test files that exercise what it touched.
 
+Both run contained (`/mx:project-setup`): nothing a run starts outlives it, and a test that ends with a process it started still running fails, naming it. A command under test that starts background work has its test wait for that work, end it, or stand in for it.
+
 ## Coverage
 
 Where the project measures it (`make coverage`), a change reaches its review with every line and every branch the fast suite can run, run. A line no clean, fast test reaches is a finding about the code: the time, network, disk or process it reaches for is passed in, however large that refactor is. An exclusion is for a line the measurement cannot see, and names the test that holds it.

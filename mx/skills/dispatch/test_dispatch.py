@@ -201,20 +201,20 @@ def tmux_dir(toy: Path) -> Path:
 
 
 @pytest.fixture
-def toy(tmp_path: Path) -> Iterator[Path]:
+def toy(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[Path]:
     """A project on `main`: a code repo, its `agent/` a repo of its own inside it that the code repo
     ignores, and a tree of two tickets in it. Answers the code repo's root, and takes down the tmux
-    server its workers ran on."""
-    yield from project(tmp_path / "lamp")
+    server its workers ran on once the board renders dispatch started on its tracker are done."""
+    yield from project(tmp_path / "lamp", awaited)
 
 
 @pytest.fixture
-def dotted(tmp_path: Path) -> Iterator[Path]:
+def dotted(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[Path]:
     """The toy under a name with a dot in it, as the dotfiles repo has."""
-    yield from project(tmp_path / ".lamp")
+    yield from project(tmp_path / ".lamp", awaited)
 
 
-def project(repo: Path) -> Iterator[Path]:
+def project(repo: Path, awaited: Callable[..., None]) -> Iterator[Path]:
     tmp_path = repo.parent
     (repo / "agent" / "tickets").mkdir(parents=True)
     for at in (repo, repo / "agent"):
@@ -233,6 +233,7 @@ def project(repo: Path) -> Iterator[Path]:
     git(repo / "agent", "add", "-A")
     git(repo / "agent", "commit", "-q", "-m", "the tracker")
     yield repo
+    awaited(str(tracked(repo)))
     socket = tmux_dir(repo) / f"tmux-{os.getuid()}" / "default"
     if socket.exists():
         # Named by its socket and run outside the check's environment: a tmux guard that reads
@@ -1348,6 +1349,7 @@ def user_systemd() -> bool:
         ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true"], capture_output=True).returncode == 0
 
 
+@pytest.mark.user_systemd
 def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runner: Path) -> None:
     """A worker whose shell was killed before its cleanup line leaves its children behind, and a
     child that detached itself escapes even the process group `dispatch-ctl stop` signals. The
@@ -4087,6 +4089,7 @@ def test_a_spawn_asking_a_weight_outside_100_to_10000_is_refused(toy: Path, stag
     assert "--cpu-weight takes a weight from 100" in spawned.stderr, spawned.stderr
 
 
+@pytest.mark.user_systemd
 @pytest.mark.parametrize(("weight", "expected"), [(None, "100"), ("400", "400")])
 def test_a_workers_attempt_carries_a_cpu_weight_and_no_cap(tmp_path: Path, runner: Path, weight: str | None,
                                                           expected: str) -> None:

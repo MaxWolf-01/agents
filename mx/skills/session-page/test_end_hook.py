@@ -20,7 +20,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -60,24 +59,18 @@ def agent(worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def end(worked_example: Path, monkeypatch: pytest.MonkeyPatch, attended: Path) -> Callable[[], list[dict]]:
+def end(worked_example: Path, monkeypatch: pytest.MonkeyPatch, attended: Path,
+        awaited: Callable[..., None]) -> Callable[[], list[dict]]:
     """End the session the way Claude Code does, and hand back the log's lines once the detached
-    commit has said what came of it. A session the hook starts no commit for has nothing to wait on.
-    A commit that never says fails the check."""
+    commit has ended. A commit still running after ten seconds fails the check."""
 
     def call() -> list[dict]:
         hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
                 "transcript_path": "", "hook_event_name": "SessionEnd"}
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
         end_hook.main()
-        deadline = time.monotonic() + 10
-        while True:
-            lines = [json.loads(line) for line in attended.read_text().splitlines()]
-            if not any(entry.get("why") == "commit started" for entry in lines) or any("committed" in entry for entry in lines):
-                return lines
-            if time.monotonic() > deadline:
-                pytest.fail(f"the detached commit logged nothing in ten seconds: {lines}")
-            time.sleep(0.05)
+        awaited(f"{end_hook.__file__} commit", within=10)
+        return [json.loads(line) for line in attended.read_text().splitlines()]
 
     return call
 
@@ -418,7 +411,8 @@ def emptied(script: Path, cache: Path) -> None:
 @pytest.mark.parametrize("environment", ["new", "emptied"])
 @pytest.mark.parametrize("network", ["unreachable", "unanswered"])
 def test_a_session_that_ends_without_the_network_starts_its_commit_in_the_budget(
-        agent: Path, worked_example: Path, tmp_path: Path, request: pytest.FixtureRequest, environment: str, network: str) -> None:
+        agent: Path, worked_example: Path, tmp_path: Path, request: pytest.FixtureRequest, environment: str, network: str,
+        awaited: Callable[..., None]) -> None:
     cache = Path(subprocess.run(["uv", "cache", "dir"], check=True, capture_output=True, text=True).stdout.strip())
     script = own_copy(tmp_path)
     if environment == "emptied":
@@ -428,6 +422,7 @@ def test_a_session_that_ends_without_the_network_starts_its_commit_in_the_budget
     log = worked_example.parent / "home" / "logs" / "session-page" / "log.jsonl"
     assert {"session_id": worked_example.name, "why": "commit started"}.items() <= next(
         entry for entry in map(json.loads, log.read_text().splitlines()) if "why" in entry).items()
+    awaited("end_hook.py commit")
 
 
 @pytest.mark.full_path
