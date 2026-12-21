@@ -193,10 +193,9 @@ button.id:hover { color: var(--accent); }
 .t-task .t-job { display: flex; align-items: baseline; gap: 0.25rem; margin-top: 0.15rem; overflow-wrap: anywhere; }
 .t-task .t-job svg { flex: none; align-self: center; }
 .t-task .ib { align-self: center; width: 1.4rem; height: 1.4rem; }
-.spin { display: inline-flex; }
-/* a step under way turns while a turn is (log.js marks the page live) */
-.live .spin { animation: spin 2.4s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
+/* a step under way: the hub rail's busy mark, a hollow ring, with its halo while a turn is (log.js marks the page live) */
+.ring { display: inline-block; box-sizing: border-box; width: 0.6rem; height: 0.6rem; margin: 0 0.2rem; border-radius: 50%; border: 1.5px solid var(--accent-2); }
+.live .ring { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-2) 30%, transparent); }
 .t-gap { height: 0.9rem; }
 .tasks.folded > :not(.t-head) { display: none; }
 .tasks.folded { padding-bottom: 0; }
