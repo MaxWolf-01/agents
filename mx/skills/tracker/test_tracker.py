@@ -646,6 +646,20 @@ def test_a_ticket_filed_with_its_title_and_brief_reads_them_back(tickets: Path, 
     assert not (tickets / "other-columns.md").exists()
 
 
+def test_a_ticket_filed_with_its_acceptance_criteria_reads_them_back_unmet(tickets: Path, repo: Path) -> None:
+    """A script files a ticket whole, its criteria included, in the one commit that files it."""
+    (repo / "criteria.md").write_text("- [ ] Each column's type is shown\n- [ ] A wrong guess can be changed\n")
+    said = run(repo, "new", "map-columns", "--priority", "2", "--size", "M", "--status", "open",
+               "--brief", "-", "--criteria", "criteria.md", given="The importer guesses each column's type.\n")
+    assert said.code == 0, said.err
+    read_back = json.loads(run(repo, "data", "map-columns").out)["tickets"][0]
+    assert [(c["text"], c["met"]) for c in read_back["criteria"]] == [
+        ("Each column's type is shown", False), ("A wrong guess can be changed", False)]
+    assert run(repo, "check", "agent/tickets/map-columns.md").code == 0
+    missing = run(repo, "new", "other-columns", "--priority", "2", "--size", "M", "--criteria", "nowhere.md")
+    assert missing.code == 1 and "nowhere.md is no file" in missing.err
+
+
 def test_filing_a_ticket_under_a_parent_that_is_no_ticket_is_refused(tickets: Path, repo: Path) -> None:
     said = run(repo, "new", "map-columns", "--parent", "nowhere", "--priority", "2", "--size", "M")
     assert said.code == 1 and "names no ticket" in said.err

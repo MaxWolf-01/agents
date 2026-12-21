@@ -33,6 +33,7 @@ way's show there too as they come in, from the live hook's file (`LIVE`).
 Run as a command, it prints where a session's directory is, and where its next record goes.
 """
 
+import bisect
 import html
 import itertools
 import json
@@ -281,16 +282,17 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     chats = read_chats(directory / "turns")
     turns = held_in_tickets(turns, root / tracker.TICKETS)
     written = written_at(entries, directory, turns)
-    turns = [replace(t, written=written.get(t.number)) for t in turns]
+    turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
     plan = read_plan(directory)
     settled = settle(turns, spoken, plan)
     timeline = in_order(turns, chats)
     times = [t.written for t in timeline]
-    messages, peers = pair(spoken, times), bucket(sent(entries), times)
+    starts = sorted(turn_starts(entries))
+    messages, peers = pair(spoken, times, starts), bucket(sent(entries), times, starts)
     said_at = [when for when, _ in spoken]
-    work = worked_for(timeline, said_at, steps_of(entries))
-    spent = {key: sum(pieces[1:], pieces[0]) for key, pieces in worked_for(timeline, said_at, spent_of(entries)).items() if pieces}
+    work = worked_for(timeline, said_at, steps_of(entries), starts)
+    spent = {key: sum(pieces[1:], pieces[0]) for key, pieces in worked_for(timeline, said_at, spent_of(entries), starts).items() if pieces}
     paired = {t.path: replace(t, messages=tuple(said_before), sent=tuple(sent_before))
               for t, said_before, sent_before in zip(timeline, messages, peers)}
     session = str(front.get("session", directory.name))
@@ -445,8 +447,8 @@ def left_alone() -> str:
 
 
 def written_this_turn(session: "Session") -> "Turn | None":
-    """The newest record the transcript writes after this turn began, by the write time the page
-    pairs messages by. With no turn begun yet, the newest record the transcript writes."""
+    """The newest record written after this turn began, by the write time the page pairs messages
+    by. With no turn begun yet, the newest record with a write time."""
     written = [t for t in session.turns if t.written and (session.began is None or t.written > session.began)]
     return written[-1] if written else None
 
@@ -583,7 +585,7 @@ class Turn:
     path: Path
     date: str
     headline: str  # the record's H1
-    written: datetime | None = None  # when the transcript shows the record written, where it shows it
+    written: datetime | None = None  # its earliest write call in the transcript, or its stamp (`STAMP`), whichever is earlier
     messages: tuple[str, ...] = ()  # what the user said that this turn answered, whole, oldest first
     sent: tuple[Sent, ...] = ()  # what other sessions sent in the same stretch, oldest first
     questions: tuple[Question | TicketQuestion, ...] = ()  # in the order the record asks them
@@ -695,7 +697,7 @@ def numbered(turns: Path) -> list[Path]:
 
 
 def read_turn(path: Path) -> Turn:
-    front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded"})
+    front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded", STAMP})
     headline, sections = split_sections(path, body, offset, {"Questions", "To do", "Links", "Details"})
     tables = {}
     for name in ("answered", "superseded"):
@@ -726,8 +728,56 @@ def read_turn(path: Path) -> Turn:
         links=read_links(path, *sections["Links"]) if "Links" in sections else (),
         details=sections.get("Details", (0, ""))[1],
         retired=retired,
+        written=read_time(path, front, STAMP) if STAMP in front else None,
         **tables,
     )
+
+
+# A turn record no Write call covers carries its write time in its own frontmatter, `written`,
+# which the Stop hook stamps from the file's modification time as the turn that wrote it ends: a
+# copy of the session's directory keeps the stamp and loses the file's times.
+STAMP = "written"
+
+
+def stamp_written(session: "Session") -> list[Path]:
+    """Stamp `written` into each record that changed since this turn began and has no write time
+    yet, from its modification time; the records stamped. A record with a time keeps it."""
+    stamped = []
+    for turn, changed in changed_this_turn(session):
+        if turn.written is None:
+            text = turn.path.read_text()
+            end = text.index("\n---\n", 3) + 1
+            turn.path.write_text(f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
+            stamped.append(turn.path)
+    return stamped
+
+
+def changed_this_turn(session: "Session") -> list[tuple["Turn", datetime]]:
+    """Each turn record whose file changed since this turn began, with when it last changed. None
+    with no turn begun yet."""
+    if session.began is None:
+        return []
+    changed = [(t, datetime.fromtimestamp(t.path.stat().st_mtime, UTC)) for t in session.turns]
+    return [(t, at) for t, at in changed if at > session.began]
+
+
+def read_stamped(directory: Path, transcript: Path) -> tuple["Session", list[Path]]:
+    """The session as `read_session` reads it, once every record this turn wrote carries its write
+    time, and the records that took one now (`stamp_written`)."""
+    session = read_session(directory, transcript)
+    stamped = stamp_written(session)
+    return (read_session(directory, transcript) if stamped else session), stamped
+
+
+def read_time(path: Path, front: dict, key: str) -> datetime:
+    """The time with its zone the frontmatter's `key` holds."""
+    try:
+        at = datetime.fromisoformat(str(front[key]))
+    except ValueError:
+        at = None
+    if at is None or at.tzinfo is None:
+        raise RecordError(path, line_of(path, key), f"{key}: {front[key]!r} is not a time with its zone, like 2026-10-05T14:02:00+00:00")
+    return at
 
 
 # A chat turn's record, which the Stop hook writes for a turn that ended on a chat reply and wrote
@@ -756,19 +806,12 @@ def read_chat(path: Path) -> Chat:
     """A chat turn's record. The body is never split into sections, so a heading in the reply
     stays the reply's own."""
     front, body, _ = read_frontmatter(path, required={"date", CHAT}, allowed={"date", CHAT})
-    try:
-        at = datetime.fromisoformat(str(front[CHAT]))
-    except ValueError:
-        at = None
-    if at is None or at.tzinfo is None:
-        raise RecordError(path, line_of(path, CHAT), f"{CHAT}: {front[CHAT]!r} is not a time with its zone, like 2026-10-05T14:02:00+00:00")
-    return Chat(path=path, date=str(front["date"]), reply=body.strip(), written=at)
+    return Chat(path=path, date=str(front["date"]), reply=body.strip(), written=read_time(path, front, CHAT))
 
 
 def in_order(turns: list[Turn], chats: list[Chat]) -> list[Turn | Chat]:
     """The turn records and chat turns as they happened: each chat turn before the first record
-    written after it. A record the transcript shows no write for has no time, and holds its place
-    in the numbered order."""
+    written after it. A record with no write time holds its place in the numbered order."""
     timeline: list[Turn | Chat] = []
     waiting = sorted(chats, key=lambda c: c.written)
     for turn in turns:
@@ -796,6 +839,19 @@ def check_references(path: Path) -> None:
         elif not fence and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
             raise RecordError(path, n, f"{m.group()!r} points at another part of the page in words; link it instead: "
                                        "[text](#t07) opens turn 07, [text](#q3) shows question Q3")
+
+
+def check_written(session: "Session", written: set[Path], turn: "Turn | None") -> None:
+    """The checks a record gets as it is written, on the records `written` names by resolved path:
+    each turn record points at the page by linking it, and the turn's own record is in the current
+    forms, puts to the user only ticket questions held open, and links only files that exist."""
+    for path in sorted(written):
+        if path.parent == session.directory.resolve() / "turns":
+            check_references(path)
+    if turn is not None and turn.path.resolve() in written:
+        check_current_forms(turn.path)
+        check_ticket_questions(session.root, turn)
+        check_links(session.root, session.directory, turn)
 
 
 def check_links(root: Path, directory: Path, turn: "Turn") -> None:
@@ -1369,11 +1425,11 @@ def writes(entries: list[dict]) -> Iterator[tuple[datetime, Path]]:
                     yield datetime.fromisoformat(entry["timestamp"]), Path(target)
 
 
-def pair(messages: list[tuple[datetime, str]], written: list[datetime | None]) -> list[list[str]]:
+def pair(messages: list[tuple[datetime, str]], written: list[datetime | None], starts: list[datetime]) -> list[list[str]]:
     """Each record's messages, as `bucket` pairs them. Within a turn, a prompt the next one repeats
     whole and extends past the end of a word, as a resubmission does, is shown as the next
     one; `a` then `also, …` are two messages."""
-    return [[m for m, later in zip(turn, turn[1:] + [""]) if not resubmitted(m, later)] for turn in bucket(messages, written)]
+    return [[m for m, later in zip(said, said[1:] + [""]) if not resubmitted(m, later)] for said in bucket(messages, written, starts)]
 
 
 def resubmitted(message: str, later: str) -> bool:
@@ -1383,14 +1439,27 @@ def resubmitted(message: str, later: str) -> bool:
 T = TypeVar("T")
 
 
-def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None]) -> list[list[T]]:
-    """Each record's messages: the ones said before it was written and after the written record
-    before it was. A record with no write time pairs none. A message said after the newest record
-    is on no turn until a later record is written."""
+def turn_of(starts: list[datetime], at: datetime) -> int:
+    """Which turn `at` falls in, as an ordinal: the number of turn starts (`turn_starts`, sorted) at
+    or before it. A prompt is in the turn it starts, a message queued mid-turn in the turn it
+    arrived in."""
+    return bisect.bisect_right(starts, at)
+
+
+def began(starts: list[datetime], at: datetime) -> datetime:
+    """When the turn `at` falls in began (`turn_of`); `at` itself before the first start."""
+    return starts[i - 1] if (i := turn_of(starts, at)) else at
+
+
+def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None], starts: list[datetime]) -> list[list[T]]:
+    """Each record's messages: each message is on the first record written in the turn it was said
+    in, wherever in that turn the record was written, or, where that turn wrote none, in the
+    first turn after it that did. A record with no write time pairs none. A message said in a turn
+    after the newest record's is on no turn until a later record is written."""
     out: list[list[T]] = [[] for _ in written]
     for when, message in messages:
         for i, at in enumerate(written):
-            if at is not None and when <= at:
+            if at is not None and turn_of(starts, when) <= turn_of(starts, at):
                 out[i].append(message)
                 break
     return out
@@ -1402,21 +1471,22 @@ def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None]) -
 W = TypeVar("W", Step, Spent)
 
 
-def worked_for(timeline: list["Turn | Chat"], said_at: list[datetime], steps: list[W]) -> dict[str, tuple[W, ...]]:
-    """Each turn's steps, by the id of its block: the steps from its first message, as the page
-    pairs messages with it (`bucket`, over `said_at`, when the user said each), to the next turn's
-    first. A turn with no message of the user's starts where the turn before it was written; a step
-    before every turn's start belongs to the first. A message said after the newest record is on no
-    turn yet, and neither is the work from it on."""
+def worked_for(timeline: list["Turn | Chat"], said_at: list[datetime], steps: list[W], starts: list[datetime]) -> dict[str, tuple[W, ...]]:
+    """Each turn's steps, by the id of its block: the steps from the start of the turn of its first
+    message, as the page pairs messages with it (`bucket`, over `said_at`, when the user said each),
+    to the next block's start. A block with no message of the user's starts where the turn that
+    wrote it began, and one with no write time where the record before it was written; a step before
+    every block's start belongs to the first. Work from a message on no turn yet is on none either."""
     times = [t.written for t in timeline]
-    starts, before = [], None
-    for t, said_for in zip(timeline, bucket([(when, when) for when in said_at], times)):
-        starts.append(said_for[0] if said_for else before)
+    opened, before = [], None
+    for t, said_for in zip(timeline, bucket([(when, when) for when in said_at], times, starts)):
+        anchor = said_for[0] if said_for else t.written
+        opened.append(began(starts, anchor) if anchor is not None else before)
         before = t.written or before
     newest = max((at for at in times if at is not None), default=None)
-    end = next((when for when in said_at if newest is not None and when > newest), None)
+    end = next((when for when in said_at if newest is not None and turn_of(starts, when) > turn_of(starts, newest)), None)
     owned: dict[str, list[W]] = {block_id(t): [] for t in timeline}
-    latest_first = list(reversed(list(zip(timeline, starts))))
+    latest_first = list(reversed(list(zip(timeline, opened))))
     for step in steps:
         if end is not None and step.at >= end:
             continue
@@ -1474,7 +1544,8 @@ KEYS = [
     ("O", "open or close every step of the open tool calls"),
     ("Tab", "hand the keys to the open tool calls and back; there j k walk them, o Enter open one, g g G first, last"),
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
-    ("Y", "copy the whole session's markdown"),
+    ("Y", "copy the whole session as markdown: every message and turn, oldest first"),
+    ("M", "the same, with each turn's times and tokens and each record's frontmatter"),
     ("c", "copy the link or code under the pointer"),
     ("?", "this list"),
     ("Ctrl Alt", "held: each control's key, over it"),
@@ -1572,8 +1643,8 @@ class Row:
     when: str  # its date, with its time to the minute where the transcript has the turn
     open: bool  # the newest numbered turn, the one the page opens
     # What the page says where it shows no message of the user's: that it pairs none, since the
-    # transcript shows no write of the record; or, from the newest of a run of turns with none
-    # before them, that there was none.
+    # record has no write time; or, from the newest of a run of turns with none before them, that
+    # there was none.
     silence: Literal["", "unwritten", "unanswered"]
     links: tuple[Shown, ...]
     spent: Spent | None = None  # None where the transcript shows none of the turn's work
@@ -1710,13 +1781,52 @@ def assemble(v: View, now: datetime) -> str:
 
 
 def sources(v: View) -> str:
-    """What the copy keys and buttons copy, as JSON: each turn's record as written, by the id of its block, and under
-    `session` its session.md and every record, oldest first. Every `<` is escaped, so nothing a record quotes ends the
-    script element the JSON sits in, `</script>` or a comment's opening before a `<script>`."""
+    """What the copy keys and buttons copy, as JSON: each turn's record as written, by the id of its block, and the
+    whole session as one conversation (`conversation`), under `session` without its metadata and under `session-meta`
+    with it. Every `<` is escaped, so nothing a record quotes ends the script element the JSON sits in, `</script>` or
+    a comment's opening before a `<script>`."""
     turns = {block_id(r.turn): r.turn.path.read_text() for r in reversed(v.rows)}
-    described = v.session.directory / "session.md"
-    whole = ([described.read_text()] if described.is_file() else []) + list(turns.values())
-    return json.dumps({**turns, "session": "\n\n".join(t.strip() for t in whole) + "\n"}).replace("<", "\\u003c")
+    whole = {"session": conversation(v, metadata=False), "session-meta": conversation(v, metadata=True)}
+    return json.dumps({**turns, **whole}).replace("<", "\\u003c")
+
+
+FRONTMATTER = re.compile(r"---\n(.*?\n)?---\n", re.S)
+
+
+def conversation(v: View, metadata: bool) -> str:
+    """The session as one markdown document, oldest turn first, a rule between turns: its title, then for each turn
+    what the user and other sessions sent it and the agent's record, each under a bold label saying who. With
+    `metadata`, the session's id, repo and dates under the title, when the turn began on the user's first message,
+    when it ended and what its requests took on the agent's, and a numbered record's frontmatter but its date, which
+    the label already says, as a YAML block."""
+    s = v.session
+    head = [f"# {s.title}"] if s.title else []
+    if metadata:
+        head.append(" · ".join([f"session {s.id}", s.repo.name, *([" – ".join(v.span)] if v.span else [])]))
+    turns = []
+    for r in reversed(v.rows):
+        t, parts = r.turn, []
+        for i, message in enumerate(() if r.silence else t.messages):
+            began = f" · {r.spent.at.astimezone():%Y-%m-%d %H:%M}" if metadata and r.spent and i == 0 else ""
+            parts.append(f"**User**{began}\n\n{message.strip()}")
+        parts += [f"**Session {p.name}**\n\n{p.text.strip()}" for p in t.sent]
+        text = t.path.read_text()
+        m = FRONTMATTER.match(text)
+        body = text[m.end():] if m else text
+        label = f"**Agent** · turn {t.key}" if isinstance(t, Turn) else "**Agent** · chat"
+        if metadata:
+            label += f" · {r.when}" + (f" · {spent_line(r.spent)}" if r.spent else "")
+            if isinstance(t, Turn) and (front := re.sub(r"^date:.*\n", "", m.group(1) or "", flags=re.M) if m else ""):
+                label += f"\n\n```yaml\n{front}```"
+        parts.append(f"{label}\n\n{body.strip()}")
+        turns.append("\n\n".join(parts))
+    return "\n\n---\n\n".join(filter(None, ["\n\n".join(head), *turns])) + "\n"
+
+
+def spent_line(s: Spent) -> str:
+    """What a turn's requests took, as `spent` splits it, in one line of text."""
+    uncached = s.cache_write_tokens + s.input_tokens
+    return f"tokens: {tokens(s.cache_read_tokens)} cached in, {tokens(uncached)} uncached in, {tokens(s.output_tokens)} out"
 
 
 def meta_line(v: View, now: datetime) -> str:
@@ -1728,7 +1838,19 @@ def meta_line(v: View, now: datetime) -> str:
     if v.span:
         items.append(item("calendar", "The days the turns fall on", " – ".join(v.span)))
     items.append(item("clock", f"Rendered {now:%Y-%m-%d %H:%M}", f"{now:%H:%M}" if today else f"{now:%Y-%m-%d %H:%M}"))
+    if v.rows:
+        items.append(copy_session())
     return f'\n        <p class="v-meta meta" id="meta">{"".join(items)}</p>'
+
+
+def copy_session() -> str:
+    """The last item of the meta line: the buttons that copy the whole session as markdown, as `Y` and `M` do,
+    without its metadata and with it."""
+    plain = tip("Copy the session as markdown (Y)\nEvery message and every turn, oldest first.")
+    meta = tip("Copy it with its metadata (M)\nEach turn's times and tokens, and each record's frontmatter.")
+    return ('<span class="m copy-session">'
+            f'<button type="button" class="copy-all" data-source="session" aria-keyshortcuts="Y"{plain}>{COPY_ICON}markdown</button>'
+            f'<button type="button" class="copy-all" data-source="session-meta" aria-keyshortcuts="M"{meta}>+ metadata</button></span>')
 
 
 def item(icon: str, says: str, value: str) -> str:

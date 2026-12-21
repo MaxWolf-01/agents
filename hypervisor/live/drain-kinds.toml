@@ -1,5 +1,6 @@
 # What a usage drain may be spent on: the kinds of ticket the hypervisor files for one (instructions.md, Usage drain),
-# best first. `cost` is the points of the drain's account's week one ticket of the kind is expected to take, a guess until
+# best first. A point is one percentage point of an account's weekly quota, so a week holds 100.
+# `cost` is the points of the drain's account's week one ticket of the kind is expected to take, a guess until
 # `quota-spender burn` on pc measures it; `admits` names which of the drain's tests the kind passes.
 
 [[kind]]

@@ -139,6 +139,22 @@ def test_a_digest_marks_what_max_did_to_a_turn_and_what_the_harness_did_to_it(tm
     assert "4 messages of max's" in digest, "hello, build the parser, parse dates too, and the docs"
 
 
+def test_a_command_claude_code_runs_itself_is_no_message_of_maxs(tmp_path: Path, projects: Path) -> None:
+    """A local command (/reload-plugins, as the hub types it into a pane) reaches no model; a slash command
+    that prompts the model is one of max's messages. Both as Claude Code 2.1.302 writes them."""
+    command = lambda name, args: (f"<command-name>{name}</command-name>\n<command-message>{name[1:]}</command-message>\n"
+                                  f"<command-args>{args}</command-args>")
+    t = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=1)).says("fix the header").says(command("/reload-plugins", ""))
+    t.add({"type": "system", "subtype": "local_command", "content": "<local-command-stdout>Reloaded: 2 plugins</local-command-stdout>"})
+    t.says(command("/mx:show", "the grid"))
+
+    digest = (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
+
+    assert "reload-plugins" not in digest
+    assert "MAX: /mx:show the grid" in digest
+    assert "2 messages of max's" in digest, "fix the header, /mx:show the grid"
+
+
 def test_a_digest_draws_no_line_for_what_claude_code_writes_beside_the_conversation(tmp_path: Path, projects: Path) -> None:
     """The entry shapes Claude Code 2.1.3xx writes that are no turn of the conversation: bookkeeping lines
     with no cwd, version or time, an assistant line with no time, a synthetic assistant message, thinking, a stop hook that let the turn end,

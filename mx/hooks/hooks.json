@@ -105,7 +105,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/stop_hook.py",
-            "timeout": 60,
+            "timeout": 90,
             "statusMessage": "session page: rendering the turn"
           }
         ]

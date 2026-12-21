@@ -1,3 +1,73 @@
+## 1.0.183
+
+- feat(clean-s2t): /mx:clean-s2t turns a dictated draft into a sendable message
+  Adds a user-invoked skill (disable-model-invocation) that cleans up a speech-to-text draft in the user's own voice, returns it paste-ready, split to fit the platform's message limit, with every guess listed below it.
+
+## 1.0.182
+
+- feat(show, codebase-design): the established terms max wants used
+  The show skill asks for usage scenarios grouped by actor and a component diagram where a command-line tool is shown, and for one-way arrows where a module boundary is. The codebase-design glossary gains separation of concerns with one-way dependencies.
+
+## 1.0.181
+
+- feat(principles): work backwards from the question, never up from the data
+  The global CLAUDE.md's guiding principles open with it, and writing-for-agents gains a section: a skill brings the question an expert asks and the agent would not, and leaves the answer to the agent unless it is a fact or a ruling out of reach.
+- feat(show): pages are planned from the reader's tasks and checked against the house rules
+  Building a page now starts with a task analysis: who reads it, which questions they bring, and for each piece of content whether it is on screen, one click away or cut. The habits on progressive disclosure, on showing kinds in the item and on the order of a page hold for reports too, where they spoke of dashboards only, and a middle dot between facts joins the kit that is ruled out. A phone and a desktop each get the component that suits them. Before a page is shown, the agent goes through the habits and the rules on how a UI behaves one by one on the render. mx/skills/show/examples/ holds pages max called good, starting with the design page of rec, scribe and yoink.
+
+## 1.0.180
+
+- The session page copies the whole session as markdown, with or without metadata
+  The session page now has two buttons under its title that copy the whole session as one markdown conversation, oldest turn first: each of the user's messages (and each message another session sent) labelled before the turn record or chat reply that answered it. "markdown" (key Y) copies just that; "+ metadata" (key M) adds the session id, repo and dates, when each turn began and ended, its tokens, and a record's frontmatter beyond its date. Y used to join session.md and the records as written, with no user messages, times or tokens, and no button reached it. A turn's own copy button and y are unchanged.
+
+## 1.0.179
+
+- Retro take-ups reach a worker without max
+
+## 1.0.178
+
+- Retro entries read like a short RFC
+- Retro digest skips local commands
+- sembr keeps only its hint
+
+## 1.0.177
+
+- docs(domain-modelling): ADRs shaped after Earendil's RFCs, superseded ones deleted
+  The ADR format now asks for a title that states the decision, an opening sentence saying what is decided, then Problem, Decision, Non-goals, Alternatives, Costs and a dated Changes log, each section left out when empty, so a three-sentence decision stays one paragraph. A section on voice names Earendil's public RFCs as the tone reference. An amendment rewrites the body in place; a decision that no longer holds is deleted and named by the ADR that replaces it, so decisions/ holds only what binds now, and numbering counts deleted ADRs.
+- The real-reviewer check passes on a machine whose claude logs in from its config dir
+  The check of rule 57 against the real reviewer gave the reviewer's claude the test's empty config dir, so on zephylux it could not log in and failed open; only the reviewer's process now gets the config dir the run started under, and the check asks a question its status line answers. 5 of 5 runs on zephylux.
+- Agents finish what their tools reach
+- Session page pairs messages by turn
+- Tests pass inside a worker session
+- Session page hooks skip Bash calls
+
+## 1.0.176
+
+- dispatch push no longer runs a repo's pre-push hook
+  A push to a worker host ran the pushing repo's own pre-push hook, and the knowledge-base's syncs the vault and publishes mwolf.dev. dispatch's pushes now pass --no-verify, with a test that a pre-push hook stays unrun.
+- Session page pairs a record however it was written
+
+## 1.0.175
+
+- Master tests stay green under load
+
+## 1.0.174
+
+- Session pages stop logging 404s while no turn runs
+  The Stop hook no longer deletes live-calls.js as a turn ends; it writes `window.liveCalls = null` there, under the lock the live hook holds. The page's log loads that file every two seconds, so every open page of an idle session logged a 404 and a failed script every two seconds, which max saw as a console full of errors in the hub tab. A late tool result still starts no turn, now because the file says none is under way.
+- Session records commit without the network
+
+## 1.0.173
+
+- Two rulings from the rule audit's second batch are made
+  writing-for-agents loses the sentence saying a pointer lists its branches, which the section's opening sentence and its bullets already say; the definition of a branch that sentence held moves to the bullet that first needs it. In code-review's list of smells, Swiss-Army Tool becomes a case under Divergent Change, with its example of a mode flag.
+- Merge remote-tracking branch 'origin/master'
+- Prose keeps one sentence per line
+
+## 1.0.172
+
+- Prose keeps one sentence per line
+
 ## 1.0.171
 
 - Session log: the size glyphs hold one place per column

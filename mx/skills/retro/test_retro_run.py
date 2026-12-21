@@ -22,6 +22,10 @@ A repo retro runs through the same command, on a repo other than the agents repo
 run, in which order, what its run directory holds and what its stages may reach, the oracle being
 the stub's record and the stages' command lines; and which repos are
 refused, the oracle being git's record of the agent repo and the run log. The nightly check has a section of its own.
+
+max's take-ups (retro-take-ups-reach-a-worker-without-max) enter at the same command: a comment of
+his taking an entry up, and synthesis's take-ups for it, the oracle being the ticket file the
+tracker filed, the agent repo's log, the argv a stub `hv` recorded and the run log.
 """
 
 import fnmatch
@@ -50,7 +54,8 @@ WEEK = timedelta(weeks=1)
 # held when it started; before
 # synthesis writes, it runs $STUB_BEFORE_SYNTHESIS, which stands for a session working meanwhile.
 # The stage $STUB_FAILS_AT names exits 1 instead, writing nothing, as a model run that errored does.
-# Synthesis writes $STUB_REPORT under the report's title; with $STUB_SYNTHESIS_FAILS set, an empty report. With $STUB_HANG set it starts a child
+# Synthesis writes $STUB_REPORT under the report's title, $STUB_TAKE_UPS as its take-ups, and a line of its changes
+# for each open comment; with $STUB_SYNTHESIS_FAILS set, an empty report. With $STUB_HANG set it starts a child
 # and waits on it instead, recording both pids, and takes a second to end on TERM, as a model run
 # ending its work does; the child ends only by its own TERM. Run as `claude auto-mode config`, as
 # collect runs it, it prints a config.
@@ -68,7 +73,7 @@ case $stage in
     "follow up") echo "follow-up" > follow-up.md ;;
     "go deep") mkdir -p deep && for f in leading-words permissions critique; do echo "deep" > "deep/$f.md"; done ;;
     "lens pass") mkdir -p lens-pass && for f in architecture bloat tests footguns escaped-defects; do echo "lens" > "lens-pass/$f.md"; done ;;
-    synthesize) [ -n "${STUB_SYNTHESIS_FAILS:-}" ] && { : > report.md; echo '{"type": "result", "subtype": "success"}'; exit 0; }; eval "${STUB_BEFORE_SYNTHESIS:-}"; printf '# Workflow retro: %s\n\n%s\n' "$(basename "$PWD")" "${STUB_REPORT:-}" > report.md && echo "- F1 sharpened: seen again $(basename "$PWD")" > changes.md ;;
+    synthesize) [ -n "${STUB_SYNTHESIS_FAILS:-}" ] && { : > report.md; echo '{"type": "result", "subtype": "success"}'; exit 0; }; eval "${STUB_BEFORE_SYNTHESIS:-}"; printf '# Workflow retro: %s\n\n%s\n' "$(basename "$PWD")" "${STUB_REPORT:-}" > report.md && echo "- F1 sharpened: seen again $(basename "$PWD")" > changes.md && printf '%s\n' "${STUB_TAKE_UPS:-[]}" > take-ups.json && { grep -o '^- C[0-9]*' previous/comments.md 2>/dev/null | sed 's/$/ read as context/' >> changes.md; true; } ;;
 esac
 # the end of a turn, as claude reports it
 echo '{"type": "result", "subtype": "success"}'
@@ -86,6 +91,10 @@ def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("STUB_LOG", str(log))
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
+    # the hypervisor a run tells of its take-ups: this records what it was told, and no real one is reached
+    (log / "bin" / "hv").write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$@" > "$STUB_LOG/hv.argv"\n')
+    (log / "bin" / "hv").chmod(0o755)
+    monkeypatch.setattr(retro_run, "HV", str(log / "bin" / "hv"))
     return log
 
 
@@ -236,6 +245,174 @@ def test_max_s_comments_on_the_page_reach_the_next_run_unless_answered_and_are_c
     assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == [
         "retro/report.html", "retro/report.html.state.json", "retro/report.md"]
     assert "dismiss this" in git(agent, "show", "HEAD:retro/report.html"), "the page bakes the comments in"
+
+
+SLOW_SUITE = ("## Findings\n\n### F1 The suite is slow\n\n- **State**: {state}\n"
+              "- **History**: first seen 2026-10-05{history}\n")
+
+
+def took_up(*slugs: str, comment: str = "C1") -> str:
+    """Synthesis's take-ups: one ticket per slug for max's comment on F1."""
+    return json.dumps([dict(entry="F1", comment=comment, slug=slug, title="Run the suite in parallel", priority=2, size="S",
+                            brief="The suite takes nine minutes.", criteria=["The suite runs in under two minutes"])
+                       for slug in slugs])
+
+
+@pytest.fixture
+def ruled(tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A first run's report holding F1, and max's comment C1 on its page taking F1 up; the agent repo's
+    tracker holds one ticket."""
+    agent = repo / "agent"
+    git(agent, "reset", "-q")
+    commit(agent, {"tickets/a.md": ticket("proposed")}, "a ticket", SINCE)
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="live", history=""))
+    retro(tmp_path, repo, FIRST, SINCE)
+    (agent / "retro/report.html.state.json").write_text(json.dumps({"comments": [
+        {"id": "C1", "entry": "F1", "at": "2026-10-14T09:00:00Z", "report": "2026-10-12", "text": "definitely fix this please"}]}))
+    return agent
+
+
+def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_names_and_the_hypervisor_is_told(
+        tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """retro-take-ups-reach-a-worker-without-max: the run that read the ruling files its ticket,
+    its brief naming the entry, the report and the comment, and pings the hypervisor to delegate it."""
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite",
+                                                        history="; taken up as parallel-suite 2026-10-19"))
+    monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
+    retro(tmp_path, repo, FIRST + WEEK)
+    filed = (ruled / "tickets/parallel-suite.md").read_text()
+    assert filed.startswith("---\nstatus: open\n")
+    assert ("From the retro's F1, `retro/report.md` of 2026-10-19, which max took up in his comment C1 on its page, "
+            "2026-10-14:\n\n> definitely fix this please\n\nThe suite takes nine minutes.") in filed
+    assert "## Acceptance criteria\n\n- [ ] The suite runs in under two minutes\n" in filed
+    assert git(ruled, "log", "-2", "--format=%s").split("\n")[:2] == [
+        "retro: the workflow retro of 2026-10-12 to 2026-10-19", "file parallel-suite: max took up the retro's F1 in C1"]
+    told = (stub / "hv.argv").read_text().split("\n")
+    assert told[:2] == ["tell", "--ping"] and "parallel-suite (F1, C1)" in told[2]
+    assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
+
+
+def test_a_run_from_the_agents_repo_finds_the_hypervisor_beside_it_with_nothing_on_path(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The nightly unit's PATH lacks `~/bin`, where max's `hv` links to this repo's; only the command is
+    resolved here, since running it would ping the live hypervisor."""
+    monkeypatch.setenv("PATH", "")
+    assert retro_run.shutil.which(retro_run.HV) == str(Path(__file__).resolve().parents[3] / "hypervisor/hv")
+
+
+@pytest.mark.parametrize("why", ["no hv on PATH", "hv tell exited 1"])
+def test_a_hypervisor_that_cannot_be_told_leaves_the_ticket_filed_and_the_run_log_says_so(
+        tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
+    monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
+    if why == "no hv on PATH":
+        (stub / "bin/hv").unlink()
+    else:
+        (stub / "bin/hv").write_text("#!/usr/bin/env bash\necho 'HV_STORE is not set' >&2; exit 1\n")
+    with pytest.raises(SystemExit) as untold:
+        retro(tmp_path, repo, FIRST + WEEK)
+    assert untold.value.code == retro_run.UNTOLD, "a run whose take-ups nobody heard of reads apart from one that went through"
+    assert git(ruled, "log", "-1", "--format=%s").startswith("retro: "), "the report is committed"
+    assert (ruled / "tickets/parallel-suite.md").is_file()
+    assert last_logged(tmp_path).startswith(f"the hypervisor was not told of parallel-suite (F1, C1): {why}")
+
+
+@pytest.mark.parametrize("wrong", ["the entry is not taken up as its ticket", "an entry is left to take up",
+                                   "a comment the changes do not name", "take-ups that are no list of them",
+                                   "a take-up answering no comment of max's"])
+def test_a_synthesis_whose_take_ups_and_report_disagree_files_nothing_and_its_resume_runs_it_again(
+        tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch, wrong: str) -> None:
+    state, take_ups = {"the entry is not taken up as its ticket": ("live", took_up("parallel-suite")),
+                       "an entry is left to take up": ("to take up, C1", "[]"),
+                       "a comment the changes do not name": ("live", "[]"),
+                       "take-ups that are no list of them": ("live", '[{"entry": "F1"}]'),
+                       "a take-up answering no comment of max's": ("taken up as parallel-suite",
+                                                                   took_up("parallel-suite", comment="C9"))}[wrong]
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state=state, history=""))
+    monkeypatch.setenv("STUB_TAKE_UPS", take_ups)
+    if wrong == "a comment the changes do not name":
+        (stub / "bin/claude").write_text(STUB.replace("read as context", "").replace("'^- C[0-9]*'", "'^- X'"))
+    with pytest.raises(SystemExit):
+        retro(tmp_path, repo, FIRST + WEEK)
+    assert last_logged(tmp_path).startswith("failed: synthesize wrote what fails its check: ")
+    assert not (ruled / "tickets/parallel-suite.md").exists()
+    (stub / "order").unlink()
+    (stub / "bin/claude").write_text(STUB)
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
+    monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
+    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"],
+                        resume=tmp_path / "data/agents/runs" / retro_run.dirname(FIRST + WEEK))
+    assert (stub / "order").read_text().split() == ["synthesize"]
+    assert (ruled / "tickets/parallel-suite.md").is_file()
+
+
+@pytest.mark.parametrize("page", ["holds the comment", "lost the comment"])
+def test_an_entry_an_earlier_report_left_to_take_up_is_filed_by_the_next_run(
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, page: str) -> None:
+    """Before runs filed take-ups, a run answered max's comment and left the entry `to take up, C1`
+    for a session to file; the comment is no longer open, and the next run files it all the same,
+    but never with his words missing from its brief."""
+    agent = repo / "agent"
+    git(agent, "reset", "-q")
+    commit(agent, {"tickets/a.md": ticket("proposed")}, "a ticket", SINCE)
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="live", history=""))
+    retro(tmp_path, repo, FIRST, SINCE)
+    older = (agent / "retro/report.md").read_text().replace(
+        "**State**: live", "**State**: to take up, C1").replace("2026-10-05\n", "2026-10-05; answered C1 2026-10-12: to take up, as he asked\n")
+    commit(agent, {"retro/report.md": older}, "the report as an older run left it", FIRST)
+    (agent / "retro/report.html.state.json").write_text(json.dumps({"comments": [
+        {"id": "C1", "entry": "F1", "at": "2026-10-11T09:00:00Z", "report": "2026-10-05", "text": "definitely fix this please"}]}))
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
+    monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
+    if page == "lost the comment":
+        (agent / "retro/report.html.state.json").write_text('{"comments": []}')
+        with pytest.raises(SystemExit):
+            retro(tmp_path, repo, FIRST + WEEK)
+        assert last_logged(tmp_path).startswith("not committed: parallel-suite takes up C1, which the page's comments do not hold")
+        assert not (agent / "tickets/parallel-suite.md").exists()
+        return
+    retro(tmp_path, repo, FIRST + WEEK)
+    assert "> definitely fix this please" in (agent / "tickets/parallel-suite.md").read_text()
+
+
+def test_a_fresh_run_after_one_that_filed_and_failed_to_commit_files_no_second_ticket(
+        tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The report never answered the comment, so the next run reads it again and takes up the same slug."""
+    monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
+    monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
+    hook = ruled / ".git/hooks/pre-commit"
+    hook.write_text('#!/bin/sh\ngit diff --cached --name-only | grep -q "^retro/" && exit 1; exit 0\n')
+    hook.chmod(0o755)
+    with pytest.raises(SystemExit):
+        retro(tmp_path, repo, FIRST + WEEK)
+    assert (ruled / "tickets/parallel-suite.md").is_file()
+    hook.unlink()
+
+    retro(tmp_path, repo, FIRST + 2 * WEEK)
+
+    assert git(ruled, "log", "--format=%s").count("file parallel-suite") == 1
+    assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
+
+
+def test_a_take_up_the_tracker_refuses_leaves_the_report_uncommitted_and_its_resume_files_the_rest_once(
+        tmp_path: Path, stub: Path, repo: Path, ruled: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STUB_REPORT", "## Findings\n\n### F1 The suite is slow\n\n- **State**: taken up as parallel-suite, "
+                                      "taken up as a\n")
+    monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite", "a"))
+    head = git(ruled, "rev-parse", "HEAD").strip()
+    with pytest.raises(SystemExit):
+        retro(tmp_path, repo, FIRST + WEEK)
+    assert last_logged(tmp_path).startswith("not committed: filing a, which C1 took up, was refused: ")
+    assert git(ruled, "log", "-1", "--format=%s", f"{head}..HEAD") == "file parallel-suite: max took up the retro's F1 in C1\n"
+    git(ruled, "rm", "-q", "tickets/a.md")
+    git(ruled, "commit", "-qm", "a goes")
+
+    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"],
+                        resume=tmp_path / "data/agents/runs" / retro_run.dirname(FIRST + WEEK))
+
+    filings = git(ruled, "log", "--format=%s", f"{head}..HEAD").splitlines()
+    assert [f for f in filings if f.startswith("file ")] == ["file a: max took up the retro's F1 in C1",
+                                                             "file parallel-suite: max took up the retro's F1 in C1"]
 
 
 def test_a_commit_that_fails_leaves_the_agent_repo_as_it_was_and_max_s_comments_unstaged(

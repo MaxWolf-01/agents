@@ -3394,6 +3394,28 @@ def test_push_brings_both_repos_tips_to_the_host_a_run_is_on(toy: Path, staged: 
 
 
 @pytest.mark.full_path
+def test_push_runs_no_pre_push_hook_of_the_repo_it_pushes_from(toy: Path, staged: Path) -> None:
+    """A repo's pre-push hook acts on its pushes to its real remotes: the knowledge-base's publishes a site."""
+    remote, env = fake_remote(toy)
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env).returncode == 0
+    waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
+    ran = toy.parent / "pre-push-ran"
+    hook = toy / ".git" / "hooks" / "pre-push"
+    hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
+    hook.chmod(0o755)
+    (toy / "moved.md").write_text("the branch moved\n")
+    git(toy, "add", "moved.md")
+    git(toy, "commit", "-q", "-m", "the branch moved")
+
+    pushed = subprocess.run([str(staged), "push"], cwd=toy, capture_output=True, text=True, env=env, timeout=120)
+
+    assert pushed.returncode == 0, pushed.stderr
+    assert git(remote / "repos" / "dispatch" / "lamp.git", "rev-parse", "main") == git(toy, "rev-parse", "main")
+    assert not ran.exists(), "dispatch push ran the repo's pre-push hook"
+
+
+@pytest.mark.full_path
 def test_a_resume_given_no_runner_runs_the_one_the_run_was_spawned_on(toy: Path, staged: Path) -> None:
     """A resume hands the worker its old session id, which only the harness that made it knows."""
     replacement = toy.parent / "replacement.sh"

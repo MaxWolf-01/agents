@@ -732,6 +732,12 @@ const copyTurn = (b) => {
   write(sources[b.id], b.querySelector(".copy-turn"))
   say(`copied ${b.matches(".chat") ? "the chat turn" : "turn " + b.id.slice(1)} as markdown`)
 }
+const copySession = (source, el) => {
+  if (!blocks.length) { say("no turn yet"); return }
+  write(sources[source], el)
+  say(`copied the session as markdown${source === "session-meta" ? ", with its metadata" : ""}`)
+}
+document.querySelectorAll(".copy-all").forEach((b) => b.addEventListener("click", () => copySession(b.dataset.source, b)))
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest(".copy-turn")
   if (b) { e.preventDefault(); copyTurn(b.closest("[data-block]")) }
@@ -829,7 +835,8 @@ document.addEventListener("keydown", (e) => {
     case "Enter": if (focused && focused.matches("details")) focused.open = !focused.open; break
     case "o": { const open = !turns.every((t) => t.open); turns.forEach((t) => (t.open = open)); break }
     case "y": copyTurn(focused || blocks[0]); break
-    case "Y": if (blocks.length) { write(sources.session); say("copied the session as markdown") } else say("no turn yet"); break
+    case "Y": copySession("session"); break
+    case "M": copySession("session-meta"); break
     case "c": { const el = copyableAt(); if (el) write(copyText(el), el); else say("no link or code under the pointer"); break }
     default: {
       if (!/^[1-9]$/.test(e.key)) return

@@ -89,8 +89,8 @@ def check(data: object) -> list[str]:
 
 
 def page(data: dict, session: str) -> str:
-    title = html.escape(f"{data['question']} · {data['title']}")
-    meta = (f' · session <button class="session" id="session" data-copy="claude --resume {html.escape(session)}" '
+    title = html.escape(f"{data['question']}: {data['title']}")
+    meta = (f'&emsp;session <button class="session" id="session" data-copy="claude --resume {html.escape(session)}" '
             f'title="copy the resume command">{html.escape(session[:8])}</button>') if session else ""
     # JSON inside a <script>: a `</` in a sample would otherwise close the element early.
     embedded = json.dumps(data).replace("</", "<\\/")
@@ -103,7 +103,7 @@ TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{TITLE}} · blind test</title>
+<title>{{TITLE}}, blind test</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -254,7 +254,7 @@ $("reveal-button").addEventListener("click", () => {
   $("reveal-button").hidden = true
   rows.forEach((r) => r.cells.forEach((c) => {
     const side = c.dataset.side, label = c.querySelector(".label")
-    label.textContent = `${side} · ${DATA.options[side]}`
+    label.textContent = `${side}: ${DATA.options[side]}`
     label.classList.toggle("mine", r.chose === side)
     label.hidden = false
     c.disabled = true
@@ -281,7 +281,7 @@ $("reveal-button").addEventListener("click", () => {
     const li = document.createElement("li")
     const k = Object.assign(document.createElement("span"), { className: "v-meta k", textContent: side })
     li.append(k, DATA.options[side])
-    if (DATA.pick === side) li.append(Object.assign(document.createElement("span"), { className: "v-meta", textContent: " · my pick" }))
+    if (DATA.pick === side) li.append(Object.assign(document.createElement("span"), { className: "v-meta", textContent: "  my pick" }))
     $("options").append(li)
   }
   $("why").textContent = DATA.pick ? `Why ${DATA.pick}: ${DATA.why}` : "I made no pick."

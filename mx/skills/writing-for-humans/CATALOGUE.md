@@ -78,6 +78,8 @@ awk '/^#/{k=0} /^- `/{k=($3=="`chat`"||$3=="`both`")} k' CATALOGUE.md
 
 - `53` `chat` **A thing to open, named but not reachable.** A reply that sends the reader to a ticket, a file, a draft or a page by its name alone ("the draft is in `model-effort-defaults`", "see the review page"), leaving them to find it. Give its absolute path on this machine or its URL, one the reader can copy as it stands, link it from the turn record on the session page, or open it for them and say so.
 
+- `57` `chat` **Work handed back that the agent's own tools reach.** A reply that leaves the user a step the agent could have taken itself: a to-do it could run, an "optional" or a "whenever you like" ("delete the backup whenever you like"), a "say X if you want" ("say build it if you want this fix now"), a fix filed `proposed` to wait for a triage. The fix is the work, not the wording: do it before the turn ends, or dispatch it now as an `open` ticket. A step only the user can take (a call on what to build, a login, a device in their hands) is no hit; neither is a proposed ticket whose reply names the call on whether the work is wanted at all.
+
 - `51` `artifact` **Unfilled placeholders.** "[Your Name]", "2025-XX-XX", "PASTE_URL_HERE": template blanks that shipped. Sweep for brackets and XX before delivering.
 
 ## Filler

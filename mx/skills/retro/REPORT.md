@@ -9,7 +9,7 @@ One report per tracker, `retro/report.md` in its agent repo, over every repo the
 - **An id lives as long as its finding**: `F<n>` for a finding, `A<n>` for a candidate, of any code lens. A finding keeps the id it was raised with; a new one takes the next number after the highest the `ids:` line records, and an id is never given twice, a dropped one included.
 - **Each run rewrites the report as a living document**: it deletes, merges, reframes and reprioritizes entries freely, and folds several into one where it sees a bigger problem behind them, so the report holds what is worth max's attention now. Deleting is the expected move and needs no reason in the report. An entry max commented on or ruled on stays until a committed report holds the run's answer to it. What he took up, commented on or passed over across runs is a signal, a noisy one, in the sessions the run already reads.
 - **A dismissal holds**: a finding or candidate max dismissed stays under Dismissed, with his verdict and its date, and returns only on evidence dated after his verdict, which it names.
-- **The report proposes; it files nothing and changes no ticket.** What max rules on a finding, in a session, becomes tickets there.
+- **The report proposes; it changes no ticket, and files only what max took up in a comment.** What he rules on a finding in a session becomes tickets there.
 
 ## max's verdicts
 
@@ -29,7 +29,8 @@ What changed is the page's to show and the next run's commit to explain. A verdi
 The page saves each comment max types on an entry beside it, in `retro/report.html.state.json`, each under an id `C<n>`; a run commits that file with the report. A run reads the comments it has not answered, deleted ones left out, in `previous/comments.md`.
 
 - **A comment weighs as a message of max's in a session**: context for its entry, unless it clearly rules ("dismiss this", "take this up"). Between a comment and his words in a session, the newer counts.
-- **A ruling in a comment is a verdict**, written as max's verdicts above say, quoting the comment with its id and date. A ruling to take an entry up gets the State `to take up, C<n>`, since a run files nothing: the session that works the report files its ticket, and the State becomes `taken up as <ticket>`.
+- **A ruling in a comment is a verdict**, written as max's verdicts above say, quoting the comment with its id and date.
+- **A comment that takes an entry up is filed by the run that read it**: "definitely fix this please" takes the entry up; "sounds in the right direction but not concrete enough" is context, and files nothing. The run writes the ticket into `take-ups.json`, its brief and acceptance criteria drawn from the entry, and gives the entry the State `taken up as <ticket>`; at its commit it files each ticket `open`, since his comment is the ruling, its brief opening on the entry, the report and his comment, then tells the hypervisor, which delegates it to an orchestrator. An entry an earlier report left `to take up, C<n>` is filed the same way.
 - **Every comment a run read is answered** in its entry's History: `answered C<n> <date>: <what the run did with it>`, or, for an entry no longer in the report, in a line of the run's changes, which its commit's body carries. Once a committed version of the report holds that line, the comment is closed, whatever later versions keep of it. An entry carrying a comment not yet answered is not dropped.
 
 ## The weighing
@@ -68,27 +69,39 @@ The one proposal to act on first, and why it wins the weighing.
 
 ## Findings and candidates
 
-Every finding and candidate, in the order of the weighing. A finding:
+Every finding and candidate, in the order of the weighing, each its own `###` entry. A finding:
 
-### F<n> <what the friction is, in plain words>
+### F<n> <what goes wrong, in plain words, read in one glance>
+
+**Problem**: what goes wrong, for whom, how often, and what it costs max, in two to four sentences.
+
+**Suggestion**: what to do about it, and what that deletes or narrows; numbered where it is several steps, in the order to take them.
+
+**Non-goals**: what the suggestion deliberately leaves alone, so a reader who meets that gap knows it was chosen.
+
+**Alternatives**: each other way to fix it worth naming, and why it lost.
+
+**Costs**: what the suggestion costs to build and to keep, and what it gives up.
+
+#### Evidence and references
 
 - **Lens**: max | agents | mechanism
 - **Area**: what it is about, a repo or the part of one, in a word or two (`dispatch`, `jarvis`, `hub`)
-- **State**: live | to take up, C<n> | taken up as <ticket> | fix landed <sha>, <date> | held | back since <date>
+- **State**: live | taken up as <ticket> | fix landed <sha>, <date> | held | back since <date>
 - **Evidence**: two or three quotes, each `"<verbatim>"` (<source>, <date>)
 - **Cause**: what produces it, by path and line where it is a file (`mx/skills/dispatch/SKILL.md:42`), or the habit
-- **Proposal**: the fix at the cause: what it deletes or narrows, and where it lands (a deletion, a check, a line of the reviewer's baseline, a skill line, a tool)
-- **Weighing**: cost of the friction, upkeep of the fix, how often, how robust
+- **Where it lands**: each step of the suggestion by path and line (a deletion, a check, a line of the reviewer's baseline, a skill line, a tool)
+- **Weighing**: cost of the friction, how often, how robust the fix is
 - **History**: first seen <date>; held in the runs of <dates>; taken up as <ticket> <date>; landed <sha> <date>; held or back; answered C<n> <date>: <what the run did with it>
 - **Artefacts**, where one exists: each by its path from the agent repo's root (`show/<slug>/before-after.svg`); the page shows an image or a page in the entry's sheet and links anything else
 
-A candidate, what the lens pass proposes for the code, of any code lens, is `### A<n> <the change it proposes>`:
+A candidate, what the lens pass proposes for the code, of any code lens, is `### A<n> <the change it proposes>`, with the same five parts above its Evidence and references, which hold:
 
 - **Code lens**: the section of `stages/lens-pass.md`'s The code lenses it came from
-- **Area**, as a finding's
-- **Files**, **Problem** with its evidence, **Proposal** and **Weighing**, as a finding's; an architecture candidate carries `/mx:improve-codebase-architecture`'s fields beside them, its **Proposal** standing for the solution (benefits, invariant, dependency category, strength, impact, ADR conflict, related candidates)
+- **Area**, **State**, **Evidence**, **Where it lands**, **Weighing** and **History**, as a finding's
+- **Files**: the code the problem is in, by path and line
+- an architecture candidate's fields from `/mx:improve-codebase-architecture` beyond the five parts above (benefits, invariant, dependency category, strength, impact, ADR conflict, related candidates)
 - **Pointed at by**: the commits, proposed tickets, friction or corrections of max's that pointed the pass at it, each with its date
-- **State** and **History**, as a finding's
 
 ## Proposed tickets
 
@@ -109,6 +122,13 @@ Each finding or candidate max dismissed: id, title, a candidate's code lens, his
 
 A dropped finding leaves the report: the line in its run's changes that drops it is its last mention, and the `ids:` line keeps its number from being given again.
 
+## The top of an entry
+
+The five parts above an entry's Evidence and references are what max reads to rule on it, and he may read no further, so they are written for a reader who was not there: the problem first, short sentences, plain words, a concrete case where an abstract rule would leave him guessing, the voice `../domain-modelling/ADR-FORMAT.md` sets for an ADR.
+It names things by what they are: a path, a line, a session id, a sha or a ticket slug is a reference, and stands below.
+Another entry is named by what it is, its id in brackets after (the merge queue, A139).
+A part with nothing to say is left out, and the whole of the top, title included, fits in about 300 words.
+
 ## The run's changes
 
-What changed since the report's previous committed version, entry by entry by id, the page derives from git history; its why is the run's to write, in the body of the commit that lands the report, which agents read with `git log -- retro/report.md` and explain on demand. One line per finding or candidate added, sharpened, amended, dropped or whose state moved, its id first, then what changed and why; and one per comment answered for an entry no longer in the report. It is written for agents, not for max to read.
+What changed since the report's previous committed version, entry by entry by id, the page derives from git history; its why is the run's to write, in the body of the commit that lands the report, which agents read with `git log -- retro/report.md` and explain on demand. One line per finding or candidate added, sharpened, amended, dropped or whose state moved, its id first, then what changed and why; and one per comment the run read, its id first, saying whether it read it as a ruling or as context and why, the answer to one whose entry left the report among them. It is written for agents, not for max to read.
