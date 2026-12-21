@@ -36,9 +36,9 @@ def owns(hook: dict) -> bool:
 
 
 class Event:
-    """Antigravity fires PreInvocation and PostInvocation around every call of the model and has no event for a turn's
-    end or a compaction: both are read off the transcript. `agy_when.py` keeps the hooks that want those two from
-    running on the rest."""
+    """Antigravity fires PreInvocation and PostInvocation around every call of the model. It has no event for a
+    compaction, and Stop, which it fires on a turn's end, takes no answer that shows the user anything: both are read
+    off the transcript. `agy_when.py` keeps the hooks that want those two from running on the rest."""
 
     def __init__(self, hook: dict):
         self.hook = hook
@@ -183,10 +183,10 @@ def owns_line(line: dict) -> bool:
 
 
 def entries(lines: list[dict], transcript: Path) -> list[dict]:
-    """The lines translated, each with what agy writes nowhere in them: the directory the session ran in, and,
-    as Claude Code marks it, that someone sat at it."""
+    """The lines translated, each with what agy writes nowhere in them: the directory the session runs in, and, as
+    Claude Code marks it, that someone sat at it."""
     known = loaded_json(about(home(), conversation_of(transcript)))
-    keys = ({"cwd": known["cwd"]} if known.get("cwd") else {}) | ({"entrypoint": "cli"} if known.get("interactive") else {})
+    keys = ({"cwd": known["cwd"]} if known else {}) | ({"entrypoint": "cli"} if known.get("interactive") else {})
     return [entry | keys for entry in translated(lines)]
 
 
@@ -252,7 +252,7 @@ def from_agy_tool(tool: str, given: dict) -> tuple[str, dict]:
 
 
 def transcript_of(home: Path, session: str) -> Path | None:
-    there = own() / "brain" / session / LOG
+    there = agy_directory() / "brain" / session / LOG
     return there if there.is_file() else None
 
 
@@ -261,8 +261,7 @@ def transcript_of(home: Path, session: str) -> Path | None:
 LOG = Path(".system_generated", "logs", "transcript_full.jsonl")
 
 
-def own() -> Path:
-    """Where agy keeps its conversations."""
+def agy_directory() -> Path:
     return Path.home() / ".gemini" / "antigravity-cli"
 
 
@@ -276,13 +275,14 @@ def registry(home: Path) -> Path:
 
 
 def about(home: Path, session: str) -> Path:
-    """What `agy_registry.py` keeps of a session once its process has ended: `cwd` and `interactive`."""
+    """What `agy_registry.py` keeps of a session once its process has ended: whether someone ever sat at it
+    (`interactive`), and its `cwd`, which agy leaves as it was when the session is resumed from another directory."""
     return home / "agy-sessions" / f"{session}.json"
 
 
 def recorded(home: Path) -> Iterator[Session]:
     subagents = {session for session, parent in summaries("parent_conversation_id") if parent}
-    for transcript in sorted((own() / "brain").glob(f"*/{LOG}")):
+    for transcript in sorted((agy_directory() / "brain").glob(f"*/{LOG}")):
         if (session := conversation_of(transcript)) not in subagents:
             yield Session(session, home, transcript, resume(session))
 
@@ -312,7 +312,7 @@ def summaries(column: str) -> list[tuple[str, str]]:
     be read."""
     import sqlite3  # here, since the live hook never needs it
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{own()}/conversation_summaries.db?mode=ro", uri=True)) as database:
+        with contextlib.closing(sqlite3.connect(f"file:{agy_directory()}/conversation_summaries.db?mode=ro", uri=True)) as database:
             return database.execute(f"SELECT conversation_id, {column} FROM conversation_summaries").fetchall()
     except sqlite3.Error:
         return []

@@ -35,23 +35,23 @@ def main() -> None:
     if not pid:
         return
     if "agent_state" in given:
-        session, cwd = given["conversation_id"], given["cwd"]
-        state = AT_WORK.get(given["agent_state"]) or resting(bool(given.get("task_count")))
-    else:
-        event = agy.Event(given)
-        if event.subagent:
-            return
-        session, cwd = event.session, str(event.cwd)
-        state = resting(not given["fullyIdle"]) if event.name == "Stop" else "busy"
-    if not session:  # a terminal agy whose first prompt is still to come
+        if session := given["conversation_id"]:  # none until the first prompt
+            runs(pid, session, AT_WORK.get(given["agent_state"]) or resting(bool(given.get("task_count"))))
         return
+    event = agy.Event(given)
+    if event.subagent:
+        return
+    runs(pid, event.session, resting(not given["fullyIdle"]) if event.name == "Stop" else "busy")
+    known, interactive = agy.about(agy.home(), event.session), not agy.prints(argv)
+    if interactive or not known.exists():
+        write(known, {"cwd": str(event.cwd), "interactive": interactive})
+
+
+def runs(pid: int, session: str, state: State) -> None:
     running = agy.registry(agy.home()) / f"{pid}.json"
     if not running.exists():
         forget_the_ended(running.parent)
     write(running, {"session": session, "began": began(pid), "state": state, "updated": time.time()})
-    known, interactive = agy.about(agy.home(), session), not agy.prints(argv)
-    if interactive or not known.exists():
-        write(known, {"cwd": cwd, "interactive": interactive})
 
 
 def resting(tasks: bool) -> State:

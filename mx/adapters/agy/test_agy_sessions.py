@@ -97,8 +97,9 @@ def test_a_session_runs_from_its_first_prompt_until_its_process_ends(home: Path,
     assert states() == {}
     agy.hook("PreInvocation")
     other.hook("PreInvocation", SECOND)
-    assert {(s.id, s.pid, s.resume) for s in base_harness.live_sessions()} == {
-        (FIRST, agy.process.pid, f"agy --conversation {FIRST}"), (SECOND, other.process.pid, f"agy --conversation {SECOND}")}
+    assert {(s.id, s.home, s.pid, s.resume) for s in base_harness.live_sessions()} == {
+        (FIRST, home / "state" / "mx", agy.process.pid, f"agy --conversation {FIRST}"),
+        (SECOND, home / "state" / "mx", other.process.pid, f"agy --conversation {SECOND}")}
     agy.killed()
     assert states() == {SECOND: "busy"}
 
@@ -115,9 +116,9 @@ def test_a_turn_that_ends_leaves_the_session_idle_or_with_its_tasks_running(star
 
 
 @pytest.mark.parametrize("said, state", [
-    ({"state": "tool_use", "tool_confirmation_pending": True}, "waiting"), ({"state": "tool_use"}, "waiting"), ({"state": "working", "task_count": 1}, "busy"),
+    ({"state": "tool_use"}, "waiting"), ({"state": "working", "task_count": 1}, "busy"),
     ({"state": "reviewing"}, "busy"), ({"state": "idle"}, "idle"), ({"state": "idle", "task_count": 1}, "background"),
-], ids=["a permission is asked", "a question is asked", "a tool runs", "agy judges a command", "the turn was cancelled", "a task goes on"])
+], ids=["a permission or a question is asked", "a tool runs", "agy judges a command", "the turn was cancelled", "a task goes on"])
 def test_the_status_line_says_what_no_hook_does(start: Callable[..., Agy], said: dict, state: str) -> None:
     agy = start()
     agy.hook("PreInvocation")
@@ -161,7 +162,7 @@ def test_every_conversation_but_a_subagents_is_recorded_with_its_title(home: Pat
     conversation(home, SECOND, parent=FIRST)
     [place] = base_harness.recording_homes()
     [session] = base_harness.recorded_sessions(place)
-    assert (session.id, session.transcript, session.resume) == (FIRST, transcript, f"agy --conversation {FIRST}")
+    assert (session.id, session.home, session.transcript, session.resume) == (FIRST, home / "state" / "mx", transcript, f"agy --conversation {FIRST}")
     assert base_harness.title(transcript, base_harness.read_transcript(transcript)) == "Mend the lamp"
     assert base_harness.resume_command(FIRST) == session.resume
 
@@ -189,8 +190,18 @@ def test_a_retro_reads_a_session_someone_sat_at_while_it_runs_and_after_it_ended
     assert {e["cwd"] for e in base_harness.read_transcript(transcript)} == {str(home / "lamp")}
 
 
-def test_a_session_someone_sat_at_stays_one_when_a_prompt_is_run_on_it(home: Path, start: Callable[..., Agy]) -> None:
+@pytest.mark.parametrize("runs", [((), ("-p", "hi")), (("-p", "hi"), ())], ids=["sat at first", "sat at later"])
+def test_a_session_someone_sat_at_once_is_one_whatever_else_is_run_on_it(home: Path, start: Callable[..., Agy], runs: tuple) -> None:
     transcript = conversation(home, FIRST)
-    start().hook("PreInvocation")
-    start("--conversation", FIRST, "-p", "hi").hook("PreInvocation")
+    for args in runs:
+        start(*args).hook("PreInvocation")
     assert {e["entrypoint"] for e in base_harness.read_transcript(transcript)} == {"cli"}
+
+
+def test_a_session_resumed_from_another_directory_still_runs_in_its_own(home: Path, start: Callable[..., Agy]) -> None:
+    """agy hands its hooks the conversation's directory and its status line the terminal's."""
+    transcript = conversation(home, FIRST)
+    agy = start()
+    agy.hook("PreInvocation")
+    agy.runs(str(STATUS_LINE), {"conversation_id": FIRST, "cwd": str(home / "bank"), "agent_state": "idle"})
+    assert {e["cwd"] for e in base_harness.read_transcript(transcript)} == {str(home / "lamp")}

@@ -3093,6 +3093,7 @@ def test_every_session_listed_on_a_ticket_has_a_transcript_on_this_machine(trans
 
 def test_the_board_renders_with_no_transcripts_and_says_the_absence_once(demo: Demo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_with: Callable[..., Path]) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-transcripts"))
+    monkeypatch.setenv("HOME", str(tmp_path / "no-transcripts"))
     reading = board.read(demo.root, demo.repo, tmp_path / "board.html")
     assert sources(reading).count("transcripts") == 1
     assert not any(b.worked for t in reading.tickets for b in t.blocks), "no session is resumable without a transcript"
