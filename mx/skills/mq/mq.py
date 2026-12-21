@@ -350,7 +350,9 @@ def follow(ref: str, old: str, new: str, lock_wait: float) -> tuple[list[str], l
         checkout = fields.get("worktree", "")
         if fields.get("branch") != ref or not Path(checkout).is_dir():
             continue
-        why = move(checkout, old, new, lock_wait)
+        why = move(checkout, ref, old, new, lock_wait)
+        if why is None:
+            continue
         if why:
             must("update-ref", "--no-deref", "-m", f"mq: left on {old}, {why}", "HEAD", old, cwd=checkout)
             left.append({"checkout": checkout, "at": old, "why": why})
@@ -359,8 +361,9 @@ def follow(ref: str, old: str, new: str, lock_wait: float) -> tuple[list[str], l
     return followed, left
 
 
-def move(checkout: str, old: str, new: str, lock_wait: float) -> str:
-    """Moves the checkout's index and files from old to new, and says why not where it did not, else returns ""."""
+def move(checkout: str, ref: str, old: str, new: str, lock_wait: float) -> str | None:
+    """Moves the checkout's index and files from old to new and returns "", or returns why it did not, or returns None
+    where the checkout no longer has ref out once another git let go of its index."""
     lock = Path(must("rev-parse", "--path-format=absolute", "--git-path", "index.lock", cwd=checkout))
     deadline = time.monotonic() + lock_wait
     while True:
@@ -373,29 +376,31 @@ def move(checkout: str, old: str, new: str, lock_wait: float) -> str:
             attempt = git("read-tree", "-m", "-u", old, new, cwd=checkout)
         if str(lock) not in attempt.stderr:
             return " ".join(attempt.stderr.split()).rstrip(".") if attempt.returncode else ""
-        say(f"waiting up to {lock_wait:g}s for another git to let go of {lock} before {checkout} follows")
+        say(f"waiting up to {max(0, deadline - time.monotonic()):.1f}s for another git to let go of {lock} before {checkout} follows")
         if not gone(lock, deadline):
             return f"{lock} was still there after {lock_wait:g}s: another git holds it, or one that crashed left it behind"
+        if git("symbolic-ref", "-q", "HEAD", cwd=checkout).stdout.strip() != ref:
+            return None
 
 
 def gone(path: Path, deadline: float) -> bool:
-    """Whether the path is gone by the deadline, a time.monotonic() value. Linux tells of its removal through inotify;
-    where that is missing or refused (a host out of watches), the path is looked at every tenth of a second, the clock
-    standing in for the event."""
+    """Whether the path is gone by the deadline, a time.monotonic() value. On Linux an inotify watch on its directory
+    reports the removal; where inotify is missing or refuses the watch (a host out of watches), the path is checked
+    every 0.1s."""
     notices = watch(path.parent)
-    if notices < 0:
-        while path.exists() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        return not path.exists()
     try:
         while path.exists():
             remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([notices], [], [], remaining)[0]:
+            if remaining <= 0:
                 return False
-            os.read(notices, 4096)
+            if notices < 0:
+                time.sleep(min(0.1, remaining))
+            elif select.select([notices], [], [], remaining)[0]:
+                os.read(notices, 4096)
         return True
     finally:
-        os.close(notices)
+        if notices >= 0:
+            os.close(notices)
 
 
 def watch(directory: Path) -> int:

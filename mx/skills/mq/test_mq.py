@@ -236,19 +236,43 @@ def test_a_checkout_with_a_change_in_the_merges_way_stays_on_the_old_tip_untouch
     assert str(repo) in run.stderr and "base.txt" in run.stderr
 
 
-def test_a_checkout_whose_index_another_git_holds_follows_once_that_git_lets_go(repo: Path) -> None:
+@pytest.mark.parametrize("lets_go", ["commits the index", "rolls back"])
+def test_a_checkout_whose_index_another_git_holds_follows_once_that_git_lets_go(repo: Path, lets_go: str) -> None:
+    """A git commits its new index by renaming the lock onto the index, and rolls back by removing the lock."""
     tip = branch(repo, "feature", "base.txt")
+    lock = repo / ".git/index.lock"
+    shutil.copy(repo / ".git/index", lock)
+
+    run = start(repo, "merge", "feature", "--into", "master", "--check", "true", "--lock-wait", "60", "--json")
+    assert str(lock) in until(run, "waiting")
+    let_go_at = time.monotonic()
+    if lets_go == "commits the index":
+        os.replace(lock, repo / ".git/index")
+    else:
+        lock.unlink()
+
+    assert finish(run) == 0
+    assert time.monotonic() - let_go_at < 5, "followed on the lock's going, not at the end of the wait"
+    assert json.loads(run.stdout.read())["followed"] == [str(repo)]
+    assert git(repo, "rev-parse", "HEAD^2") == tip
+    assert git(repo, "status", "--porcelain", "--branch") == "## master"
+
+
+def test_a_checkout_that_switched_branch_while_mq_waited_on_its_lock_is_left_alone(repo: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    git(repo, "branch", "other")
     lock = repo / ".git/index.lock"
     lock.touch()
 
     run = start(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
-    assert str(lock) in until(run, "waiting")
+    until(run, "waiting")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/other")
     lock.unlink()
 
     assert finish(run) == 0
-    assert json.loads(run.stdout.read())["followed"] == [str(repo)]
-    assert git(repo, "rev-parse", "HEAD^2") == tip
-    assert git(repo, "status", "--porcelain", "--branch") == "## master"
+    result = json.loads(run.stdout.read())
+    assert (result["followed"], result["left"]) == ([], [])
+    assert git(repo, "status", "--porcelain", "--branch") == "## other"
 
 
 def test_a_lock_nobody_lets_go_of_leaves_the_checkout_on_the_old_tip_once_the_wait_is_up(repo: Path) -> None:
@@ -257,14 +281,16 @@ def test_a_lock_nobody_lets_go_of_leaves_the_checkout_on_the_old_tip_once_the_wa
     lock = repo / ".git/index.lock"
     lock.touch()
 
-    run = start(repo, "merge", "feature", "--into", "master", "--check", "true", "--lock-wait", "0.5", "--json")
+    run = start(repo, "merge", "feature", "--into", "master", "--check", "true", "--lock-wait", "0.1", "--json")
     until(run, "waiting")
     waited_from = time.monotonic()
     code = finish(run)
     waited = time.monotonic() - waited_from
 
-    assert code == 0 and waited < 0.5 + 2
-    assert [(left["checkout"], left["at"]) for left in json.loads(run.stdout.read())["left"]] == [(str(repo), before)]
+    assert code == 0 and waited < 0.1 + 2
+    left = json.loads(run.stdout.read())["left"]
+    assert [(one["checkout"], one["at"]) for one in left] == [(str(repo), before)]
+    assert f"{lock} was still there" in left[0]["why"]
     assert git(repo, "rev-parse", "HEAD") == before
     assert lock.exists(), "a lock is git's to remove, never mq's"
 
