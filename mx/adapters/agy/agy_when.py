@@ -16,9 +16,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "session-page"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from base_harness import Antigravity  # noqa: E402
+import base_harness  # noqa: E402
+
+Event = base_harness.ADAPTERS["agy"].Event
 
 WHEN = {
     "context-new": lambda event: not event.subagent and (event.kind == "session start" or event.compacted),
@@ -29,7 +31,7 @@ WHEN = {
 def main() -> None:
     when, *hook = sys.argv[1:]
     payload = sys.stdin.read()
-    if WHEN[when](Antigravity(json.loads(payload))):
+    if WHEN[when](Event(json.loads(payload))):
         sys.exit(subprocess.run(hook, input=payload, text=True).returncode)
 
 

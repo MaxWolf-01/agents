@@ -118,7 +118,7 @@
 set -u
 
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
-gate=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/agy_gate.py
+gate=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../adapters/agy/agy_gate.py
 
 # What `bare` prints and `run --bare` adds.
 BARE=(--safe-mode --setting-sources "" --strict-mcp-config --tools "" --disable-slash-commands)

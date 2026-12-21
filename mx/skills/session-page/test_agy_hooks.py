@@ -20,7 +20,7 @@ import start_hook
 import stop_hook
 import turn_review
 import write_hook
-from session_checks import logged
+from session_checks import ACCOUNT_VARIABLE, logged
 
 SESSION = "a97e55e5-0000-4000-8000-000000000000"
 BEFORE = "bef0e000-0000-4000-8000-000000000000"
@@ -116,7 +116,7 @@ def test_a_session_starts_with_the_session_pages_rules_and_hears_them_again_afte
 
 def test_a_turn_that_ends_on_a_reply_is_on_the_page_with_its_message_steps_and_tokens(
     agy: Agy, attended: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(session_page.ACCOUNT_VARIABLE, "other")
+    monkeypatch.setenv(ACCOUNT_VARIABLE, "other")
     agy.prompted("load the second bank")
     agy.replied("", {"name": "run_command", "args": {"CommandLine": "make load", "toolSummary": "Load the bank"}})
     agy.wrote("GENERIC", content="Created At: 2026-12-18T09:59:09+01:00\nCompleted At: 2026-12-18T09:59:10+01:00\n2 banks")

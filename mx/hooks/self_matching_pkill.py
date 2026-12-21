@@ -18,7 +18,7 @@ import sys
 from itertools import takewhile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "session-page"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
 from base_harness import read  # noqa: E402
 

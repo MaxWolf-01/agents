@@ -472,6 +472,8 @@ def skill_copy(toy: Path) -> Path:
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
     (skill / "dispatch" / "run-worker.sh").write_text(RUNNER)
+    if not (toy.parent / "adapters").exists():
+        (toy.parent / "adapters").symlink_to(SKILL.resolve().parents[1] / "adapters")
     return skill / "dispatch" / "dispatch"
 
 

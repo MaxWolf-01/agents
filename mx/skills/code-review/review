@@ -26,9 +26,9 @@
 #            the diff against it too, and tests reads its Testing seams.
 #   --effort every reviewer's effort: low, medium (the default), high, xhigh
 #            or max.
-#   --model  every reviewer's model, `opus` by default. A `gemini-*` one runs
-#            on agy, every other on Claude Code. Only read runs on a Gemini
-#            model, held to the same reads and its report directory by
+#   --model  every reviewer's model, `opus` by default, run on the base
+#            harness `adapters/runs-on` names for it. Only read runs on agy,
+#            held to the same reads and its report directory by
 #            `model-runs run --writes`; it then judges the tests by reading them.
 #   --minutes every reviewer's time budget, which its prompt states and it
 #            paces its work to, 10 by default; a budget, not a timeout.
@@ -175,7 +175,8 @@ touches '(^|/)(tests?|spec)/|(^|/)(test_[^/]+|conftest)\.py$|_test\.(py|go|ts|js
 touches '(^|/)(SKILL|AGENTS|CLAUDE)\.md$|(^|/)skills/|(^|/)\.?claude/(commands|agents|output-styles)/|prompt[^/]*\.md$' && process=1 || process=
 touches '(^|/)GLOSSARY(-MAP)?\.md$|(^|/)decisions/' && formats=1 || formats=
 
-case $model in gemini-*) agy=1 ;; *) agy= ;; esac
+harness=$("$skill/../../adapters/runs-on" "$model") || die "adapters/runs-on did not name the base harness of $model"
+[ "$harness" = agy ] && agy=1 || agy=
 no_tests="the Tests reviewer does not run on $model: it runs test commands over code it changed, and agy has no rule that holds those to its checkout"
 if [ -z "$reviewers" ]; then
     reviewers=read

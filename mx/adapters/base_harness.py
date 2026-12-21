@@ -1,0 +1,201 @@
+"""The one interface mx reaches a base harness through, whose adapters are the directories beside this file, one per
+base harness.
+
+An adapter implements some of the OPERATIONS and says which in its IMPLEMENTS. It also says which models it runs
+(MODELS, as `fnmatch` patterns), the names of the base harness's own that no file outside it but a check may write
+(HOLDS, held by `test_adapters.py`), and its files that sit where the base harness looks for them, outside its
+directory (ELSEWHERE). Only the standard library, since the live hook imports this on every tool call.
+"""
+
+import importlib
+import os
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
+from fnmatch import fnmatch
+from pathlib import Path
+from typing import Literal, Protocol
+
+from transcripts import SHELLS, WRITES, from_the_end, parsed
+
+HERE = Path(__file__).resolve().parent
+# Every adapter, by the name of its directory. The first is the default: the one for a model, a payload, a transcript
+# or a process no other adapter claims.
+NAMES = ("claude", "agy", "pi")
+
+# Each operation, what it does, and the functions an adapter that implements it defines; `owns` and `owns_line`, by
+# which an adapter claims a payload or a transcript, every adapter but the default.
+OPERATIONS = {
+    "run": ("start an unattended run of a model and read its result", ()),
+    "hook": ("read the payload a hook is handed as an Event, answer it, and say what a process knows of its session",
+             ("owns", "Event", "present", "is_it", "session_id", "print_mode", "home", "homes", "named_account",
+              "on_the_hub", "plugin_data")),
+    "transcript": ("read a session's transcript as entries of the common shape (`transcripts.py`), and find it",
+                   ("owns_line", "entries", "usage", "transcript_of", "homes")),
+    "sessions": ("list the sessions on this host", ()),
+    "install": ("put mx's instructions and plugin where the base harness loads them", ()),
+    "send": ("give a live session a message", ()),
+    "open": ("start or resume an interactive session", ()),
+}
+CLAIMS = ("owns", "owns_line")
+
+# What an event is to a hook, whatever the base harness calls it. `calls done` gives calls their results; an event
+# no hook tells apart by its kind has none.
+Kind = Literal["session start", "prompt", "call", "calls done", "turn end", ""]
+
+
+@dataclass(frozen=True)
+class Call:
+    """A tool call an event names."""
+
+    id: str
+    tool: str
+    input: dict
+    output: object = None  # its result, as `steps.result_text` reads one, or its error; None while it runs
+    failed: bool = False
+
+    @property
+    def command(self) -> str:
+        """What a shell call runs; empty for any other."""
+        return str(self.input.get(SHELLS.get(self.tool, ""), ""))
+
+    @property
+    def writes(self) -> str:
+        """The path the call writes, as it names it; empty for a call that writes no file."""
+        return str(self.input.get(WRITES.get(self.tool, ""), ""))
+
+
+class Event(Protocol):
+    """What a hook runs on. Each field is read from the payload as it is asked for, so one the base harness always
+    sends and did not raises a KeyError naming it."""
+
+    kind: Kind
+    session: str
+    cwd: Path
+    transcript: Path
+    subagent: str  # the subagent it happened in; empty in the session itself
+    why: str | None  # what started the session, or ended it, as the base harness says it
+    prompt: str  # the user's message, on a prompt
+    reply: str  # the text the turn ended on, on a turn's end
+    again: bool  # on a turn's end: a hook already sent this turn back
+    calls: tuple[Call, ...]
+
+    def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
+        """Print the hook's decision: `context` for the agent, which on a turn's end sends the turn back, `shown` for
+        the user alone, or why a call is refused. Prints nothing where there is nothing to say."""
+
+
+def for_model(model: str) -> str:
+    """The base harness `model` runs on."""
+    return next((name for name, adapter in ADAPTERS.items() if any(fnmatch(model, p) for p in adapter.MODELS)), NAMES[0])
+
+
+def implementing(operation: str) -> list:
+    """The adapters that implement `operation`, the default first."""
+    return [adapter for adapter in ADAPTERS.values() if operation in adapter.IMPLEMENTS]
+
+
+def claimed(operation: str, claims) -> object:
+    """The first adapter but the default that implements `operation` and claims what `claims` asks it of; else the
+    default."""
+    default, *others = implementing(operation)
+    return next((adapter for adapter in others if claims(adapter)), default)
+
+
+# ---- hook ---------------------------------------------------------------------
+
+
+def read(hook: dict) -> Event:
+    """The event of the payload a hook was handed."""
+    return claimed("hook", lambda adapter: adapter.owns(hook)).Event(hook)
+
+
+def current():
+    """The adapter of the session this process runs in. A base harness started inside another's session passes that
+    session's variables on, so with more than one set the one nearest above this process is it, and the default where
+    none is found."""
+    default, *_ = hooked = implementing("hook")
+    present = [adapter for adapter in hooked if adapter.present()]
+    if len(present) < 2:
+        return present[0] if present else default
+    return next((adapter for pid, argv in above() for adapter in present if adapter.is_it(pid, argv)), default)
+
+
+def above() -> Iterator[tuple[int, list[str]]]:
+    """Each process above this one, nearest first, with its command line."""
+    pid = os.getppid()
+    while pid > 1:
+        try:
+            yield pid, Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1])
+        except OSError:  # it has ended
+            return
+
+
+def state() -> Path:
+    """Where mx keeps files of its own between runs."""
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "mx"
+
+
+def session_id() -> str:
+    """The session this command runs in, a subagent's being the one that started it; empty outside one."""
+    return current().session_id()
+
+
+def print_mode() -> bool:
+    """Whether the session answers one prompt with nobody sitting at it."""
+    return current().print_mode()
+
+
+def home() -> Path:
+    """The directory the session's `session-pages/` is in."""
+    return current().home()
+
+
+def homes() -> list[Path]:
+    """Every directory the `session-pages/` of a session on this host may be in, this session's first: a handoff picked
+    up under another account or another base harness continues there."""
+    return [home(), *(place for adapter in implementing("hook") for place in adapter.homes())]
+
+
+def named_account() -> str:
+    """The account whatever started the session names; empty where nothing says."""
+    return current().named_account()
+
+
+def on_the_hub() -> bool:
+    """Whether the container hub has a tab for the session."""
+    return current().on_the_hub()
+
+
+def plugin_data() -> Path | None:
+    """Where the plugin keeps files of its own between sessions, where a base harness names a place."""
+    return next((data for adapter in implementing("hook") if (data := adapter.plugin_data())), None)
+
+
+# ---- transcript ---------------------------------------------------------------
+
+
+def read_transcript(transcript: Path) -> list[dict]:
+    """The transcript's entries, in the common shape."""
+    lines = parsed(transcript.read_text().splitlines())
+    return claimed("transcript", lambda adapter: bool(lines) and adapter.owns_line(lines[0])).entries(lines)
+
+
+def context_tokens(transcript: Path) -> int | None:
+    """What the last request sent as its prompt, everything read from and written to the cache included; None where
+    the transcript holds no request."""
+    for line in from_the_end(transcript):
+        if usage := claimed("transcript", lambda adapter: adapter.owns_line(line)).usage(line):
+            return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    return None
+
+
+def transcript_of(home: Path, session: str) -> Path | None:
+    """The transcript of a session whose `session-pages/` is in `home`; None where there is none."""
+    return claimed("transcript", lambda adapter: home in adapter.homes()).transcript_of(home, session)
+
+
+# Imported last: each adapter builds on what is defined above.
+sys.path[:0] = [str(HERE / name) for name in NAMES]
+ADAPTERS = {name: importlib.import_module(name) for name in NAMES}

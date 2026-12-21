@@ -3,19 +3,19 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_when.py context-new ./skills/session-page/start_hook.py",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py context-new ./skills/session-page/start_hook.py",
         "timeout": 30
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_when.py context-new ./skills/session-page/start_hook.py",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py context-new ./skills/session-page/start_hook.py",
         "timeout": 30
       },
       {
         "type": "command",
-        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_live.sh",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_live.sh",
         "timeout": 10
       }
     ],
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_live.sh",
+            "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_live.sh",
             "timeout": 10
           }
         ]
@@ -47,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_live.sh",
+            "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_live.sh",
             "timeout": 10
           }
         ]
@@ -56,7 +56,7 @@
     "PostInvocation": [
       {
         "type": "command",
-        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_when.py turn-end ./skills/session-page/stop_hook.py",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py turn-end ./skills/session-page/stop_hook.py",
         "timeout": 90
       }
     ],
@@ -72,7 +72,7 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/agy_when.py context-new ./skills/handoff/checkpoint.py started \"$PPID-$(cut -d' ' -f22 /proc/$PPID/stat)\"",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py context-new ./skills/handoff/checkpoint.py started \"$PPID-$(cut -d' ' -f22 /proc/$PPID/stat)\"",
         "timeout": 30
       }
     ],

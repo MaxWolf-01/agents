@@ -1,5 +1,5 @@
 """Antigravity's half of the adapter: its transcript read as entries, its events as a hook reads and answers them, and
-which base harness a process finds itself in. The transcripts are agy's own (`fixtures/agy/README.md`), and what is
+which base harness a process finds itself in. The transcripts are agy's own (`fixtures/README.md`), and what is
 expected of them was read off the conversation. Run: pytest test_antigravity.py"""
 
 import fcntl
@@ -15,14 +15,14 @@ import pytest
 from hypothesis import given, strategies as st
 
 import base_harness
-from base_harness import read
+from base_harness import context_tokens, read, read_transcript
 from session_page import said, turn_starts
 from steps import spent_of, steps_of, summary
-from transcripts import context_tokens, read_transcript
 
 HERE = Path(__file__).resolve().parent
-MX = HERE.parents[1]
-TRANSCRIPT, COMPACTED, PARALLEL, SUBAGENT = (HERE / "fixtures" / "agy" / f"{name}.jsonl" for name in ("transcript", "compacted", "parallel", "subagent"))
+ADAPTERS = HERE.parent
+MX = ADAPTERS.parent
+TRANSCRIPT, COMPACTED, PARALLEL, SUBAGENT = (HERE / "fixtures" / f"{name}.jsonl" for name in ("transcript", "compacted", "parallel", "subagent"))
 SESSION = "9982879e-1e35-4a70-87f9-2d4e94a4eacb"
 
 
@@ -192,7 +192,7 @@ def under(argv0: str, *args: str, ask: str, **env: str) -> str:
     inner = f"{sys.executable} -c 'import base_harness; print(base_harness.{ask})'; :"
     clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY"))}
     return subprocess.run(["bash", "-c", 'n=$1; shift; (exec -a "$n" bash -c "$0" "$@"); :', f"bash -c {json.dumps(inner)}; :", argv0, *args],
-                          capture_output=True, text=True, check=True, env={**clean, "PYTHONPATH": str(HERE), **env}).stdout.strip()
+                          capture_output=True, text=True, check=True, env={**clean, "PYTHONPATH": str(ADAPTERS), **env}).stdout.strip()
 
 
 AGY = {"ANTIGRAVITY_CONVERSATION_ID": "agy-1"}
@@ -212,7 +212,7 @@ def test_a_claude_started_in_an_agy_session_is_claude() -> None:
     ask = f"CLAUDE_PID=$$ {sys.executable} -c 'import base_harness; print(base_harness.session_id())'; :"
     clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY"))}
     done = subprocess.run(["bash", "-c", 'exec -a agy bash -c "$0"; :', f"bash -c {shlex.quote(ask)}; :"], capture_output=True, text=True, check=True,
-                          env={**clean, **AGY, **CLAUDE, "PYTHONPATH": str(HERE)})
+                          env={**clean, **AGY, **CLAUDE, "PYTHONPATH": str(ADAPTERS)})
     assert done.stdout.strip() == "claude-1"
 
 
@@ -322,4 +322,4 @@ def test_a_subagents_start_is_not_the_sessions(agy: dict) -> None:
 
 def ran(agy: dict, when: str, given: str) -> str:
     """What `cat`, as the hook, was given; empty where it did not run."""
-    return subprocess.run([str(MX / "hooks" / "agy_when.py"), when, "cat"], input=given, env=agy, capture_output=True, text=True, check=True).stdout
+    return subprocess.run([str(HERE / "agy_when.py"), when, "cat"], input=given, env=agy, capture_output=True, text=True, check=True).stdout

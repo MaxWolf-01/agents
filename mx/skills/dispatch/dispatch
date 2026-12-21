@@ -640,6 +640,11 @@ ctl_on() { # <host> <dispatch-ctl args...>
     env=()
     [ -n "${DISPATCH_PERMISSION_MODE:-}" ] && env+=("DISPATCH_PERMISSION_MODE=$DISPATCH_PERMISSION_MODE")
     [ -n "${DISPATCH_EFFORT:-}" ] && env+=("DISPATCH_EFFORT=$DISPATCH_EFFORT")
+    if [ "$sub" = spawn ] || [ "$sub" = resume ]; then
+        case ${3:-} in -*|"") die "$sub takes the model right after the slug: dispatch ctl $sub $2 <model>" ;; esac
+        harness=$("$skill/../../adapters/runs-on" "$3") || die "adapters/runs-on did not name the base harness of $3"
+        env+=("DISPATCH_HARNESS=$harness")
+    fi
     # Copied as runner-<slug>, so it can replace no scratch-dir file (the manifest, say) and no
     # other ticket's runner; dispatch-ctl gets the name and finds it beside itself.
     if [ -n "$carries" ] && [ -n "${DISPATCH_RUNNER:-}" ]; then
