@@ -1,0 +1,213 @@
+"""agy's sessions as the interface gives them: which run and what each is doing, which are recorded, and the command
+that resumes one. Each check runs what agy runs, the commands of `mx/hooks.json` and the status line, under a process
+that agy's name was given, on payloads in the shape agy 1.6.2 writes them. Run: make test, or pytest on this file."""
+
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+import base_harness
+import retro_collect
+
+HERE = Path(__file__).resolve().parent
+MX = HERE.parents[1]
+STATUS_LINE = MX.parent / "agy" / "statusline.sh"
+FIRST, SECOND = "0ca5144a-6f3f-4da8-9e83-3f1b8315f066", "0fd436d6-d7ee-4a64-859a-902f4293631d"
+# Runs each command line it is given, as agy runs a hook, and says when it is over.
+RUNS_HOOKS = 'exec -a agy bash -c \'while IFS= read -r line; do sh -c "$line"; echo over; done\' agy "$@"'
+
+
+class Agy:
+    """A running agy, which hands its hooks and its status line what they are for."""
+
+    def __init__(self, cwd: Path, *args: str):
+        self.cwd, self.payload = cwd, cwd.parent / f"payload-{os.urandom(4).hex()}"
+        self.process = subprocess.Popen(["bash", "-c", RUNS_HOOKS, "bash", *args], cwd=MX, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def runs(self, command: str, given: dict) -> None:
+        self.payload.write_text(json.dumps(given))
+        self.process.stdin.write(f"{command} <{self.payload}\n")
+        self.process.stdin.flush()
+        while self.process.stdout.readline() != "over\n":  # the status line's own rows come first
+            assert self.process.poll() is None
+
+    def hook(self, event: str, session: str = FIRST, conversation: str = "", **fields: object) -> None:
+        [command] = [h["command"] for h in json.loads((MX / "hooks.json").read_text())["sessions"][event]]
+        self.runs(command, {"hookEventName": event, "conversationId": conversation or session, "rootConversationId": session,
+                            "cwd": str(self.cwd), "transcriptPath": "", "invocationNum": 0, **fields})
+
+    def status(self, state: str, session: str = FIRST, **fields: object) -> None:
+        self.runs(str(STATUS_LINE), {"conversation_id": session, "cwd": str(self.cwd), "agent_state": state, **fields})
+
+    def killed(self) -> None:
+        self.process.send_signal(signal.SIGKILL)
+        self.process.communicate()
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    monkeypatch.setenv("UV_CACHE_DIR", cache)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
+        monkeypatch.delenv(variable, raising=False)
+    (tmp_path / "lamp").mkdir()
+    return tmp_path
+
+
+@pytest.fixture
+def start(home: Path) -> Iterator[Callable[..., Agy]]:
+    started: list[Agy] = []
+
+    def one(*args: str) -> Agy:
+        started.append(Agy(home / "lamp", *args))
+        return started[-1]
+    yield one
+    for agy in started:
+        agy.killed()
+
+
+def conversation(home: Path, session: str, title: str = "", parent: str = "") -> Path:
+    """The transcript and the row agy keeps of a conversation."""
+    own = home / ".gemini" / "antigravity-cli"
+    transcript = own / "brain" / session / ".system_generated" / "logs" / "transcript_full.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text((HERE / "fixtures" / "transcript.jsonl").read_text())
+    with closing(sqlite3.connect(own / "conversation_summaries.db")) as database, database:
+        database.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id text, title text, parent_conversation_id text)")
+        database.execute("INSERT INTO conversation_summaries VALUES (?, ?, ?)", (session, title, parent))
+    return transcript
+
+
+def states() -> dict[str, str]:
+    return {s.id: s.state for s in base_harness.live_sessions()}
+
+
+def test_a_session_runs_from_its_first_prompt_until_its_process_ends(home: Path, start: Callable[..., Agy]) -> None:
+    agy, other = start(), start()
+    agy.status("idle", session="")
+    assert states() == {}
+    agy.hook("PreInvocation")
+    other.hook("PreInvocation", SECOND)
+    assert {(s.id, s.home, s.pid, s.resume) for s in base_harness.live_sessions()} == {
+        (FIRST, home / "state" / "mx", agy.process.pid, f"agy --conversation {FIRST}"),
+        (SECOND, home / "state" / "mx", other.process.pid, f"agy --conversation {SECOND}")}
+    agy.killed()
+    assert states() == {SECOND: "busy"}
+
+
+def test_a_turn_that_ends_leaves_the_session_idle_or_with_its_tasks_running(start: Callable[..., Agy]) -> None:
+    agy = start()
+    agy.hook("PreInvocation")
+    agy.hook("Stop", fullyIdle=False)
+    assert states() == {FIRST: "background"}
+    agy.hook("PreInvocation")
+    assert states() == {FIRST: "busy"}
+    agy.hook("Stop", fullyIdle=True)
+    assert states() == {FIRST: "idle"}
+
+
+@pytest.mark.parametrize("said, state", [
+    ({"state": "tool_use"}, "waiting"), ({"state": "working", "task_count": 1}, "busy"),
+    ({"state": "reviewing"}, "busy"), ({"state": "idle"}, "idle"), ({"state": "idle", "task_count": 1}, "background"),
+], ids=["a permission or a question is asked", "a tool runs", "agy judges a command", "the turn was cancelled", "a task goes on"])
+def test_the_status_line_says_what_no_hook_does(start: Callable[..., Agy], said: dict, state: str) -> None:
+    agy = start()
+    agy.hook("PreInvocation")
+    agy.status(**said)
+    assert states() == {FIRST: state}
+
+
+def test_a_session_left_by_a_clear_no_longer_runs(start: Callable[..., Agy]) -> None:
+    agy = start()
+    agy.hook("PreInvocation")
+    agy.status("idle", SECOND)
+    assert states() == {SECOND: "idle"}
+
+
+def test_a_subagents_turn_is_not_the_sessions(start: Callable[..., Agy]) -> None:
+    agy = start()
+    agy.hook("PreInvocation")
+    agy.hook("Stop", conversation=SECOND, fullyIdle=True)
+    assert states() == {FIRST: "busy"}
+
+
+def test_the_registry_holds_no_file_of_a_process_that_ended_once_another_starts(start: Callable[..., Agy]) -> None:
+    gone, agy = start(), start()
+    gone.hook("PreInvocation")
+    gone.killed()
+    agy.hook("PreInvocation", SECOND)
+    [registry] = [r for r in base_harness.registries() if r.is_dir()]
+    assert [path.name for path in registry.iterdir()] == [f"{agy.process.pid}.json"]
+
+
+def test_a_pid_another_process_was_given_since_is_no_session(start: Callable[..., Agy]) -> None:
+    agy = start()
+    agy.hook("PreInvocation")
+    [registry] = [r for r in base_harness.registries() if r.is_dir()]
+    (registry / f"{agy.process.pid}.json").rename(registry / f"{os.getpid()}.json")
+    assert states() == {}
+
+
+def test_every_conversation_but_a_subagents_is_recorded_with_its_title(home: Path) -> None:
+    transcript = conversation(home, FIRST, "Mend the lamp")
+    conversation(home, SECOND, parent=FIRST)
+    [place] = base_harness.recording_homes()
+    [session] = base_harness.recorded_sessions(place)
+    assert (session.id, session.home, session.transcript, session.resume) == (FIRST, home / "state" / "mx", transcript, f"agy --conversation {FIRST}")
+    assert base_harness.title(transcript, base_harness.read_transcript(transcript)) == "Mend the lamp"
+    assert base_harness.resume_command(FIRST) == session.resume
+
+
+def test_sessions_are_still_recorded_where_agys_database_cannot_be_read(home: Path) -> None:
+    transcript = conversation(home, FIRST, "Mend the lamp")
+    (home / ".gemini" / "antigravity-cli" / "conversation_summaries.db").write_text("not a database, whatever its name says")
+    assert [s.id for s in base_harness.recorded_sessions(base_harness.recording_homes()[0])] == [FIRST]
+    assert base_harness.title(transcript, []) == ""
+
+
+@pytest.mark.parametrize("args, read", [((), True), (("-p", "hi"), False)], ids=["interactive", "one prompt"])
+def test_a_retro_reads_a_session_someone_sat_at_while_it_runs_and_after_it_ended(home: Path, start: Callable[..., Agy], args: tuple, read: bool) -> None:
+    transcript = conversation(home, FIRST, "Mend the lamp")
+    agy = start(*args)
+    agy.hook("PreInvocation")
+    agy.hook("Stop", fullyIdle=True)
+    [session] = base_harness.recorded_sessions(base_harness.recording_homes()[0])
+    running = retro_collect.digest(session, [])
+    agy.killed()
+    ended = retro_collect.digest(session, [])
+    assert running == ended
+    assert (ended.interactive, ended.cwd) == (read, str(home / "lamp"))
+    assert ("title: Mend the lamp" in ended.text) is read
+    assert {e["cwd"] for e in base_harness.read_transcript(transcript)} == {str(home / "lamp")}
+
+
+@pytest.mark.parametrize("runs", [((), ("-p", "hi")), (("-p", "hi"), ())], ids=["sat at first", "sat at later"])
+def test_a_session_someone_sat_at_once_is_one_whatever_else_is_run_on_it(home: Path, start: Callable[..., Agy], runs: tuple) -> None:
+    transcript = conversation(home, FIRST)
+    for args in runs:
+        start(*args).hook("PreInvocation")
+    assert {e["entrypoint"] for e in base_harness.read_transcript(transcript)} == {"cli"}
+
+
+def test_a_session_resumed_from_another_directory_still_runs_in_its_own(home: Path, start: Callable[..., Agy]) -> None:
+    """agy hands its hooks the conversation's directory and its status line the terminal's."""
+    transcript = conversation(home, FIRST)
+    agy = start()
+    agy.hook("PreInvocation")
+    agy.runs(str(STATUS_LINE), {"conversation_id": FIRST, "cwd": str(home / "bank"), "agent_state": "idle"})
+    assert {e["cwd"] for e in base_harness.read_transcript(transcript)} == {str(home / "lamp")}
+
+
+def test_a_payload_no_agy_hands_over_starts_no_session(home: Path) -> None:
+    payload = {"conversation_id": FIRST, "cwd": str(home / "lamp"), "agent_state": "working"}
+    subprocess.run([HERE / "agy_registry.py"], input=json.dumps(payload), text=True, check=True)
+    assert states() == {}

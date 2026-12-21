@@ -1,4 +1,20 @@
 {
+  "sessions": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_registry.py",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_registry.py",
+        "timeout": 10
+      }
+    ]
+  },
   "session-page": {
     "SessionStart": [
       {

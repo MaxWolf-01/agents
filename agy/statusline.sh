@@ -44,6 +44,9 @@ save_input() {
 }
 save_input 2>/dev/null
 
+# Tells mx what the session is doing, which no hook of agy's says of a cancelled turn or an open prompt.
+"$(dirname "$(readlink -f "$0")")/../mx/adapters/agy/agy_registry.py" <<<"$input" 2>/dev/null
+
 # Fallback transcript path if the payload's path doesn't exist (agy reports ~/.gemini/antigravity/
 # even when the CLI writes under ~/.gemini/antigravity-cli/).
 if [ ! -f "$tp" ] && [ -n "$sid" ]; then

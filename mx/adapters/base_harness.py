@@ -169,6 +169,14 @@ def above() -> Iterator[tuple[int, list[str]]]:
             return
 
 
+def began(pid: int) -> str | None:
+    """When the process started, which tells it from a later one given its pid; None once it has ended."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19]
+    except OSError:
+        return None
+
+
 def state() -> Path:
     """Where mx keeps files of its own between runs."""
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "mx"
@@ -221,7 +229,7 @@ def plugin_data() -> Path | None:
 def read_transcript(transcript: Path) -> list[dict]:
     """The transcript's entries, in the common shape."""
     lines = parsed(transcript.read_text(errors="replace").splitlines())
-    return claimed("transcript", lambda adapter: bool(lines) and adapter.owns_line(lines[0])).entries(lines)
+    return claimed("transcript", lambda adapter: bool(lines) and adapter.owns_line(lines[0])).entries(lines, transcript)
 
 
 def context_tokens(transcript: Path) -> int | None:
@@ -280,11 +288,10 @@ def title(transcript: Path, entries: list[dict]) -> str:
 
 
 def resume_command(session: str) -> str:
-    """The command that resumes a session, the default's where no adapter has a transcript of it on this host; empty
-    where its adapter lists no sessions."""
+    """The command that resumes a session, the default's where no adapter has a transcript of it on this host."""
     owner = current() if session == session_id() else claimed(
         "transcript", lambda adapter: any(adapter.transcript_of(home, session) for home in adapter.homes()))
-    return owner.resume(session) if "sessions" in owner.IMPLEMENTS else ""
+    return owner.resume(session)
 
 
 def origin_session() -> str:

@@ -279,6 +279,8 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
             for named in json.loads((MX / "hooks.json").read_text()).values() for event, entries in named.items()
             for entry in entries for h in entry.get("hooks", [entry])]
     assert sorted(runs, key=str) == sorted([
+        ("PreInvocation", None, ["agy_registry.py"]),
+        ("Stop", None, ["agy_registry.py"]),
         ("SessionStart", None, ["agy_when.py", "context-new", "start_hook.py"]),
         ("SessionStart", None, ["agy_when.py", "context-new", "checkpoint.py", "started"]),
         ("PreInvocation", None, ["agy_when.py", "context-new", "start_hook.py"]),

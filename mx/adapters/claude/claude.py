@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-from base_harness import Call, Kind, LiveSession, Session, State
+from base_harness import Call, Kind, LiveSession, Session, State, began
 from transcripts import flat
 
 IMPLEMENTS = ("hook", "transcript", "sessions", "permissions")
@@ -126,7 +126,7 @@ PEER = re.compile(r"<cross-session-message\b([^>]*)>\n?(.*?)(?:\n?</cross-sessio
 FROM_NAME = re.compile(r'\bfrom-name="([^"]+)"')
 
 
-def entries(lines: list[dict]) -> list[dict]:
+def entries(lines: list[dict], transcript: Path) -> list[dict]:
     return [line | keys if (keys := added(line)) else line for line in lines]
 
 
@@ -174,18 +174,10 @@ def live(home: Path) -> Iterator[LiveSession]:
             session, pid = str(entry["sessionId"]), int(entry["pid"])
         except (OSError, ValueError, KeyError, TypeError):
             continue  # half written, or gone since the glob
-        if runs(pid, entry.get("procStart")):
+        now = began(pid)
+        if now is not None and str(entry.get("procStart") or now) == now:
             yield LiveSession(session, home, resume(session), pid=pid, name=str(entry.get("name") or ""),
                               state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0)
-
-
-def runs(pid: int, started: str | None) -> bool:
-    """Whether the process still runs, and is not another that took its pid since."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return False
-    return started is None or stat.rpartition(")")[2].split()[19] == str(started)
 
 
 def title(transcript: Path, entries: list[dict]) -> str:

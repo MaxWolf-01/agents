@@ -152,9 +152,7 @@ def main() -> None:
     if not (session := origin_session() if args.resume else session_id()):
         sys.exit("no session id: run it inside a session")
     if args.resume:
-        if not (command := resume_command(session)):
-            sys.exit(f"no command here resumes session {session}")
-        return print(f"{session}\n{command}")
+        return print(f"{session}\n{resume_command(session)}")
     if args.id:
         return print(session)
     if (directory := make_session_directory(Path.cwd(), session)) is None:

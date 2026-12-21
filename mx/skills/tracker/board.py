@@ -1853,7 +1853,7 @@ def absences(reading: Reading) -> list[Absence]:
     if not recorded_here():
         said.append(Absence(
             "transcripts",
-            f"No session transcripts under {' or '.join(map(str, own_homes()))}, so no ticket lists the sessions that worked on it.",
+            "This account has no session transcripts on this machine, so no ticket lists the sessions that worked on it.",
         ))
     if reading.gh.missing:
         said.append(Absence("github", reading.gh.missing))

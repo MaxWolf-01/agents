@@ -300,10 +300,8 @@ def test_the_session_page_command_names_the_session_alone_and_makes_nothing(
     assert not agy.directory.exists()
 
 
-def test_an_agy_session_is_offered_no_other_base_harnesss_command(
+def test_a_page_made_in_an_agy_session_is_given_the_command_that_resumes_it(
     agy: Agy, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A page made in one would tell its reader to resume it with `claude`, which finds no such session."""
     monkeypatch.setattr(sys, "argv", ["session-page", "--resume"])
-    with pytest.raises(SystemExit, match=SESSION):
-        session_page.main()
-    assert capsys.readouterr().out == ""
+    session_page.main()
+    assert f"agy --conversation {SESSION}" in capsys.readouterr().out

@@ -1,26 +1,29 @@
 """Antigravity's adapter: its hook events, what its environment says of the session a process runs in, and its
 transcripts, translated into the common shape (`transcripts.py`), its tools by the names and fields Claude Code gives
-the same tools.
+the same tools, and the sessions on this host.
 
 Only the standard library, since the live hook imports this on every tool call.
 """
 
+import contextlib
 import json
 import os
 import re
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from base_harness import Call, Kind, above, state
+from base_harness import Call, Kind, LiveSession, Session, above, began, state
 from transcripts import call_entry, from_the_end, parsed, user_entry
 
-IMPLEMENTS = ("hook", "transcript")
+IMPLEMENTS = ("hook", "transcript", "sessions")
 MODELS = ("gemini-*",)
 HOLDS = (
     "conversationId", "rootConversationId", "transcriptPath", "lastUserInput", "invocationNum",
     "terminationReason", "toolCall", "overwriteResult", "injectSteps", "terminationBehavior", "PreInvocation",
     "PostInvocation", "PLANNER_RESPONSE", "USER_INPUT", "step_index", "ANTIGRAVITY_CONVERSATION_ID",
     "ANTIGRAVITY_SOURCE_METADATA", "transcript_full.jsonl", "antigravity-cli", ".gemini", ".system_generated",
+    "conversation_summaries", "agy --conversation", "agent_state", "fullyIdle",
 )
 # Files of agy's outside this directory, where agy looks for them.
 ELSEWHERE = ("hooks.json", ".antigravity-plugin/plugin.json")
@@ -33,9 +36,9 @@ def owns(hook: dict) -> bool:
 
 
 class Event:
-    """Antigravity fires PreInvocation and PostInvocation around every call of the model and has no event for a turn's
-    end or a compaction: both are read off the transcript. `agy_when.py` keeps the hooks that want those two from
-    running on the rest."""
+    """Antigravity fires PreInvocation and PostInvocation around every call of the model. It has no event for a
+    compaction, and Stop, which it fires on a turn's end, takes no answer that shows the user anything: both are read
+    off the transcript. `agy_when.py` keeps the hooks that want those two from running on the rest."""
 
     def __init__(self, hook: dict):
         self.hook = hook
@@ -83,7 +86,7 @@ class Event:
 
     @property
     def again(self) -> bool:
-        started_or_sent = (e for e in reversed(entries(parsed(self.transcript.read_text().splitlines())))
+        started_or_sent = (e for e in reversed(translated(parsed(self.transcript.read_text().splitlines())))
                            if e.get("subtype") == SENT_BACK or e["type"] == "user" and isinstance(e["message"]["content"], str))
         return next(started_or_sent, {}).get("subtype") == SENT_BACK
 
@@ -121,7 +124,15 @@ def session_id() -> str:
 
 def print_mode() -> bool:
     """Antigravity says so nowhere but on its own command line."""
-    argv = next((argv for pid, argv in above() if is_it(pid, argv)), [])
+    return prints(process()[1])
+
+
+def process() -> tuple[int, list[str]]:
+    """The agy above this process, with its command line; 0 where there is none."""
+    return next(((pid, argv) for pid, argv in above() if is_it(pid, argv)), (0, []))
+
+
+def prints(argv: list[str]) -> bool:
     return any(a.startswith("-") and a.lstrip("-").partition("=")[0] in ("p", "print", "prompt") for a in argv[1:])
 
 
@@ -171,7 +182,15 @@ def owns_line(line: dict) -> bool:
     return "step_index" in line
 
 
-def entries(lines: list[dict]) -> list[dict]:
+def entries(lines: list[dict], transcript: Path) -> list[dict]:
+    """The lines translated, each with what agy writes nowhere in them: the directory the session runs in, and, as
+    Claude Code marks it, that someone sat at it."""
+    known = loaded_json(about(home(), conversation_of(transcript)))
+    keys = ({"cwd": known["cwd"]} if known else {}) | ({"entrypoint": "cli"} if known.get("interactive") else {})
+    return [entry | keys for entry in translated(lines)]
+
+
+def translated(lines: list[dict]) -> list[dict]:
     """An Antigravity transcript's lines as entries. Its results name no call: they follow the reply that made the
     calls, in the calls' order. A call is dated from its result, which holds when it began."""
     entries: list[dict] = []
@@ -233,5 +252,71 @@ def from_agy_tool(tool: str, given: dict) -> tuple[str, dict]:
 
 
 def transcript_of(home: Path, session: str) -> Path | None:
-    there = Path.home() / ".gemini" / "antigravity-cli" / "brain" / session / ".system_generated" / "logs" / "transcript_full.jsonl"
+    there = agy_directory() / "brain" / session / LOG
     return there if there.is_file() else None
+
+
+# ---- sessions -----------------------------------------------------------------
+
+LOG = Path(".system_generated", "logs", "transcript_full.jsonl")
+
+
+def agy_directory() -> Path:
+    return Path.home() / ".gemini" / "antigravity-cli"
+
+
+def conversation_of(transcript: Path) -> str:
+    return transcript.parents[len(LOG.parts) - 1].name
+
+
+def registry(home: Path) -> Path:
+    """One `<pid>.json` per running agy, which `agy_registry.py` writes."""
+    return home / "agy-running"
+
+
+def about(home: Path, session: str) -> Path:
+    """What `agy_registry.py` keeps of a session once its process has ended: whether someone ever sat at it
+    (`interactive`), and its `cwd`, which agy leaves as it was when the session is resumed from another directory."""
+    return home / "agy-sessions" / f"{session}.json"
+
+
+def recorded(home: Path) -> Iterator[Session]:
+    subagents = {session for session, parent in summaries("parent_conversation_id") if parent}
+    for transcript in sorted((agy_directory() / "brain").glob(f"*/{LOG}")):
+        if (session := conversation_of(transcript)) not in subagents:
+            yield Session(session, home, transcript, resume(session))
+
+
+def live(home: Path) -> Iterator[LiveSession]:
+    for path in sorted(registry(home).glob("*.json")):
+        entry = loaded_json(path)
+        if entry and began(pid := int(path.stem)) == entry["began"]:
+            yield LiveSession(entry["session"], home, resume(entry["session"]), pid=pid, name="", state=entry["state"], updated=entry["updated"])
+
+
+def loaded_json(path: Path) -> dict:
+    """Empty where there is no such file."""
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def title(transcript: Path, entries: list[dict]) -> str:
+    """The one agy generated."""
+    return dict(summaries("title")).get(conversation_of(transcript)) or ""
+
+
+def summaries(column: str) -> list[tuple[str, str]]:
+    """Each conversation's id and `column`, from the database agy lists its conversations from; none where it cannot
+    be read."""
+    import sqlite3  # here, since the live hook never needs it
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{agy_directory()}/conversation_summaries.db?mode=ro", uri=True)) as database:
+            return database.execute(f"SELECT conversation_id, {column} FROM conversation_summaries").fetchall()
+    except sqlite3.Error:
+        return []
+
+
+def resume(session: str) -> str:
+    return f"agy --conversation {session}"
