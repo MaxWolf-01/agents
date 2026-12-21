@@ -653,6 +653,18 @@ with sync_playwright() as pw:
         page.wait_for_function("!document.querySelector('#log .which').textContent.startsWith('live')", timeout=10000)
         out["ended"] = page.evaluate(SHOWN)
         out["box_after"] = page.evaluate("document.getElementById('working').checkVisibility()")
+    elif scenario == "idle":
+        # a page no turn is under way on moves nothing; once one is, its step under way turns
+        context, page = open_page(1280, 800)
+        # the loads of the turn under way's calls, each a script the page adds to its head
+        page.evaluate('''window.loads = 0; new MutationObserver((m) => m.forEach((r) => r.addedNodes.forEach((n) =>
+          n.src?.includes("live-calls") && window.loads++))).observe(document.head, {childList: true})''')
+        page.wait_for_timeout(5000)  # past two POLLs, inside an IDLE
+        out["idle"] = page.evaluate("[document.querySelectorAll('.spin').length, document.getAnimations().length, window.loads]")
+        Path(args["live"]).write_text(args["calls"])
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # as a tab coming back into view
+        page.wait_for_function("document.getAnimations().some((a) => a.animationName === 'spin')", timeout=3000)
+        out["turning"] = True
     elif scenario == "phone":
         # a phone: the page opens on the tasks; an artefact opens from its row by a tap, a turn's tool calls by its
         # button; and while the live hook's file is there, the tasks say a turn is running
@@ -1219,6 +1231,19 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     assert seen["edges"][0] == seen["edges"][1], "the open log covers the tasks and the timeline whole"
     assert not seen["ended"]["which"].startswith("live") and not seen["box_after"]
 
+
+def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Path, Path], transcript: Path) -> None:
+    """An idle page costs next to no CPU: with no turn under way, a step the plan has under way stands still, and
+    it turns once a turn is."""
+    page, _ = rendered
+    plan = page.parent / "plan"
+    plan.write_text(plan.read_text() + "doing  Measure the idle page\n")
+    page.write_text(render_session(page.parent, transcript))
+    seen = probe(page, "idle", live=str(page.parent / LIVE), calls=PREFIX + json.dumps({"prompt": "go", "steps": []}) + "\n")
+    spinners, animations, loads = seen["idle"]
+    assert spinners == 1 and animations == 0, "the step under way stands still on an idle page"
+    assert loads <= 1, "an idle page looks for a turn under way far less often than it follows one"
+    assert seen["turning"], "it turns once a turn is under way, which a page coming into view sees at once"
 
 
 def test_the_log_takes_the_keys_to_walk_open_and_close_its_steps(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
