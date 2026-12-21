@@ -5,7 +5,7 @@ An HTML page as the artifact: side-by-side panels, an interactive figure, prose 
 ## Every page
 
 - Selector specificity: one class per block, no element selectors that can cancel a class's spacing.
-- A page names the session the reader resumes to get back to the conversation behind it: `session <first 8 of the id>` in its `v-meta` line, as a button that copies `claude --resume <id>`, the id being `${MX_ORIGIN_SESSION:-$CLAUDE_CODE_SESSION_ID}` read in the shell.
+- A page names the session the reader resumes to get back to the conversation behind it: `session <first 8 of the id>` in its `v-meta` line, as a button that copies the command that resumes it; `session-page --resume` prints the id and the command, a line each.
 
 ## Layouts that have worked
 

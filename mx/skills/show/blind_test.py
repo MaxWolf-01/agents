@@ -34,7 +34,6 @@ Examples:
 
 import html
 import json
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +41,9 @@ from pathlib import Path
 import tyro
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "adapters"))
+from base_harness import origin_session, resume_command  # noqa: E402
+
 TOKENS = HERE / "house-style" / "tokens.css"
 FIELDS = ("question", "title", "options", "pairs")
 
@@ -50,7 +52,7 @@ FIELDS = ("question", "title", "options", "pairs")
 class Args:
     pairs: tyro.conf.Positional[Path]
     """The pairs file, JSON in the shape above."""
-    session: str = os.environ.get("MX_ORIGIN_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    session: str = origin_session()
     """The session the page names, which its resume button copies; none where empty."""
 
 
@@ -90,7 +92,7 @@ def check(data: object) -> list[str]:
 
 def page(data: dict, session: str) -> str:
     title = html.escape(f"{data['question']} · {data['title']}")
-    meta = (f' · session <button class="session" id="session" data-copy="claude --resume {html.escape(session)}" '
+    meta = (f' · session <button class="session" id="session" data-copy="{html.escape(resume_command(session))}" '
             f'title="copy the resume command">{html.escape(session[:8])}</button>') if session else ""
     # JSON inside a <script>: a `</` in a sample would otherwise close the element early.
     embedded = json.dumps(data).replace("</", "<\\/")

@@ -52,6 +52,11 @@ def test_a_pairs_file_renders_beside_itself_under_its_own_name(tmp_path: Path) -
     assert (tmp_path / "index.html").read_text() == "the ticket's own page"
 
 
+def test_the_page_names_the_session_with_the_command_that_resumes_it(tmp_path: Path) -> None:
+    render(tmp_path, PAIRS)
+    assert 'data-copy="claude --resume 0123456789abcdef" title="copy the resume command">01234567<' in (tmp_path / "blind-q4.html").read_text()
+
+
 # Each defect the docstring names, and the words the refusal names it by: the broken field's own
 # name where there is one, and the file's where it is no JSON to read fields from.
 MALFORMED = {
