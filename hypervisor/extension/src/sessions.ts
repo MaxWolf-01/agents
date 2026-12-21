@@ -117,7 +117,7 @@ export async function delegation(config: SessionConfig, { task, dir }: { task: s
 	const cwd = dir === undefined ? config.home : await directory(config.home, dir);
 	return async (signal) => {
 		const stop = AbortSignal.any([AbortSignal.timeout(DELEGATE_MINUTES * 60_000), ...(signal ? [signal] : [])]);
-		const { argv } = JSON.parse(await adapters(config.home, ["one-shot"], `${task.trim()}\n\n${BRIEFLY}`, stop)) as { argv: string[] };
+		const { argv } = JSON.parse(await adapters(config.home, ["one-shot"], `${task.trim()}\n\n${BRIEFLY}`)) as { argv: string[] };
 		// Marked as spawned, so its long shell calls block: its run ends with its turn.
 		const env = { ...process.env, MX_SPAWNED: "1" };
 		return run(argv[0], argv.slice(1), { cwd, env, signal: stop });
@@ -172,8 +172,8 @@ function standing(home: string, s: Session): string {
 }
 
 /** What `sessions`, mx's command for the sessions of every base harness, answers for those of `home`. */
-function adapters(home: string, args: string[], input?: string, signal?: AbortSignal): Promise<string> {
-	return run(SESSIONS, args, { env: { ...process.env, HOME: home }, input, signal });
+function adapters(home: string, args: string[], input?: string): Promise<string> {
+	return run(SESSIONS, args, { env: { ...process.env, HOME: home }, input });
 }
 
 /** Every tmux pane's window, as `session:window`; none when no tmux server runs. */
