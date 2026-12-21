@@ -42,16 +42,17 @@
 #                 renders agent/diffviews/<slug>.html; a `done` retires the run.
 #                 An unmerged branch leaves the ticket in `review`, waiting for a
 #                 ruling; a merged one is found by its --no-ff merge commit.
-#                 --merge first merges each unmerged branch, here and in listed
-#                 repos with no `gh:` PR, checked by <cmd> or make check|test.
-#                 Exit 1, nothing merged: a conflict, red check, or a ticket
-#                 not in review; also a page in the way (named), an unread PR
-#                 or one missing a commit, a tracker refusal, an unretired run.
+#                 --merge first lands unmerged branches through `mq`: here
+#                 (<cmd> checks), on a listed repo's local base without `gh:`
+#                 PR (repos.toml's `check`). Exit 1: a conflict or red check
+#                 (repos merged named), a ticket not in review, no such base,
+#                 a page in the way (named), an unread PR or one missing a
+#                 commit, a tracker refusal, an unretired run.
 # accept <slug> [--verify <cmd>]
 #                 a childless ticket merges as with `review --merge` and must
 #                 land `done`; a parent and its children in `review` get `done`,
 #                 one commit, squashed or rebased PRs read as `review` does.
-#                 Exit 1, nothing written: as for review, or an unmerged parent.
+#                 Exit 1: as for review, or an unmerged parent.
 # ps [--color] [--follow]
 #                 every worker on every host, as a table; --follow redraws it
 #                 as the hosts change, until Ctrl-C. Exit 1: a host or a
@@ -73,6 +74,8 @@ state_root=.local/state/dispatch
 tracker=$skill/../tracker/tracker.py
 # A fetch or a cleanup pulls the host's model-runs log lines here (`model-runs --help`).
 model_runs=$skill/../model-runs/model-runs
+# Every merge into a branch here goes through it (`mq --help`).
+mq=$skill/../mq/mq.py
 # This machine, as the run record and the placer name a host. Commands for it run here rather than
 # over ssh, and its ticket branches are cut from the checkouts here rather than pushed to bare repos.
 self=$(id -un)@$(uname -n)
@@ -102,19 +105,25 @@ retire_trees() {
 # repo (from `listed`).
 repo_at() { case $1 in code) echo "$repo_root" ;; agent) echo "$agent_top" ;; *) echo "${listed_top[$1]-}" ;; esac; }
 base_at() { case $1 in code) echo "$base" ;; agent) echo "$agent_base" ;; *) echo "${listed_onto[$1]-}" ;; esac; }
-declare -A listed_top=() listed_onto=()
+# The local branch a merge made here lands on in the code repo or a listed one.
+into_at() { case $1 in code) echo "$base" ;; *) echo "${listed_into[$1]-}" ;; esac; }
+declare -A listed_top=() listed_onto=() listed_into=() listed_check=()
 
-# Fills `listed_top` and `listed_onto` for every repo `tracker repos` lists. The base is the parent
-# ticket's branch where the repo has one, else its trunk, local and origin's where both exist,
-# space-separated: a local merge lands on one, a PR's on the other.
+# Fills `listed_top`, `listed_onto`, `listed_into` and `listed_check` for every repo `tracker repos`
+# lists. The base is the parent ticket's branch where the repo has one, else its trunk, local and
+# origin's where both exist, space-separated: a local merge lands on one, a PR's on the other.
+# `listed_into` is the local branch of the two, which a merge made here lands on.
 listed() { # <parent slug, or nothing>
-    local list name path integration ref refs
+    local list name path integration check ref refs
     list=$("$tracker" repos) || exit 1
-    while IFS=$'\t' read -r name path integration; do
+    while IFS=$'\t' read -r name path integration check; do
         [ -n "$name" ] || continue
         listed_top[$name]=$path
+        listed_check[$name]=$check
+        listed_into[$name]=$integration
         if [ -n "$1" ] && git -C "$path" rev-parse -q --verify "refs/heads/$1" > /dev/null; then
             listed_onto[$name]=$1
+            listed_into[$name]=$1
             continue
         fi
         refs=
@@ -1057,24 +1066,17 @@ retirable() { # <slug> <host> <its parent ticket, or nothing> <the probe of its 
     done
 }
 
-# The check a merge in <top> runs: <cmd> where given, else the Makefile's check or test target;
-# nothing where it has neither.
-check_of() { # <top> [<cmd>]
-    if [ -n "${2:-}" ]; then echo "$2"
-    elif grep -qE '^check:' "$1/Makefile" 2> /dev/null; then echo "make check"
-    elif grep -qE '^test:' "$1/Makefile" 2> /dev/null; then echo "make test"
-    fi
-}
-
-# Merges <slug>'s unmerged ticket branches --no-ff --no-commit into the branch out in the code repo
-# and each listed repo whose work is no `gh:` PR (merged on GitHub, which `landed_round` reads),
-# runs each repo's check on the result, and commits each with the ticket's H1 as its subject and a
-# `Ticket: <slug>` trailer, by which the tracker finds the merge once the branch is gone. A
-# conflict, a branch out that is not the base, or a red check aborts every merge made here and
-# exits 1.
+# Lands <slug>'s unmerged ticket branches through `mq`: the code repo's into the branch out here,
+# and that of each listed repo whose work is no `gh:` PR (merged on GitHub, which `landed_round`
+# reads) into the repo's own base (`listed_into`), whatever its checkout has out. Each merge commit
+# has the ticket's H1 as its subject and a `Ticket: <slug>` trailer, by which the tracker finds the
+# merge once the branch is gone. The code repo's check is the one given, a listed repo's the one the
+# repo list names, and mq's default where there is neither. A ticket not in review or a listed repo
+# with no local base exits 1 before any merge; a conflict or a red check exits 1 and names the repos
+# already merged, which a second run leaves as they are.
 merge_ticket() { # <slug> [<check cmd for the code repo>]
-    local id=$1 name top tip out url at check named status message
-    local -a repos=(code) merged=() committed=()
+    local id=$1 name top tip out had url at named status rc so
+    local -a repos=(code) todo=() merged=() check
     named=$(field "$id" repos)
     [ -z "$named" ] || listed "$(field "$id" parent)"
     for name in $named; do
@@ -1083,42 +1085,40 @@ merge_ticket() { # <slug> [<check cmd for the code repo>]
             at=$(github_of "$url") && printf '%s\n' $(field "$id" gh) | grep -qiF "$at#" && continue
         repos+=("$name")
     done
-    unmerge() { for name in "${merged[@]}"; do git -C "$(repo_at "$name")" merge --abort; done; }
     for name in "${repos[@]}"; do
         top=$(repo_at "$name")
         tip=$(git -C "$top" rev-parse -q --verify "refs/heads/ticket/$id") || continue
         landed "$name" "$tip" && continue
-        # The refusal `landed_round` would meet after the commit, met before the first merge.
+        # The refusal `landed_round` would meet after the merge, met before the first one.
         status=$(field "$id" status)
-        [ "$status" = review ] || { unmerge; die "$id is $status, not in review, so nothing is merged"; }
-        out=$(git -C "$top" branch --show-current)
-        [[ " $(base_at "$name") " == *" $out "* ]] ||
-            { unmerge; die "$name has $out out, not $(base_at "$name"), which ticket/$id merges into; nothing is merged"; }
-        if ! run git -C "$top" merge -q --no-ff --no-commit "ticket/$id"; then
-            git -C "$top" merge --abort 2> /dev/null
-            unmerge
-            die "ticket/$id does not merge cleanly into $out in $name, so nothing is merged: \`dispatch push\`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\""
-        fi
-        merged+=("$name")
+        [ "$status" = review ] || die "$id is $status, not in review, so nothing is merged"
+        out=$(into_at "$name")
+        git -C "$top" rev-parse -q --verify "refs/heads/$out" > /dev/null ||
+            die "$name has no branch $out of its own, which ticket/$id merges into, origin's being merged into on GitHub; nothing is merged"
+        todo+=("$name")
     done
-    for name in "${merged[@]}"; do
+    for name in "${todo[@]}"; do
         top=$(repo_at "$name")
-        check=$(check_of "$top" "$([ "$name" = code ] && echo "${2:-}")")
-        if [ -z "$check" ]; then
-            echo "dispatch: $name has no check (no --verify, no Makefile check or test target), so its merge goes in unchecked" >&2
-        elif ! (cd "$top" && run bash -c "$check"); then
-            unmerge
-            die "\`$check\` went red on ticket/$id merged into $name, so nothing is merged: fix it on the ticket's branch, by a resume of its worker"
-        fi
-    done
-    message=$(printf '%s\n\nTicket: %s\n' "$(field "$id" title)" "$id")
-    for name in "${merged[@]}"; do
-        if ! run git -C "$(repo_at "$name")" commit -q -m "$message"; then
-            merged=("${merged[@]:${#committed[@]}}")
-            unmerge
-            die "the merge in $name did not commit, so it and those after it are aborted${committed[*]:+; committed already, in ${committed[*]}: undo with \`git revert -m 1 HEAD\` there}"
-        fi
-        committed+=("$name")
+        out=$(into_at "$name")
+        had=$(git -C "$top" branch --show-current)
+        check=()
+        case $name in
+            code) [ -z "${2:-}" ] || check=(--check "$2") ;;
+            *) [ -z "${listed_check[$name]}" ] || check=(--check "${listed_check[$name]}") ;;
+        esac
+        printf '%s\n\nTicket: %s\n' "$(field "$id" title)" "$id" |
+            (cd "$top" && run "$mq" merge "ticket/$id" --into "$out" "${check[@]}")
+        rc=$?
+        so="nothing is merged"
+        [ ${#merged[@]} -eq 0 ] || so="it is merged in ${merged[*]} alone, where \`git revert -m 1\` undoes it"
+        case $rc in
+            0) [ "$had" != "$out" ] || [ "$(git -C "$top" branch --show-current)" = "$out" ] ||
+                   die "ticket/$id is merged into $out in $name, whose checkout could not follow, as mq says above: catch it up, then run this again"
+               merged+=("$name") ;;
+            3) die "ticket/$id does not merge cleanly into $out in $name, so $so: \`dispatch push\`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\"" ;;
+            4) die "the check went red on ticket/$id merged into $out in $name, so $so: fix it on the ticket's branch, by a resume of its worker" ;;
+            *) die "mq refused ticket/$id into $out in $name, so $so" ;;
+        esac
     done
 }
 

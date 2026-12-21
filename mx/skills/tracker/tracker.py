@@ -71,6 +71,7 @@ STATUSES, SIZES, PRIORITIES = get_args(Status), get_args(Size), get_args(Priorit
 FIELDS = get_args(Field)
 LIST_FIELDS = ("blocked-by", "repos", "diff", "gh", "reports")
 
+MQ = Path(__file__).resolve().parents[1] / "mq/mq.py"
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 GH_REF = re.compile(r"[\w.-]+/[\w.-]+#\d+")
 REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -144,8 +145,8 @@ def root() -> int:
 @app.command(name="repos")
 def repos() -> int:
     """Print the repos this project's tickets land in beside the code repo and the agent repo, one
-    line each, tab-separated: its name, its absolute path, and its trunk. Nothing where
-    the project lists none.
+    line each, tab-separated: its name, its absolute path, its trunk, and its check, empty where it
+    names none. Nothing where the project lists none.
 
     The list is `agent/repos.toml`, one table per repo. The table's name is what a ticket's `repos:`
     and a `diff:` range (`<name>@<sha>..<sha>`) call the repo; `code` and `agent` are taken.
@@ -153,6 +154,7 @@ def repos() -> int:
         [Backend]
         path = "Backend"              # from the project root, or absolute, `~` expanded
         integration = "development"   # the branch tickets merge into and are done on
+        check = "make test"           # what a merge into it has to pass, one line for `sh -c`
         retro = false                 # the project's retro leaves it out; true where not written
 
     A repo with no `integration` integrates on the branch its `origin/HEAD` names. A ticket's work
@@ -162,7 +164,7 @@ def repos() -> int:
     no `path`, a path that is no git repo's root, a trunk the repo does not have."""
     root = tracker_root(Path.cwd())
     for one in [resolved(root, name) for name in repo_list(root)]:  # all read before a line is printed
-        print(f"{one.name}\t{one.path}\t{one.integration}")
+        print(f"{one.name}\t{one.path}\t{one.integration}\t{one.check}")
     return 0
 
 
@@ -543,7 +545,7 @@ def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_ru
     do. A range the ticket records that its branch in that repo no longer holds, from a round since
     reset, is replaced by the round's own.
 
-    The agent branch merges --no-ff into the branch the agent repo has out, under git's own subject,
+    The agent branch lands through `mq` on the branch the agent repo has out, as a merge commit,
     once the round's other branches have all merged and one of them carries a commit: the code
     merge is the sign the build was read. A round with no code gives no such sign, so its agent
     branch merges only with --merge, which is refused while another branch of the round has not
@@ -610,7 +612,7 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     for one in own:
         where = "" if one.repo == "code" else f" in {one.repo}"
         if not one.merged:
-            refused.append(f"{slug} is not merged into {' or '.join(one.bases)}{where}; merge it --no-ff first, on the user's accept")
+            refused.append(f"{slug} is not merged into {' or '.join(one.bases)}{where}; land it with `mq merge` first, on the user's accept")
     refuse(refused)
     ruled = [child for child in tracker.children(slug) if child.status == "review"]
     # A ticket that ran a round of its own before it was cut into children holds a `ticket/<slug>`
@@ -670,7 +672,7 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
     elsewhere = [one for one in branches if one.repo != "agent"]
     agent = next((one for one in branches if one.repo == "agent"), None)
     if merge and (waiting := [one.repo for one in elsewhere if not one.merged]):
-        raise Refused([f"ticket/{slug} is not merged in the {', '.join(waiting)} repo; merge it --no-ff first, and the agent branch merges after it"])
+        raise Refused([f"ticket/{slug} is not merged in the {', '.join(waiting)} repo; land it with `mq merge` first, and the agent branch merges after it"])
     base = head(repos_of(tracker)[0])
     ruled_with_parent = ticket.parent == base
     merging = bool(agent and not agent.merged and all(one.merged for one in elsewhere)
@@ -712,14 +714,18 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
 
 
 def merge_agent(top: Path, slug: str) -> None:
-    """`ticket/<slug>` merged --no-ff into the branch the agent repo `top` has out, under git's own
-    subject, which names the branch for a reader of the merge once the branch is gone (`merged_tip`).
-    A merge that stops is aborted, and refused."""
-    try:
-        run(top, "git", "merge", "-q", "--no-ff", "--no-edit", f"ticket/{slug}", aside=True)
-    except Refused:
-        tried(top, "merge", "--abort")
-        raise Refused([f"ticket/{slug} did not merge into {head(top)} in {top}, and nothing of it is written; merge it there by hand and land it again"])
+    """`ticket/<slug>` landed through `mq` on the branch the agent repo `top` has out, under
+    the subject git gives a merge, which names the branch for a reader of the merge once the branch is
+    gone (`merged_tip`). Refused where it did not land, and where it landed and left `top` behind."""
+    onto = head(top)
+    print(f"+ mq merge ticket/{slug} --into {onto}", file=sys.stderr, flush=True)
+    done = subprocess.run([MQ, "merge", f"ticket/{slug}", "--into", onto, "--check", "true", "--json"],
+                          cwd=top, input=f"Merge branch 'ticket/{slug}'\n", stdout=subprocess.PIPE, text=True)
+    if done.returncode != 0:
+        raise Refused([f"ticket/{slug} did not merge into {onto} in {top}, and nothing of it is written; mq says why above"])
+    if json.loads(done.stdout)["left"]:
+        raise Refused([f"ticket/{slug} merged into {onto} in {top}, whose checkout could not follow and is off {onto}; "
+                       f"catch it up as mq says above, and land the ticket again"])
 
 
 def refuse_open(ticket: Ticket) -> None:
@@ -1076,6 +1082,7 @@ class Listed:
     name: str
     path: Path
     integration: str  # the branch its tickets merge into and are done on
+    check: str  # what a merge into it has to pass; empty where the list names none
 
 
 def repo_list(root: Path) -> dict[str, dict]:
@@ -1104,10 +1111,12 @@ def tables(path: Path, text: str) -> dict[str, dict]:
             said.append(f"{path}: `[{name}]` is what a range calls the project's {name} repo; a listed repo takes another name")
         elif not isinstance(table.get("path"), str) or not table["path"]:
             said.append(f"{path}: `[{name}]` has no `path`; it says where the repo is, from the project root or absolute")
-        elif extra := sorted(set(table) - {"path", "integration", "retro"}):
-            said.append(f"{path}: `[{name}]` declares {', '.join(extra)}; a listed repo declares `path`, `integration` and `retro`")
+        elif extra := sorted(set(table) - {"path", "integration", "check", "retro"}):
+            said.append(f"{path}: `[{name}]` declares {', '.join(extra)}; a listed repo declares `path`, `integration`, `check` and `retro`")
         elif not isinstance(table.get("integration", ""), str):
             said.append(f"{path}: `[{name}]` integration is no branch name")
+        elif not isinstance(check := table.get("check", "-"), str) or not check.strip() or len(check.splitlines()) != 1 or "\t" in check:
+            said.append(f"{path}: `[{name}]` check is no command line; it is one line with no tab, which `sh -c` runs on a merge into the repo")
         elif not isinstance(table.get("retro", True), bool):
             said.append(f"{path}: `[{name}]` retro is no boolean; it is `retro = false` to leave the repo out of the project's retro")
     refuse(said)
@@ -1130,7 +1139,7 @@ def resolved(root: Path, name: str) -> Listed:
         raise Refused([f"{file}: `[{name}]` names no `integration`, and {path} has no origin/HEAD to read it from; name the branch its tickets merge into"])
     if not integration_refs(path, integration):
         raise Refused([f"{file}: `[{name}]` integration {integration} is no branch of {path}, locally or at origin"])
-    return Listed(name, path, integration)
+    return Listed(name, path, integration, table.get("check", ""))
 
 
 def listed_path(root: Path, table: dict) -> Path:

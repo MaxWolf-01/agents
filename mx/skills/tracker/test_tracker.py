@@ -2260,8 +2260,8 @@ def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_and_trunk(listed
     said = run(listed, "repos")
     assert said.code == 0, said.said
     assert said.out.splitlines() == [
-        f"Backend\t{(listed / 'Backend').resolve()}\tdevelopment",
-        f"quartz\t{(listed.parent / 'quartz').resolve()}\tmain",
+        f"Backend\t{(listed / 'Backend').resolve()}\tdevelopment\t",
+        f"quartz\t{(listed.parent / 'quartz').resolve()}\tmain\t",
     ], "a relative path is read from the project root, and origin/HEAD fills in the branch the file leaves out"
     assert run(listed / "agent" / "tickets", "repos").out == said.out, "read from anywhere in the project"
 
@@ -2273,6 +2273,15 @@ def test_a_repo_the_retro_leaves_out_is_listed_like_any_other(listed: Path) -> N
     assert run(listed, "repos") == Run(0, before, "")
 
 
+def test_a_listed_repos_check_is_printed_after_its_trunk(listed: Path) -> None:
+    (listed / "agent" / "repos.toml").write_text(
+        (listed / "agent" / "repos.toml").read_text().replace('integration = "development"\n', 'integration = "development"\ncheck = "make -C api test"\n'))
+    assert run(listed, "repos").out.splitlines() == [
+        f"Backend\t{(listed / 'Backend').resolve()}\tdevelopment\tmake -C api test",
+        f"quartz\t{(listed.parent / 'quartz').resolve()}\tmain\t",
+    ]
+
+
 def test_a_project_with_no_repo_list_lists_nothing(split: Path) -> None:
     assert run(split, "repos") == Run(0, "", "")
 
@@ -2281,7 +2290,7 @@ def test_a_listed_repo_at_a_home_relative_path_is_found_there(split: Path, monke
     monkeypatch.setenv("HOME", str(split.parent))
     a_repo(split.parent / "jarvis")
     (split / "agent" / "repos.toml").write_text('[jarvis]\npath = "~/jarvis"\nintegration = "main"\n')
-    assert run(split, "repos").out == f"jarvis\t{(split.parent / 'jarvis').resolve()}\tmain\n"
+    assert run(split, "repos").out == f"jarvis\t{(split.parent / 'jarvis').resolve()}\tmain\t\n"
 
 
 @pytest.mark.parametrize("written, reason", [
@@ -2293,6 +2302,9 @@ def test_a_listed_repo_at_a_home_relative_path_is_found_there(split: Path, monke
     ('["a b"]\npath = "Backend"\n', "is no name a range can carry"),
     ("[Backend]\npath = 'Backend'\nintegration = 3\n", "integration is no branch name"),
     ("[Backend]\npath = 'Backend'\nretro = 'no'\n", "retro is no boolean"),
+    ("[Backend]\npath = 'Backend'\ncheck = ['make', 'test']\n", "check is no command line"),
+    ("[Backend]\npath = 'Backend'\ncheck = \"make\\ttest\"\n", "check is no command line"),
+    ("[Backend]\npath = 'Backend'\ncheck = ''\n", "check is no command line"),
     ("[Backend]\npath = 'nowhere'\nintegration = 'main'\n", "is no git repo's root"),
     ("[Backend]\npath = 'docs'\nintegration = 'main'\n", "is no git repo's root"),
     ("[Backend]\npath = 'Backend'\nintegration = 'release'\n", "integration release is no branch of"),
@@ -3367,9 +3379,8 @@ def test_a_refusal_after_the_agent_branch_merged_says_that_merge_stands(split: P
     assert reached_in(agent, "ticket/lamp-ui", "main")
 
 
-def test_an_agent_branch_that_does_not_merge_is_aborted_and_refused_and_nothing_is_written(split: Path) -> None:
-    """`merge_agent`: a merge that stops is aborted, and refused, so the main checkout is left as it
-    was for the merge by hand the refusal asks for."""
+def test_an_agent_branch_that_does_not_merge_is_refused_and_nothing_is_written(split: Path) -> None:
+    """`merge_agent`: a merge that conflicts is refused, and the main checkout never held it."""
     agent = split / "agent"
     path = in_review(split, "one-flow")
     built(split, "ticket/one-flow", "main", "the flow")
@@ -3384,8 +3395,40 @@ def test_an_agent_branch_that_does_not_merge_is_aborted_and_refused_and_nothing_
 
     said = run(split, "land", "one-flow")
     assert said.code == 1 and "ticket/one-flow" in said.err and said.out == "", said.said
-    assert not git(agent, "status", "--porcelain") and tip(agent) == agent_tip, "the stopped merge is aborted"
+    assert not git(agent, "status", "--porcelain") and tip(agent) == agent_tip, "the main checkout never held the merge"
     assert path.read_text() == before
+
+
+def test_an_agent_branch_merged_past_an_uncommitted_change_in_the_main_checkout_is_refused_with_the_change_intact(split: Path) -> None:
+    """`merge_agent`: the queue lands the merge and leaves a checkout whose uncommitted change is in its
+    way off the branch, where a ticket file committed next would land on no branch; so nothing more is written."""
+    agent = split / "agent"
+    path = in_review(split, "one-flow")
+    built(split, "ticket/one-flow", "main", "the flow")
+    merged(split, "ticket/one-flow")
+    git(agent, "checkout", "-q", "-b", "ticket/one-flow")
+    (agent / "README.md").write_text("the worker's words\n")
+    git(agent, "commit", "-q", "-am", "the worker's README")
+    git(agent, "checkout", "-q", "main")
+    (agent / "README.md").write_text("words nobody committed\n")
+    before = path.read_text()
+
+    said = run(split, "land", "one-flow")
+    assert said.code == 1 and "could not follow" in said.err and said.out == "", said.said
+    assert reached_in(agent, "ticket/one-flow", "main")
+    assert (agent / "README.md").read_text() == "words nobody committed\n" and path.read_text() == before
+
+
+def test_a_write_whose_commit_a_hook_refuses_is_refused_naming_the_command(split: Path) -> None:
+    agent = split / "agent"
+    in_review(split, "one-flow")
+    hook = Path(git(agent, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit").strip())
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+
+    said = run(split, "set", "one-flow", "priority=2")
+    assert said.code == 1 and "git commit" in said.err and "failed" in said.err, said.said
 
 
 def test_a_ticket_branch_sharing_no_history_with_the_branch_it_merges_into_is_refused(split: Path) -> None:

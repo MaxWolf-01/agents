@@ -27,6 +27,7 @@ import json
 import os
 import pwd
 import re
+import selectors
 import shutil
 import subprocess
 import time
@@ -299,7 +300,8 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
     (toy.parent / "home").mkdir(exist_ok=True)
     plugin = mx(toy.parent)
     tmux_dir(toy).mkdir(exist_ok=True)
-    env = {**HERMETIC_GIT, "HOME": str(toy.parent / "home"), "UV_CACHE_DIR": UV_CACHE,
+    (toy.parent / "tmp").mkdir(exist_ok=True)
+    env = {**HERMETIC_GIT, "HOME": str(toy.parent / "home"), "TMPDIR": str(toy.parent / "tmp"), "UV_CACHE_DIR": UV_CACHE,
            "UV_PYTHON_INSTALL_DIR": UV_PYTHONS,
            "JOB_STATE_DIR": str(toy.parent / "jobs"), "TMUX_TMPDIR": str(tmux_dir(toy)),
            "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -1895,13 +1897,13 @@ def reviewed_unmerged(toy: Path, makefile: str = "") -> tuple[str, str]:
 
 
 def test_a_childs_review_with_merge_merges_it_into_its_parents_branch_and_leaves_main(toy: Path) -> None:
-    """`/mx:dispatch`, the tick's step 1, a child ticket: its merge into the parent's branch, the
-    check and the commit are `review --merge`'s own; the child waits in `review` for its parent's
-    ruling, and nothing reaches main."""
+    """`/mx:dispatch`, the tick's step 1, a child ticket: its merge into the parent's branch and the
+    check are `review --merge`'s own; the child waits in `review` for its parent's ruling, and
+    nothing reaches main."""
     agent = toy / "agent"
     worktree = toy.parent / "lamp-lamp-ui"
     git(toy, "worktree", "add", "-q", str(worktree), "-b", "lamp-ui")
-    (worktree / "Makefile").write_text("check:\n\ttouch checked\n")
+    (worktree / "Makefile").write_text(f"check:\n\ttouch {toy.parent}/checked\n")
     git(worktree, "add", "Makefile")
     git(worktree, "commit", "-q", "-m", "a check")
     assert run(worktree, "claim", "lamp-ui").returncode == 0
@@ -1911,11 +1913,12 @@ def test_a_childs_review_with_merge_merges_it_into_its_parents_branch_and_leaves
     assert run(worktree, "review", "warm-preset").returncode == 0
     parent, main = git(toy, "rev-parse", "lamp-ui").strip(), git(toy, "rev-parse", "main").strip()
 
-    merged = run(worktree, "review", "warm-preset", "--merge", "--verify", "touch verified")
+    merged = run(worktree, "review", "warm-preset", "--merge", "--verify", f"test -f warm.txt && touch {toy.parent}/verified")
 
     assert merged.returncode == 0, merged.stderr
-    assert (worktree / "verified").exists() and not (worktree / "checked").exists(), \
+    assert (toy.parent / "verified").exists() and not (toy.parent / "checked").exists(), \
         "the command given checked the merge, in place of the Makefile's"
+    assert (worktree / "warm.txt").exists(), "the parent's worktree followed its branch"
     assert git(toy, "log", "-1", "--format=%P", "lamp-ui").split() == [parent, tip]
     assert git(toy, "log", "-1", "--format=%s", "lamp-ui").strip() == "Warm preset", "the ticket's H1"
     assert git(toy, "rev-parse", "main").strip() == main
@@ -1938,14 +1941,16 @@ def test_a_childs_review_with_merge_before_its_review_merges_nothing(toy: Path) 
 
 
 def test_an_accept_merges_the_ticket_branch_after_its_check_goes_green(toy: Path) -> None:
-    """`/mx:dispatch`, The ruling, Accept: the merge, its check and its commit are the accept's own,
-    so none of them is a step the orchestrator can skip or misread."""
-    main, tip = reviewed_unmerged(toy, "check:\n\ttouch checked\n")
+    """`/mx:dispatch`, The ruling, Accept: the merge and its check are the accept's own, so neither
+    is a step the orchestrator can skip or misread. The check runs on the merged tree, outside the
+    checkout."""
+    main, tip = reviewed_unmerged(toy, f"check:\n\ttest -f warm.txt && pwd > {toy.parent}/checked\n")
 
     accepted = run(toy, "accept", "warm-preset")
 
     assert accepted.returncode == 0, accepted.stderr
-    assert (toy / "checked").exists(), "the Makefile's check ran on the merge"
+    assert Path((toy.parent / "checked").read_text().strip()) != toy, "the Makefile's check ran on the merge, in a tree of its own"
+    assert (toy / "warm.txt").exists() and not git(toy, "status", "--porcelain", "--untracked-files=no"), "the checkout followed main"
     assert git(toy, "log", "-1", "--format=%P", "main").split() == [main, tip], "one --no-ff merge onto main"
     assert git(toy, "log", "-1", "--format=%s", "main").strip() == "Warm preset", "the ticket's H1"
     assert status_of(toy, "warm-preset") == "done"
@@ -1965,10 +1970,10 @@ def test_an_accepted_ticket_is_found_by_its_merge_once_its_branch_is_gone(toy: P
 def test_an_accept_checks_with_the_command_it_is_given_in_place_of_the_makefile(toy: Path) -> None:
     reviewed_unmerged(toy, "check:\n\tfalse\n")
 
-    accepted = run(toy, "accept", "warm-preset", "--verify", "touch verified")
+    accepted = run(toy, "accept", "warm-preset", "--verify", f"touch {toy.parent}/verified")
 
     assert accepted.returncode == 0, accepted.stderr
-    assert (toy / "verified").exists()
+    assert (toy.parent / "verified").exists()
     assert status_of(toy, "warm-preset") == "done"
 
 
@@ -1990,7 +1995,7 @@ def test_an_accept_whose_check_goes_red_merges_nothing_and_says_so(toy: Path) ->
     accepted = run(toy, "accept", "warm-preset")
 
     assert accepted.returncode == 1
-    assert "`make check` went red on ticket/warm-preset merged into code, so nothing is merged" in accepted.stderr
+    assert "the check went red on ticket/warm-preset merged into main in code, so nothing is merged" in accepted.stderr
     assert git(toy, "rev-parse", "main").strip() == main
     assert not git(toy, "status", "--porcelain", "--untracked-files=no"), "no merge left in progress"
     assert status_of(toy, "warm-preset") == "review"
@@ -2011,6 +2016,202 @@ def test_an_accept_onto_a_moved_branch_that_conflicts_merges_nothing_and_names_t
     assert git(toy, "rev-parse", "main").strip() == moved
     assert not git(toy, "status", "--porcelain", "--untracked-files=no")
     assert status_of(toy, "warm-preset") == "review"
+
+
+def test_an_accept_leaves_another_sessions_merge_in_progress_in_the_checkout_as_it_was(toy: Path) -> None:
+    """2026-12-11, yapit: an accept run in a checkout where another session held a staged merge
+    aborted that merge, then reported its own ticket as not merging cleanly."""
+    _, tip = reviewed_unmerged(toy)
+    _, theirs = built_on(toy, "theirs", "main", "theirs.txt")
+    git(toy, "merge", "-q", "--no-ff", "--no-commit", "theirs")
+
+    accepted = run(toy, "accept", "warm-preset")
+
+    assert accepted.returncode == 0, accepted.stderr
+    assert git(toy, "rev-parse", "main^2").strip() == tip
+    assert git(toy, "rev-parse", "MERGE_HEAD").strip() == theirs
+    assert git(toy, "status", "--porcelain", "--untracked-files=no") == "A  theirs.txt\n"
+    assert status_of(toy, "warm-preset") == "done"
+
+
+def test_an_accept_that_leaves_the_checkout_behind_stops_there_and_a_second_run_finishes(toy: Path) -> None:
+    """mq lands a merge past a checkout whose uncommitted change is in its way and takes that
+    checkout off the branch; the accept says so before anything is written from a detached checkout."""
+    _, tip = reviewed_unmerged(toy)
+    (toy / "warm.txt").write_text("words nobody committed\n")
+
+    accepted = run(toy, "accept", "warm-preset")
+
+    assert accepted.returncode == 1
+    assert "merged into main in code, whose checkout could not follow" in accepted.stderr
+    assert git(toy, "rev-parse", "main^2").strip() == tip
+    assert (toy / "warm.txt").read_text() == "words nobody committed\n"
+    assert status_of(toy, "warm-preset") == "review"
+
+    (toy / "warm.txt").unlink()
+    git(toy, "checkout", "-q", "main")
+    again = run(toy, "accept", "warm-preset")
+
+    assert again.returncode == 0, again.stderr
+    assert git(toy, "rev-list", "--count", "--merges", "main").strip() == "1"
+    assert status_of(toy, "warm-preset") == "done"
+
+
+def test_an_accept_refused_in_a_listed_repo_names_the_repo_already_merged_and_a_second_run_takes_up_there(toy: Path) -> None:
+    """A ticket's repos land one after another, so a red check in a later one finds the earlier ones
+    merged: the refusal says which, and the next accept merges none of them twice."""
+    agent = toy / "agent"
+    (toy / ".gitignore").write_text("/agent/\n/Backend/\n")
+    git(toy, "commit", "-q", "-am", "Backend is a repo of its own")
+    backend = listed_repo(toy / "Backend", "development").resolve()
+    git(backend, "config", "user.name", "the orchestrator")
+    git(backend, "config", "user.email", "orchestrator@example.com")
+    (backend / "Makefile").write_text("check:\n\tfalse\n")
+    git(backend, "add", "Makefile")
+    git(backend, "commit", "-q", "-m", "a check that fails")
+    listing(toy, "warm-preset", '[Backend]\npath = "Backend"\nintegration = "development"\n', "Backend")
+    _, tip = built_on(toy, "ticket/warm-preset", "main", "warm.txt")
+    built_on(agent, "ticket/warm-preset", "main", "warm.md")
+    _, backend_tip = built_on(backend, "ticket/warm-preset", "development", "warm.py")
+    assert run(toy, "review", "warm-preset").returncode == 0
+    development = git(backend, "rev-parse", "development").strip()
+
+    accepted = run(toy, "accept", "warm-preset")
+
+    assert accepted.returncode == 1
+    assert "the check went red on ticket/warm-preset merged into development in Backend, so it is merged in code alone" in accepted.stderr
+    assert git(toy, "rev-parse", "main^2").strip() == tip
+    assert git(backend, "rev-parse", "development").strip() == development
+    assert status_of(toy, "warm-preset") == "review"
+
+    (backend / "Makefile").write_text("check:\n\ttrue\n")
+    git(backend, "commit", "-q", "-am", "a check that passes")
+    again = run(toy, "accept", "warm-preset")
+
+    assert again.returncode == 0, again.stderr
+    assert git(toy, "rev-list", "--count", "--merges", "main").strip() == "1"
+    assert git(backend, "rev-parse", "development^2").strip() == backend_tip
+    assert status_of(toy, "warm-preset") == "done"
+
+
+def reviewed_in_backend(toy: Path, table: str = "") -> tuple[Path, str]:
+    """warm-preset built in the code repo, the agent repo and `Backend`, a listed repo nested in the
+    toy that integrates on `development`, and in `review`; `table` is what the repo list says of
+    `Backend` past its path and trunk. Answers `Backend` and its ticket branch's tip."""
+    (toy / ".gitignore").write_text("/agent/\n/Backend/\n")
+    git(toy, "commit", "-q", "-am", "Backend is a repo of its own")
+    backend = listed_repo(toy / "Backend", "development").resolve()
+    git(backend, "config", "user.name", "the orchestrator")
+    git(backend, "config", "user.email", "orchestrator@example.com")
+    listing(toy, "warm-preset", f'[Backend]\npath = "Backend"\nintegration = "development"\n{table}', "Backend")
+    built_on(toy, "ticket/warm-preset", "main", "warm.txt")
+    built_on(toy / "agent", "ticket/warm-preset", "main", "warm.md")
+    _, tip = built_on(backend, "ticket/warm-preset", "development", "warm.py")
+    said = run(toy, "review", "warm-preset")
+    assert said.returncode == 0, said.stderr
+    return backend, tip
+
+
+def test_an_accept_merges_into_a_listed_repos_trunk_while_its_checkout_has_another_branch_out(toy: Path) -> None:
+    """2026-12-02, dotfiles: a listed repo's main checkout is somebody's working tree, on whatever
+    branch they have out. The merge lands on the repo's trunk and the checkout is as it was."""
+    backend, tip = reviewed_in_backend(toy)
+    development = git(backend, "rev-parse", "development").strip()
+    git(backend, "switch", "-q", "-c", "somebody-elses")
+    (backend / "README").write_text("words nobody committed\n")
+
+    accepted = run(toy, "accept", "warm-preset")
+
+    assert accepted.returncode == 0, accepted.stderr
+    assert git(backend, "log", "-1", "--format=%P", "development").split() == [development, tip]
+    assert git(backend, "branch", "--show-current").strip() == "somebody-elses"
+    assert git(backend, "rev-parse", "HEAD").strip() == development
+    assert git(backend, "status", "--porcelain") == " M README\n"
+    assert status_of(toy, "warm-preset") == "done"
+
+
+def test_an_accept_checks_a_listed_repo_with_the_check_the_repo_list_names_for_it(toy: Path) -> None:
+    """2026-11-29, dotfiles: `--verify` named the code repo's check, and the listed repo ran its
+    Makefile's, red on its own trunk. Here `--verify` passes only on the code repo's tree, the
+    Makefile's check fails, and the list's check passes only on the listed repo's merged tree."""
+    backend, tip = reviewed_in_backend(toy, f'check = "test -f warm.py && touch {toy.parent}/suite-ran"\n')
+    (backend / "Makefile").write_text("check:\n\tfalse\n")
+    git(backend, "add", "Makefile")
+    git(backend, "commit", "-q", "-m", "a check that fails")
+
+    accepted = run(toy, "accept", "warm-preset", "--verify", "test -f warm.txt")
+
+    assert accepted.returncode == 0, accepted.stderr
+    assert (toy.parent / "suite-ran").exists()
+    assert git(backend, "rev-parse", "development^2").strip() == tip
+    assert status_of(toy, "warm-preset") == "done"
+
+
+def test_an_accept_into_a_listed_repo_that_holds_its_trunk_at_origin_alone_merges_nothing(toy: Path) -> None:
+    backend, _ = reviewed_in_backend(toy)
+    git(backend, "update-ref", "refs/remotes/origin/development", "development")
+    git(backend, "switch", "-q", "-c", "somebody-elses")
+    git(backend, "branch", "-q", "-D", "development")
+    main = git(toy, "rev-parse", "main").strip()
+
+    accepted = run(toy, "accept", "warm-preset")
+
+    assert accepted.returncode == 1
+    assert "Backend has no branch development of its own, which ticket/warm-preset merges into" in accepted.stderr
+    assert git(toy, "rev-parse", "main").strip() == main, "refused before the code repo's merge"
+    assert status_of(toy, "warm-preset") == "review"
+
+
+def test_two_accepts_at_once_in_one_checkout_land_each_ticket_under_its_own_merge(toy: Path) -> None:
+    """2026-12-21, dotfiles: two accepts in one checkout each committed the merge the other had
+    staged, so each ticket's title sat on the other's work. The first accept here is held in its
+    check until the second has queued behind it."""
+    go = toy.parent / "go"
+    os.mkfifo(go)
+    release = os.open(go, os.O_RDWR)  # open both ways, so neither end ever waits on the other
+    ticket(tracked(toy), "cool-preset", brief="One preset, cool.")
+    git(toy / "agent", "add", "-A")
+    git(toy / "agent", "commit", "-q", "-m", "a second ticket")
+    (toy / "Makefile").write_text(f"check:\n\thead -c1 {go} >/dev/null\n")
+    git(toy, "add", "Makefile")
+    git(toy, "commit", "-q", "-m", "a check that waits to be let go")
+    tips = {}
+    for slug, name in (("warm-preset", "warm"), ("cool-preset", "cool")):
+        assert run(toy, "claim", slug).returncode == 0
+        _, tips[slug] = built_on(toy, f"ticket/{slug}", "main", f"{name}.txt")
+        built_on(toy / "agent", f"ticket/{slug}", "main", f"{name}.md")
+        said = run(toy, "review", slug)
+        assert said.returncode == 0, said.stderr
+
+    accepts = [subprocess.Popen([str(DISPATCH), "accept", slug], cwd=toy, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                text=True, env=environment(toy)) for slug in tips]
+    said = dict.fromkeys(accepts, "")
+    try:
+        with selectors.DefaultSelector() as told:
+            for accept in accepts:
+                told.register(accept.stderr, selectors.EVENT_READ, accept)
+            while not any("queued into main at position 2" in text for text in said.values()):
+                ready = told.select(timeout=120)  # a deadline: an accept that never queues says nothing more
+                assert ready, f"neither accept queued behind the other: {list(said.values())}"
+                for key, _ in ready:
+                    line = key.fileobj.readline()
+                    said[key.data] += line
+                    if not line:
+                        told.unregister(key.fileobj)
+        os.write(release, b"gg")
+        for accept in accepts:
+            said[accept] += accept.communicate(timeout=120)[1]
+    finally:
+        for accept in accepts:
+            accept.kill()
+        os.close(release)
+
+    assert [accept.returncode for accept in accepts] == [0, 0], list(said.values())
+    merged = dict(line.split("\t") for line in git(toy, "log", "--merges", "--format=%s\t%P", "main").splitlines())
+    assert {subject: parents.split()[1] for subject, parents in merged.items()} == \
+        {"Warm preset": tips["warm-preset"], "Cool preset": tips["cool-preset"]}
+    assert (toy / "warm.txt").exists() and (toy / "cool.txt").exists(), "the checkout followed both"
+    assert status_of(toy, "warm-preset") == status_of(toy, "cool-preset") == "done"
 
 
 def test_a_claim_in_a_project_kept_on_two_machines_is_pushed_and_its_integration_branch_is_not(toy: Path) -> None:
