@@ -1,12 +1,10 @@
 """max's standing instructions as each base harness loads them. Run: pytest tools/test_prompt_files.py, or `make check`.
 
-Claude Code starts from `claude/CLAUDE.md`, a list of imports; agy from `agy/AGENTS.md` and the rules in `agy/rules/`,
-each of which includes one file. The text they share is in `base-harness/` and in the output style, and each sentence
-of it stands in one file.
-
-agy cuts a rule file at 24,000 bytes after expanding its includes, and gives every always-on rule, a project's
-AGENTS.md among them, 20,000 tokens together, past which it demotes the largest to a path the agent may open
-(https://antigravity.google/docs/rules, Size limits and token budgets).
+`base-harness/AGENTS.md` is the text every base harness gets: Claude Code imports it from `claude/CLAUDE.md`, pi
+links it, and agy includes it from `agy/AGENTS.md`, beside which `agy/answering.md` includes the output style.
+agy cuts a rule file after 23,992 bytes once its includes are expanded (measured on 1.5.29), and gives every
+always-on rule, a project's AGENTS.md among them, 20,000 tokens together, past which it demotes the largest to a
+path the agent may open (https://antigravity.google/docs/rules, Size limits and token budgets).
 No Gemini tokenizer runs offline, so a token is counted as 3 bytes, where English prose runs near 4.
 """
 
@@ -16,17 +14,17 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 HOME_PATH = "~/repos/github/MaxWolf-01/agents/"
+CORE = REPO / "base-harness/AGENTS.md"
 CLAUDE = REPO / "claude/CLAUDE.md"
 OUTPUT_STYLE = REPO / "claude/output-styles/max.md"
-AGY_FILE_CUT = 24_000
+AGY = [REPO / "agy/AGENTS.md", REPO / "agy/answering.md"]
+AGY_CUT = 23_992
 AGY_RULES_BUDGET = 20_000
 BYTES_PER_TOKEN = 3
 
 CLAUDE_IMPORT = re.compile(r"^@(\S+)$", re.M)
 AGY_INCLUDE = re.compile(r"@\[[^\]]*\]\(([^)]+)\)")
 FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.S)
-ALWAYS_ON = re.compile(r"\A---\n(?:.*\n)*?trigger: always_on\n(?:.*\n)*?---\n")
-AGY = [REPO / "agy/AGENTS.md", *(p for p in sorted((REPO / "agy/rules").glob("*.md")) if ALWAYS_ON.match(p.read_text()))]
 
 
 def resolve(path: str) -> Path:
@@ -40,12 +38,28 @@ def claude_loads(path: Path = CLAUDE) -> list[Path]:
 
 
 def agy_text(path: Path) -> str:
-    """A rule file as agy sends it: each include spliced in place, the included file's frontmatter stripped."""
+    """A rule file as agy reads it: each include spliced in place, the included file's frontmatter stripped."""
     return AGY_INCLUDE.sub(lambda m: FRONTMATTER.sub("", resolve(m.group(1)).read_text()), path.read_text())
 
 
-def agy_includes() -> list[Path]:
-    return [resolve(target) for path in AGY for target in AGY_INCLUDE.findall(path.read_text())]
+def test_claude_code_loads_the_core():
+    assert CORE in claude_loads()
+
+
+def test_agy_includes_the_core_and_the_output_style():
+    included = {resolve(target) for path in AGY for target in AGY_INCLUDE.findall(path.read_text())}
+    assert included == {CORE, OUTPUT_STYLE}, f"agy includes {sorted(map(str, included))}"
+
+
+def test_every_file_agy_loads_fits_under_its_cut():
+    over = {p.name: n for p in AGY if (n := len(agy_text(p).encode())) > AGY_CUT}
+    assert not over, f"agy cuts these after {AGY_CUT} bytes, the rest unread: {over}"
+
+
+def test_agys_rules_fit_its_budget_beside_this_repos_agents_md():
+    loaded = [agy_text(p) for p in AGY] + [(REPO / "AGENTS.md").read_text()]
+    tokens = sum(math.ceil(len(text.encode()) / BYTES_PER_TOKEN) for text in loaded)
+    assert tokens <= AGY_RULES_BUDGET, f"agy's rules come to about {tokens} tokens, past its {AGY_RULES_BUDGET}"
 
 
 def sentences(path: Path) -> list[str]:
@@ -55,28 +69,10 @@ def sentences(path: Path) -> list[str]:
     return [s for line in prose for s in re.split(r"(?<=[.!?]) (?=[A-Z`])", line)]
 
 
-def test_every_file_agy_loads_fits_under_its_cut():
-    over = {p.relative_to(REPO): n for p in AGY if (n := len(agy_text(p).encode())) > AGY_FILE_CUT}
-    assert not over, f"agy cuts these at {AGY_FILE_CUT} bytes, the rest unread: {over}"
-
-
-def test_agys_rules_fit_its_budget_beside_this_repos_agents_md():
-    loaded = [agy_text(p) for p in AGY] + [(REPO / "AGENTS.md").read_text()]
-    tokens = sum(math.ceil(len(text.encode()) / BYTES_PER_TOKEN) for text in loaded)
-    assert tokens <= AGY_RULES_BUDGET, f"agy's rules come to about {tokens} tokens, past its {AGY_RULES_BUDGET}, so it demotes some"
-
-
-def test_every_shared_file_reaches_claude_code_and_agy():
-    shared = set((REPO / "base-harness").glob("*.md"))
-    assert shared <= set(claude_loads()), f"Claude Code loads none of {sorted(shared - set(claude_loads()))}"
-    assert set(agy_includes()) == shared | {OUTPUT_STYLE}, "agy's always-on rules include other files than the shared ones"
-
-
 def test_no_sentence_stands_in_two_files():
-    files = set(claude_loads()) | set(AGY) | {OUTPUT_STYLE}
-    homes: dict[str, set[Path]] = {}
-    for path in files:
+    homes: dict[str, set[str]] = {}
+    for path in {*claude_loads(), OUTPUT_STYLE, *AGY}:
         for sentence in sentences(path):
-            homes.setdefault(sentence, set()).add(path.relative_to(REPO))
-    twice = {s: sorted(map(str, ps)) for s, ps in homes.items() if len(ps) > 1}
+            homes.setdefault(sentence, set()).add(str(path.relative_to(REPO)))
+    twice = {s: sorted(ps) for s, ps in homes.items() if len(ps) > 1}
     assert not twice, f"these sentences stand in two files: {twice}"
