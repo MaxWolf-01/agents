@@ -2260,8 +2260,8 @@ def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_and_trunk(listed
     said = run(listed, "repos")
     assert said.code == 0, said.said
     assert said.out.splitlines() == [
-        f"Backend\t{(listed / 'Backend').resolve()}\tdevelopment",
-        f"quartz\t{(listed.parent / 'quartz').resolve()}\tmain",
+        f"Backend\t{(listed / 'Backend').resolve()}\tdevelopment\t",
+        f"quartz\t{(listed.parent / 'quartz').resolve()}\tmain\t",
     ], "a relative path is read from the project root, and origin/HEAD fills in the branch the file leaves out"
     assert run(listed / "agent" / "tickets", "repos").out == said.out, "read from anywhere in the project"
 
@@ -2273,6 +2273,15 @@ def test_a_repo_the_retro_leaves_out_is_listed_like_any_other(listed: Path) -> N
     assert run(listed, "repos") == Run(0, before, "")
 
 
+def test_a_listed_repos_check_is_printed_after_its_trunk(listed: Path) -> None:
+    (listed / "agent" / "repos.toml").write_text(
+        (listed / "agent" / "repos.toml").read_text().replace('integration = "development"\n', 'integration = "development"\ncheck = "make -C api test"\n'))
+    assert run(listed, "repos").out.splitlines() == [
+        f"Backend\t{(listed / 'Backend').resolve()}\tdevelopment\tmake -C api test",
+        f"quartz\t{(listed.parent / 'quartz').resolve()}\tmain\t",
+    ]
+
+
 def test_a_project_with_no_repo_list_lists_nothing(split: Path) -> None:
     assert run(split, "repos") == Run(0, "", "")
 
@@ -2281,7 +2290,7 @@ def test_a_listed_repo_at_a_home_relative_path_is_found_there(split: Path, monke
     monkeypatch.setenv("HOME", str(split.parent))
     a_repo(split.parent / "jarvis")
     (split / "agent" / "repos.toml").write_text('[jarvis]\npath = "~/jarvis"\nintegration = "main"\n')
-    assert run(split, "repos").out == f"jarvis\t{(split.parent / 'jarvis').resolve()}\tmain\n"
+    assert run(split, "repos").out == f"jarvis\t{(split.parent / 'jarvis').resolve()}\tmain\t\n"
 
 
 @pytest.mark.parametrize("written, reason", [
@@ -2293,6 +2302,9 @@ def test_a_listed_repo_at_a_home_relative_path_is_found_there(split: Path, monke
     ('["a b"]\npath = "Backend"\n', "is no name a range can carry"),
     ("[Backend]\npath = 'Backend'\nintegration = 3\n", "integration is no branch name"),
     ("[Backend]\npath = 'Backend'\nretro = 'no'\n", "retro is no boolean"),
+    ("[Backend]\npath = 'Backend'\ncheck = ['make', 'test']\n", "check is no command line"),
+    ("[Backend]\npath = 'Backend'\ncheck = \"make\\ttest\"\n", "check is no command line"),
+    ("[Backend]\npath = 'Backend'\ncheck = ''\n", "check is no command line"),
     ("[Backend]\npath = 'nowhere'\nintegration = 'main'\n", "is no git repo's root"),
     ("[Backend]\npath = 'docs'\nintegration = 'main'\n", "is no git repo's root"),
     ("[Backend]\npath = 'Backend'\nintegration = 'release'\n", "integration release is no branch of"),

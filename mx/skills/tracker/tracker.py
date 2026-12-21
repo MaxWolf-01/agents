@@ -145,8 +145,8 @@ def root() -> int:
 @app.command(name="repos")
 def repos() -> int:
     """Print the repos this project's tickets land in beside the code repo and the agent repo, one
-    line each, tab-separated: its name, its absolute path, and its trunk. Nothing where
-    the project lists none.
+    line each, tab-separated: its name, its absolute path, its trunk, and its check, empty where it
+    names none. Nothing where the project lists none.
 
     The list is `agent/repos.toml`, one table per repo. The table's name is what a ticket's `repos:`
     and a `diff:` range (`<name>@<sha>..<sha>`) call the repo; `code` and `agent` are taken.
@@ -154,6 +154,7 @@ def repos() -> int:
         [Backend]
         path = "Backend"              # from the project root, or absolute, `~` expanded
         integration = "development"   # the branch tickets merge into and are done on
+        check = "make test"           # what a merge into it has to pass, one line for `sh -c`
         retro = false                 # the project's retro leaves it out; true where not written
 
     A repo with no `integration` integrates on the branch its `origin/HEAD` names. A ticket's work
@@ -163,7 +164,7 @@ def repos() -> int:
     no `path`, a path that is no git repo's root, a trunk the repo does not have."""
     root = tracker_root(Path.cwd())
     for one in [resolved(root, name) for name in repo_list(root)]:  # all read before a line is printed
-        print(f"{one.name}\t{one.path}\t{one.integration}")
+        print(f"{one.name}\t{one.path}\t{one.integration}\t{one.check}")
     return 0
 
 
@@ -1081,6 +1082,7 @@ class Listed:
     name: str
     path: Path
     integration: str  # the branch its tickets merge into and are done on
+    check: str  # what a merge into it has to pass; empty where the list names none
 
 
 def repo_list(root: Path) -> dict[str, dict]:
@@ -1109,10 +1111,12 @@ def tables(path: Path, text: str) -> dict[str, dict]:
             said.append(f"{path}: `[{name}]` is what a range calls the project's {name} repo; a listed repo takes another name")
         elif not isinstance(table.get("path"), str) or not table["path"]:
             said.append(f"{path}: `[{name}]` has no `path`; it says where the repo is, from the project root or absolute")
-        elif extra := sorted(set(table) - {"path", "integration", "retro"}):
-            said.append(f"{path}: `[{name}]` declares {', '.join(extra)}; a listed repo declares `path`, `integration` and `retro`")
+        elif extra := sorted(set(table) - {"path", "integration", "check", "retro"}):
+            said.append(f"{path}: `[{name}]` declares {', '.join(extra)}; a listed repo declares `path`, `integration`, `check` and `retro`")
         elif not isinstance(table.get("integration", ""), str):
             said.append(f"{path}: `[{name}]` integration is no branch name")
+        elif not isinstance(check := table.get("check", "-"), str) or not check.strip() or len(check.splitlines()) != 1 or "\t" in check:
+            said.append(f"{path}: `[{name}]` check is no command line; it is one line with no tab, which `sh -c` runs on a merge into the repo")
         elif not isinstance(table.get("retro", True), bool):
             said.append(f"{path}: `[{name}]` retro is no boolean; it is `retro = false` to leave the repo out of the project's retro")
     refuse(said)
@@ -1135,7 +1139,7 @@ def resolved(root: Path, name: str) -> Listed:
         raise Refused([f"{file}: `[{name}]` names no `integration`, and {path} has no origin/HEAD to read it from; name the branch its tickets merge into"])
     if not integration_refs(path, integration):
         raise Refused([f"{file}: `[{name}]` integration {integration} is no branch of {path}, locally or at origin"])
-    return Listed(name, path, integration)
+    return Listed(name, path, integration, table.get("check", ""))
 
 
 def listed_path(root: Path, table: dict) -> Path:
