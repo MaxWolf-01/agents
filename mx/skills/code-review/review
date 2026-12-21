@@ -45,13 +45,13 @@
 # servers, skills or memory, so what it works from is its prompt, the same on
 # every machine.
 #
-# A reviewer runs on `--permission-mode manual`: it reads anything, runs the
+# A reviewer has nobody to approve a call: it reads anything, runs the
 # git commands the `git_reads` list at the top of this script names, and writes
 # inside its report directory. The Tests reviewer works in <range>/checkout, a
 # worktree of the pinned tip this script adds before it starts and removes when
 # it ends; the next review removes one a killed review left. The code it
 # mutates to see what the tests catch is its own. The
-# same one Edit rule covers that checkout and its report, and it may run the
+# one directory it may write in holds that checkout and its report, and it may run the
 # test commands the `runners` list at the top of this script names, in a tree
 # that holds what the commit holds and nothing an install would add. Running a
 # suite runs the tree's own test files and build recipes, which makes the Tests
@@ -69,31 +69,31 @@ model_runs=$skill/../model-runs/model-runs
 # Both forms of anything anyone types bare, since a trailing glob wants an
 # argument. Searching a tree is the Grep tool's, not `git grep`'s, whose -O
 # hands a pager of your choosing to a shell.
-git_reads=("Bash(git status)" "Bash(git status *)" "Bash(git log)" "Bash(git log *)"
-           "Bash(git diff)" "Bash(git diff *)" "Bash(git show)" "Bash(git show *)"
-           "Bash(git blame *)" "Bash(git rev-parse *)" "Bash(git rev-list *)"
-           "Bash(git merge-base *)" "Bash(git ls-files)" "Bash(git ls-files *)"
-           "Bash(git ls-tree *)" "Bash(git cat-file *)" "Bash(git describe)"
-           "Bash(git describe *)" "Bash(git shortlog)" "Bash(git shortlog *)"
-           "Bash(git branch --list *)" "Bash(git branch -a)"
-           "Bash(git worktree list)" "Bash(git worktree list *)" "Bash(git check-ignore *)")
+git_reads=("git status" "git status *" "git log" "git log *"
+           "git diff" "git diff *" "git show" "git show *"
+           "git blame *" "git rev-parse *" "git rev-list *"
+           "git merge-base *" "git ls-files" "git ls-files *"
+           "git ls-tree *" "git cat-file *" "git describe"
+           "git describe *" "git shortlog" "git shortlog *"
+           "git branch --list *" "git branch -a"
+           "git worktree list" "git worktree list *" "git check-ignore *")
 # `glossary-lint` is the mechanical half of the glossary format and reads only,
 # so the reviewer handed that format runs it.
-linters=("Bash(glossary-lint)" "Bash(glossary-lint *)")
+linters=("glossary-lint" "glossary-lint *")
 # The project's test command, by the test target and not by the tool, and
 # `git restore` to undo a mutation, which reaches only the checkout the Tests
 # reviewer stands in. A command this project needs that is missing here is a
 # denial the reviewer reports, never a workaround it finds.
-runners=("Bash(make test)" "Bash(make check)"
-         "Bash(nix develop -c make test)" "Bash(nix develop -c make check)"
-         "Bash(uv run *)" "Bash(uvx *)" "Bash(pytest)" "Bash(pytest *)"
-         "Bash(npm test)" "Bash(npm test *)" "Bash(node --test *)"
-         "Bash(cargo test)" "Bash(cargo test *)" "Bash(go test)" "Bash(go test *)"
-         "Bash(git restore *)")
+runners=("make test" "make check"
+         "nix develop -c make test" "nix develop -c make check"
+         "uv run *" "uvx *" "pytest" "pytest *"
+         "npm test" "npm test *" "node --test *"
+         "cargo test" "cargo test *" "go test" "go test *"
+         "git restore *")
 
 # What searches a tree on agy, which gives a reviewer no search tool;
 # model-runs refuses the -O that keeps it out of git_reads.
-agy_reads=("Bash(git grep *)")
+agy_reads=("git grep *")
 
 die() { echo "review: $1" >&2; exit 1; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
@@ -344,32 +344,19 @@ case " $reviewer_list " in *" tests "*)
 esac
 
 reviewer() { # <reviewer>
-    local name=$1 rc cwd=$root allowed
-    allowed=(Read Grep Glob "${git_reads[@]}" "Bash(date)" "Edit(/$dir/**)")
+    local name=$1 rc cwd=$root pattern before=("${git_reads[@]}" "date") after=()
     # The Tests reviewer starts in its own checkout, so the test command it
     # finds runs there without a path of its own.
-    if [ "$name" = tests ]; then cwd=$checkout; allowed+=("${runners[@]}"); fi
+    if [ "$name" = tests ]; then cwd=$checkout; after+=("${runners[@]}"); fi
     # Whoever reads the glossary format runs the half of it that is mechanical.
-    if [ -n "$formats" ] && [ "$name" = read ]; then allowed+=("${linters[@]}"); fi
-    # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the
-    # cache at the 5-minute rate, 1.25x input instead of the 1-hour 2x: a
-    # reviewer's calls come seconds apart and it is done in minutes. A tool
-    # call over 5 minutes makes the next call write its context again.
-    local logged=(bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range")
-    local cmd=(env FORCE_PROMPT_CACHING_5M=1 "${logged[@]}" --
-               claude -p --model "$model" --effort "$effort"
-               --setting-sources "" --strict-mcp-config --disable-slash-commands
-               --settings '{"autoMemoryEnabled": false}'
-               --tools Read,Grep,Glob,Bash,Edit,Write
-               --permission-mode manual --allowedTools "${allowed[@]}")
-    if [ -n "$agy" ]; then
-        local pattern runs=()
-        for pattern in "${allowed[@]}" "${agy_reads[@]}"; do
-            case $pattern in "Bash("*) pattern=${pattern#"Bash("}; runs+=(--command "${pattern%)}") ;; esac
-        done
-        cmd=("${logged[@]}" --writes "$dir" "${runs[@]}" --
-             agy --model "$model" --effort "$effort")
-    fi
+    if [ -n "$formats" ] && [ "$name" = read ]; then after+=("${linters[@]}"); fi
+    [ -z "$agy" ] || after+=("${agy_reads[@]}")
+    # A reviewer's calls come seconds apart and it is done in minutes.
+    local cmd=(bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range"
+               --model "$model" --effort "$effort" --short-cache --inherit nothing)
+    for pattern in "${before[@]}"; do cmd+=(--command "$pattern"); done
+    cmd+=(--writes "$dir")
+    for pattern in "${after[@]}"; do cmd+=(--command "$pattern"); done
     # Echoed whole and quoted as a shell reads it, redirections and working
     # directory included, so the transcript holds the command that produced a
     # report, or the one that produced nothing, down to its empty argument.

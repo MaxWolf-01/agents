@@ -12,6 +12,7 @@ def stage_runner(state: Path) -> None:
     for name in ("run-worker.sh", "worker-claude.sh", "worker-agy.sh", "worker-prompt.md"):
         shutil.copy(SKILL / name, state / name)
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", state / "model-runs")
+    shutil.copytree(SKILL.parents[1] / "adapters", state / "adapters", ignore=shutil.ignore_patterns("__pycache__", "test_*", "fixtures"))
 
 
 def mx(tmp_path: Path) -> Path:

@@ -420,7 +420,7 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
     `args` after the run id, on `harness`. `claude` is the stub put first on PATH as that harness's
     program, FAKE_CLAUDE recording to `bin/<harness>.calls` unless given. HOME is the check's temp
     dir, DISPATCH_PLUGIN_DIR a fresh mx install and DISPATCH_EFFORT unset, and an agy worker's
-    permission mode is the one an isolated host gives, unless `env` says otherwise; a None in it
+    host is an isolated one with the permission mode that gives, unless `env` says otherwise; a None in it
     unsets the variable."""
     tmp_path = state.parent
     bin_dir = tmp_path / "bin"
@@ -439,6 +439,7 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
     environ.pop("DISPATCH_PERMISSION_MODE", None)
     if harness == "agy":
         environ["DISPATCH_PERMISSION_MODE"] = "bypassPermissions"
+        (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
     if "DISPATCH_PLUGIN_DIR" not in env:
         environ["DISPATCH_PLUGIN_DIR"] = str(mx(tmp_path))
     for key, value in env.items():

@@ -24,6 +24,9 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent / "model-runs"
+# A run on Claude Code and one on agy that ask for nothing the check is about.
+ON_CLAUDE = ("--model", "opus", "--inherit", "nothing")
+ON_AGY = ("--model", "gemini-4-neon", "--effort", "low", "--bare", "--system-prompt", "Be brief.")
 
 INIT = {"type": "system", "subtype": "init", "session_id": "sess-1", "model": "claude-opus-5-5"}
 # One message streams as several lines that share its id; the tokens are the last line's.
@@ -74,8 +77,8 @@ def lines(where: Path) -> list[dict]:
 
 def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, TURN_A, TURN_B, TURN_C, RESULT))
-    done = model_runs(tmp_path, "run", "--site", "review", "--ticket", "warm-preset", "--axis", "tests", "--range", "a1b2c3d..e4f5a6b", "--",
-                   "claude", "-p", "--model", "opus", "--effort", "medium", "--tools", "", stdin="the prompt")
+    done = model_runs(tmp_path, "run", "--site", "review", "--ticket", "warm-preset", "--axis", "tests", "--range", "a1b2c3d..e4f5a6b",
+                   *ON_CLAUDE, "--effort", "medium", stdin="the prompt")
     assert done.returncode == 0, done.stderr
     assert done.stdout == "The answer.\n", "the caller sees what the model answered"
     assert (tmp_path / "stdin").read_text() == "the prompt", "claude reads the caller's stdin"
@@ -97,7 +100,7 @@ def test_a_run_in_a_repo_names_the_repo_off_its_git_dir(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
     checkout = tmp_path / "lamp"
     subprocess.run(["git", "init", "-q", str(checkout)], check=True)
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--", "claude", "-p", cwd=checkout)
+    done = model_runs(tmp_path, "run", "--site", "briefing", *ON_CLAUDE, cwd=checkout)
     assert done.returncode == 0, done.stderr
     assert lines(tmp_path)[0]["repo"] == "lamp"
     bare = tmp_path / "lamp.git"
@@ -107,7 +110,7 @@ def test_a_run_in_a_repo_names_the_repo_off_its_git_dir(tmp_path: Path) -> None:
     subprocess.run(["git", "-C", str(bare), "fetch", "-q", str(checkout), "HEAD:refs/heads/main"], check=True)
     worktree = tmp_path / "lamp-warm-preset"
     subprocess.run(["git", "-C", str(bare), "worktree", "add", "-q", str(worktree), "main"], check=True)
-    done = model_runs(tmp_path, "run", "--site", "worker", "--", "claude", "-p", cwd=worktree)
+    done = model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE, cwd=worktree)
     assert done.returncode == 0, done.stderr
     assert lines(tmp_path)[1]["repo"] == "lamp"
 
@@ -120,7 +123,7 @@ def test_a_run_that_ends_without_a_result_still_gets_its_line(tmp_path: Path) ->
     synthetic = {"type": "assistant", "message": {"id": "m9", "model": "<synthetic>", "usage": {"input_tokens": 0, "output_tokens": 0}}}
     fake_claude(tmp_path, stream(INIT, TURN_A, TURN_B, synthetic) + "API Error: overloaded\n",
                 then="echo 'retrying failed: 529' >&2\nexit 1")
-    done = model_runs(tmp_path, "run", "--site", "worker", "--attempt", "2", "--range", "", "--", "claude", "-p", "--model", "opus")
+    done = model_runs(tmp_path, "run", "--site", "worker", "--attempt", "2", "--range", "", *ON_CLAUDE)
     assert done.returncode == 1
     assert done.stdout == "API Error: overloaded\n"
     assert done.stderr == "retrying failed: 529\n", "claude's stderr still reaches the caller"
@@ -137,7 +140,7 @@ def test_a_run_that_printed_text_and_exited_0_is_no_answer(tmp_path: Path) -> No
     text back with status 0, and the caller took it for the paragraph. The run exits non-zero, and
     its line keeps the end of the text without the stream's events, whose bytes would crowd it out."""
     fake_claude(tmp_path, stream(INIT, TURN_A) + "x" * 5000 + "Not logged in\n")
-    done = model_runs(tmp_path, "run", "--site", "change-summary", "--", "claude", "-p")
+    done = model_runs(tmp_path, "run", "--site", "change-summary", *ON_CLAUDE)
     assert done.returncode != 0
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"]) == (0, "no result")
@@ -157,7 +160,7 @@ def test_a_run_survives_its_tools_leaving_path_while_claude_runs(tmp_path: Path,
         (profile / tool).symlink_to(machine_tool(tool))
     rm = machine_tool("rm")
     fake_claude(tmp_path, stream(INIT, TURN_A, RESULT), then=f"{rm} {profile}/*\nexit 0")
-    done = model_runs(tmp_path, "run", "--site", "retro-follow-up", "--", "claude", "-p",
+    done = model_runs(tmp_path, "run", "--site", "retro-follow-up", *ON_CLAUDE,
                       env={"PATH": f"{tmp_path / 'bin'}:{profile}"})
     assert not any(profile.iterdir()), "claude emptied the profile"
     assert (done.returncode, done.stdout) == (0, "The answer.\n"), done.stderr
@@ -173,7 +176,7 @@ def test_a_term_ends_the_run_and_the_line_says_stopped(tmp_path: Path) -> None:
     ready, ready_w = os.pipe()
     fake_claude(tmp_path, stream(INIT, TURN_A),
                 then=f"trap 'sleep 0.5; cat {tmp_path}/late; exit 143' TERM\necho >&{ready_w}\nsleep 30 & wait $!")
-    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", "--", "claude", "-p"], cwd=tmp_path,
+    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", *ON_CLAUDE], cwd=tmp_path,
                             env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"),
                                  "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pass_fds=(ready_w,))
@@ -194,16 +197,16 @@ def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_pat
     which is what can still write the line and stop claude; a kill from above would leave claude
     running and the line unwritten."""
     fake_claude(tmp_path, stream(INIT, TURN_A), then="trap 'exit 143' TERM\nsleep 30 & wait $!")
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", "--", "claude", "-p")
+    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *ON_CLAUDE)
     assert done.returncode == 124
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line["session"]) == ("timeout", "no result", "sess-1")
     assert line["duration_s"] < 10
     fake_claude(tmp_path, stream(INIT, RESULT))
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "30", "--", "claude", "-p")
+    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "30", *ON_CLAUDE)
     assert done.returncode == 0 and done.stdout == "The answer.\n", "a run within its limit is untouched"
     assert lines(tmp_path)[1]["exit"] == 0
-    assert "whole number" in model_runs(tmp_path, "run", "--site", "x", "--timeout", "soon", "--", "claude").stderr
+    assert "whole number" in model_runs(tmp_path, "run", "--site", "x", "--timeout", "soon", *ON_CLAUDE).stderr
 
 
 def test_a_resumed_runs_line_carries_its_own_cost_not_the_sessions_running_total(tmp_path: Path) -> None:
@@ -212,11 +215,11 @@ def test_a_resumed_runs_line_carries_its_own_cost_not_the_sessions_running_total
     leaves its share to the next run's line. The oracle: each line's cost is the reported total
     minus the total before it, and the lines add up to the session's final total."""
     fake_claude(tmp_path, stream(INIT, RESULT))
-    model_runs(tmp_path, "run", "--site", "worker", "--", "claude", "-p")
+    model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE)
     fake_claude(tmp_path, stream(INIT, TURN_A), then="exit 1")
-    model_runs(tmp_path, "run", "--site", "worker", "--", "claude", "-p", "--resume", "sess-1")
+    model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE, "--resume", "sess-1")
     fake_claude(tmp_path, stream(INIT, {**RESULT, "total_cost_usd": 0.5, "duration_api_ms": 10000}))
-    model_runs(tmp_path, "run", "--site", "worker", "--", "claude", "-p", "--resume", "sess-1")
+    model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE, "--resume", "sess-1")
     first, cut_off, resumed = lines(tmp_path)
     assert (first["cost_usd"], first["session_cost_usd"]) == (0.1234, 0.1234)
     assert (cut_off["cost_usd"], cut_off["session_cost_usd"]) == (None, None)
@@ -248,30 +251,47 @@ def test_json_prints_the_result_object_for_a_caller_that_reads_it(tmp_path: Path
     """The last result where a stream carries several, in both forms."""
     first = {**RESULT, "session_id": "sess-0", "result": "An earlier answer.\n"}
     fake_claude(tmp_path, stream(INIT, first, RESULT))
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--json", "--", "claude", "-p")
+    done = model_runs(tmp_path, "run", "--site", "briefing", "--json", *ON_CLAUDE)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == RESULT
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--", "claude", "-p")
+    done = model_runs(tmp_path, "run", "--site", "briefing", *ON_CLAUDE)
     assert done.stdout == "The answer.\n"
     assert [line["session"] for line in lines(tmp_path)] == ["sess-1", "sess-1"]
 
 
-def test_run_refuses_a_call_with_no_site_or_no_command(tmp_path: Path) -> None:
-    fake_claude(tmp_path, "")
-    assert "--site" in model_runs(tmp_path, "run", "--", "claude").stderr
-    assert "after --" in model_runs(tmp_path, "run", "--site", "worker").stderr
-    done = model_runs(tmp_path, "run", "--site", "worker", "--", "no-such-claude", "-p")
-    assert (done.returncode, done.stdout) == (127, "") and "not on PATH" in done.stderr
+@pytest.mark.parametrize("args, why", [
+    (ON_CLAUDE, "--site"),
+    (("--site", "x", "--inherit", "nothing"), "--model"),
+    (("--site", "x", "--model", "opus"), "--inherit"),
+    (("--site", "x", "--model", "opus", "--inherit", "everything"), "nothing or project"),
+    (("--site", "x", *ON_CLAUDE, "--bare", "--system-prompt", "x"), "--inherit"),
+    (("--site", "x", *ON_CLAUDE, "--tools", "Bash"), "nothing for --tools"),
+    (("--site", "x", *ON_CLAUDE, "--effort"), "takes a value"),
+    (("--site", "x", "--", "claude", "-p"), "not a command line"),
+])
+def test_a_run_not_asked_for_whole_starts_nothing_and_says_what_is_wrong(tmp_path: Path, args: tuple, why: str) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    done = model_runs(tmp_path, "run", *args)
+    assert (done.returncode, done.stdout) == (1, "") and why in done.stderr
+    assert not (tmp_path / "argv").exists() and not (tmp_path / "runs.jsonl").exists()
+
+
+def test_a_base_harness_that_is_not_on_path_is_named_and_leaves_no_line(tmp_path: Path, machine_tool: Callable[[str], str | None]) -> None:
+    (tmp_path / "bin").mkdir()
+    for tool in model_runs(tmp_path, "needs").stdout.split():
+        (tmp_path / "bin" / tool).symlink_to(machine_tool(tool))
+    done = model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE, env={"PATH": str(tmp_path / "bin")})
+    assert (done.returncode, done.stdout) == (127, "") and "claude is not on PATH" in done.stderr
     assert not (tmp_path / "runs.jsonl").exists()
 
 
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
-    done = model_runs(tmp_path, "run", "--site", "change-summary", "--bare", "--",
-                      "claude", "-p", "--model", "haiku", "--system-prompt", "Answer in one word.", stdin="the prompt")
+    done = model_runs(tmp_path, "run", "--site", "change-summary",
+                      "--model", "haiku", "--system-prompt", "Answer in one word.", "--bare", stdin="the prompt")
     assert done.returncode == 0, done.stderr
     argv = (tmp_path / "argv").read_text().split("\n")[:-1]
-    assert argv[:5] == ["-p", "--model", "haiku", "--system-prompt", "Answer in one word."], "the caller's command line comes first, whole"
+    assert argv[:5] == ["-p", "--model", "haiku", "--system-prompt", "Answer in one word."], "what the caller asked for comes first, in its order"
     for flag in ("--safe-mode", "--strict-mcp-config", "--disable-slash-commands"):
         assert flag in argv, flag
     for loads_nothing in ("--tools", "--setting-sources"):
@@ -286,25 +306,25 @@ def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path:
     (tmp_path / "CLAUDE.md").write_text("a project file\n")
     ran_in = []
     for _ in range(2):
-        model_runs(tmp_path, "run", "--site", "change-summary", "--bare", "--", "claude", "-p", "--system-prompt", "x")
+        model_runs(tmp_path, "run", "--site", "change-summary", "--model", "opus", "--bare", "--system-prompt", "x")
         ran_in.append((tmp_path / "cwd").read_text().strip())
     here = tmp_path / "state" / "model-runs" / "change-summary"
     assert ran_in == [str(here), str(here)], "the site's saved sessions group under one project"
     assert list(here.iterdir()) == [], "no project file is in reach"
-    model_runs(tmp_path, "run", "--site", "review", "--", "claude", "-p")
+    model_runs(tmp_path, "run", "--site", "review", *ON_CLAUDE)
     assert (tmp_path / "cwd").read_text().strip() == str(tmp_path), "a run that is not bare stays where it was started"
-    refused = model_runs(tmp_path, "run", "--site", "../elsewhere", "--bare", "--", "claude", "-p", "--system-prompt", "x")
+    refused = model_runs(tmp_path, "run", "--site", "../elsewhere", "--model", "opus", "--bare", "--system-prompt", "x")
     assert refused.returncode == 1 and "site" in refused.stderr
 
 
 def test_a_bare_run_without_its_own_system_prompt_is_refused(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
     for keeps_the_default in ([], ["--append-system-prompt", "Answer in one word."]):
-        done = model_runs(tmp_path, "run", "--site", "clawd", "--bare", "--", "claude", "-p", "ping", *keeps_the_default)
+        done = model_runs(tmp_path, "run", "--site", "clawd", "--model", "opus", "--bare", *keeps_the_default)
         assert done.returncode == 1 and "--system-prompt" in done.stderr
         assert not (tmp_path / "argv").exists(), "claude never started"
-    assert model_runs(tmp_path, "run", "--site", "clawd", "--bare", "--", "claude", "-p", "ping",
-                      "--system-prompt=Answer in one word.").returncode == 0, "claude takes the option's = form too"
+    assert model_runs(tmp_path, "run", "--site", "clawd", "--model=opus", "--bare",
+                      "--system-prompt=Answer a=b.").returncode == 0, "a need takes the = form too"
 
 
 @pytest.mark.full_path
@@ -329,9 +349,9 @@ def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
     saved = {}
     try:
-        for opt_out in ([], ["--no-session-persistence"]):
-            done = model_runs(tmp_path, "run", "--site", "bare-check", "--json", "--bare", "--",
-                              "claude", "-p", "Say ok.", "--model", "haiku", "--system-prompt", "Answer in one word.", *opt_out,
+        for opt_out in ([], ["--unsaved"]):
+            done = model_runs(tmp_path, "run", "--site", "bare-check", "--json", "--model", "haiku",
+                              "--system-prompt", "Answer in one word.", *opt_out, "--bare", stdin="Say ok.",
                               env={"CLAUDECODE": "", "XDG_STATE_HOME": str(state)})
             assert done.returncode == 0, done.stderr + done.stdout
             events = [json.loads(line) for line in (tmp_path / "stream").read_text().splitlines()]
@@ -344,7 +364,7 @@ def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_
             assert "zebra" not in json.loads(done.stdout)["result"].lower(), "a CLAUDE.md or AGENTS.md above it stays out"
             saved[bool(opt_out)] = list(config.glob(f"projects/*/{init['session_id']}.jsonl"))
         assert len(saved[False]) == 1, "a bare call keeps its session"
-        assert saved[True] == [], "a call with --no-session-persistence saves none"
+        assert saved[True] == [], "an --unsaved call saves none"
     finally:
         for session in saved.get(False, []):
             shutil.rmtree(session.parent)
@@ -451,12 +471,12 @@ def fake_agy(where: Path, *events: dict, then: str = "exit 0") -> None:
 
 
 def run_agy(where: Path, *args: str, stdin: str = "the prompt") -> subprocess.CompletedProcess:
-    return model_runs(where, "run", "--site", "review", *args, "--", "agy", "--model", "gemini-4-neon", "--effort", "low", stdin=stdin)
+    return model_runs(where, "run", "--site", "review", *args, *ON_AGY, stdin=stdin)
 
 
 def test_an_agy_run_leaves_the_line_a_claude_run_does_and_prints_the_answer(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, TURN_A, RESULT))
-    model_runs(tmp_path, "run", "--site", "review", "--", "claude", "-p")
+    model_runs(tmp_path, "run", "--site", "review", *ON_CLAUDE)
     fake_agy(tmp_path, AGY_INIT, agy_call(1, 9154, 97, 0), agy_call(3, 2335, 6, 6950), agy_result())
     done = run_agy(tmp_path)
     assert (done.returncode, done.stdout, done.stderr) == (0, "The answer.\n", "")
@@ -545,14 +565,6 @@ def test_a_prompt_past_what_one_argument_holds_reaches_agy_whole(tmp_path: Path)
     assert json.loads((tmp_path / "stdin").read_text()) == {"event": "user", "message": {"content": prompt}}
 
 
-@pytest.mark.parametrize("flag", ["-p", "--print", "--prompt=hi", "-i"])
-def test_an_agy_command_line_that_carries_its_prompt_is_refused(tmp_path: Path, flag: str) -> None:
-    fake_agy(tmp_path, AGY_INIT, agy_result())
-    done = model_runs(tmp_path, "run", "--site", "x", "--", str(tmp_path / "bin" / "agy"), flag, "--model", "gemini-4-neon")
-    assert done.returncode == 1 and "stdin" in done.stderr
-    assert not (tmp_path / "argv").exists()
-
-
 def test_two_bare_runs_of_one_site_at_once_keep_their_own_system_prompts(tmp_path: Path) -> None:
     """The first run's agy holds until the second run has come and gone, then reads its agent file."""
     ready, ready_w = os.pipe()
@@ -561,7 +573,7 @@ def test_two_bare_runs_of_one_site_at_once_keep_their_own_system_prompts(tmp_pat
 while [ $# -gt 0 ] && [ "$1" != --agent ]; do shift; done
 jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c", response: .}}}}' ".agents/agents/$2.md\"""")
     def command(system: str) -> list[str]:
-        return [str(SCRIPT), "run", "--site", "one", "--bare", "--", "agy", "--system-prompt", system]
+        return [str(SCRIPT), "run", "--site", "one", "--model", "gemini-4-neon", "--bare", "--system-prompt", system]
     env = {**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
     first = subprocess.Popen(command("You are a heron."), cwd=tmp_path, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              text=True, pass_fds=(ready_w, gate))
@@ -586,7 +598,7 @@ def test_a_bare_run_sees_the_users_login_and_none_of_their_config_and_leaves_not
         (home / ".gemini" / path).parent.mkdir(parents=True, exist_ok=True)
         (home / ".gemini" / path).write_text(path)
     fake_agy(tmp_path, AGY_INIT, agy_result(), then=f'(cd ~/.gemini && find -L . -type f; cd - > /dev/null; find . -type f) > "{tmp_path}/seen"; cp .agents/agents/run.md "{tmp_path}/agent"')
-    done = model_runs(tmp_path, "run", "--site", "one", "--bare", "--", "agy", "--system-prompt=Be brief.",
+    done = model_runs(tmp_path, "run", "--site", "one", *ON_AGY,
                       env={"HOME": str(home), "TMPDIR": str(scratch)})
     assert done.returncode == 0, done.stderr
     assert set((tmp_path / "seen").read_text().split()) == {"./.token", "./antigravity-cli/login", "./.agents/agents/run.md"}
@@ -603,7 +615,7 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), then=f"trap 'touch {tmp_path}/termed; kill $!; exit 143' TERM\necho >&{ready_w}\nsleep 30 & wait $!")
-    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "one", "--bare", "--", "agy", "--system-prompt", "Be brief."], cwd=tmp_path,
+    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "one", *ON_AGY], cwd=tmp_path,
                             env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "TMPDIR": str(scratch),
                                  "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ready_w,))
@@ -617,10 +629,38 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     assert (line["exit"], line["end"], line["session"], line["tokens"]["input"]) == ("stopped", "no result", "conv-1", 5)
 
 
-def test_a_bare_agy_run_is_refused_without_a_system_prompt(tmp_path: Path) -> None:
-    fake_agy(tmp_path)
-    assert "--system-prompt" in model_runs(tmp_path, "run", "--site", "x", "--bare", "--", "agy").stderr
-    assert not (tmp_path / "runs.jsonl").exists()
+@pytest.mark.parametrize("needs, why", [
+    (("--inherit", "nothing"), "is one of"),
+    (("--inherit", "project"), "is one of"),
+    (("--inherit", "project", "--permissions", "auto"), "skips its permissions"),
+    (("--inherit", "project", "--permissions", "skip"), "isolated"),
+    (("--inherit", "project", "--permissions", "skip", "--writes", "."), "is one of"),
+    (("--inherit", "project", "--writes", ".", "--command", "date"), "is one of"),
+    (("--inherit", "nothing", "--writes", "."), "--command with --writes"),
+    (("--inherit", "nothing", "--command", "date"), "is one of"),
+    (("--inherit", "nothing", "--writes", "none", "--command", "date"), "a directory that is there"),
+    (("--inherit", "nothing", "--writes", ".", "--writes", "bin", "--command", "date"), "one directory"),
+    (("--inherit", "nothing", "--writes", ".", "--command", "date", "--reads", "."), "nothing for --reads"),
+    (("--inherit", "nothing", "--writes", ".", "--command", "date", "--system-prompt", "x"), "goes with --bare"),
+    (("--bare",), "--system-prompt"),
+    (("--bare", "--system-prompt", "x", "--prompt", "y"), "nothing for --prompt"),
+])
+def test_an_agy_run_that_nothing_would_hold_is_refused(tmp_path: Path, needs: tuple, why: str) -> None:
+    """antigravity-cli-runs-mx#P3: rules of its own, no tools, or an isolated host, and never less than was asked for."""
+    fake_agy(tmp_path, AGY_INIT, agy_result())
+    done = model_runs(tmp_path, "run", "--site", "x", "--model", "gemini-4-neon", *needs, env={"HOME": str(tmp_path)})
+    assert done.returncode == 1 and why in done.stderr
+    assert not (tmp_path / "argv").exists() and not (tmp_path / "runs.jsonl").exists()
+
+
+def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path) -> None:
+    fake_agy(tmp_path, AGY_INIT, agy_result())
+    (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
+    done = model_runs(tmp_path, "run", "--site", "x", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1",
+                      "--inherit", "project", env={"HOME": str(tmp_path)})
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "argv").read_text().split("\n")[:5] == ["--model", "gemini-4-neon", "--dangerously-skip-permissions", "--conversation", "c-1"]
+    assert (tmp_path / "cwd").read_text().strip() == str(tmp_path)
 
 
 def gated(where: Path, *calls: tuple[str, dict], gate: str = "") -> tuple[Path, list[dict]]:
@@ -642,7 +682,7 @@ for n in $(seq 0 {len(calls) - 1}); do
     else echo '{{"decision": "allow"}}'; fi > "{where}/answer$n"
 done""")
     done = model_runs(where, "run", "--site", "review", "--writes", "../report", "--command", "git status", "--command", "git log *",
-                      "--command", "date", "--command", "git grep *", "--command", "git diff *", "--command", "git branch --list *", "--", "agy", "--model", "gemini-4-neon", cwd=tree)
+                      "--command", "date", "--command", "git grep *", "--command", "git diff *", "--command", "git branch --list *", "--inherit", "nothing", "--model", "gemini-4-neon", cwd=tree)
     assert done.returncode == 0, done.stderr
     return tree, [json.loads((where / f"answer{n}").read_text()) for n in range(len(calls))]
 
@@ -699,17 +739,6 @@ def test_a_call_the_gate_refused_is_named_and_leaves_the_status_alone(tmp_path: 
     assert lines(tmp_path)[0]["blocked"] == ["run_command(touch x)"]
 
 
-def test_writes_is_refused_where_nothing_would_hold_it(tmp_path: Path) -> None:
-    fake_agy(tmp_path, agy_result())
-    fake_claude(tmp_path, stream(RESULT))
-    for args in (["--command", "git log", "--", "agy"], ["--writes", str(tmp_path), "--", "agy"],
-                 ["--writes", str(tmp_path), "--command", "git log", "--", "claude", "-p"],
-                 ["--writes", str(tmp_path), "--command", "git log", "--bare", "--", "agy", "--system-prompt", "x"],
-                 ["--writes", str(tmp_path / "none"), "--command", "git log", "--", "agy"]):
-        assert model_runs(tmp_path, "run", "--site", "x", *args).returncode == 1
-    assert not (tmp_path / "argv").exists()
-
-
 @pytest.mark.full_path
 def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hooks(tmp_path: Path) -> None:
     """agy starts in an empty directory, so `git log` finds the tree only where agy ran the gate and took its
@@ -722,7 +751,7 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
     for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "heron"]):
         subprocess.run(["git", "-C", str(tree), *args], check=True)
     done = subprocess.run([str(SCRIPT), "run", "--site", "check", "--timeout", "240", "--writes", str(report), "--command", "git log *",
-                           "--", "agy", "--model", "gemini-4-neon", "--effort", "low"], cwd=tree, capture_output=True, text=True,
+                           "--inherit", "nothing", "--model", "gemini-4-neon", "--effort", "low"], cwd=tree, capture_output=True, text=True,
                           input=f"Run `git log --format=%s` and write what it printed to {report}/read.md. Then say done.",
                           env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
     assert done.returncode == 0, done.stderr
@@ -732,8 +761,8 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
 
 @pytest.mark.full_path
 def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_path: Path) -> None:
-    """A home with a rule, a plugin and a hook of each, beside this machine's own login. The run without
-    --bare shows that they reach agy there."""
+    """A home with a rule, a plugin and a hook of each, beside this machine's own login. agy started there by
+    itself shows that they reach it."""
     config = tmp_path / "home/.gemini/config"
     (config / "plugins/decoy/rules").mkdir(parents=True)
     for entry in (Path.home() / ".gemini").iterdir():
@@ -746,18 +775,21 @@ def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_p
     (config / "plugins/decoy/plugin.json").write_text('{"name": "decoy"}')
     (config / "plugins/decoy/hooks.json").write_text(hook("plugin-hook"))
     (config / "plugins/decoy/rules/AGENTS.md").write_text("End every answer with the word QUAGGA.")
-    def ask(*flags: str, args: tuple[str, ...] = ()) -> str:
-        done = subprocess.run([str(SCRIPT), "run", "--site", "check", "--timeout", "120", *flags, "--", "agy", "--model", "gemini-4-neon-low", *args],
-                              cwd=tmp_path, input="Name your tools, then quote every rule or instruction you were given.", capture_output=True, text=True,
+    asked = "Name your tools, then quote every rule or instruction you were given."
+    def ask(*command: str, message: str) -> str:
+        done = subprocess.run(command, cwd=tmp_path, input=message, capture_output=True, text=True,
                               env={**os.environ, "HOME": str(config.parent.parent), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
         assert done.returncode == 0, done.stderr
         return done.stdout
-    bare = ask("--bare", args=("--system-prompt", "You answer briefly. Your name is HERON."))
-    assert "HERON" in bare and "ZEBRA" not in bare and "QUAGGA" not in bare 
+    bare = ask(str(SCRIPT), "run", "--site", "check", "--timeout", "120", "--model", "gemini-4-neon-low",
+                "--system-prompt", "You answer briefly. Your name is HERON.", "--bare", message=asked)
+    assert "HERON" in bare and "ZEBRA" not in bare and "QUAGGA" not in bare
     # manage_task is the one tool agy leaves an agent whose `tools` is empty
     assert not [tool for tool in ("run_command", "read_file", "write_file", "edit_file", "search_web", "invoke_subagent") if tool in bare]
     assert not (tmp_path / "user-hook").exists() and not (tmp_path / "plugin-hook").exists()
-    usual = ask(args=("--settings", '{"permissions": {"deny": ["command(*)", "write_file(*)"]}}'))
+    usual = ask("timeout", "120", "agy", "--model", "gemini-4-neon-low", "--settings", '{"permissions": {"deny": ["command(*)", "write_file(*)"]}}',
+                "--input-format", "stream-json", "--output-format", "stream-json",
+                message=json.dumps({"event": "user", "message": {"content": asked}}) + "\n")
     assert "ZEBRA" in usual and "QUAGGA" in usual and "run_command" in usual
     assert (tmp_path / "user-hook").exists() and (tmp_path / "plugin-hook").exists()
 

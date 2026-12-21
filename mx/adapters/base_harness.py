@@ -9,9 +9,10 @@ directory (ELSEWHERE). Only the standard library, since the live hook imports th
 
 import importlib
 import os
+import re
 import sys
-from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Literal, Protocol
@@ -26,7 +27,7 @@ NAMES = ("claude", "agy", "pi")
 # Each operation, what it does, and the functions an adapter that implements it defines; `owns` and `owns_line`, by
 # which an adapter claims a payload or a transcript, every adapter but the default.
 OPERATIONS = {
-    "run": ("start an unattended run of a model and read its result", ()),
+    "run": ("start an unattended run of a model and read what it printed", ("launch", "read_run", "SESSION_VARIABLES")),
     "hook": ("read the payload a hook is handed as an Event, answer it, and say what a process knows of its session",
              ("owns", "Event", "present", "is_it", "session_id", "print_mode", "home", "homes", "account_of", "named_account",
               "on_the_hub", "plugin_data")),
@@ -135,6 +136,48 @@ class Unreachable(Exception):
     """Why a session was given no message."""
 
 
+class Refused(Exception):
+    """Why a run cannot be started as it was asked for."""
+
+
+@dataclass(frozen=True)
+class Ask:
+    """What an unattended run needs. `model-runs --help` says what each need is and which value it takes."""
+
+    needs: tuple[tuple[str, str], ...]  # each as (name, value), in the order they were asked for
+    site: str
+    scratch: Path  # an empty directory of the run's own, removed when it ends
+
+    def __contains__(self, name: str) -> bool:
+        return any(need == name for need, _ in self.needs)
+
+    def get(self, name: str) -> str:
+        """The last value asked for; empty where the need was not asked for."""
+        return next((value for need, value in reversed(self.needs) if need == name), "")
+
+    def all(self, *names: str) -> list[tuple[str, str]]:
+        return [(need, value) for need, value in self.needs if need in names]
+
+
+@dataclass(frozen=True)
+class Launch:
+    """The process that answers an Ask."""
+
+    argv: list[str]
+    env: dict[str, str | None] = field(default_factory=dict)  # what differs from the caller's; None unsets
+    cwd: Path | None = None  # the caller's unless named
+    message: Callable[[str], str] | None = None  # the prompt as stdin has to carry it; the caller's stdin as it is unless named
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What `model-runs` cannot tell from a run's events and exit status."""
+
+    exit: int = 0  # the status of a run the base harness ended with 0
+    says: tuple[str, ...] = ()  # what the caller is told
+    logged: dict = field(default_factory=dict)  # merged into the run's log line
+
+
 def for_model(model: str) -> str:
     """The base harness `model` runs on."""
     return next((name for name, adapter in ADAPTERS.items() if any(fnmatch(model, p) for p in adapter.MODELS)), NAMES[0])
@@ -155,6 +198,42 @@ def claimed(operation: str, claims) -> object:
 def holding(operation: str, home: Path) -> object:
     """The adapter that implements `operation` and has `home` among its homes."""
     return claimed(operation, lambda adapter: home in adapter.homes())
+
+
+# ---- run ----------------------------------------------------------------------
+
+
+def launch(ask: Ask) -> Launch:
+    """The process that runs the model asked for, held to what was asked; Refused where its base harness cannot be."""
+    if not ask.get("model"):
+        raise Refused("run takes --model <model>")
+    if ("bare" in ask) == ("inherit" in ask):
+        raise Refused("run takes --inherit nothing, --inherit project or --bare, which says what it loads from this machine")
+    if ask.get("inherit") not in ("", "nothing", "project"):
+        raise Refused(f"--inherit takes nothing or project, not {ask.get('inherit')}")
+    if "bare" in ask and not ask.get("system-prompt"):
+        raise Refused("a --bare run takes its own --system-prompt: a base harness's default one is written for a session with tools")
+    made = ADAPTERS[for_model(ask.get("model"))].launch(ask)
+    if "apart" in ask:
+        made.env.update(dict.fromkeys(name for adapter in implementing("run") for name in adapter.SESSION_VARIABLES))
+    return made
+
+
+def read_run(model: str, output: Path) -> Reading:
+    """What a run of `model` printed, its events rewritten in `output` as the stream-json events `model-runs` reads."""
+    return ADAPTERS[for_model(model)].read_run(output)
+
+
+def bare_flags() -> list[str]:
+    """The flags that make a command line of the default base harness bare."""
+    return implementing("run")[0].bare_flags()
+
+
+def isolated() -> bool:
+    """Whether this host isolates what runs on it, which the front matter of ~/HOST.md says."""
+    host = Path.home() / "HOST.md"
+    front = re.match(r"---\n(.*?)^---$", host.read_text(), re.M | re.S) if host.is_file() else None
+    return bool(front and re.search(r"^isolated: *true$", front[1], re.M))
 
 
 # ---- hook ---------------------------------------------------------------------

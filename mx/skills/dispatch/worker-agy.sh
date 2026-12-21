@@ -55,12 +55,12 @@ harness_prepare() {
 # agy picks a new conversation's id itself; harness_session reads it off the run.
 harness_new_session() { :; }
 
-# The prompt goes on stdin, which model-runs turns into agy's stream-json input.
+# A resumed conversation too takes its prompt on stdin, which is agy's only way in.
 harness_attempt() { # <unit> start <message-file> | <unit> resume <text>
     local resuming=()
-    [ "$2" = start ] || resuming=(--conversation "$session")
-    scoped "$1" env HOME="$agy_home" "${logged[@]}" agy --dangerously-skip-permissions --agent dispatch-worker \
-        --model "$model" --effort "$effort" "${resuming[@]}" < <(if [ "$2" = start ]; then cat "$3"; else printf '%s\n' "$3"; fi)
+    [ "$2" = start ] || resuming=(--resume "$session")
+    scoped "$1" env HOME="$agy_home" "${logged[@]}" --permissions skip --agent dispatch-worker \
+        --model "$model" --effort "$effort" "${resuming[@]}" --inherit project < <(if [ "$2" = start ]; then cat "$3"; else printf '%s\n' "$3"; fi)
 }
 
 # This round's model-runs lines of this worker: each attempt's, in the order they ran.

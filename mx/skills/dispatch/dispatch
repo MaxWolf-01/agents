@@ -267,13 +267,20 @@ ticket_host() { # <slug>
     scratch=$(scratch_dir "$host")
 }
 
-# Stages <host>: the git remotes here, then these files copied to its scratch dir and
+# The base harnesses' adapters, which the staged model-runs finds beside it, as an archive whose bytes depend on their
+# contents alone. -h: a checkout may link them in.
+adapters() {
+    tar -C "$skill/../.." -chf - --sort=name --mtime=@0 --owner=0 --group=0 --mode=u=rwX,go=rX \
+        --exclude=__pycache__ --exclude='test_*' --exclude=fixtures adapters
+}
+
+# Stages <host>: the git remotes here, then these files and the adapters copied to its scratch dir and
 # `dispatch-ctl init`, skipped where its `stamp`, their digest, already matches.
 stage() { # <host> [setup-command]
     h=$1 cmd=${2:-}
     scratch=$(scratch_dir "$h")
     files=("$skill/dispatch-ctl" "$skill/run-worker.sh" "$skill/worker-claude.sh" "$skill/worker-agy.sh" "$skill/worker-prompt.md" "$model_runs" "$skill/../tracker/pre-commit")
-    stamp=$(cat "${files[@]}" | sha256sum | cut -d' ' -f1)
+    stamp=$({ cat "${files[@]}"; adapters; } | sha256sum | cut -d' ' -f1)
     # Staged as `setup`, which every later spawn there runs until another --setup-cmd.
     if [ -n "$cmd" ]; then
         staged=$(mktemp -d)
@@ -296,7 +303,7 @@ stage() { # <host> [setup-command]
     fi
     if is_here "$h"; then
         run mkdir -p "$scratch"
-        copy_to "$h" "$scratch" "${files[@]}" || die "copy into $scratch failed"
+        copy_to "$h" "$scratch" "${files[@]}" && adapters | tar -C "$scratch" -xmf - || die "copy into $scratch failed"
         run bash "$scratch/dispatch-ctl" init "$repo" "$base" "$repo_root" "$(dirname "$repo_root")" "$agent_top" "$agent_base" || die "init failed"
     else
         # A locked host fails here, before anything is written: its login lands in `/`.
@@ -305,7 +312,7 @@ stage() { # <host> [setup-command]
             [ $? -ne 3 ] || die "$h: $(locked_said "$h")"
             die "cannot reach $h"
         fi
-        copy_to "$h" "$scratch" "${files[@]}" || die "copy to $h:$scratch failed"
+        copy_to "$h" "$scratch" "${files[@]}" && adapters | on_host "$h" tar -C "$scratch" -xmf - || die "copy to $h:$scratch failed"
         # The empty three take the host's defaults for its bare repos and worktree dir.
         run on_host "$h" bash "$scratch/dispatch-ctl" init "$repo" "$base" "" "" "" "$agent_base" || die "init on $h failed"
     fi

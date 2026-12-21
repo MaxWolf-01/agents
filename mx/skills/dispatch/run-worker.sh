@@ -14,13 +14,13 @@
 # Env:
 #   DISPATCH_HARNESS          the base harness the worker runs on, `claude` unless set: the
 #                             worker-<harness>.sh beside this script is what runs it
-#   DISPATCH_PERMISSION_MODE  the worker's permission mode, as claude's --permission-mode names
-#                             it; `auto` unless the worker host isolates workers itself (then
+#   DISPATCH_PERMISSION_MODE  the worker's permission mode, as Claude Code names it;
+#                             `auto` unless the worker host isolates workers itself (then
 #                             `bypassPermissions`)
 #   DISPATCH_EFFORT           the worker's effort for every attempt; `medium` unless set
 #   DISPATCH_CPU_WEIGHT       the CPUWeight of each attempt's scope; 100, every worker's
 #                             equal share, unless set
-#   DISPATCH_PLUGIN_DIR       the mx install the worker loads by --plugin-dir, as the skills its
+#   DISPATCH_PLUGIN_DIR       the mx install the worker loads by path, as the skills its
 #                             skills/dispatch/worker-skills names; required, and `dispatch-ctl`
 #                             resolves it on the host
 #   DISPATCH_CONTEXT          the file the worker reads its ticket's context and this round's
@@ -58,6 +58,7 @@ prompt_file=$here/worker-prompt.md
 # Every attempt runs through it, so a run nobody logged cannot happen quietly.
 model_runs=$here/model-runs
 [ -f "$model_runs" ] || refuse "no model-runs beside run-worker.sh"
+[ -d "$here/adapters" ] || refuse "no adapters beside run-worker.sh, which model-runs starts the worker through"
 # The worker reads no user settings, so the mx plugin reaches it by path or not at all, and without
 # it none of the skills its contract names exist.
 plugin=${DISPATCH_PLUGIN_DIR:-}
@@ -175,7 +176,7 @@ resume=continue
 early_stopped=
 for attempt in $(seq 1 $max_attempts); do
     unit=$run_id-a$attempt-$$
-    logged=(bash "$model_runs" run --site worker --ticket "$slug" --attempt "$attempt" --)
+    logged=(bash "$model_runs" run --site worker --ticket "$slug" --attempt "$attempt")
     # A conversation that never got an id (agy cut off before its first event) starts again.
     if [ "$attempt" -gt 1 ] && [ -n "$session" ]; then
         harness_attempt "$unit" resume "$resume"

@@ -13,20 +13,36 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from base_harness import BackgroundSession, Call, Kind, LiveSession, Session, above, began, state
+from base_harness import Ask, BackgroundSession, Call, Kind, Launch, LiveSession, Reading, Session, above, began, state
 from transcripts import call_entry, from_the_end, parsed, user_entry
 
-IMPLEMENTS = ("hook", "transcript", "sessions")
+IMPLEMENTS = ("run", "hook", "transcript", "sessions")
 MODELS = ("gemini-*",)
 HOLDS = (
     "conversationId", "rootConversationId", "transcriptPath", "lastUserInput", "invocationNum",
     "terminationReason", "toolCall", "overwriteResult", "injectSteps", "terminationBehavior", "PreInvocation",
     "PostInvocation", "PLANNER_RESPONSE", "USER_INPUT", "step_index", "ANTIGRAVITY_CONVERSATION_ID",
     "ANTIGRAVITY_SOURCE_METADATA", "transcript_full.jsonl", "antigravity-cli", ".gemini", ".system_generated",
-    "conversation_summaries", "agy --conversation", "agent_state", "fullyIdle",
+    "conversation_summaries", "--conversation", "agent_state", "fullyIdle", "--dangerously-skip-permissions",
 )
 # Files of agy's outside this directory, where agy looks for them.
 ELSEWHERE = ("hooks.json", ".antigravity-plugin/plugin.json")
+
+# ---- run ----------------------------------------------------------------------
+# Imported as they are called, since the live hook needs neither.
+
+SESSION_VARIABLES = ("ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA")
+
+
+def launch(ask: Ask) -> Launch:
+    import agy_run
+    return agy_run.launch(ask)
+
+
+def read_run(output: Path) -> Reading:
+    import agy_run
+    return agy_run.read_run(output)
+
 
 # ---- hook ---------------------------------------------------------------------
 
