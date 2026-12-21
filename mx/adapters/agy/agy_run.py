@@ -11,14 +11,14 @@ from base_harness import Ask, Launch, Reading, Refused, isolated
 HERE = Path(__file__).resolve().parent
 FLAGS = {"model": "--model", "effort": "--effort", "agent": "--agent", "resume": "--conversation"}
 # The needs another need's flags, the agent file or the gate carry, or that change what a run costs and nothing else.
-ELSEWHERE = ("bare", "system-prompt", "inherit", "writes", "command", "apart", "short-cache")
+CARRIED = ("bare", "system-prompt", "inherit", "writes", "command", "apart", "short-cache")
 # agy's default permission mode runs a command outside its sandbox without asking, so each run is held in one of these
 # ways, with what it then inherits.
 HELD = {"bare": "", "writes": "nothing", "permissions": "project"}
 
 
 def launch(ask: Ask) -> Launch:
-    if unknown := {need for need, _ in ask.needs} - {*FLAGS, *ELSEWHERE, "permissions"}:
+    if unknown := {need for need, _ in ask.needs} - {*FLAGS, *CARRIED, "permissions"}:
         raise Refused(f"a run on agy has nothing for {', '.join(f'--{need}' for need in sorted(unknown))}")
     ways = [way for way in HELD if way in ask]
     if len(ways) != 1 or ask.get("inherit") != HELD[ways[0]]:

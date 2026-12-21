@@ -1239,15 +1239,15 @@ def test_p2_no_script_under_the_plugin_parses_a_ticket_file_itself(repo: Path) -
 def staged_on_a_worker_host(cwd: Path) -> list[Path]:
     """The files `dispatch` copies to a worker host, as its own `stage` lists them: the script is
     sourced for its functions, what would reach a host (`on_host`, `run`) is stubbed, and the copy
-    prints what it was handed and ends the run, before anything that needs a real checkout. A local
+    puts what it was handed in `cwd`, the adapters unpacked, and ends the run, before anything that needs a real checkout. A local
     host and a remote one are handed the same list."""
     said = subprocess.run(
         ["bash", "-c", 'source "$0" >/dev/null; set +u; run() { :; }; on_host() { :; }; '
-         'copy_to() { printf "%s\\n" "${@:3}"; exit 0; }; stage local', PLUGIN / "skills" / "dispatch" / "dispatch"],
+         'copy_to() { cp "${@:3}" . && tar -xf adapters.tar && rm adapters.tar; exit; }; stage local', PLUGIN / "skills" / "dispatch" / "dispatch"],
         cwd=cwd, capture_output=True, text=True,
     )
     assert said.returncode == 0, said.stderr
-    return [Path(line) for line in said.stdout.splitlines()]
+    return [path for path in cwd.rglob("*") if path.is_file()]
 
 
 def test_p7_no_file_a_worker_host_holds_reads_or_writes_a_ticket(tmp_path: Path) -> None:

@@ -54,7 +54,7 @@ import tyro
 HERE = Path(__file__).resolve().parent
 MX = HERE.parent.parent
 sys.path.insert(0, str(MX / "adapters"))
-from base_harness import isolated, session_id  # noqa: E402
+from base_harness import isolated, session_id, to_fork  # noqa: E402
 
 NAME = re.compile(r"[A-Za-z0-9._-]+")
 # The worker contract's blocks every spawned agent shares; the rest of it is a dispatched worker's alone.
@@ -93,8 +93,8 @@ def main(args: Args) -> int:
     if args.fork and args.continue_:
         return refuse("--fork starts from the caller's conversation and --continue from NAME's: give one")
     caller = session_id()
-    if args.fork and not caller:
-        return refuse("--fork needs the caller's session, and this shell is in none")
+    if args.fork and not to_fork(args.model):
+        return refuse(f"--fork needs the caller's session on the base harness {args.model} runs on, and this shell is in none")
     runs = Path(os.environ.get("SPAWN_STATE_DIR") or Path.home() / ".local/state/spawn") / args.name
     before = latest(runs)
     if args.continue_ and not (before and (before / "session").is_file()):

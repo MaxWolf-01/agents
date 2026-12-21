@@ -20,7 +20,7 @@ FLAGS = {
 HOLDS_TO = ("reads", "hides", "writes", "command", "refuse")
 RULES = {"command": "Bash({})", "refuse": "Bash({})", "writes": "Edit(/{}/**)", "hides": "Read(/{}/**)"}
 # The needs another need's flags or the environment carry.
-ELSEWHERE = ("plugin", "subagents", "no-subagents", "short-cache", "apart")
+CARRIED = ("plugin", "subagents", "no-subagents", "short-cache", "apart")
 # `--tools ""` and `--setting-sources ""` name what to load, and `--safe-mode` turns every customisation off, so a
 # tool or customisation a later Claude Code adds stays out too.
 BARE = ["--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands"]
@@ -35,10 +35,12 @@ def launch(ask: Ask) -> Launch:
         "bare": lambda _: BARE,
         "unsaved": lambda _: ["--no-session-persistence"],
         "held": lambda _: held(ask),
-    } | dict.fromkeys(ELSEWHERE, lambda _: [])
+    } | dict.fromkeys(CARRIED, lambda _: [])
     asked = {"held" if need in HOLDS_TO else need: value for need, value in ask.needs}
     if unknown := asked.keys() - written.keys():
         raise Refused(f"a run on Claude Code has nothing for {', '.join(f'--{need}' for need in sorted(unknown))}")
+    if "held" in asked and (free := asked.keys() & {"bare", "permissions"}):
+        raise Refused(f"{', '.join(f'--{need}' for need in HOLDS_TO)} hold nothing on a --{min(free)} run")
     flags = [flag for need, value in asked.items() for flag in written[need](value)]
     return Launch(["claude", "-p", *flags, "--verbose", "--output-format", "stream-json"], environment(ask),
                   sites_directory(ask.site) if "bare" in ask else None)

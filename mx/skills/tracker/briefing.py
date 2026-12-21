@@ -21,8 +21,8 @@ from pathlib import Path
 
 QUIET = timedelta(minutes=5)  # a status change is pinged out once the tracker has been this long without another
 CADENCE = timedelta(minutes=10)  # and no run of the session is started sooner than this after the one before it
-# The prompt cache's lifetime, which is what a ping rereads the session's context at: a run of the
-# command below reports its input under `cache_creation.ephemeral_1h_input_tokens` and nothing
+# The prompt cache's lifetime, which is what a ping rereads the session's context at: a briefing
+# run reports its input under `cache_creation.ephemeral_1h_input_tokens` and nothing
 # under the five-minute one, so it is the hour-long cache this is set against.
 IDLE = timedelta(hours=1)
 PING_CAP = 20  # pings one session takes before a fresh one explores from scratch: PING_CAP * CADENCE of a tracker whose statuses move every window
@@ -171,8 +171,6 @@ def ping(cached: Briefing, note: str, repo: Path, now: datetime) -> Briefing | N
 def ask(args: list[str], prompt: str, repo: Path) -> dict | None:
     """One model run in `repo` on `prompt`, through `model-runs`: what it answered and the session
     it answered in, or None where it did not answer at all.
-
-    The prompt goes on stdin: as an argument, one past 128 KiB (MAX_ARG_STRLEN) fails before claude starts.
 
     The board renders without the model, so every way this comes back empty is one the caller goes
     on from: no claude on the machine, no auth, no network, a run past RUN_LIMIT, an error. Each of

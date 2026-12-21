@@ -58,7 +58,7 @@ prompt_file=$here/worker-prompt.md
 # Every attempt runs through it, so a run nobody logged cannot happen quietly.
 model_runs=$here/model-runs
 [ -f "$model_runs" ] || refuse "no model-runs beside run-worker.sh"
-[ -d "$here/adapters" ] || refuse "no adapters beside run-worker.sh, which model-runs starts the worker through"
+[ -f "$here/adapters.tar" ] || refuse "no adapters.tar beside run-worker.sh"
 # The worker reads no user settings, so the mx plugin reaches it by path or not at all, and without
 # it none of the skills its contract names exist.
 plugin=${DISPATCH_PLUGIN_DIR:-}

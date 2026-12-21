@@ -229,6 +229,12 @@ def bare_flags() -> list[str]:
     return implementing("run")[0].bare_flags()
 
 
+def to_fork(model: str) -> str:
+    """The session this command runs in, where a run of `model` can start from a copy of it; else empty."""
+    adapter = current()
+    return adapter.session_id() if adapter is ADAPTERS[for_model(model)] else ""
+
+
 def isolated() -> bool:
     """Whether this host isolates what runs on it, which the front matter of ~/HOST.md says."""
     host = Path.home() / "HOST.md"

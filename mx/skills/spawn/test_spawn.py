@@ -18,6 +18,7 @@ CALLER = "11111111-2222-3333-4444-555555555555"
 CALLERS_SHELL = {"CLAUDECODE": "1", "CLAUDE_PID": "4242", "CLAUDE_EFFORT": "high", "CLAUDE_CODE_SESSION_ID": CALLER,
                  "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_CHILD_SESSION": "1",
                  "CLAUDE_CODE_MESSAGING_SOCKET": "/run/user/1/cc-socks/4242.sock", "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
+AGYS_SHELL = {"ANTIGRAVITY_CONVERSATION_ID": "c-1", "ANTIGRAVITY_SOURCE_METADATA": "{}"}
 
 # A stand-in `job`: `run NAME --cwd DIR -- CMD` notes NAME and DIR, then runs CMD in DIR, its output to the job's log.
 JOB = """#!/usr/bin/env bash
@@ -80,7 +81,7 @@ def after(argv: list[str], flag: str) -> str:
 
 def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_writes_there(stub: Path) -> None:
     (stub / "elsewhere").mkdir()
-    done = spawn(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere")
+    done = spawn(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere", **AGYS_SHELL)
     assert done.returncode == 0, done.stderr
     told = dict(line.split(None, 1) for line in done.stdout.splitlines()[1:])
     report = Path(told["report"])
@@ -97,7 +98,7 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert after(argv, "--plugin-dir") == str(MX) and json.loads(after(argv, "--settings"))["autoMemoryEnabled"] is False
     assert message.startswith("Count the files.") and message.rstrip().endswith(f"Your report goes to {report}.")
     assert env["MX_SPAWNED"] == "1" and env["MX_ORIGIN_SESSION"] == CALLER
-    assert not CALLERS_SHELL.keys() & env.keys(), "the subagent is a session of its own"
+    assert not {**CALLERS_SHELL, **AGYS_SHELL}.keys() & env.keys(), "the subagent is a session of its own"
     assert json.loads((stub / "runs.jsonl").read_text())["site"] == "spawn", "the run is logged by model-runs"
 
 
@@ -131,6 +132,8 @@ def test_a_fork_starts_from_the_callers_session_as_one_of_its_own(stub: Path) ->
     assert after(argv, "--session-id") != CALLER
     alone = spawn(stub, "--fork", "page2", "x", "--model", "opus", "--effort", "low", CLAUDE_CODE_SESSION_ID="")
     assert alone.returncode == 1 and "needs the caller's session" in alone.stderr, alone.stderr
+    on_agy = spawn(stub, "--fork", "page3", "x", "--model", "opus", "--effort", "low", CLAUDE_CODE_SESSION_ID="", **AGYS_SHELL)
+    assert on_agy.returncode == 1 and "on the base harness opus runs on" in on_agy.stderr, on_agy.stderr
 
 
 def test_continue_resumes_the_names_latest_session_as_its_next_run(stub: Path) -> None:

@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from base_harness import Ask, Refused, launch
+from base_harness import Ask, launch
 
 MX = Path(__file__).resolve().parent
 
@@ -229,20 +229,14 @@ def test_nothing_in_mx_but_the_adapters_starts_a_model_unattended() -> None:
         *LAUNCHERS.values(), "adapters/claude/claude.py", "hooks/plugin_session.py"}
 
 
-@pytest.mark.parametrize("asked, sources", [
-    ((("bare", ""), ("system-prompt", "x")), ""), ((("inherit", "nothing"),), ""), ((("inherit", "project"),), "project")])
+@pytest.mark.parametrize("asked", [
+    (), (("permissions", "skip"),), (("plugin", "/p"), ("no-subagents", "")), (("writes", "/w"), ("command", "date")),
+    (("reads", "/r"), ("writes", "/w"), ("command", "date"), ("subagents", "opus"))])
+@pytest.mark.parametrize("source, sources", [("nothing", ""), ("project", "project")])
 def test_whatever_is_asked_of_claude_codes_adapter_its_launch_states_what_it_inherits(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: tuple, sources: str) -> None:
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    argv = launch(Ask((("model", "opus"), *asked), "x", tmp_path)).argv
+        tmp_path: Path, asked: tuple, source: str, sources: str) -> None:
+    argv = launch(Ask((("model", "opus"), *asked, ("inherit", source)), "x", tmp_path)).argv
     assert argv[:2] == ["claude", "-p"] and argv[argv.index(STATES) + 1] == sources and "--strict-mcp-config" in argv
-
-
-@pytest.mark.parametrize("model", ["opus", "gemini-4-neon"])
-def test_a_run_that_does_not_say_what_it_inherits_is_refused_on_every_base_harness(tmp_path: Path, model: str) -> None:
-    """What holds agy's launches to one of its three ways, `test_model_runs.py` checks through `model-runs`."""
-    with pytest.raises(Refused, match="--inherit"):
-        launch(Ask((("model", model), ("permissions", "skip")), "x", tmp_path))
 
 
 def write(tmp_path: Path, name: str, text: str) -> Path:

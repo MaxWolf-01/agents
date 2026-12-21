@@ -29,6 +29,7 @@ import pwd
 import re
 import shutil
 import subprocess
+import tarfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -587,7 +588,10 @@ def test_a_resume_stages_a_host_another_plugin_version_staged(toy: Path, staged:
     run(toy, "claim", "warm-preset")
     assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
     scratch = waited(toy).parent
-    (scratch / "stamp").write_text("an older version's\n")
+    adapters = toy.parent / "adapters"
+    adapters.unlink()
+    shutil.copytree(SKILL.resolve().parents[1] / "adapters", adapters)
+    (adapters / "unattended.py").write_text("a newer version's\n")
     (scratch / "worker-prompt.md").write_text("An older contract, which names no context file.\n")
 
     resume(toy, staged, "warm-preset", "continue\n")
@@ -1631,13 +1635,14 @@ def test_a_worktree_with_no_agent_repo_says_so_in_the_worklog(runner: Path) -> N
     assert "report=no" in (runner / "run-1.status").read_text()
 
 
-def test_a_runner_staged_without_model_runs_refuses_to_start(runner: Path) -> None:
-    """Every attempt runs through model-runs, so a staging that lacks it is said on the status line
+@pytest.mark.parametrize("lost", ["model-runs", "adapters.tar"])
+def test_a_runner_staged_without_model_runs_refuses_to_start(runner: Path, lost: str) -> None:
+    """Every attempt runs through model-runs and its adapters, so a staging that lacks one is said on the status line
     rather than run unlogged."""
-    (runner / "model-runs").unlink()
+    (runner / lost).unlink()
     done = run_worker(runner, model="sonnet")
     assert done.returncode == 1
-    assert (runner / "run-1.status").read_text().startswith("attempts=0 exit=1 report=no handoff=no session=- error=no model-runs beside run-worker.sh")
+    assert (runner / "run-1.status").read_text().startswith(f"attempts=0 exit=1 report=no handoff=no session=- error=no {lost} beside run-worker.sh")
 
 
 @pytest.mark.full_path
@@ -3408,6 +3413,8 @@ def test_the_first_spawn_on_a_remote_host_stages_it_whole(toy: Path, staged: Pat
     assert config["git"] == f"{remote}/repos/dispatch/lamp.git"
     assert config["agent"] == f"{remote}/repos/dispatch/lamp-agent.git"
     assert config["agentbase"] == "plans"
+    with tarfile.open(remote / ".local" / "state" / "dispatch" / "lamp-main" / "adapters.tar") as adapters:
+        assert "adapters/unattended.py" in adapters.getnames()
     worktree = remote / "repos" / "dispatch" / "lamp-warm-preset"
     assert git(worktree, "branch", "--show-current").strip() == "ticket/warm-preset"
     assert git(worktree / "agent", "branch", "--show-current").strip() == "ticket/warm-preset"

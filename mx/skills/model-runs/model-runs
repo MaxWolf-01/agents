@@ -131,14 +131,12 @@
 # Env:
 #   MODEL_RUNS_LOG   the log file; ~/logs/agent/runs.jsonl unless set. `pull`
 #                    reads the same path on the host.
-# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm tee touch column ssh timeout kill tr python3
+# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm tee touch column ssh tar timeout kill tr python3
 set -u
 
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
 here=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
-# `dispatch` stages this script on a host with the adapters beside it.
-adapters=$here/adapters
-[ -d "$adapters" ] || adapters=$here/../../adapters
+adapters=$here/../../adapters
 # By its own path: python finds its library from the path it is started by, and PATH may lose it during a run.
 python=$(realpath "$(type -P python3)" 2> /dev/null)
 adapter() { "$python" "$adapters/unattended.py" "$@"; }
@@ -218,6 +216,12 @@ run() {
     scratch=$(mktemp -d) || die "no directory for this run"
     mkdir "$scratch/run"
     raw=$scratch/stdout err=$scratch/stderr
+    # `dispatch` stages the adapters on a host as an archive beside this script. The run reads its output, hours
+    # later, by the version it started on, whatever was staged since.
+    if [ -f "$here/adapters.tar" ]; then
+        tar -C "$scratch" -xmf "$here/adapters.tar" || die "the adapters beside this script do not unpack"
+        adapters=$scratch/adapters
+    fi
     # The adapter becomes the base harness's process, and `timeout` sends that
     # TERM at the limit, so nothing of this script's is left holding the
     # caller's pipes afterwards.
@@ -240,7 +244,6 @@ run() {
     cat "$err" >&2
     if [ ! -e "$scratch/run/started" ]; then
         rm -rf "$scratch"
-        [ -z "$ended" ] || return 143
         return "$rc"
     fi
     [ -n "$timeout" ] && [ "$rc" -eq 124 ] && [ -z "$ended" ] && ended=timeout

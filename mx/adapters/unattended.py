@@ -52,10 +52,7 @@ def start(scratch: str, site: str, *needs: str) -> None:
 
 
 def read(model: str, output: str) -> None:
-    try:
-        print(json.dumps(dataclasses.asdict(base_harness.read_run(model, Path(output)))))
-    except (AttributeError, KeyError, TypeError) as e:
-        sys.exit(f"model-runs: the run's output has a shape its adapter does not read ({e!r})")
+    print(json.dumps(dataclasses.asdict(base_harness.read_run(model, Path(output)))))
 
 
 def bare() -> None:

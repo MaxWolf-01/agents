@@ -12,7 +12,7 @@ def stage_runner(state: Path) -> None:
     for name in ("run-worker.sh", "worker-claude.sh", "worker-agy.sh", "worker-prompt.md"):
         shutil.copy(SKILL / name, state / name)
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", state / "model-runs")
-    shutil.copytree(SKILL.parents[1] / "adapters", state / "adapters")
+    shutil.make_archive(str(state / "adapters"), "tar", SKILL.parents[1], "adapters")
 
 
 def mx(tmp_path: Path) -> Path:

@@ -64,6 +64,7 @@ STUB = r"""#!/usr/bin/env bash
 prompt=$(cat)
 stage=$(head -1 <<< "$prompt" | sed 's/.*: //')
 printf '%s\n' "$@" > "$STUB_LOG/$stage.argv"
+env > "$STUB_LOG/$stage.env"
 echo "$stage" >> "$STUB_LOG/order"
 find . -path ./prompts -prune -o -type f -print | sort > "$STUB_LOG/$stage.seen"
 if [ -n "${STUB_HANG:-}" ]; then trap "sleep 1; exit 143" TERM; sleep 300 & echo "$$ $!" > "$STUB_LOG/$stage.pids.tmp" && mv "$STUB_LOG/$stage.pids.tmp" "$STUB_LOG/$stage.pids"; wait; fi
@@ -491,6 +492,10 @@ def test_go_deep_alone_may_run_the_auto_mode_critique_and_on_its_own_run_directo
         assert refused(critique, allowed, denied) == (stage.name != "go-deep"), stage.name
         assert refused(f"{retro_run.AUTO_MODE_CRITIQUE} {tmp_path}", allowed, denied), stage.name
         assert refused(f"{critique}; rm -rf {run}", allowed, denied), stage.name
+        assert "--restricted" in args and args[args.index("--permission-mode") + 1] == "manual", stage.name
+        assert args[args.index("--permission-prompts") + 1] == "none", stage.name
+        env = (stub / f"{stage.name.replace('-', ' ')}.env").read_text().splitlines()
+        assert {f"CLAUDE_CODE_SUBAGENT_MODEL={stage.model}", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0"} <= set(env), stage.name
     assert critique in (run / "prompts/go-deep.md").read_text(), "its prompt names the command its rule allows"
 
 
@@ -500,7 +505,7 @@ def test_read_fresh_sees_no_earlier_report_and_the_later_stages_read_the_last_th
     fresh = (stub / "read fresh.seen").read_text()
     assert "sessions/" in fresh and "previous" not in fresh
     args = (stub / "read fresh.argv").read_text().splitlines()
-    assert "--add-dir" not in args and "Bash" not in args[args.index("--tools") + 1], \
+    assert "--restricted" in args and "--add-dir" not in args and "Bash" not in args[args.index("--tools") + 1], \
         "read-fresh can reach nothing outside its run directory, an earlier report included"
     later = {Path(p).name for p in (stub / "follow up.seen").read_text().split() if "/previous/" in p}
     assert later == {"current.md", "comments.md", *(f"{retro_run.dirname(FIRST + n * WEEK)}.md" for n in (0, 1, 2))}

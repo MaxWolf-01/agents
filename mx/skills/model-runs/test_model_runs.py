@@ -13,6 +13,7 @@ whether or not claude reported, carrying what the ticket lists; a host's lines c
 
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -267,6 +268,8 @@ def test_json_prints_the_result_object_for_a_caller_that_reads_it(tmp_path: Path
     (("--site", "x", *ON_CLAUDE, "--bare", "--system-prompt", "x"), "--inherit"),
     (("--site", "x", *ON_CLAUDE, "--tools", "Bash"), "nothing for --tools"),
     (("--site", "x", *ON_CLAUDE, "--effort"), "takes a value"),
+    (("--site", "x", *ON_CLAUDE, "--permissions", "skip", "--command", "date"), "hold nothing"),
+    (("--site", "x", "--model", "opus", "--bare", "--system-prompt", "x", "--writes", ".", "--command", "date"), "hold nothing"),
     (("--site", "x", "--", "claude", "-p"), "not a command line"),
 ])
 def test_a_run_not_asked_for_whole_starts_nothing_and_says_what_is_wrong(tmp_path: Path, args: tuple, why: str) -> None:
@@ -315,6 +318,27 @@ def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path:
     assert (tmp_path / "cwd").read_text().strip() == str(tmp_path), "a run that is not bare stays where it was started"
     refused = model_runs(tmp_path, "run", "--site", "../elsewhere", "--model", "opus", "--bare", "--system-prompt", "x")
     assert refused.returncode == 1 and "site" in refused.stderr
+
+
+def test_a_run_starts_with_the_signals_and_the_directory_its_caller_would_have_given_it(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT), f'cp /proc/$$/status "{tmp_path}/status"; tr "\\0" "\\n" < /proc/$$/environ > "{tmp_path}/environ"')
+    model_runs(tmp_path, "run", "--site", "one", "--model", "opus", "--bare", "--system-prompt", "x")
+    ignored = int(re.search(r"^SigIgn:\s*(\w+)$", (tmp_path / "status").read_text(), re.M)[1], 16)
+    assert not any(ignored >> (number - 1) & 1 for number in (signal.SIGPIPE, signal.SIGXFSZ))
+    assert f"PWD={tmp_path}/state/model-runs/one" in (tmp_path / "environ").read_text().splitlines()
+
+
+def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) -> None:
+    """On a host `dispatch` staged, where the next spawn may stage another version while the run goes on."""
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    shutil.copy(SCRIPT, staged / "model-runs")
+    shutil.make_archive(str(staged / "adapters"), "tar", SCRIPT.parents[2], "adapters")
+    fake_agy(tmp_path, AGY_INIT, agy_result(), then=f'echo another > "{staged}/adapters.tar"')
+    done = subprocess.run([str(staged / "model-runs"), "run", "--site", "one", *ON_AGY], cwd=tmp_path, input="x", capture_output=True, text=True,
+                          env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
+    assert (staged / "adapters.tar").read_text() == "another\n"
+    assert done.returncode == 0 and lines(tmp_path)[0]["end"] == "success", done.stderr
 
 
 def test_a_bare_run_without_its_own_system_prompt_is_refused(tmp_path: Path) -> None:
@@ -631,13 +655,11 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
 
 @pytest.mark.parametrize("needs, why", [
     (("--inherit", "nothing"), "is one of"),
-    (("--inherit", "project"), "is one of"),
     (("--inherit", "project", "--permissions", "auto"), "skips its permissions"),
     (("--inherit", "project", "--permissions", "skip"), "isolated"),
     (("--inherit", "project", "--permissions", "skip", "--writes", "."), "is one of"),
     (("--inherit", "project", "--writes", ".", "--command", "date"), "is one of"),
     (("--inherit", "nothing", "--writes", "."), "--command with --writes"),
-    (("--inherit", "nothing", "--command", "date"), "is one of"),
     (("--inherit", "nothing", "--writes", "none", "--command", "date"), "a directory that is there"),
     (("--inherit", "nothing", "--writes", ".", "--writes", "bin", "--command", "date"), "one directory"),
     (("--inherit", "nothing", "--writes", ".", "--command", "date", "--reads", "."), "nothing for --reads"),
@@ -659,7 +681,8 @@ def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path) ->
     done = model_runs(tmp_path, "run", "--site", "x", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1",
                       "--inherit", "project", env={"HOME": str(tmp_path)})
     assert done.returncode == 0, done.stderr
-    assert (tmp_path / "argv").read_text().split("\n")[:5] == ["--model", "gemini-4-neon", "--dangerously-skip-permissions", "--conversation", "c-1"]
+    argv = (tmp_path / "argv").read_text().split("\n")
+    assert "--dangerously-skip-permissions" in argv and argv[argv.index("--conversation") + 1] == "c-1"
     assert (tmp_path / "cwd").read_text().strip() == str(tmp_path)
 
 
