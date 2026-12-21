@@ -1,3 +1,8 @@
+## 1.0.183
+
+- feat(clean-s2t): /mx:clean-s2t turns a dictated draft into a sendable message
+  Adds a user-invoked skill (disable-model-invocation) that cleans up a speech-to-text draft in the user's own voice, returns it paste-ready, split to fit the platform's message limit, with every guess listed below it.
+
 ## 1.0.182
 
 - feat(show, codebase-design): the established terms max wants used
