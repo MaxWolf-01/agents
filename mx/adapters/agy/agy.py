@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from base_harness import Call, Kind, LiveSession, Session, above, began, state
+from base_harness import BackgroundSession, Call, Kind, LiveSession, Session, above, began, state
 from transcripts import call_entry, from_the_end, parsed, user_entry
 
 IMPLEMENTS = ("hook", "transcript", "sessions")
@@ -291,7 +291,14 @@ def live(home: Path) -> Iterator[LiveSession]:
     for path in sorted(registry(home).glob("*.json")):
         entry = loaded_json(path)
         if entry and began(pid := int(path.stem)) == entry["began"]:
-            yield LiveSession(entry["session"], home, resume(entry["session"]), pid=pid, name="", state=entry["state"], updated=entry["updated"])
+            where = loaded_json(about(home, entry["session"])).get("cwd")
+            yield LiveSession(entry["session"], home, resume(entry["session"]), pid=pid, name="", state=entry["state"], updated=entry["updated"],
+                              cwd=Path(where) if where else None)
+
+
+def background(live: set[int]) -> list[BackgroundSession]:
+    """None: every agy session is a process its registry lists."""
+    return []
 
 
 def loaded_json(path: Path) -> dict:

@@ -4,11 +4,11 @@ import type { Launch, Seen } from "./effects.ts";
 import { under } from "./effects.ts";
 
 /**
- * The programs a tool may start: tmux and claude for sessions, memex for the explorer, job for wait, and ssh as
+ * The programs a tool may start: tmux, claude and mx's `sessions` for sessions, memex for the explorer, job for wait, and ssh as
  * Jarvis's mailbox alone. Stricter than P4, which bans only a shell: a tool that needs another program is a call its
  * slice escalates.
  */
-const PROGRAMS = new Set(["tmux", "claude", "memex", "job"]);
+const PROGRAMS = new Set(["tmux", "claude", "sessions", "memex", "job"]);
 /** Shells, and the programs that run another program named in their arguments. */
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "pwsh", "env", "xargs", "nohup", "setsid", "timeout", "nice", "stdbuf", "sudo"]);
 
@@ -54,6 +54,7 @@ function launchProblems(launch: Launch, given: string[]): string[] {
 	if (!PROGRAMS.has(program)) return [`started ${commandLine(launch)}`];
 	if (program === "tmux") return tmuxProblems(launch.args, given);
 	if (program === "claude") return claudeProblems(launch.args);
+	if (program === "sessions") return sessionsProblems(launch.args);
 	if (program === "job") return jobProblems(launch.args);
 	return [];
 }
@@ -169,6 +170,19 @@ function claudeProblems(args: string[]): string[] {
 	const mode = args.flatMap((arg, i) => (arg === "--permission-mode" ? [args[i + 1]] : arg.startsWith("--permission-mode=") ? [arg.slice(arg.indexOf("=") + 1)] : []));
 	if (mode.length !== 1 || mode[0] !== "auto") problems.push(`claude ${args.join(" ")}: a session not in auto mode`);
 	return problems;
+}
+
+/** What each command of mx's `sessions` takes: a tool may list sessions, tell one something, and ask how to start one. */
+const SESSIONS: Record<string, RegExp> = {
+	list: /^(--background)?$/,
+	tell: /^--pid \d+ --sender hypervisor$/,
+	open: /^--name [A-Za-z0-9][\w-]* --dir \/[^\n]*$/,
+	"one-shot": /^$/,
+};
+
+/** The model's text reaches `sessions` on its stdin, never as an argument. */
+function sessionsProblems([command, ...args]: string[]): string[] {
+	return Object.hasOwn(SESSIONS, command) && SESSIONS[command].test(args.join(" ")) ? [] : [`sessions ${[command, ...args].join(" ")}: not a call a tool may make`];
 }
 
 /** job's flags that wait takes, each with a value. */

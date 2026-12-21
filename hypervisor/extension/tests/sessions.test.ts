@@ -1,5 +1,5 @@
-// The session layer: what a message to a session's inbox looks like on the wire, how a session is found, what spawn,
-// look and delegate start, and what `hv tell` leaves in the hypervisor's inbox. tmux and claude are stand-ins on PATH that record how they were called and answer as this file says.
+// The session layer over mx's own `sessions`: how a session is found and told something, what spawn, look and delegate
+// start, and what `hv tell` leaves in the hypervisor's inbox. tmux and claude are stand-ins on PATH that record how they were called and answer as this file says.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -10,7 +10,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import fc from "fast-check";
 import { inbox } from "../src/inbox.ts";
-import { delegation, find, frame, look, registry, reportBack, type Session, slug, spawn, spawnedWindows, tell } from "../src/sessions.ts";
+import { delegation, find, look, reportBack, type Session, slug, spawn, spawnedWindows, tell } from "../src/sessions.ts";
 import { unsent } from "./helpers.ts";
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-sessions-")));
@@ -56,29 +56,6 @@ function home() {
 	writeFileSync(path.join(at, ".claude.json"), JSON.stringify({ projects: { [at]: { hasTrustDialogAccepted: true } } }));
 	return { home: at, store: path.join(at, "store"), repo: path.join(at, "my.repo") };
 }
-
-// Claude Code's own reading of a cross-session message, transcribed from its bundle (2.1.288, unchanged in 2.1.299):
-// the envelope's optional attributes in their fixed order, then the body on the lines between the tags.
-const ENVELOPE =
-	/^<cross-session-message(?: from="([A-Za-z0-9%:_/.\\-]+)")?(?: from-session="([A-Za-z0-9_-]{1,80})")?(?: hop-chain="([0-9a-f,]+)")?(?: from-name="([^"<>\n\r]+)")?(?: from-mode="(bypass|prompting)")?(?: from-plugin="([^"<>\n\r]+)")?>\n([\s\S]*)\n<\/cross-session-message>$/;
-
-test("a message to a session's inbox is one line, a user message Claude Code reads as a cross-session message from the hypervisor", () => {
-	fc.assert(
-		fc.property(fc.string({ unit: "binary" }), (text) => {
-			const line = frame(text);
-			assert.equal(line.indexOf("\n"), line.length - 1, "one line, newline-terminated");
-			const sent = JSON.parse(line);
-			assert.equal(sent.type, "user");
-			assert.equal(sent.priority, "next", "queued for the session's next turn, as Claude Code's own sends are");
-			const parsed = ENVELOPE.exec(sent.message.content);
-			assert.ok(parsed, "the envelope parses");
-			assert.equal(parsed[4], "hypervisor");
-			assert.equal(parsed[1], undefined, "no reply address");
-			assert.equal(parsed[5], "prompting", "the prompting class, so a session in auto mode delivers it and one that bypasses permissions holds it");
-			assert.equal(parsed[7], text);
-		}),
-	);
-});
 
 test("a window name is letters, digits, - and _, starting with neither - nor _", () => {
 	assert.equal(slug("hypervisor-orchestrators"), "hypervisor-orchestrators");
@@ -129,30 +106,26 @@ test("spawn names the tmux session for the repo the directory lies in, a linked 
 	}
 });
 
-test("spawn says when Claude Code has never been trusted where it starts, since its trust dialog then holds the prompt", async () => {
+test("spawn passes on what may hold the prompt, such as a trust dialog in a directory Claude Code was never trusted in", async () => {
 	const { home: at, store, repo } = home();
-	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.doesNotMatch(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /trust/, "a directory below a trusted one is trusted");
-	writeFileSync(path.join(at, ".claude.json"), JSON.stringify({ projects: { [at]: { hasTrustDialogAccepted: false }, [path.join(at, "other")]: { hasTrustDialogAccepted: true } } }));
-	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.match(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /\nClaude Code has no record of being trusted in ~\/my\.repo, so its trust dialog may hold the prompt until max accepts it in that window\.$/);
 	rmSync(path.join(at, ".claude.json"));
 	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.match(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /trust dialog may hold the prompt/, "no config at all");
+	assert.match(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /^Started .*\n.*\/my\.repo, so its trust dialog may hold the prompt/);
 });
 
 /** A registry entry for `pid` in `home`'s Claude Code config directory `config`. */
 function registered(at: string, pid: number, fields: object, config = ".claude") {
 	mkdirSync(path.join(at, config, "sessions"), { recursive: true });
-	writeFileSync(path.join(at, config, "sessions", `${pid}.json`), JSON.stringify({ pid, cwd: at, status: "idle", ...fields }));
+	writeFileSync(path.join(at, config, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId: `id-${pid}`, cwd: at, status: "idle", ...fields }));
 }
 
-test("look lists what claude agents lists, the sessions of other config directories after it, and marks the ones spawn opened", async () => {
+test("look lists an agy session beside a Claude Code one, those in the background last, and marks the ones spawn opened", async () => {
 	const { home: at, store, repo } = home();
-	const child = spawnSync(process.execPath, ["-e", "0"]); // a pid that is not alive: its entry is left out
 	registered(at, process.pid, { name: "orch-1", cwd: repo, tmux: "my-repo:@1.%5" });
-	registered(at, process.ppid, { name: "work-6a", status: "busy" }, ".claude-work");
-	registered(at, child.pid!, { name: "gone" });
+	const agy = path.join(at, ".local", "state", "mx", "agy-running"); // as mx/adapters/agy/agy_registry.py writes it
+	mkdirSync(agy, { recursive: true });
+	const began = readFileSync(`/proc/${process.ppid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+	writeFileSync(path.join(agy, `${process.ppid}.json`), JSON.stringify({ session: "0ca5144a", began, state: "busy", updated: 1 }));
 	mkdirSync(store);
 	writeFileSync(path.join(store, "spawned.jsonl"), `${JSON.stringify({ at: "t", pane: "%5", pid: process.pid, window: "my-repo:board-fix", dir: repo })}\n`);
 	const agents = [
@@ -162,11 +135,30 @@ test("look lists what claude agents lists, the sessions of other config director
 	answering({ "claude agents": { out: JSON.stringify(agents) }, "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" } });
 	assert.equal(
 		await look({ home: at, store }, {}),
-		["orch-1 · idle · ~/my.repo · my-repo:board-fix · spawned by you", "fix tikz · blocked · /elsewhere · background", "work-6a · busy · ~ · no tmux"].join("\n"),
+		["orch-1 · claude · idle · ~/my.repo · my-repo:board-fix · spawned by you", `0ca5144a · agy · busy · ${process.cwd()} · no tmux`, "fix tikz · claude · blocked · /elsewhere · background"].join("\n"),
 	);
 	answering({ "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" }, "tmux capture-pane": { out: "● READY\n\n\n\n❯\n\n" } });
-	assert.equal(await look({ home: at, store }, { session: "board-fix" }), "my-repo:board-fix (orch-1) · idle · ~/my.repo\n● READY\n\n❯");
+	assert.equal(await look({ home: at, store }, { session: "board-fix" }), "my-repo:board-fix (orch-1) · claude · idle · ~/my.repo\n● READY\n\n❯");
 	assert.deepEqual(called().find((c) => c.argv[0] === "capture-pane")!.argv, ["capture-pane", "-p", "-J", "-t", "%5", "-S", "-50"]);
+});
+
+test("tell gives the session the message with the report-back line under it, and says why where it cannot", async () => {
+	const { home: at, store } = home();
+	const socket = path.join(at, "inbox.sock");
+	const received: string[] = [];
+	const server = createServer((c) => c.on("data", (d) => received.push(d.toString())));
+	await new Promise<void>((resolve) => server.listen(socket, resolve));
+	registered(at, process.pid, { name: "orch-1", messagingSocketPath: socket });
+	registered(at, process.ppid, { name: "deaf" });
+	try {
+		assert.equal(await tell({ home: at, store }, { session: "orch-1", message: "max says: ship it" }), "Sent to orch-1.");
+		const said = JSON.parse(received.join("")).message.content;
+		assert.match(said, /^<cross-session-message from-name="hypervisor" /);
+		assert.ok(said.includes(`\nmax says: ship it\n\n${reportBack(store)}\n`), said);
+		await assert.rejects(tell({ home: at, store }, { session: "deaf", message: "x" }), /deaf cannot be messaged: it has no inbox socket/);
+	} finally {
+		server.close();
+	}
 });
 
 test("delegate runs claude -p in auto mode, marked as spawned, in the directory given or home, and answers with what it printed", async () => {
@@ -175,60 +167,25 @@ test("delegate runs claude -p in auto mode, marked as spawned, in the directory 
 	assert.equal(await (await delegation({ home: at, store }, { task: "2 + 2?", dir: "~/my.repo" }))(), "4\n");
 	await (await delegation({ home: at, store }, { task: "2 + 2?" }))();
 	const [inRepo, inHome] = called();
-	assert.deepEqual(inRepo.argv.slice(0, 6), ["-p", "--permission-mode", "auto", "--output-format", "text", "--"]);
-	assert.match(inRepo.argv[6], /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);
+	assert.deepEqual(inRepo.argv.slice(0, 8), ["-p", "--permission-mode", "auto", "--setting-sources", "user,project,local", "--output-format", "text", "--"]);
+	assert.match(inRepo.argv[8], /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);
 	assert.deepEqual([inRepo.cwd, inHome.cwd], [repo, at]);
 	assert.equal(inRepo.spawned, "1", "its long shell calls block, since nothing wakes a -p session once its turn ends");
 });
 
-const session = (pid: number, name: string, window?: string): Session => ({ pid, name, cwd: "/r", status: "idle", ...(window ? { window } : {}) });
-const live = [session(11, "agents-31", "agents:hypervisor-orchestrators"), session(12, "agents-46", "agents:board"), session(13, "dotfiles-c1", "dotfiles:board"), session(14, "bg-run")];
+const session = (pid: number, name: string, window?: string): Session => ({ harness: "claude", id: `id-${pid}`, pid, name, cwd: "/r", state: "idle", pane: null, background: false, ...(window ? { window } : {}) });
+const live = [session(11, "agents-31", "agents:hypervisor-orchestrators"), session(12, "agents-46", "agents:board"), session(13, "dotfiles-c1", "dotfiles:board"), session(14, "bg-run"), { ...session(15, ""), harness: "agy" }];
 
-test("a session is found by its window, the window alone, its name, or its pid; an ambiguous or unknown name is refused", () => {
+test("a session is found by its window, the window alone, its name, its id, or its pid; an ambiguous or unknown name is refused", () => {
 	assert.equal(find(live, "agents:hypervisor-orchestrators").pid, 11);
 	assert.equal(find(live, "hypervisor-orchestrators").pid, 11);
 	assert.equal(find(live, "agents-46").pid, 12);
 	assert.equal(find(live, "dotfiles:board").pid, 13);
 	assert.equal(find(live, "14").pid, 14);
+	assert.equal(find(live, "id-15").pid, 15);
+	assert.throws(() => find(live, ""), /live: .*, bg-run, id-15$/, "a session with no name is not called by an empty one");
 	assert.throws(() => find(live, "board"), /names several sessions: agents:board \(agents-46\), dotfiles:board \(dotfiles-c1\)/);
 	assert.throws(() => find(live, "nope"), /no live session is called "nope"/);
-});
-
-test("the registry lists the live sessions of every Claude Code config directory, with the pane its tmux field names", async () => {
-	const { home: at } = home();
-	registered(at, process.pid, { name: "a", status: "busy", tmux: "agents:@3.%17", messagingSocketPath: "/run/x.sock" });
-	registered(at, process.ppid, { name: "b" }, ".claude-work");
-	registered(at, 2 ** 22 + 1, { name: "no such process" });
-	registered(at, 7, { status: "idle" }, ".claude-work"); // no name
-	registered(at, 8, { name: "elsewhere" }, ".config");
-	writeFileSync(path.join(at, ".claude", "sessions", "3.key"), "not an entry");
-	writeFileSync(path.join(at, ".claude", "sessions", "4.json"), "{ half");
-	assert.deepEqual(
-		(await registry(at)).sort((x, y) => x.name.localeCompare(y.name)),
-		[
-			{ pid: process.pid, name: "a", cwd: at, status: "busy", socket: "/run/x.sock", pane: "%17" },
-			{ pid: process.ppid, name: "b", cwd: at, status: "idle" },
-		],
-	);
-});
-
-test("tell writes the framed message to the session's inbox socket", async () => {
-	const { home: at, store } = home();
-	const socket = path.join(at, "inbox.sock");
-	const received: string[] = [];
-	let ended!: () => void;
-	const delivered = new Promise<void>((resolve) => (ended = resolve));
-	const server = createServer((c) => c.on("data", (d) => received.push(d.toString())).on("end", () => ended()));
-	await new Promise<void>((resolve) => server.listen(socket, resolve));
-	registered(at, process.pid, { name: "orch-1", messagingSocketPath: socket });
-	try {
-		assert.equal(await tell({ home: at, store }, { session: "orch-1", message: "max says: ship it" }), "Sent to orch-1.");
-		await delivered;
-		const body = ENVELOPE.exec(JSON.parse(received.join("")).message.content)![7];
-		assert.equal(body, `max says: ship it\n\n${reportBack(store)}`);
-	} finally {
-		server.close();
-	}
 });
 
 test("the report-back line runs hv tell on the store this hypervisor watches, quoted for a shell, and --ping when the orchestrator needs max", () => {

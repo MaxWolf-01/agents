@@ -1,15 +1,22 @@
 """Checks for Claude Code's sessions as the interface gives them: which run and what each is doing, which are recorded,
-and the command that resumes one. Run: make test, or pytest on this file.
+the command that resumes one, how one is given a message, and how one is started. Run: make test, or pytest on this file.
 
 The registry entries are in the shape Claude Code 2.1.354 writes them.
 """
 
 import json
 import os
+import re
+import socket
 import subprocess
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 import base_harness
 
@@ -93,3 +100,137 @@ def test_a_session_resumed_in_another_directory_is_read_from_its_newest_transcri
 def test_a_home_of_a_base_harness_that_says_nothing_of_permissions_has_none(profile: Path, tmp_path: Path) -> None:
     """mx's own state directory, where an Antigravity session's pages are, is no profile to ask Claude Code about."""
     assert base_harness.permissions(tmp_path / "state" / "mx", cwd=tmp_path) == {}
+
+
+def listing(path: Path, monkeypatch: pytest.MonkeyPatch, *agents: dict) -> None:
+    """A `claude` on PATH whose `agents` lists these."""
+    path.mkdir()
+    (path / "claude").write_text(f"#!/bin/sh\n[ \"$*\" = 'agents --json' ] && cat <<'EOF'\n{json.dumps(agents)}\nEOF\n")
+    (path / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{path}:{os.environ['PATH']}")
+
+
+def test_the_background_sessions_are_those_claude_lists_beside_the_running_ones(profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    register(profile, os.getpid(), RUNNING)
+    listing(tmp_path / "bin", monkeypatch, {"pid": os.getpid(), "name": "agents-46", "status": "busy"},
+            {"id": "38c26b54", "cwd": "/srv/ledger", "kind": "background", "name": "fix tikz", "state": "blocked"})
+    ((harness, found),) = base_harness.background_sessions(base_harness.live_sessions())
+    assert (harness, found.id, found.name, found.state, found.cwd) == ("claude", "38c26b54", "fix tikz", "blocked", Path("/srv/ledger"))
+
+
+def test_a_host_without_claude_has_no_background_sessions(profile: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(profile))
+    assert base_harness.background_sessions([]) == []
+
+
+def test_a_session_is_where_its_registry_says(profile: Path) -> None:
+    register(profile, os.getpid(), RUNNING, cwd="/srv/ledger", tmux="ledger:@3.%17")
+    (live,) = map(base_harness.placed, base_harness.live_sessions())
+    assert (live.cwd, live.pane) == (Path("/srv/ledger"), "%17")
+
+
+def test_a_session_outside_tmux_has_no_pane_though_a_pane_started_it(profile: Path) -> None:
+    with subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={"PATH": os.environ["PATH"], "TMUX_PANE": "%21"}) as process:
+        process.stdin.write(b"up")
+        process.stdin.flush()
+        process.stdout.read(2)  # it has exec'd, so its environment is its own
+        register(profile, process.pid, RUNNING)
+        assert [base_harness.placed(s).pane for s in base_harness.live_sessions()] == [""]
+        process.stdin.close()
+
+
+# Claude Code's own reading of a cross-session message, transcribed from its bundle (2.1.288, unchanged in 2.1.299):
+# the envelope's optional attributes in their fixed order, then the body on the lines between the tags.
+ENVELOPE = re.compile(
+    r'<cross-session-message(?: from="([A-Za-z0-9%:_/.\\-]+)")?(?: from-session="([A-Za-z0-9_-]{1,80})")?(?: hop-chain="([0-9a-f,]+)")?'
+    r'(?: from-name="([^"<>\n\r]+)")?(?: from-mode="(bypass|prompting)")?(?: from-plugin="([^"<>\n\r]+)")?>\n(.*)\n</cross-session-message>', re.S)
+
+
+@contextmanager
+def inbox(profile: Path, path: Path, read: Callable[[str], None]) -> Iterator[None]:
+    """This process registered as a session whose inbox hands each message to `read`, then closes the connection."""
+    with socket.socket(socket.AF_UNIX) as listening:
+        listening.bind(str(path))
+        listening.listen()
+
+        def take() -> None:
+            while True:
+                try:
+                    connection, _ = listening.accept()
+                except OSError:  # shut down
+                    return
+                with connection, connection.makefile(newline="", encoding="utf-8") as message:
+                    read(message.read())
+
+        taking = threading.Thread(target=take, daemon=True)
+        taking.start()
+        register(profile, os.getpid(), RUNNING, messagingSocketPath=str(path))
+        try:
+            yield
+        finally:
+            listening.shutdown(socket.SHUT_RDWR)
+            taking.join(timeout=5)
+
+
+def test_a_message_reaches_the_inbox_as_one_line_claude_code_reads_as_a_cross_session_message(profile: Path, tmp_path: Path) -> None:
+    received: list[str] = []
+    with inbox(profile, tmp_path / "inbox.sock", received.append):
+        (live,) = base_harness.live_sessions()
+
+        @given(text=st.text())
+        def holds(text: str) -> None:
+            base_harness.send(live, text, "hypervisor")
+            line = received.pop()
+            assert line.index("\n") == len(line) - 1
+            sent = json.loads(line)
+            assert (sent["type"], sent["priority"]) == ("user", "next"), "queued for the session's next turn, as Claude Code's own sends are"
+            address, _, _, name, mode, _, body = ENVELOPE.fullmatch(sent["message"]["content"]).groups()
+            assert (address, name, body) == (None, "hypervisor", text)
+            assert mode == "prompting", "so a session in auto mode delivers it and one that bypasses permissions holds it"
+
+        holds()
+
+
+def test_sending_ends_once_the_session_has_read_the_message(profile: Path, tmp_path: Path) -> None:
+    returned = threading.Event()
+    early: list[bool] = []
+    # The clock is how long a `send` that waits for nobody has to give itself away.
+    with inbox(profile, tmp_path / "inbox.sock", lambda _: early.append(returned.wait(0.2))):
+        base_harness.send(base_harness.live_sessions()[0], "ship it", "hypervisor")
+        returned.set()
+    assert early == [False]
+
+
+def test_a_session_that_takes_no_message_says_why(profile: Path, tmp_path: Path) -> None:
+    register(profile, os.getpid(), RUNNING)
+    (live,) = base_harness.live_sessions()
+    with pytest.raises(base_harness.Unreachable, match="no inbox socket"):
+        base_harness.send(live, "ship it", "hypervisor")
+    register(profile, os.getpid(), RUNNING, messagingSocketPath=str(tmp_path / "gone.sock"))
+    with pytest.raises(base_harness.Unreachable, match="gone.sock"):
+        base_harness.send(live, "ship it", "hypervisor")
+    (profile / "sessions" / f"{os.getpid()}.json").unlink()
+    with pytest.raises(base_harness.Unreachable):
+        base_harness.send(live, "ship it", "hypervisor")
+
+
+@given(prompt=st.text())
+def test_a_session_starts_in_auto_mode_whatever_its_prompt_says(prompt: str) -> None:
+    for argv in (base_harness.interactive("board-fix", prompt), base_harness.one_shot(prompt)):
+        flags, last = argv[:argv.index("--")], argv[argv.index("--") + 1:]
+        assert last == [prompt]
+        assert flags[flags.index("--permission-mode") + 1] == "auto"
+        assert not [f for f in flags if "skip-permissions" in f or f in ("--settings", "--allowedTools")]
+
+
+def test_a_directory_claude_code_was_never_trusted_in_may_hold_the_prompt(profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config, ledger = tmp_path / ".claude.json", tmp_path / "ledger"
+    assert "trust dialog" in base_harness.held_up(ledger), "no config at all"
+    config.write_text(json.dumps({"projects": {str(tmp_path): {"hasTrustDialogAccepted": False}, str(tmp_path / "other"): {"hasTrustDialogAccepted": True}}}))
+    assert str(ledger) in base_harness.held_up(ledger)
+    config.write_text(json.dumps({"projects": {str(tmp_path): {"hasTrustDialogAccepted": True}}}))
+    assert base_harness.held_up(ledger) == "", "a directory below a trusted one is trusted"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
+    assert "trust dialog" in base_harness.held_up(ledger), "a profile named in the environment keeps a config of its own"
+    config.rename(profile / ".claude.json")
+    assert base_harness.held_up(ledger) == ""
