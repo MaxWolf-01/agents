@@ -100,7 +100,7 @@ PAGES = "session-pages"  # where a session's directory sits, under `base_harness
 # is the one whose directory the session's sits under (`account_name`).
 ACCOUNT = "account"
 SESSIONS = Path("agent/sessions")  # where the SessionEnd hook commits its records, from the repo root
-# Where in a session's directory its own work's artefacts go (base-harness/workflow.md's artefact table). A record's path under it
+# Where in a session's directory its own work's artefacts go (the artefact table in base-harness/AGENTS.md's workflow block). A record's path under it
 # is from that directory, which the SessionEnd hook copies `show/` into the agent repo beside.
 ARTEFACTS = "show"
 

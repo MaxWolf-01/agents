@@ -47,7 +47,7 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
 
 ## How a piece of work goes through
 
-The workflow block, [`base-harness/workflow.md`](../base-harness/workflow.md), which every session loads and the worker prompt copies, routes each intent, and the skills carry each step; in short:
+The workflow block of [`base-harness/AGENTS.md`](../base-harness/AGENTS.md), which every session loads and the worker prompt copies, routes each intent, and the skills carry each step; in short:
 
 1. **You state an intent** in a session. It drafts a ticket, and the draft picks the first thing you judge.
 2. **The draft picks the route.** An intent with one sensible shape is built and you judge the build. One with rival shapes gets a prototype, or a figure per rival (`/mx:prototype`). One too foggy to brief is grilled: each round delivers the design whole and writes it to the ticket, and glossary terms and ADRs land as it goes (`/mx:grilling`). The pick comes back whenever a build misses or a new question appears.
@@ -195,7 +195,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 
 ### Both
 
-Knowledge in `SKILL.md`, and in `WORKFLOW.md` beside it what is particular to that skill in the workflow, which `base-harness/workflow.md` tells every session to read with it.
+Knowledge in `SKILL.md`, and in `WORKFLOW.md` beside it what is particular to that skill in the workflow, which the workflow block of `base-harness/AGENTS.md` tells every session to read with it.
 
 | Skill | What it is for |
 | --- | --- |
