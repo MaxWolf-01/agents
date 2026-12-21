@@ -42,14 +42,12 @@
 #                 renders agent/diffviews/<slug>.html; a `done` retires the run.
 #                 An unmerged branch leaves the ticket in `review`, waiting for a
 #                 ruling; a merged one is found by its --no-ff merge commit.
-#                 --merge first lands each unmerged branch through `mq`: here
-#                 into the branch out, <cmd> its check; in a listed repo with no
-#                 `gh:` PR into its own trunk or the parent ticket's branch,
-#                 whatever its checkout has out, its check the repo list's
-#                 `check`. Exit 1: a conflict or red check (repos merged
-#                 named), a ticket not in review, a listed repo with no local
-#                 branch to merge into, a page in the way (named), an unread PR
-#                 or one missing a commit, a tracker refusal, an unretired run.
+#                 --merge first lands unmerged branches through `mq`: here
+#                 (<cmd> checks), on a listed repo's local base without `gh:`
+#                 PR (repos.toml's `check`). Exit 1: a conflict or red check
+#                 (repos merged named), a ticket not in review, no such base,
+#                 a page in the way (named), an unread PR or one missing a
+#                 commit, a tracker refusal, an unretired run.
 # accept <slug> [--verify <cmd>]
 #                 a childless ticket merges as with `review --merge` and must
 #                 land `done`; a parent and its children in `review` get `done`,
