@@ -128,15 +128,22 @@ def test_a_digest_marks_what_max_did_to_a_turn_and_what_the_harness_did_to_it(tm
            "message": {"role": "user", "content": "Another Claude session sent a message:\n"
                                                   "<cross-session-message from-name=\"hypervisor\">PEER-MARKER</cross-session-message>"}})
 
+    peer = '<cross-session-message from-name="hypervisor">PEER-MARKER</cross-session-message>'
+    t.add({"type": "attachment", "attachment": {"type": "queued_command", "prompt": peer, "commandMode": "prompt"}})
+    t.says("<bash-input>ls SHELL-MARKER</bash-input>")
+    t.says("what does this mean: <cross-session-message>QUOTED</cross-session-message>")
+
     digest = (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
 
     assert "MAX: build the parser" in digest
+    assert "MAX: what does this mean: <cross-session-message>QUOTED" in digest
     assert "MAX REWOUND and re-sent (the agent's turn after the first send was abandoned): parse dates too" in digest
     for marker in ("MAX INTERRUPTED", "MAX (queued while the agent worked): and the docs", "! HOOK → agent: run make check first",
                    "! STOP HOOK blocked: tests fail", '! API ERROR "overloaded"', "(context compacted)", "(turn took 4m12s)"):
         assert marker in digest, marker
     assert "PEER-MARKER" not in digest, "another session's message is no message of max's"
-    assert "4 messages of max's" in digest, "hello, build the parser, parse dates too, and the docs"
+    assert "SHELL-MARKER" not in digest, "a command max ran in the terminal himself is no message"
+    assert "5 messages of max's" in digest, "hello, build the parser, parse dates too, and the docs, the quoted one"
 
 
 def test_a_command_claude_code_runs_itself_is_no_message_of_maxs(tmp_path: Path, projects: Path) -> None:
@@ -427,6 +434,7 @@ def test_permissions_hold_each_profiles_rules_and_its_auto_mode_config(tmp_path:
 def test_an_auto_mode_config_that_could_not_be_read_says_why(
         tmp_path: Path, projects: Path, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
     projects.mkdir(parents=True)
+    assert (collect(tmp_path) / "permissions" / "claude" / "auto-mode.json").exists(), "an earlier collect into the same run"
     if why == "claude fails":
         monkeypatch.setenv("CLAUDE_FAILS", "1")
     else:

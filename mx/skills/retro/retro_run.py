@@ -70,6 +70,7 @@ Examples:
     retro_run.py ~/repos/github/MaxWolf-01/agents --since 2026-10-03 --seed ~/retro-2026-10/REPORT.md
     retro_run.py ~/.dotfiles --after-merges 10
     retro_run.py ~/.dotfiles --focus "the backup scripts"
+    retro_run.py ~/work/helferline --after-merges 10 --homes <the work profile's directory>
     retro_run.py ~/repos/github/MaxWolf-01/agents --resume ~/.local/share/retro/agents/runs/<end of period>
 """
 
@@ -775,7 +776,7 @@ class Args:
     data: Path = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "retro"
     """The retro's data directory, outside every git repo."""
     homes: list[Path] = field(default_factory=recording_homes)
-    """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. The stages log in as the profile the environment names, whichever these are."""
+    """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. The stages log in as the profile the environment names, whichever these are, so a retro of another profile's sessions is started with that profile in its environment too, as `workflow-retro` starts one."""
     after_merges: int = 0
     """Skip the run, exiting 3, unless it is due and not held, as above; due once its trunks took this many merges since the period's start. 0 runs it regardless."""
     resume: Path | None = None

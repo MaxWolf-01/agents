@@ -53,7 +53,7 @@ class Args:
     pairs: tyro.conf.Positional[Path]
     """The pairs file, JSON in the shape above."""
     session: str = origin_session()
-    """The session the page names, which its resume button copies; none where empty."""
+    """The session the page names on a button that copies the command resuming it; none where empty, or where no command does."""
 
 
 def main(args: Args) -> None:
@@ -92,8 +92,8 @@ def check(data: object) -> list[str]:
 
 def page(data: dict, session: str) -> str:
     title = html.escape(f"{data['question']} · {data['title']}")
-    meta = (f' · session <button class="session" id="session" data-copy="{html.escape(resume_command(session))}" '
-            f'title="copy the resume command">{html.escape(session[:8])}</button>') if session else ""
+    meta = (f' · session <button class="session" id="session" data-copy="{html.escape(command)}" '
+            f'title="copy the resume command">{html.escape(session[:8])}</button>') if session and (command := resume_command(session)) else ""
     # JSON inside a <script>: a `</` in a sample would otherwise close the element early.
     embedded = json.dumps(data).replace("</", "<\\/")
     return (TEMPLATE.replace("{{TOKENS}}", TOKENS.read_text()).replace("{{TITLE}}", title)

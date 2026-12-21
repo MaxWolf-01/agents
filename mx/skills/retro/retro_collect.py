@@ -54,7 +54,8 @@ from typing import NamedTuple
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "session-page"))
 import session_page  # noqa: E402  what counts as the user's own message, as the session page reads it
-from base_harness import Session, permissions, recorded_sessions  # noqa: E402
+from base_harness import Session, permissions, read_transcript, recorded_sessions, title as kept_title  # noqa: E402
+from transcripts import flat  # noqa: E402
 import tracker  # noqa: E402  a ticket file and the repo list, as the tracker reads them
 
 SAMPLE_SIZE = 20
@@ -430,7 +431,7 @@ def digest(session: Session, records: list[Path]) -> Digest | None:
     """A session as the retro reads it: the user's messages, the model's text, every tool call's
     input, errors, denials and hook send-backs, each under its time, then the session page's
     records. None for a transcript with no timed entry."""
-    entries = session_page.read_transcript(session.transcript)
+    entries = read_transcript(session.transcript)
     times = [parse_time(e["timestamp"]) for e in entries if e.get("timestamp")]
     if not times:
         return None
@@ -509,7 +510,7 @@ def digest(session: Session, records: list[Path]) -> Digest | None:
                         put(at, f"! ERROR {name}: {error}")
             if e.get("isCompactSummary") or "peers" in e or e.get("origin", {}).get("kind", "human") != "human" or e.get("uuid") in local:
                 continue
-            text = session_page.flat(content)
+            text = flat(content)
             if text.lstrip().startswith("[Request interrupted"):
                 put(at, "MAX INTERRUPTED")
                 continue
@@ -527,7 +528,7 @@ def digest(session: Session, records: list[Path]) -> Digest | None:
     cwd = next((e["cwd"] for e in entries if isinstance(e.get("cwd"), str) and e["cwd"]), "")
     profile = session.home.name
     start, end = min(times), max(times)
-    head = [f"# session {session.id}", f"title: {session_page.kept_title(session.transcript, entries) or '-'}",
+    head = [f"# session {session.id}", f"title: {kept_title(session.transcript, entries) or '-'}",
             f"project: {cwd or '-'}", f"profile: {profile}",
             f"from {stamp(start)} to {stamp(end)}, {messages} messages of max's",
             f"models: {', '.join(models) or '-'}", f"claude code: {', '.join(versions) or '-'}"]
@@ -553,7 +554,7 @@ def named_paths(value: object) -> Iterable[str]:
 def said(content: object) -> str:
     """A prompt of max's as the session page reads it, each pasted block clipped first; empty for
     what the base harness writes as the user."""
-    pasted = PASTED.sub(lambda m: m.group(1) + clip(m.group(2), PASTE_CLIP) + m.group(3), session_page.flat(content))
+    pasted = PASTED.sub(lambda m: m.group(1) + clip(m.group(2), PASTE_CLIP) + m.group(3), flat(content))
     if not (text := session_page.message_text(pasted)):
         return ""
     images = sum(1 for b in content if isinstance(b, dict) and b.get("type") == "image") if isinstance(content, list) else 0
@@ -569,7 +570,7 @@ def clip(s: str, n: int) -> str:
 
 
 def flatten(content: object) -> str:
-    """Any content's text, a tool result's included, which `session_page.flat` leaves out."""
+    """Any content's text, a tool result's included, which `transcripts.flat` leaves out."""
     if isinstance(content, list):
         return "\n".join(flatten(c) for c in content)
     if isinstance(content, dict):

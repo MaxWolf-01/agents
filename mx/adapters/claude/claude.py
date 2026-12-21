@@ -20,7 +20,7 @@ HOLDS = (
     "permissionDecision", "permissionDecisionReason", "hookSpecificOutput", "additionalContext",
     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT",
     "cross-session-message", "custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart",
-    "claude --resume", "claude auto-mode",
+    "claude --resume", "claude auto-mode", '.claude"', "~/.claude",
 )
 # Files of Claude Code's outside this directory, where Claude Code looks for them.
 ELSEWHERE = ("hooks/hooks.json", ".claude-plugin/plugin.json")
@@ -175,7 +175,7 @@ def live(home: Path) -> Iterator[LiveSession]:
         except (OSError, ValueError, KeyError, TypeError):
             continue  # half written, or gone since the glob
         if runs(pid, entry.get("procStart")):
-            yield LiveSession(session, home, transcript_of(home, session), resume(session), pid=pid, name=str(entry.get("name") or ""),
+            yield LiveSession(session, home, resume(session), pid=pid, name=str(entry.get("name") or ""),
                               state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0)
 
 

@@ -30,6 +30,9 @@ NOT_YET_MOVED = {
     ("skills/dispatch/worker-claude.sh", "CLAUDE_CONFIG_DIR"): "dispatch-asks-the-adapter-for-its-worker",
     ("skills/dispatch/dispatch-ctl", "CLAUDE_CONFIG_DIR"): "dispatch-asks-the-adapter-for-its-worker",
     ("skills/dispatch/worker-agy.sh", ".gemini"): "dispatch-asks-the-adapter-for-its-worker",
+    ("skills/dispatch/dispatch-ctl", "~/.claude"): "dispatch-asks-the-adapter-for-its-worker",
+    ("README.md", "~/.claude"): "each-adapter-installs-its-instructions-and-plugin",
+    ("skills/retro/PERMISSIONS.md", "~/.claude"): "prose on where Claude Code reads auto mode rules from, matched by nothing",
     # An agy started in a Claude Code session inherits its variables; unset, a hook's session is agy's alone.
     ("hooks.json", "CLAUDE_CODE_SESSION_ID"): "agy's manifest keeps it",
     # The skill tells the orchestrator which models it may pick; nothing reads the pattern from there.

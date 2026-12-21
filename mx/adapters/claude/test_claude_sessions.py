@@ -47,7 +47,6 @@ def transcript(profile: Path, project: str, session: str) -> Path:
 def test_a_session_runs_while_the_process_that_registered_it_does(profile: Path) -> None:
     """An entry left by a process that died names none, nor one whose pid another process has taken since, nor one half
     written."""
-    written = transcript(profile, "-srv-ledger", RUNNING)
     register(profile, os.getpid(), RUNNING, procStart=started(os.getpid()))
     register(profile, os.getppid(), ENDED, procStart="1")
     gone = subprocess.Popen(["true"])
@@ -57,7 +56,7 @@ def test_a_session_runs_while_the_process_that_registered_it_does(profile: Path)
 
     (live,) = base_harness.live_sessions()
 
-    assert (live.id, live.name, live.state, live.transcript, live.home) == (RUNNING, "agents-46", "busy", written, profile)
+    assert (live.id, live.name, live.state, live.home) == (RUNNING, "agents-46", "busy", profile)
     assert live.resume == f"claude --resume {RUNNING}"
 
 

@@ -33,7 +33,7 @@ OPERATIONS = {
     "transcript": ("read a session's transcript as entries of the common shape (`transcripts.py`), and find it",
                    ("owns_line", "entries", "usage", "transcript_of", "homes")),
     "sessions": ("list the sessions on this host, the running and the recorded, with the command that resumes each",
-                 ("home", "homes", "recorded", "registry", "live", "title", "transcript_of", "resume")),
+                 ("owns_line", "home", "homes", "recorded", "registry", "live", "title", "transcript_of", "resume")),
     "permissions": ("say what the sessions of a home may do unasked, and judge rules proposed for them",
                     ("homes", "permissions", "critique")),
     "install": ("put mx's instructions and plugin where the base harness loads them", ()),
@@ -95,16 +95,22 @@ State = Literal["busy", "background", "waiting", "idle"]
 
 @dataclass(frozen=True)
 class Session:
+    """A session a transcript records, running or ended."""
+
     id: str
     home: Path  # the directory its `session-pages/` is in
-    transcript: Path | None  # None for a running session that has written none yet
+    transcript: Path
     resume: str  # the command that resumes it
 
 
 @dataclass(frozen=True)
-class LiveSession(Session):
-    """A session a running process holds; one resumed in a second process is held twice."""
+class LiveSession:
+    """A session a running process holds; one resumed in a second process is held twice. `transcript_of` finds its
+    transcript, which takes a look into every directory of `home` that holds some."""
 
+    id: str
+    home: Path
+    resume: str
     pid: int
     name: str  # its short name; empty where it has none
     state: State
@@ -274,8 +280,11 @@ def title(transcript: Path, entries: list[dict]) -> str:
 
 
 def resume_command(session: str) -> str:
-    """The command that resumes a session, the default's where no adapter has a transcript of it on this host."""
-    return claimed("sessions", lambda adapter: any(adapter.transcript_of(home, session) for home in adapter.homes())).resume(session)
+    """The command that resumes a session, the default's where no adapter has a transcript of it on this host; empty
+    where its adapter lists no sessions."""
+    owner = current() if session == session_id() else claimed(
+        "transcript", lambda adapter: any(adapter.transcript_of(home, session) for home in adapter.homes()))
+    return owner.resume(session) if "sessions" in owner.IMPLEMENTS else ""
 
 
 def origin_session() -> str:

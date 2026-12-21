@@ -1756,8 +1756,8 @@ def test_a_transcript_written_between_two_renders_is_read_by_the_second(worked: 
     out = tmp_path / "board.html"
     assert "Back on this machine" not in [s.title for s in sessions_in(rows_read(root, repo, out)["map-columns"])]
     write_transcript((kept_under() / "projects"), AWAY, str(repo), "Back on this machine")
-    with ((kept_under() / "projects") / re.sub(r"[^A-Za-z0-9]", "-", str(repo)) / f"{AWAY}.jsonl").open("a") as still_writing:
-        still_writing.write('{"type": "assistant", "cwd": "' + str(repo) + '", "message": {"content": "half')
+    with ((kept_under() / "projects") / re.sub(r"[^A-Za-z0-9]", "-", str(repo)) / f"{AWAY}.jsonl").open("ab") as still_writing:
+        still_writing.write(f'{{"type": "assistant", "cwd": "{repo}", "message": {{"content": "half a "}}'.encode() + "ü".encode()[:1])
     assert "Back on this machine" in [s.title for s in sessions_in(rows_read(root, repo, out)["map-columns"])]
 
 
@@ -2789,6 +2789,7 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     skills = tmp_path / "skills"
     for name in ("tracker", "session-page", "show"):
         shutil.copytree(here.parent / name, skills / name, ignore=shutil.ignore_patterns("__pycache__", "corpus", "fixtures", "test_*"))
+    shutil.copytree(here.parents[1] / "adapters", tmp_path / "adapters", ignore=shutil.ignore_patterns("__pycache__", "fixtures", "test_*"))
     module = skills / "tracker" / "tracker.py"
     loaded = module.read_text()
 

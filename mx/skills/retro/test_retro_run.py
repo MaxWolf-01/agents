@@ -544,15 +544,19 @@ def test_the_periods_sessions_are_batched_a_project_together_and_the_older_sampl
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL], ids=["stopped", "killed"])
 def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
         tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, sig: signal.Signals) -> None:
+    """Started with no --homes, it has read the sessions of the profiles under the home by then."""
     monkeypatch.setenv("STUB_HANG", "1")
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    read = Transcript(tmp_path / ".claude/projects", str(repo), SINCE + timedelta(days=1)).says("why is the suite so slow")
     pids = stub / "read fresh.pids"
     run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
-                            "--data", str(tmp_path / "data"), "--homes", str(tmp_path / ".claude")],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            "--data", str(tmp_path / "data")],
+                           env={**os.environ, "HOME": str(tmp_path)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     started: list[int] = []
     try:
         assert eventually(pids.exists), "the read-fresh stage started its model run"
         started = [int(p) for p in pids.read_text().split()]
+        assert [p.stem for p in (tmp_path / "data/agents/runs").glob("*/sessions/*.md")] == [read.sid]
         run.send_signal(sig)
         run.wait(60)
         if sig == signal.SIGTERM:  # a stopped run waits for its stage, which takes a second to end

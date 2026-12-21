@@ -21,7 +21,7 @@ claims and review flips included, so a build is on the board from its claim
 onward. Besides the tracker it reads the commits that changed each ticket file
 and the transcripts of the sessions that made them, each ticket's show
 directory, GitHub through `gh` for the pull requests and issues the tickets
-name, and a `claude -p` session that writes the briefing; it renders without any
+name, and a model's session that writes the briefing; it renders without any
 of these it cannot reach, and the page says so once.
 
 Every link the page writes is relative to it, so it opens wherever the page is
