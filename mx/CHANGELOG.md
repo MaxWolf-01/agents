@@ -1,3 +1,8 @@
+## 1.0.186
+
+- chore(license): agents moves from MIT to MITNC-1.0, the default for new repos
+  The LICENSE becomes MITNC-1.0, MIT terms for everyone except Anthropic, and carries the notices of the projects mx adapts skills from, two of which were missing. The project-setup skill gives new repos MITNC-1.0 in place of MIT, from a template in its assets.
+
 ## 1.0.185
 
 - Merges and releases go through a local queue per target branch
