@@ -380,18 +380,14 @@ def move(checkout: str, old: str, new: str, lock_wait: float) -> str:
 
 def gone(path: Path, deadline: float) -> bool:
     """Whether the path is gone by the deadline, a time.monotonic() value. Linux tells of its removal through inotify;
-    elsewhere the path is looked at every tenth of a second, the clock standing in for the event the platform lacks."""
-    if sys.platform != "linux":
+    where that is missing or refused (a host out of watches), the path is looked at every tenth of a second, the clock
+    standing in for the event."""
+    notices = watch(path.parent)
+    if notices < 0:
         while path.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
         return not path.exists()
-    libc = ctypes.CDLL(None, use_errno=True)
-    notices = libc.inotify_init1(os.O_CLOEXEC)
-    if notices < 0:
-        raise OSError(ctypes.get_errno(), "inotify_init1")
     try:
-        if libc.inotify_add_watch(notices, bytes(path.parent), IN_DELETE | IN_MOVED_FROM) < 0:
-            raise OSError(ctypes.get_errno(), f"inotify_add_watch {path.parent}")
         while path.exists():
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([notices], [], [], remaining)[0]:
@@ -400,6 +396,18 @@ def gone(path: Path, deadline: float) -> bool:
         return True
     finally:
         os.close(notices)
+
+
+def watch(directory: Path) -> int:
+    """An inotify descriptor that turns readable when a name in the directory is removed or renamed away, or -1."""
+    if sys.platform != "linux":
+        return -1
+    libc = ctypes.CDLL(None, use_errno=True)
+    notices = libc.inotify_init1(os.O_CLOEXEC)
+    if notices >= 0 and libc.inotify_add_watch(notices, bytes(directory), IN_DELETE | IN_MOVED_FROM) < 0:
+        os.close(notices)
+        return -1
+    return notices
 
 
 def default_check(tree: Path) -> str:
