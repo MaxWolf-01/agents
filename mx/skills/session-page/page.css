@@ -449,6 +449,11 @@ body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-to
   .card-dialog { padding: 0; }
   .d-card { min-height: 100%; border: 0; border-radius: 0; padding: 1rem; }
   .t-row .t-acts { opacity: 1; }
+  /* a row's words take the screen's width, its controls a line of their own under them */
+  .t-row, .t-row.art { grid-template-columns: 2.4rem minmax(0, 1fr) auto; row-gap: 0.2rem; }
+  .t-row .t-h { grid-column: 2 / 4; }
+  .t-row .t-acts { grid-column: 2; grid-row: 2; margin-left: -0.35rem; }
+  .t-row .t-pick { grid-column: 3; grid-row: 2; }
   .turn-log { display: inline-flex; padding: 0.25rem; margin-left: -0.3rem; border: 0; background: none; color: var(--muted); }
 }
 @media (max-width: 50rem) {
