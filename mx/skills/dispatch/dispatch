@@ -42,12 +42,14 @@
 #                 renders agent/diffviews/<slug>.html; a `done` retires the run.
 #                 An unmerged branch leaves the ticket in `review`, waiting for a
 #                 ruling; a merged one is found by its --no-ff merge commit.
-#                 --merge first lands each unmerged branch, here and in listed
-#                 repos with no `gh:` PR, through `mq`, <cmd> its check
-#                 in the code repo. Exit 1: a conflict or red check (repos
-#                 merged named), a ticket not in review, a page in the
-#                 way (named), an unread PR or one missing a commit, a tracker
-#                 refusal, an unretired run.
+#                 --merge first lands each unmerged branch through `mq`: here
+#                 into the branch out, <cmd> its check; in a listed repo with no
+#                 `gh:` PR into its own trunk or the parent ticket's branch,
+#                 whatever its checkout has out, its check the repo list's
+#                 `check`. Exit 1: a conflict or red check (repos merged
+#                 named), a ticket not in review, a listed repo with no local
+#                 branch to merge into, a page in the way (named), an unread PR
+#                 or one missing a commit, a tracker refusal, an unretired run.
 # accept <slug> [--verify <cmd>]
 #                 a childless ticket merges as with `review --merge` and must
 #                 land `done`; a parent and its children in `review` get `done`,
@@ -105,19 +107,25 @@ retire_trees() {
 # repo (from `listed`).
 repo_at() { case $1 in code) echo "$repo_root" ;; agent) echo "$agent_top" ;; *) echo "${listed_top[$1]-}" ;; esac; }
 base_at() { case $1 in code) echo "$base" ;; agent) echo "$agent_base" ;; *) echo "${listed_onto[$1]-}" ;; esac; }
-declare -A listed_top=() listed_onto=()
+# The local branch a merge made here lands on in the code repo or a listed one.
+into_at() { case $1 in code) echo "$base" ;; *) echo "${listed_into[$1]-}" ;; esac; }
+declare -A listed_top=() listed_onto=() listed_into=() listed_check=()
 
-# Fills `listed_top` and `listed_onto` for every repo `tracker repos` lists. The base is the parent
-# ticket's branch where the repo has one, else its trunk, local and origin's where both exist,
-# space-separated: a local merge lands on one, a PR's on the other.
+# Fills `listed_top`, `listed_onto`, `listed_into` and `listed_check` for every repo `tracker repos`
+# lists. The base is the parent ticket's branch where the repo has one, else its trunk, local and
+# origin's where both exist, space-separated: a local merge lands on one, a PR's on the other.
+# `listed_into` is the local branch of the two, which a merge made here lands on.
 listed() { # <parent slug, or nothing>
-    local list name path integration ref refs
+    local list name path integration check ref refs
     list=$("$tracker" repos) || exit 1
-    while IFS=$'\t' read -r name path integration; do
+    while IFS=$'\t' read -r name path integration check; do
         [ -n "$name" ] || continue
         listed_top[$name]=$path
+        listed_check[$name]=$check
+        listed_into[$name]=$integration
         if [ -n "$1" ] && git -C "$path" rev-parse -q --verify "refs/heads/$1" > /dev/null; then
             listed_onto[$name]=$1
+            listed_into[$name]=$1
             continue
         fi
         refs=
@@ -1060,14 +1068,16 @@ retirable() { # <slug> <host> <its parent ticket, or nothing> <the probe of its 
     done
 }
 
-# Lands <slug>'s unmerged ticket branches through `mq`, each into the branch out in its
-# repo: the code repo and each listed repo whose work is no `gh:` PR (merged on GitHub, which
-# `landed_round` reads). Each merge commit has the ticket's H1 as its subject and a `Ticket: <slug>`
-# trailer, by which the tracker finds the merge once the branch is gone. A ticket not in review or a
-# branch out that is not the base exits 1 before any merge; a conflict or a red check exits 1 and
-# names the repos already merged, which a second run leaves as they are.
+# Lands <slug>'s unmerged ticket branches through `mq`: the code repo's into the branch out here,
+# and that of each listed repo whose work is no `gh:` PR (merged on GitHub, which `landed_round`
+# reads) into the repo's own base (`listed_into`), whatever its checkout has out. Each merge commit
+# has the ticket's H1 as its subject and a `Ticket: <slug>` trailer, by which the tracker finds the
+# merge once the branch is gone. The code repo's check is the one given, a listed repo's the one the
+# repo list names, and mq's default where there is neither. A ticket not in review or a listed repo
+# with no local base exits 1 before any merge; a conflict or a red check exits 1 and names the repos
+# already merged, which a second run leaves as they are.
 merge_ticket() { # <slug> [<check cmd for the code repo>]
-    local id=$1 name top tip out url at named status rc so
+    local id=$1 name top tip out had url at named status rc so
     local -a repos=(code) todo=() merged=() check
     named=$(field "$id" repos)
     [ -z "$named" ] || listed "$(field "$id" parent)"
@@ -1084,23 +1094,27 @@ merge_ticket() { # <slug> [<check cmd for the code repo>]
         # The refusal `landed_round` would meet after the merge, met before the first one.
         status=$(field "$id" status)
         [ "$status" = review ] || die "$id is $status, not in review, so nothing is merged"
-        out=$(git -C "$top" branch --show-current)
-        [[ " $(base_at "$name") " == *" $out "* ]] ||
-            die "$name has $out out, not $(base_at "$name"), which ticket/$id merges into; nothing is merged"
+        out=$(into_at "$name")
+        git -C "$top" rev-parse -q --verify "refs/heads/$out" > /dev/null ||
+            die "$name has no branch $out of its own, which ticket/$id merges into, origin's being merged into on GitHub; nothing is merged"
         todo+=("$name")
     done
     for name in "${todo[@]}"; do
         top=$(repo_at "$name")
-        out=$(git -C "$top" branch --show-current)
+        out=$(into_at "$name")
+        had=$(git -C "$top" branch --show-current)
         check=()
-        [ "$name" != code ] || [ -z "${2:-}" ] || check=(--check "$2")
+        case $name in
+            code) [ -z "${2:-}" ] || check=(--check "$2") ;;
+            *) [ -z "${listed_check[$name]}" ] || check=(--check "${listed_check[$name]}") ;;
+        esac
         printf '%s\n\nTicket: %s\n' "$(field "$id" title)" "$id" |
             (cd "$top" && run "$mq" merge "ticket/$id" --into "$out" "${check[@]}")
         rc=$?
         so="nothing is merged"
         [ ${#merged[@]} -eq 0 ] || so="it is merged in ${merged[*]} alone, where \`git revert -m 1\` undoes it"
         case $rc in
-            0) [ "$(git -C "$top" branch --show-current)" = "$out" ] ||
+            0) [ "$had" != "$out" ] || [ "$(git -C "$top" branch --show-current)" = "$out" ] ||
                    die "ticket/$id is merged into $out in $name, whose checkout could not follow, as mq says above: catch it up, then run this again"
                merged+=("$name") ;;
             3) die "ticket/$id does not merge cleanly into $out in $name, so $so: \`dispatch push\`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\"" ;;
