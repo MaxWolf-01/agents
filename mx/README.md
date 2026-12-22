@@ -39,6 +39,7 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).
 - `session-page`: the session page of the session that runs it.
+- `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `render-lint`, `browsers`, `blind-test`: lint a rendered page, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).

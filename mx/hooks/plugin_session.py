@@ -1,7 +1,5 @@
 """A real `claude -p` session running this checkout's mx plugin, for the hooks' full-path checks."""
 
-import importlib.machinery
-import importlib.util
 import json
 import os
 import shutil
@@ -11,6 +9,8 @@ import uuid
 from pathlib import Path
 
 import pytest
+
+import base_harness
 
 MX = Path(__file__).resolve().parent.parent
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
@@ -78,14 +78,6 @@ def logged_job(tmp_path: Path) -> tuple[str, Path]:
     return f"{tmp_path / 'logged'}:{os.environ['PATH']}", log
 
 
-def claude_pane():
-    """claude-pane's module, to read an input box as the messages do."""
-    loader = importlib.machinery.SourceFileLoader("claude_pane", str(Path(shutil.which("job")).parent / "claude-pane"))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("claude_pane", loader))
-    loader.exec_module(module)
-    return module
-
-
 class Session:
     """An interactive Claude Code session in a pane of a tmux server of its own, typed into as its user would."""
 
@@ -93,9 +85,8 @@ class Session:
         self.cwd, self.jobs, self.flags = cwd, jobs, flags
         self.socket = f"jm-{uuid.uuid4().hex[:8]}"
         self.session = str(uuid.uuid4())
-        self.panes = claude_pane()
-        self.panes.tmux = lambda command, *args, given=None: subprocess.run(
-            ["tmux", "-L", self.socket, command, *args], input=given, capture_output=True, text=True, timeout=10)
+        self.panes = base_harness.terminal(CONFIG, lambda command, *args, given=None: subprocess.run(
+            ["tmux", "-L", self.socket, command, *args], input=given, capture_output=True, text=True, timeout=10))
         # What a session running these checks set for itself, its entrypoint (`sdk-cli` for `claude -p`) included,
         # stays out: the session started here is a terminal's.
         self.env = {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "CLAUDE_PID", "MX_SPAWNED", "TMUX",
@@ -136,13 +127,12 @@ class Session:
 
     def entry(self) -> dict | None:
         """Its process's entry in Claude Code's session registry."""
-        pid = int(self.tmux("display-message", "-p", "-t", self.pane, "#{pane_pid}"))
         for path in CONFIG.glob("sessions/*.json"):
             try:
                 entry = json.loads(path.read_text())
             except (OSError, ValueError):  # one written as it was read
                 continue
-            if entry.get("pid") and self.panes.descends(int(entry["pid"]), pid):
+            if entry.get("pid") and self.panes.holds(self.pane, int(entry["pid"])):
                 return entry
         return None
 
