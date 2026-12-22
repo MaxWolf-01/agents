@@ -86,7 +86,8 @@ runners=("Bash(make test)" "Bash(make check)"
          "Bash(nix develop -c make test)" "Bash(nix develop -c make check)"
          "Bash(uv run *)" "Bash(uvx *)" "Bash(pytest)" "Bash(pytest *)"
          "Bash(npm test)" "Bash(npm test *)" "Bash(node --test *)"
-         "Bash(cargo test)" "Bash(cargo test *)" "Bash(go test)" "Bash(go test *)")
+         "Bash(cargo test)" "Bash(cargo test *)" "Bash(go test)" "Bash(go test *)"
+         "Bash(bash tests/*)" "Bash(./tests/*)")
 
 # The same list as the Tests reviewer's prompt reads it, so the commands it
 # reaches for are ones it may run.
