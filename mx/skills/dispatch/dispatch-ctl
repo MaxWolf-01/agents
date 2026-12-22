@@ -10,7 +10,9 @@
 #                 worktree up, updates claude, and starts the worker in the
 #                 tmux session dispatch-<repo>-<slug> on `dispatch prompt`'s
 #                 message. --cpu-weight, 100 to 10000, weighs the worker
-#                 among its user's workers. A --repo sits at <place> inside
+#                 among its user's workers. The worker's own tmux commands,
+#                 its `job`s among them, reach a server of the ticket's own,
+#                 on the TMUX_TMPDIR this prints. A --repo sits at <place> inside
 #                 the worktree, or beside it as <name>-<slug> when <place> is
 #                 empty. Exit 1: no mx plugin here, the setup failed (its tail
 #                 printed), the run still runs, or a listed repo this spawn
@@ -31,10 +33,11 @@
 # log <slug> [lines]
 #                 the status line and the worklog's last lines, default 20.
 # cleanup <slug> [--force]
-#                 kills the pane and the worker's `job`s, removes the ticket's
-#                 worktrees and bare-repo branches, forgets the run. Exit 1,
-#                 nothing touched: the worktree holds a repo no spawn cut or
-#                 an uncommitted change; --force deletes them.
+#                 kills the pane, the worker's tmux server and its `job`s,
+#                 removes the ticket's worktrees and bare-repo branches,
+#                 forgets the run. Exit 1, nothing touched: the worktree holds
+#                 a repo no spawn cut or an uncommitted change; --force
+#                 deletes them.
 # init, bare      staging, which `dispatch` runs.
 # A host needs git, tmux and jq; init also curl, and spawn a logged-in claude.
 #
@@ -104,6 +107,10 @@ names() {
     # Staged by `dispatch` each round: the message, and the context the worker reads as $DISPATCH_CONTEXT.
     prompt=$here/prompt-$slug.md
     context=$here/context-$slug.md
+    # Short, since a socket path over about a hundred bytes is refused.
+    tmux_dir=${TMUX_TMPDIR:-/tmp}/dispatch-$(printf %s "$here/$name" | sha1sum | cut -c1-12)
+    # What puts a command on the ticket's own tmux server: $TMUX beats TMUX_TMPDIR.
+    own_tmux=(env -u TMUX -u TMUX_PANE "TMUX_TMPDIR=$tmux_dir")
 }
 
 # Sets `run_id`, `run_runner` (the runner that run was started with) and `run_effort` (the effort it
@@ -338,12 +345,17 @@ spawn() {
     run_id=$name-$(date +%s)
     while [ -e "$here/$run_id.log" ] || [ -e "$here/$run_id.status" ]; do run_id=$name-$((${run_id##*-} + 1)); done
 
+    # Started here, since a server the worker started would end with its attempt's scope, and a job on
+    # it with it. exit-empty off keeps it up between jobs.
+    mkdir -p "$tmux_dir" && run "${own_tmux[@]}" tmux start-server \; set-option -s exit-empty off ||
+        die "could not start the worker's own tmux server under $tmux_dir"
+
     # A shell the runner is typed into, so the session outlives the worker and keeps its scrollback.
     tmux has-session -t "=$name:" 2>/dev/null || run tmux new-session -d -s "$name" -c "$worktree"
     # The pane has the tmux server's environment, not ours, so what the worker needs goes on the
     # line. `=` makes tmux match the session name exactly, never another worker's by prefix; the
     # trailing `:` keeps a `.` in the name from being read as a window separator.
-    run tmux send-keys -t "=$name:" -l "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context bash $runner $prompt $slug $model $run_id $session_id"
+    run tmux send-keys -t "=$name:" -l "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context ${own_tmux[*]} bash $runner $prompt $slug $model $run_id $session_id"
     run tmux send-keys -t "=$name:" Enter
 
     # The runner signals the channel named by its run id once its log is there; no log means the
@@ -517,6 +529,10 @@ move each out of the worktree, or commit it and \`dispatch fetch $slug\`, then c
         awk -F'\t' -v n="$name" '$1 == n { print $2 }' "$manifest" | while read -r run_id; do
             systemctl --user stop "$run_id-a*.scope" 2> /dev/null
         done
+    fi
+    if [ -d "$tmux_dir" ]; then
+        run "${own_tmux[@]}" tmux kill-server
+        rm -rf "$tmux_dir"
     fi
     if [ -f "$manifest" ]; then
         ( flock 9

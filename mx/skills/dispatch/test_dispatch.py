@@ -371,6 +371,15 @@ def ended(toy: Path, done: Callable[[], T | None]) -> T:
     return found
 
 
+def waited_on(at: Path, pattern: str) -> None:
+    """Returns once a file in `at` matches `pattern`, and fails the check after 30 s without one."""
+    for _ in range(60):
+        if list(at.glob(pattern)):
+            return
+        time.sleep(0.5)
+    pytest.fail(f"no {pattern} in {at} after 30s")
+
+
 def status_of(toy: Path, slug: str) -> str:
     """The ticket's status, read from history once `tracker retire` has taken it out."""
     return tracker.tracker_of(tracker.tracker_root(toy)).found(slug).status
@@ -3392,6 +3401,27 @@ def test_push_runs_no_pre_push_hook_of_the_repo_it_pushes_from(toy: Path, staged
     assert pushed.returncode == 0, pushed.stderr
     assert git(remote / "repos" / "dispatch" / "lamp.git", "rev-parse", "main") == git(toy, "rev-parse", "main")
     assert not ran.exists(), "dispatch push ran the repo's pre-push hook"
+
+
+@pytest.mark.full_path
+def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path, staged: Path) -> None:
+    """A worker's `tmux kill-server` once took down its host's default server and every worker on it.
+    The one here names no socket, and runs from the real runner's `claude`; its own session and another
+    worker's stay up, and the run ends with a status line."""
+    shutil.copy(SKILL / "run-worker.sh", staged.parent / "run-worker.sh")
+    run(toy, "claim", "warm-preset")
+    env = environment(toy)
+    killed = toy.parent / "killed"
+    (toy.parent / "bin" / "claude").write_text(
+        f'#!/bin/sh\ncase " $* " in *" -p "*) tmux kill-server; echo $? >> "{killed}"\n'
+        '  echo \'{"type": "result", "subtype": "success"}\' ;; esac\n')
+    subprocess.run(["tmux", "new-session", "-d", "-s", "another-worker", "sleep 600"], env=env, check=True)
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
+    waited_on(toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main", "*.status")
+
+    assert killed.read_text().split()[0] == "0", "the worker's kill-server found a server to kill"
+    sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env)
+    assert sorted(sessions.stdout.split()) == ["another-worker", "dispatch-lamp-warm-preset"], sessions.stderr
 
 
 @pytest.mark.full_path
