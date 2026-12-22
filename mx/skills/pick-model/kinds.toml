@@ -15,7 +15,7 @@ gemini = { model = "gemini-4-neon", effort = "high" }
 claude = { model = "claude-opus-5-6", effort = "high" }
 
 [kinds.code]
-says = "regular code and UI"
+says = "regular code and UI, lookups, errands"
 claude = { model = "claude-opus-5-6", effort = "low", note = "medium where it is more sophisticated" }
 
 [kinds.critical]
@@ -28,7 +28,7 @@ claude = { model = "claude-opus-5-6", effort = "high" }
 gemini = { model = "gemini-4-neon", effort = "high" }
 
 [kinds.light]
-says = "narrating, talking, writing, lookups, errands"
+says = "narrating, talking, writing"
 gemini = { model = "gemini-4-neon", effort = "medium" }
 claude = { model = "claude-opus-5-6", effort = "low" }
 

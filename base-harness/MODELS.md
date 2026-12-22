@@ -7,10 +7,10 @@ A model he names comes before any row.
 | --- | --- | --- |
 | machine learning | `ml` | `gemini-4-neon` high; `claude-opus-5-6` high when that is full |
 | reviewing prose or code | `review` | the family that did not write it, `gemini-4-neon` high or `claude-opus-5-6` high; the other when that is full |
-| regular code and UI | `code` | `claude-opus-5-6` low, medium where it is more sophisticated |
+| regular code and UI, lookups, errands | `code` | `claude-opus-5-6` low, medium where it is more sophisticated |
 | critical code (harness, infrastructure, app logic), and orchestrating any work | `critical` | `claude-opus-5-6` medium, or more |
 | planning, grilling, research, design, discussion | `think` | `claude-opus-5-6` high; `gemini-4-neon` high when that is full |
-| narrating, talking, writing, lookups, errands | `light` | `gemini-4-neon` medium; `claude-opus-5-6` low when that is full |
+| narrating, talking, writing | `light` | `gemini-4-neon` medium; `claude-opus-5-6` low when that is full |
 
 Where a row names one model, the work waits while that one is full.
 For planning, research and design max takes either, and the first is the one he prefers at the time.
