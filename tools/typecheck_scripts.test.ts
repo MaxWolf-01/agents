@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 
 const TSCONFIG = JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: "preserve", allowImportingTsExtensions: true, types: [] }, include: ["bin"] });
-const LIB = "export const half = (n: number) => n / 2;\n";
+const PROJECT = { "tsconfig.json": TSCONFIG, "lib/half.ts": "export const half = (n: number) => n / 2;\n" };
 
 function check(files: Record<string, string>) {
   const root = mkdtempSync(`${tmpdir()}/typecheck-scripts-`);
   try {
-    for (const [name, text] of Object.entries({ "tsconfig.json": TSCONFIG, "lib/half.ts": LIB, ...files })) {
+    for (const [name, text] of Object.entries(files)) {
       mkdirSync(dirname(`${root}/${name}`), { recursive: true });
       writeFileSync(`${root}/${name}`, text);
     }
@@ -23,6 +23,7 @@ function check(files: Record<string, string>) {
 
 test("a type error in a bun script with no extension is reported at the script's own path and line", () => {
   const { status, stdout } = check({
+    ...PROJECT,
     "bin/broken": '#!/usr/bin/env bun\nimport { half } from "../lib/half.ts";\nconst é = "é"; half("four");\n',
     "bin/sound": '#!/usr/bin/env bun\nimport { half } from "../lib/half.ts";\nhalf(4);\n',
   });
@@ -32,6 +33,7 @@ test("a type error in a bun script with no extension is reported at the script's
 
 test("a project without an error passes, and names the scripts and .ts files it read and no other file", () => {
   const { status, stdout, stderr } = check({
+    ...PROJECT,
     "bin/greet": '#!/usr/bin/env -S bun --silent\nimport { half } from "../lib/half.ts";\nhalf(4);\n',
     "bin/plain.ts": "export const n: number = 1;\n",
     "bin/other": "#!/usr/bin/env bash\necho bundle\n",
@@ -39,4 +41,10 @@ test("a project without an error passes, and names the scripts and .ts files it 
   expect(stderr).toBe("0 errors in 2 files: bin/plain.ts, bin/greet\n");
   expect(stdout).toBe("");
   expect(status).toBe(0);
+});
+
+test("a directory with no tsconfig.json is refused by name", () => {
+  const { status, stderr } = check({ "bin/greet": "#!/usr/bin/env bun\n" });
+  expect(stderr).toMatch(/no \/.*\/tsconfig\.json; DIR is the directory that holds one/);
+  expect(status).toBe(2);
 });

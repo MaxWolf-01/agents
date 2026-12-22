@@ -60,6 +60,7 @@ test("a flag answers to its short letter, letters bundle, and the last of a bund
 test("positionals are taken in the order written, a rest field takes what is left, and -- ends the flags", async () => {
   expect(await given(["new", "--priority", "1", "one", "two"])).toMatchObject({ slug: "one", after: "two" });
   expect(await given(["check", "a.md", "--", "--odd-name.md", "-"])).toEqual({ paths: ["a.md", "--odd-name.md", "-"] });
+  expect(await given(["check", "--", "--plain", "--help"])).toEqual({ paths: ["--plain", "--help"] });
   expect(await given(["check", "-5", "a.md"])).toEqual({ paths: ["-5", "a.md"] });
   expect(await given(["new", "x", "--priority", "1", "--weeks", "-3"])).toMatchObject({ weeks: -3 });
 });
@@ -70,6 +71,8 @@ test("a command line that cannot be read exits 2 with every reason on stderr and
     [["new", "--priority", "1"], "tracker new: missing SLUG"],
     [["new", "x", "--priority", "7"], 'tracker new: --priority: expected one of 1, 2, 3; got "7"'],
     [["new", "x", "--priority", "1", "--weeks", "soon"], '--weeks: expected an integer; got "soon"'],
+    [["new", "x", "--priority", "1", "--weeks="], '--weeks: expected an integer; got ""'],
+    [["new", "x", "--priority", "1", "--no-weeks", "3"], "unknown flag --no-weeks"],
     [["new", "x", "--priority", "1", "--width", "3"], '--width: expected an even number; got "3"'],
     [["new", "x", "--priorty", "1"], "unknown flag --priorty; did you mean --priority?"],
     [["new", "x", "--priority"], "--priority takes a value: {1,2,3}"],
