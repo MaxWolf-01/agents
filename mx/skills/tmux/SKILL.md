@@ -44,4 +44,4 @@ Wait on a remote job with `job` on that host, read over ssh. Never `tmux wait-fo
 ## Attaching
 
 Give the user the command, not the session name: `tmux attach -t job-<name>`, `tmux attach -t <session>` for a pane you made yourself, or `ssh host -t "tmux attach -t <session>"` for either on a remote host.
-A dispatched worker's sessions are on its ticket's own server: there the command is `env -u TMUX TMUX_TMPDIR=<the worker's> tmux attach -t <session>`.
+A dispatched worker's jobs attach the same way; a session it made with tmux itself is on a server of its own: `env -u TMUX TMUX_TMPDIR=<the worker's> tmux attach -t <session>`.

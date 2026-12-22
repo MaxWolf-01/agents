@@ -338,7 +338,9 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
     # The dispatcher's own .envrc may set it; a check that wants an account passes one.
     if "DISPATCH_ACCOUNT" not in extra:
         env.pop("DISPATCH_ACCOUNT", None)
-    env.pop("TMUX", None)  # names the server of the pane pytest runs in, which beats TMUX_TMPDIR
+    # Each names the server of the pane pytest runs in, and beats TMUX_TMPDIR: tmux's, and a worker's `job`'s.
+    env.pop("TMUX", None)
+    env.pop("JOB_TMUX_SOCKET", None)
     return env
 
 
@@ -3399,14 +3401,16 @@ def test_push_runs_no_pre_push_hook_of_the_repo_it_pushes_from(toy: Path, staged
 @pytest.mark.full_path
 def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path, staged: Path) -> None:
     """A worker's `tmux kill-server` once took down its host's default server and every worker on it.
-    The one here names no socket, and runs from the real runner's `claude`; its own session and another
-    worker's stay up, and the run ends with a status line."""
+    The one here names no socket, and runs from the real runner's `claude`; its own session, another
+    worker's and the job it started where `job` is told to stay up, on the server the user attaches to."""
     shutil.copy(SKILL / "run-worker.sh", staged.parent / "run-worker.sh")
     run(toy, "claim", "warm-preset")
     env = environment(toy)
     killed = toy.parent / "killed"
     (toy.parent / "bin" / "claude").write_text(
-        f'#!/bin/sh\ncase " $* " in *" -p "*) tmux kill-server; echo $? >> "{killed}"\n'
+        f'#!/bin/sh\ncase " $* " in *" -p "*) \n'
+        '  tmux -S "$JOB_TMUX_SOCKET" new-session -d -s job-build "sleep 600"\n'
+        f'  tmux new-session -d -s its-own "sleep 600"; tmux kill-server; echo $? >> "{killed}"\n'
         '  echo \'{"type": "result", "subtype": "success"}\' ;; esac\n')
     subprocess.run(["tmux", "new-session", "-d", "-s", "another-worker", "sleep 600"], env=env, check=True)
     assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
@@ -3414,7 +3418,7 @@ def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path
 
     assert killed.read_text().split()[0] == "0", "the worker's kill-server found a server to kill"
     sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env)
-    assert sorted(sessions.stdout.split()) == ["another-worker", "dispatch-lamp-warm-preset"], sessions.stderr
+    assert sorted(sessions.stdout.split()) == ["another-worker", "dispatch-lamp-warm-preset", "job-build"], sessions.stderr
 
 
 @pytest.mark.full_path

@@ -72,7 +72,7 @@ def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str
     """
     sockets = Path("/tmp") / f"dispatch-ps-check-{hashlib.sha1(str(tmp_path).encode()).hexdigest()[:12]}"
     sockets.mkdir()
-    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "JOB_TMUX_SOCKET")}
     env["TMUX_TMPDIR"] = str(sockets)
     env["JOB_STATE_DIR"] = str(tmp_path / "jobs")
     (tmp_path / "zdotdir").mkdir()

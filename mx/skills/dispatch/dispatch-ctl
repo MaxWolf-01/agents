@@ -342,25 +342,23 @@ spawn() {
     run_id=$name-$(date +%s)
     while [ -e "$here/$run_id.log" ] || [ -e "$here/$run_id.status" ]; do run_id=$name-$((${run_id##*-} + 1)); done
 
-    # Started here, since a server the worker started would end with its attempt's scope, and a job on
-    # it with it. exit-empty off keeps it up between jobs.
+    # Where the worker's own tmux commands go, so that a `kill-server` of its ends no other worker:
+    # $TMUX beats TMUX_TMPDIR, and unset alone it leaves tmux the host's default server.
     tmux_dir=$(cat "$tmux_record" 2> /dev/null)
     if [ ! -d "$tmux_dir" ]; then
         # Not in the scratch dir, since a socket path over about a hundred bytes is refused.
         tmux_dir=$(mktemp -d "${TMUX_TMPDIR:-/tmp}/dispatch-XXXXXX") || die "no directory for the worker's own tmux server"
         echo "$tmux_dir" > "$tmux_record"
     fi
-    # $TMUX beats TMUX_TMPDIR.
-    own_tmux=(env -u TMUX -u TMUX_PANE "TMUX_TMPDIR=$tmux_dir")
-    run "${own_tmux[@]}" tmux start-server \; set-option -s exit-empty off ||
-        die "could not start the worker's own tmux server under $tmux_dir"
 
     # A shell the runner is typed into, so the session outlives the worker and keeps its scrollback.
     tmux has-session -t "=$name:" 2>/dev/null || run tmux new-session -d -s "$name" -c "$worktree"
+    # The server this pane is on, where `job` starts the worker's jobs, for the user to find and attach to.
+    job_socket=$(tmux display-message -p -t "=$name:" '#{socket_path}')
     # The pane has the tmux server's environment, not ours, so what the worker needs goes on the
     # line. `=` makes tmux match the session name exactly, never another worker's by prefix; the
     # trailing `:` keeps a `.` in the name from being read as a window separator.
-    run tmux send-keys -t "=$name:" -l "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context ${own_tmux[*]} bash $runner $prompt $slug $model $run_id $session_id"
+    run tmux send-keys -t "=$name:" -l "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context JOB_TMUX_SOCKET=$job_socket TMUX_TMPDIR=$tmux_dir env -u TMUX -u TMUX_PANE bash $runner $prompt $slug $model $run_id $session_id"
     run tmux send-keys -t "=$name:" Enter
 
     # The runner signals the channel named by its run id once its log is there; no log means the
@@ -539,7 +537,8 @@ move each out of the worktree, or commit it and \`dispatch fetch $slug\`, then c
     fi
     if [ -f "$tmux_record" ]; then
         tmux_dir=$(cat "$tmux_record")
-        run tmux -S "$tmux_dir/tmux-$(id -u)/default" kill-server
+        # One a worker left on a host whose attempts run in no scope (run-worker.sh).
+        tmux -S "$tmux_dir/tmux-$(id -u)/default" kill-server 2> /dev/null
         rm -rf "$tmux_dir" "$tmux_record"
     fi
     if [ -f "$manifest" ]; then
