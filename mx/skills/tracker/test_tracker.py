@@ -11,7 +11,10 @@ transcribed here rather than imported, so a rule the command reads differently f
 
 Under "properties" at the end sit the executable Properties of
 `agent/tickets/ticket-file-contract.md`, P1 to P4 and P6, and P2 and P3 of
-`agent/tickets/speculative-first.md`; those tickets are their oracle. Under "listed repos" near
+`agent/tickets/speculative-first.md`; those tickets are their oracle. The speculative-first ones
+enter at the rules the commands call, which read their branches from a commit graph in memory
+(`commit_graph`, held to git's answers under "the history"), and the command line runs one case
+of each on a real repo. Under "listed repos" near
 the end sit P2 and P6 of `agent/tickets/tickets-land-in-listed-repos.md`, and under "landing", last,
 what a merge gives a ticket through `land` and `accept`. The corpus beside this file is the
 board-orients feature converted to the one-ticket model by hand: real ticket files, the shapes their
@@ -24,15 +27,18 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import textwrap
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
+import commit_graph
+import dispatch
 import in_step
 import tracker as tr
 
@@ -82,14 +88,19 @@ def run(at: Path, *argv: str, given: str = "") -> Run:
 
 
 def ticket(tickets: Path, slug: str, body: str = "", **meta: object) -> Path:
-    """A ticket file the tracker's rules accept, with `meta` on its frontmatter and `body` under its
-    brief. The frontmatter is written the way `/mx:tracker` writes one, not the way the command does."""
+    """A ticket file the tracker's rules accept, written as `ticket_text` has it."""
+    path = tickets / f"{slug}.md"
+    path.write_text(ticket_text(slug, body, **meta))
+    return path
+
+
+def ticket_text(slug: str, body: str = "", **meta: object) -> str:
+    """A ticket file's text, with `meta` on its frontmatter and `body` under its brief. The
+    frontmatter is written the way `/mx:tracker` writes one, not the way the command does."""
     declared = {"status": "open", "priority": 1, "size": "M", **meta}
     written = "---\n" + "".join(f"{key}: {value}\n" for key, value in declared.items() if value is not None) + "---\n"
     written += f"\n# {slug.replace('-', ' ').capitalize()}\n\n## Brief\n\nWhat {slug} is, cold.\n"
-    path = tickets / f"{slug}.md"
-    path.write_text(written + (f"\n{body.strip()}\n" if body.strip() else ""))
-    return path
+    return written + (f"\n{body.strip()}\n" if body.strip() else "")
 
 
 def line_of(path: Path, words: str) -> int:
@@ -1100,6 +1111,121 @@ def test_the_corpus_reads_as_one_tree(corpus: Path) -> None:
     assert read["board-orients-workflow"]["criteria"][0]["cites"] == ["board-orients#P1"]
 
 
+# ---- the history -----------------------------------------------------------
+# The in-memory commit graphs the properties below hand the rules, held to what git answers for the
+# same graph: drawn once, built as a repo with `git fast-import` and as a `commit_graph.Repo`, and
+# asked every question of the tracker's History on both.
+
+SUBJECTS = ("built", "Merge branch 'ticket/lamp'", "Merge pull request #7 from owner/feature/one-flow")
+BRANCHES = ("refs/heads/main", "refs/heads/one-flow", "refs/heads/ticket/lamp", "refs/remotes/origin/main")
+
+
+@dataclass(frozen=True)
+class Drawn:
+    """A commit graph as data: each commit's parents by index, subject and `Ticket:` trailers; the
+    commit each branch points at; the branch out."""
+
+    commits: tuple[tuple[tuple[int, ...], str, tuple[str, ...]], ...]
+    refs: dict[str, int]
+    head: str
+
+
+@st.composite
+def graphs(draw: st.DrawFn) -> Drawn:
+    """Graphs with merges, octopus ones among them, unrelated roots, and branches on any commit."""
+    commits = []
+    for n in range(draw(st.integers(min_value=1, max_value=7))):
+        root = n == 0 or draw(st.integers(min_value=0, max_value=5)) == 0
+        parents = () if root else tuple(draw(st.lists(st.integers(0, n - 1), min_size=1, max_size=3, unique=True)))
+        tickets = tuple(draw(st.lists(st.sampled_from(["lamp", "one-flow"]), max_size=2, unique=True)))
+        commits.append((parents, draw(st.sampled_from(SUBJECTS)), tickets))
+    at = st.integers(0, len(commits) - 1)
+    refs = {"refs/heads/main": draw(at), **draw(st.dictionaries(st.sampled_from(BRANCHES[1:]), at))}
+    head = draw(st.sampled_from(sorted(ref.removeprefix("refs/heads/") for ref in refs if ref.startswith("refs/heads/"))))
+    return Drawn(tuple(commits), refs, head)
+
+
+def in_git(at: Path, drawn: Drawn) -> list[str]:
+    """The drawn graph as a git repo at `at`, a new one or one whose branches it replaces, and the
+    drawn commits' shas in order. Every commit carries the empty tree, and sits on a ref of its own
+    under `refs/drawn/`, which no question of the History reads; each is dated by its index, so two
+    commits of one content are two commits, as they are in memory."""
+    initialised(at)
+    stream = ""
+    for n, (parents, subject, tickets) in enumerate(drawn.commits):
+        message = subject + ("\n\n" + "".join(f"Ticket: {one}\n" for one in tickets) if tickets else "\n")
+        stream += f"commit refs/drawn/{n}\nmark :{n + 1}\ncommitter c <c@example.com> {n} +0000\n"
+        stream += f"data {len(message.encode())}\n{message}\n"
+        stream += "".join(f"{'from' if k == 0 else 'merge'} :{one + 1}\n" for k, one in enumerate(parents))
+    for ref, n in drawn.refs.items():
+        stream += f"reset {ref}\nfrom :{n + 1}\n\n"
+    marks = at / "marks"
+    done = subprocess.run(["git", "-C", str(at), "fast-import", "--quiet", "--force", f"--export-marks={marks}"],
+                          input=stream, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    git(at, "symbolic-ref", "HEAD", f"refs/heads/{drawn.head}")
+    by_mark = dict(line.split() for line in marks.read_text().splitlines())
+    return [by_mark[f":{n + 1}"] for n in range(len(drawn.commits))]
+
+
+def in_memory(drawn: Drawn) -> tuple[commit_graph.Repo, list[str]]:
+    repo, shas = commit_graph.Repo(head=drawn.head), []
+    for parents, subject, tickets in drawn.commits:
+        shas.append(repo.commit(subject, *(shas[one] for one in parents), tickets=tickets))
+    repo.refs = {ref: shas[n] for ref, n in drawn.refs.items()}
+    return repo, shas
+
+
+NAMES = st.one_of(st.integers(0, 6), st.sampled_from(["main", "one-flow", "ticket/lamp", "origin/main", "refs/heads/main", "gone"]))
+
+
+# A merge whose second parent carries a merge of its own, off main's first-parent line, and an
+# octopus merge: what a first-parent walk tells from a walk of every parent.
+SIDE_MERGED = Drawn((((), "built", ()), ((0,), "built", ()), ((0, 1), SUBJECTS[2], ("one-flow",)),
+                     ((0,), "built", ()), ((3, 2), SUBJECTS[1], ("lamp",)), ((4, 1, 3), SUBJECTS[1], ())),
+                    {"refs/heads/main": 5, "refs/heads/one-flow": 2}, "main")
+# A criss-cross: 3 and 4 each merge 1 and 2, so the two have two best common ancestors.
+CRISS_CROSS = Drawn((((), "built", ()), ((0,), "built", ()), ((0,), "built", ()),
+                     ((1, 2), SUBJECTS[1], ()), ((2, 1), SUBJECTS[2], ())),
+                    {"refs/heads/main": 3, "refs/heads/one-flow": 4}, "one-flow")
+
+
+@given(drawn=graphs(), pairs=st.lists(st.tuples(NAMES, NAMES), min_size=1, max_size=6),
+       bases=st.lists(st.lists(NAMES, min_size=2, max_size=3), min_size=1, max_size=3))
+@example(drawn=SIDE_MERGED, pairs=[(2, 5), (3, "one-flow")], bases=[["main", "one-flow"]])
+@example(drawn=CRISS_CROSS, pairs=[(1, "main"), ("one-flow", "main")], bases=[["main", "one-flow"], [3, 4]])
+@settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
+def test_the_in_memory_history_answers_every_question_as_git_does(
+    tmp_path_factory: pytest.TempPathFactory, drawn: Drawn, pairs: list[tuple[object, object]], bases: list[list[object]]
+) -> None:
+    """A name is a commit, by index, or a branch's, which may name nothing; each side is asked with
+    its own sha for a commit, and its answers are read back as indices."""
+    top = tmp_path_factory.mktemp("drawn")
+    real, real_shas = tr.GIT, in_git(top, drawn)
+    repo, shas = in_memory(drawn)
+    fake = commit_graph.Graphs({top: repo})
+    named = lambda one, by: by[one] if isinstance(one, int) and one < len(by) else str(one) if not isinstance(one, int) else "f" * 40  # noqa: E731
+    back = {**{sha: n for n, sha in enumerate(real_shas)}, **{sha: n for n, sha in enumerate(shas)}}
+    index = lambda sha: back.get(sha, sha)  # noqa: E731
+
+    assert fake.head(top) == real.head(top)
+    assert {ref: index(sha) for ref, sha in fake.refs(top).items()} == {ref: index(sha) for ref, sha in real.refs(top).items()}
+    for one, other in pairs:
+        assert fake.reached(top, named(one, shas), named(other, shas)) == real.reached(top, named(one, real_shas), named(other, real_shas)), (one, other)
+    for asked in bases:
+        said = real.merge_base(top, *(named(one, real_shas) for one in asked))
+        best = repo.best_bases(*(named(one, shas) for one in asked))
+        assert (index(said) if said else None) in ({index(one) for one in best} or {None}), asked
+        answered = fake.merge_base(top, *(named(one, shas) for one in asked))
+        assert (index(answered) if answered else None) in ({index(one) for one in best} or {None}), asked
+    for name in ("main", "one-flow", "origin/main", "gone"):
+        assert [([index(one) for one in merge.parents], merge.subject, merge.tickets) for merge in fake.merges(top, name)] == \
+               [([index(one) for one in merge.parents], merge.subject, merge.tickets) for merge in real.merges(top, name)], name
+    for n in range(len(shas)):
+        assert fake.has_commit(top, shas[n][:12]) and real.has_commit(top, real_shas[n][:12])
+    assert not fake.has_commit(top, "f" * 40) and not real.has_commit(top, "f" * 40)
+
+
 # ---- properties ------------------------------------------------------------
 # The executable Properties of agent/tickets/ticket-file-contract.md, at the one seam that ticket
 # names: the command line. P5 is reviewed, not executable, and is not here. P7's flow half is at
@@ -1236,28 +1362,18 @@ def test_p2_no_script_under_the_plugin_parses_a_ticket_file_itself(repo: Path) -
     )
 
 
-def staged_on_a_worker_host(cwd: Path) -> list[Path]:
-    """The files `dispatch` copies to a worker host, as its own `stage` lists them: the script is
-    sourced for its functions, what would reach a host (`on_host`, `run`) is stubbed, and the copy
-    puts what it was handed in `cwd`, the adapters unpacked, and ends the run, before anything that needs a real checkout. A local
-    host and a remote one are handed the same list."""
-    said = subprocess.run(
-        ["bash", "-c", 'source "$0" >/dev/null; set +u; run() { :; }; on_host() { :; }; '
-         'copy_to() { cp "${@:3}" . && tar -xf adapters.tar && rm adapters.tar; exit; }; stage local', PLUGIN / "skills" / "dispatch" / "dispatch"],
-        cwd=cwd, capture_output=True, text=True,
-    )
-    assert said.returncode == 0, said.stderr
-    return [path for path in cwd.rglob("*") if path.is_file()]
-
-
 def test_p7_no_file_a_worker_host_holds_reads_or_writes_a_ticket(tmp_path: Path) -> None:
     """`ticket-file-contract#P7` at the source: a worker is handed its ticket's context in its
     prompt, so nothing `dispatch` stages on a worker host invokes the one command that reads a
     ticket file, nor is that command among them. The tracker's commit hook travels too, as the
     worktree's guard against a ticket file committed there; it runs only a tracker the host has
     installed, and none is staged."""
-    staged = staged_on_a_worker_host(tmp_path)
-    assert {"dispatch-ctl", "run-worker.sh", "worker-prompt.md"} <= {path.name for path in staged}, staged
+    listed = dispatch.staged_files(tmp_path)
+    with tarfile.open(tmp_path / "adapters.tar") as adapters:
+        adapters.extractall(tmp_path / "unpacked", filter="data")
+    staged = [*(path for path in listed if path.name != "adapters.tar"),
+              *(path for path in (tmp_path / "unpacked").rglob("*") if path.is_file())]
+    assert {"dispatch-ctl", "run-worker.sh", "worker-prompt.md", "claude_worker.sh", "agy_worker.sh"} <= {path.name for path in staged}, staged
     invokes = re.compile(r"\$\{?tracker\b|tracker\.py")
     holding = {path.name: invokes.findall(path.read_text()) for path in staged if path.name != "pre-commit"}
     assert not any(holding.values()), f"a reader of a ticket file on a worker host: {holding}"
@@ -1465,45 +1581,72 @@ def leaves(draw: st.DrawFn, statuses: tuple[str, ...]) -> list[Leaf]:
     return drawn
 
 
-def grown(repo: Path, tickets: Path, tree: list[Leaf], parent: str, up: bool, nested: bool = False,
-          where: str = "main") -> None:
-    """The tree on the tracker and in git, from an emptied tracker and main back at its first commit,
-    checked out at `where`. `up` is the parent's branch merged into the branch above it. Every commit
-    carries main's one tree, so no branch moves a file under the working tree."""
-    git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
-    for ref in git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/ticket/", "refs/heads/one-flow",
-                   "refs/heads/whole-flow", "refs/heads/other-flow").split():
-        git(repo, "update-ref", "-d", ref)
-    first = git(repo, "rev-list", "--max-parents=0", "HEAD").strip()
-    git(repo, "update-ref", "refs/heads/main", first)
-    built = lambda what, *parents: git(  # noqa: E731
-        repo, "commit-tree", f"{first}^{{tree}}", *(arg for sha in parents for arg in ("-p", sha)), "-m", what
-    ).strip()
+def tree_texts(tickets: Path, tree: list[Leaf], parent: str, nested: bool = False) -> dict[Path, str]:
+    """The tree's ticket files and `other-flow`'s, by path: the parent `one-flow` at status
+    `parent`, a child of `whole-flow` where `nested`."""
+    texts = {tickets / "other-flow.md": ticket_text("other-flow", status="claimed"),
+             tickets / "other-flow-0.md": ticket_text("other-flow-0", status="review", parent="other-flow")}
+    if nested:
+        texts[tickets / "whole-flow.md"] = ticket_text("whole-flow", status="claimed")
+    texts[tickets / "one-flow.md"] = ticket_text("one-flow", status=parent, parent="whole-flow" if nested else None)
+    for leaf in tree:
+        texts[tickets / f"{leaf.slug}.md"] = ticket_text(
+            leaf.slug, status=leaf.status, parent="one-flow",
+            **{"blocked-by": f"[{', '.join(leaf.blocked_by)}]" if leaf.blocked_by else None})
+    return texts
 
+
+def tree_graph(tree: list[Leaf], up: bool, nested: bool = False, where: str = "main") -> Drawn:
+    """The tree's branches, checked out at `where`. `up` is the parent's branch merged into the
+    branch above it."""
+    commits: list[tuple[tuple[int, ...], str, tuple[str, ...]]] = []
+    def built(subject: str, *parents: int) -> int:
+        commits.append((parents, subject, ()))
+        return len(commits) - 1
+
+    first = built("first")
+    refs = {"refs/heads/main": first}
+    other = built("other-flow: built", first)
+    refs["refs/heads/ticket/other-flow-0"] = beside = built("other-flow-0: built", other)
+    refs["refs/heads/other-flow"] = built("other-flow: other-flow-0 merged", other, beside)
     above, base = ("whole-flow", built("whole-flow: built", first)) if nested else ("main", first)
-    git(repo, "update-ref", f"refs/heads/{above}", base)
+    refs[f"refs/heads/{above}"] = base
     cut = tip = built("one-flow: built", base)
     for leaf in (leaf for leaf in tree if leaf.status != "open"):
-        own = built(f"{leaf.slug}: built", cut)
-        git(repo, "update-ref", f"refs/heads/ticket/{leaf.slug}", own)
+        refs[f"refs/heads/ticket/{leaf.slug}"] = own = built(f"{leaf.slug}: built", cut)
         if leaf.merged:
             tip = built(f"one-flow: {leaf.slug} merged", tip, own)
-    git(repo, "update-ref", "refs/heads/one-flow", tip)
+    refs["refs/heads/one-flow"] = tip
     if up:
-        git(repo, "update-ref", f"refs/heads/{above}", built(f"{above}: one-flow merged", base, tip))
-    git(repo, "symbolic-ref", "HEAD", f"refs/heads/{where}")
-    beside = built("other-flow-0: built", other := built("other-flow: built", first))
-    git(repo, "update-ref", "refs/heads/ticket/other-flow-0", beside)
-    git(repo, "update-ref", "refs/heads/other-flow", built("other-flow: other-flow-0 merged", other, beside))
+        refs[f"refs/heads/{above}"] = built(f"{above}: one-flow merged", base, tip)
+    return Drawn(tuple(commits), refs, where)
 
-    ticket(fresh(tickets), "other-flow", status="claimed")
-    ticket(tickets, "other-flow-0", status="review", parent="other-flow")
-    if nested:
-        ticket(tickets, "whole-flow", status="claimed")
-    ticket(tickets, "one-flow", status=parent, parent="whole-flow" if nested else None)
-    for leaf in tree:
-        ticket(tickets, leaf.slug, status=leaf.status, parent="one-flow",
-               **{"blocked-by": f"[{', '.join(leaf.blocked_by)}]" if leaf.blocked_by else None})
+
+def grown(repo: Path, tickets: Path, tree: list[Leaf], parent: str, up: bool, nested: bool = False,
+          where: str = "main") -> None:
+    """The tree on the tracker and in git, in a repo whose tracker holds nothing yet."""
+    for path, text in tree_texts(tickets, tree, parent, nested).items():
+        path.write_text(text)
+    in_git(repo, tree_graph(tree, up, nested, where))
+
+
+def held_in_memory(repo: Path, tree: list[Leaf], parent: str, up: bool, nested: bool = False,
+                   where: str = "main") -> tr.Tracker:
+    """The tree as a tracker read from text, whose rules read its branches from memory. The repo
+    stays the layout the rules find the code repo by, from the working directory."""
+    tickets = repo / "agent" / "tickets"
+    read = tr.tracker_of(tickets, tree_texts(tickets, tree, parent, nested))
+    return replace(read, history=commit_graph.Graphs({repo: in_memory(tree_graph(tree, up, nested, where))[0]}))
+
+
+@pytest.fixture
+def in_layout(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """`repo` as the working directory, its layout held still, so a property's examples ask git
+    where the repos are once. A check under it writes nothing to the repo, whose git answers
+    the scope keeps from the first example to the last."""
+    monkeypatch.chdir(repo)
+    with tr.held_still():
+        yield repo
 
 
 def accepted(tree: list[Leaf], up: bool, nested: bool = False, where: str = "main") -> dict[str, bool]:
@@ -1540,7 +1683,10 @@ FIRST, MERGED, UNMERGED = (Leaf("one-flow-0", "review", True), Leaf("one-flow-1"
                            Leaf("one-flow-2", "review", False))
 
 
-@given(tree=leaves(("review",)), up=st.booleans(), nested=st.booleans(), where=st.sampled_from(["main", "one-flow"]))
+TREES = dict(up=st.booleans(), nested=st.booleans(), where=st.sampled_from(["main", "one-flow"]))
+
+
+@given(tree=leaves(("review",)), **TREES)
 # merged leaves wait on the parent's branch going up
 @example(tree=[FIRST, MERGED], up=False, nested=False, where="main")
 # every child merged and the parent's branch gone up: the whole tree is done
@@ -1551,64 +1697,95 @@ FIRST, MERGED, UNMERGED = (Leaf("one-flow-0", "review", True), Leaf("one-flow-1"
 @example(tree=[FIRST, MERGED], up=True, nested=False, where="one-flow")
 # a parent under whole-flow names the branch above, so a leaf that reached it is done there
 @example(tree=[FIRST, MERGED], up=True, nested=True, where="one-flow")
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
+@settings(max_examples=200, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
 def test_p2_a_ticket_is_done_only_where_its_accept_merges_it(
+    in_layout: Path, tree: list[Leaf], up: bool, nested: bool, where: str
+) -> None:
+    """`speculative-first#P2`, over the rule every write of `done` is held to. Every ticket of the
+    tree waits in review. The parent is a top-level ticket or a child of `whole-flow`, and the rule
+    is read from main or from the parent's own branch, which is where the orchestrator writes a
+    leaf's review."""
+    tracker = held_in_memory(in_layout, tree, "review", up, nested, where)
+    for slug, reached in accepted(tree, up, nested, where).items():
+        try:
+            tr.refuse_transition(tracker.tickets[slug], "done", tracker)
+            refused = ""
+        except tr.Refused as no:
+            refused = str(no)
+        assert (not refused) is reached, (slug, refused)
+
+
+@pytest.mark.parametrize(("tree", "up", "nested", "where"), [
+    ([MERGED, UNMERGED], True, False, "main"),
+    ([FIRST, MERGED], True, True, "one-flow"),
+])
+def test_p2_at_the_command_line_done_is_written_only_where_its_accept_merges_it(
     tickets: Path, repo: Path, tree: list[Leaf], up: bool, nested: bool, where: str
 ) -> None:
-    """`speculative-first#P2` at the command line. Every ticket of the tree waits in review, and
-    `done` is attempted on each alone, the files put back between attempts. An accept may write
-    `done` on other tickets of the tree too, as the parent's does on its children, but only on one
-    whose tip has reached the branch its own accept merges into. The parent is a top-level ticket
-    or a child of `whole-flow`, and the command runs from main or from the parent's own branch,
-    which is where the orchestrator writes a leaf's review."""
+    """`speculative-first#P2` through `set` on a real repo: `done` is attempted on each ticket alone,
+    the files put back between attempts. An accept may write `done` on other tickets of the tree
+    too, as the parent's does on its children, but only on one whose tip has reached the branch its
+    own accept merges into."""
     grown(repo, tickets, tree, "review", up, nested, where)
     written = {path: path.read_text() for path in tickets.glob("*.md")}
     reaching = accepted(tree, up, nested, where)
-    case = (tree, up, nested, where)
+    assert set(reaching.values()) == {True, False}, "each case holds a ticket done and one refused"
     for slug, reached in reaching.items():
         said = run(repo, "set", slug, "status=done")
-        assert (said.code == 0) is reached, (slug, case, said.said)
-        assert run(repo, "get", slug, "status").out.strip() == ("done" if reached else "review"), (slug, case)
+        assert (said.code == 0) is reached, (slug, said.said)
+        assert run(repo, "get", slug, "status").out.strip() == ("done" if reached else "review"), slug
         done = {other for other in reaching if run(repo, "get", other, "status").out.strip() == "done"}
-        assert done <= {other for other, there in reaching.items() if there}, (slug, case, done)
+        assert done <= {other for other, there in reaching.items() if there}, (slug, done)
         for path, text in written.items():
             path.write_text(text)
 
 
-@given(tree=leaves(("review",)), up=st.booleans(), nested=st.booleans(), where=st.sampled_from(["main", "one-flow"]))
+@given(tree=leaves(("review",)), **TREES)
 @example(tree=[FIRST, MERGED], up=False, nested=False, where="one-flow")
 @example(tree=[FIRST, MERGED], up=True, nested=True, where="one-flow")
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
+@settings(max_examples=200, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
 def test_p2_a_landing_on_the_parents_branch_leaves_every_child_in_review(
-    tickets: Path, repo: Path, tree: list[Leaf], up: bool, nested: bool, where: str
+    in_layout: Path, tree: list[Leaf], up: bool, nested: bool, where: str
 ) -> None:
     """`speculative-first#P2` for the landing, over the trees the refusal side is checked on. A leaf
     is landed from the branch it merges into, the parent's: there it waits in `review` for the
     parent's ruling, as `/mx:tracker`'s State has it, since no child is ruled alone. Merged into the
     parent's branch and seen from main, a leaf carries no merge of its own on main, so its landing
     there writes nothing."""
-    grown(repo, tickets, tree, "review", up, nested, where)
+    tracker = held_in_memory(in_layout, tree, "review", up, nested, where)
     for leaf in tree:
+        ticket = tracker.tickets[leaf.slug]
+        changes, _ = tr.settled(tracker.history, ticket, tr.round_of(ticket, tracker), where)
+        assert changes.get("status", ticket.status) == "review", (leaf, changes)
+
+
+def test_p2_at_the_command_line_a_landing_on_the_parents_branch_leaves_every_child_in_review(tickets: Path, repo: Path) -> None:
+    grown(repo, tickets, [FIRST, UNMERGED], "review", up=False, where="one-flow")
+    for leaf in (FIRST, UNMERGED):
         said = run(repo, "land", leaf.slug, "--dry-run")
         assert said.code == 0, (leaf, said.said)
-        status = json.loads(said.out)["tickets"][0]["status"]
-        assert status == "review", (leaf, up, nested, where, said.err)
+        assert json.loads(said.out)["tickets"][0]["status"] == "review", (leaf, said.err)
 
 
 @given(tree=leaves(("open", "claimed", "review", "done")))
 # a done sibling frees the leaf it blocks
 @example(tree=[Leaf("one-flow-0", "done", True), Leaf("one-flow-1", "open", False, ("one-flow-0",))])
-@settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
-def test_p3_a_leaf_builds_on_an_unruled_sibling_only_once_it_is_merged(
-    tickets: Path, repo: Path, tree: list[Leaf]
-) -> None:
-    """`speculative-first#P3` over `tracker frontier`. The parent is being built, so it is claimed
-    and off the frontier whatever its leaves say."""
+@settings(max_examples=200, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
+def test_p3_a_leaf_builds_on_an_unruled_sibling_only_once_it_is_merged(in_layout: Path, tree: list[Leaf]) -> None:
+    """`speculative-first#P3` over what the frontier holds back. The parent is being built, so it is
+    claimed and off the frontier whatever its leaves say."""
+    ready, _ = tr.frontier_of(held_in_memory(in_layout, tree, "claimed", up=False))
+    assert {one.slug for one, _ in ready} == startable(tree), tree
+
+
+def test_p3_at_the_command_line_a_leaf_builds_on_a_sibling_merged_in_review(tickets: Path, repo: Path) -> None:
+    tree = [Leaf("one-flow-0", "review", True), Leaf("one-flow-1", "review", False),
+            Leaf("one-flow-2", "open", False, ("one-flow-0",)), Leaf("one-flow-3", "open", False, ("one-flow-1",))]
     grown(repo, tickets, tree, "claimed", up=False)
     said = run(repo, "frontier")
     assert said.code == 0, said.said
     ready, _, _ = said.out.partition("waiting\n")
-    assert {line.split()[0] for line in ready.splitlines()} == startable(tree), (tree, said.out)
+    assert {line.split()[0] for line in ready.splitlines()} == {"one-flow-2"}, said.out
 
 
 def test_a_finished_tree_a_live_ticket_cites_stays_until_the_citing_one_finishes_too(tickets: Path, repo: Path) -> None:
@@ -2260,8 +2437,8 @@ def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_and_trunk(listed
     said = run(listed, "repos")
     assert said.code == 0, said.said
     assert said.out.splitlines() == [
-        f"Backend\t{(listed / 'Backend').resolve()}\tdevelopment",
-        f"quartz\t{(listed.parent / 'quartz').resolve()}\tmain",
+        f"Backend\t{(listed / 'Backend').resolve()}\tdevelopment\t",
+        f"quartz\t{(listed.parent / 'quartz').resolve()}\tmain\t",
     ], "a relative path is read from the project root, and origin/HEAD fills in the branch the file leaves out"
     assert run(listed / "agent" / "tickets", "repos").out == said.out, "read from anywhere in the project"
 
@@ -2273,6 +2450,15 @@ def test_a_repo_the_retro_leaves_out_is_listed_like_any_other(listed: Path) -> N
     assert run(listed, "repos") == Run(0, before, "")
 
 
+def test_a_listed_repos_check_is_printed_after_its_trunk(listed: Path) -> None:
+    (listed / "agent" / "repos.toml").write_text(
+        (listed / "agent" / "repos.toml").read_text().replace('integration = "development"\n', 'integration = "development"\ncheck = "make -C api test"\n'))
+    assert run(listed, "repos").out.splitlines() == [
+        f"Backend\t{(listed / 'Backend').resolve()}\tdevelopment\tmake -C api test",
+        f"quartz\t{(listed.parent / 'quartz').resolve()}\tmain\t",
+    ]
+
+
 def test_a_project_with_no_repo_list_lists_nothing(split: Path) -> None:
     assert run(split, "repos") == Run(0, "", "")
 
@@ -2281,7 +2467,7 @@ def test_a_listed_repo_at_a_home_relative_path_is_found_there(split: Path, monke
     monkeypatch.setenv("HOME", str(split.parent))
     a_repo(split.parent / "jarvis")
     (split / "agent" / "repos.toml").write_text('[jarvis]\npath = "~/jarvis"\nintegration = "main"\n')
-    assert run(split, "repos").out == f"jarvis\t{(split.parent / 'jarvis').resolve()}\tmain\n"
+    assert run(split, "repos").out == f"jarvis\t{(split.parent / 'jarvis').resolve()}\tmain\t\n"
 
 
 @pytest.mark.parametrize("written, reason", [
@@ -2293,6 +2479,9 @@ def test_a_listed_repo_at_a_home_relative_path_is_found_there(split: Path, monke
     ('["a b"]\npath = "Backend"\n', "is no name a range can carry"),
     ("[Backend]\npath = 'Backend'\nintegration = 3\n", "integration is no branch name"),
     ("[Backend]\npath = 'Backend'\nretro = 'no'\n", "retro is no boolean"),
+    ("[Backend]\npath = 'Backend'\ncheck = ['make', 'test']\n", "check is no command line"),
+    ("[Backend]\npath = 'Backend'\ncheck = \"make\\ttest\"\n", "check is no command line"),
+    ("[Backend]\npath = 'Backend'\ncheck = ''\n", "check is no command line"),
     ("[Backend]\npath = 'nowhere'\nintegration = 'main'\n", "is no git repo's root"),
     ("[Backend]\npath = 'docs'\nintegration = 'main'\n", "is no git repo's root"),
     ("[Backend]\npath = 'Backend'\nintegration = 'release'\n", "integration release is no branch of"),
@@ -3120,7 +3309,7 @@ def test_a_push_that_loses_the_race_every_round_gives_up_for_now_and_exits_1(mac
 
 
 def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
-        machines: tuple[Machine, Machine, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+        machines: tuple[Machine, Machine, Path], monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> None:
     """A captive portal answers nothing rather than refusing (`in_step.NETWORK_SECONDS`): the push is
     given up on once that long has passed, and the commit waits. The ssh that never answers sleeps
     well past the second this check allows it; git is killed at the second and the sleep left behind
@@ -3136,6 +3325,7 @@ def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
     said = run(laptop.code, "sync")
     assert said.code == 0 and "did not answer (no answer in 1s)" in said.err, said.said
     assert upstream(origin, "agent") == before
+    awaited("portal.invalid", kill=True)
 
 
 @pytest.mark.parametrize("branch, linked", [("scratch", True), ("ticket/lamp", False)])
@@ -3366,9 +3556,8 @@ def test_a_refusal_after_the_agent_branch_merged_says_that_merge_stands(split: P
     assert reached_in(agent, "ticket/lamp-ui", "main")
 
 
-def test_an_agent_branch_that_does_not_merge_is_aborted_and_refused_and_nothing_is_written(split: Path) -> None:
-    """`merge_agent`: a merge that stops is aborted, and refused, so the main checkout is left as it
-    was for the merge by hand the refusal asks for."""
+def test_an_agent_branch_that_does_not_merge_is_refused_and_nothing_is_written(split: Path) -> None:
+    """`merge_agent`: a merge that conflicts is refused, and the main checkout never held it."""
     agent = split / "agent"
     path = in_review(split, "one-flow")
     built(split, "ticket/one-flow", "main", "the flow")
@@ -3383,8 +3572,40 @@ def test_an_agent_branch_that_does_not_merge_is_aborted_and_refused_and_nothing_
 
     said = run(split, "land", "one-flow")
     assert said.code == 1 and "ticket/one-flow" in said.err and said.out == "", said.said
-    assert not git(agent, "status", "--porcelain") and tip(agent) == agent_tip, "the stopped merge is aborted"
+    assert not git(agent, "status", "--porcelain") and tip(agent) == agent_tip, "the main checkout never held the merge"
     assert path.read_text() == before
+
+
+def test_an_agent_branch_merged_past_an_uncommitted_change_in_the_main_checkout_is_refused_with_the_change_intact(split: Path) -> None:
+    """`merge_agent`: the queue lands the merge and leaves a checkout whose uncommitted change is in its
+    way off the branch, where a ticket file committed next would land on no branch; so nothing more is written."""
+    agent = split / "agent"
+    path = in_review(split, "one-flow")
+    built(split, "ticket/one-flow", "main", "the flow")
+    merged(split, "ticket/one-flow")
+    git(agent, "checkout", "-q", "-b", "ticket/one-flow")
+    (agent / "README.md").write_text("the worker's words\n")
+    git(agent, "commit", "-q", "-am", "the worker's README")
+    git(agent, "checkout", "-q", "main")
+    (agent / "README.md").write_text("words nobody committed\n")
+    before = path.read_text()
+
+    said = run(split, "land", "one-flow")
+    assert said.code == 1 and "could not follow" in said.err and said.out == "", said.said
+    assert reached_in(agent, "ticket/one-flow", "main")
+    assert (agent / "README.md").read_text() == "words nobody committed\n" and path.read_text() == before
+
+
+def test_a_write_whose_commit_a_hook_refuses_is_refused_naming_the_command(split: Path) -> None:
+    agent = split / "agent"
+    in_review(split, "one-flow")
+    hook = Path(git(agent, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit").strip())
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+
+    said = run(split, "set", "one-flow", "priority=2")
+    assert said.code == 1 and "git commit" in said.err and "failed" in said.err, said.said
 
 
 def test_a_ticket_branch_sharing_no_history_with_the_branch_it_merges_into_is_refused(split: Path) -> None:

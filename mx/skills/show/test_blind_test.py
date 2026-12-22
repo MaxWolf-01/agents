@@ -48,7 +48,7 @@ def test_a_pairs_file_renders_beside_itself_under_its_own_name(tmp_path: Path) -
     done = render(tmp_path, PAIRS)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == str(tmp_path / "blind-q4.html")
-    assert "Q4 · Error message style" in (tmp_path / "blind-q4.html").read_text()
+    assert "Q4: Error message style" in (tmp_path / "blind-q4.html").read_text()
     assert (tmp_path / "index.html").read_text() == "the ticket's own page"
 
 
@@ -126,7 +126,7 @@ def test_the_page_hides_the_sides_until_the_reveal_and_names_each_rows_pick(tmp_
     for revealing in ("plain sentence", "code first", "my pick", "a sentence reads aloud"):
         assert revealing not in out["before"]
     assert out["answer"] == "Q4 blind: b 2/4 (r1 r2), a 1/4 (r3), unpicked 1/4 (4)"
-    assert all(label == f"{side} · {PAIRS['options'][side]}" for side, label in out["labels"])
+    assert all(label == f"{side}: {PAIRS['options'][side]}" for side, label in out["labels"])
 
 
 

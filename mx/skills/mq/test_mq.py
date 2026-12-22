@@ -1,0 +1,395 @@
+"""mq, run as its callers run it, on throwaway repos: what lands, in which order, and what it leaves alone."""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent / "mq.py"
+ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+STARTED: list[subprocess.Popen[str]] = []
+
+
+@pytest.fixture(autouse=True)
+def no_call_outlives_its_test():
+    """A check that fails midway leaves calls waiting on a gate nobody opens; stopping each takes its check with it."""
+    yield
+    while STARTED:
+        run = STARTED.pop()
+        if run.poll() is None:
+            run.terminate()
+            run.wait()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A repo with master out, one commit on it, and its scratch worktrees made under the test's own directory."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (tmp_path / "scratch").mkdir()
+    git(repo, "init", "-q", "-b", "master")
+    write(repo, "base.txt", "base\n")
+    return repo
+
+
+def test_a_merge_lands_as_a_merge_commit_with_the_callers_message(repo: Path) -> None:
+    tip = branch(repo, "feature", "feature.txt")
+    before = git(repo, "rev-parse", "master")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "test -f feature.txt", message="Feature lands\n\nTicket: feature\n")
+
+    assert run.returncode == 0, run.stderr
+    assert git(repo, "rev-parse", "master^1", "master^2").split() == [before, tip]
+    assert git(repo, "log", "-1", "--format=%B", "master") == "Feature lands\n\nTicket: feature"
+    assert run.stdout.strip() == git(repo, "rev-parse", "master")
+
+
+def test_a_conflict_leaves_the_target_where_it_was_and_names_the_paths(repo: Path) -> None:
+    branch(repo, "feature", "base.txt")
+    before = write(repo, "base.txt", "master's own line\n")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    assert run.returncode == 3
+    assert git(repo, "rev-parse", "master") == before
+    result = json.loads(run.stdout)
+    assert (result["outcome"], result["conflicts"], result["commit"]) == ("conflict", ["base.txt"], None)
+    assert "conflict" in run.stderr and "base.txt" in run.stderr
+
+
+def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(repo: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    before = git(repo, "rev-parse", "master")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "echo the suite says no; exit 1", "--json")
+
+    assert run.returncode == 4
+    assert git(repo, "rev-parse", "master") == before
+    result = json.loads(run.stdout)
+    assert (result["outcome"], result["tail"]) == ("red", "the suite says no")
+    assert Path(result["log"]).read_text() == "the suite says no\n"
+    assert "the suite says no" in run.stderr
+
+
+def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(repo: Path) -> None:
+    write(repo, "Makefile", "test:\n\t@echo ran test; exit 1\n")
+    branch(repo, "feature", "feature.txt")
+    assert "ran test" in queue(repo, "merge", "feature", "--into", "master").stderr
+
+    write(repo, "Makefile", "check:\n\t@echo ran check; exit 1\ntest:\n\t@exit 1\n")
+    assert "ran check" in queue(repo, "merge", "feature", "--into", "master").stderr
+
+
+def test_a_repo_with_no_check_lands_the_merge_and_says_it_went_unchecked(repo: Path) -> None:
+    tip = branch(repo, "feature", "feature.txt")
+
+    run = queue(repo, "merge", "feature", "--into", "master")
+
+    assert run.returncode == 0, run.stderr
+    assert git(repo, "rev-parse", "master^2") == tip
+    assert "lands unchecked" in run.stderr
+
+
+def test_merges_into_one_target_land_in_the_order_queued_each_checked_on_top_of_the_last(repo: Path, tmp_path: Path) -> None:
+    tips = [branch(repo, name, f"{name}.txt") for name in ("first", "second", "third")]
+    gate = tmp_path / "gate"
+    os.mkfifo(gate)
+
+    first = start(repo, "merge", "first", "--into", "master", "--check", f"cat {gate}")
+    assert "running now: first into master" in until(first, "running")
+    until(first, "checking")
+    second = start(repo, "merge", "second", "--into", "master", "--check", "test -f first.txt")
+    assert "queued into master at position 2, behind: first" in until(second, "queued")
+    third = start(repo, "merge", "third", "--into", "master", "--check", "test -f first.txt -a -f second.txt")
+    assert "queued into master at position 3, behind: first, second" in until(third, "queued")
+    gate.write_text("")
+
+    assert "its turn: running second into master" in until(second, "turn")
+    assert [finish(run) for run in (first, second, third)] == [0, 0, 0]
+    assert git(repo, "log", "--first-parent", "--format=%P", "-3", "master").split()[1::2] == tips[::-1]
+
+
+def test_status_lists_each_targets_running_request_and_those_waiting_and_joins_no_queue(repo: Path, tmp_path: Path) -> None:
+    git(repo, "branch", "dev")
+    for name in ("first", "second", "third", "other"):
+        branch(repo, name, f"{name}.txt")
+    # One each: a write lets go every reader waiting on a FIFO, and the next then waits for one for good.
+    gate, dev_gate = tmp_path / "gate", tmp_path / "dev-gate"
+    os.mkfifo(gate)
+    os.mkfifo(dev_gate)
+    first = start(repo, "merge", "first", "--into", "master", "--check", f"cat {gate}")
+    until(first, "checking")
+    waiting = []
+    for name in ("second", "third"):
+        waiting.append(start(repo, "merge", name, "--into", "master", "--check", "true"))
+        until(waiting[-1], "queued")
+    other = start(repo, "merge", "other", "--into", "dev", "--check", f"cat {dev_gate}")
+    until(other, "checking")
+
+    listed = json.loads(queue(repo, "status", "--json").stdout)
+    said = queue(repo, "status").stdout
+    requests_after = sorted(path.name for path in (repo / ".git/mq/master").glob("*.json"))
+    gate.write_text("")
+    dev_gate.write_text("")
+
+    assert [finish(run) for run in (first, *waiting, other)] == [0, 0, 0, 0]
+    assert [(one["target"], one["running"]["what"], [request["what"] for request in one["waiting"]]) for one in listed] == [
+        ("dev", "other", []), ("master", "first", ["second", "third"])]
+    running = listed[1]["running"]
+    assert running["check"] == f"cat {gate}" and Path(running["log"]).name == "check.log" and running["started"] >= running["queued"]
+    assert listed[1]["waiting"][0]["started"] is None
+    assert said.splitlines()[2:] == [
+        "master",
+        f"  running  first, since {running['started']}, check `cat {gate}`, its output in {running['log']}",
+        f"  2        second, queued {listed[1]['waiting'][0]['queued']}",
+        f"  3        third, queued {listed[1]['waiting'][1]['queued']}"]
+    assert requests_after == ["1.json", "2.json", "3.json"]
+    assert queue(repo, "status").stdout == "no request is running or queued in this repo\n"
+
+
+def test_status_outside_a_repo_says_so(tmp_path: Path) -> None:
+    run = queue(tmp_path, "status")
+
+    assert run.returncode == 1 and "is in no git repo" in run.stderr
+
+
+def test_merges_into_different_targets_run_at_the_same_time(repo: Path, tmp_path: Path) -> None:
+    git(repo, "branch", "dev")
+    branch(repo, "slow", "slow.txt")
+    tip = branch(repo, "quick", "quick.txt")
+    gate = tmp_path / "gate"
+    os.mkfifo(gate)
+
+    slow = start(repo, "merge", "slow", "--into", "dev", "--check", f"cat {gate}")
+    until(slow, "checking")
+    quick = queue(repo, "merge", "quick", "--into", "master", "--check", "true")
+    landed_while_the_other_checked = git(repo, "rev-parse", "master^2")
+    gate.write_text("")
+
+    assert (quick.returncode, finish(slow)) == (0, 0)
+    assert landed_while_the_other_checked == tip
+
+
+def test_a_tip_that_moved_during_the_check_sends_the_merge_round_again_on_the_new_tip(repo: Path, tmp_path: Path) -> None:
+    tip = branch(repo, "feature", "feature.txt")
+    moves_master_once = tmp_path / "check"
+    moves_master_once.write_text(
+        f"echo round >> {tmp_path}/rounds\n"
+        f"[ -e {tmp_path}/moved ] && exec test -f outside.txt\n"
+        f"touch {tmp_path}/moved; cd {repo} && echo outside > outside.txt && git add outside.txt && git commit -q -m outside\n"
+    )
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", f"sh {moves_master_once}")
+
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "rounds").read_text() == "round\nround\n"
+    assert git(repo, "log", "-1", "--format=%s", "master^1") == "outside"
+    assert git(repo, "rev-parse", "master^2") == tip
+
+
+def test_a_checkout_with_the_target_out_follows_it_and_keeps_its_unrelated_changes(repo: Path, tmp_path: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    (repo / "base.txt").write_text("uncommitted\n")
+    (repo / "notes.txt").write_text("untracked\n")
+    git(repo, "worktree", "add", "-q", "--force", str(tmp_path / "deleted"), "master")
+    shutil.rmtree(tmp_path / "deleted")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout)["followed"] == [str(repo)]
+    assert (repo / "feature.txt").read_text() == "feature.txt on feature\n"
+    assert git(repo, "status", "--porcelain", "--branch") == "## master\n M base.txt\n?? notes.txt"
+
+
+def test_a_checkout_follows_past_a_file_that_was_rewritten_with_the_content_it_had(repo: Path) -> None:
+    """A build or an editor's save leaves a file's content as committed and its timestamp new, which git takes for a
+    change until the index is refreshed."""
+    branch(repo, "feature", "base.txt")
+    os.utime(repo / "base.txt", (1, 1))
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    assert json.loads(run.stdout)["followed"] == [str(repo)]
+    assert (repo / "base.txt").read_text() == "base.txt on feature\n"
+
+
+def test_a_checkout_with_a_change_in_the_merges_way_stays_on_the_old_tip_untouched(repo: Path) -> None:
+    branch(repo, "feature", "base.txt")
+    before = git(repo, "rev-parse", "master")
+    (repo / "base.txt").write_text("uncommitted\n")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    result = json.loads(run.stdout)
+    assert run.returncode == 0 and git(repo, "rev-parse", "master") == result["commit"] != before
+    assert [(left["checkout"], left["at"]) for left in result["left"]] == [(str(repo), before)]
+    assert (repo / "base.txt").read_text() == "uncommitted\n"
+    assert git(repo, "status", "--porcelain", "--branch") == "## HEAD (no branch)\n M base.txt"
+    assert git(repo, "rev-parse", "HEAD") == before
+    assert str(repo) in run.stderr and "base.txt" in run.stderr
+
+
+def test_another_sessions_merge_in_progress_in_the_shared_checkout_is_still_there_afterwards(repo: Path) -> None:
+    theirs = branch(repo, "theirs", "theirs.txt")
+    ours = branch(repo, "ours", "ours.txt")
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", "theirs")
+
+    run = queue(repo, "merge", "ours", "--into", "master", "--check", "true")
+
+    assert run.returncode == 0, run.stderr
+    assert git(repo, "rev-parse", "MERGE_HEAD") == theirs
+    assert git(repo, "status", "--porcelain") == "A  theirs.txt"
+    git(repo, "commit", "-q", "-m", "their merge")
+    assert git(repo, "rev-parse", "master^1^2", "master^2").split() == [ours, theirs]
+    assert sorted(path.name for path in repo.glob("*.txt")) == ["base.txt", "ours.txt", "theirs.txt"]
+
+
+def test_a_command_builds_the_commit_on_the_tip_and_runs_again_on_a_tip_that_moved(repo: Path, tmp_path: Path) -> None:
+    """The release's shape: the commit is made from what the tip holds, so it is made again when the tip moves."""
+    counts_the_files = "ls *.txt | wc -l > count && touch left-by-the-build.txt && git add count && git commit -q -m count"
+    moves_master_once = tmp_path / "check"
+    moves_master_once.write_text(
+        f"[ -e {tmp_path}/moved ] && exit 0\n"
+        f"touch {tmp_path}/moved; cd {repo} && echo outside > outside.txt && git add outside.txt && git commit -q -m outside\n"
+    )
+
+    run = queue(repo, "commit", "--into", "master", "--build", counts_the_files, "--check", f"sh {moves_master_once}")
+
+    assert run.returncode == 0, run.stderr
+    assert git(repo, "log", "--format=%s", "-2", "master").split() == ["count", "outside"]
+    assert (repo / "count").read_text().strip() == "2"
+
+
+@pytest.mark.parametrize(("build", "reason"), [
+    ("echo no compiler; exit 1", "no compiler"),
+    ("true", "adds no commit to master"),
+    ("git checkout -q --orphan elsewhere && git commit -q --allow-empty -m unrelated", "adds no commit to master"),
+])
+def test_a_command_that_fails_or_adds_no_commit_to_the_tip_is_refused(repo: Path, build: str, reason: str) -> None:
+    before = git(repo, "rev-parse", "master")
+
+    run = queue(repo, "commit", "--into", "master", "--build", build, "--check", "true")
+
+    assert (run.returncode, git(repo, "rev-parse", "master")) == (1, before)
+    assert reason in run.stderr
+
+
+@pytest.mark.parametrize(("args", "message", "reason"), [
+    (("merge", "feature", "--into", "master"), "", "message comes on stdin"),
+    (("merge", "nowhere", "--into", "master"), "m", "nowhere names no commit"),
+    (("merge", "feature", "--into", "nowhere"), "m", "no git repo with a branch nowhere"),
+    (("merge", "master", "--into", "master"), "m", "master is already in master"),
+    (("merge", "unrelated", "--into", "master"), "m", "git did not merge unrelated into master"),
+])
+def test_a_request_that_cannot_land_is_refused_with_the_reason(repo: Path, args: tuple[str, ...], message: str, reason: str) -> None:
+    branch(repo, "feature", "feature.txt")
+    git(repo, "checkout", "-q", "--orphan", "unrelated")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "unrelated")
+    git(repo, "checkout", "-q", "-f", "master")
+    before = git(repo, "rev-parse", "master")
+
+    run = queue(repo, *args, "--check", "true", message=message)
+
+    assert (run.returncode, git(repo, "rev-parse", "master")) == (1, before)
+    assert reason in run.stderr
+
+
+def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_worktree_with_it(repo: Path, tmp_path: Path) -> None:
+    branch(repo, "stopped", "stopped.txt")
+    tip = branch(repo, "next", "next.txt")
+    before = git(repo, "rev-parse", "master")
+    gate, held = tmp_path / "gate", tmp_path / "held"
+    os.mkfifo(gate)
+    os.mkfifo(held)
+
+    stopped = start(repo, "merge", "stopped", "--into", "master", "--check", f"exec cat {gate} > {held}")
+    until(stopped, "checking")
+    waiting = start(repo, "merge", "next", "--into", "master", "--check", "true")
+    until(waiting, "queued")
+    with open(held) as held_open_by_the_check:
+        stopped.send_signal(signal.SIGTERM)
+        assert held_open_by_the_check.read() == "", "reads to its end once the check is gone"
+
+    assert (finish(stopped), finish(waiting)) == (143, 0)
+    assert git(repo, "rev-parse", "master^1", "master^2").split() == [before, tip]
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) -> None:
+    branch(repo, "killed", "killed.txt")
+    tip = branch(repo, "next", "next.txt")
+    gate, held = tmp_path / "gate", tmp_path / "held"
+    os.mkfifo(gate)
+    os.mkfifo(held)
+
+    killed = start(repo, "merge", "killed", "--into", "master", "--check", f"exec cat {gate} > {held}")
+    with open(held) as held_open_by_the_check:
+        os.killpg(killed.pid, signal.SIGKILL)
+        finish(killed)
+        listed_after_the_kill = queue(repo, "status", "--json").stdout
+        run = queue(repo, "merge", "next", "--into", "master", "--check", "true")
+        gate.write_text("")
+        held_open_by_the_check.read()
+
+    assert json.loads(listed_after_the_kill) == [], "a request with no caller is in no list"
+    assert run.returncode == 0 and "running now: next into master" in run.stderr
+    assert git(repo, "rev-parse", "master^2") == tip
+    assert list((repo / ".git/mq/master").glob("*.json")) == [], "the dead caller's request went with the next one"
+
+
+def queue(repo: Path, *args: str, message: str = "a merge\n") -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(SCRIPT), *args], cwd=repo, env=env(repo), input=message, capture_output=True, text=True)
+
+
+def start(repo: Path, *args: str) -> subprocess.Popen[str]:
+    """A call left running, in a process group of its own: the script runs under `uv run`, so the group is the call."""
+    run = subprocess.Popen([str(SCRIPT), *args], cwd=repo, env=env(repo), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                           start_new_session=True)
+    STARTED.append(run)
+    run.stdin.write("a merge\n")
+    run.stdin.close()
+    return run
+
+
+def until(run: subprocess.Popen[str], word: str) -> str:
+    """The first line of the run's stderr holding the word; the run saying it is the event the test waits on."""
+    for line in run.stderr:
+        if word in line:
+            return line
+    raise AssertionError(f"the run ended without saying {word!r}")
+
+
+def finish(run: subprocess.Popen[str]) -> int:
+    run.stderr.read()
+    return run.wait()
+
+
+def env(repo: Path) -> dict[str, str]:
+    return {**ENV, "TMPDIR": str(repo.parent / "scratch")}
+
+
+def branch(repo: Path, name: str, path: str) -> str:
+    """A branch off master's tip with one commit, which writes the path; master stays out."""
+    git(repo, "checkout", "-q", "-b", name, "master")
+    tip = write(repo, path, f"{path} on {name}\n")
+    git(repo, "checkout", "-q", "master")
+    return tip
+
+
+def write(repo: Path, path: str, text: str) -> str:
+    (repo / path).write_text(text)
+    git(repo, "add", path)
+    git(repo, "commit", "-q", "-m", f"write {path}")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=repo, env=ENV, capture_output=True, text=True, check=True).stdout.strip()

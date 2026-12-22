@@ -18,6 +18,26 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
   <img alt="The mx workflow as a transit map: one main line runs left to right from an intent in chat through the draft, which picks the route, to the ticket, dispatched at once, then dispatch with one orchestrator, workers, one per ticket, and the landing, where the calls are sorted, to your ruling and merged. Three branches leave at the draft: session work runs along the top, the session committing with no ticket and no worker, to the review page and on to merged; rival shapes go through a prototype or a figure per rival, judged side by side; fog dips below the line through grilling rounds; both rejoin at the ticket. Work bigger than one worker leaves the ticket as child tickets, cut and filed open by the agent, and returns through a shape question only when a slice raises one, the close-out's suite and review, and your ruling on the whole tree. After a landing a loop runs through QA, where your raw findings are sorted: they go back to dispatch filed open, and a reopened decision goes back to grilling. What agents file on their own reading, a worker's punt or a review's finding, runs dashed and proposed, off the frontier, to a triage you start, and rejoins at the ticket once promoted to open. A strip along the bottom holds what outlives every session: the tickets, the glossary, the decisions, and the board's needs-me group, where everything waiting on you sits. The nine numbered stops in moss are the only places the workflow asks for you" src="assets/workflow-map-light.png">
 </picture>
 
+## Where mx took its ideas from
+
+- **Matt Pocock**, [skills](https://github.com/mattpocock/skills): many of mx's skills are adapted from his, grilling a plan before building it among them. His talks [Software Fundamentals Matter More Than Ever](https://youtu.be/v4F1gFy-hqg) and [Full Walkthrough: Workflow for AI Coding](https://youtu.be/-QFHIoCo-Ko) give the reasons.
+- **Lauren Tan**, [pstack](https://github.com/cursor/plugins/tree/main/pstack): fix a recurring mistake in the codebase's own structure first, and in an instruction last. Two skills, `benchmark-checklist` and `attack-the-premise`, are adapted from it.
+- **Rich Hickey**, [Simple Made Easy](https://mwolf.dev/library/simple-made-easy/simple-made-easy): the table of complex constructs and their simple counterparts that every session loads.
+- **Stewart Brand**, [pace layers](https://en.wikipedia.org/wiki/Pace_layers): each check runs at the pace of what it judges.
+- **Herbert Simon**, *The Architecture of Complexity* (1962): cut a system where interaction is sparse, the rule for where a module's seam goes.
+- **Armin Ronacher and Earendil**, [their RFCs](https://rfc.earendil.com): the shape and voice of a decision record. Some of the first commands here were adapted from Ronacher's [agent-stuff](https://github.com/mitsuhiko/agent-stuff).
+- **Ben Vinegar**, on [State of Agentic Coding](https://www.youtube.com/playlist?list=PLg3sejGUAdUZMKADp-KCcC6m5qKjD88bT) with Armin Ronacher: a goal stated alone is met by sacrificing whatever it does not name, so a step also names what it must keep.
+- **Cathryn Lavery**, [diagram-design](https://github.com/cathrynlavery/diagram-design): how to draw an SVG figure by hand.
+
+Four texts on how agents verify, coordinate and build, each credited for one idea:
+
+- **Anthropic's Claude Code team**, [How the Claude Code team thinks about verification](https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/): a change cannot edit the check that judges it.
+- **Anthropic**, [Evidence from scaling agents](https://www.anthropic.com/institute/scaling-agents): agents that post what they need to a shared queue avoid doing the same work twice.
+- **Cursor**, [Towards self-driving codebases](https://cursor.com/blog/self-driving-codebases): one owner per scope works where a shared file with locks failed.
+- **Earendil**, [Engineering for Breathing Room](https://rfc.earendil.com/rfc/0020): a system is built so that its failures stay bounded and can be stopped.
+
+The [reading list](../resources/README.md) has everything collected in December 2026, with copies of the articles worth keeping.
+
 ## Layout
 
 - [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json): the version every machine installs by; `make release-patch` in the repo root bumps it.
@@ -38,6 +58,7 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
 - `tracker`, `board`: the tickets and the page that shows them (`/mx:tracker`).
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).
+- `mq`: the merge queue, which lands a merge or a release on a branch, built and checked outside every checkout, one at a time per branch.
 - `session-page`: the session page of the session that runs it.
 - `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `render-lint`, `browsers`, `blind-test`: lint a rendered page, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).

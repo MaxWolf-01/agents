@@ -40,6 +40,7 @@ report=$(printf '%s' "$prompt" | grep -o '/[^ `]*/mx/reviews/[^ `]*\.md' | grep 
 printf '%s\n' "$@" > "$FAKE_ARGV"
 printf '%s\n' "${FORCE_PROMPT_CACHING_5M:-}" > "$FAKE_ARGV.cache"
 [ -z "${FAKE_STARTED:-}" ] || echo > "$FAKE_STARTED"
+[ -z "${FAKE_RUNS:-}" ] || bash -c "$FAKE_RUNS" > "$FAKE_ARGV.ran" 2>&1
 sleep "${FAKE_REVIEW_SECS:-0}"
 if [ -n "${FAKE_DIES:-}" ] && [[ $report == */$FAKE_DIES.md ]]; then
     echo "# Review" > "$report"
@@ -402,6 +403,43 @@ def test_the_tests_reviewer_reads_the_test_smells_and_the_testing_skill(repo):
     skill, smells = given[1].read_text(), given[0].read_text()
     named = re.findall(r"\*\*([A-Z][A-Za-z-]+(?: [A-Za-z-]+)+)\*\*", skill)
     assert named and not [name for name in named if f"**{name}**" in smells], "a smell is stated in both files"
+
+
+# the retro of 2026-11-02, A57: a reviewer's loop reverted someone's uncommitted edits
+
+
+def test_the_tests_reviewer_is_allowed_no_command_that_restores_a_file(repo):
+    assert run(repo, "--reviewers", "tests").returncode == 0
+
+    allowed = launched(repo)[launched(repo).index("--allowedTools") + 1:]
+    assert not [rule for rule in allowed if "restore" in rule or "checkout" in rule], allowed
+
+
+def test_the_tests_reviewer_is_told_the_test_commands_it_may_run(repo):
+    """A reviewer told only to run the tests reached for `python3 -m pytest`, which it may not
+    run, and reported every test unrun."""
+    assert run(repo, "--reviewers", "tests").returncode == 0
+
+    prompt = (review_dir(repo) / "prompts" / "tests.md").read_text()
+    allowed = launched(repo)[launched(repo).index("--allowedTools") + 1:]
+    tests = [rule[len("Bash("):-1] for rule in allowed if rule.startswith(("Bash(make test", "Bash(pytest", "Bash(uv run"))]
+    assert tests and all(f"`{command}`" in prompt for command in tests), tests
+
+
+def test_the_tests_reviewers_checkout_holds_the_worktrees_installs_and_its_removal_keeps_them(repo):
+    """A suite that needs its installed dependencies once failed in a checkout that held none."""
+    dep = repo / "web" / "node_modules" / "dep" / "index.js"
+    dep.parent.mkdir(parents=True)
+    dep.write_text("module.exports = 2;\n")
+    commit(repo, "web/package.json", "{}\n")
+    commit(repo, "web/tests/test_two.js", "require('dep');\n")
+
+    done = run(repo, "--reviewers", "tests", FAKE_RUNS="readlink web/node_modules")
+
+    assert done.returncode == 0, done.stderr
+    assert Path(f"{argv_file(repo)}.ran").read_text() == f"{dep.parent.parent.resolve()}\n", "no link, no reuse"
+    assert not (review_dir(repo) / "checkout").exists()
+    assert dep.read_text() == "module.exports = 2;\n"
 
 
 @pytest.mark.parametrize(("touches_tests", "args", "handed"), [

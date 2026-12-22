@@ -29,7 +29,8 @@
 # A replacement runner (DISPATCH_RUNNER, staged as runner-<slug>) owes dispatch-ctl the same: these
 # arguments and that environment; worker-prompt.md from its directory in the worker's system
 # prompt, where a worker's whole contract lives; no retry once the worker has committed its report
-# or a handoff; <run>.log created beside itself within seconds of starting; and, as its last act,
+# or a handoff; <run>.log created beside itself as it starts, then the tmux channel <run> signalled
+# (`tmux wait-for -S <run>`), which the spawn waits on; and, as its last act,
 # <run>.status there, one key=value line with `session=`, `report=` and `handoff=`, written on TERM
 # too, with exit=stopped.
 set -u
@@ -122,6 +123,7 @@ handed_off() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.
 version=$(harness_version)
 printf '%s runner: started %s on %s at %s effort with %s %s and mx %s (%s)\n' "$(date -u +%FT%TZ)" "$slug" \
     "$model" "$effort" "$harness" "${version:-?}" "$(basename "$plugin")" "$run_id" >> "$DISPATCH_WORKLOG"
+[ -z "${TMUX:-}" ] || tmux wait-for -S "$run_id"
 # Said once, here: without that repo the worker has nowhere to commit a report, so every attempt
 # would end in `report=no` with nothing saying why.
 has_agent_repo=1

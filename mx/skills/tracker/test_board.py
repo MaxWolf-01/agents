@@ -32,6 +32,7 @@ import http.server
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -44,6 +45,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -556,6 +558,12 @@ def test_a_briefing_run_that_fails_says_why_and_leaves_what_the_session_was_told
     assert (session.told, session.told_statuses) == ((), None), "a run that failed counted as told"
 
 
+def between_passes(monkeypatch: pytest.MonkeyPatch, sleep: Callable[[float], None]) -> None:
+    """Has the watcher call `sleep` between two passes, and nothing else call it: `subprocess` waits
+    through `time.sleep` for a command it gave a timeout that has not ended yet."""
+    monkeypatch.setattr(board, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+
+
 def test_board_watch_re_renders_on_a_change_under_the_tracker_until_ctrl_c(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -572,7 +580,7 @@ def test_board_watch_re_renders_on_a_change_under_the_tracker_until_ctrl_c(
             ticket(tracker / "second.md", "open", parent=TREE, name="Renamed while watched")
         else:
             raise KeyboardInterrupt
-    monkeypatch.setattr(board.time, "sleep", sleep)
+    between_passes(monkeypatch, sleep)
     board.main(board.Args(tickets_root=tracker, out=out, open=False, watch=True))
     assert waits[0] == 2
     assert "Renamed while watched" in out.read_text(), "the change under the tracker was not rendered"
@@ -589,8 +597,10 @@ def test_board_open_opens_the_page_in_the_browser_diffview_pages_open_in(
         path_with("diffview", f'echo "diffview: serving $2 at {listening}/"')
     opens = path_with("browser")
     monkeypatch.setenv("DIFFVIEW_BROWSER", str(opens.with_suffix("")))
+    started = launched(monkeypatch)
     board.main(board.Args(tickets_root=tracker, out=out, open=True, watch=False))
-    assert until(lambda: runs(opens) != [], 10), "no browser was opened"
+    for process in started:
+        process.wait(60)
     assert runs(opens) == [f"{listening}/board.html" if serving else str(out)]
 
 
@@ -2695,7 +2705,7 @@ def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_with
                 then()
             if slept[0] == passes:
                 raise Stopped
-        monkeypatch.setattr(board.time, "sleep", sleep)
+        between_passes(monkeypatch, sleep)
         with pytest.raises(Stopped):
             board.watch(watching, tracker, repo, out)
 
@@ -2711,12 +2721,12 @@ def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_with
     assert capsys.readouterr().err.count("does not start") == 1
 
     monkeypatch.setattr(board, "starts", lambda: None)
-    monkeypatch.setattr(board.time, "sleep", lambda _: pytest.fail("a second pass ran on code that changed under the first"))
+    between_passes(monkeypatch, lambda _: pytest.fail("a second pass ran on code that changed under the first"))
     assert board.watch(watching, tracker, repo, out).seen.snapshot, "handed on without the pass it was in"
 
 
 def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watcher_hands_on(
-    repo: Path, tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    repo: Path, tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_with: Callable[..., Path],
 ) -> None:
     """An editor saving a module twice in a row: the first save starts, but what is on disk is the second."""
     out = tmp_path / "board.html"
@@ -2731,7 +2741,7 @@ def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watc
         if len(tried) == 1:
             module.write_text("FIELDS = ('status', 'repos')\n")
     monkeypatch.setattr(board, "starts", starts)
-    monkeypatch.setattr(board.time, "sleep", lambda _: None)
+    between_passes(monkeypatch, lambda _: None)
     board.watch(watching, tracker, repo, out)
     assert tried == ["FIELDS = ('status',)\n", "FIELDS = ('status', 'repos')\n"]
 
@@ -2740,6 +2750,7 @@ def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
     listening: str,
 ) -> None:
+    path_with("claude", "echo '{}'")  # answering nothing, for the briefing run the new code's first pass starts
     out = tmp_path / "board.html"
     render(tracker, repo, out)
     at = datetime(2026, 10, 13, 9, 30).astimezone()
@@ -2762,6 +2773,9 @@ def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing
 
     rendered = out.stat().st_mtime_ns
     board.turn(resumed, tracker, repo, out)
+    if resumed.session.running:
+        resumed.session.running.join(30)
+        assert not resumed.session.running.is_alive(), "the briefing run the first pass started did not end in 30 s"
     assert out.stat().st_mtime_ns != rendered, "the new code's first pass did not draw the page"
 
 
@@ -2797,27 +2811,29 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     serves = path_with("diffview", f'echo "diffview: serving $2 at http://127.0.0.1:{server.getsockname()[1]}/"')
     opens = path_with("browser")
 
-    said = tmp_path / "watcher.log"
-    with said.open("w") as log:
-        watcher = subprocess.Popen(
-            [str(skills / "tracker" / "board.py"), str(tracker)], stdout=log, stderr=subprocess.STDOUT,
-            env=os.environ | {"DIFFVIEW_BROWSER": str(opens.with_suffix(""))},
-        )
+    watcher = subprocess.Popen(
+        [str(skills / "tracker" / "board.py"), str(tracker)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env=os.environ | {"DIFFVIEW_BROWSER": str(opens.with_suffix("")), "PYTHONUNBUFFERED": "1"},
+    )
+    said = Said(watcher)
     try:
-        assert until(lambda: (tracker.parent / "board.html").exists()), said.read_text()
+        # the page's path, which a render prints once it has written the page
+        assert said.says(str(tracker.parent / "board.html")), said.text()
         module.write_text(loaded + "\ndef (\n")
-        assert until(lambda: "does not start" in said.read_text()), said.read_text()
-        assert watcher.poll() is None, said.read_text()
+        assert said.says("does not start"), said.text()
+        assert watcher.poll() is None, said.text()
 
         module.write_text(loaded + '\nprint("tracker: the new code", file=sys.stderr)\n')
-        assert until(lambda: "tracker: the new code" in said.read_text()), said.read_text()
+        assert said.says("tracker: the new code"), said.text()
         server.close()
-        assert until(lambda: len(runs(serves)) == 2), said.read_text()
+        # the pass that finds the server gone runs diffview, and says what it answered
+        assert said.says("diffview does not serve"), said.text()
+        assert len(runs(serves)) == 2, said.text()
     finally:
         server.close()
         watcher.terminate()
         watcher.wait(10)
-    log = said.read_text()
+    log = said.text()
     assert log.count("does not start") == 1, log
     assert len(runs(opens)) == 1, "the restart opened a second tab"
     assert "Traceback" not in log, log
@@ -2834,27 +2850,51 @@ def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_
     if not shutil.which("uv"):
         pytest.skip("no uv to run the board's script with")
     model = tmp_path / "model.pid"
+    os.mkfifo(model)
     path_with("claude", f'echo $$ > "{model}"; exec tail -f /dev/null')
-    said = tmp_path / "watcher.log"
-    with said.open("w") as log:
-        watcher = subprocess.Popen(
-            [str(Path(board.__file__).resolve()), str(tracker), "--no-open"], stdout=log, stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+    watcher = subprocess.Popen(
+        [str(Path(board.__file__).resolve()), str(tracker), "--no-open"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    said = Said(watcher)
     groups = [watcher.pid]
     try:
-        assert until(lambda: model.exists() and model.read_text().strip() != ""), said.read_text()
-        # the fields after the command's closing parenthesis: state, parent, process group
-        groups.append(int(Path(f"/proc/{model.read_text().strip()}/stat").read_text().rsplit(")", 1)[1].split()[2]))
+        pid = int(written(model) or pytest.fail(f"no model run started:\n{said.text()}"))
+        groups.append(group_of(pid))
+        ending = [os.pidfd_open(p) for p in members(groups)]
         os.killpg(watcher.pid, signal.SIGTERM)
         try:
             watcher.wait(5)
         except subprocess.TimeoutExpired:
-            pytest.fail(f"the watcher outlived its group's TERM:\n{said.read_text()}")
-        assert until(lambda: not any(map(occupied, groups)), 5), f"a process the watcher started outlived it:\n{said.read_text()}"
+            pytest.fail(f"the watcher outlived its group's TERM:\n{said.text()}")
+        # a pidfd turns readable once its process has exited
+        assert all(select.select([fd], [], [], 60)[0] for fd in ending), f"a process the watcher started outlived it:\n{said.text()}"
+        assert not members(groups), f"a process started after the TERM outlived the watcher:\n{said.text()}"
     finally:
         for group in filter(occupied, groups):
             os.killpg(group, signal.SIGKILL)
+
+
+def group_of(pid: int) -> int:
+    return int(stat_of(pid)[2])
+
+
+def stat_of(pid: int) -> list[str]:
+    # the fields after the command's closing parenthesis: state, parent, process group, ...
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+
+
+def members(groups: list[int]) -> list[int]:
+    """Every process now running in one of <groups>. One that has exited and is not yet reaped is
+    none: it stays in its group until its parent reaps it."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        try:
+            if entry.name.isdigit() and (stat := stat_of(int(entry.name)))[2] in map(str, groups) and stat[0] != "Z":
+                found.append(int(entry.name))
+        except (FileNotFoundError, ProcessLookupError):  # it exited while the list was read
+            pass
+    return found
 
 
 def occupied(group: int) -> bool:
@@ -2865,13 +2905,49 @@ def occupied(group: int) -> bool:
     return True
 
 
-def until(holds: Callable[[], bool], seconds: float = 60) -> bool:
-    deadline = time.monotonic() + seconds
-    while not holds():
-        if time.monotonic() > deadline:
-            return False
-        time.sleep(0.2)
-    return True
+class Said:
+    """What <process> says on its stdout, read as it arrives."""
+
+    def __init__(self, process: subprocess.Popen):
+        self.lines: list[str] = []
+        self.arrived = threading.Condition()
+        threading.Thread(target=self._read, args=(process.stdout,), daemon=True).start()
+
+    def _read(self, stream) -> None:
+        for line in iter(stream.readline, b""):
+            with self.arrived:
+                self.lines.append(line.decode(errors="replace"))
+                self.arrived.notify_all()
+
+    def says(self, words: str, within: float = 60) -> bool:
+        """Whether a line holding <words> has been said, or is within <within> seconds."""
+        with self.arrived:
+            return self.arrived.wait_for(lambda: any(words in line for line in self.lines), timeout=within)
+
+    def text(self) -> str:
+        return "".join(self.lines)
+
+
+def written(fifo: Path, within: float = 60) -> str:
+    """What the first writer of <fifo> wrote, or "" when none has written within <within> seconds."""
+    fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        return os.read(fd, 4096).decode().strip() if select.select([fd], [], [], within)[0] else ""
+    finally:
+        os.close(fd)
+
+
+def launched(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen]:
+    """Every process started from here on, so a check can wait on the ones it started without
+    waiting for."""
+    started: list[subprocess.Popen] = []
+    real = subprocess.Popen
+
+    def recorded(*args, **kwargs) -> subprocess.Popen:
+        started.append(real(*args, **kwargs))
+        return started[-1]
+    monkeypatch.setattr(subprocess, "Popen", recorded)
+    return started
 
 
 def test_a_cache_file_the_board_cannot_read_leaves_it_the_boards_own_count(

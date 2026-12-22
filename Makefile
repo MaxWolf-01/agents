@@ -7,7 +7,7 @@ AGY_HOOKS := mx/hooks.json
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
 
-.PHONY: install check test test-affected test-full-path coverage version release-patch release-minor release-major
+.PHONY: install check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit
 
 # Puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
 install:
@@ -32,10 +32,10 @@ check:
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_prompt_files.py tools/test_run_stage.py tools/test_coverage_target.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@PYTHONDONTWRITEBYTECODE=1 $(CONTAINED) uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_run_stage.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_leak_check.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@uv run --quiet tools/show_conventions.py
-	@echo "manifests parse and carry one version, hooks point at executables, bin/ answers --help, every claude and agy launch names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file"
+	@echo "manifests parse and carry one version, hooks point at executables, bin/ answers --help, every claude and agy launch names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
@@ -43,10 +43,25 @@ check:
 JOBS ?= $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
 # What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
+# Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends
+# with it, however it ends and whatever session it moved to, and with no file it writes growing past
+# FILE_LIMIT bytes.
+# It has no user bus: a tmux asks systemd over it to move its pane, by pid, into a scope, and systemd takes the
+# namespace's pid for the host's process of that number, which then dies with the test run's scope. The
+# runtime directory is empty there too: a process without the bus's address in its environment looks for the socket in it.
+# `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
+# marked user_systemd run outside it, in a stage of their own, and under FILE_LIMIT all the same.
+FILE_LIMIT ?= 2147483648
+LIMITED = prlimit --fsize=$(FILE_LIMIT)
+RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
+NO_USER_BUS = $(if $(RUNTIME_DIR),--perms 0700 --tmpfs $(RUNTIME_DIR)) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
+# The agent that signs commits is in the runtime directory, so git signs none here.
+UNSIGNED = --setenv GIT_CONFIG_COUNT 1 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false
+CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(NO_USER_BUS) $(UNSIGNED)
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
 UV_RUN = env PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
-PYTEST = $(UV_PYTEST) -n $(JOBS)
+PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS)
 # The full-path checks test-full-path runs: every one, or those in the test files TESTS names on
 # the command line. Never read from the environment, so an exported TESTS cannot narrow a release.
 TESTS = mx/ $(EXTENSION_FULL_PATH)
@@ -67,12 +82,15 @@ TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
 NODE_ERRORS := '/^ERROR /p'
 PYTEST_REPORT := -vv -rfE --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
-NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
+# pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
+USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
+NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 
 # The whole fast suite.
 test: $(EXTENSION)/node_modules
 	@: >$(TEST_LOG); s=0; \
-	$(PYTEST_STAGE) -m 'not full_path' mx/ || s=1; \
+	$(PYTEST_STAGE) -m 'not full_path and not user_systemd' mx/ || s=1; \
+	$(USER_SYSTEMD_STAGE) mx/ || s=1; \
 	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false || s=1; \
 	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; exit $$s
 
@@ -86,7 +104,8 @@ test-affected:
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
 	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '\.ts$$'); full=; \
 	if [ -n "$$py" ]; then \
-	  $(PYTEST_STAGE) -m 'not full_path' $$py || s=1; \
+	  $(PYTEST_STAGE) -m 'not full_path and not user_systemd' $$py || s=1; \
+	  $(USER_SYSTEMD_STAGE) $$py || s=1; \
 	  full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); fi; \
 	if [ -n "$$ts" ]; then \
 	  { $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts; } || s=1; \
@@ -102,7 +121,7 @@ coverage: COVERED = $(if $(filter command line,$(origin TESTS)),$(TESTS) --cov-f
 coverage:
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_RUN) --with pytest-cov python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
-	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
+	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # A .ts file in TESTS is one of the extension's full-path checks, which node runs; the rest go to pytest.
@@ -121,7 +140,21 @@ release-patch: PART = patch
 release-minor: PART = minor
 release-major: PART = major
 
-release-patch release-minor release-major: check test test-full-path
+# What a release has to pass, run on the release commit itself, in mq's scratch worktree. That tree holds
+# nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
+# the environment, so an exported RELEASE_CHECK cannot narrow a release.
+RELEASE_CHECK = make check test test-full-path
+
+# The release commit lands through mq on the branch this checkout has out, and is tagged where it landed.
+release-patch release-minor release-major:
+	@set -e; landed=$$(mx/bin/mq commit --into "$$(git branch --show-current)" \
+	  --build 'make release-commit PART=$(PART)' --check '$(RELEASE_CHECK)'); \
+	V=$$(git show "$$landed:$(PLUGIN)" | jq -r .version); \
+	git tag -a "mx-v$$V" -m "mx v$$V" "$$landed"; \
+	echo "mx v$$V"
+
+# The release's commit on HEAD of the tree it runs in, which is mq's scratch worktree.
+release-commit:
 	@set -e; V=$$(jq -r .version $(PLUGIN)); \
 	NEW=$$(echo $$V | awk -F. -v part=$(PART) '{ \
 	  if (part == "major") { printf "%d.0.0", $$1+1 } \
@@ -132,6 +165,4 @@ release-patch release-minor release-major: check test test-full-path
 	tmp=$$(mktemp); for m in $(PLUGIN) $(AGY_PLUGIN); do jq --arg v "$$NEW" '.version = $$v' $$m >$$tmp && mv $$tmp $$m; done; \
 	{ printf '%s\n\n' "$$section"; [ ! -f $(CHANGELOG) ] || cat $(CHANGELOG); } >$$tmp; mv $$tmp $(CHANGELOG); \
 	git add $(CHANGELOG); \
-	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(AGY_PLUGIN) $(CHANGELOG); \
-	git tag -a "mx-v$$NEW" -m "mx v$$NEW"; \
-	echo "$$V -> $$NEW"
+	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(AGY_PLUGIN) $(CHANGELOG)

@@ -43,7 +43,7 @@ Everything else upstream is unadopted; flag interesting new skills, don't auto-a
 
 ## Cursor's pstack
 
-`https://github.com/cursor/plugins`, the path `pstack/` alone (MIT, Lauren Tan). **Baseline**: `e1cc031` (2026-11-16).
+`https://github.com/cursor/plugins`, the path `pstack/` alone (MIT, Lauren Tan). **Baseline**: `aa9d1df` (2026-12-03).
 
 Vocabulary: a playbook of `/poteto-mode` → an mx skill or flow (the workflow block of `base-harness/AGENTS.md` routes); a `principle-*` skill → an mx skill or a line of `PRINCIPLES.md`; Cursor's subagents and model roles → `/mx:dispatch` and `spawn`.
 

@@ -175,8 +175,9 @@ test("a write of the time that fails is logged in the store, and the turn goes o
 	mkdirSync(path.join(store, "alive"));
 	const { stop } = await loaded(() => true, store);
 	await stop();
-	assert.ok(await until(() => existsSync(path.join(store, "time.jsonl"))));
-	assert.match(readFileSync(path.join(store, "time.jsonl"), "utf8"), /EISDIR.*alive/);
+	const log = path.join(store, "time.jsonl");
+	assert.ok(await until(() => existsSync(log) && readFileSync(log, "utf8").endsWith("\n")));
+	assert.match(readFileSync(log, "utf8"), /EISDIR.*alive/);
 });
 
 test("a wait still running when the hypervisor's session ends posts that it stopped, for the next session's watch", async () => {

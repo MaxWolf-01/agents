@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Gives a copy of a repo the installed dependencies of the tree it was copied
+# from, by link rather than by a second install: every node_modules directory
+# git does not track in <from> is symlinked to the same path in <into>, where
+# <into> has that path's directory and nothing at the path yet.
+#
+# Usage: link-installs <from> <into>
+#   <from>  a git worktree holding the installs, or links to them.
+#   <into>  a copy of a commit of the same repo.
+# One line per link on stdout, `<into>/<path> -> <target>`. Exit 1 on a link
+# that could not be made.
+#
+# Left out is any install that would have <into>'s tests import <from>'s code:
+# the uncommitted edits there, and never a mutation made in <into>:
+# - a Python environment, which holds absolute paths into the tree it was made
+#   in, the project's own editable install among them. `uv run` builds one per
+#   copy from uv's cache, with no second download.
+# - a node_modules holding a link to a package of the repo itself, as a
+#   workspace's does. It is named on stderr, and the copy's suite fails for
+#   the want of it.
+# What runs in a copy writes into <from>'s node_modules wherever a tool keeps
+# its cache there (`.cache`, `.vite`), from every copy at once.
+set -u
+
+die() { echo "link-installs: $1" >&2; exit 1; }
+case ${1:-} in -h|--help) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; exit 0 ;; esac
+[ $# -eq 2 ] || die "usage: link-installs <from> <into>"
+from=$1 into=$2
+
+# `--directory` lists an untracked directory as one entry, so the walk stops
+# at each node_modules. A link an earlier run of this script made is listed
+# as a file, which the `/?` below still matches.
+installs=$(git -C "$from" -c core.quotePath=false ls-files --others --directory) || die "$from is no git worktree"
+repo=$(realpath "$from")
+status=0
+while IFS= read -r path; do
+    path=${path%/}
+    [ -d "$into/$(dirname "$path")" ] && [ ! -e "$into/$path" ] && [ ! -L "$into/$path" ] || continue
+    target=$(realpath "$from/$path") || { status=1; continue; }
+    # A package's entry, scoped or not, that resolves into the repo outside
+    # this node_modules.
+    own=$(find "$target" -mindepth 1 -maxdepth 2 -type l -exec realpath {} + 2>/dev/null |
+        awk -v repo="$repo/" -v nm="$target/" 'index($0, repo) == 1 && index($0, nm) != 1 { print; exit }')
+    if [ -n "$own" ]; then
+        echo "link-installs: $path left out: it links to $own, the repo's own code, which a copy imports from itself" >&2
+        continue
+    fi
+    ln -s "$target" "$into/$path" && echo "$into/$path -> $target" || status=1
+done < <(printf '%s\n' "$installs" | grep -E '(^|/)node_modules/?$')
+exit "$status"
