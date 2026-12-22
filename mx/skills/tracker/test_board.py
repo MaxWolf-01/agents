@@ -374,8 +374,10 @@ def test_the_board_groups_rows_by_state_needs_me_first_and_done_folded(tracker: 
 
 def test_a_build_that_landed_unseen_has_a_group_of_its_own_right_under_needs_me(tracker: Path) -> None:
     ticket(tracker / "landed.md", "done", unseen=True)
+    ticket(tracker / "landing.md", "review", unseen=True)
     seen = view_of(tracker)
-    assert [(g.state, g.folded) for g in seen.groups][:3] == [("needs", False), ("unseen", False), ("open", False)]
+    assert [(g.state, g.label, g.folded) for g in seen.groups][:2] == [("needs", "needs me", False), ("unseen", "landed, not seen", False)]
+    assert rows_in(seen, "needs") == {"built", "landing"}, "marked before its merge, it waits on the user until it lands"
     assert rows_in(seen, "unseen") == {"landed"} and rows_in(seen, "done") == {"first"}
     (row,) = [r for g in seen.groups for r in g.rows if r.ticket.slug == "landed"]
     assert board.mark(row, "asks").shows == "to look at"

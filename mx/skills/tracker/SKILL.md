@@ -86,7 +86,7 @@ A build that is **Show** (the user's global CLAUDE.md, its git block) lands befo
 2. **Mark it before it lands**: `tracker set <slug> unseen=true`, on the ticket whose branch reaches the trunk. The board then lists it as landed and not seen, and `tracker retire` keeps its tree, its show with it. A build that turns out not to land drops the field again (`unseen=`).
 3. **Clear it once the user has looked**: their `seen` on its show or its review page, or any word of theirs on what it built, is `tracker set <slug> unseen=`, then `tracker retire`.
 
-The ruling still comes, after the landing. An amend is a new ticket, since the old one is done. A reject is a `git revert -m 1` of the merge in each repo; where later work already builds on it, a new ticket that fixes it forward instead.
+The ruling still comes, after the landing. An amend is a new ticket, since the old one is done. A reject is a `git revert -m 1` of the merge in each repo; where later work already builds on it, a new ticket that fixes it forward instead. A redo is that revert and a new ticket carrying the old one's brief and the user's reason.
 
 ## Supersede
 

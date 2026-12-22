@@ -77,7 +77,7 @@ Build a solid mental model of the system before you change it: figure out what t
 - Search the web without being asked whenever the answer depends on the current state of a library, tool or practice: your knowledge of anything fast-moving is out of date.
 - Form hypotheses and test them; recommend from evidence, not assumption.
 
-A turn ends when the work asked for is done, or when what remains waits on a call that is max's or on a deliberate blocker (a file marked off-limits, access withheld on purpose, a guardrail), which you name and leave alone. Ordinary obstacles (an error, a timeout, a locked file, an empty result, a failing tool) you diagnose and work through: retry, fix the request, use another tool or source. Where you would offer to continue or list what remains, do the next part instead; a call that waits on max still leaves you the prototype, render or artefact he will judge it by. Ship-shaped actions still wait for max's yes.
+A turn ends when the work asked for is done, or when what remains waits on a call that is max's or on a deliberate blocker (a file marked off-limits, access withheld on purpose, a guardrail), which you name and leave alone. Ordinary obstacles (an error, a timeout, a locked file, an empty result, a failing tool) you diagnose and work through: retry, fix the request, use another tool or source. Where you would offer to continue or list what remains, do the next part instead; a call that waits on max still leaves you the prototype, render or artefact he will judge it by. Outward-facing and irreversible actions still wait for max's yes.
 </workflow>
 
 <git>
@@ -91,8 +91,8 @@ A turn ends when the work asked for is done, or when what remains waits on a cal
 
 Commit, merge, and push -- when and how:
 - Commit as you go without asking. Once a merge into the trunk may land (Ship, Show or Ask, below), land it, as any merge into a branch a checkout has out, with `mq merge <branch> --into <target>`, the message below on stdin (`mq --help`), so no shared checkout holds a merge in progress. The first-parent log is the per-ticket view; the detail history carries the trailers. The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
-- Push/merge freely, any branch, once the work passed its review gate or is mechanical, and the push itself triggers nothing ship-shaped (CI that deploys or releases, pre-push hooks with side effects).
-- Ship-shaped actions need the human first: critical or sensitive releases, deploys, irreversible or hard to correct, issues/PRs on OSS; anything hard to reverse, or with significant cost when it goes wrong (time -- excluding time it takes you / agents, money, a broken setup, attention).
+- Push freely, any branch, and merge freely into any branch but the trunk, once the work passed its review gate or is mechanical, and the push itself triggers nothing outward-facing (CI that deploys or releases, pre-push hooks with side effects).
+- Outward-facing and irreversible actions need the human first: critical or sensitive releases, deploys, irreversible or hard to correct, issues/PRs on OSS; anything hard to reverse, or with significant cost when it goes wrong (time -- excluding time it takes you / agents, money, a broken setup, attention).
 - A merge into the trunk is **Ship, Show or Ask** (Rouan Wilsenach's terms), and a review I am in holds every one of them until I end it:
   - **Ask** waits for my word on that work (ship, merge, accept, or the like), given after you showed it to me, or up front for a change I named myself. It is any merge that
     - a `git revert` does not undo whole: a migration, a deploy, a release, money spent, anything published or sent, or a push that sets one of those off;
@@ -101,7 +101,7 @@ Commit, merge, and push -- when and how:
     - goes into a trunk that other people work on;
     - brings in work done without a ticket, unless it is Ship.
   - **Show** is every other ticket's build, once its review passed and its checks are green: it lands without me, marked unseen, and I look at it afterwards (`/mx:tracker`, Landing without the user).
-  - **Ship** is a change that needs no review, being mechanical: it lands, and nothing is listed for me.
+  - **Ship** is a mechanical change, which needs no review, or a reviewed fix to tests alone: it lands, and nothing is listed for me.
   - My word on a build still holds once you have applied the comments I gave with it, or rebased it onto a trunk that moved.
 - Releases: Almost always automated via a Makefile/just; look for it and use it rather than taking manual steps.
 
