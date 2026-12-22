@@ -273,6 +273,27 @@ def test_the_account_is_the_one_given_else_the_one_the_run_would_be_on(laptop, a
     assert json.loads(pick(laptop, "prose", "--json", "--runs", *args, **env).stdout)["subscription"] == subscription
 
 
+def test_the_answer_names_the_account_to_start_on_where_there_is_one_to_choose(laptop) -> None:
+    clawd(laptop, report(OPEN, OPEN))
+    account = lambda *args: json.loads(pick(laptop, *args, "--json").stdout)["account"]
+    assert account("code") == "personal"
+    assert account("prose", "--account", "work") == "work"
+    assert account("code", "--runs", "worker", "--drain", "claude/work") == "work"
+    assert account("prose") is None, "agy has one sign-in"
+
+
+def test_without_a_kind_it_says_what_each_subscription_has_left(laptop) -> None:
+    clawd(laptop, report(OPEN, SPENT))
+    left = json.loads(pick(laptop, "--json").stdout)
+    assert {name: one["standing"] for name, one in left["readings"].items()} == {"claude/personal": "open", "agy/gemini": "full"}
+    assert left["unread"] is None
+    done = pick(laptop)
+    assert done.returncode == 0 and "claude/personal open: 5h 36.2% used" in done.stdout and "agy/gemini full: week 97% used" in done.stdout
+    clawd(laptop, "echo 'clawd: no agents checkout' >&2; exit 2")
+    assert json.loads(pick(laptop, "--json").stdout) == {"readings": {}, "unread": "clawd: no agents checkout"}
+    assert pick(laptop).stdout == "unread: clawd: no agents checkout\n"
+
+
 def test_the_model_the_user_named_decides_first(laptop) -> None:
     clawd(laptop, report(OPEN, OPEN))
     answer = json.loads(pick(laptop, "code", "--runs", "worker", "--model", NEON, "--json").stdout)
