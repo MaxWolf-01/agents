@@ -188,7 +188,7 @@ init() {
     # The mx just updated updates its copy in every other base harness on this host.
     installer=$(jq -r '.installPath // empty' <<< "$mx")/adapters/install
     [ ! -x "$installer" ] || run "$installer" plugin >&2 ||
-        echo "init: a base harness named above keeps the mx it has" >&2
+        echo "init: updating mx in every base harness here failed; the output above says why" >&2
     version=$(jq -r '.version // empty' <<< "$mx")
     echo "initialised $here  mx=${version:-?}  base=$base  git=$git_dir  agent=$agent_dir@$agent_base  worktrees=$worktrees"
 }

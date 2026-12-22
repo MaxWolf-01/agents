@@ -24,8 +24,10 @@ check:
 	@jq -e . $(HOOKS) >/dev/null
 	@jq -r '.hooks[][].hooks[].command' $(HOOKS) | tr -d '"' | sed 's|$${CLAUDE_PLUGIN_ROOT}|mx|' | cut -d' ' -f1 | \
 	  while read -r c; do [ -x "$$c" ] || { echo "$(HOOKS): $$c is not an executable file"; exit 1; }; done
-	@jq -r '.. | .command? // empty' $(AGY_HOOKS) | grep -oE '(^| )\./[^ ]+' | \
-	  while read -r c; do [ -x "mx/$$c" ] || { echo "$(AGY_HOOKS): mx/$${c#./} is not an executable file"; exit 1; }; done
+	@jq -e . $(AGY_HOOKS) >/dev/null
+	@jq -r '.. | .command? // empty' $(AGY_HOOKS) | while read -r line; do \
+	  scripts=$$(echo "$$line" | grep -oE '(^| )\./[^ ]+') || { echo "$(AGY_HOOKS): no ./script in: $$line"; exit 1; }; \
+	  for c in $$scripts; do [ -x "mx/$$c" ] || { echo "$(AGY_HOOKS): mx/$${c#./} is not an executable file"; exit 1; }; done; done
 	@for f in mx/bin/*; do $$f --help >/dev/null || { echo "$$f --help failed"; exit 1; }; done
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
