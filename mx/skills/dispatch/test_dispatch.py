@@ -1527,9 +1527,11 @@ def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_dele
     env = environment(toy)
     run(toy, "claim", "warm-preset")
     subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", text=True, check=True, env=env)
-    spawned = subprocess.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "echo built > built.txt; mkdir out; touch out/a; git init -q deps/dep",
+    spawned = subprocess.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "echo built > built.txt; mkdir out; touch out/a; git init -q deps/dep; "
+                              f"echo ${{VIRTUAL_ENV-none}} ${{PATH%%:*}} > {toy.parent / 'setup-env'}",
                               "spawn", "warm-preset", "sonnet"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
     assert spawned.returncode == 0, spawned.stderr
+    assert (toy.parent / "setup-env").read_text() == f"none {env['PATH'].split(':')[0]}\n", "a setup runs in dispatch's own environment"
     waited(toy)
     worktree = toy.parent / "lamp-warm-preset"
     mirror = toy.parent / "mirror.git"

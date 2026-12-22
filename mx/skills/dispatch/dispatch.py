@@ -144,9 +144,10 @@ def main(argv: Sequence[str]) -> int:
             raise Died(f"{command} takes a ticket's slug")
         return commands[command](args)
     except Died as died:
-        if died.said:
-            print(f"dispatch: {died.said}", file=sys.stderr)
+        died.tell()
         return 1
+    except KeyboardInterrupt:
+        return 130
 
 
 class Clock:
@@ -196,6 +197,10 @@ class Died(Exception):
         super().__init__(said)
         self.said = said
 
+    def tell(self) -> None:
+        if self.said:
+            say(self.said)
+
 
 say = landing.say
 
@@ -241,13 +246,12 @@ def push(args: list[str]) -> int:
                 ticket = one_ticket(tracked(slug), slug)
                 ok &= push_listed(here, host, ticket_listed(here, ticket))
             except Died as died:
-                if died.said:
-                    say(died.said)
+                died.tell()
                 ok = False
     return 0 if ok else 1
 
 
-def ctl(args: list[str], clock: Clock = CLOCK) -> int:
+def ctl(args: list[str], clock: Clock) -> int:
     if args[:1] in ([], ["-h"], ["--help"]):
         os.execvp("bash", ["bash", str(CTL), "--help"])
     # Absolute before locate moves to the worktree root.
@@ -317,7 +321,7 @@ def ctl(args: list[str], clock: Clock = CLOCK) -> int:
 
 
 def spawn(here: Here, host: str, placed: tuple[str, list[str]] | None, setup: str, runner: str, args: list[str],
-          clock: Clock = CLOCK) -> int:
+          clock: Clock) -> int:
     """The ticket's branches cut from this branch's current tip, pushed to a remote host, its round
     carried there and its worker started: on <host>, or where `hosts place` puts it on <placed>'s
     account and needs."""
@@ -345,7 +349,7 @@ def spawn(here: Here, host: str, placed: tuple[str, list[str]] | None, setup: st
     return in_a_slot(where, (lambda: place_spawn(name, *placed)) if placed else (lambda: [host]), on, clock)
 
 
-def resume(here: Here, host: str, setup: str, runner: str, args: list[str], clock: Clock = CLOCK) -> int:
+def resume(here: Here, host: str, setup: str, runner: str, args: list[str], clock: Clock) -> int:
     """The run's conversation on the message: the last round fetched and its report imported
     before the worker can replace it, so the context staged carries it, and a ticket in `review`
     claimed again."""
@@ -354,8 +358,7 @@ def resume(here: Here, host: str, setup: str, runner: str, args: list[str], cloc
     try:
         fetch_round(here, host, one_ticket(tracked(name), name))
     except Died as died:
-        if died.said:
-            say(died.said)
+        died.tell()
         raise Died(f"fetching {name}'s round from {host} failed, so it was not resumed")
     if not tracker_ran("import", name):
         raise Died(f"the tracker refused {name}'s report, so it was not resumed; the lines above say why")
@@ -371,7 +374,7 @@ SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all fu
 
 
 def in_a_slot(where: str, candidates: Callable[[], list[str]], attempt: Callable[[str], int],
-              clock: Clock = CLOCK) -> int:
+              clock: Clock) -> int:
     """<attempt> on each candidate until one is not a machine full (exit 3); once every one is, the
     candidates are asked again SLOT_WAIT seconds later on <clock>."""
     while True:
@@ -430,7 +433,7 @@ def place_spawn(name: str, account: str, needs: list[str]) -> list[str]:
     raise Died(f"`hosts place` failed, so no host was chosen for {name}")
 
 
-def wait(args: list[str], clock: Clock = CLOCK) -> int:
+def wait(args: list[str], clock: Clock) -> int:
     here = locate()
     host = ticket_host(here, args[0])
     for attempt in range(1, 9):
@@ -503,8 +506,7 @@ def accept(args: list[str]) -> int:
         try:
             ok &= retire(replace(here, base=slug), child["slug"], child["repos"], listed)
         except Died as died:
-            if died.said:
-                say(died.said)
+            died.tell()
             ok = False
     return 0 if ok else 1
 
@@ -1400,11 +1402,10 @@ def sweep(here: Here) -> None:
         try:
             retire_swept(there, slug, host, whole.get(slug), probed[spawned, host])
         except Died as died:
-            if died.said:
-                say(died.said)
+            died.tell()
 
 
-def retire_swept(here: Here, slug: str, host: str, ticket: dict | None, probe: str) -> bool:
+def retire_swept(here: Here, slug: str, host: str, ticket: dict | None, probe: str) -> None:
     left = "done"
     if ticket is None:
         left = "gone from the tracker"
@@ -1417,8 +1418,8 @@ def retire_swept(here: Here, slug: str, host: str, ticket: dict | None, probe: s
     why = retirable(here, slug, host, probe, listed)
     if why is not None:
         say(f"{slug} is {left}, and its run on {host} stays: {why or 'its branches could not be read'}")
-        return False
-    return retire(here, slug, ticket["repos"], listed)
+    else:
+        retire(here, slug, ticket["repos"], listed)
 
 
 def retirable(here: Here, slug: str, host: str, probe: str, listed: Listed) -> str | None:
@@ -1467,7 +1468,7 @@ def draw_board(here: Here) -> None:
 # ---- ps, attach and peek; dispatch-ps is the part that runs on each host ----
 
 
-def ps(args: list[str], clock: Clock = CLOCK) -> int:
+def ps(args: list[str], clock: Clock) -> int:
     """A row per worker, then a count per state; what went unread is an `unreachable`,
     `unreadable` or `incomplete` row. In color on a terminal or with --color, unless NO_COLOR."""
     color = sys.stdout.isatty()
@@ -1857,5 +1858,15 @@ def peek(args: list[str]) -> int:
         print(line)
     return 0
 
+
+def leave_environment() -> None:
+    """`uv run --script` names this script's environment in VIRTUAL_ENV and puts it first on PATH, where
+    a setup line run on this machine, and every pane of a tmux server a spawn starts here, would take
+    it for the project's."""
+    if made := os.environ.pop("VIRTUAL_ENV", ""):
+        os.environ["PATH"] = os.pathsep.join(at for at in os.environ["PATH"].split(os.pathsep) if at != f"{made}/bin")
+
+
 if __name__ == "__main__":
+    leave_environment()
     sys.exit(main(sys.argv[1:]))
