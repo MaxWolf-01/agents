@@ -2,7 +2,7 @@
 
 `base-harness/AGENTS.md` is the text every base harness gets: Claude Code imports it from `claude/CLAUDE.md`, pi
 links it, and agy includes it from `agy/AGENTS.md`, beside which `agy/answering.md` includes the output style.
-The model guide, `base-harness/MODELS.md`, reaches Claude Code and agy the same way, and pi by the path the core names.
+The model guide, `base-harness/MODELS.md`, is in none of them: the core names its path.
 agy cuts a rule file after 23,992 bytes once its includes are expanded (measured on 1.5.29), and gives every
 always-on rule, a project's AGENTS.md among them, 20,000 tokens together, past which it demotes the largest to a
 path the agent may open (https://antigravity.google/docs/rules, Size limits and token budgets).
@@ -19,7 +19,7 @@ CORE = REPO / "base-harness/AGENTS.md"
 MODELS = REPO / "base-harness/MODELS.md"
 CLAUDE = REPO / "claude/CLAUDE.md"
 OUTPUT_STYLE = REPO / "claude/output-styles/max.md"
-AGY = [REPO / "agy/AGENTS.md", REPO / "agy/answering.md", REPO / "agy/models.md"]
+AGY = [REPO / "agy/AGENTS.md", REPO / "agy/answering.md"]
 AGY_CUT = 23_992
 AGY_RULES_BUDGET = 20_000
 BYTES_PER_TOKEN = 3
@@ -44,17 +44,18 @@ def agy_text(path: Path) -> str:
     return AGY_INCLUDE.sub(lambda m: FRONTMATTER.sub("", resolve(m.group(1)).read_text()), path.read_text())
 
 
-def test_claude_code_loads_the_core_and_the_model_guide():
-    assert {CORE, MODELS} <= set(claude_loads())
+def test_claude_code_loads_the_core():
+    assert CORE in claude_loads()
 
 
-def test_the_core_names_the_model_guides_path_for_pi():
+def test_the_core_names_the_model_guide_and_no_base_harness_loads_it():
     assert f"{HOME_PATH}{MODELS.relative_to(REPO)}" in CORE.read_text()
+    assert MODELS not in claude_loads()
 
 
-def test_agy_includes_the_core_the_model_guide_and_the_output_style():
+def test_agy_includes_the_core_and_the_output_style():
     included = {resolve(target) for path in AGY for target in AGY_INCLUDE.findall(path.read_text())}
-    assert included == {CORE, MODELS, OUTPUT_STYLE}, f"agy includes {sorted(map(str, included))}"
+    assert included == {CORE, OUTPUT_STYLE}, f"agy includes {sorted(map(str, included))}"
     rules = [path.name for path in AGY[1:] if "\ntrigger: always_on\n" not in path.read_text()]
     assert not rules, f"agy loads a rule file always only where its frontmatter says so: {rules}"
 

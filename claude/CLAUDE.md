@@ -1,5 +1,4 @@
 @~/repos/github/MaxWolf-01/agents/base-harness/AGENTS.md
-@~/repos/github/MaxWolf-01/agents/base-harness/MODELS.md
 
 <permissions>
 Permissions are prose `autoMode` entries in ~/.claude/settings.json; each entry covers a class of action judged by a classifier.
