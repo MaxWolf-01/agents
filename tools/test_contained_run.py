@@ -170,3 +170,37 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
             daemon.terminate()
     assert done.returncode == 0, (tmp_path / "test.log").read_text()
     assert [path.name for path in called.iterdir()] == ["org.freedesktop.secrets"]
+
+
+def suite_run(tmp_path: Path, beside: str) -> list[str]:
+    """`make test` with its user-systemd stage running `beside` and its other stages passing at once."""
+    log, stage = tmp_path / "test.log", ROOT / "tools" / "run_stage"
+    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", "test",
+            f"TEST_LOG={log}", "NODE_STAGE=true", f"STAGE=true {stage}", f"PYTEST_STAGE={stage} pytest {log} /^x/p echo passed",
+            f"USER_SYSTEMD_STAGE={stage} beside {log} /^x/p {beside}"]
+
+
+def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Path) -> None:
+    (tmp_path / "fails").write_text("exit 4\n")
+    run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}"), cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert run.returncode != 0
+    assert "pytest: passed" in run.stdout and "ERROR beside - exited 4" in run.stdout
+
+
+def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awaited: Callable[..., None]) -> None:
+    """Ctrl-C reaches every process of the terminal's group but those a shell started in the background, which ignore it."""
+    ready, tag = tmp_path / "ready", f"600.{random.randrange(10**9)}"
+    os.mkfifo(ready)
+    (tmp_path / "hangs").write_text(f"echo > {ready}\nexec sleep {tag}\n")
+    run = subprocess.Popen(suite_run(tmp_path, f"sh {tmp_path / 'hangs'}"), cwd=ROOT, start_new_session=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        # The write end held here makes the fifo read as empty, not as closed, until the stage writes.
+        said, held = os.open(ready, os.O_RDONLY | os.O_NONBLOCK), os.open(ready, os.O_WRONLY)
+        assert select.select([said], [], [], 60)[0], "the stage beside pytest never started"
+        os.close(said)
+        os.close(held)
+    finally:
+        os.killpg(run.pid, signal.SIGINT)
+        run.wait(timeout=60)
+    awaited(f"sleep {tag}", within=30)

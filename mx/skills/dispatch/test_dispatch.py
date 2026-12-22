@@ -886,8 +886,12 @@ def test_a_worker_reports_and_the_orchestrator_writes_the_ticket(toy: Path, stag
 
 
 # The building stub as a tree's children run it: each commits a file of its own, so a child built on
-# a sibling's merge carries that sibling's file and adds its own beside it.
+# a sibling's merge carries that sibling's file and adds its own beside it. preset-format's holds its run
+# open until a `wait` for it is looking.
 BUILDING_ITS_OWN = BUILDING.replace(
+    "printf 'attempts=1", """[ "$slug" != preset-format ] || until pgrep -f -- "--status .*$run_id.status" > /dev/null; do sleep 0.1; done
+printf 'attempts=1""",
+).replace(
     "printf 'the lamp, warm\\n' > lamp.txt\ngit add lamp.txt",
     "printf '%s\\n' \"$slug\" > \"$slug.txt\"\ngit add \"$slug.txt\"",
 )
@@ -924,7 +928,7 @@ def test_a_parent_ruled_whole_lands_its_tree_on_its_accept(toy: Path, staged: Pa
         spawned = forked.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", slug, "sonnet"],
                              cwd=worktree, env=env)
         assert spawned.returncode == 0, spawned.stderr
-        if slug != "preset-format":  # one wait that begins before its run ends; it looks every 10 s, so the others begin after
+        if slug != "preset-format":  # a wait looks every 10 s, so one waits on a run still going and the others on one that ended
             state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-lamp-ui"
             ended(toy, lambda: next(iter(state.glob(f"dispatch-lamp-{slug}-*.status")), None))
         assert run(worktree, "wait", slug, "--deadline", "60").returncode == 0

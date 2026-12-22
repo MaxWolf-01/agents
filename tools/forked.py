@@ -78,6 +78,7 @@ def become(script: types.CodeType, args: list[str], cwd: Path | None, env: Mappi
         sys.stderr = open(2, "w", closefd=False, buffering=1, errors="backslashreplace")
         os.environ.clear()
         os.environ.update(env)
+        tempfile.tempdir = None  # read from TMPDIR once, which this process has just used
         if cwd is not None:
             os.chdir(cwd)
         sys.argv = args
@@ -94,4 +95,4 @@ def become(script: types.CodeType, args: list[str], cwd: Path | None, env: Mappi
         traceback.print_exc()
     finally:
         sys.stdout.flush()
-        os._exit(code & 0xFF)
+        os._exit(code)

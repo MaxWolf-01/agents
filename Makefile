@@ -96,9 +96,10 @@ USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTE
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test
 
-# The whole fast suite, its stages side by side. A shell starts a background command deaf to Ctrl-C, so the trap ends those.
+# The whole fast suite, its stages side by side. A shell starts a background command deaf to Ctrl-C, hence the trap.
+# A run that was killed leaves its stages' own logs, which go once they are an hour old: a run under way may hold a newer one.
 test: $(EXTENSION)/node_modules node_modules
-	@rm -f $(TEST_LOG).*; : >$(TEST_LOG); s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
+	@find $(dir $(TEST_LOG)) -maxdepth 1 -name '$(notdir $(TEST_LOG)).*' -mmin +60 -delete; : >$(TEST_LOG); s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
 	$(USER_SYSTEMD_STAGE) mx/ & beside="$$beside $$!"; \
 	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false & beside="$$beside $$!"; \
 	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" & beside="$$beside $$!"; \
