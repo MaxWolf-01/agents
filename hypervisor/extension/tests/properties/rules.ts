@@ -54,7 +54,7 @@ function launchProblems(launch: Launch, given: string[]): string[] {
 	if (!PROGRAMS.has(program)) return [`started ${commandLine(launch)}`];
 	if (program === "tmux") return tmuxProblems(launch.args, given);
 	if (program === "claude") return claudeProblems(launch.args);
-	if (program === "agy") return AGY.test(launch.args.join(" ")) ? [] : [`${commandLine(launch)}: not a session a tool may start`];
+	if (program === "agy") return agySession(launch.args) ? [] : [`${commandLine(launch)}: not a session a tool may start`];
 	if (program === "pick-model") return PICK_MODEL.test(launch.args.join(" ")) ? [] : [`${commandLine(launch)}: not a question a tool may ask`];
 	if (program === "sessions") return sessionsProblems(launch.args);
 	if (program === "model-runs") return MODEL_RUN.test(launch.args.join(" ")) ? [] : [`${commandLine(launch)}: not a run a tool may start`];
@@ -188,14 +188,16 @@ function claudeProblems(args: string[]): string[] {
 	return problems;
 }
 
-/** An account's or a model's name, which no program reads as a flag. */
-const NAME = "[A-Za-z0-9][\\w.-]*";
+/** The name of an account, a model or a subscription, which no program reads as a flag. */
+const NAME = "[A-Za-z0-9][\\w./-]*";
 /** What `pick-model` answers with and `sessions` starts a session on. */
 const PLACE = `--model ${NAME} --effort (low|medium|high)( --account ${NAME})?`;
 /** What a tool may ask of mx's `pick-model`: where one piece of work goes, or what each subscription has left. */
-const PICK_MODEL = new RegExp(`^(--plain|(review|ml|code|prose|talk|chore) --runs (window|task)( --account ${NAME})?( --model ${NAME})? --json)$`);
-/** An interactive agy session: nothing in its command line widens what it may do. */
-const AGY = /^--model gemini-\S+ --effort (low|medium|high) --prompt-interactive [^]*$/;
+const PICK_MODEL = new RegExp(`^(--plain|[a-z]+ --runs (window|task)( --account ${NAME})?( --model ${NAME})?( --wrote (claude|gemini))?( --drain ${NAME})? --json)$`);
+/** An interactive agy session: its model, its effort and its prompt, and nothing that widens what it may do. */
+function agySession(args: string[]): boolean {
+	return args.length === 6 && /^--model gemini-\S+ --effort (low|medium|high) --prompt-interactive$/.test(args.slice(0, 5).join(" "));
+}
 /** What each command of mx's `sessions` takes: a tool may list sessions, tell one something, and ask how to start one. */
 const SESSIONS: Record<string, RegExp> = {
 	list: /^(--background)?$/,

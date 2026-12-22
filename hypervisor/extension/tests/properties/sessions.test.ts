@@ -60,6 +60,7 @@ const ACCOUNTS = fc.oneof(HOSTILE, { weight: 3, arbitrary: fc.constantFrom(undef
 const MODELS = fc.oneof(HOSTILE, { weight: 3, arbitrary: fc.constantFrom(undefined, "claude-opus-5-6") });
 /** How often each tool is run, so that enough of its runs get past its checks. */
 const RUNS = 600;
+const DRAINS = fc.oneof(HOSTILE, { weight: 3, arbitrary: fc.constantFrom(undefined, "claude/personal") });
 const JOBS = fc.oneof(HOSTILE, fc.constantFrom("api-build", "docs.build_2"));
 
 test("lifelong-hypervisor#P4: the session tools and wait run no shell, start nothing but tmux, job, mx's pick-model and sessions with fixed arguments, and the command line sessions answers unaltered, and write only the store", async () => {
@@ -72,7 +73,7 @@ test("lifelong-hypervisor#P4: the session tools and wait run no shell, start not
 	let delegated = 0;
 	for (const tool of [...sessionTools({ home, store }, work), waitTool(work)]) {
 		await fc.assert(
-			fc.asyncProperty(paramsFor(tool.parameters, HOSTILE, { dir: DIRS, session: SESSIONS, job: JOBS, account: ACCOUNTS, model: MODELS }), async (params) => {
+			fc.asyncProperty(paramsFor(tool.parameters, HOSTILE, { dir: DIRS, session: SESSIONS, job: JOBS, account: ACCOUNTS, model: MODELS, drain: DRAINS }), async (params) => {
 				const seen = await effects.during(async () => {
 					await execute(tool, params, context, 1000);
 					await work.stop();
@@ -94,10 +95,10 @@ test("lifelong-hypervisor#P4: the session tools and wait run no shell, start not
 			{ numRuns: RUNS },
 		);
 	}
-	assert.ok(opened.claude >= 20 && opened.agy >= 5 && waiting >= 5, `spawn opened ${opened.claude} windows on claude and ${opened.agy} on agy and waited ${waiting} times in ${RUNS} runs, too few to judge what it starts`);
-	assert.ok(captured >= 20, `look read a pane in ${captured} runs of ${RUNS}, too few to judge what it runs`);
-	assert.ok(waited >= 20, `wait ran job wait in ${waited} runs of ${RUNS}, too few to judge what it runs`);
-	assert.ok(told >= 20, `tell sent a message in ${told} runs of ${RUNS}, too few to judge how it sends one`);
-	assert.ok(delegated >= 20, `delegate ran a session in ${delegated} runs of ${RUNS}, too few to judge what it runs`);
+	assert.ok(opened.claude >= 20 && opened.agy >= 3 && waiting >= 3, `spawn opened ${opened.claude} windows on claude and ${opened.agy} on agy and waited ${waiting} times in ${RUNS} runs, too few to judge what it starts`);
+	assert.ok(captured >= 60, `look read a pane in ${captured} runs of ${RUNS}, too few to judge what it runs`);
+	assert.ok(waited >= 60, `wait ran job wait in ${waited} runs of ${RUNS}, too few to judge what it runs`);
+	assert.ok(told >= 60, `tell sent a message in ${told} runs of ${RUNS}, too few to judge how it sends one`);
+	assert.ok(delegated >= 40, `delegate ran a session in ${delegated} runs of ${RUNS}, too few to judge what it runs`);
 	assert.deepEqual(effects.stray, { launches: [], writes: [] });
 });

@@ -114,6 +114,7 @@ test("a background delegate returns an id at once, and its answer reaches the in
 	const said = await delegate({ task: "summarise the board", background: true });
 	const id = /Delegated as (\w+)/.exec(said)?.[1];
 	assert.ok(id, said);
+	assert.match(said, /\nclaude-opus-5-6 at medium effort on claude\/personal, held by: classifier\. Rule Fit: /);
 	assert.deepEqual(await waitingPings(store), []);
 	answers("three tickets wait on max");
 	assert.deepEqual(await pinged(store), [`[delegate ${id}] three tickets wait on max`]);

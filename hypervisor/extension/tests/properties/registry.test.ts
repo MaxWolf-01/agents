@@ -93,6 +93,7 @@ test("lifelong-hypervisor#P4: a window's session starts behind an env that chang
 		["env", "claude", "--dangerously-skip-permissions", "p"],
 		["env", "-u", "CLAUDE_ACCOUNT"],
 		["env", "agy", "--dangerously-skip-permissions", ...agy.slice(1)],
+		["env", ...agy, "--dangerously-skip-permissions"],
 	];
 	for (const command of others) assert.notDeepEqual(problems(...command), [], command.join(" "));
 });

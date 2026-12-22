@@ -29,7 +29,7 @@ for (const program of ["tmux", "claude", "agy", "clawd"]) {
 		`#!${process.execPath}
 const fs = require("node:fs");
 const argv = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ program: ${JSON.stringify(program)}, argv, cwd: process.cwd(), spawned: process.env.MX_SPAWNED, token: process.env.CLAUDE_CODE_OAUTH_TOKEN, input: argv[0] === "-p" ? fs.readFileSync(0, "utf8") : undefined }) + "\\n");
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ program: ${JSON.stringify(program)}, argv, cwd: process.cwd(), spawned: process.env.MX_SPAWNED, token: process.env.CLAUDE_CODE_OAUTH_TOKEN, profile: process.env.CLAUDE_CONFIG_DIR, input: argv[0] === "-p" ? fs.readFileSync(0, "utf8") : undefined }) + "\\n");
 const said = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, "utf8"))[${JSON.stringify(program)} + " " + argv[0]] ?? { out: "" };
 process.stdout.write(said.out ?? "");
 process.exit(said.code ?? 0);
@@ -44,7 +44,7 @@ function answering(said: Record<string, { out?: string; code?: number }>) {
 	writeFileSync(answers, JSON.stringify(said));
 	rmSync(calls, { force: true });
 }
-const called = (): { program: string; argv: string[]; cwd: string; spawned?: string; token?: string; input?: string }[] =>
+const called = (): { program: string; argv: string[]; cwd: string; spawned?: string; token?: string; profile?: string; input?: string }[] =>
 	readFileSync(calls, "utf8")
 		.trim()
 		.split("\n")
@@ -119,7 +119,8 @@ test("work on another account runs in that account's profile, whatever account t
 	} finally {
 		delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 	}
-	assert.equal(called().find((c) => c.program === "claude")!.token, undefined);
+	const { token, profile } = called().find((c) => c.program === "claude")!;
+	assert.deepEqual([token, profile], [undefined, path.join(at, ".claude-work")]);
 });
 
 test("with Claude full, code starts nothing and the answer says when it resets, while prose stands on its own subscription", async () => {
@@ -145,7 +146,18 @@ test("the model max named is the one started, or nothing is and the answer says 
 	await assert.rejects(spawn({ home: at, store }, work), /nothing started: agy\/gemini is full, and the work waits until Fri, 2 Jan 2099.* Rule Named: /);
 	assert.ok(!called().some((c) => c.argv[0] === "new-session"));
 	await assert.rejects(delegation({ home: at, store }, { task: "x", kind: "prose", model: "gemini-4-neon" }), /nothing started: nothing but its instructions would hold gemini-4-neon here\. Rule Held: /);
-	await assert.rejects(spawn({ home: at, store }, { ...work, model: "--json" }), /"--json" names no kind of work, account or model/);
+	await assert.rejects(spawn({ home: at, store }, { ...work, model: "--json" }), /"--json" is no name pick-model takes/);
+});
+
+test("a review goes to the family that did not write it, and a drain's work stays on the drain's subscription", async () => {
+	const { home: at, store } = home();
+	const says = async (work: Omit<Parameters<typeof spawn>[1], "dir" | "name" | "prompt">) => {
+		answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
+		return (await spawn({ home: at, store }, { dir: "my.repo", name: "w", prompt: "b", ...work })).split("\n")[1];
+	};
+	assert.match(await says({ kind: "review" }), /^gemini-4-neon at high effort/);
+	assert.match(await says({ kind: "review", wrote: "gemini" }), /^claude-opus-5-6 at high effort/);
+	assert.match(await says({ kind: "talk", drain: "claude/personal" }), /^claude-opus-5-6 at medium effort on claude\/personal, .* Rule Drain: /);
 });
 
 test("where another model stands in the answer names the better one, and a subscription that cannot be read is named", async () => {
@@ -161,7 +173,7 @@ test("the kinds of work the tools offer are pick-model's, in its order", () => {
 	const help = spawnSync(path.resolve(import.meta.dirname, "../../../mx/bin/pick-model"), ["--help"], { encoding: "utf8", env: { ...process.env, COLUMNS: "1000" } }).stdout;
 	const listed = [...help.matchAll(/^- (\w+): (.*?)\s*$/gm)].map(([, name, says]) => ({ name, says }));
 	assert.deepEqual(KINDS, listed);
-	assert.ok(MODELS.includes("claude-opus-5-6") && MODELS.includes("gemini-4-neon"), String(MODELS));
+	assert.deepEqual(MODELS, ["claude-opus-5-6", "gemini-4-neon", "gemini-4-hydrogen"]);
 });
 
 test("spawn opens a window in a repo session that runs, and refuses a window name it already has", async () => {
@@ -226,8 +238,8 @@ test("look lists an agy session beside a Claude Code one, those in the backgroun
 	];
 	answering({ ...OPEN, "claude agents": { out: JSON.stringify(agents) }, "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" } });
 	assert.equal(
-		(await look({ home: at, store }, {})).replaceAll(/, resets in \S+ h/g, ""),
-		["orch-1 · claude · idle · ~/my.repo · my-repo:board-fix · spawned by you", `0ca5144a · agy · busy · ${process.cwd()} · no tmux`, "fix tikz · claude · blocked · /elsewhere · background", "", "Left on each subscription:", "claude/personal open: week 40% used", "agy/gemini open: week 20% used"].join("\n"),
+		(await look({ home: at, store }, {})).replaceAll(/resets in [\d.]+ h/g, "resets in N h"),
+		["orch-1 · claude · idle · ~/my.repo · my-repo:board-fix · spawned by you", `0ca5144a · agy · busy · ${process.cwd()} · no tmux`, "fix tikz · claude · blocked · /elsewhere · background", "", "Left on each subscription:", "claude/personal open: week 40% used, resets in N h", "agy/gemini open: week 20% used, resets in N h"].join("\n"),
 	);
 	answering({ "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" }, "tmux capture-pane": { out: "● READY\n\n\n\n❯\n\n" } });
 	assert.equal(await look({ home: at, store }, { session: "board-fix" }), "my-repo:board-fix (orch-1) · claude · idle · ~/my.repo\n● READY\n\n❯");

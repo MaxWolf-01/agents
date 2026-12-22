@@ -21,6 +21,10 @@ export interface Work {
 	account?: string;
 	/** The model max named for it. */
 	model?: string;
+	/** The family of models that wrote what a review judges. */
+	wrote?: string;
+	/** The subscription of the usage drain it is part of. */
+	drain?: string;
 }
 
 /** Where a piece of work goes: the arguments that have mx's `sessions` start it there, and where that is and why. */
@@ -46,17 +50,17 @@ interface Pick {
 }
 
 /** A name that `pick-model` cannot read as a flag. */
-const NAME = /^[A-Za-z0-9][\w.-]*$/;
+const NAME = /^[A-Za-z0-9][\w./-]*$/;
 
 /**
  * Where `work` goes. `runs` is how it runs: in a `window`, where max can be asked, or as a `task`, where nobody can.
  * Throws where nothing can start, with why and, for work that waits, when its subscription resets.
  */
-export async function place(home: string, { kind, account, model }: Work, runs: "window" | "task"): Promise<Place> {
-	for (const name of [kind, account, model]) if (name !== undefined && !NAME.test(name)) throw new Error(`"${name}" names no kind of work, account or model`);
-	const given = [...(account ? ["--account", account] : []), ...(model ? ["--model", model] : [])];
+export async function place(home: string, { kind, account, model, wrote, drain }: Work, runs: "window" | "task", signal?: AbortSignal): Promise<Place> {
+	const given = Object.entries({ account, model, wrote, drain }).flatMap(([flag, name]) => (name === undefined ? [] : [`--${flag}`, name]));
+	for (const name of [kind, account, model, wrote, drain]) if (name !== undefined && !NAME.test(name)) throw new Error(`"${name}" is no name pick-model takes`);
 	// It exits non-zero where nothing can start, its answer still on stdout.
-	const pick = parsed(await run(PICK_MODEL, [kind, "--runs", runs, ...given, "--json"], { env: { ...process.env, HOME: home }, anyExit: true }));
+	const pick = parsed(await run(PICK_MODEL, [kind, "--runs", runs, ...given, "--json"], { env: { ...process.env, HOME: home }, signal, anyExit: true }));
 	const standing = (which: string) => Object.entries(pick.readings).filter(([, one]) => one.standing === which);
 	const rule = `Rule ${pick.rule}: ${pick.says}`;
 	if (pick.wait) throw new Error(`nothing started: ${standing("full").map(([name]) => name).join(" and ")} is full, and the work waits until ${formatLocalFromISO(pick.wait.until)}, in ${pick.wait.hours} h. ${rule} Tell max.`);
@@ -70,11 +74,8 @@ export async function place(home: string, { kind, account, model }: Work, runs: 
 }
 
 /** What each subscription has left, a line each, or why it could not be read. */
-export function left(home: string): Promise<string> {
-	return run(PICK_MODEL, ["--plain"], { env: { ...process.env, HOME: home } }).then(
-		(said) => said.trimEnd(),
-		(error: Error) => `unread: ${error.message}`,
-	);
+export async function left(home: string): Promise<string> {
+	return (await run(PICK_MODEL, ["--plain"], { env: { ...process.env, HOME: home } })).trimEnd();
 }
 
 function parsed(said: string): Pick {

@@ -70,7 +70,7 @@ interface Opening {
  * in `dir` with `prompt` as its first message, on the model `pick-model` gives `work`. The repo's tmux session is
  * started if it does not run yet.
  */
-export async function spawn(config: SessionConfig, { dir, name, prompt, ...work }: { dir: string; name: string; prompt: string } & Work): Promise<string> {
+export async function spawn(config: SessionConfig, { dir, name, prompt, ...work }: { dir: string; name: string; prompt: string } & Work, signal?: AbortSignal): Promise<string> {
 	const where = await directory(config.home, dir);
 	const window = slug(name);
 	const group = slug(path.basename(await repo(where)));
@@ -82,7 +82,7 @@ export async function spawn(config: SessionConfig, { dir, name, prompt, ...work 
 	);
 	if (running && (await run("tmux", ["list-windows", "-t", `=${group}`, "-F", "#{window_name}"])).split("\n").includes(window))
 		throw new Error(`${group}:${window} exists already; look at it, or give the new one another name`);
-	const { args, says } = await place(config.home, work, "window");
+	const { args, says } = await place(config.home, work, "window", signal);
 	const { argv, env, warning } = JSON.parse(await adapters(config.home, ["open", "--name", window, "--dir", where, ...args], `${prompt.trim()}\n\n${reportBack(config.store)}`)) as Opening;
 	// tmux starts a window in an environment of its own, and its -e cannot unset a variable of that one.
 	const unset = Object.keys(env).filter((name) => env[name] === null);
@@ -127,10 +127,10 @@ export async function look(config: SessionConfig, { session }: { session?: strin
  * `task` checked, and where it runs resolved: refused now, not once it runs. `says` is where it goes and why, and `run`
  * runs it in a one-shot session, in `dir` or max's home, and answers with what the session answered.
  */
-export async function delegation(config: SessionConfig, { task, dir, ...work }: { task: string; dir?: string } & Work): Promise<{ says: string; run: (signal?: AbortSignal) => Promise<string> }> {
+export async function delegation(config: SessionConfig, { task, dir, ...work }: { task: string; dir?: string } & Work, signal?: AbortSignal): Promise<{ says: string; run: (signal?: AbortSignal) => Promise<string> }> {
 	if (!task.trim()) throw new Error("the task is empty");
 	const cwd = dir === undefined ? config.home : await directory(config.home, dir);
-	const { args, says } = await place(config.home, work, "task");
+	const { args, says } = await place(config.home, work, "task", signal);
 	const { argv, env: differs } = JSON.parse(await adapters(config.home, ["one-shot", ...args])) as Opening;
 	// Marked as spawned, so its long shell calls block: its run ends with its turn.
 	const env: NodeJS.ProcessEnv = { ...process.env, MX_SPAWNED: "1" };
@@ -140,8 +140,8 @@ export async function delegation(config: SessionConfig, { task, dir, ...work }: 
 	}
 	return {
 		says,
-		run: (signal) => {
-			const stop = AbortSignal.any([AbortSignal.timeout(DELEGATE_MINUTES * 60_000), ...(signal ? [signal] : [])]);
+		run: (stopped) => {
+			const stop = AbortSignal.any([AbortSignal.timeout(DELEGATE_MINUTES * 60_000), ...(stopped ? [stopped] : [])]);
 			return run(argv[0], argv.slice(1), { cwd, env, signal: stop, input: `${task.trim()}\n\n${BRIEFLY}` });
 		},
 	};

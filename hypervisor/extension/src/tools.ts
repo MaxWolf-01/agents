@@ -57,6 +57,8 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 		kind: Type.Unsafe<string>({ type: "string", enum: KINDS.map((kind) => kind.name), description: `The kind of work, the first of these that describes it. ${KINDS.map((kind) => `${kind.name}: ${kind.says}.`).join(" ")}` }),
 		account: Type.Optional(Type.String({ description: "The account the project's work is on, where it is not max's personal one." })),
 		model: Type.Optional(Type.String({ description: `The model max named for this work, by its full name, such as ${MODELS.join(" or ")}. Only his word sets it; it decides first.` })),
+		wrote: Type.Optional(Type.Unsafe<string>({ type: "string", enum: ["claude", "gemini"], description: "For a review: the family of models that wrote what it judges, claude if not given. The other family reviews it." })),
+		drain: Type.Optional(Type.String({ description: "For work of a usage drain: the drain's subscription, as look lists it. The work stays on it." })),
 	};
 	return [
 		defineTool({
@@ -70,7 +72,7 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 				prompt: Type.String({ description: "The orchestrator's first prompt: what max wants done, in his words where you have them." }),
 				...work,
 			}),
-			execute: async (_id, params) => answer(await spawn(config, params)),
+			execute: async (_id, params, signal) => answer(await spawn(config, params, signal)),
 		}),
 		defineTool({
 			name: "tell_session",
@@ -96,10 +98,10 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 				task: Type.String({ description: "What to do or find out, and what to answer with." }),
 				dir: Type.Optional(dir("Where it runs, max's home if not given")),
 				...work,
-				background: Type.Optional(Type.Boolean({ description: "Return at once with an id, and end your turn: the answer arrives as a report starting [delegate <id>]." })),
+				background: Type.Optional(Type.Boolean({ description: "Return with an id once it has started, and end your turn: the answer arrives as a report starting [delegate <id>]." })),
 			}),
 			execute: async (_id, { background, ...params }, signal) => {
-				const { says, run } = await delegation(config, params);
+				const { says, run } = await delegation(config, params, signal);
 				if (background !== true) return answer(`${says}\n\n${await run(signal)}`);
 				const id = randomBytes(2).toString("hex");
 				running.start(`delegate ${id}`, run);
