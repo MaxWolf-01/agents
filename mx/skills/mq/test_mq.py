@@ -235,6 +235,20 @@ def test_a_checkout_with_a_change_in_the_merges_way_stays_on_the_old_tip_untouch
     assert str(repo) in run.stderr and "base.txt" in run.stderr
 
 
+def test_a_call_through_a_git_alias_builds_and_checks_outside_the_checkout_it_was_made_in(repo: Path, tmp_path: Path) -> None:
+    """In a linked worktree git runs an alias with GIT_DIR set to that worktree's."""
+    branch(repo, "feature", "feature.txt")
+    git(repo, "worktree", "add", "-q", "-b", "dev", str(tmp_path / "linked"))
+    before = git(repo, "rev-parse", "dev")
+    git(repo, "config", "alias.land", f"!echo a merge | {SCRIPT} merge feature --into dev --check false")
+
+    run = subprocess.run(["git", "land"], cwd=tmp_path / "linked", env=env(repo), capture_output=True, text=True)
+
+    assert run.returncode == 4, run.stderr
+    assert git(repo, "rev-parse", "dev") == before
+    assert git(tmp_path / "linked", "status", "--porcelain", "--branch") == "## dev"
+
+
 def test_a_target_that_cannot_move_with_its_checkouts_refuses_the_request(repo: Path) -> None:
     branch(repo, "feature", "feature.txt")
     before = git(repo, "rev-parse", "master")
@@ -313,7 +327,8 @@ def test_a_request_that_cannot_land_is_refused_with_the_reason(repo: Path, args:
     assert reason in run.stderr
 
 
-def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_worktree_with_it(repo: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP])
+def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_worktree_with_it(repo: Path, tmp_path: Path, stop: signal.Signals) -> None:
     branch(repo, "stopped", "stopped.txt")
     tip = branch(repo, "next", "next.txt")
     before = git(repo, "rev-parse", "master")
@@ -326,10 +341,10 @@ def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_wor
     waiting = start(repo, "merge", "next", "--into", "master", "--check", "true")
     until(waiting, "queued")
     with open(held) as held_open_by_the_check:
-        stopped.send_signal(signal.SIGTERM)
+        stopped.send_signal(stop)
         assert held_open_by_the_check.read() == "", "reads to its end once the check is gone"
 
-    assert (finish(stopped), finish(waiting)) == (143, 0)
+    assert (finish(stopped), finish(waiting)) == (128 + stop, 0)
     assert git(repo, "rev-parse", "master^1", "master^2").split() == [before, tip]
     assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
 

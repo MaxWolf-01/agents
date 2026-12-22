@@ -128,9 +128,15 @@ class Outcome(Exception):
 
 
 def main(args: "Merge | Commit | Status") -> int:
+    # A git alias or hook exports the checkout it runs in, and every git here would then act on that one instead of the scratch worktree.
+    for name in must("rev-parse", "--local-env-vars").split():
+        if not name.startswith("GIT_CONFIG"):
+            os.environ.pop(name, None)
     if isinstance(args, Status):
         return status(args)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    for ending in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(ending) != signal.SIG_IGN:
+            signal.signal(ending, lambda number, _: sys.exit(128 + number))
     try:
         if isinstance(args, Merge):
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
@@ -212,8 +218,8 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
     with turn(Path(common.stdout.strip()) / "mq" / quote(target, safe=""), what, target) as note:
         scratch = Path(tempfile.mkdtemp(prefix="mq-"))
         tree = scratch / "tree"
-        must("worktree", "add", "-q", "--detach", str(tree), ref)
         try:
+            must("worktree", "add", "-q", "--detach", str(tree), ref)
             while True:
                 tip = must("rev-parse", ref)
                 must("reset", "-q", "--hard", tip, cwd=tree)
@@ -238,7 +244,8 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
                     break
                 say(f"{target} moved off {tip} during the check, so the request goes round again on its new tip")
         finally:
-            git("worktree", "remove", "--force", str(tree))
+            # Twice: an add that was stopped leaves its worktree locked.
+            git("worktree", "remove", "--force", "--force", str(tree))
             shutil.rmtree(scratch)
         left = [{"checkout": checkout, "at": tip, "why": why} for checkout, why in moved.left.items()]
         return Outcome("landed", target, commit=new, followed=moved.followed, left=left)
@@ -294,7 +301,9 @@ def turn(queue: Path, what: str, target: str) -> Iterator[Callable[..., None]]:
     try:
         yield note
     finally:
-        mine.unlink()
+        with open(queue / "lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            mine.unlink()
         own.close()
 
 
