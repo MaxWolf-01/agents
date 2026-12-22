@@ -7,7 +7,7 @@
 
 Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, says on stderr at once whether it is running or at which position it waits and behind what, says so again when its turn comes, and returns when the request has landed or been refused. A call that is killed gives up its place. `status` lists the queues without joining one.
 
-In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The check then runs in that worktree, on the exact tree the target would point at. A green check moves the target from that tip to the new commit. A check or build still running at --deadline is killed, and the request ends there, so none holds the queue for ever. Neither can use the queues of the repo it runs for: any mq call it makes there, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
+In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The check then runs in that worktree, on the exact tree the target would point at. A green check moves the target from that tip to the new commit. A check or build still running at --deadline is stopped, and killed where that does not end it, and its request is refused. Nothing a request runs can use the queues of its repo: any mq call made there, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
 
 Every checkout that has the target out follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
 
@@ -23,7 +23,7 @@ Exit codes:
 - 1: refused for another reason, which stderr gives; the target is unchanged.
 - 2: usage error.
 - 3: conflict: the branch does not merge into the target's tip; the target is unchanged.
-- 4: red: the check failed, or was killed at --deadline; the target is unchanged, and the check's whole output stays in the file stderr names.
+- 4: red: the check failed, or was still running at --deadline; the target is unchanged, and the check's whole output stays in the file stderr names.
 
 JSON schema (merge and commit, --json), on stdout for every outcome but a usage error:
 
@@ -72,8 +72,10 @@ from move_branch import git, must, signals_deferred
 EXIT = {"landed": 0, "refused": 1, "conflict": 3, "red": 4}
 TAIL = 30
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+GRACE = 5
+"""Seconds a command stopped at its deadline has to end before it is killed."""
 RUNS_FOR = "MX_MQ_RUNS_FOR"
-"""In the environment of each check and build: the git directory of the repo whose queue runs it."""
+"""In the environment of everything a request runs: the git directory of each repo whose queue waits for it, joined as PATH is."""
 
 
 @dataclass
@@ -90,7 +92,7 @@ class Merge:
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
 
     deadline: int = 1800
-    """Seconds the check, and a build, may each run before it is killed."""
+    """Seconds the check may run before it is stopped."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -110,7 +112,7 @@ class Commit:
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
 
     deadline: int = 1800
-    """Seconds the check, and a build, may each run before it is killed."""
+    """Seconds the build and the check may each run before it is stopped."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -229,13 +231,14 @@ def building(command: str, target: str, deadline: int) -> Candidate:
 
 def land(target: str, what: str, candidate: Candidate, check: str, deadline: int) -> Outcome:
     ref = f"refs/heads/{target}"
-    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
-    if common.returncode or git("rev-parse", "--verify", "-q", ref).returncode:
+    found = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if found.returncode or git("rev-parse", "--verify", "-q", ref).returncode:
         raise Outcome("refused", target, reason=f"{Path.cwd()} is in no git repo with a branch {target}")
-    if refusal := inside(common.stdout.strip()):
+    common = found.stdout.strip()
+    if refusal := inside(common):
         raise Outcome("refused", target, reason=refusal)
-    os.environ[RUNS_FOR] = common.stdout.strip()
-    with turn(Path(common.stdout.strip()) / "mq" / quote(target, safe=""), what, target) as note:
+    os.environ[RUNS_FOR] = os.pathsep.join([common, *running_for()])
+    with turn(Path(common) / "mq" / quote(target, safe=""), what, target) as note:
         scratch = Path(tempfile.mkdtemp(prefix="mq-"))
         tree = scratch / "tree"
         try:
@@ -382,22 +385,30 @@ def default_check(tree: Path) -> str:
 
 
 def inside(common: str) -> str:
-    """Why this call is refused, where a check or build of the same repo's queues made it."""
-    if os.environ.get(RUNS_FOR) != common:
+    """Why this call is refused, where a request in the same repo's queues runs it."""
+    if common not in running_for():
         return ""
-    return f"a check or build that mq runs for {common} cannot use the queues there, one of which waits for it to end"
+    return f"what a request in {common} runs cannot use the queues there, one of which waits for it to end"
+
+
+def running_for() -> list[str]:
+    return list(filter(None, os.environ.get(RUNS_FOR, "").split(os.pathsep)))
 
 
 def failure(command: str, tree: Path, log: Path, deadline: int) -> str:
     """How the command failed, empty where it exits 0. It runs in a process group of its own, which goes with this process when it is stopped."""
-    with open(log, "wb") as out:
-        process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+    alive, held = os.pipe()  # What the command starts inherits `held`, so `alive` reads to its end once all of it has ended.
+    with open(log, "wb") as out, open(alive), open(held) as held_here:
+        process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+                                   pass_fds=(held,))
+        held_here.close()
         ends = os.pidfd_open(process.pid)
         try:
             if select.select([ends], [], [], deadline)[0]:
                 return "failed" if process.wait() else ""
-            # SIGKILL, since what hangs may not act on a SIGTERM.
-            os.killpg(process.pid, signal.SIGKILL)
+            os.killpg(process.pid, signal.SIGTERM)
+            if not select.select([alive], [], [], GRACE)[0]:
+                os.killpg(process.pid, signal.SIGKILL)
             process.wait()
             return f"was still running after {deadline} s and was killed"
         except BaseException:
