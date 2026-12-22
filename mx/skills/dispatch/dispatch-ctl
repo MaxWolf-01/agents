@@ -10,9 +10,7 @@
 #                 worktree up, updates claude, and starts the worker in the
 #                 tmux session dispatch-<repo>-<slug> on `dispatch prompt`'s
 #                 message. --cpu-weight, 100 to 10000, weighs the worker
-#                 among its user's workers. The worker's own tmux commands,
-#                 its `job`s among them, reach a server of the ticket's own,
-#                 on the TMUX_TMPDIR this prints. A --repo sits at <place> inside
+#                 among its user's workers. A --repo sits at <place> inside
 #                 the worktree, or beside it as <name>-<slug> when <place> is
 #                 empty. Exit 1: no mx plugin here, the setup failed (its tail
 #                 printed), the run still runs, or a listed repo this spawn
@@ -24,8 +22,8 @@
 # stop <slug>     ends the run, resumably: worktrees and branches stay.
 # resume <slug> <model> [--effort <level>] [--cpu-weight <n>]
 #                 the run's conversation on `dispatch prompt`'s guidance;
-#                 options and exit 3 as at a spawn. A `gone` run resumes too.
-#                 Exit 1: still running, or no session id recorded.
+#                 options and exit 3 as at a spawn. Exit 1: still running,
+#                 or no session id recorded.
 # probe           a line per ticket: `running` with the worklog's last line,
 #                 `exited` with the runner's status line, or `gone`: the
 #                 runner died without one (a killed pane, a reboot).
@@ -33,11 +31,10 @@
 # log <slug> [lines]
 #                 the status line and the worklog's last lines, default 20.
 # cleanup <slug> [--force]
-#                 kills the pane, the worker's tmux server and its `job`s,
-#                 removes the ticket's worktrees and bare-repo branches,
-#                 forgets the run. Exit 1, nothing touched: the worktree holds
-#                 a repo no spawn cut or an uncommitted change; --force
-#                 deletes them.
+#                 kills the pane and the worker's `job`s, removes the ticket's
+#                 worktrees and bare-repo branches, forgets the run. Exit 1,
+#                 nothing touched: the worktree holds a repo no spawn cut or
+#                 an uncommitted change; --force deletes them.
 # init, bare      staging, which `dispatch` runs.
 # A host needs git, tmux and jq; init also curl, and spawn a logged-in claude.
 #
