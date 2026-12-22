@@ -753,7 +753,7 @@ def echo(*command: str) -> None:
 def run(*command: str, **options) -> subprocess.CompletedProcess:
     echo(*command)
     sys.stdout.flush()
-    return subprocess.run(command, **options)
+    return landing.called(command, **options)
 
 
 # ---- the run record ----------------------------------------------------------

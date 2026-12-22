@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+import dispatch
 import landing
 
 
@@ -612,6 +613,16 @@ def test_a_page_diffview_cannot_read_shows_no_sources_and_no_page_is_none(tmp_pa
     (tmp_path / "page.html").write_text("a note\n")
     assert landing.sources_of(str(tmp_path / "page.html")) == []
     assert landing.sources_of(str(tmp_path / "gone.html")) is None
+
+
+def test_a_landing_goes_on_without_the_commands_mx_does_not_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`diffview` renders the page after the ticket is written, so one that is missing costs the page
+    and never the retiring after it."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    (tmp_path / "page.html").write_text("a note\n")
+    assert landing.sources_of(str(tmp_path / "page.html")) == []
+    assert landing.Gh(landing.Git({"Backend": str(tmp_path)})).pull_request("helferline/Backend", "7") is None
+    assert dispatch.run("diffview", "--serve", str(tmp_path)).returncode == 127
 
 
 def test_a_fetch_is_decided_over_the_repos_git_holds(tmp_path: Path) -> None:

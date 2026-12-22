@@ -376,7 +376,19 @@ class Gh:
 
 def ran(command: list[str]) -> subprocess.CompletedProcess:
     print("+ " + " ".join(command), file=sys.stderr)
-    return subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    return called(command, stdout=subprocess.PIPE, text=True)
+
+
+def called(command: Sequence[str], **options) -> subprocess.CompletedProcess:
+    """`subprocess.run`, answering 127 for a command this machine lacks, as a shell does: `diffview`
+    and `gh` are each installed apart from mx, and a landing goes on without its page."""
+    try:
+        return subprocess.run(command, **options)
+    except FileNotFoundError as missing:
+        if missing.filename != command[0]:
+            raise
+        say(f"{command[0]} is not installed here")
+        return subprocess.CompletedProcess(command, 127, "", "")
 
 
 def say(line: str) -> None:
@@ -387,5 +399,5 @@ def sources_of(page: str) -> list[str] | None:
     """The sources diffview reads off the page at `page`; None where there is no page."""
     if not os.path.exists(page):
         return None
-    said = subprocess.run(["diffview", "--sources-of", page], stdout=subprocess.PIPE, text=True)
+    said = called(["diffview", "--sources-of", page], stdout=subprocess.PIPE, text=True)
     return said.stdout.split() if said.returncode == 0 else []
