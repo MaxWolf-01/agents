@@ -46,6 +46,15 @@ It’s perhaps easiest to see the effect of agent teams in our AI R&D work. In A
 
 **Agents are working in larger and larger teams.** The share of agents working on projects in teams of 10 or more rose from 1% in March to 72% in October. These projects include building AI R&D training environments, optimizing customer-facing products, and attempting unsolved math problems.
 
+*The chart's data, read off the page's markup, which the text rendering dropped.*
+
+| | Mar | Apr | May | Jun | Jul | Aug | Sep | Oct |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 agent | 53% | 44% | 38% | 31% | 24% | 16% | 12% | 8% |
+| 2–9 agents | 46% | 52% | 55% | 55% | 56% | 45% | 31% | 20% |
+| 10–99 agents | 1% | 4% | 7% | 12% | 17% | 30% | 40% | 34% |
+| 100+ agents | 0% | 0% | 0% | 1% | 3% | 9% | 17% | 38% |
+
 **Figure 3:** Share of agents on our most-used internal agent platform by team size, March to October 2026. A team is the agents working on the same project at the same time, as measured by shared tasks in our internal systems.
 
 Agents also coordinate across teams. For example, one long-running agent manages a central database that many agent teams read from. Agents from other teams give this agent advance notice before pulling a large amount of data so it can space out their requests and keep the database from being overloaded, much like an air traffic controller assigning takeoff and landing slots. The agent sends only the largest requests to the person in charge of the database for approval.
@@ -90,11 +99,29 @@ Code written by people changes less often than code written by agents (in a samp
 
 These time estimates are an imperfect measure of how useful the work is, and some sessions also include guidance from a person. Still, routine long tasks, such as keeping a computing job running across several machines or monitoring a training run for unsafe behavior, save a person hours of repetitive work. Other long tasks, like proving new mathematical results or overhauling a codebase, are difficult and uncertain enough that people often wouldn’t attempt them without agents.
 
+*The chart's data, read off the page's markup, which the text rendering dropped.*
+
+| | Mar | Apr | May | Jun | Jul | Aug | Sep | Oct |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Under an hour | 24% | 14% | 9% | 9% | 7% | 4% | 2% | 1% |
+| 1 to 8 hours | 51% | 48% | 35% | 32% | 26% | 18% | 10% | 6% |
+| 1 to 5 workdays | 21% | 30% | 30% | 36% | 36% | 33% | 28% | 25% |
+| A workweek or more | 4% | 9% | 26% | 23% | 31% | 45% | 61% | 69% |
+
 **Figure 6:** Share of agents’ output tokens by how long the work would take a person, March to October 2026. For about 20,000 sampled sessions a month, Claude Sonnet 5.5 estimated how long each session’s work would take a person, using the median of five estimates (15 for work over eight hours).
 
 **A growing share of successful agent work is open-ended.** In [earlier research](https://www.anthropic.com/institute/recursive-self-improvement), we assessed the tasks agents completed by their difficulty, from trivial to open-ended. The more difficult a task is, the less clearly it is specified; for open-ended tasks, even the person asking for the work may not know what the solution looks like. Claude judged the difficulty and success of sampled sessions. Among successful sessions that a person took part in, the share that were open-ended grew from 5% in March to 41% in October.
 
 People are giving agents more ambiguous tasks. Over the same months, the number of sessions that people started and that involved open-ended work grew about elevenfold, whereas all sessions people started grew about threefold. People’s open-ended requests in October ranged from designing an experiment on whether an agent can tell a test from real use to searching the scientific literature for new uses of a class of drug.
+
+*The chart's data, read off the page's markup, which the text rendering dropped.*
+
+| | Mar | Apr | May | Jun | Jul | Aug | Sep | Oct |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Trivial tasks | 11% | 12% | 13% | 12% | 4% | 4% | 4% | 2% |
+| Routine tasks | 31% | 33% | 29% | 28% | 21% | 18% | 20% | 14% |
+| Substantial tasks | 53% | 49% | 52% | 52% | 58% | 54% | 49% | 43% |
+| Open-ended problems | 5% | 6% | 7% | 7% | 17% | 24% | 27% | 41% |
 
 **Figure 7:** Share of successful sessions that a person took part in, by difficulty from trivial to open-ended, March to October 2026. For about 20,000 sampled sessions a month, Claude Sonnet 5.5 rated each session’s difficulty and success.
 
@@ -140,6 +167,18 @@ Many tasks have a team scaling factor between 0 and 1, which means each added ag
 In general, the results of our tests suggest that extra agents help less at the start of a task, but help much more by the end. On the same 14 tests, we compared teams of 10, 30, and 100 agents, running the smaller teams longer so that every team had the same total agent time. We tracked each team’s progress as a share of the 100-agent team’s final score. The 100-agent team reached 50% of that score about four times faster than the 10-agent team, but reached 95% about 10 times faster. Its extra cost in computing power also shrank as the task went on. To reach 50% of the final score, the 100-agent team used about 2.5 times as many output tokens as the 10-agent team, but to reach 95%, it used only about 1.14 times as many in a tenth of the time. Larger teams can trade a little computing power for a lot of time.
 
 One reason for both results may be that each task starts with a setup period that more agents barely speed up.[^2] During the setup period, agents read the task, divide the work, and lay groundwork that others later build on. Once the setup period ends, a larger team can work on more parts of the task in parallel, so its speed advantage over a smaller team grows and its extra cost shrinks.
+
+*The chart's labelled points, read off the page's markup, which the text rendering dropped. Output tokens are given on the page's own percentage axis.*
+
+| Team | Share of the 100-agent team's final score | Hours | Output tokens |
+| --- | --- | --- | --- |
+| 10 agents | 50% | 12.32 | 9.12% |
+| 10 agents | 95% | 142.47 | 73.57% |
+| 10 agents | 98% | 180 | 85.03% |
+| 30 agents | 101% | 60 | 95.24% |
+| 100 agents | 50% | 2.9 | 23.23% |
+| 100 agents | 95% | 13.61 | 84.16% |
+| 100 agents | 100% | 18 | 100% |
 
 **Figure 11:** Share of a 100-agent team’s final score that teams of 10, 30, and 100 agents reached over time (first) and over output tokens (second), averaged over 14 internal tests on Claude Fable 5.2. The teams ran for 180, 60, and 18 hours, the same total agent hours. Labels mark how much faster the 100-agent team reached 50% and 95% of that score than the 10-agent team did, and how many more output tokens it used. The horizontal axes use a log scale.
 

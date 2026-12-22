@@ -26,15 +26,17 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
 - **Stewart Brand**, [pace layers](https://en.wikipedia.org/wiki/Pace_layers): each check runs at the pace of what it judges.
 - **Herbert Simon**, *The Architecture of Complexity* (1962): cut a system where interaction is sparse, the rule for where a module's seam goes.
 - **Armin Ronacher and Earendil**, [their RFCs](https://rfc.earendil.com): the shape and voice of a decision record. Some of the first commands here were adapted from Ronacher's [agent-stuff](https://github.com/mitsuhiko/agent-stuff).
+- **Ben Vinegar**, on [State of Agentic Coding](https://www.youtube.com/playlist?list=PLg3sejGUAdUZMKADp-KCcC6m5qKjD88bT) with Armin Ronacher: a goal stated alone is met by sacrificing whatever it does not name, so a step also names what it must keep.
 - **Cathryn Lavery**, [diagram-design](https://github.com/cathrynlavery/diagram-design): how to draw an SVG figure by hand.
 
-Three reports inform how mx's agents are to verify and coordinate, a rework still under way:
+Four texts on how agents verify, coordinate and build, each credited for one idea:
 
 - **Anthropic's Claude Code team**, [How the Claude Code team thinks about verification](https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/): a change cannot edit the check that judges it.
 - **Anthropic**, [Evidence from scaling agents](https://www.anthropic.com/institute/scaling-agents): agents that post what they need to a shared queue avoid doing the same work twice.
 - **Cursor**, [Towards self-driving codebases](https://cursor.com/blog/self-driving-codebases): one owner per scope works where a shared file with locks failed.
+- **Earendil**, [Engineering for Breathing Room](https://rfc.earendil.com/rfc/0020): a system is built so that its failures stay bounded and can be stopped.
 
-The [reading list](../resources/README.md) has the rest of what was read, with copies of the articles worth keeping.
+The [reading list](../resources/README.md) has everything collected in December 2026, with copies of the articles worth keeping.
 
 ## Layout
 

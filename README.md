@@ -37,4 +37,4 @@ Run coding agents in isolated Docker containers. `uvx clankr`; see [clankr repo]
 
 ### References
 
-[Where mx took its ideas from](./mx/README.md#where-mx-took-its-ideas-from), and [what was read along the way](./resources/README.md).
+[Where mx took its ideas from](./mx/README.md#where-mx-took-its-ideas-from), and [the December 2026 reading list](./resources/README.md).

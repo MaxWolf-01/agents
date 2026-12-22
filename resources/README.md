@@ -1,11 +1,13 @@
 # Resources
 
 Third-party texts the workflow draws on, each copied from its source, whose authors keep their rights in it.
+A note in italics marks what a copy adds.
 What mx took from whom is in [its README](../mx/README.md#where-mx-took-its-ideas-from).
 
 ## Reading list, December 2026
 
-Everything read for a rethink of how mx's agents work and coordinate.
+Everything collected for a rethink of how mx's agents work and coordinate, whether kept here or not.
+The older texts in this directory are not on the list.
 
 ### Kept here
 
@@ -20,20 +22,26 @@ Everything read for a rethink of how mx's agents work and coordinate.
 ### Linked only
 
 - [Finding faster quantum algorithms with agents and formal verification](https://deepmind.google/blog/finding-faster-quantum-algorithms-with-agents-and-formal-verification/) (Google DeepMind, 2026-11-23): independent agent teams share only results a proof checker has accepted.
-- [deslop-please](https://github.com/deterministic-machines/deslop-please): a linter for sloppy code, after Ousterhout's *A Philosophy of Software Design*.
+- [deslop-please](https://github.com/deterministic-machines/deslop-please): a linter for sloppy code, after Ousterhout's *A Philosophy of Software Design*; not read yet.
 - [Pace layers](https://en.wikipedia.org/wiki/Pace_layers): Stewart Brand's account of systems whose layers change at different rates.
 
 ### Posts
 
 Read as screenshots, so they carry no links; quotation marks hold the author's words.
 
-- yenwod, 2026-11-21: "It still puzzles me that telling LLMs to do this improves their code quality so much", on a post by Jussi that calls "functional core, imperative shell" and "push I/O to the edges" "obviously true incontrovertible maxims about good software design".
-- Doug Colkitt, in the same thread: "Agents are very very good at hill climbing to their next immediate objective … and pretty bad at maintaining an awareness of coherent larger scale structure."
-- Yaron Minsky, 2026-11-17: "it's pretty broadly agreed that agents aren't great at software design. But they're still good at getting tasks done. So, maybe software design doesn't matter?"
-- kepano, 2026-11-24: "It's almost impossible to make auteur software if your process is driven by metrics … metrics will always drive you towards an optimal middle, rather than the edges."
-- Victor Taelin, 2026-10-05, on OptChat: sub-agents inherit one shared, summarised history, so a spawned agent "doesn't need to read anything again".
-- Archie Sengupta, 2026-11-23: research by wide web search, four sub-agents debating, and a small experiment for every hypothesis.
-- Matt Pocock, 2026-11-21 and 22, on rating an agent's sentences one at a time: "single is FAR better than multi … reading 3 options and choosing the best is far harder for your brain than just giving fast vibes-based feedback".
-- Matt Pocock, 2026-11-21: "Good ADRs are good, actually", with an ADR titled as its decision, "A Thumbnail Diagram is not a Diagram".
-- Steve Ruiz, 2026-11-21: "Look at the last week of bugfixes. If we were to start this project over from scratch, what architecture decisions or feature adjustments would totally obviate those problems?"
-- Eero Alvar: the release of LearnHarness 0.7.0.
+- **yenwod**, 2026-11-21, quoting Jussi: "It still puzzles me that telling LLMs to do this improves their code quality so much."
+  The quoted post: "'functional core, imperative shell' and 'push I/O to the edges' are such obviously true incontrovertible maxims about good software design and NO-ONE IN THE HISTORY OF THE WORLD has ever done it".
+- **Doug Colkitt**, in the same thread: "Agents are very very good at hill climbing to their next immediate objective … and pretty bad at maintaining an awareness of coherent larger scale structure."
+  In his account progress slows until "even small changes require a huge and complex series of ceremonies, gates, and hand stitching code", and a rewrite from scratch restores speed.
+  He guesses the cause is that training rewards the single pull request.
+- **Yaron Minsky**, 2026-11-17: "it's pretty broadly agreed that agents aren't great at software design. But they're still good at getting tasks done. So, maybe software design doesn't matter?"
+- **kepano**, 2026-11-24: "It's almost impossible to make auteur software if your process is driven by metrics … metrics will always drive you towards an optimal middle, rather than the edges."
+  He means user telemetry; driving against one overlooked measurement is fine.
+  Frank Chimero is quoted beside it: metrics give "the illusion of an objective outcome".
+- **Victor Taelin**, 2026-10-05, on OptChat: sub-agents inherit one shared, summarised history, so a spawned agent "doesn't need to read anything again".
+  A wrong assumption in the shared history is corrected, not pruned.
+- **Archie Sengupta**, 2026-11-23: research by wide web search, four sub-agents debating, every hypothesis through a small experiment, then an autoresearch loop.
+- **Matt Pocock**, 2026-11-21 and 22, on a scorer app where the agent sends sentences to rate one at a time: "single is FAR better than multi … reading 3 options and choosing the best is far harder for your brain than just giving fast vibes-based feedback".
+- **Matt Pocock**, 2026-11-21: "Good ADRs are good, actually", with an ADR titled as its decision, "A Thumbnail Diagram is not a Diagram".
+- **Steve Ruiz**, 2026-11-21: "Look at the last week of bugfixes. If we were to start this project over from scratch, what architecture decisions or feature adjustments would totally obviate those problems?"
+- **Eero Alvar**: LearnHarness 0.7.0; not read yet.
