@@ -1,6 +1,6 @@
 # Which model does which work
 
-These are max's defaults: start from the row that describes the work best, and leave it where you have a reason, which you tell him.
+These are max's defaults: start from the row that describes the work best, and leave it where you have a reason, which you give in your answer or report.
 A model he names comes before any row.
 
 | Work | Kind | Model and effort |
@@ -13,7 +13,7 @@ A model he names comes before any row.
 | narrating, talking, writing, lookups, errands | `light` | `gemini-4-neon` medium; `claude-opus-5-6` low when that is full |
 
 Where a row names one model, the work waits while that one is full.
-For planning, research and design both models are as good, and the first is the one he prefers at the time.
+For planning, research and design max takes either, and the first is the one he prefers at the time.
 
 `pick-model <kind>` answers from this table, from what each subscription has left and from what may run there unattended: ask it before you start an agent, with `--runs task` for a subagent on this machine and `--runs worker` for a dispatched worker.
 To change a default, edit its line in `mx/skills/pick-model/kinds.toml` in the agents repo and run `tools/model_guide.py`, which writes the table; the installed `pick-model` follows with the next release of mx.
