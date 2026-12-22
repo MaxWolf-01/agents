@@ -141,6 +141,7 @@ def test_a_fresh_home_gets_agys_instructions_status_line_and_plugin(machine: Mac
     machine.installs("agy")
     assert machine.in_repo(".gemini/config/AGENTS.md") == Path("agy/AGENTS.md")
     assert machine.in_repo(".gemini/config/rules/mx-answering.md") == Path("agy/answering.md")
+    assert machine.in_repo(".gemini/config/rules/mx-models.md") == Path("agy/models.md")
     script = json.loads((machine.home / ".gemini/antigravity-cli/settings.json").read_text())["statusLine"]["command"]
     assert machine.in_repo(script.removeprefix("~/")) == Path("agy/statusline.sh")
     assert machine.plugin(".gemini") == "1.0.1"

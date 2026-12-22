@@ -2,6 +2,7 @@
 
 `base-harness/AGENTS.md` is the text every base harness gets: Claude Code imports it from `claude/CLAUDE.md`, pi
 links it, and agy includes it from `agy/AGENTS.md`, beside which `agy/answering.md` includes the output style.
+The model guide, `base-harness/MODELS.md`, reaches Claude Code and agy the same way, and pi by the path the core names.
 agy cuts a rule file after 23,992 bytes once its includes are expanded (measured on 1.5.29), and gives every
 always-on rule, a project's AGENTS.md among them, 20,000 tokens together, past which it demotes the largest to a
 path the agent may open (https://antigravity.google/docs/rules, Size limits and token budgets).
@@ -15,9 +16,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 HOME_PATH = "~/repos/github/MaxWolf-01/agents/"
 CORE = REPO / "base-harness/AGENTS.md"
+MODELS = REPO / "base-harness/MODELS.md"
 CLAUDE = REPO / "claude/CLAUDE.md"
 OUTPUT_STYLE = REPO / "claude/output-styles/max.md"
-AGY = [REPO / "agy/AGENTS.md", REPO / "agy/answering.md"]
+AGY = [REPO / "agy/AGENTS.md", REPO / "agy/answering.md", REPO / "agy/models.md"]
 AGY_CUT = 23_992
 AGY_RULES_BUDGET = 20_000
 BYTES_PER_TOKEN = 3
@@ -42,13 +44,13 @@ def agy_text(path: Path) -> str:
     return AGY_INCLUDE.sub(lambda m: FRONTMATTER.sub("", resolve(m.group(1)).read_text()), path.read_text())
 
 
-def test_claude_code_loads_the_core():
-    assert CORE in claude_loads()
+def test_claude_code_loads_the_core_and_the_model_guide():
+    assert {CORE, MODELS} <= set(claude_loads())
 
 
-def test_agy_includes_the_core_and_the_output_style():
+def test_agy_includes_the_core_the_model_guide_and_the_output_style():
     included = {resolve(target) for path in AGY for target in AGY_INCLUDE.findall(path.read_text())}
-    assert included == {CORE, OUTPUT_STYLE}, f"agy includes {sorted(map(str, included))}"
+    assert included == {CORE, MODELS, OUTPUT_STYLE}, f"agy includes {sorted(map(str, included))}"
 
 
 def test_every_file_agy_loads_fits_under_its_cut():
