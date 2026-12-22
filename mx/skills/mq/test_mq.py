@@ -404,6 +404,64 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
     assert list((repo / ".git/mq/master").glob("*.json")) == [], "the dead caller's request went with the next one"
 
 
+@pytest.mark.parametrize("call", ["status", "merge other --into dev", "merge other --into master"])
+def test_a_call_from_a_check_or_a_build_is_refused_in_the_repo_whose_queue_runs_it(repo: Path, call: str) -> None:
+    """Into the target being checked, it would wait for the request that waits for it."""
+    git(repo, "branch", "dev")
+    branch(repo, "feature", "feature.txt")
+    branch(repo, "other", "other.txt")
+    before = git(repo, "rev-parse", "master", "dev")
+
+    checked = queue(repo, "merge", "feature", "--into", "master", "--check", f"echo m | {SCRIPT} {call}")
+    built = queue(repo, "commit", "--into", "master", "--build", f"echo m | {SCRIPT} {call}")
+
+    assert (checked.returncode, built.returncode) == (4, 1)
+    for run in (checked, built):
+        assert "cannot use the queues" in run.stderr
+    assert git(repo, "rev-parse", "master", "dev") == before
+
+
+def test_a_check_uses_the_queues_of_another_repo(repo: Path, tmp_path: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    git(tmp_path, "clone", "-q", str(repo), "another")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check",
+                f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check true")
+
+    assert run.returncode == 0, run.stderr
+    assert git(tmp_path / "another", "rev-parse", "master^2") == git(repo, "rev-parse", "feature")
+
+
+def test_a_check_past_its_deadline_is_killed_and_the_next_request_runs(repo: Path, tmp_path: Path) -> None:
+    branch(repo, "hangs", "hangs.txt")
+    tip = branch(repo, "next", "next.txt")
+    gate, held = tmp_path / "gate", tmp_path / "held"
+    os.mkfifo(gate)
+    os.mkfifo(held)
+
+    hangs = start(repo, "merge", "hangs", "--into", "master", "--deadline", "2", "--check", f"trap '' TERM; echo stuck here; cat {gate} > {held}")
+    until(hangs, "checking")
+    with open(held) as held_open_by_the_check:
+        waiting = start(repo, "merge", "next", "--into", "master", "--check", "true")
+        assert held_open_by_the_check.read() == "", "reads to its end once the check is gone"
+    said = hangs.stderr.read()
+
+    assert (finish(hangs), finish(waiting)) == (4, 0)
+    assert "was still running after 2 s and was killed" in said and "stuck here" in said
+    assert git(repo, "rev-parse", "master^2") == tip
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "gate")
+    before = git(repo, "rev-parse", "master")
+
+    run = queue(repo, "commit", "--into", "master", "--deadline", "1", "--build", f"cat {tmp_path}/gate")
+
+    assert (run.returncode, git(repo, "rev-parse", "master")) == (1, before)
+    assert "was still running after 1 s and was killed" in run.stderr
+
+
 def queue(repo: Path, *args: str, message: str = "a merge\n") -> subprocess.CompletedProcess[str]:
     return subprocess.run([str(SCRIPT), *args], cwd=repo, env=env(repo), input=message, capture_output=True, text=True)
 
