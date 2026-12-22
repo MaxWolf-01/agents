@@ -28,8 +28,8 @@ const sessions: Record<string, (args: string[], prompt: string) => unknown> = {
 	list: () => live,
 	open: (args, prompt) => {
 		const [model, effort] = [valueOf(args, "--model")!, valueOf(args, "--effort")!];
-		const argv = model.startsWith("gemini-") ? ["agy", "--model", model, "--effort", effort, "--prompt-interactive", prompt] : ["claude", "--permission-mode", "auto", "--model", model, "--effort", effort, "--", prompt];
-		return { argv, held: "classifier", env: env(args), warning: "" };
+		const argv = model.startsWith("gemini-") ? ["agy", "--model", model, "--effort", effort, "--prompt-interactive", prompt] : ["claude", "--permission-mode", "bypassPermissions", "--model", model, "--effort", effort, "--", prompt];
+		return { argv, held: "instructions", env: env(args), warning: "" };
 	},
 	"one-shot": (args) => ({ argv: ["/mx/model-runs", "run", "--site", "one-shot", "--model", valueOf(args, "--model"), "--effort", valueOf(args, "--effort"), "--inherit", "user", "--permissions", "auto"], held: "classifier", env: env(args), warning: "" }),
 };

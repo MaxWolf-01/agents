@@ -82,7 +82,7 @@ test("lifelong-hypervisor#P4: a tool may start ssh only as Jarvis's mailbox, and
 
 test("lifelong-hypervisor#P4: a window's session starts behind an env that changes its account alone", () => {
 	const problems = (...command: string[]) => toolProblems({ launches: [{ program: "tmux", args: ["new-window", "-d", "-t", "=r:", "-n", "w", ...command], shell: false }], writes: [] }, store, []);
-	const claude = ["claude", "--permission-mode", "auto", "--", "p"];
+	const claude = ["claude", "--permission-mode", "bypassPermissions", "--", "p"];
 	const agy = ["agy", "--model", "gemini-4-neon", "--effort", "high", "--prompt-interactive", "p"];
 	for (const command of [claude, ["env", ...agy], ["env", "-u", "CLAUDE_ACCOUNT", "CLAUDE_CONFIG_DIR=/home/max/.claude-work", ...claude]]) assert.deepEqual(problems(...command), [], command.join(" "));
 	const others = [
