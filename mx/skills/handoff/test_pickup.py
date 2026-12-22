@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+import forked
+
 SCRIPT = Path(__file__).resolve().parent / "pickup.py"
 HANDOFF = "---\nsession: old-1\npurpose: continuation\n---\n\n# Where things stand\n\nThe ledger's second bank is next.\n"
 IDENTITY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "t"), ("EMAIL", "t@t"))}
@@ -48,9 +50,9 @@ def project(tmp_path: Path) -> Path:
 
 def pickup(cwd: Path, handoff: Path | str, tmp_path: Path, **env: str) -> subprocess.CompletedProcess:
     clean = {k: v for k, v in os.environ.items() if k not in ("DISPATCH_WORKLOG", "CLAUDE_CODE_SESSION_ATTENDED")}
-    return subprocess.run([str(SCRIPT), str(handoff)], cwd=cwd, capture_output=True, text=True, timeout=120,
-                          env={**clean, **IDENTITY, "CLAUDE_CONFIG_DIR": str(tmp_path / "claude-config"),
-                               "CLAUDE_CODE_SESSION_ID": "new-1", **env})
+    return forked.run([SCRIPT, handoff], cwd=cwd,
+                      env={**clean, **IDENTITY, "CLAUDE_CONFIG_DIR": str(tmp_path / "claude-config"),
+                           "CLAUDE_CODE_SESSION_ID": "new-1", **env})
 
 
 def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(tmp_path: Path) -> None:

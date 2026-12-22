@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import forked
 import mq
 
 SCRIPT = Path(__file__).resolve().parent / "mq.py"
@@ -580,7 +581,7 @@ def time_stands_in(where: Path, monkeypatch: pytest.MonkeyPatch, takes: float) -
 
 
 def queue(repo: Path, *args: str, message: str = "a merge\n") -> subprocess.CompletedProcess[str]:
-    return subprocess.run([str(SCRIPT), *args], cwd=repo, env=env(repo), input=message, capture_output=True, text=True)
+    return forked.run([SCRIPT, *args], cwd=repo, env=env(repo), input=message)
 
 
 def start(repo: Path, *args: str) -> subprocess.Popen[str]:

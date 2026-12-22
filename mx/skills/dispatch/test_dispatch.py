@@ -48,6 +48,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import dispatch
+import forked
 import tracker
 
 # This machine as dispatch names it, `id -un`@`uname -n`, as it names every other host.
@@ -232,8 +233,8 @@ def project(repo: Path, awaited: Callable[..., None]) -> Iterator[Path]:
     (repo / "agent" / "tickets").mkdir(parents=True)
     for at in (repo, repo / "agent"):
         git(tmp_path, "init", "-q", "-b", "main", str(at))
-        for key, value in (("user.email", "toy@toy"), ("user.name", "toy"), ("commit.gpgsign", "false")):
-            git(at, "config", key, value)
+        with (at / ".git" / "config").open("a") as config:
+            config.write("[user]\n\temail = toy@toy\n\tname = toy\n[commit]\n\tgpgsign = false\n")
     (repo / ".gitignore").write_text("/agent/\n")
     (repo / "lamp.txt").write_text("the lamp\n")
     git(repo, "add", "-A")
@@ -348,8 +349,8 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
 
 
 def run(toy: Path, *args: str, **extra: str) -> subprocess.CompletedProcess:
-    return subprocess.run([str(DISPATCH), *args], cwd=toy, capture_output=True, text=True,
-                          env=environment(toy, **extra), timeout=180)
+    return forked.run([str(DISPATCH), *args], cwd=toy,
+                          env=environment(toy, **extra))
 
 
 def waited(toy: Path, state: Path | None = None) -> Path:
@@ -394,8 +395,7 @@ def rule_open(toy: Path, slug: str, env: dict[str, str] | None = None) -> None:
     tracker_py = str(SKILL.parent / "tracker" / "tracker.py")
     read = tracker.tracker_of(tracker.tracker_root(toy))
     for asked in (one for one in read.ticket(slug).questions if not one.ruled):
-        subprocess.run([tracker_py, "rule", slug, asked.tag, "accepted"], cwd=toy, check=True, capture_output=True,
-                       env=env or environment(toy))
+        forked.run([tracker_py, "rule", slug, asked.tag, "accepted"], cwd=toy, check=True, env=env or environment(toy))
 
 
 def test_a_claim_is_taken_from_the_frontier_and_a_claimed_ticket_is_in_somebodys_hands(toy: Path) -> None:
@@ -524,10 +524,10 @@ def spawn(toy: Path, staged: Path, slug: str, message: str, host: str | None = H
     """`dispatch ctl ... spawn` on `message`; with no `host` the spawn is placed. `ctl_args` go
     before the subcommand, `spawn_args` after its model."""
     env = env or environment(toy)
-    subprocess.run([str(staged), "prompt", slug], cwd=toy, input=message, text=True, check=True, env=env)
+    forked.run([str(staged), "prompt", slug], cwd=toy, input=message, check=True, env=env)
     where = ["--host", host] if host else []
-    return subprocess.run([str(staged), "ctl", *where, *ctl_args, "--setup-cmd", "true", "spawn", slug, model,
-                           *spawn_args], cwd=cwd or toy, capture_output=True, text=True, env=env, timeout=180)
+    return forked.run([str(staged), "ctl", *where, *ctl_args, "--setup-cmd", "true", "spawn", slug, model,
+                       *spawn_args], cwd=cwd or toy, env=env)
 
 
 def fake_remote(toy: Path, **extra: str) -> tuple[Path, dict[str, str]]:
@@ -548,9 +548,7 @@ def fake_remote(toy: Path, **extra: str) -> tuple[Path, dict[str, str]]:
 def context_of(toy: Path, slug: str) -> str:
     """`tracker context <slug>` as the orchestrator's tracker prints it now: what
     `rounds-read-a-staged-context` holds a round's worker and reviewer to, byte for byte."""
-    said = subprocess.run([str(SKILL.parent / "tracker" / "tracker.py"), "context", slug], cwd=toy,
-                          capture_output=True, text=True, env=environment(toy), check=True)
-    return said.stdout
+    return forked.run([SKILL.parent / "tracker" / "tracker.py", "context", slug], cwd=toy, env=environment(toy), check=True).stdout
 
 
 def resume(toy: Path, staged: Path, slug: str, message: str, resume_args: Sequence[str] = ()) -> Path:
@@ -558,9 +556,9 @@ def resume(toy: Path, staged: Path, slug: str, message: str, resume_args: Sequen
     model: the new run's id, once its status line is there."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     before = set(state.glob("*.status"))
-    subprocess.run([str(staged), "prompt", slug], cwd=toy, input=message, text=True, check=True, env=environment(toy))
-    resumed = subprocess.run([str(staged), "ctl", "resume", slug, "sonnet", *resume_args],
-                             cwd=toy, capture_output=True, text=True, timeout=180, env=environment(toy))
+    forked.run([str(staged), "prompt", slug], cwd=toy, input=message, check=True, env=environment(toy))
+    resumed = forked.run([str(staged), "ctl", "resume", slug, "sonnet", *resume_args],
+                             cwd=toy, env=environment(toy))
     assert resumed.returncode == 0, resumed.stderr
     return state / ended(toy, lambda: next(iter(set(state.glob("*.status")) - before), None)).stem
 
@@ -701,17 +699,17 @@ def test_the_effort_a_spawn_names_reaches_the_runner_medium_unless_given(toy: Pa
         "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s at %s\\n' \"$slug\" \"${DISPATCH_EFFORT:-unset}\""))
     run(toy, "claim", "warm-preset")
     env = environment(toy)
-    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", text=True, check=True, env=env)
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
 
-    said = subprocess.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"],
-                          cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    said = forked.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"],
+                          cwd=toy, env=env)
     waited(toy)
     assert said.returncode == 0, said.stderr
     assert "model=sonnet  effort=medium" in said.stdout, said.stdout
     assert "stub: built warm-preset at medium" in logs()
 
-    said = subprocess.run([str(staged), "ctl", "spawn", "warm-preset", "sonnet", "--effort", "low"],
-                          cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    said = forked.run([str(staged), "ctl", "spawn", "warm-preset", "sonnet", "--effort", "low"],
+                          cwd=toy, env=env)
     ended(toy, lambda: True if "at low" in logs() else None)
     assert said.returncode == 0, said.stderr
     assert "effort=low" in said.stdout, said.stdout
@@ -886,8 +884,8 @@ def test_a_worker_reports_and_the_orchestrator_writes_the_ticket(toy: Path, stag
     assert not (toy.parent / "lamp-warm-preset").exists()
     for at in (toy, agent):
         assert not git(at, "branch", "--list", "ticket/warm-preset")
-    probed = subprocess.run([str(staged), "ctl", "probe"], cwd=toy, capture_output=True, text=True,
-                            env=environment(toy), timeout=180)
+    probed = forked.run([str(staged), "ctl", "probe"], cwd=toy,
+                            env=environment(toy))
     assert "no run recorded" in probed.stderr, probed.stderr
 
 
@@ -926,9 +924,9 @@ def test_a_parent_ruled_whole_lands_its_tree_on_its_accept(toy: Path, staged: Pa
 
     def built(slug: str) -> None:
         assert run(worktree, "claim", slug).returncode == 0
-        subprocess.run([str(staged), "prompt", slug], cwd=worktree, input=f"Work {slug}.\n", text=True, check=True, env=env)
-        spawned = subprocess.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", slug, "sonnet"],
-                                 cwd=worktree, capture_output=True, text=True, env=env, timeout=180)
+        forked.run([str(staged), "prompt", slug], cwd=worktree, input=f"Work {slug}.\n", check=True, env=env)
+        spawned = forked.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", slug, "sonnet"],
+                                 cwd=worktree, env=env)
         assert spawned.returncode == 0, spawned.stderr
         assert run(worktree, "wait", slug, "--deadline", "60").returncode == 0
         assert run(worktree, "fetch", slug).returncode == 0
@@ -1045,8 +1043,8 @@ def test_a_resumed_round_that_wrote_no_report_imports_the_round_before_it_nowher
     # line a run writes.
     quiet = toy.parent / "quiet-runner.sh"
     quiet.write_text(RUNNER)
-    resumed = subprocess.run([str(staged), "ctl", "--host", HERE, "resume", "warm-preset", "sonnet"],
-                             cwd=toy, capture_output=True, text=True, timeout=180,
+    resumed = forked.run([str(staged), "ctl", "--host", HERE, "resume", "warm-preset", "sonnet"],
+                             cwd=toy,
                              env=environment(toy, DISPATCH_RUNNER=str(quiet)))
     assert resumed.returncode == 0, resumed.stderr
     assert status_of(toy, "warm-preset") == "claimed", "a resumed build holds its ticket again"
@@ -1803,13 +1801,13 @@ def test_a_hosts_model_runs_lines_come_back_on_a_fetch_and_a_cleanup_and_a_local
     theirs.write_text('{"id": "r1", "at": "2026-09-27T10:00:00Z", "site": "worker"}\n{"id": "r2", "at": "2026-09-27T10:05:00Z", "site": "review"}\n')
     mine = toy.parent / "home" / "logs" / "agent" / "runs.jsonl"
 
-    fetched = subprocess.run([str(staged), "fetch", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    fetched = forked.run([str(staged), "fetch", "warm-preset"], cwd=toy, env=env)
     assert fetched.returncode == 0, fetched.stderr
     assert "pulled 2 new run(s) from agent@far" in fetched.stdout
     assert [json.loads(l)["id"] for l in mine.read_text().splitlines()] == ["r1", "r2"]
 
     theirs.write_text(theirs.read_text() + '{"id": "r3", "at": "2026-09-27T10:09:00Z", "site": "worker"}\n')
-    cleaned = subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    cleaned = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, env=env)
     assert cleaned.returncode == 0, cleaned.stderr
     assert "pulled 1 new run(s)" in cleaned.stdout
     assert [json.loads(l)["id"] for l in mine.read_text().splitlines()] == ["r1", "r2", "r3"]
@@ -1819,10 +1817,10 @@ def test_a_hosts_model_runs_lines_come_back_on_a_fetch_and_a_cleanup_and_a_local
     waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
     theirs.unlink()
     theirs.mkdir()
-    fetched = subprocess.run([str(staged), "fetch", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    fetched = forked.run([str(staged), "fetch", "warm-preset"], cwd=toy, env=env)
     assert fetched.returncode == 0, fetched.stderr
     assert "could not be pulled; model-runs pull agent@far tries again" in fetched.stderr
-    subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, env=env)
 
 
 def sessions_on(env: dict[str, str]) -> list[str]:
@@ -1848,8 +1846,7 @@ def test_a_worker_of_a_repo_with_a_dot_in_its_name_is_found_by_its_session_name(
     assert "+ tmux new-session" not in said.stderr, "the respawn found the session the spawn made: " + said.stderr
     assert sessions_on(env) == ["dispatch-.lamp-warm-preset"]
 
-    cleaned = subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=dotted,
-                             capture_output=True, text=True, env=env, timeout=180)
+    cleaned = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=dotted, env=env)
     assert cleaned.returncode == 0, cleaned.stderr
     assert "no session" not in cleaned.stderr, cleaned.stderr
     assert sessions_on(env) == []
@@ -1945,8 +1942,7 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
         assert started.returncode == 0, started.stderr
     assert subprocess.run([job, "wait", "warm-suite", "--deadline", "20"], capture_output=True, env=env, timeout=30).returncode == 0
 
-    cleaned = subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy,
-                             capture_output=True, text=True, env=env, timeout=180)
+    cleaned = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, env=env)
     assert cleaned.returncode == 0, cleaned.stderr
     assert {"removed warm-build", "removed warm-suite"} <= set(cleaned.stdout.splitlines()), cleaned.stdout
     left = sorted(p.name for p in (toy.parent / "jobs").iterdir())
@@ -1963,7 +1959,8 @@ def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_dele
     lot, and the mirror's branch and the ticket's branch here survive it."""
     env = environment(toy)
     run(toy, "claim", "warm-preset")
-    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", text=True, check=True, env=env)
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    # Started by its path, since what `uv run --script` puts in the environment is what is left out below.
     spawned = subprocess.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "echo built > built.txt; mkdir out; touch out/a; git init -q deps/dep; "
                               f"echo ${{VIRTUAL_ENV-none}} ${{PATH%%:*}} > {toy.parent / 'setup-env'}",
                               "spawn", "warm-preset", "sonnet"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
@@ -1977,8 +1974,7 @@ def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_dele
     (worktree / "notes.md").write_text("what the review found\n")
     (worktree / "out" / "notes.md").write_text("and what it found next\n")
 
-    refused = subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy,
-                             capture_output=True, text=True, env=env, timeout=180)
+    refused = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, env=env)
     assert refused.returncode == 1, refused.stderr
     assert f"a repo at {worktree / '.worktrees' / 'pr-1'}, a checkout of {mirror}" in refused.stderr, refused.stderr
     assert f"not committed in {worktree}: ?? notes.md" in refused.stderr, refused.stderr
@@ -1988,8 +1984,7 @@ def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_dele
     assert git(toy, "branch", "--list", "ticket/warm-preset")
     assert "warm-preset exited" in run(toy, "ctl", "probe").stdout
 
-    forced = subprocess.run([str(staged), "ctl", "cleanup", "warm-preset", "--force"], cwd=toy,
-                            capture_output=True, text=True, env=env, timeout=180)
+    forced = forked.run([str(staged), "ctl", "cleanup", "warm-preset", "--force"], cwd=toy, env=env)
     assert forced.returncode == 0, forced.stderr
     assert not worktree.exists()
     assert git(toy, "branch", "--list", "ticket/warm-preset"), "the ticket's branch here is its work"
@@ -2008,8 +2003,8 @@ def test_a_done_on_a_remote_host_retires_its_run_there_and_here_and_one_that_fai
     assert spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env).returncode == 0
     waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
     def review(env: dict[str, str]) -> subprocess.CompletedProcess:
-        return subprocess.run([str(staged), "review", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
-    assert subprocess.run([str(staged), "fetch", "warm-preset"], cwd=toy, capture_output=True, env=env, timeout=180).returncode == 0
+        return forked.run([str(staged), "review", "warm-preset"], cwd=toy, env=env)
+    assert forked.run([str(staged), "fetch", "warm-preset"], cwd=toy, env=env).returncode == 0
     assert review(env).returncode == 0
     rule_open(toy, "warm-preset", env)
     for top in (toy, toy / "agent"):
@@ -2023,7 +2018,7 @@ def test_a_done_on_a_remote_host_retires_its_run_there_and_here_and_one_that_fai
 
     assert not (tracked(toy) / "warm-preset.md").exists(), "retired, its parent ticket still open"
     assert (remote / "repos" / "dispatch" / "lamp-warm-preset").exists(), "kept until the probe retries"
-    probed = subprocess.run([str(staged), "ctl", "probe"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    probed = forked.run([str(staged), "ctl", "probe"], cwd=toy, env=env)
     assert "no run recorded" in probed.stderr, probed.stderr
     assert not (remote / "repos" / "dispatch" / "lamp-warm-preset").exists()
     for top in (remote / "repos" / "dispatch" / "lamp.git", toy, toy / "agent"):
@@ -2062,7 +2057,7 @@ def test_a_run_whose_ticket_was_closed_outside_dispatch_leaves_its_host_at_the_n
     writes it; or the tree then taken out of the tracker by `tracker retire`. The next probe retires
     the run as `review` would have: its worktree and branches on the host and here, its record."""
     env, worktree = built_on_host(toy, staged, host)
-    fetched = subprocess.run([str(staged), "fetch", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    fetched = forked.run([str(staged), "fetch", "warm-preset"], cwd=toy, env=env)
     assert fetched.returncode == 0, fetched.stderr
     for top in (toy, toy / "agent"):
         git(top, "merge", "-q", "--no-ff", "-m", "warm-preset: merged by hand", "ticket/warm-preset")
@@ -2075,7 +2070,7 @@ def test_a_run_whose_ticket_was_closed_outside_dispatch_leaves_its_host_at_the_n
         assert not (tracked(toy) / "warm-preset.md").exists()
     assert worktree.is_dir(), "nothing has touched the run yet"
 
-    probed = subprocess.run([str(staged), "ctl", "probe"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    probed = forked.run([str(staged), "ctl", "probe"], cwd=toy, env=env)
     assert "no run recorded for main" in probed.stderr, probed.stderr
     assert probed.stdout == "", "the sweep's lines are said on stderr, and only probe lines come on stdout"
     assert not worktree.exists()
@@ -2099,7 +2094,7 @@ def test_a_run_of_a_ticket_gone_from_the_tracker_with_its_work_merged_nowhere_st
     env, worktree = built_on_host(toy, staged, host)
     tracker_writes(toy, env, "drop", "warm-preset")
 
-    probed = subprocess.run([str(staged), "ctl", "probe"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    probed = forked.run([str(staged), "ctl", "probe"], cwd=toy, env=env)
     assert probed.returncode == 0, probed.stderr
     assert f"warm-preset is gone from the tracker, and its run on {host} stays: {why}" in probed.stderr, probed.stderr
     assert "dispatch-lamp-warm-preset exited" in probed.stdout
@@ -2132,7 +2127,7 @@ def test_a_local_host_writes_this_machines_log_itself_so_a_fetch_pulls_nothing(t
     run(toy, "claim", "warm-preset")
     assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
     waited(toy)
-    fetched = subprocess.run([str(staged), "fetch", "warm-preset"], cwd=toy, capture_output=True, text=True, env=environment(toy), timeout=180)
+    fetched = forked.run([str(staged), "fetch", "warm-preset"], cwd=toy, env=environment(toy))
     assert fetched.returncode == 0, fetched.stderr
     assert "pulled" not in fetched.stdout + fetched.stderr
 
@@ -2911,20 +2906,20 @@ def test_a_remote_host_receives_the_listed_repos_a_ticket_names_and_gives_their_
     assert "- Backend: `Backend/` in your worktree, from `development`" in prompt.read_text()
     assert "- jarvis: `../jarvis-warm-preset`, beside your worktree, from `main`" in prompt.read_text()
 
-    fetched = subprocess.run([str(staged), "fetch", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    fetched = forked.run([str(staged), "fetch", "warm-preset"], cwd=toy, env=env)
     assert fetched.returncode == 0, fetched.stderr
     for name in ("Backend", "jarvis"):
         assert git(repos[name], "log", "-1", "--format=%s", "ticket/warm-preset").strip().startswith("warm-preset: warm in"), name
-    reviewed = subprocess.run([str(staged), "review", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    reviewed = forked.run([str(staged), "review", "warm-preset"], cwd=toy, env=env)
     assert reviewed.returncode == 0, reviewed.stderr
     assert [spec.partition("@")[0] for spec in pages(toy)[-1].split()] == [str(toy), str(repos["Backend"]), str(repos["jarvis"])]
 
     later = moved_on(repos)
-    pushed = subprocess.run([str(staged), "push"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    pushed = forked.run([str(staged), "push"], cwd=toy, env=env)
     assert pushed.returncode == 0, pushed.stderr
     assert git(hosted / "lamp-jarvis.git", "rev-parse", "main").strip() == later
 
-    cleaned = subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    cleaned = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, env=env)
     assert cleaned.returncode == 0, cleaned.stderr
     assert sorted(p.name for p in hosted.iterdir()) == ["lamp-Backend.git", "lamp-agent.git", "lamp-jarvis.git", "lamp.git"]
     for bare in ("lamp-Backend.git", "lamp-jarvis.git"):
@@ -2934,7 +2929,7 @@ def test_a_remote_host_receives_the_listed_repos_a_ticket_names_and_gives_their_
     rule_open(toy, "warm-preset", env)
     for top, onto in ((toy, "main"), (toy / "agent", "main"), (repos["Backend"], "development"), (repos["jarvis"], "main")):
         merged_in(top, onto, "ticket/warm-preset")
-    landed = subprocess.run([str(staged), "review", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    landed = forked.run([str(staged), "review", "warm-preset"], cwd=toy, env=env)
     assert landed.returncode == 0, landed.stderr
     assert status_of(toy, "warm-preset") == "done"
     for name in ("Backend", "jarvis"):
@@ -2956,9 +2951,9 @@ def test_a_local_host_cuts_the_listed_repos_from_their_checkouts_here(toy: Path,
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-lamp-ui"
     env = environment(toy)
 
-    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=worktree, input="Work it.\n", text=True, check=True, env=env)
-    said = subprocess.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"],
-                          cwd=worktree, capture_output=True, text=True, env=env, timeout=180)
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=worktree, input="Work it.\n", check=True, env=env)
+    said = forked.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"],
+                          cwd=worktree, env=env)
     assert said.returncode == 0, said.stdout + said.stderr
     waited(toy, state)
     held = {"Backend": toy.parent / "lamp-warm-preset" / "Backend", "jarvis": toy.parent / "jarvis-warm-preset"}
@@ -2968,11 +2963,11 @@ def test_a_local_host_cuts_the_listed_repos_from_their_checkouts_here(toy: Path,
     (prompt,) = state.glob("*.prompt")
     assert "- Backend: `Backend/` in your worktree, from `lamp-ui`" in prompt.read_text()
 
-    fetched = subprocess.run([str(staged), "fetch", "warm-preset"], cwd=worktree, capture_output=True, text=True, env=env, timeout=180)
+    fetched = forked.run([str(staged), "fetch", "warm-preset"], cwd=worktree, env=env)
     assert fetched.returncode == 0, fetched.stderr
     assert "already here, in every repo" in fetched.stdout
 
-    cleaned = subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=worktree, capture_output=True, text=True, env=env, timeout=180)
+    cleaned = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=worktree, env=env)
     assert cleaned.returncode == 0, cleaned.stderr
     assert not any(at.exists() for at in held.values())
     assert not (toy.parent / "lamp-warm-preset").exists()
@@ -3039,7 +3034,7 @@ def test_a_spawn_that_finds_its_branch_in_a_listed_repo_starts_on_it_and_one_unw
     repos = staged_listed(toy)
     _, theirs = built_on(repos["jarvis"], "ticket/warm-preset", "main", "theirs.rs")
     env = environment(toy)
-    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", text=True, check=True, env=env)
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
 
     failed = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "false", "spawn", "warm-preset", "sonnet")
     assert failed.returncode != 0
@@ -3172,18 +3167,18 @@ def test_a_listed_repo_dropped_from_repos_after_the_spawn_is_fetched_and_its_run
     path.write_text(path.read_text().replace("repos: [Backend, jarvis]", "repos: [Backend]"))
     git(toy / "agent", "commit", "-q", "-am", "warm-preset names Backend alone")
 
-    fetched = subprocess.run([str(staged), "fetch", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    fetched = forked.run([str(staged), "fetch", "warm-preset"], cwd=toy, env=env)
     assert fetched.returncode == 0, fetched.stderr
     assert "no longer names jarvis" in fetched.stderr, fetched.stderr
     work = git(repos["jarvis"], "log", "-1", "--format=%s", "ticket/warm-preset").strip()
     assert work.startswith("warm-preset: warm in"), work
 
-    reviewed = subprocess.run([str(staged), "review", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    reviewed = forked.run([str(staged), "review", "warm-preset"], cwd=toy, env=env)
     assert reviewed.returncode == 0, reviewed.stderr
     rule_open(toy, "warm-preset", env)
     for top, onto in ((toy, "main"), (toy / "agent", "main"), (repos["Backend"], "development")):
         merged_in(top, onto, "ticket/warm-preset")
-    landed = subprocess.run([str(staged), "review", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    landed = forked.run([str(staged), "review", "warm-preset"], cwd=toy, env=env)
     assert landed.returncode != 0
     assert status_of(toy, "warm-preset") == "done"
     assert "ticket/warm-preset in jarvis is not merged" in landed.stderr, landed.stderr
@@ -3298,9 +3293,9 @@ def test_a_spawn_says_where_its_setup_came_from(
     env = environment(toy)
     env["PATH"] = f"{fakes}:{env['PATH']}"
     run(toy, "claim", "warm-preset")
-    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", text=True, check=True, env=env)
-    said = subprocess.run([str(staged), "ctl", "--host", HERE, *given, "spawn", "warm-preset", "sonnet"],
-                          cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    said = forked.run([str(staged), "ctl", "--host", HERE, *given, "spawn", "warm-preset", "sonnet"],
+                          cwd=toy, env=env)
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     assert "dispatch-ctl: setup from " + says.format(state=state) + "\n" in said.stderr, said.stderr
 
@@ -3537,7 +3532,7 @@ def test_a_ticket_whose_branch_in_a_listed_repo_landed_as_a_squash_retires_its_r
     assert spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env).returncode == 0
     waited(toy, state)
     for command in ("fetch", "review"):
-        said = subprocess.run([str(staged), command, "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+        said = forked.run([str(staged), command, "warm-preset"], cwd=toy, env=env)
         assert said.returncode == 0, said.stderr
     for top in (toy, toy / "agent", repos["jarvis"]):
         merged_in(top, "main", "ticket/warm-preset")
@@ -3552,7 +3547,7 @@ def test_a_ticket_whose_branch_in_a_listed_repo_landed_as_a_squash_retires_its_r
     rule_open(toy, "warm-preset", env)
     (toy / "agent" / "diffviews" / "warm-preset.html").unlink()  # the page over what landed is a new one
 
-    landed = subprocess.run([str(staged), "review", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    landed = forked.run([str(staged), "review", "warm-preset"], cwd=toy, env=env)
     assert landed.returncode == 0, landed.stderr
     assert status_of(toy, "warm-preset") == "done"
     assert not (hosted / "lamp-warm-preset").exists()
@@ -3694,7 +3689,7 @@ def test_dispatch_ctl_help_needs_no_repo(tmp_path: Path) -> None:
     renders it on load wherever the session is."""
     first = (SKILL / "dispatch-ctl").read_text().splitlines()[1].removeprefix("# ")
     for args in (["ctl", "--help"], ["ctl"]):
-        said = subprocess.run([str(DISPATCH), *args], cwd=tmp_path, capture_output=True, text=True)
+        said = forked.run([str(DISPATCH), *args], cwd=tmp_path)
         assert said.returncode == 0, said.stderr
         assert said.stdout.startswith(first), said.stdout
 
@@ -3793,7 +3788,7 @@ def test_push_brings_both_repos_tips_to_the_host_a_run_is_on(toy: Path, staged: 
         git(at, "add", "moved.md")
         git(at, "commit", "-q", "-m", "the branch moved")
 
-    pushed = subprocess.run([str(staged), "push"], cwd=toy, capture_output=True, text=True, env=env, timeout=120)
+    pushed = forked.run([str(staged), "push"], cwd=toy, env=env, timeout=120)
 
     assert pushed.returncode == 0, pushed.stderr
     bare = remote / "repos" / "dispatch"
@@ -3816,7 +3811,7 @@ def test_push_runs_no_pre_push_hook_of_the_repo_it_pushes_from(toy: Path, staged
     git(toy, "add", "moved.md")
     git(toy, "commit", "-q", "-m", "the branch moved")
 
-    pushed = subprocess.run([str(staged), "push"], cwd=toy, capture_output=True, text=True, env=env, timeout=120)
+    pushed = forked.run([str(staged), "push"], cwd=toy, env=env, timeout=120)
 
     assert pushed.returncode == 0, pushed.stderr
     assert git(remote / "repos" / "dispatch" / "lamp.git", "rev-parse", "main") == git(toy, "rev-parse", "main")
@@ -3919,10 +3914,10 @@ def test_a_resume_given_no_runner_runs_the_one_the_run_was_spawned_on(toy: Path,
     state = waited(toy).parent
     before = set(state.glob("*.log"))
 
-    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", text=True, check=True,
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", check=True,
                    env=environment(toy))
-    resumed = subprocess.run([str(staged), "ctl", "--host", HERE, "resume", "warm-preset", "sonnet", "--effort", "low"],
-                             cwd=toy, capture_output=True, text=True, timeout=180, env=environment(toy))
+    resumed = forked.run([str(staged), "ctl", "--host", HERE, "resume", "warm-preset", "sonnet", "--effort", "low"],
+                             cwd=toy, env=environment(toy))
     assert resumed.returncode == 0, resumed.stderr
     assert "effort=low" in resumed.stdout, resumed.stdout
     (log,) = set(state.glob("*.log")) - before
@@ -3956,7 +3951,7 @@ def test_push_that_a_host_refuses_for_one_repo_names_it_and_brings_the_other_the
         git(at, "add", "moved.md")
         git(at, "commit", "-q", "-m", "the branch moved")
 
-    pushed = subprocess.run([str(staged), "push"], cwd=toy, capture_output=True, text=True, env=env, timeout=120)
+    pushed = forked.run([str(staged), "push"], cwd=toy, env=env, timeout=120)
 
     assert pushed.returncode == 1, pushed.stderr
     assert "pushing main of the agent repo to agent@far failed: pre-receive hook declined" in pushed.stderr, pushed.stderr
@@ -3999,8 +3994,8 @@ def test_a_fetch_whose_branch_one_of_the_hosts_repos_lacks_names_that_repo(toy: 
     git(worktree.parent / "lamp-agent.git", "worktree", "remove", "--force", str(worktree / "agent"))
     git(worktree.parent / "lamp-agent.git", "branch", "-D", "ticket/warm-preset")
 
-    fetched = subprocess.run([str(staged), "fetch", "warm-preset"], cwd=toy, capture_output=True, text=True,
-                             env=env, timeout=180)
+    fetched = forked.run([str(staged), "fetch", "warm-preset"], cwd=toy,
+                             env=env)
 
     assert fetched.returncode == 1, fetched.stderr
     assert f"fetching ticket/warm-preset from agent@far into {toy / 'agent'} failed" in fetched.stderr, fetched.stderr
@@ -4014,8 +4009,8 @@ def dispatched(toy: Path, staged: Path, env: dict[str, str], *args: str, message
     """`dispatch <args>` from the toy, the staged copy, in `env`; `message`, a slug and its text,
     first stored as that ticket's next round's (`dispatch prompt`)."""
     if message:
-        subprocess.run([str(staged), "prompt", message[0]], cwd=toy, input=message[1], text=True, check=True, env=env)
-    return subprocess.run([str(staged), *args], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+        forked.run([str(staged), "prompt", message[0]], cwd=toy, input=message[1], check=True, env=env)
+    return forked.run([str(staged), *args], cwd=toy, env=env)
 
 
 @pytest.mark.full_path
@@ -4289,8 +4284,8 @@ def test_a_ticket_with_no_run_or_no_message_says_what_starts_one(toy: Path, stag
     assert "no run of warm-preset recorded here; spawn it: dispatch ctl spawn warm-preset <model>" in fetched.stderr
     unknown = run(toy, "accept", "warm-presett")
     assert (unknown.returncode, unknown.stderr) == (1, f"dispatch: no ticket warm-presett in the tracker at {tracked(toy)}\n")
-    unprompted = subprocess.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"],
-                                cwd=toy, capture_output=True, text=True, env=environment(toy), timeout=180)
+    unprompted = forked.run([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"],
+                                cwd=toy, env=environment(toy))
     assert unprompted.returncode == 1
     assert "no message for warm-preset here; write one: dispatch prompt warm-preset < <file>" in unprompted.stderr
 
@@ -4452,7 +4447,7 @@ def in_background(toy: Path, staged: Path, slug: str, message: str, env: dict[st
                   ) -> tuple[subprocess.Popen, Said]:
     """`dispatch ctl <args>` started on `message` in a session of its own, so `stopped` ends its
     `sleep` too, and what it says on stderr."""
-    subprocess.run([str(staged), "prompt", slug], cwd=toy, input=message, text=True, check=True, env=env)
+    forked.run([str(staged), "prompt", slug], cwd=toy, input=message, check=True, env=env)
     started = subprocess.Popen([str(staged), "ctl", *args], cwd=toy, env=env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, start_new_session=True)
     return started, Said(started)

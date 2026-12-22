@@ -34,6 +34,7 @@ from pathlib import Path
 
 import pytest
 
+import forked
 from dispatch import Clock as MachineClock, backoff
 from dispatch_checks import Clock, mx, stage_runner
 
@@ -289,8 +290,7 @@ def dispatch(env: dict[str, str], home: Path, *args: str, hosts: str = SELF, reg
     for host, (said, rc) in (answers or {}).items():
         (home / "bin" / "ssh-answers" / host).write_text(said + "\n")
         (home / "bin" / "ssh-answers" / f"{host}.rc").write_text(f"{rc}\n")
-    return subprocess.run([str(DISPATCH), *args], capture_output=True, text=True, cwd=str(cwd or home),
-                          timeout=60, env=env)
+    return forked.run([DISPATCH, *args], cwd=cwd or home, timeout=60, env=env)
 
 
 # The start of every register stand-in: it answers `hosts targets` alone, so a dispatch that asks
@@ -605,8 +605,7 @@ def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
            "REMOTE_SHELL": login}
 
     def dispatched(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([str(DISPATCH), *args], capture_output=True, text=True, cwd=here,
-                              env=env, timeout=60)
+        return forked.run([DISPATCH, *args], cwd=here, env=env, timeout=60)
 
     listed = dispatched("ps")
     assert listed.returncode == 0, listed.stderr
@@ -752,8 +751,7 @@ class Following:
 
     def printed(self) -> str:
         """What `dispatch ps` prints now, over the same hosts."""
-        return subprocess.run([str(DISPATCH), "ps"], capture_output=True, text=True, cwd=self.home,
-                              env=self.env, timeout=60).stdout.rstrip("\n")
+        return forked.run([DISPATCH, "ps"], cwd=self.home, env=self.env, timeout=60).stdout.rstrip("\n")
 
     def shows(self, check, within: float = 20) -> str:
         """The table drawn once <check> holds of it, or the last one drawn when <within> seconds
