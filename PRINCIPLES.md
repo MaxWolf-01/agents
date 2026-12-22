@@ -9,7 +9,7 @@ The workflow's why: automate every check a machine can make, even at compute cos
 A workflow of agents is a system of parts, and it works while the parts are nearly decomposable: the work inside a part is dense, and what crosses between parts is narrow, a ticket handed down and a report handed back.
 The parts change at different paces, from the code inside a turn to the workflow itself; a slower part constrains a faster one, and a faster one hands it evidence.
 What lasts across model releases is the primitives (a ticket, a branch, a check, a queue, a page), the checks that judge the work, and the medium agents and people talk through.
-Instructions that tell a model how to do what it can already do are the part that expires: each is written to be deleted, and the commit that adds it says what would retire it.
+Instructions that tell a model how to do what it can already do are the part that expires: each is written to be deleted, and says what would retire it.
 
 ## 1. Make the right thing the easy thing; enforce, don't exhort
 
