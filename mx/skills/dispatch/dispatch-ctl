@@ -36,24 +36,25 @@
 #                 nothing touched: the worktree holds a repo no spawn cut or
 #                 an uncommitted change; --force deletes them.
 # init, bare      `dispatch`'s staging.
-# A host needs git, tmux and jq; init also curl, and spawn a logged-in claude; a
-# model on agy (`adapters/runs-on`) needs it logged in, on an isolated host, or exits 1.
+# A host needs git, tmux and jq; init also curl, and spawn uv and the model's base harness
+# (`adapters/runs-on`), logged in; exit 1 says what it lacks.
 #
 # Env:
-#   DISPATCH_PERMISSION_MODE  the worker's permission mode (default auto;
-#                             bypassPermissions where ~/HOST.md is isolated)
+#   DISPATCH_PERMISSION_MODE  the worker's mode, as `model-runs --permissions`
+#                             takes it (default: its base harness's, by
+#                             whether ~/HOST.md is isolated)
 #   DISPATCH_EFFORT           the worker's effort (default medium; at a
 #                             resume, its last round's)
-#   DISPATCH_PLUGIN_DIR       the mx install a worker loads, else the
-#                             user-scope mx@MaxWolf-01
-#   CLAUDE_CONFIG_DIR         the worker's Claude profile (default ~/.claude)
+#   DISPATCH_PLUGIN_DIR       the mx install a worker loads, else its
+#                             base harness's
 #   DISPATCH_RUNNER           the pane script, run-worker.sh unless set, whose
 #                             header is the contract a replacement owes
 set -u
 
 # State is plain text in this scratch dir: config (init), setup (--setup-cmd), stamp (the staged
-# version), manifest (name TAB run TAB worktree TAB runner TAB effort TAB harness, a line per run), <run>.status and
-# <run>.log (the runner's), and per ticket the files `names` sets and runner-<slug>.
+# version), mx-<harness> (the stamp its mx update last ran at), install-<harness> (what ran it), manifest (name TAB run TAB
+# worktree TAB runner TAB effort TAB harness, a line per run), <run>.status and <run>.log (the
+# runner's), and per ticket the files `names` sets and runner-<slug>.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 manifest=$here/manifest
 runner=${DISPATCH_RUNNER:-run-worker.sh}
@@ -61,11 +62,6 @@ case $runner in /*) ;; *) runner=$here/$runner ;; esac
 # A host whose record says isolated: true is itself the boundary around its worker.
 isolated=
 [ "$(sed -n '2,/^---$/s/^isolated: *//p' "$HOME/HOST.md" 2> /dev/null | head -1)" != true ] || isolated=1
-mode=${DISPATCH_PERMISSION_MODE:-}
-if [ -z "$mode" ]; then
-    mode=auto
-    [ -z "$isolated" ] || mode=bypassPermissions
-fi
 effort=${DISPATCH_EFFORT:-}
 cpu_weight=100
 job_url=https://raw.githubusercontent.com/MaxWolf-01/dotfiles/master/bin/job
@@ -109,14 +105,13 @@ names() {
 }
 
 # Sets `run_id`, `run_runner` (the runner that run was started with), `run_harness` (the base
-# harness it ran on, claude for a line from before the column) and `run_effort` (the effort it
+# harness it ran on, empty for a line from before the column, whose run was the default's) and `run_effort` (the effort it
 # ran at) from the newest manifest line for <name>; all empty when it never ran.
 current_run() {
     run_id= run_runner= run_effort= run_harness=
     [ -f "$manifest" ] || return 0
     IFS=$'\t' read -r _ run_id _ run_runner run_effort run_harness < <(tac "$manifest" | awk -F'\t' -v n="$1" '$1 == n { print; exit }')
     run_runner=${run_runner:-$runner}
-    run_harness=${run_harness:-claude}
 }
 
 # The runner's pid for a run, anchored on the runner's own command line.
@@ -138,15 +133,16 @@ state_line() { # <name> <run> <runner>
     esac
 }
 
-# The user-scope mx install as `claude plugin list --json` gives it; nothing where there is none.
-listed_mx() {
-    claude plugin list --json 2>/dev/null |
-        jq -c '[.[] | select(.id == "mx@MaxWolf-01" and .scope == "user")][0] // empty' 2>/dev/null
+# Loads <harness>'s side of a worker, the harness_* functions `<harness>_worker.sh` defines in its adapter.
+load_worker() { # <harness>
+    local side
+    side=$(tar -xOf "$here/adapters.tar" "adapters/$1/$1_worker.sh" 2> /dev/null) || die "no worker of $1's in $here/adapters.tar"
+    source /dev/stdin <<< "$side"
 }
 
 # init <repo> <base> [git-dir] [worktrees-dir] [agent-dir] [agent-base]: writes config, creates
-# the bare repos, installs the commit hook, `job` and the mx update. The dirs default to this
-# host's ~/repos/dispatch; agent-base is the agent repo's own base branch. Prints the mx version.
+# the bare repos, installs the commit hook and `job`. The dirs default to this
+# host's ~/repos/dispatch; agent-base is the agent repo's own base branch.
 init() {
     repo=$1 base=$2
     git_dir=${3:-$HOME/repos/dispatch/$repo.git}
@@ -181,16 +177,7 @@ init() {
             echo "init: could not fetch job from $job_url; dispatch-ctl wait runs its loop on the copy already at $fetched_job" >&2
         fi
     fi
-    # Reaches only workers started from here on: a running one keeps its version directory.
-    { run claude plugin marketplace update MaxWolf-01 && run claude plugin update mx@MaxWolf-01; } >&2 ||
-        echo "init: plugin update failed; workers run the installed version" >&2
-    mx=$(listed_mx)
-    # The mx just updated updates its copy in every other base harness on this host.
-    installer=$(jq -r '.installPath // empty' <<< "$mx")/adapters/install
-    [ ! -x "$installer" ] || run "$installer" plugin >&2 ||
-        echo "init: updating mx in every base harness here failed; the output above says why" >&2
-    version=$(jq -r '.version // empty' <<< "$mx")
-    echo "initialised $here  mx=${version:-?}  base=$base  git=$git_dir  agent=$agent_dir@$agent_base  worktrees=$worktrees"
+    echo "initialised $here  base=$base  git=$git_dir  agent=$agent_dir@$agent_base  worktrees=$worktrees"
 }
 
 checkout() {
@@ -343,6 +330,7 @@ spawn() {
     fi
     harness_update
     version=$(harness_version)
+    own_env=$(harness_env)
     effort=${effort:-medium}
     run_id=$name-$(date +%s)
 
@@ -351,7 +339,7 @@ spawn() {
     # The pane has the tmux server's environment, not ours, so what the worker needs goes on the
     # line. `=` makes tmux match the session name exactly, never another worker's by prefix; the
     # trailing `:` keeps a `.` in the name from being read as a window separator.
-    run tmux send-keys -t "=$name:" -l "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude} DISPATCH_HARNESS=$harness DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context bash $runner $prompt $slug $model $run_id $session_id"
+    run tmux send-keys -t "=$name:" -l "${own_env:+$own_env }DISPATCH_HARNESS=$harness DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context bash $runner $prompt $slug $model $run_id $session_id"
     run tmux send-keys -t "=$name:" Enter
 
     # The runner creates its log at once; no log means the typed line never ran.
@@ -396,32 +384,44 @@ hand_slot() {
 }
 
 # Sets `harness`, the base harness <model> runs on as `dispatch ctl` found it, and loads its side
-# of the worker (worker-<harness>.sh), or exits 1 naming what this host lacks for it.
+# of the worker and `mode`, or exits 1 naming what this host lacks for it.
 use_harness() { # <model>
     harness=${DISPATCH_HARNESS:-}
     [ -n "$harness" ] || die "DISPATCH_HARNESS is unset; \`dispatch ctl\` sets it to the base harness of $1 on every spawn and resume"
-    # shellcheck source=worker-claude.sh
-    source "$here/worker-$harness.sh"
+    load_worker "$harness"
+    mode=${DISPATCH_PERMISSION_MODE:-$(harness_mode)}
     local why
     why=$(harness_ready) || die "$name cannot run on $1 here: $why"
 }
 
+# Runs the adapters' install of mx for `harness` alone. Unpacked at one path, as uv keeps an environment per path.
+update_mx() {
+    local at=$here/install-$harness
+    rm -rf "$at" && mkdir "$at" && tar -C "$at" -xmf "$here/adapters.tar" && run timeout 300 "$at/adapters/install" plugin "$harness"
+}
+
 # Sets `plugin_dir`, the mx install the worker loads by path, as it reads no user settings:
-# DISPATCH_PLUGIN_DIR where set (the tests set it), else the user-scope listing.
+# DISPATCH_PLUGIN_DIR where set (the tests set it), else the one its base harness has, after an
+# update once per staging. Locked per user, whose one install every scratch dir's spawns share.
 find_plugin() {
     if [ -n "${DISPATCH_PLUGIN_DIR:-}" ]; then
         plugin_dir=$DISPATCH_PLUGIN_DIR
         [ -d "$plugin_dir" ] || die "no mx plugin for $name: DISPATCH_PLUGIN_DIR=$plugin_dir is no directory"
     else
-        plugin_dir=$(listed_mx | jq -r '.installPath // empty')
-        [ -d "$plugin_dir" ] ||
-            die "no mx plugin for $name: \`claude plugin list --json\` names no user-scope mx@MaxWolf-01 here"
+        plugin_dir=$( (
+            flock 9
+            if ! cmp -s "$here/stamp" "$here/mx-$harness"; then
+                update_mx >&2 || echo "spawn: the mx update on $harness failed; $name runs on the mx this host has" >&2
+                cp "$here/stamp" "$here/mx-$harness"
+            fi
+            harness_mx
+        ) 9>>"$(dirname "$here")/mx-$harness.lock" ) || die "no mx plugin for $name: $plugin_dir"
     fi
 }
 
 # Polls the status file through `job wait`; a `tmux wait-for` channel is no use, as a waiter whose
 # client died swallows the next signal. --stall reads the worklog's mtime. job's codes are mapped:
-# any status line is `exited`, whatever claude exited with.
+# any status line is `exited`, whatever the worker exited with.
 wait_() {
     load; names "$1"; shift
     current_run "$name"
@@ -462,7 +462,7 @@ stop() {
     [ "$state" = running ] || die "$name is not running (run=$run_id, $state)"
     pid=$(runner_pid "$run_id" "$run_runner")
     pgid=$(ps -o pgid= -p "$pid" | tr -d ' ')
-    # The runner leads its process group, claude in it, so one signal reaches both. Where it
+    # The runner leads its process group, the worker in it, so one signal reaches both. Where it
     # does not, the group is the pane shell's, so the runner and its children are signalled by pid.
     if [ "$pgid" = "$pid" ]; then
         run kill -TERM -- "-$pgid"
@@ -493,6 +493,7 @@ resume() {
     # The session id is the spawning harness's, so with no DISPATCH_RUNNER the run's runner resumes it,
     # and only a model of the base harness it ran on can.
     [ -n "${DISPATCH_RUNNER:-}" ] || runner=$run_runner
+    run_harness=${run_harness:-${DISPATCH_DEFAULT_HARNESS:-}}
     [ "${DISPATCH_HARNESS:-}" = "$run_harness" ] ||
         die "$name ran on $run_harness, whose conversation $2 cannot resume; resume it on a model $run_harness runs, or spawn afresh"
     # Empty for a round started before the manifest recorded efforts: it ran at a spawn's default.

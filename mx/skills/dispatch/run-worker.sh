@@ -12,11 +12,9 @@
 # TERM (from `dispatch-ctl stop`) and INT (a Ctrl-C in the pane) end the run: the status line then
 # reads `exit=stopped`.
 # Env:
-#   DISPATCH_HARNESS          the base harness the worker runs on, `claude` unless set: the
-#                             worker-<harness>.sh beside this script is what runs it
-#   DISPATCH_PERMISSION_MODE  the worker's permission mode, as Claude Code names it;
-#                             `auto` unless the worker host isolates workers itself (then
-#                             `bypassPermissions`)
+#   DISPATCH_HARNESS          the base harness the worker runs on; required. Its
+#                             adapter's <harness>_worker.sh is what runs it
+#   DISPATCH_PERMISSION_MODE  the worker's permission mode, one `model-runs --permissions` takes
 #   DISPATCH_EFFORT           the worker's effort for every attempt; `medium` unless set
 #   DISPATCH_CPU_WEIGHT       the CPUWeight of each attempt's scope; 100, every worker's
 #                             equal share, unless set
@@ -27,7 +25,7 @@
 #                             message from, which `dispatch-ctl` names; the worker inherits it
 #   MODEL_RUNS_LOG            where each attempt's line goes (model-runs, staged beside
 #                             this script); its own default unless set
-# What differs between base harnesses is in worker-<harness>.sh; this script is what they share.
+# What differs between base harnesses is in <harness>_worker.sh; this script is what they share.
 # A replacement runner (DISPATCH_RUNNER, staged as runner-<slug>) owes dispatch-ctl the same: these
 # arguments and that environment; worker-prompt.md from its directory in the worker's system
 # prompt, where a worker's whole contract lives; no retry once the worker has committed its report
@@ -41,10 +39,9 @@ slug=$2
 model=$3
 run_id=$4
 resume_session=${5:-}
-permission_mode=${DISPATCH_PERMISSION_MODE:-auto}
 effort=${DISPATCH_EFFORT:-medium}
 cpu_weight=${DISPATCH_CPU_WEIGHT:-100}
-harness=${DISPATCH_HARNESS:-claude}
+harness=${DISPATCH_HARNESS:-}
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # A run that cannot start says why on its status line, which is what the orchestrator reads.
@@ -59,6 +56,10 @@ prompt_file=$here/worker-prompt.md
 model_runs=$here/model-runs
 [ -f "$model_runs" ] || refuse "no model-runs beside run-worker.sh"
 [ -f "$here/adapters.tar" ] || refuse "no adapters.tar beside run-worker.sh"
+[ -n "$harness" ] || refuse "DISPATCH_HARNESS unset, so no base harness to run the worker on"
+worker_side=$(tar -xOf "$here/adapters.tar" "adapters/$harness/${harness}_worker.sh" 2> /dev/null) ||
+    refuse "no worker of $harness's in adapters.tar beside run-worker.sh"
+source /dev/stdin <<< "$worker_side"
 # The worker reads no user settings, so the mx plugin reaches it by path or not at all, and without
 # it none of the skills its contract names exist.
 plugin=${DISPATCH_PLUGIN_DIR:-}
@@ -71,15 +72,11 @@ asking_rule=$(awk '/^## What the user decides$/ { on = 1; print; next } on && /^
     refuse "no '## What the user decides' section in $rules; is this host's mx older than the dispatcher's?"
 worker_skills=$plugin/skills/dispatch/worker-skills
 [ -f "$worker_skills" ] || refuse "no $worker_skills; is this host's mx older than the dispatcher's?"
-# shellcheck source=worker-claude.sh
-source "$here/worker-$harness.sh"
 # Kept from the worker, so a `dispatch-ctl` it runs lists the host's mx for itself.
 unset DISPATCH_PLUGIN_DIR
 # The install as the worker loads it: every file of it, linked, less the SKILL.md of each skill
 # worker-skills does not name, so the worker's listing holds those skills alone while a path into
-# any skill's directory still resolves. Claude Code can narrow a plugin's skills no other way:
-# `skillOverrides` skips plugin skills, a manifest's `skills` adds to the `skills/` scan, and a
-# `Skill(...)` deny rule blocks a call but leaves the skill listed. agy loads the same view.
+# any skill's directory still resolves.
 view=$here/$run_id.plugin
 mkdir -p "$view/skills"
 find "$plugin" -mindepth 1 -maxdepth 1 ! -name skills -exec ln -s {} "$view/" \;
@@ -103,8 +100,7 @@ export DISPATCH_WORKLOG="$here/$run_id.log"
 # The run every browser the worker's checks launch is tagged with, so `browsers kill` takes this
 # run's and leaves another run's on the same host.
 export MX_RUN=$run_id
-# A spawned session, whose run ends with its turn: Claude Code's shell (dotfiles' bin/claude-shell)
-# leaves its calls blocking.
+# A spawned session, whose run ends with its turn, so its long shell calls stay blocking.
 export MX_SPAWNED=1
 # What the worker has to say about the ticket: its closing comment and the questions its build
 # raised, committed in the agent repo, which is a repo of its own at
@@ -162,8 +158,7 @@ fi
 stopped=
 trap 'stopped=1' TERM INT
 
-# claude -p already retries a transient API error internally (~13 requests over ~13 min) before
-# exiting nonzero (agy's own retries are not measured), so these attempts are for what survives that: a crashed run, a dropped stream.
+# These attempts are for what a base harness's own retries leave: a crashed run, a dropped stream.
 # They are also for an early stop: a clean exit before this round's report, which is a worker that
 # ended its turn to wait on something it started, since in print mode the turn's end is the run's.
 # The ticket's own status cannot say this: it stays `claimed` until the orchestrator imports the
@@ -177,7 +172,7 @@ early_stopped=
 for attempt in $(seq 1 $max_attempts); do
     unit=$run_id-a$attempt-$$
     logged=(bash "$model_runs" run --site worker --ticket "$slug" --attempt "$attempt")
-    # A conversation that never got an id (agy cut off before its first event) starts again.
+    # A conversation that never got an id (cut off before the run named it) starts again.
     if [ "$attempt" -gt 1 ] && [ -n "$session" ]; then
         harness_attempt "$unit" resume "$resume"
     elif [ -n "$resume_session" ]; then

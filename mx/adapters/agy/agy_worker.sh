@@ -1,21 +1,37 @@
-# agy's side of a dispatch worker, for a model agy runs (`adapters/runs-on`): the functions worker-claude.sh
-# defines, which dispatch-ctl and run-worker.sh call the same way.
+# agy's side of a dispatch worker: the functions `claude_worker.sh` says what each is for.
+
+harness_mode() { echo skip; }
 
 # agy's default permission mode runs a command outside its sandbox without asking
 # (agent/research/19-agy-1-5-29-measured.md, Permissions), so a worker on agy runs with its
-# permissions skipped, which only an isolated host can carry; dispatch-ctl reads `isolated` off
-# ~/HOST.md, and the mode from it unless the caller set one.
+# permissions skipped, which only an isolated host can carry.
 harness_ready() {
     [ -n "$isolated" ] || {
         echo "~/HOST.md does not say isolated: true, and a worker on agy runs with its permissions skipped"
         return 1
     }
-    [ "$mode" = bypassPermissions ] || {
-        echo "a worker on agy runs with its permissions skipped, and this spawn's DISPATCH_PERMISSION_MODE is $mode"
+    [ "$mode" = skip ] || {
+        echo "a worker on agy runs with its permissions skipped, and this spawn's DISPATCH_PERMISSION_MODE is $mode, not skip"
         return 1
     }
     command -v agy > /dev/null || { echo "no agy on PATH"; return 1; }
     agy login --status > /dev/null 2>&1 || { echo "agy is not signed in; \`agy login --no-browser\` signs it in"; return 1; }
+}
+
+harness_env() { :; }
+
+# agy keeps one copy of a plugin and an install replaces it, so a worker loads a copy of its own version's, which no
+# later install changes.
+harness_mx() {
+    local version at copy part
+    IFS=$'\t' read -r version at < <(agy plugin list --json 2> /dev/null | jq -r '.[] | select(.name == "mx") | [.version, .path] | @tsv' 2> /dev/null)
+    [ -d "${at:-}" ] || { echo "\`agy plugin list --json\` names no mx here; \`agy plugin install <checkout of the agents repo>/mx\` installs it"; return 1; }
+    copy=$(dirname "$here")/mx-agy/$version
+    if [ ! -d "$copy" ]; then
+        mkdir -p "${copy%/*}" && part=$(mktemp -d "$copy.XXXXXX") && cp -r "$at/." "$part" && mv "$part" "$copy" ||
+            { echo "could not copy $at to $copy"; return 1; }
+    fi
+    echo "$copy"
 }
 
 # agy comes from the host's packages, which a spawn does not change.

@@ -22,11 +22,6 @@ MX = HERE.parent
 
 # What files outside an adapter still name of it, each with the ticket that moves it into the adapter, or why it stays.
 NOT_YET_MOVED = {
-    ("skills/dispatch/worker-claude.sh", "CLAUDE_CONFIG_DIR"): "dispatch-asks-the-adapter-for-its-worker",
-    ("skills/dispatch/dispatch-ctl", "CLAUDE_CONFIG_DIR"): "dispatch-asks-the-adapter-for-its-worker",
-    ("skills/dispatch/worker-agy.sh", ".gemini"): "dispatch-asks-the-adapter-for-its-worker",
-    ("skills/dispatch/dispatch-ctl", "claude plugin"): "dispatch-asks-the-adapter-for-its-worker",
-    ("skills/dispatch/dispatch-ctl", "~/.claude"): "dispatch-asks-the-adapter-for-its-worker",
     ("skills/retro/PERMISSIONS.md", "~/.claude"): "prose on where Claude Code reads auto mode rules from, matched by nothing",
     ("README.md", "--plugin-dir"): "the command line a developer of mx types, matched by nothing",
     # An agy started in a Claude Code session inherits its variables; unset, a hook's session is agy's alone.
@@ -163,6 +158,21 @@ def test_the_hypervisors_extension_names_nothing_of_claude_codes() -> None:
     words = re.compile("|".join([directory, *(re.escape(word) for word in ADAPTERS["claude"].HOLDS), "--permission-mode", r"[\"'`]claude\b"]))
     source = MX.parent / "hypervisor" / "extension" / "src"
     assert {path.name: found for path in source.glob("*.ts") if (found := set(words.findall(path.read_text())))} == {"explore.ts": {".claude"}}
+
+
+def test_dispatchs_scripts_on_a_worker_host_name_no_base_harness() -> None:
+    """Its command, a variable of it, or a permission mode of Claude Code's."""
+    words = re.compile(rf"\b({'|'.join(NAMES)}|gemini|antigravity)\b|CLAUDE_|bypassPermissions", re.I)
+    scripts = [MX / "skills" / "dispatch" / name for name in ("dispatch-ctl", "run-worker.sh")]
+    assert {path.name: found for path in scripts if (found := sorted({m[0] for m in words.finditer(path.read_text())}))} == {}
+
+
+def test_every_adapter_with_a_worker_defines_each_function_dispatch_calls() -> None:
+    called = {name for script in ("dispatch-ctl", "run-worker.sh")
+              for name in re.findall(r"\bharness_\w+", (MX / "skills" / "dispatch" / script).read_text())}
+    sides = {path.parent.name: set(re.findall(r"^(harness_\w+)\(\)", path.read_text(), re.M)) for path in HERE.glob("*/*_worker.sh")}
+    assert sides.keys() == {name for name in NAMES if name == NAMES[0] or ADAPTERS[name].MODELS}
+    assert {name: missing for name, defined in sides.items() if (missing := called - defined)} == {}
 
 
 def test_each_name_not_yet_moved_is_still_named_where_it_stands() -> None:

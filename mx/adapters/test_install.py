@@ -173,6 +173,14 @@ def test_a_release_reaches_every_home_that_has_the_plugin(machine: Machine) -> N
     assert [machine.plugin(home) for home in (".claude", ".claude-work", ".gemini")] == ["1.0.2"] * 3
 
 
+def test_an_update_of_one_base_harness_leaves_the_others(machine: Machine) -> None:
+    machine.installs("claude")
+    machine.installs("agy")
+    machine.publish("1.0.2")
+    assert json.loads(machine.installs("plugin", "agy", "--json"))["installed"] == {".gemini": "1.0.2"}
+    assert machine.plugin(".claude") == "1.0.1"
+
+
 def test_a_home_whose_update_fails_is_named_and_the_others_are_updated(machine: Machine) -> None:
     machine.installs("claude")
     machine.installs("agy")

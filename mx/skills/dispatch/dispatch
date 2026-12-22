@@ -282,7 +282,7 @@ stage() { # <host> [setup-command]
     # EXIT too, since `die` exits the shell.
     trap 'rm -rf "$staged"' RETURN EXIT
     adapters > "$staged/adapters.tar" || die "no adapters to stage"
-    files=("$skill/dispatch-ctl" "$skill/run-worker.sh" "$skill/worker-claude.sh" "$skill/worker-agy.sh" "$skill/worker-prompt.md" "$model_runs" "$skill/../tracker/pre-commit" "$staged/adapters.tar")
+    files=("$skill/dispatch-ctl" "$skill/run-worker.sh" "$skill/worker-prompt.md" "$model_runs" "$skill/../tracker/pre-commit" "$staged/adapters.tar")
     stamp=$(cat "${files[@]}" | sha256sum | cut -d' ' -f1)
     # Staged as `setup`, which every later spawn there runs until another --setup-cmd.
     if [ -n "$cmd" ]; then
@@ -651,6 +651,8 @@ ctl_on() { # <host> <dispatch-ctl args...>
         case ${3:-} in -*|"") die "$sub takes the model right after the slug: dispatch ctl $sub $2 <model>" ;; esac
         harness=$("$skill/../../adapters/runs-on" "$3") || die "adapters/runs-on did not name the base harness of $3"
         env+=("DISPATCH_HARNESS=$harness")
+        # The one no model names, which a run recorded without its base harness ran on.
+        [ "$sub" = spawn ] || env+=("DISPATCH_DEFAULT_HARNESS=$("$skill/../../adapters/runs-on" "")")
     fi
     # Copied as runner-<slug>, so it can replace no scratch-dir file (the manifest, say) and no
     # other ticket's runner; dispatch-ctl gets the name and finds it beside itself.
