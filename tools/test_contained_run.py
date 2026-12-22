@@ -1,5 +1,6 @@
 """A test run the Makefile starts is contained: every process it started is gone once it has ended, however
-it ended and whatever session the process moved to, and no file it writes grows past FILE_LIMIT."""
+it ended and whatever session the process moved to, no file it writes grows past FILE_LIMIT,
+and it has no user bus."""
 
 import os
 import random
@@ -39,6 +40,17 @@ import pytest
 @pytest.mark.full_path
 def test_writes_past_the_limit():
     subprocess.run(["head", "-c", "32M", "/dev/zero"], stdout=open("{out}", "wb"))
+"""
+
+BUS = """
+import os
+import pytest
+
+@pytest.mark.full_path
+def test_says_which_bus_it_has():
+    runtime = f"/run/user/{{os.getuid()}}"
+    held = os.listdir(runtime) if os.path.isdir(runtime) else []
+    open("{seen}", "w").write(f"{{os.environ['DBUS_SESSION_BUS_ADDRESS']}} {{held}}")
 """
 
 
@@ -107,3 +119,14 @@ def test_a_file_a_run_writes_stops_at_the_limit(tmp_path: Path) -> None:
                    capture_output=True, timeout=300)
 
     assert out.stat().st_size == limit
+
+
+def test_a_run_is_given_no_user_bus(tmp_path: Path) -> None:
+    """systemd reads a pid a contained tmux sends it over the bus as the host's process of that number."""
+    seen = tmp_path / "seen"
+    (tmp_path / "test_bus.py").write_text(BUS.format(seen=seen))
+
+    subprocess.run(full_path_run(tmp_path, tmp_path / "test_bus.py"), cwd=ROOT, capture_output=True, timeout=300,
+                   env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/the/callers/bus"})
+
+    assert seen.read_text() == "unix:path=/dev/null []"
