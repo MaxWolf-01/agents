@@ -1,3 +1,9 @@
+## 1.0.189
+
+- A worker's own tmux server ends with its run where a guard wraps tmux
+  It finishes `a-tmux-kill-server-from-a-pane-is-refused`, which max approved on 2026-12-22 (Q1): on zephylux his tmux guard kept the worker's own server alive after the run.
+- A tmux kill-server run from inside a pane is refused
+
 ## 1.0.188
 
 - mq moves a branch and its checkouts as one step
