@@ -11,7 +11,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import fc from "fast-check";
 import { inbox } from "../src/inbox.ts";
-import { KINDS, MODELS } from "../src/place.ts";
+import { FAMILIES, KINDS, MODELS } from "../src/place.ts";
 import { delegation, find, look, reportBack, type Session, slug, spawn, spawnedWindows, tell } from "../src/sessions.ts";
 import { unsent } from "./helpers.ts";
 
@@ -174,6 +174,7 @@ test("the kinds of work the tools offer are pick-model's, in its order", () => {
 	const listed = [...help.matchAll(/^- (\w+): (.*?)\s*$/gm)].map(([, name, says]) => ({ name, says }));
 	assert.deepEqual(KINDS, listed);
 	assert.deepEqual(MODELS, ["claude-opus-5-6", "gemini-4-neon", "gemini-4-hydrogen"]);
+	assert.deepEqual(FAMILIES, ["claude", "gemini"]);
 });
 
 test("spawn opens a window in a repo session that runs, and refuses a window name it already has", async () => {

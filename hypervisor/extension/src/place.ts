@@ -14,6 +14,9 @@ export const KINDS = [...DATA.matchAll(/^\[kinds\.(\w+)\]\nsays = "(.*)"$/gm)].m
 /** The models the kinds name. */
 export const MODELS = [...new Set([...DATA.matchAll(/ model = "([^"]+)"/g)].map(([, model]) => model))];
 
+/** The families of models the kinds choose between. */
+export const FAMILIES = [...new Set([...DATA.matchAll(/^(\w+) = \{ model/gm)].map(([, family]) => family))];
+
 /** A piece of work, by what decides where it goes. */
 export interface Work {
 	kind: string;
