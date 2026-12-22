@@ -29,7 +29,8 @@ def stamp(path: Path | str) -> tuple | None:
     tick of the kernel's clock as the stat before it keeps the stamp, on kernels before 6.13, which brought finer
     times for a file whose time was just read (multigrain timestamps). A directory's stamp changes whenever a name in
     it comes or goes."""
-    looked(path)
+    if heard:
+        heard(path, None)
     try:
         s = os.stat(path)
     except OSError:

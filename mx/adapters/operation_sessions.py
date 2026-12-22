@@ -117,6 +117,8 @@ def harness_of(session: LiveSession) -> str:
 def placed(session: LiveSession) -> LiveSession:
     """The session with its directory and its tmux pane."""
     cwd, pane = session.cwd, session.pane
+    if cwd and pane is not None:
+        return session
     try:
         cwd = cwd or Path(f"/proc/{session.pid}/cwd").readlink()
         if pane is None:
