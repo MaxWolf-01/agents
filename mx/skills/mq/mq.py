@@ -61,7 +61,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
+from typing import IO, Annotated
 from urllib.parse import quote, unquote
 
 import tyro
@@ -73,7 +73,7 @@ EXIT = {"landed": 0, "refused": 1, "conflict": 3, "red": 4}
 TAIL = 30
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 GRACE = 5
-"""Seconds a command stopped at its deadline has to end before it is killed."""
+"""Seconds a stopped check or build has to end before it is killed."""
 RUNS_FOR = "MX_MQ_RUNS_FOR"
 """In the environment of everything a request runs: the git directory of each repo whose queue waits for it, joined as PATH is."""
 
@@ -406,16 +406,20 @@ def failure(command: str, tree: Path, log: Path, deadline: int) -> str:
         try:
             if select.select([ends], [], [], deadline)[0]:
                 return "failed" if process.wait() else ""
-            os.killpg(process.pid, signal.SIGTERM)
-            if not select.select([alive], [], [], GRACE)[0]:
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+            end(process, alive)
             return f"was still running after {deadline} s and was killed"
         except BaseException:
-            os.killpg(process.pid, signal.SIGTERM)
+            end(process, alive)
             raise
         finally:
             os.close(ends)
+
+
+def end(process: subprocess.Popen[bytes], alive: IO[str]) -> None:
+    os.killpg(process.pid, signal.SIGTERM)
+    if not select.select([alive], [], [], GRACE)[0]:
+        os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
 
 
 def tail(log: Path) -> str:

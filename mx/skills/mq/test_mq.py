@@ -435,32 +435,42 @@ def test_a_check_uses_the_queues_of_another_repo_whose_checks_cannot_use_the_fir
 
 
 def test_a_check_past_its_deadline_is_killed_and_the_next_request_runs(repo: Path, tmp_path: Path) -> None:
-    branch(repo, "hangs", "hangs.txt")
-    tip = branch(repo, "next", "next.txt")
-    os.mkfifo(tmp_path / "gate")
+    tips = [branch(repo, name, f"{name}.txt") for name in ("first", "hangs", "next")]
+    gate = tmp_path / "gate"
+    os.mkfifo(gate)
+    os.mkfifo(tmp_path / "never")
 
-    hangs = start(repo, "merge", "hangs", "--into", "master", "--deadline", "5", "--check", f"trap '' TERM; echo stuck here; cat {tmp_path}/gate")
-    until(hangs, "checking")
-    waiting = start(repo, "merge", "next", "--into", "master", "--check", "true")
-    until(waiting, "queued")
+    first = start(repo, "merge", "first", "--into", "master", "--check", f"cat {gate}")
+    until(first, "checking")
+    hangs = start(repo, "merge", "hangs", "--into", "master", "--deadline", "2", "--check", f"trap '' TERM; echo stuck here; cat {tmp_path}/never")
+    until(hangs, "queued")
+    following = start(repo, "merge", "next", "--into", "master", "--check", "true")
+    until(following, "queued")
+    gate.write_text("")
     said = hangs.stderr.read()
 
-    assert (finish(hangs), finish(waiting)) == (4, 0)
-    assert "was still running after 5 s and was killed" in said and "stuck here" in said
-    assert git(repo, "rev-parse", "master^2") == tip
+    assert [finish(run) for run in (first, hangs, following)] == [0, 4, 0]
+    assert "was still running after 2 s and was killed" in said and "stuck here" in said
+    assert git(repo, "rev-parse", "master^1^2", "master^2").split() == [tips[0], tips[2]]
     assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
-def test_a_check_past_its_deadline_takes_the_request_it_made_in_another_repo_with_it(repo: Path, tmp_path: Path) -> None:
+def test_a_stopped_check_takes_the_request_it_made_in_another_repo_with_it(repo: Path, tmp_path: Path) -> None:
     branch(repo, "feature", "feature.txt")
     git(tmp_path, "clone", "-q", str(repo), "another")
-    os.mkfifo(tmp_path / "gate")
+    gate, held = tmp_path / "gate", tmp_path / "held"
+    os.mkfifo(gate)
+    os.mkfifo(held)
 
-    run = queue(repo, "merge", "feature", "--into", "master", "--deadline", "4", "--check",
-                f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check 'cat {tmp_path}/gate'")
+    run = start(repo, "merge", "feature", "--into", "master", "--check",
+                f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check 'exec cat {gate} > {held}'")
+    with open(held) as held_open_by_the_inner_check:
+        run.send_signal(signal.SIGTERM)
+        assert held_open_by_the_inner_check.read() == "", "reads to its end once the check is gone"
 
-    assert run.returncode == 4 and "checking" in run.stderr.split("was killed")[1]
-    assert git(tmp_path / "another", "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert finish(run) == 143
+    for one in (repo, tmp_path / "another"):
+        assert git(one, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
 def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> None:
