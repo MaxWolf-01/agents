@@ -482,13 +482,15 @@ def accept(args: list[str]) -> int:
     if not [one for one in read["tickets"] if one["parent"] == slug]:
         merge_ticket(here, read, slug, verify, listed)
         return landed_round(here, read, slug, ["accept", slug], "accept", listed)
-    if [name for one in read["tickets"] if slug in (one["slug"], one["parent"]) for name in one["repos"]]:
+    named = any(one["repos"] for one in read["tickets"] if slug in (one["slug"], one["parent"]))
+    if named:
         unmerged = [name for name, repo in listed.repos().items()
                     if (own := tip_of(repo.top, f"refs/heads/{slug}")) and not is_merged(repo, own)]
         if unmerged:
             land_on_github(here, read, slug, unmerged, listed)
-        # Each child's listed branches merged into this ticket's branch, where retire checks them.
-        listed = Listed(here, slug)
+    # Each child's listed branches merged into this ticket's branch, where retire checks them.
+    listed = Listed(here, slug)
+    if named:
         listed.repos()
     said = tracker_said("accept", slug, shown=True)
     if said is None:

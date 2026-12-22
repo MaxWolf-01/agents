@@ -2649,6 +2649,36 @@ def test_a_parents_accept_takes_a_tree_built_in_a_listed_repo_alone_with_the_par
     assert git(toy / "agent", "merge-base", "--is-ancestor", "ticket/lamp-ui", "main") == ""
 
 
+def test_a_parents_accept_retires_a_childs_run_that_holds_a_repo_the_tree_no_longer_names(toy: Path) -> None:
+    """warm-preset's branch in `jarvis`, which its `repos:` named at the spawn and no ticket of the
+    tree names now, is merged into lamp-ui's branch there and no further: that is the branch a
+    child's work merges into, so the accept retires the run and deletes the branch."""
+    jarvis = listed_repo(toy.parent / "jarvis", "main")
+    (toy / "agent" / "repos.toml").write_text(f'[jarvis]\npath = "{jarvis}"\nintegration = "main"\n')
+    for slug, parent in (("lamp-ui", ""), ("warm-preset", "lamp-ui")):
+        ticket(tracked(toy), slug, status="review", parent=parent)
+    git(toy / "agent", "add", "-A")
+    git(toy / "agent", "commit", "-q", "-m", "the tree, for its ruling")
+    for top in (toy, jarvis):
+        built_on(top, "lamp-ui", "main", "ui.txt")
+        built_on(top, "ticket/warm-preset", "lamp-ui", "warm.txt")
+        merged_in(top, "lamp-ui", "ticket/warm-preset")
+    merged_in(toy, "main", "lamp-ui")
+    record = board_lock(toy).with_name("runs")
+    record.parent.mkdir(exist_ok=True)
+    record.write_text(f"lamp-ui\twarm-preset\t{HERE}\n")
+    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-lamp-ui"
+    state.mkdir(parents=True)
+    (state / "repos-warm-preset").write_text(f"jarvis\t{jarvis}\n")
+    (state / "dispatch-ctl").write_text('echo "$*" >> "$(dirname "$0")/asked"\n')
+
+    accepted = run(toy, "accept", "lamp-ui")
+
+    assert accepted.returncode == 0, accepted.stderr
+    assert (state / "asked").read_text() == "cleanup warm-preset\n"
+    assert not git(jarvis, "branch", "--list", "ticket/warm-preset")
+
+
 @pytest.mark.full_path
 def test_a_listed_repo_dropped_from_repos_after_the_spawn_is_fetched_and_its_run_kept_until_merged(
         toy: Path, staged: Path) -> None:
