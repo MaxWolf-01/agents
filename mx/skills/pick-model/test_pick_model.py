@@ -1,7 +1,7 @@
 """`pick-model`'s rules, and its command beside a stand-in `clawd`. Run: pytest test_pick_model.py
 
 The oracle is the design max ruled on for pick-model-by-the-work: CASES are the worked cases of its `cases.mjs`, each
-with the answer written there, after two of the model guide's rows that the design has no case for.
+with the answer written there, beside rows of the model guide that the design has no case for.
 The properties are its rules' own.
 The adapters are the real ones, on a machine set up as max's laptop: both base harnesses on PATH, and no ~/HOST.md that
 says the host is isolated.
@@ -67,6 +67,8 @@ CASES = [
     ("a README rewritten", Work("prose", "worker"), CALM, CALM, {"model": NEON, "effort": "medium", "rule": "Fit"}),
     ("a README, Gemini unread", Work("prose", "worker"), CALM, UNREAD, {"model": NEON, "rule": "Fit"}),
     ("a letter by a one-shot", Work("prose", "task"), CALM, CALM, {"model": OPUS, "held": "classifier", "instead": NEON, "rule": "Held"}),
+    ("an orchestrator", Work("orchestrate"), CALM, CALM, {"model": OPUS, "effort": "medium", "rule": "Fit"}),
+    ("the same, Claude's week full", Work("orchestrate"), FULL, CALM, {"model": NEON, "effort": "medium", "instead": OPUS, "rule": "Full"}),
     ("a planning session with max", Work("talk"), CALM, CALM, {"model": NEON, "held": "instructions, and the user can be asked", "rule": "Fit"}),
     ("review of Claude's branch", Work("review", "gated", "claude"), CALM, CALM, {"model": NEON, "effort": "high", "held": "gate", "rule": "Fit"}),
     ("review of Gemini's script", Work("review", "gated", "gemini"), CALM, CALM, {"model": OPUS, "effort": "high", "rule": "Fit"}),
