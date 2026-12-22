@@ -34,16 +34,6 @@ harness_mx() {
     echo "$copy"
 }
 
-# agy has no update of a plugin, only another install over it, which takes a directory.
-harness_update_mx() {
-    local checkout
-    checkout=$(mktemp -d)
-    run timeout 300 git clone -q --depth 1 https://github.com/MaxWolf-01/agents "$checkout" && run agy plugin install "$checkout/mx"
-    set -- $?
-    rm -rf "$checkout"
-    return "$1"
-}
-
 # agy comes from the host's packages, which a spawn does not change.
 harness_update() { :; }
 

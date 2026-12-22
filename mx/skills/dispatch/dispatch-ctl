@@ -36,7 +36,7 @@
 #                 nothing touched: the worktree holds a repo no spawn cut or
 #                 an uncommitted change; --force deletes them.
 # init, bare      `dispatch`'s staging.
-# A host needs git, tmux and jq; init also curl, and spawn the model's base harness
+# A host needs git, tmux and jq; init also curl, and spawn uv and the model's base harness
 # (`adapters/runs-on`), logged in; exit 1 says what it lacks.
 #
 # Env:
@@ -52,7 +52,7 @@
 set -u
 
 # State is plain text in this scratch dir: config (init), setup (--setup-cmd), stamp (the staged
-# version), mx-<harness> (the stamp its mx update last ran at), manifest (name TAB run TAB
+# version), mx-<harness> (the stamp its mx update last ran at), install-<harness> (what ran it), manifest (name TAB run TAB
 # worktree TAB runner TAB effort TAB harness, a line per run), <run>.status and <run>.log (the
 # runner's), and per ticket the files `names` sets and runner-<slug>.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -394,6 +394,12 @@ use_harness() { # <model>
     why=$(harness_ready) || die "$name cannot run on $1 here: $why"
 }
 
+# Runs the adapters' install of mx for `harness` alone. Unpacked at one path, as uv keeps an environment per path.
+update_mx() {
+    local at=$here/install-$harness
+    rm -rf "$at" && mkdir "$at" && tar -C "$at" -xmf "$here/adapters.tar" && run timeout 300 "$at/adapters/install" plugin "$harness"
+}
+
 # Sets `plugin_dir`, the mx install the worker loads by path, as it reads no user settings:
 # DISPATCH_PLUGIN_DIR where set (the tests set it), else the one its base harness has, after an
 # update once per staging. Locked per user, whose one install every scratch dir's spawns share.
@@ -405,7 +411,7 @@ find_plugin() {
         plugin_dir=$( (
             flock 9
             if ! cmp -s "$here/stamp" "$here/mx-$harness"; then
-                harness_update_mx >&2 || echo "spawn: the mx update on $harness failed; $name runs on the mx this host has" >&2
+                update_mx >&2 || echo "spawn: the mx update on $harness failed; $name runs on the mx this host has" >&2
                 cp "$here/stamp" "$here/mx-$harness"
             fi
             harness_mx

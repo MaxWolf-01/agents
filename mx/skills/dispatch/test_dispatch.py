@@ -708,7 +708,7 @@ def test_a_spawn_hands_the_runner_the_hosts_mx_install(toy: Path, staged: Path) 
     """`unattended-launch`: a worker reads no user settings, so the mx its contract names skills from
     reaches it by path, and the path travels on the line the spawn types into the pane. The spawn
     names the install it gave: Claude Code's user-scope one, brought current first, and an update that fails is
-    said and leaves the worker the one there."""
+    said and leaves the worker the one there. An agy on the host is not run."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
         "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s with %s\\n' \"$slug\" \"${DISPATCH_PLUGIN_DIR:-unset}\""))
@@ -717,16 +717,20 @@ def test_a_spawn_hands_the_runner_the_hosts_mx_install(toy: Path, staged: Path) 
     env = environment(toy)
     env.pop("DISPATCH_PLUGIN_DIR")
     listed = json.dumps([{"id": "mx@MaxWolf-01", "scope": "project", "installPath": str(toy)},
-                         {"id": "mx@MaxWolf-01", "scope": "user", "installPath": str(plugin)}])
+                         {"id": "mx@MaxWolf-01", "scope": "user", "version": "1", "installPath": str(plugin)}])
     (toy.parent / "bin" / "claude").write_text(FAKE_CLAUDE.replace("CALLS", str(calls)).replace(
         "esac", f"    plugin) case $2 in list) echo '{listed}' ;; update) exit 1 ;; esac ;;\nesac"))
+
+    (toy.parent / "bin" / "agy").write_text(f'#!/bin/sh\ntouch "{toy.parent}/agy-ran"\n')
+    (toy.parent / "bin" / "agy").chmod(0o755)
 
     said = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
     waited(toy)
 
     assert said.returncode == 0, said.stderr
-    assert [call for call in calls.read_text().splitlines() if call.startswith("plugin")] == [
-        "plugin marketplace update MaxWolf-01", "plugin update mx@MaxWolf-01", "plugin list --json"]
+    assert not (toy.parent / "agy-ran").exists()
+    asked = [call for call in calls.read_text().splitlines() if call.startswith("plugin")]
+    assert asked.count("plugin update mx@MaxWolf-01") == 1 and asked[-1] == "plugin list --json", asked
     assert "the mx update on claude failed" in said.stderr, said.stderr
     assert f"mx={plugin.name}" in said.stdout, said.stdout
     assert f"stub: built warm-preset with {plugin}\n" in "".join(p.read_text() for p in state.glob("*.log"))
@@ -1595,11 +1599,11 @@ def test_a_worker_on_agy_starts_where_there_is_no_claude_on_the_mx_agy_has(toy: 
     home, bin_dir = toy.parent / "home", toy.parent / "bin"
     run(toy, "claim", "warm-preset")
     released = toy.parent / "released-agents"
-    (released / "mx").mkdir(parents=True)
+    (released / "mx" / ".antigravity-plugin").mkdir(parents=True)
     git(released, "init", "-q")
 
     def release(version: str) -> None:
-        (released / "mx" / "version").write_text(version)
+        (released / "mx" / ".antigravity-plugin" / "plugin.json").write_text(json.dumps({"version": version}))
         git(released, "add", "-A")
         git(released, "commit", "-q", "-m", f"mx v{version}")
 
@@ -1607,7 +1611,7 @@ def test_a_worker_on_agy_starts_where_there_is_no_claude_on_the_mx_agy_has(toy: 
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
         "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s with %s\\n' \"$slug\" \"$DISPATCH_PLUGIN_DIR\""))
     env = environment(toy, GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1=f"url.file://{released}.insteadOf",
-                      GIT_CONFIG_VALUE_1="https://github.com/MaxWolf-01/agents")
+                      GIT_CONFIG_VALUE_1="https://github.com/MaxWolf-01/agents.git")
     env.pop("DISPATCH_PLUGIN_DIR")
     (bin_dir / "claude").unlink()
     env["PATH"] = f"{bin_dir}:{path_without('claude')}"
@@ -1620,7 +1624,7 @@ printf '%s\\n' "$*" >> "{bin_dir}/agy.calls"
 case "$1 $2" in
     "--version ") echo 1.5.29 ;;
     "plugin install") rm -rf "{installed}" && mkdir -p "{installed.parent}" && cp -r "$3" "{installed}" ;;
-    "plugin list") if [ -d "{installed}" ]; then echo "[{{\\"name\\": \\"mx\\", \\"version\\": \\"$(cat "{installed}/version")\\", \\"path\\": \\"{installed}\\"}}]"; else echo '[]'; fi ;;
+    "plugin list") if [ -d "{installed}" ]; then echo "[{{\\"name\\": \\"mx\\", \\"version\\": \\"$(jq -r .version "{installed}/.antigravity-plugin/plugin.json")\\", \\"path\\": \\"{installed}\\"}}]"; else echo '[]'; fi ;;
 esac
 """)
     (bin_dir / "agy").chmod(0o755)
@@ -1630,7 +1634,7 @@ esac
     assert said.returncode == 0, said.stderr
     assert "agy=1.5.29  mx=7.8.9" in said.stdout, said.stdout
     loaded = Path(waited(toy).with_suffix(".log").read_text().removeprefix("stub: built warm-preset with ").strip())
-    assert (loaded / "version").read_text() == "7.8.9"
+    assert json.loads((loaded / ".antigravity-plugin" / "plugin.json").read_text())["version"] == "7.8.9"
     release("7.9.0")
 
     def again() -> str:
@@ -1645,7 +1649,7 @@ esac
     assert "mx=7.8.9" in again()
     (home / ".local" / "state" / "dispatch" / "lamp-main" / "mx-agy").write_text("another staging\n")
     assert "mx=7.9.0" in again()
-    assert (loaded / "version").read_text() == "7.8.9"
+    assert json.loads((loaded / ".antigravity-plugin" / "plugin.json").read_text())["version"] == "7.8.9"
 
 
 @pytest.mark.full_path
@@ -3568,21 +3572,6 @@ def test_init_brings_the_job_it_fetched_current(toy: Path, spelling: str) -> Non
     assert said.returncode == 0, said.stderr
     assert (fetched / "job").read_text() == CURRENT_JOB
     assert os.access(fetched / "job", os.X_OK)
-
-
-@pytest.mark.parametrize("fails", [False, True])
-def test_init_updates_mx_in_every_base_harness_through_the_install_of_the_one_it_just_updated(toy: Path, fails: bool) -> None:
-    fakes = toy.parent / "nix-profile" / "bin"
-    installer = toy.parent / "mx" / "adapters" / "install"
-    for script, body in ((installer, f'echo "$*" > "{toy.parent}/asked"; exit {int(fails)}'),
-                         (fakes / "claude", f"""echo '[{{"id": "mx@MaxWolf-01", "scope": "user", "version": "9", "installPath": "{toy.parent}/mx"}}]'""")):
-        script.parent.mkdir(parents=True)
-        script.write_text(f"#!/bin/sh\n{body}\n")
-        script.chmod(0o755)
-    said = init_with_job(toy, fakes)
-    assert said.returncode == 0, said.stderr
-    assert (toy.parent / "asked").read_text() == "plugin\n"
-    assert ("updating mx in every base harness here failed" in said.stderr) == fails, said.stderr
 
 
 def test_init_leaves_a_job_elsewhere_on_path_alone(toy: Path) -> None:

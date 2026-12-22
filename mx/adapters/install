@@ -9,7 +9,7 @@ The instructions, settings and status line are links into ~/repos/github/MaxWolf
 at once. The plugin is the version on GitHub. A second run changes nothing but a plugin with a newer version. A file
 of the user's own where a link goes is moved to ~/.local/state/mx/replaced/.
 
-`install plugin` updates mx alone, in every base harness this machine has. JSON schema (plugin --json):
+`install plugin` updates mx alone, in every base harness this machine has or in those named. JSON schema (plugin --json):
 
     {"installed": {"HOME": "VERSION"}, "failed": {"HOME": "WHY"}}
 
@@ -21,6 +21,7 @@ Examples:
     install claude --profile work
     install agy
     install plugin --json
+    install plugin agy
 """
 
 import json
@@ -28,6 +29,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated, Literal
 
 import tyro
 
@@ -40,13 +42,15 @@ from installing import Failed  # noqa: E402
 class Plugin:
     """The mx plugin alone, in every base harness this machine has."""
 
+    harness: Annotated[tuple[Literal[tuple(installers())], ...], tyro.conf.Positional] = ()
+    """The base harnesses to update it in, in place of all."""
     json: bool = False
     """Print what is installed as JSON."""
 
     def run(self) -> tuple[dict[str, str], dict[str, str]]:
         """The version of mx in each home, and why it is in no other."""
         installed, failed = {}, {}
-        for home, update in plugin_updates().items():
+        for home, update in plugin_updates(self.harness).items():
             try:
                 installed[home.name] = update(home)
             except Failed as why:

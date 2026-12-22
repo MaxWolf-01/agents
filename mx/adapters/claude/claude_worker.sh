@@ -12,7 +12,7 @@ harness_ready() { :; }
 harness_env() { echo "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }
 
 # Prints the directory of the mx install a worker loads, named by its version, or why there is none,
-# and fails.
+# and fails. An update leaves the directory of a version some worker still runs on.
 harness_mx() {
     local at
     at=$(claude plugin list --json 2> /dev/null |
@@ -20,9 +20,6 @@ harness_mx() {
     [ -d "$at" ] || { echo "\`claude plugin list --json\` names no user-scope mx@MaxWolf-01 here"; return 1; }
     echo "$at"
 }
-
-# Brings this host's mx current; a running worker keeps the directory of its version.
-harness_update_mx() { run claude plugin marketplace update MaxWolf-01 && run claude plugin update mx@MaxWolf-01; }
 
 # A stale claude resolves a model alias to an older model, and hosts running only print-mode workers
 # fall behind, so every spawn updates it. Locked per user, as a wave spawns side by side; a failure
