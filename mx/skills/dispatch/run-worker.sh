@@ -201,7 +201,7 @@ fi
 # this runs, and the loop below ends the run instead of retrying it. The status line says
 # `exit=stopped` and carries the session id, which is what a later resume needs. INT is the same
 # event typed by hand by someone attached to the pane; untrapped it would kill this script before
-# the status line, leaving a run that reads as a crash and cannot be resumed.
+# the status line, leaving a run that reads as a crash.
 stopped=
 trap 'stopped=1' TERM INT
 

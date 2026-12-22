@@ -372,15 +372,6 @@ def ended(toy: Path, done: Callable[[], T | None]) -> T:
     return found
 
 
-def waited_on(at: Path, pattern: str) -> None:
-    """Returns once a file in `at` matches `pattern`, and fails the check after 30 s without one."""
-    for _ in range(60):
-        if list(at.glob(pattern)):
-            return
-        time.sleep(0.5)
-    pytest.fail(f"no {pattern} in {at} after 30s")
-
-
 def status_of(toy: Path, slug: str) -> str:
     """The ticket's status, read from history once `tracker retire` has taken it out."""
     return tracker.tracker_of(tracker.tracker_root(toy)).found(slug).status
@@ -1534,6 +1525,7 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
     assert {"removed warm-build", "removed warm-suite"} <= set(cleaned.stdout.splitlines()), cleaned.stdout
     left = sorted(p.name for p in (toy.parent / "jobs").iterdir())
     assert left == ["elsewhere", "warm-more"]
+    assert not list(tmux_dir(toy).glob("dispatch-*")), "the ticket's own tmux server went with it"
     sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"],
                               capture_output=True, text=True, env=env).stdout.split()
     assert sorted(s for s in sessions if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
@@ -3418,7 +3410,7 @@ def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path
         '  echo \'{"type": "result", "subtype": "success"}\' ;; esac\n')
     subprocess.run(["tmux", "new-session", "-d", "-s", "another-worker", "sleep 600"], env=env, check=True)
     assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
-    waited_on(toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main", "*.status")
+    waited(toy)
 
     assert killed.read_text().split()[0] == "0", "the worker's kill-server found a server to kill"
     sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env)
@@ -3441,7 +3433,10 @@ def test_a_resume_continues_the_conversation_of_a_run_whose_runner_died_without_
         '            echo \'{"type": "result", "subtype": "success"}\'; exit 0 ;;\n'
         'esac; shift; done\n')
     assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
-    waited_on(toy.parent, "calls")
+    for _ in range(60):
+        if calls.exists():
+            break
+        time.sleep(0.5)
     runner = subprocess.run(["pgrep", "-f", f"^bash {toy.parent}.*/run-worker.sh "], capture_output=True, text=True, check=True)
     os.killpg(int(runner.stdout.split()[0]), signal.SIGKILL)  # the worker in it, as the killed server took both
     assert " gone  " in dispatched(toy, staged, env, "ctl", "probe").stdout
@@ -3449,7 +3444,7 @@ def test_a_resume_continues_the_conversation_of_a_run_whose_runner_died_without_
     resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message=("warm-preset", "continue\n"))
 
     assert resumed.returncode == 0, resumed.stderr
-    waited_on(toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main", "*.status")
+    waited(toy)
     started, first, *_ = (line.split() for line in calls.read_text().splitlines())
     assert first == ["resumed", started[1]]
 
