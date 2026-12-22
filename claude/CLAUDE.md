@@ -94,14 +94,14 @@ Commit, merge, and push -- when and how:
 - Push freely, any branch, and merge freely into any branch but the trunk, once the work passed its review gate or is mechanical, and the push itself triggers nothing outward-facing (CI that deploys or releases, pre-push hooks with side effects).
 - Outward-facing and irreversible actions need the human first: critical or sensitive releases, deploys, irreversible or hard to correct, issues/PRs on OSS; anything hard to reverse, or with significant cost when it goes wrong (time -- excluding time it takes you / agents, money, a broken setup, attention).
 - A merge into the trunk is **Ship, Show or Ask** (Rouan Wilsenach's terms), and a review I am in holds every one of them until I end it:
-  - **Ask** waits for my word on that work (ship, merge, accept, or the like), given after you showed it to me, or up front for a change I named myself. It is any merge that
+  - **Ask** waits for my word on that work (ship, merge, accept, or the like), given after you showed it to me, or up front for a change I named myself. It wins over Ship and Show: a mechanical change or a fix to tests alone is Ask too where one of these holds. It is any merge that
     - a `git revert` does not undo whole: a migration, a deploy, a release, money spent, anything published or sent, or a push that sets one of those off;
     - changes a path the repo marks `land=ask` (`/mx:tracker`, Landing without the user);
     - carries an open call of mine;
     - goes into a trunk that other people work on;
-    - brings in work done without a ticket, unless it is Ship.
+    - brings in work done without a ticket, other than a mechanical change or a fix to tests alone.
   - **Show** is every other ticket's build, once its review passed and its checks are green: it lands without me, marked unseen, and I look at it afterwards (`/mx:tracker`, Landing without the user).
-  - **Ship** is a mechanical change, which needs no review, or a reviewed fix to tests alone: it lands, and nothing is listed for me.
+  - **Ship** is a mechanical change, which needs no review, or a reviewed fix to tests alone: it lands, and asks nothing of me before or after; the session page's "landed" list records it.
   - My word on a build still holds once you have applied the comments I gave with it, or rebased it onto a trunk that moved.
 - Releases: Almost always automated via a Makefile/just; look for it and use it rather than taking manual steps.
 

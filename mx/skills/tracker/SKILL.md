@@ -74,15 +74,15 @@ Two facts carry **provenance**. Whether the ticket is wanted at all is its statu
 
 ### Landing without the user
 
-A build that is **Show** (the user's global CLAUDE.md, its git block) lands before the user has looked at it, and stays listed until they have.
+A merge that is **Ship** or **Show** (the user's global CLAUDE.md, its git block) lands before the user has looked at it; a Show stays listed until they have. Step 1 is for both, the rest for a Show.
 
-1. **Does it change an ask path?** A repo marks each path whose changes wait for the user with `land=ask` in its `.gitattributes`. In every repo the build lands in:
+1. **Does it change an ask path?** A repo marks each path whose changes wait for the user with `land=ask` in its `.gitattributes`. In every repo the merge lands in:
 
    ```
    git --attr-source=<trunk> diff --name-only <trunk>...<branch> -- ':(top,attr:land=ask)'
    ```
 
-   Exit 0 with nothing printed is a build that changes none. A path printed, or a failure, makes the build Ask. The list is read from the trunk, so a branch cannot take its own paths off it. What the list holds is the user's call.
+   Exit 0 with nothing printed is a merge that changes none. A path printed, or a failure, makes it Ask. The list is read from the trunk, so a branch cannot take its own paths off it. What the list holds is the user's call.
 2. **Mark it before it lands**: `tracker set <slug> unseen=true`, on the ticket whose branch reaches the trunk. The board then lists it as landed and not seen, and `tracker retire` keeps its tree, its show with it. A build that turns out not to land drops the field again (`unseen=`).
 3. **Clear it once the user has looked**: their `seen` on its show or its review page, or any word of theirs on what it built, is `tracker set <slug> unseen=`, then `tracker retire`.
 
