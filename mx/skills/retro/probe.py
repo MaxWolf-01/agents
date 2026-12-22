@@ -17,16 +17,16 @@ one the group's baseline fails, and says so.
 
 A group's verdicts are printed, and written to its `verdicts.txt` as `mutate` prints them, beside the last
 {log} KiB of each run's output. A group with a `verdicts.txt` is not run again. No group is started once the run
-directory's groups have run for {budget} minutes, all calls together; those left are named. A `killed` whose log
-says `No space left on device` or `File too large` met the sandbox's limits, and is no evidence.
+directory's groups have run for {budget} minutes, all calls together; those left are named.
 
-Each group runs in a sandbox of its own:
+Each group runs in a sandbox of its own, which holds whatever a patch changes, the repo's Makefile included:
 
-- What it writes is gone when it ends, but for the group's directory. The rest of the file system is read-only,
-  with a /tmp of {tmp} GiB in memory, a /dev/shm of 1 GiB, and an overlay over uv's cache. No file grows past 2 GiB.
-- It has no network, and sees none of the host's processes.
-- The Claude Code profiles, the repo's agent repo, the host's /tmp with its tmux sockets, and /run/user with the
-  user's systemd and D-Bus sockets are hidden.
+- It is given a clone of HEAD without its history, the patches, the system's software (/usr, /nix/store), and uv with
+  its Pythons and its cache, all read-only. Nothing else of the host is there: no home, no /run, no socket, no
+  network, no process, no IPC, and of the environment only PATH and the names `KEPT` lists.
+- What it writes stays in memory and is gone when it ends. Its output comes back through a pipe, cut to size here.
+- It runs in a systemd scope of at most {memory} GiB and {tasks} tasks. A group that outgrows the memory is
+  killed whole, so it gets no verdicts rather than false ones. Where the scope's bounds are not in force, nothing runs.
 
 Exits 1 when a group was left without verdicts, 0 otherwise.
 
@@ -37,10 +37,14 @@ Examples:
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,16 +57,27 @@ VERDICTS = "verdicts.txt"
 SPENT = "seconds-spent"  # beside the groups: how long each group that ran took, a line each
 BUDGET = 60 * 60  # seconds; the lens pass has retro_run.STAGE_TIMEOUT for all its code lenses
 RUN_TIMEOUT = 600  # seconds one patch's tests may take
-TMP_GIB = 8
-FILE_LIMIT = 2 << 30  # bytes; a repo's own target may set this limit again, and is refused a higher one
-LOG_KIB = 256
-# Runs in the sandbox, `$0` the group's directory: the runs write under /tmp, and what the host keeps of them is cut short.
-RECORD = f"""mkdir /tmp/group && cp "$0"/*.patch /tmp/group && "$@" > /tmp/verdicts 2>&1
-for log in /tmp/group/*.log; do [ ! -e "$log" ] || tail -c {LOG_KIB}K "$log" > "$0/${{log##*/}}"; done
-sed "s|/tmp/group/||g" /tmp/verdicts | tee "$0"/{VERDICTS}"""
+MEMORY = min(8 << 30, (os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 4) >> 30 << 30)
+"""Bytes a group may hold, every file it writes included."""
+TASKS = 2048
+LOG_BYTES = 256 << 10
+KEPT = ("LANG", "LOCALE_ARCHIVE", "NIX_LD", "NIX_LD_LIBRARY_PATH", "UV_PYTHON_PREFERENCE")
+SOFTWARE = (Path("/usr"), Path("/nix/store"))
+ETC = ("passwd", "group", "nsswitch.conf", "localtime", "ld.so.cache", "alternatives", "ssl/certs/ca-certificates.crt")
+# Runs in the scope, `$0` the bounds it was asked for: a host whose systemd may not set one leaves it unset and says nothing.
+BOUNDED = """at=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
+is=$(cd "$at" && cat memory.max memory.swap.max memory.oom.group pids.max | paste -sd ' ')
+[ "$is" = "$0" ] || { echo "the scope's bounds are '$is', not '$0'"; exit 1; }
+exec "$@\""""
+# Runs in the sandbox. Its stdout is the pipe to the host, and carries the archive alone.
+RECORD = f"""exec 2>/dev/null
+mkdir /tmp/home /tmp/group /tmp/out && cp /given/group/*.patch /tmp/group && "$@" > /tmp/verdicts 2>&1
+tail -c {LOG_BYTES} /tmp/verdicts > /tmp/out/{VERDICTS}
+cd /tmp/group && for log in *.log; do tail -c {LOG_BYTES} "$log" > "/tmp/out/$log"; done
+cd /tmp/out && tar -c -- *"""
 
 
-def probe(run: Path, home: Path, budget: float = BUDGET) -> int:
+def probe(run: Path, budget: float = BUDGET) -> int:
     code = {name: Path(path) for name, path in json.loads((run / "run.json").read_text())["code"].items()}
     spent, left = run / PROBES / SPENT, 0
     for group in sorted(p for p in (run / PROBES).glob("*/*") if p.is_dir() and not (p / VERDICTS).is_file()):
@@ -73,7 +88,7 @@ def probe(run: Path, home: Path, budget: float = BUDGET) -> int:
             why = f"the {budget / 60:.0f} minutes were up"
         else:
             began = time.monotonic()
-            why = run_group(code[group.parent.name], group, home)
+            why = run_group(code[group.parent.name], group)
             with spent.open("a") as f:
                 f.write(f"{time.monotonic() - began:.1f}\n")
         if why:
@@ -82,7 +97,7 @@ def probe(run: Path, home: Path, budget: float = BUDGET) -> int:
     return 1 if left else 0
 
 
-def run_group(repo: Path, group: Path, home: Path) -> str:
+def run_group(repo: Path, group: Path) -> str:
     """Put a group's patches to its tests; why it has no verdicts, or nothing."""
     patches = sorted(p.name for p in group.glob("*.patch"))
     tests = (group / "tests").read_text().split() if (group / "tests").is_file() else []
@@ -90,31 +105,83 @@ def run_group(repo: Path, group: Path, home: Path) -> str:
         return "it holds no *.patch" if not patches else "its `tests` names no test file"
     # half the cores: a run's tests start processes of their own
     jobs = max(1, (os.cpu_count() or 2) // 2)
-    done = subprocess.run([*sandbox(repo, group, home), "bash", "-c", RECORD, str(group),
-                           "/tmp/mutate", "--jobs", str(jobs), "--timeout", str(RUN_TIMEOUT),
+    seconds = RUN_TIMEOUT * -(-(len(patches) + 1) // jobs) + 120
+    with tempfile.TemporaryDirectory(prefix="probe-") as made:
+        given = Path(made)
+        clone = subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-tags", f"file://{repo}", str(given / "repo")],
+                               capture_output=True, text=True)
+        if clone.returncode:
+            return f"its repo cannot be cloned: {clone.stderr.strip()}"
+        (given / "group").mkdir()
+        for name in patches:
+            shutil.copy(group / name, given / "group" / name)
+        shutil.copy(MUTATE, given / "mutate")
+        logs = [f"{patches[0]}.baseline.log", *(f"{p}.log" for p in patches)]
+        out, code = piped([*scope(seconds), *sandbox(given), "bash", "-c", RECORD, "record",
+                           "/given/mutate", "--jobs", str(jobs), "--timeout", str(RUN_TIMEOUT),
                            *(f"/tmp/group/{p}" for p in patches), "--",
-                           "make", "-s", "test-contained", "JOBS=1", f"TESTS={' '.join(tests)}"])
-    return "" if (group / VERDICTS).is_file() else f"its sandbox exited {done.returncode}"
+                           "make", "-s", "test-contained", "JOBS=1", f"TESTS={' '.join(tests)}"],
+                          (len(logs) + 1) * (LOG_BYTES + 4096) + 10240)
+    if not (kept := unpacked(out, [VERDICTS, *logs])).get(VERDICTS):
+        said = out[:2000].decode(errors="replace").strip()
+        return f"its sandbox exited {code}" + (f": {said}" if code > 0 else ", killed at its bound on memory or time")
+    kept[VERDICTS] = kept[VERDICTS].replace(b"/tmp/group/", b"")
+    for name, content in kept.items():
+        (group / name).write_bytes(content)
+    print(kept[VERDICTS].decode(errors="replace"), end="", flush=True)
+    return ""
 
 
-def sandbox(repo: Path, group: Path, home: Path) -> list[str]:
-    """The command line a group's runs go under, which starts them at the repo's root."""
-    cache = Path(os.environ.get("UV_CACHE_DIR") or Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") / "uv")
-    hidden = [p.resolve() for p in (*home.glob(".claude*"), repo / "agent", Path("/run/user")) if p.exists()]
-    return ["prlimit", f"--fsize={FILE_LIMIT}", "bwrap", "--unshare-pid", "--unshare-net", "--die-with-parent",
-            "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-            "--size", str(1 << 30), "--tmpfs", "/dev/shm",
-            "--size", str(TMP_GIB << 30), "--tmpfs", "/tmp",
-            "--ro-bind", str(repo), str(repo),
-            *(arg for p in hidden for arg in (("--size", str(1 << 20), "--tmpfs", str(p)) if p.is_dir()
-                                              else ("--ro-bind", "/dev/null", str(p)))),
+def piped(command: list[str], most: int) -> tuple[bytes, int]:
+    """What the command prints, stderr included, and its exit status; it is killed once it has printed `most` bytes."""
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        assert process.stdout
+        out = process.stdout.read(most)
+        if len(out) == most:
+            process.kill()
+    return out, process.returncode
+
+
+def unpacked(archive: bytes, names: list[str]) -> dict[str, bytes]:
+    """The files of those names in an archive a sandbox wrote, each cut to LOG_BYTES; none where it is no whole archive."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+            files = {m.name: m for m in tar.getmembers() if m.isreg()}
+            return {n: content.read(LOG_BYTES) for n in names if n in files and (content := tar.extractfile(files[n]))}
+    except tarfile.TarError:
+        return {}
+
+
+def scope(seconds: int) -> list[str]:
+    """The command line that runs the rest of it in a bounded systemd scope, for at most `seconds`."""
+    bounds = dict(MemoryMax=MEMORY, MemorySwapMax=0, OOMPolicy="kill", TasksMax=TASKS, RuntimeMaxSec=seconds)
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *(f"--property={k}={v}" for k, v in bounds.items()), "--",
+            "bash", "-c", BOUNDED, f"{MEMORY} 0 1 {TASKS}"]
+
+
+def sandbox(given: Path) -> list[str]:
+    """The command line of a sandbox that holds `given` at /given, where the rest of it starts in the repo.
+    bwrap's root is an empty tmpfs, so what no line below names is not there."""
+    cache, pythons = (Path(subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip())
+                      for what in ("cache", "python"))
+    uv, bwrap = (Path(shutil.which(tool) or tool).resolve() for tool in ("uv", "bwrap"))
+    # Each PATH entry by where it leads: a profile's directory is a link into the store, and the home's hold no software.
+    path = [p for p in dict.fromkeys(Path(d).resolve() for d in os.environ["PATH"].split(":")) if any(map(p.is_relative_to, SOFTWARE))]
+    env = {name: os.environ[name] for name in KEPT if name in os.environ}
+    env |= dict(PATH=":".join(["/tools", *map(str, path)]), HOME="/tmp/home", TMPDIR="/tmp",
+                UV_OFFLINE="1", UV_CACHE_DIR=str(cache), UV_PYTHON_INSTALL_DIR=str(pythons))
+    top = [d for d in map(Path, ("/bin", "/sbin", "/lib", "/lib32", "/lib64")) if d.exists()]
+    # `env -i`, not bwrap's --clearenv, which leaves the host's environment to read in /proc/1/environ
+    return ["env", "-i", *(f"{k}={v}" for k, v in env.items()),
+            str(bwrap), "--unshare-all", "--new-session", "--die-with-parent", "--proc", "/proc", "--dev", "/dev", "--dir", "/tmp",
+            *(arg for d in SOFTWARE for arg in ("--ro-bind-try", str(d), str(d))),
+            *(arg for d in top for arg in (("--symlink", os.readlink(d), str(d)) if d.is_symlink() else ("--ro-bind", str(d), str(d)))),
+            *(("--symlink", str(system.resolve()), str(system)) if (system := Path("/run/current-system")).exists() else ()),
+            *(arg for name in ETC for arg in ("--ro-bind-try", f"/etc/{name}", f"/etc/{name}")),
+            "--ro-bind", str(uv), "/tools/uv",
+            "--ro-bind-try", str(pythons), str(pythons),
             *(("--overlay-src", str(cache), "--tmp-overlay", str(cache)) if cache.is_dir() else ()),
-            "--bind", str(group), str(group),
-            # an installed mx lies in a Claude Code profile, which is hidden
-            "--ro-bind", str(MUTATE), "/tmp/mutate",
-            "--setenv", "TMPDIR", "/tmp", "--setenv", "UV_OFFLINE", "1",
-            *(arg for name in ("TMUX", "TMUX_TMPDIR", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") for arg in ("--unsetenv", name)),
-            "--chdir", str(repo)]
+            "--ro-bind", str(given), "/given", "--chdir", "/given/repo"]
 
 
 @dataclass
@@ -124,5 +191,5 @@ class Args:
 
 
 if __name__ == "__main__":
-    args = tyro.cli(Args, description=__doc__.format(budget=BUDGET // 60, tmp=TMP_GIB, log=LOG_KIB))
-    sys.exit(probe(args.run.resolve(), Path.home()))
+    args = tyro.cli(Args, description=__doc__.format(budget=BUDGET // 60, log=LOG_BYTES >> 10, memory=MEMORY >> 30, tasks=TASKS))
+    sys.exit(probe(args.run.resolve()))

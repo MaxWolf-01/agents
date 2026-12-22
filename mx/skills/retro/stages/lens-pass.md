@@ -77,7 +77,7 @@ One that stands is written again as a plain test of that one input, in a new gro
 A module's survivors make one candidate at most, where the behaviour matters enough to pin.
 - **Broken properties**, the surest first: the property and where the code claims it, the input, what came back, and the log of the plain test that reproduces it.
 Each is a candidate too.
-- **Not run**: each module picked or touched whose tests could not be run, with why: a repo with no `test-contained` target, a suite with no property-testing library to hunt with, a baseline that failed, checks marked for tmux, a browser or the user's systemd, which that target leaves out, by file; and what the hour did not reach.
+- **Not run**: each module picked or touched whose tests could not be run, with why: a repo with no `test-contained` target, a suite with no property-testing library to hunt with, a baseline that failed, a group killed at its bound on memory or time, checks marked for tmux, a browser or the user's systemd, which that target leaves out, by file; and what the hour did not reach.
 
 ### footguns
 
