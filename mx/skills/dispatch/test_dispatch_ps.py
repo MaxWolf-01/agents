@@ -24,10 +24,11 @@ import pwd
 import re
 import select
 import shutil
+import signal
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,7 @@ exit "$(cat "$here/ssh-answers/$host.rc" 2>/dev/null || echo 0)"
 
 
 @pytest.fixture
-def tmux(tmp_path: Path) -> Iterator[dict[str, str]]:
+def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str]]:
     """The environment every command here runs in: a tmux server of its own.
 
     $TMUX names the server of the pane the checks run in, and beats TMUX_TMPDIR, so it goes. The
@@ -80,6 +81,7 @@ def tmux(tmp_path: Path) -> Iterator[dict[str, str]]:
     yield env
     subprocess.run(["tmux", "-S", str(sockets / f"tmux-{os.getuid()}" / "default"), "kill-server"],
                    capture_output=True)
+    awaited("tmux", kill=True, within=10)  # the server and its panes, which end on its kill but after it returns
     shutil.rmtree(sockets, ignore_errors=True)
 
 
@@ -126,7 +128,17 @@ def running(d: Path, run: str) -> subprocess.Popen:
     """A live runner for <run>, as probe finds one: a process whose command line is the runner's."""
     runner = d / "run-worker.sh"
     runner.write_text("#!/usr/bin/env bash\nsleep 30\n")
-    return subprocess.Popen(["bash", str(runner), "prompt", "slug", "opus", run])
+    return Runner(["bash", str(runner), "prompt", "slug", "opus", run], process_group=0)
+
+
+class Runner(subprocess.Popen):
+    """Killed with its process group, so the sleep it waits on goes with it."""
+
+    def kill(self) -> None:
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 # --- the host's side: dispatch-ps --------------------------------------------
@@ -242,6 +254,7 @@ def test_a_probe_that_fails_over_a_manifest_is_a_row_not_an_empty_scratch_dir(tm
     assert "exit 3" in row[7]
 
 
+@pytest.mark.full_path
 def test_a_live_session_is_a_pane_to_attach_to(tmp_path: Path, tmux: dict[str, str]):
     d = scratch(tmp_path, "agents", "master")
     finished(d, spawned(d, "hypofuzz-default"))
@@ -377,6 +390,7 @@ def test_peek_without_a_worker_says_so(home: Path, tmux: dict[str, str]):
     assert "takes a worker" in out.stderr
 
 
+@pytest.mark.full_path
 @pytest.mark.parametrize("worker", ["hypofuzz-default", "dispatch-agents-hypofuzz-default",
                                     f"{SELF}/hypofuzz-default", f"{SELF}/dispatch-agents-hypofuzz-default"])
 def test_every_way_of_naming_one_worker(home: Path, tmux: dict[str, str], worker: str):
@@ -387,6 +401,7 @@ def test_every_way_of_naming_one_worker(home: Path, tmux: dict[str, str], worker
     assert "hypofuzz-default" in out.stderr
 
 
+@pytest.mark.full_path
 @pytest.mark.parametrize("fragment", ["hypofuzz", "hypofuzz-defaul", "dispatch-agents-hypofuzz",
                                       "agents/master/hypofuzz-default"])
 def test_a_fragment_of_a_worker_names_none(home: Path, tmux: dict[str, str], fragment: str):
@@ -398,6 +413,7 @@ def test_a_fragment_of_a_worker_names_none(home: Path, tmux: dict[str, str], fra
     assert "no worker called" in out.stderr
 
 
+@pytest.mark.full_path
 def test_a_slug_that_is_only_a_number_is_still_a_name(home: Path, tmux: dict[str, str]):
     """`1` and `01` are equal numbers and different names; a slug is a name."""
     d = scratch(home / ROOT, "jarvis", "main")
@@ -455,6 +471,7 @@ def test_a_scratch_dir_left_unread_makes_the_table_incomplete(home: Path, tmux: 
     assert "hypofuzz-default" in out.stdout, "the scratch dir beside it is still read"
 
 
+@pytest.mark.full_path
 def test_a_pane_that_cannot_be_read_is_a_failed_peek_not_an_empty_one(home: Path, tmux: dict[str, str]):
     """The session can end between the read that resolved it and the capture."""
     session(tmux, "dispatch-agents-hypofuzz-default")
@@ -511,6 +528,7 @@ def test_a_run_recorded_on_local_is_listed_under_this_machines_name(home: Path, 
     assert ssh_calls(home) == []
 
 
+@pytest.mark.full_path
 def test_peek_prints_the_last_lines_of_the_workers_pane(home: Path, tmux: dict[str, str]):
     session(tmux, "dispatch-agents-hypofuzz-default", "seq 1 40; tmux wait-for -S printed; sleep 30")
     signalled(tmux, "printed")
@@ -545,6 +563,7 @@ cd "$REMOTE_HOME" && HOME=$REMOTE_HOME exec "$REMOTE_SHELL" -c "$*"
 """
 
 
+@pytest.mark.full_path
 @pytest.mark.parametrize("shell", ["bash", "zsh"])
 def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
         tmp_path: Path, home: Path, tmux: dict[str, str], shell: str):
@@ -585,6 +604,7 @@ def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
     assert (here / "attached").read_text().strip() == "attach -t =dispatch-agents-hypofuzz-default:"
 
 
+@pytest.mark.full_path
 def test_attach_to_a_local_worker_is_tmux_outside_any_session(home: Path, tmux: dict[str, str]):
     """Inside the caller's own tmux, a plain attach refuses to nest; TMUX unset, it nests."""
     session(tmux, "dispatch-agents-hypofuzz-default")
@@ -602,6 +622,7 @@ def test_attach_to_a_local_worker_is_tmux_outside_any_session(home: Path, tmux: 
     assert "prefix twice" in out.stderr
 
 
+@pytest.mark.full_path
 def test_ctrl_c_in_a_pane_ends_the_run_the_way_stop_does(tmp_path: Path, tmux: dict[str, str]):
     """P5, what attach invites: a Ctrl-C leaves the status line a resume needs, rather than killing
     the runner before its last act."""
@@ -757,12 +778,15 @@ def follow(tmux: dict[str, str], clock: Clock) -> Iterator:
         return started[-1]
 
     yield start
-    for f in started:
-        f.stop()
-        try:
-            os.killpg(f.proc.pid, 9)
-        except ProcessLookupError:
-            pass
+    try:
+        for f in started:
+            f.stop()
+    finally:
+        for f in started:
+            try:
+                os.killpg(f.proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def remote(home: Path, name: str) -> Path:
@@ -787,6 +811,7 @@ def aged(root: Path, repo: str, slug: str, seconds: int, clock: Clock) -> Path:
     return d
 
 
+@pytest.mark.full_path
 def test_following_draws_what_ps_prints(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3, across what a host's rows are read from: a worklog line, a runner
     that dies, a new run."""
@@ -824,6 +849,7 @@ def test_following_draws_what_ps_prints(tmp_path: Path, follow, clock: Clock):
         worker.kill()
 
 
+@pytest.mark.full_path
 def test_a_frames_ages_count_on_until_the_next(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3: nothing on the host changes, so no frame comes, and the age drawn is
     still the one ps prints."""
@@ -837,6 +863,7 @@ def test_a_frames_ages_count_on_until_the_next(tmp_path: Path, follow, clock: Cl
     assert drawn == printed
 
 
+@pytest.mark.full_path
 def test_a_silent_host_holds_up_no_other_and_comes_back_on_one_more_login(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P1 and P2: a change reaches the table over the one login; while a host is
     silent the other hosts' rows still move; it turns `unreachable` once its keepalive drops it, and
@@ -872,6 +899,7 @@ def test_a_silent_host_holds_up_no_other_and_comes_back_on_one_more_login(tmp_pa
     assert f.logins("agent@stuck") == 2
 
 
+@pytest.mark.full_path
 def test_a_host_that_is_off_is_asked_less_and_less_often(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P1: a host that stays off costs a login per backoff, which doubles: 2,
     then 4, then 8 seconds after each failed login, where a fixed retry would wait 2 each time."""
@@ -907,6 +935,7 @@ def test_the_machines_clock_ends_a_wait_at_its_deadline_or_once_it_is_stopped():
     assert clock.wait_until(clock.now() + 3600, stop) is True
 
 
+@pytest.mark.full_path
 def test_a_host_silent_from_the_start_holds_up_no_other(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P2 before the first frame: the hosts that answered are drawn at once, the
     silent one as `connecting` until its connection drops."""
@@ -924,6 +953,7 @@ def test_a_host_silent_from_the_start_holds_up_no_other(tmp_path: Path, follow, 
     assert "unreachable" in f.shows(lambda t: "unreachable" in t)
 
 
+@pytest.mark.full_path
 def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow, clock: Clock):
     """Its loops on the hosts end with it, rather than scanning on for nobody."""
     home = tmp_path / "home"
@@ -937,6 +967,7 @@ def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow, clock: 
     assert until(lambda: not f.left(), within=10), f.left()
 
 
+@pytest.mark.full_path
 def test_a_host_the_register_comes_to_publish_is_followed(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3: ps asks for the hosts on every run, and a follow asks again every half
     minute."""
@@ -952,6 +983,7 @@ def test_a_host_the_register_comes_to_publish_is_followed(tmp_path: Path, follow
     assert drawn == printed
 
 
+@pytest.mark.full_path
 def test_a_table_taller_than_the_screen_keeps_its_header_and_tally(tmp_path: Path, follow, clock: Clock):
     """Printed whole, it would scroll on every draw. LINES is the height with no terminal."""
     home = tmp_path / "home"
@@ -964,6 +996,7 @@ def test_a_table_taller_than_the_screen_keeps_its_header_and_tally(tmp_path: Pat
     assert drawn == [*printed[:5], "(6 more rows than the screen holds)", *printed[-2:]]
 
 
+@pytest.mark.full_path
 def test_a_table_taller_than_the_screen_folds_its_exited_workers_first(tmp_path: Path, follow, clock: Clock):
     """Ten workers of one base that exited cleanly, which a screen 9 lines tall and 100 wide holds
     in two lines under TICKET, below the running one and the one that failed."""

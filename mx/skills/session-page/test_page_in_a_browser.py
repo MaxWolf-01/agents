@@ -31,6 +31,9 @@ from session_checks import SESSION, with_write
 from live_hook import LIVE, PREFIX
 from session_page import PAGE, chat_path, chat_record, read_session, render_session, write_page
 
+# Every check here starts a browser.
+pytestmark = pytest.mark.full_path
+
 SHOW = Path(__file__).resolve().parents[1] / "show"
 
 ARTEFACTS = (
@@ -197,7 +200,15 @@ with sync_playwright() as pw:
             page.keyboard.press(key)
         out["m_cursor"] = clipboard()
         page.keyboard.press("Y")
+        out["Y"], out["Y_toast"] = clipboard(), page.text_content("#toast")
+        page.keyboard.press("M")
         out["M"], out["M_toast"] = clipboard(), page.text_content("#toast")
+        out["buttons"] = {}
+        for source in ("session", "session-meta"):
+            page.evaluate("navigator.clipboard.writeText('')")
+            page.click(f'.copy-all[data-source="{source}"]')
+            out["buttons"][source] = clipboard()
+        out["sources"] = page.evaluate("JSON.parse(document.getElementById('sources').textContent)")
 
     elif scenario == "copy-under-pointer":
         context, page = open_page(1280, 800)
@@ -311,7 +322,7 @@ with sync_playwright() as pw:
         context, page = open_page(args["width"], 800)
         if page.locator("#view-toggle").is_visible():
             page.click("#view-toggle")  # a phone opens on the tasks
-        out["sizes"] = page.evaluate('''[...document.querySelectorAll(".said > summary .count .size")]
+        out["sizes"] = page.evaluate('''[...document.querySelectorAll(".rail .sent .size")]
             .filter((el) => el.checkVisibility()).map((el) => [!!el.querySelector("svg"), el.textContent])''')
     elif scenario == "layout":
         # P3, P7, P8 at one width: the columns, the control at both ends of the turns, the tasks' rows
@@ -486,6 +497,11 @@ with sync_playwright() as pw:
                   note: shown[0] ? shown[0].querySelector("[data-act=note]").dataset.tip : null,
                   shown: shown.map((x) => x.dataset.handle), staged: [...t.querySelectorAll(".t-row.st")].map((x) => x.dataset.handle),
                   badge: t.querySelector(".rv b")?.textContent ?? "", scroll: t.scrollTop, inBand: t.contains(document.activeElement)} })()'''
+        # the row in focus, its wait-what button, and the open card's staged line
+        STAGED = '''(() => { const r = document.querySelector("#open-questions .t-row.at"), c = document.querySelector("#card-dialog:not([hidden]) .card:not([hidden])")
+          return {row: r?.dataset.handle ?? null, waitWhat: !!r?.querySelector("[data-act=wait].on"),
+                  picked: r ? [...r.querySelectorAll(".pill.on")].map((p) => p.dataset.pick) : [], seen: !!r?.querySelector(".seen-btn.on"),
+                  card: c ? c.id : null, staged: c && !c.querySelector(".staged").hidden ? c.querySelector(".staged").textContent : null} })()'''
         try:
             context, page = open_page(1280, 900, f"http://127.0.0.1:{server.server_address[1]}/{args['tab']}")
             # the frame's script runs as it parses; its load waits on fonts, which the page cache answers for the tab alone
@@ -495,8 +511,11 @@ with sync_playwright() as pw:
             out["loaded"] = inner.evaluate(SHOWN)
             if args.get("send"):
                 inner.focus("#open-questions")
+                out["steps"] = []
                 for key in args["keys"]:
-                    page.keyboard.press(key)
+                    page.keyboard.type(key[5:]) if key.startswith("type:") else page.keyboard.press(key)
+                    out["steps"].append(inner.evaluate(STAGED))
+                inner.wait_for_function("window.waitingReviewing()", timeout=10000)  # the last key opens the review
                 out["typed"] = inner.evaluate("document.querySelector('#review pre').textContent")
                 out["reviewing"] = inner.evaluate("window.waitingReviewing()")  # what the box's Enter asks before it sends
                 page.evaluate("window.words = 'and go on'")
@@ -520,6 +539,8 @@ with sync_playwright() as pw:
                 page.keyboard.press("]")
                 page.keyboard.press("n")
                 page.keyboard.type("mine")
+                page.keyboard.press("Shift+Enter")
+                page.keyboard.type("too")
                 told(args["while_noting"])
                 out["noting"] = inner.evaluate("document.querySelector('.note-in').value")
                 page.keyboard.press("Enter")
@@ -627,10 +648,22 @@ with sync_playwright() as pw:
         page.wait_for_function("document.querySelector('#log.open .which')?.textContent.startsWith('live')", timeout=10000)
         out["clicked"] = page.evaluate(SHOWN)["which"]
         out["edges"] = page.evaluate('[document.getElementById("log").getBoundingClientRect().left, document.querySelector(".tasks").getBoundingClientRect().left]')
-        live.unlink()
+        live.write_text("window.liveCalls = null\n")  # as the Stop hook leaves it
         page.wait_for_function("!document.querySelector('#log .which').textContent.startsWith('live')", timeout=10000)
         out["ended"] = page.evaluate(SHOWN)
         out["box_after"] = page.evaluate("document.getElementById('working').checkVisibility()")
+    elif scenario == "idle":
+        # a page no turn is under way on moves nothing; once one is, its step under way wears the halo
+        context, page = open_page(1280, 800)
+        # the loads of the turn under way's calls, each a script the page adds to its head
+        page.evaluate('''window.loads = 0; new MutationObserver((m) => m.forEach((r) => r.addedNodes.forEach((n) =>
+          n.src?.includes("live-calls") && window.loads++))).observe(document.head, {childList: true})''')
+        page.wait_for_timeout(5000)  # past two POLLs, inside an IDLE
+        out["idle"] = page.evaluate("[document.querySelectorAll('.ring').length, document.querySelectorAll('.live .ring').length, document.getAnimations().length, window.loads]")
+        Path(args["live"]).write_text(args["calls"])
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # as a tab coming back into view
+        page.wait_for_function("document.querySelector('.live .ring')", timeout=3000)
+        out["marked"] = page.evaluate("document.getAnimations().length")
     elif scenario == "phone":
         # a phone: the page opens on the tasks; an artefact opens from its row by a tap, a turn's tool calls by its
         # button; and while the live hook's file is there, the tasks say a turn is running
@@ -881,7 +914,7 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
     assert seen["toast"] == "turn 03 has no artefact 2"
     assert seen["copied"] == SESSION, "a click on the session id did not copy it whole"
     assert seen["title_scrolls"], "the title stays put while the turns scroll"
-    for keys in ("N", "n", "t 0 7", "[ ]", "q", "r", "c", "y", "Y", "l", "o", "O", "Ctrl Alt"):
+    for keys in ("N", "n", "t 0 7", "[ ]", "q", "r", "c", "y", "Y", "M", "l", "o", "O", "Ctrl Alt"):
         assert keys in seen["help"], f"the key list has no {keys}: {seen['help']}"
     assert (seen["o"], seen["oo"]) == ([True] * 4, [False] * 4), "o opens every turn, then closes every turn"
     assert {"l", "?", "N", "r"} <= set(seen["held"]), f"Ctrl+Alt held shows each control's key over it: {seen['held']}"
@@ -911,7 +944,8 @@ def test_a_code_blocks_button_copies_its_code(rendered: tuple[Path, Path], trans
 def test_a_turn_copies_as_its_markdown_by_its_button_and_by_y(rendered: tuple[Path, Path]) -> None:
     """A turn's copy button shows only while the pointer is on the turn, and a click copies the turn's record as
     written without opening the turn, the cursor going to it. y copies the newest turn's record while the cursor is on
-    no turn, and the cursor's turn once it is on one; Y copies the whole session. Each key says what it copied."""
+    no turn, and the cursor's turn once it is on one; Y copies the whole session as one conversation and M the same
+    with its metadata, as the two buttons under the title do. Each key says what it copied."""
     page, _ = rendered
     directory = page.parent
     record = lambda n: (directory / "turns" / f"{n}.md").read_text()
@@ -920,9 +954,10 @@ def test_a_turn_copies_as_its_markdown_by_its_button_and_by_y(rendered: tuple[Pa
     assert seen["clicked"] == record("03") and seen["opened_by_click"] is False
     assert (seen["m_newest"], seen["m_toast"]) == (record("04"), "copied turn 04 as markdown")
     assert seen["m_cursor"] == record("02")
-    names = ["session.md", *(f"turns/{n:02d}.md" for n in range(1, 5))]
-    assert seen["M"] == "\n\n".join((directory / n).read_text().strip() for n in names) + "\n"
-    assert seen["M_toast"] == "copied the session as markdown"
+    plain, meta = seen["sources"]["session"], seen["sources"]["session-meta"]
+    assert plain.startswith("# ") and "**Agent** · turn 04" in plain and plain != meta
+    assert (seen["Y"], seen["M"]) == (plain, meta) and seen["buttons"] == {"session": plain, "session-meta": meta}
+    assert (seen["Y_toast"], seen["M_toast"]) == ("copied the session as markdown", "copied the session as markdown, with its metadata")
 
 
 def test_c_copies_the_link_or_code_under_the_pointer(rendered: tuple[Path, Path], transcript: Path) -> None:
@@ -1196,6 +1231,19 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     assert not seen["ended"]["which"].startswith("live") and not seen["box_after"]
 
 
+def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Path, Path], transcript: Path) -> None:
+    """An idle page costs next to no CPU: nothing on it moves.
+    A step the plan has under way is a still ring, which wears its halo once a turn is under way."""
+    page, _ = rendered
+    plan = page.parent / "plan"
+    plan.write_text(plan.read_text() + "doing  Measure the idle page\n")
+    page.write_text(render_session(page.parent, transcript))
+    seen = probe(page, "idle", live=str(page.parent / LIVE), calls=PREFIX + json.dumps({"prompt": "go", "steps": []}) + "\n")
+    rings, haloed, animations, loads = seen["idle"]
+    assert rings == 1 and haloed == 0 and animations == 0, "the step under way is a still ring on an idle page"
+    assert loads <= 1, "an idle page looks for a turn under way far less often than it follows one"
+    assert seen["marked"] == 0, "it wears its halo once a turn is under way, which a page coming into view sees at once, and still nothing moves"
+
 
 def test_the_log_takes_the_keys_to_walk_open_and_close_its_steps(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """Tab hands the keys to the open log: j and k walk its steps, o opens the one they are on, O
@@ -1259,15 +1307,15 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     the batch with the box's words below it, as they stand when the box last changed; once the hub
     sent it, the lines it sent leave the tasks and the staging, and one it left out (A1's) stays
     staged; the tasks start again at the first item still waiting, the keys in them."""
-    staged = {"Q1": {"pick": "b", "note": "kept by the hub"}, "agent/show/old/fig.html": {"note": "the axis is off"}}
+    staged = {"Q1": {"pick": "b", "note": "kept by the hub\nover two lines"}, "agent/show/old/fig.html": {"note": "the axis is off"}}
     kept = {"staged": staged, "seen": [], "sent": {}}
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, kept), send=True, keys=["]", "]", "d", "r"])
-    assert seen["loaded"]["picked"] == ["b"] and seen["loaded"]["note"] == "Your note\nkept by the hub", seen["loaded"]
-    message = "Q1: b, kept by the hub\nA1: done\nagent/show/old/fig.html: the axis is off\n\nand go on"
+    assert seen["loaded"]["picked"] == ["b"] and seen["loaded"]["note"] == "Your note\nkept by the hub\nover two lines", seen["loaded"]
+    message = "Q1: b, kept by the hub\nover two lines\nA1: done\nagent/show/old/fig.html: the axis is off\n\nand go on"
     assert seen["typed"] == message[: -len(" on")] and seen["review"] == message and seen["before"] is None, seen
     assert seen["reviewing"] and not seen["reviewing_after"], "the hub's box reads whether the review is open to send what it shows"
     assert seen["stays"] == "Not answered, so they stay: The six PR texts, The stack's diff", seen["stays"]
-    assert seen["sent"] == "Q1: b, kept by the hub\nagent/show/old/fig.html: the axis is off\n\nand go on", seen["sent"]
+    assert seen["sent"] == "Q1: b, kept by the hub\nover two lines\nagent/show/old/fig.html: the axis is off\n\nand go on", seen["sent"]
     assert seen["saved"]["staged"] == {"A1": {"act": "done"}} and set(seen["saved"]["sent"]) == {"Q1"}, seen["saved"]
     after = seen["after"]
     assert (after["shown"], after["staged"], after["row"], after["badge"]) == (
@@ -1275,17 +1323,37 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     assert after["inBand"] and after["scroll"] == 0, after
 
 
+def test_w_sends_wait_what_for_a_question_a_to_do_and_an_artefact(waiting_page: Path) -> None:
+    """session-page-wait-what-key#P1 at the page's seam with the hub tab: w stages `wait what` on the item in focus, in
+    place of a pick or a seen mark, which in turn take it back; a second w takes it back too, and so does u. The open
+    card shows it, and a note typed on the item goes on its line. The batch
+    the send carries holds Q1's and the artefact's lines; the hub's send leaves out A1's, as it does in every framed run."""
+    keys = ["]", "w", "a", "w", "Enter", "n", "type:the options read the same", "Enter", "Escape",
+            "]", "w", "w", "w", "u", "w", "]", "w", "s", "w", "r"]
+    seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "seen": [], "sent": {}}),
+                 send=True, keys=keys)
+    steps = dict(zip(range(len(keys)), seen["steps"]))
+    assert [(steps[n]["row"], steps[n]["waitWhat"], steps[n]["picked"]) for n in (1, 2, 3)] == [("Q1", True, []), ("Q1", False, ["a"]), ("Q1", True, [])]
+    assert steps[4]["card"] == "q1" and steps[4]["staged"] == "staged: wait what", steps[4]
+    assert steps[7]["staged"] == "staged: wait what · note: the options read the same", steps[7]
+    assert [(steps[n]["row"], steps[n]["waitWhat"]) for n in range(10, 15)] == [("A1", True), ("A1", False), ("A1", True), ("A1", False), ("A1", True)]
+    texts = [(steps[n]["row"], steps[n]["waitWhat"], steps[n]["seen"]) for n in (16, 17, 18)]
+    assert texts == [("agent/show/lint/texts.html", *s) for s in ((True, False), (False, True), (True, False))], texts
+    assert seen["typed"] == "Q1: wait what, the options read the same\nA1: wait what\nagent/show/lint/texts.html: wait what\n\nand go"
+    assert seen["sent"] == "Q1: wait what, the options read the same\nagent/show/lint/texts.html: wait what\n\nand go on", seen["sent"]
+
+
 def test_a_change_staged_in_another_browser_shows_without_a_reload_and_leaves_a_note_being_typed(waiting_page: Path) -> None:
     """Told that another browser changed the staging, the page shows what the hub now holds. A note being typed stays as
-    typed, the other browser's pick on that item taken beside it; and a staging the hub dropped empties the tasks."""
+    typed, its new lines too, the other browser's pick on that item taken beside it; and a staging the hub dropped empties the tasks."""
     doc = lambda staged: {"staged": staged, "seen": [], "sent": {}}
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, doc({})),
                  elsewhere=doc({"Q1": {"pick": "b"}}), while_noting=doc({"Q1": {"pick": "a", "note": "theirs"}}), emptied=None)
     assert (seen["loaded"]["staged"], seen["loaded"]["badge"]) == ([], ""), seen["loaded"]
     told = seen["told"]
     assert (told["shown"][0], told["picked"], told["staged"], told["badge"]) == ("Q1", ["b"], ["Q1"], "1"), told
-    assert seen["noting"] == "mine", seen
-    assert seen["saved"]["staged"] == {"Q1": {"pick": "a", "note": "mine"}}, seen["saved"]
+    assert seen["noting"] == "mine\ntoo", seen
+    assert seen["saved"]["staged"] == {"Q1": {"pick": "a", "note": "mine\ntoo"}}, seen["saved"]
     assert (seen["emptied"]["staged"], seen["emptied"]["badge"]) == ([], ""), seen["emptied"]
 
 

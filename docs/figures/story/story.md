@@ -271,7 +271,7 @@ step: 1
 Three parties take part: the worker, the orchestrator and you. The two agents act first, and you only where the build holds a call of yours.
 
 step: 2
-The worker tests as it goes, with type checks and single test files, then runs the whole suite, a browser on the page included, and the external checks its host can reach (`/mx:testing`).
+The worker tests as it goes, with type checks and single test files, then runs the full suite and every full-path check its host can drive, such as a browser on the page (`/mx:testing`).
 
 step: 3
 Meanwhile the orchestrator idles, with a watcher on each worker in the background. Its mark on the hub says nothing there needs you.

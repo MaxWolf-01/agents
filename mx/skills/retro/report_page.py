@@ -392,7 +392,7 @@ STATE_TIPS = {
     "taken up": "Taken up: a ticket was filed for it.",
     "fix landed": "Fix landed: a commit addresses it; the next runs read whether it holds.",
     "held": "Held: a landed fix has held since.",
-    "to take up": "To take up: max asked for it to be taken up, in a comment on the page; a session files its ticket.",
+    "to take up": "To take up: max asked for it to be taken up, in a comment on the page; the next run files its ticket.",
     "dismissed": "Dismissed by max; returns only on newer evidence.",
 }
 
@@ -472,6 +472,18 @@ def overview(entries: list[Entry]) -> tuple[str, str]:
     return "".join(grouped), "".join(flat)
 
 
+RECORD = re.compile(r"^#### Evidence and references[ \t]*$", flags=re.M)
+
+
+def entry_body(body: str) -> str:
+    """An entry's body as HTML: its top as written, and what stands under its Evidence and references
+    heading folded beneath it, so the sheet opens on the part max reads to rule."""
+    top, *record = RECORD.split(body, maxsplit=1)
+    folded = (f'<details class="rec"><summary>Evidence and references</summary>{md.render(record[0])}</details>'
+              if record else "")
+    return f'<div class="eb">{md.render(top)}{folded}</div>'
+
+
 def full_report(title, run_line, intro, sections, entries, ids) -> str:
     """The whole report in its order, each entry wrapped so the sheet can show it."""
     by_heading = {(e.kind, e.id, e.title): e for e in entries}
@@ -498,7 +510,7 @@ def full_report(title, run_line, intro, sections, entries, ids) -> str:
                 out.append(
                     f'<section class="entry" id="full-{e.anchor}"><h3><a class="open" href="#{e.anchor}" '
                     f'title="Open in the side sheet">{e.id}</a> {md.renderInline(e.title)}</h3>'
-                    f'<div class="eb">{md.render(b)}</div></section>'
+                    f'{entry_body(b)}</section>'
                 )
         elif heading == "Dismissed":
             lines = [l for l in body.splitlines() if l.startswith("- ")]
@@ -585,7 +597,7 @@ def compare(cur: list[Entry], prev: list[Entry]) -> dict[str, list[dict]]:
 def prev_html(e: Entry, ids: set[str]) -> str:
     if e.group or e.kind == "dismissed":
         return linkify(f'<div class="eb">{md.renderInline(re.sub(r"^- ", "", e.body))}</div>', ids)
-    return linkify(f"<h3>{e.id} {md.renderInline(e.title)}</h3><div class=\"eb\">{md.render(e.body)}</div>", ids)
+    return linkify(f"<h3>{e.id} {md.renderInline(e.title)}</h3>{entry_body(e.body)}", ids)
 
 
 def changes_block(changes: dict[str, list[dict]], prev_run: str) -> str:

@@ -4,6 +4,16 @@ The words the mx plugin uses for a piece of work on its way from idea to shipped
 
 ## Language
 
+### Agents
+
+**Hypervisor**:
+The tactical agent over max's coding work: it turns what is to be done into work and orchestrates the orchestrators that carry it out.
+_Avoid_: laptop agent
+
+**Jarvis**:
+max's life assistant and strategic agent: it holds the context of his life and judges what matters to him, and when.
+_Avoid_: life agent, assistant
+
 ### Planning
 
 **Round**:
@@ -113,6 +123,16 @@ _Avoid_: archive, clean up
 The one-line header that marks a file as historical and names its successor.
 _Avoid_: deprecation notice, banner
 
+### Harness
+
+**Base harness**:
+The program that runs a coding agent's model loop and its tools, such as Claude Code, pi or Codex.
+_Avoid_: host (the machine an agent runs on), coding agent, runner
+
+**Harness**:
+Everything an agent runs inside: a base harness with mx on top.
+_Avoid_: setup, environment
+
 ### Dispatch
 
 **Orchestrator**:
@@ -150,15 +170,15 @@ _Avoid_: integration branch, mainline
 What a test compares the code's behaviour against, chosen so that it is not the code itself: a property the ticket states, a worked example, a reference implementation, a round trip, a model.
 _Avoid_: expected value, ground truth, reference (an oracle may be one)
 
-**Suite**:
-Every test that needs nothing outside this machine, run whole on every change: a headless browser on a page and a tmux server of the test's own are inside it.
-_Avoid_: fast suite, unit tests (a test in it may enter at any seam)
-_In code_: `make test`
+**Fast suite**:
+The tests that run on every change: nothing outside the checkout and a scratch directory, with no browser, desktop, network or sleeps. A test that runs a project script as a subprocess in the scratch directory is one.
+_Avoid_: unit tests (a fast test may enter at any seam)
+_In code_: `make test`, `make test-affected`
 
-**External check**:
-A check that reaches what this machine does not own (another machine, the network, a paid API, a VPN), run on demand and kept out of the suite.
-_Avoid_: full-path check, integration test, e2e test, slow test
-_In code_: `make test-network`, `@pytest.mark.network`
+**Full-path check**:
+A check that drives the real thing end to end (a browser on the page, tmux, a paid API), kept out of the fast suite.
+_Avoid_: integration test, e2e test, slow test
+_In code_: `make test-full-path`, `@pytest.mark.full_path`
 
 ### Showing
 

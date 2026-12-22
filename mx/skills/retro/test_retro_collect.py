@@ -9,6 +9,8 @@ period's start are collected. The older sample's draw is held as a property of a
 """
 
 import json
+import multiprocessing.forkserver
+import multiprocessing.resource_tracker
 import os
 import random
 import re
@@ -24,6 +26,14 @@ import retro_collect
 from retro_checks import SINCE, Transcript, commit, git, ticket
 
 UNTIL = datetime(2026, 10, 12, tzinfo=UTC)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def process_pool_helpers() -> None:
+    """The forkserver and resource tracker a process pool starts, which stay for the life of the process that
+    started them, here this one: started before the checks, so none of them reads as a check's leftover."""
+    multiprocessing.forkserver.ensure_running()
+    multiprocessing.resource_tracker.ensure_running()
 
 
 def collect(tmp_path: Path, repos: list[Path] = (), since: datetime = SINCE) -> Path:
@@ -137,6 +147,22 @@ def test_a_digest_marks_what_max_did_to_a_turn_and_what_the_harness_did_to_it(tm
         assert marker in digest, marker
     assert "PEER-MARKER" not in digest, "another session's message is no message of max's"
     assert "4 messages of max's" in digest, "hello, build the parser, parse dates too, and the docs"
+
+
+def test_a_command_claude_code_runs_itself_is_no_message_of_maxs(tmp_path: Path, projects: Path) -> None:
+    """A local command (/reload-plugins, as the hub types it into a pane) reaches no model; a slash command
+    that prompts the model is one of max's messages. Both as Claude Code 2.1.302 writes them."""
+    command = lambda name, args: (f"<command-name>{name}</command-name>\n<command-message>{name[1:]}</command-message>\n"
+                                  f"<command-args>{args}</command-args>")
+    t = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=1)).says("fix the header").says(command("/reload-plugins", ""))
+    t.add({"type": "system", "subtype": "local_command", "content": "<local-command-stdout>Reloaded: 2 plugins</local-command-stdout>"})
+    t.says(command("/mx:show", "the grid"))
+
+    digest = (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
+
+    assert "reload-plugins" not in digest
+    assert "MAX: /mx:show the grid" in digest
+    assert "2 messages of max's" in digest, "fix the header, /mx:show the grid"
 
 
 def test_a_digest_draws_no_line_for_what_claude_code_writes_beside_the_conversation(tmp_path: Path, projects: Path) -> None:

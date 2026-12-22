@@ -186,7 +186,7 @@ def band_lines(band: dict) -> list[list[float]]:
     return [[l, t, x, b] for x in band["bounds"]]
 
 
-def measure(html_path: str, *, width: int = 680, scheme: str = "light") -> dict:  # pragma: no cover: drives Chromium, which test_struktogramm.py's browser checks run
+def measure(html_path: str, *, width: int = 680, scheme: str = "light") -> dict:  # pragma: no cover: drives Chromium, which test_struktogramm.py's full-path checks run
     from playwright.sync_api import sync_playwright
 
     from preview import find_browser

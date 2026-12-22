@@ -1,4 +1,5 @@
-"""Checks for the Struktogramm renderer and its layout checker. Run: make test.
+"""Checks for the Struktogramm renderer and its layout checker. Run: make test, and make
+test-full-path for the ones that open a browser.
 
 The checker's oracle is the notation itself (../SKILL.md, and check_layout.py's --help for the
 band shapes): no point of the diagram belongs to no block, two blocks share one line, nothing
@@ -346,6 +347,7 @@ FAULTY_RENDERS = {
 }
 
 
+@pytest.mark.full_path
 @pytest.mark.parametrize("fixture,width", sorted(FAULTY_RENDERS))
 def test_checker_names_every_fault_of_a_faulty_render(fixture: str, width: int) -> None:
     found = faults_of(FIXTURES / f"{fixture}.html", width=width)
@@ -359,6 +361,7 @@ def page_of(nodes: list, tmp_path: Path, name: str) -> Path:
     return out
 
 
+@pytest.mark.full_path
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda p: p.stem)
 def test_every_example_passes_the_checker(example: Path, scheme: str, tmp_path: Path) -> None:
@@ -397,12 +400,14 @@ INNER = {
 }
 
 
+@pytest.mark.full_path
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_every_construct_nested_in_every_other_passes_the_checker(scheme: str, tmp_path: Path) -> None:
     nodes = [holding(outer, inner) for outer in ("pre", "post", "if", "case", "par") for inner in INNER.values()]
     assert faults_of(page_of(nodes, tmp_path, "nested"), scheme, width=900) == []
 
 
+@pytest.mark.full_path
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_a_fragment_embedded_in_a_themed_host_page_passes_the_checker(scheme: str, tmp_path: Path) -> None:
     nodes = json.loads((HERE.parent / "examples" / "troubleshooting.json").read_text())

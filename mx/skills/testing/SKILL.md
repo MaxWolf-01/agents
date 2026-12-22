@@ -15,15 +15,17 @@ A test doing none of them is deleted. A new test is seen red before it is kept: 
 
 Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 
-## One suite
+## Two kinds of run
 
-**The suite** is `make test`: every test that needs nothing outside this machine, a headless browser on the page and a tmux server of the test's own included. It runs whole on every change, in about a minute, and the three jobs live in it. A test in it waits on an event (a signal, a process exit, a line read off a pipe, a selector in the page) or on a stand-in clock run forward (the page's, a seam the code takes), never on real time; one that sleeps or polls a clock is a **Clocked Test**. A slow test is made fast in the code it tests: the time, process or wait it reaches for becomes a seam the test drives.
+**The fast suite** is `make test`: it touches nothing outside the checkout and its own scratch directory: no browser, desktop, network or sleeps. A test that runs the project's own script as a subprocess in that scratch directory belongs in it. It runs on every change, and the three jobs live in it. A test in it that starts one of those, or sleeps, is a **Full Path in the Fast Suite**.
 
-**External checks** reach what this machine does not own: another machine, the network, a paid API, a VPN. They stay out of `make test`, under a target named for what they reach (`make test-network`), and run on demand on a host that has it: before a release, and on a change that reaches them.
+**Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN. They stay out of `make test`, behind a target of their own (`make test-full-path`), and run deliberately on a host that has what they drive: before a release, and on a change that reaches their path. A change reaches the full-path checks in the test files that exercise what it touched.
+
+Both run contained (`/mx:project-setup`): nothing a run starts outlives it, and a test that ends with a process it started still running fails, naming it. A command under test that starts background work has its test wait for that work, end it, or stand in for it.
 
 ## Coverage
 
-Where the project measures it (`make coverage`), a change reaches its review with every line and every branch the suite can run, run. A line no clean, fast test reaches is a finding about the code: the time, network, disk or process it reaches for is passed in, however large that refactor is. An exclusion is for a line the measurement cannot see, and names the test that holds it.
+Where the project measures it (`make coverage`), a change reaches its review with every line and every branch the fast suite can run, run. A line no clean, fast test reaches is a finding about the code: the time, network, disk or process it reaches for is passed in, however large that refactor is. An exclusion is for a line the measurement cannot see, and names the test that holds it.
 
 ## The seam
 

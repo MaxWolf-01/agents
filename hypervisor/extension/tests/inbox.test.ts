@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import fc from "fast-check";
 import { inbox } from "../src/inbox.ts";
+import { formatLocalFromISO } from "../src/time.ts";
 import { watch } from "../src/watch.ts";
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-inbox-")));
@@ -15,23 +16,25 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const newStore = () => mkdtempSync(path.join(dir, "store-"));
 
 const AT = "2026-10-13T14:07:00.000Z";
+/** How a message sent at the ISO time `at` says so, right after its sender: tests/time.test.ts holds the format. */
+const sent = (at: string) => `] (sent ${formatLocalFromISO(at)}) `;
 /** The id a listing line gives its message. */
 const idOf = (line: string) => line.split("  ")[0];
 
 /** One step of a run against the inbox: a post, a read by listed id or by sender, or a take whose delivery takes, refuses or fails. */
 type Step =
-	| { post: { from: string; text: string; ping: boolean; via: boolean; writer: 0 | 1 } }
+	| { post: { at: string; from: string; text: string; ping: boolean; via: boolean; writer: 0 | 1 } }
 	| { read: { pick: number; by: "id" | "from" } }
 	| { take: "taken" | "refused" | "failed" };
 
 const SENDERS = ["agents:board-fix", "agents:hypervisor", "~/repos/notes", "wait api-build"];
 const step: fc.Arbitrary<Step> = fc.oneof(
-	{ weight: 3, arbitrary: fc.record({ from: fc.constantFrom(...SENDERS), text: fc.string(), ping: fc.boolean(), via: fc.boolean(), writer: fc.constantFrom(0 as const, 1 as const) }).map((post) => ({ post })) },
+	{ weight: 3, arbitrary: fc.record({ at: fc.date({ min: new Date("2000-01-01"), max: new Date("2099-12-31"), noInvalidDate: true }).map((d) => d.toISOString()), from: fc.constantFrom(...SENDERS), text: fc.string(), ping: fc.boolean(), via: fc.boolean(), writer: fc.constantFrom(0 as const, 1 as const) }).map((post) => ({ post })) },
 	{ weight: 2, arbitrary: fc.record({ pick: fc.nat(), by: fc.constantFrom("id" as const, "from" as const) }).map((read) => ({ read })) },
 	{ weight: 2, arbitrary: fc.constantFrom("taken" as const, "refused" as const, "failed" as const).map((take) => ({ take })) },
 );
 
-test("every message is delivered or read exactly once, a ping never shows in the listing or the status line, and a ping nobody took stays for the next take", async () => {
+test("every message is delivered or read exactly once, saying when it was sent; a ping never shows in the listing or the status line, and a ping nobody took stays for the next take", async () => {
 	await fc.assert(
 		fc.asyncProperty(fc.array(step, { maxLength: 30 }), async (steps) => {
 			const store = newStore();
@@ -40,10 +43,16 @@ test("every message is delivered or read exactly once, a ping never shows in the
 			const [hypervisor] = inboxes;
 			// What the inbox should hold, oldest first: each message's tag, sender and whether it is a ping.
 			let model: { tag: string; from: string; ping: boolean }[] = [];
+			/** When each tag was posted. */
+			const posts = new Map<string, string>();
 			/** Every tag handed over: read, or delivered by a take that took it. */
 			const handled: string[] = [];
 			// Only the tag a message starts with: its generated text may hold one too.
-			const tags = (said: string[]) => said.flatMap((s) => /^\[[^\]]*\] (?:hv tell: )?#(\d+)#/.exec(s)?.[1] ?? []);
+			const tags = (said: string[]) => said.flatMap((s) => /^\[[^\]]*\] \(sent [^)]*\) (?:hv tell: )?#(\d+)#/.exec(s)?.[1] ?? []);
+			const handOver = (said: string[]) => {
+				for (const [i, tag] of tags(said).entries()) assert.ok(said[i].includes(sent(posts.get(tag)!)), `a message handed over says when it was sent: ${said[i]}`);
+				handled.push(...tags(said));
+			};
 			const take = async (outcome: "taken" | "refused" | "failed") => {
 				let offered: string[] = [];
 				await hypervisor
@@ -56,22 +65,23 @@ test("every message is delivered or read exactly once, a ping never shows in the
 				const pings = model.filter((m) => m.ping);
 				assert.deepEqual(tags(offered), pings.map((m) => m.tag), "a take offers every waiting ping, oldest first, and nothing else");
 				if (outcome === "taken") {
-					handled.push(...tags(offered));
+					handOver(offered);
 					model = model.filter((m) => !m.ping);
 				}
 			};
 			const read = async (which: { id?: string; from?: string }, expected: string[]) => {
 				const said = await hypervisor.read(which);
 				assert.deepEqual(tags(said), expected, "a read hands over what it asked for, oldest first");
-				handled.push(...tags(said));
+				handOver(said);
 				model = model.filter((m) => !expected.includes(m.tag));
 			};
 			let posted = 0;
 			for (const s of steps) {
 				if ("post" in s) {
-					const { from, text, ping, via, writer } = s.post;
+					const { at, from, text, ping, via, writer } = s.post;
 					const tag = String(posted++);
-					await inboxes[writer].post({ at: AT, from, text: `#${tag}# ${text}`, ...(ping ? { ping } : {}), ...(via ? { via: "hv tell" } : {}) });
+					posts.set(tag, at);
+					await inboxes[writer].post({ at, from, text: `#${tag}# ${text}`, ...(ping ? { ping } : {}), ...(via ? { via: "hv tell" } : {}) });
 					model.push({ tag, from, ping });
 				} else if ("read" in s) {
 					const plain = model.filter((m) => !m.ping);
@@ -144,7 +154,7 @@ test("the watch hands each ping over once, the plain message beside it waiting; 
 		await box.post({ at: AT, from: "my-repo:board-fix", text: "the migration needs max", ping: true, via: "hv tell" });
 		await Promise.all([w.look(), w.look()]);
 		await w.look();
-		assert.deepEqual(delivered, [["[my-repo:board-fix] hv tell: the migration needs max"]]);
+		assert.deepEqual(delivered, [["[my-repo:board-fix] (sent Tue, 13 Oct 2026, 16:07 CEST) hv tell: the migration needs max"]]);
 		assert.equal(box.list().length, 1);
 		assert.deepEqual(failures, []);
 	} finally {
@@ -174,7 +184,7 @@ test("a take whose delivery fails goes to failed, and its ping is offered again 
 		refuse = false;
 		await w.look();
 		await w.look();
-		assert.deepEqual(offered, [["[my-repo:board-fix] needs max"], ["[my-repo:board-fix] needs max"]]);
+		assert.deepEqual(offered, [["[my-repo:board-fix] (sent Tue, 13 Oct 2026, 16:07 CEST) needs max"], ["[my-repo:board-fix] (sent Tue, 13 Oct 2026, 16:07 CEST) needs max"]]);
 	} finally {
 		w.stop();
 	}

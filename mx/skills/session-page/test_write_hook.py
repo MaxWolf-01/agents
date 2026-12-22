@@ -647,6 +647,7 @@ def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: dict | 
     (where / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", f"{where}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("MODEL_RUNS_LOG", str(where / "runs.jsonl"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(where / "state"))
     monkeypatch.setattr(turn_review, "review", REVIEW)
     return where
 
@@ -711,6 +712,7 @@ def test_the_plugin_runs_the_hook_after_every_tool_that_writes_a_file_and_waits_
     hooks = json.loads((Path(__file__).parents[2] / "hooks" / "hooks.json").read_text())["hooks"]["PostToolUse"]
     (entry,) = [e for e in hooks if any(h["command"].endswith("/skills/session-page/write_hook.py") for h in e["hooks"])]
     assert all(re.fullmatch(entry["matcher"], tool) for tool in session_page.WRITES)
+    assert not re.fullmatch(entry["matcher"], "Bash"), "session-page-hooks-skip-bash-calls#P1"
     assert entry["hooks"][0]["timeout"] > turn_review.WRAPPER_TIMEOUT_S
 
 

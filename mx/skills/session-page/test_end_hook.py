@@ -16,11 +16,11 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
-import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -59,24 +59,18 @@ def agent(worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def end(worked_example: Path, monkeypatch: pytest.MonkeyPatch, attended: Path) -> Callable[[], list[dict]]:
+def end(worked_example: Path, monkeypatch: pytest.MonkeyPatch, attended: Path,
+        awaited: Callable[..., None]) -> Callable[[], list[dict]]:
     """End the session the way Claude Code does, and hand back the log's lines once the detached
-    commit has said what came of it. A session the hook starts no commit for has nothing to wait on.
-    A commit that never says fails the check."""
+    commit has ended. A commit still running after ten seconds fails the check."""
 
     def call() -> list[dict]:
         hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
                 "transcript_path": "", "hook_event_name": "SessionEnd"}
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
         end_hook.main()
-        deadline = time.monotonic() + 10
-        while True:
-            lines = [json.loads(line) for line in attended.read_text().splitlines()]
-            if not any(entry.get("why") == "commit started" for entry in lines) or any("committed" in entry for entry in lines):
-                return lines
-            if time.monotonic() > deadline:
-                pytest.fail(f"the detached commit logged nothing in ten seconds: {lines}")
-            time.sleep(0.05)
+        awaited(f"{end_hook.__file__} commit", within=10)
+        return [json.loads(line) for line in attended.read_text().splitlines()]
 
     return call
 
@@ -347,6 +341,96 @@ def test_a_fork_that_ends_before_its_first_record_commits_nothing(
     head = git(agent, "rev-parse", "HEAD")
     assert [entry["why"] for entry in end()] == ["no records"]
     assert git(agent, "rev-parse", "HEAD") == head
+
+
+@pytest.fixture
+def unanswered() -> Iterator[str]:
+    """A proxy that takes every connection and never answers, as a captive portal can."""
+    with socket.create_server(("127.0.0.1", 0), backlog=64) as server:
+        yield f"http://127.0.0.1:{server.getsockname()[1]}"
+
+
+@pytest.fixture
+def unreachable() -> Iterator[str]:
+    """A proxy whose port refuses every connection, as no network does: bound, so no other process
+    takes it, and never listening."""
+    with socket.socket() as bound:
+        bound.bind(("127.0.0.1", 0))
+        yield f"http://127.0.0.1:{bound.getsockname()[1]}"
+
+
+def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cache: Path) -> subprocess.CompletedProcess:
+    """Run the hook by its shebang, as `hooks.json` names it, with every request going to `proxy`,
+    and give it the budget Claude Code gives a SessionEnd hook."""
+    hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
+            "transcript_path": "", "hook_event_name": "SessionEnd"}
+    env = {**os.environ, "HOME": str(worked_example.parent / "home"), "UV_CACHE_DIR": str(cache),
+           "PATH": f"{stale_index(worked_example.parent)}:{os.environ['PATH']}",
+           **{name: proxy for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]}}
+    for name in ["UV_OFFLINE", "NO_PROXY", "no_proxy"]:
+        env.pop(name, None)
+    try:
+        return subprocess.run([str(hook_script)], input=json.dumps(hook), env=env, capture_output=True, text=True, timeout=1.5)
+    except subprocess.TimeoutExpired:
+        pytest.fail("the hook ran past the 1.5 s Claude Code gives it, and would be cancelled")
+
+
+def stale_index(where: Path) -> Path:
+    """A `uv` that adds `--refresh` unless `--offline` is given, so it asks the index again as the
+    real one does once its cached index is older than PyPI lets it keep one.
+    Handed back is the directory holding it."""
+    shim = where / "stale-index"
+    shim.mkdir(exist_ok=True)
+    real = shutil.which("uv")
+    (shim / "uv").write_text(f'#!/bin/sh\ncase " $* " in *" --offline "*) exec {real} "$@";; esac\ncommand=$1; shift\nexec {real} "$command" --refresh "$@"\n')
+    (shim / "uv").chmod(0o755)
+    return shim
+
+
+def own_copy(tmp_path: Path) -> Path:
+    """The hook at a path uv has no environment for, as on the first session to end on a new mx version."""
+    skills = tmp_path / "mx-version" / "skills"
+    shutil.copytree(Path(__file__).parents[1], skills, ignore=shutil.ignore_patterns("__pycache__", "fixtures", "node_modules"))
+    return skills / "session-page" / "end_hook.py"
+
+
+def emptied(script: Path, cache: Path) -> None:
+    """Build the script's environment from the cache and take every package out of it, as a build
+    cancelled midway leaves it."""
+    env = {**os.environ, "UV_CACHE_DIR": str(cache)}
+    subprocess.run(["uv", "sync", "--quiet", "--offline", "--script", str(script)], env=env, check=True, capture_output=True)
+    python = subprocess.run(["uv", "python", "find", "--script", str(script)], env=env, check=True, capture_output=True,
+                            text=True).stdout.strip()
+    packages = subprocess.run(["uv", "pip", "freeze", "--python", python], env=env, check=True, capture_output=True,
+                              text=True).stdout.split()
+    subprocess.run(["uv", "pip", "uninstall", "--offline", "--python", python, *[p.split("==")[0] for p in packages]],
+                   env=env, check=True, capture_output=True)
+
+
+@pytest.mark.full_path
+@pytest.mark.parametrize("environment", ["new", "emptied"])
+@pytest.mark.parametrize("network", ["unreachable", "unanswered"])
+def test_a_session_that_ends_without_the_network_starts_its_commit_in_the_budget(
+        agent: Path, worked_example: Path, tmp_path: Path, request: pytest.FixtureRequest, environment: str, network: str,
+        awaited: Callable[..., None]) -> None:
+    cache = Path(subprocess.run(["uv", "cache", "dir"], check=True, capture_output=True, text=True).stdout.strip())
+    script = own_copy(tmp_path)
+    if environment == "emptied":
+        emptied(script, cache)
+    ran = run_as_claude_code(script, worked_example, request.getfixturevalue(network), cache)
+    assert ran.returncode == 0, ran.stderr
+    log = worked_example.parent / "home" / "logs" / "session-page" / "log.jsonl"
+    assert {"session_id": worked_example.name, "why": "commit started"}.items() <= next(
+        entry for entry in map(json.loads, log.read_text().splitlines()) if "why" in entry).items()
+    awaited("end_hook.py commit")
+
+
+@pytest.mark.full_path
+def test_a_hook_whose_dependencies_are_not_cached_says_so_at_once(
+        worked_example: Path, tmp_path: Path, unanswered: str) -> None:
+    ran = run_as_claude_code(own_copy(tmp_path), worked_example, unanswered, tmp_path / "empty-cache")
+    assert ran.returncode != 0
+    assert "not found in the cache" in ran.stderr and "network was disabled" in ran.stderr, ran.stderr
 
 
 if __name__ == "__main__":

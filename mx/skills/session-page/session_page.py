@@ -33,6 +33,7 @@ way's show there too as they come in, from the live hook's file (`LIVE`).
 Run as a command, it prints where a session's directory is, and where its next record goes.
 """
 
+import bisect
 import html
 import itertools
 import json
@@ -281,16 +282,17 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     chats = read_chats(directory / "turns")
     turns = held_in_tickets(turns, root / tracker.TICKETS)
     written = written_at(entries, directory, turns)
-    turns = [replace(t, written=written.get(t.number)) for t in turns]
+    turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
     plan = read_plan(directory)
     settled = settle(turns, spoken, plan)
     timeline = in_order(turns, chats)
     times = [t.written for t in timeline]
-    messages, peers = pair(spoken, times), bucket(sent(entries), times)
+    starts = sorted(turn_starts(entries))
+    messages, peers = pair(spoken, times, starts), bucket(sent(entries), times, starts)
     said_at = [when for when, _ in spoken]
-    work = worked_for(timeline, said_at, steps_of(entries))
-    spent = {key: sum(pieces[1:], pieces[0]) for key, pieces in worked_for(timeline, said_at, spent_of(entries)).items() if pieces}
+    work = worked_for(timeline, said_at, steps_of(entries), starts)
+    spent = {key: sum(pieces[1:], pieces[0]) for key, pieces in worked_for(timeline, said_at, spent_of(entries), starts).items() if pieces}
     paired = {t.path: replace(t, messages=tuple(said_before), sent=tuple(sent_before))
               for t, said_before, sent_before in zip(timeline, messages, peers)}
     session = str(front.get("session", directory.name))
@@ -379,7 +381,11 @@ def fork_of(directory: Path) -> "Fork | None":
         return None
     if not page.is_absolute():
         return None
-    return Fork(host=host, session=session, page=page / PAGE, title=title_of(page))
+    try:
+        pulled = datetime.fromisoformat(str(record["pulled"]))
+    except (KeyError, ValueError):
+        pulled = None
+    return Fork(host=host, session=session, page=page / PAGE, title=title_of(page), pulled=pulled)
 
 
 def successors(directory: Path) -> dict[str, Path]:
@@ -441,8 +447,8 @@ def left_alone() -> str:
 
 
 def written_this_turn(session: "Session") -> "Turn | None":
-    """The newest record the transcript writes after this turn began, by the write time the page
-    pairs messages by. With no turn begun yet, the newest record the transcript writes."""
+    """The newest record written after this turn began, by the write time the page pairs messages
+    by. With no turn begun yet, the newest record with a write time."""
     written = [t for t in session.turns if t.written and (session.began is None or t.written > session.began)]
     return written[-1] if written else None
 
@@ -579,7 +585,7 @@ class Turn:
     path: Path
     date: str
     headline: str  # the record's H1
-    written: datetime | None = None  # when the transcript shows the record written, where it shows it
+    written: datetime | None = None  # its earliest write call in the transcript, or its stamp (`STAMP`), whichever is earlier
     messages: tuple[str, ...] = ()  # what the user said that this turn answered, whole, oldest first
     sent: tuple[Sent, ...] = ()  # what other sessions sent in the same stretch, oldest first
     questions: tuple[Question | TicketQuestion, ...] = ()  # in the order the record asks them
@@ -639,6 +645,7 @@ class Fork:
     session: str
     page: Path  # the copy of its page this host keeps
     title: str  # the H1 of the copy's session.md; empty where it has none
+    pulled: datetime | None  # when this host pulled the copy; None where the record does not say
 
 
 @dataclass(frozen=True)
@@ -690,7 +697,7 @@ def numbered(turns: Path) -> list[Path]:
 
 
 def read_turn(path: Path) -> Turn:
-    front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded"})
+    front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded", STAMP})
     headline, sections = split_sections(path, body, offset, {"Questions", "To do", "Links", "Details"})
     tables = {}
     for name in ("answered", "superseded"):
@@ -721,8 +728,56 @@ def read_turn(path: Path) -> Turn:
         links=read_links(path, *sections["Links"]) if "Links" in sections else (),
         details=sections.get("Details", (0, ""))[1],
         retired=retired,
+        written=read_time(path, front, STAMP) if STAMP in front else None,
         **tables,
     )
+
+
+# A turn record no Write call covers carries its write time in its own frontmatter, `written`,
+# which the Stop hook stamps from the file's modification time as the turn that wrote it ends: a
+# copy of the session's directory keeps the stamp and loses the file's times.
+STAMP = "written"
+
+
+def stamp_written(session: "Session") -> list[Path]:
+    """Stamp `written` into each record that changed since this turn began and has no write time
+    yet, from its modification time; the records stamped. A record with a time keeps it."""
+    stamped = []
+    for turn, changed in changed_this_turn(session):
+        if turn.written is None:
+            text = turn.path.read_text()
+            end = text.index("\n---\n", 3) + 1
+            turn.path.write_text(f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
+            stamped.append(turn.path)
+    return stamped
+
+
+def changed_this_turn(session: "Session") -> list[tuple["Turn", datetime]]:
+    """Each turn record whose file changed since this turn began, with when it last changed. None
+    with no turn begun yet."""
+    if session.began is None:
+        return []
+    changed = [(t, datetime.fromtimestamp(t.path.stat().st_mtime, UTC)) for t in session.turns]
+    return [(t, at) for t, at in changed if at > session.began]
+
+
+def read_stamped(directory: Path, transcript: Path) -> tuple["Session", list[Path]]:
+    """The session as `read_session` reads it, once every record this turn wrote carries its write
+    time, and the records that took one now (`stamp_written`)."""
+    session = read_session(directory, transcript)
+    stamped = stamp_written(session)
+    return (read_session(directory, transcript) if stamped else session), stamped
+
+
+def read_time(path: Path, front: dict, key: str) -> datetime:
+    """The time with its zone the frontmatter's `key` holds."""
+    try:
+        at = datetime.fromisoformat(str(front[key]))
+    except ValueError:
+        at = None
+    if at is None or at.tzinfo is None:
+        raise RecordError(path, line_of(path, key), f"{key}: {front[key]!r} is not a time with its zone, like 2026-10-05T14:02:00+00:00")
+    return at
 
 
 # A chat turn's record, which the Stop hook writes for a turn that ended on a chat reply and wrote
@@ -751,19 +806,12 @@ def read_chat(path: Path) -> Chat:
     """A chat turn's record. The body is never split into sections, so a heading in the reply
     stays the reply's own."""
     front, body, _ = read_frontmatter(path, required={"date", CHAT}, allowed={"date", CHAT})
-    try:
-        at = datetime.fromisoformat(str(front[CHAT]))
-    except ValueError:
-        at = None
-    if at is None or at.tzinfo is None:
-        raise RecordError(path, line_of(path, CHAT), f"{CHAT}: {front[CHAT]!r} is not a time with its zone, like 2026-10-05T14:02:00+00:00")
-    return Chat(path=path, date=str(front["date"]), reply=body.strip(), written=at)
+    return Chat(path=path, date=str(front["date"]), reply=body.strip(), written=read_time(path, front, CHAT))
 
 
 def in_order(turns: list[Turn], chats: list[Chat]) -> list[Turn | Chat]:
     """The turn records and chat turns as they happened: each chat turn before the first record
-    written after it. A record the transcript shows no write for has no time, and holds its place
-    in the numbered order."""
+    written after it. A record with no write time holds its place in the numbered order."""
     timeline: list[Turn | Chat] = []
     waiting = sorted(chats, key=lambda c: c.written)
     for turn in turns:
@@ -791,6 +839,19 @@ def check_references(path: Path) -> None:
         elif not fence and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
             raise RecordError(path, n, f"{m.group()!r} points at another part of the page in words; link it instead: "
                                        "[text](#t07) opens turn 07, [text](#q3) shows question Q3")
+
+
+def check_written(session: "Session", written: set[Path], turn: "Turn | None") -> None:
+    """The checks a record gets as it is written, on the records `written` names by resolved path:
+    each turn record points at the page by linking it, and the turn's own record is in the current
+    forms, puts to the user only ticket questions held open, and links only files that exist."""
+    for path in sorted(written):
+        if path.parent == session.directory.resolve() / "turns":
+            check_references(path)
+    if turn is not None and turn.path.resolve() in written:
+        check_current_forms(turn.path)
+        check_ticket_questions(session.root, turn)
+        check_links(session.root, session.directory, turn)
 
 
 def check_links(root: Path, directory: Path, turn: "Turn") -> None:
@@ -1138,6 +1199,8 @@ def read_links(path: Path, start: int, text: str) -> tuple[Link, ...]:
 # A line of the user's message that answers an item of the page, in the form the page sends it:
 # `Q7: a`, `A3: done`, a note after a comma.
 ANSWER_LINE = re.compile(rf"^({TAG.pattern}): *(\S.*?)\s*$", re.M)
+# An answer line's value that says the item missed the user, which leaves it waiting for the agent to say it again (RULES.md).
+MISSED = re.compile(r"(?i:wait what)\b")
 
 
 def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: tuple[PlanStep, ...] = ()) -> dict[str, Settled]:
@@ -1182,7 +1245,7 @@ def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: t
     written = {turn.number: turn.written for turn in turns}
     for at, text in sorted(messages, key=lambda m: m[0]):
         for tag, value in ANSWER_LINE.findall(text):
-            if tag in asked and tag not in settled and (written[asked[tag]] is None or written[asked[tag]] < at):
+            if tag in asked and tag not in settled and not MISSED.match(value) and (written[asked[tag]] is None or written[asked[tag]] < at):
                 settled[tag] = Settled("answered", value, None)
     for step in walk(plan):
         for tag in (*step.waits, *step.settles) if step.state == "done" else ():
@@ -1362,11 +1425,11 @@ def writes(entries: list[dict]) -> Iterator[tuple[datetime, Path]]:
                     yield datetime.fromisoformat(entry["timestamp"]), Path(target)
 
 
-def pair(messages: list[tuple[datetime, str]], written: list[datetime | None]) -> list[list[str]]:
+def pair(messages: list[tuple[datetime, str]], written: list[datetime | None], starts: list[datetime]) -> list[list[str]]:
     """Each record's messages, as `bucket` pairs them. Within a turn, a prompt the next one repeats
     whole and extends past the end of a word, as a resubmission does, is shown as the next
     one; `a` then `also, …` are two messages."""
-    return [[m for m, later in zip(turn, turn[1:] + [""]) if not resubmitted(m, later)] for turn in bucket(messages, written)]
+    return [[m for m, later in zip(said, said[1:] + [""]) if not resubmitted(m, later)] for said in bucket(messages, written, starts)]
 
 
 def resubmitted(message: str, later: str) -> bool:
@@ -1376,14 +1439,27 @@ def resubmitted(message: str, later: str) -> bool:
 T = TypeVar("T")
 
 
-def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None]) -> list[list[T]]:
-    """Each record's messages: the ones said before it was written and after the written record
-    before it was. A record with no write time pairs none. A message said after the newest record
-    is on no turn until a later record is written."""
+def turn_of(starts: list[datetime], at: datetime) -> int:
+    """Which turn `at` falls in, as an ordinal: the number of turn starts (`turn_starts`, sorted) at
+    or before it. A prompt is in the turn it starts, a message queued mid-turn in the turn it
+    arrived in."""
+    return bisect.bisect_right(starts, at)
+
+
+def began(starts: list[datetime], at: datetime) -> datetime:
+    """When the turn `at` falls in began (`turn_of`); `at` itself before the first start."""
+    return starts[i - 1] if (i := turn_of(starts, at)) else at
+
+
+def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None], starts: list[datetime]) -> list[list[T]]:
+    """Each record's messages: each message is on the first record written in the turn it was said
+    in, wherever in that turn the record was written, or, where that turn wrote none, in the
+    first turn after it that did. A record with no write time pairs none. A message said in a turn
+    after the newest record's is on no turn until a later record is written."""
     out: list[list[T]] = [[] for _ in written]
     for when, message in messages:
         for i, at in enumerate(written):
-            if at is not None and when <= at:
+            if at is not None and turn_of(starts, when) <= turn_of(starts, at):
                 out[i].append(message)
                 break
     return out
@@ -1395,21 +1471,22 @@ def bucket(messages: list[tuple[datetime, T]], written: list[datetime | None]) -
 W = TypeVar("W", Step, Spent)
 
 
-def worked_for(timeline: list["Turn | Chat"], said_at: list[datetime], steps: list[W]) -> dict[str, tuple[W, ...]]:
-    """Each turn's steps, by the id of its block: the steps from its first message, as the page
-    pairs messages with it (`bucket`, over `said_at`, when the user said each), to the next turn's
-    first. A turn with no message of the user's starts where the turn before it was written; a step
-    before every turn's start belongs to the first. A message said after the newest record is on no
-    turn yet, and neither is the work from it on."""
+def worked_for(timeline: list["Turn | Chat"], said_at: list[datetime], steps: list[W], starts: list[datetime]) -> dict[str, tuple[W, ...]]:
+    """Each turn's steps, by the id of its block: the steps from the start of the turn of its first
+    message, as the page pairs messages with it (`bucket`, over `said_at`, when the user said each),
+    to the next block's start. A block with no message of the user's starts where the turn that
+    wrote it began, and one with no write time where the record before it was written; a step before
+    every block's start belongs to the first. Work from a message on no turn yet is on none either."""
     times = [t.written for t in timeline]
-    starts, before = [], None
-    for t, said_for in zip(timeline, bucket([(when, when) for when in said_at], times)):
-        starts.append(said_for[0] if said_for else before)
+    opened, before = [], None
+    for t, said_for in zip(timeline, bucket([(when, when) for when in said_at], times, starts)):
+        anchor = said_for[0] if said_for else t.written
+        opened.append(began(starts, anchor) if anchor is not None else before)
         before = t.written or before
     newest = max((at for at in times if at is not None), default=None)
-    end = next((when for when in said_at if newest is not None and when > newest), None)
+    end = next((when for when in said_at if newest is not None and turn_of(starts, when) > turn_of(starts, newest)), None)
     owned: dict[str, list[W]] = {block_id(t): [] for t in timeline}
-    latest_first = list(reversed(list(zip(timeline, starts))))
+    latest_first = list(reversed(list(zip(timeline, opened))))
     for step in steps:
         if end is not None and step.at >= end:
             continue
@@ -1456,6 +1533,7 @@ KEYS = [
     ("d x", "on a to-do: done, dismissed"),
     ("o O s x", "on an artefact: open it, open it in a new tab, mark it seen, dismiss it; it leaves once the batch is sent"),
     ("n", "a note on the item in focus, from anywhere, or the answer in words where there is no option; Enter keeps it, Esc drops the edit"),
+    ("w", "on an item: wait what, something is off with it, and the agent says it again; a note says what, where you know"),
     ("u", "on an item: clear what is staged"),
     ("q", "fold or show the tasks"),
     ("Q", "fold or show the timeline"),
@@ -1466,7 +1544,8 @@ KEYS = [
     ("O", "open or close every step of the open tool calls"),
     ("Tab", "hand the keys to the open tool calls and back; there j k walk them, o Enter open one, g g G first, last"),
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
-    ("Y", "copy the whole session's markdown"),
+    ("Y", "copy the whole session as markdown: every message and turn, oldest first"),
+    ("M", "the same, with each turn's times and tokens and each record's frontmatter"),
     ("c", "copy the link or code under the pointer"),
     ("?", "this list"),
     ("Ctrl Alt", "held: each control's key, over it"),
@@ -1503,7 +1582,7 @@ def seen_since(looked: dict[str, datetime], path: str, turn: Turn) -> bool:
     return said is not None and (turn.written is None or said > turn.written)
 
 
-ARTEFACT_LINE = re.compile(r"^(\S+): *\S", re.M)
+ARTEFACT_LINE = re.compile(rf"^(\S+): *(?!{MISSED.pattern})\S", re.M)
 
 
 def looked_at(turns: list[Turn], messages: list[tuple[datetime, str]]) -> dict[str, datetime]:
@@ -1564,8 +1643,8 @@ class Row:
     when: str  # its date, with its time to the minute where the transcript has the turn
     open: bool  # the newest numbered turn, the one the page opens
     # What the page says where it shows no message of the user's: that it pairs none, since the
-    # transcript shows no write of the record; or, from the newest of a run of turns with none
-    # before them, that there was none.
+    # record has no write time; or, from the newest of a run of turns with none before them, that
+    # there was none.
     silence: Literal["", "unwritten", "unanswered"]
     links: tuple[Shown, ...]
     spent: Spent | None = None  # None where the transcript shows none of the turn's work
@@ -1588,7 +1667,7 @@ class View:
     waiting: tuple[tuple[Turn, Question | TicketQuestion], ...]  # open_questions
     todos: tuple[tuple[Turn, ToDo], ...]  # open_todos
     looks: tuple[tuple[Turn, Shown], ...]  # to_look_at
-    span: str  # the dates the turns fall on: one, or the first and the last; empty with no turn
+    span: tuple[str, ...]  # the dates the turns fall on: one, or the first and the last; none with no turn
 
     @property
     def column(self) -> tuple[Row, ...]:
@@ -1612,7 +1691,7 @@ def view(session: Session) -> View:
         waiting=tuple(open_questions(session)),
         todos=tuple(open_todos(session)),
         looks=tuple(to_look_at(session)),
-        span="" if not dates else dates[0] if len(dates) == 1 else f"{dates[0]} to {dates[-1]}",
+        span=tuple(dates) if len(dates) < 2 else (dates[0], dates[-1]),
     )
 
 
@@ -1680,7 +1759,7 @@ def assemble(v: View, now: datetime) -> str:
     <div class="pane" id="turns-pane">
       <section class="intro">
         <h1 class="v-title">{title}</h1>{handoffs(session)}
-        <p class="v-meta">{turns} turn{'s' * (turns != 1)} · {f"{esc(v.span)} · " if v.span else ""}<span class="nowrap">rendered {f"{now:%H:%M}" if v.span.endswith(f"{now:%Y-%m-%d}") else f"{now:%Y-%m-%d %H:%M}"}</span></p>
+{meta_line(v, now)}
       </section>
       <section class="turns" aria-label="turns">
         {body}
@@ -1702,31 +1781,102 @@ def assemble(v: View, now: datetime) -> str:
 
 
 def sources(v: View) -> str:
-    """What the copy keys and buttons copy, as JSON: each turn's record as written, by the id of its block, and under
-    `session` its session.md and every record, oldest first. Every `<` is escaped, so nothing a record quotes ends the
-    script element the JSON sits in, `</script>` or a comment's opening before a `<script>`."""
+    """What the copy keys and buttons copy, as JSON: each turn's record as written, by the id of its block, and the
+    whole session as one conversation (`conversation`), under `session` without its metadata and under `session-meta`
+    with it. Every `<` is escaped, so nothing a record quotes ends the script element the JSON sits in, `</script>` or
+    a comment's opening before a `<script>`."""
     turns = {block_id(r.turn): r.turn.path.read_text() for r in reversed(v.rows)}
-    described = v.session.directory / "session.md"
-    whole = ([described.read_text()] if described.is_file() else []) + list(turns.values())
-    return json.dumps({**turns, "session": "\n\n".join(t.strip() for t in whole) + "\n"}).replace("<", "\\u003c")
+    whole = {"session": conversation(v, metadata=False), "session-meta": conversation(v, metadata=True)}
+    return json.dumps({**turns, **whole}).replace("<", "\\u003c")
+
+
+FRONTMATTER = re.compile(r"---\n(.*?\n)?---\n", re.S)
+
+
+def conversation(v: View, metadata: bool) -> str:
+    """The session as one markdown document, oldest turn first, a rule between turns: its title, then for each turn
+    what the user and other sessions sent it and the agent's record, each under a bold label saying who. With
+    `metadata`, the session's id, repo and dates under the title, when the turn began on the user's first message,
+    when it ended and what its requests took on the agent's, and a numbered record's frontmatter but its date, which
+    the label already says, as a YAML block."""
+    s = v.session
+    head = [f"# {s.title}"] if s.title else []
+    if metadata:
+        head.append(" · ".join([f"session {s.id}", s.repo.name, *([" – ".join(v.span)] if v.span else [])]))
+    turns = []
+    for r in reversed(v.rows):
+        t, parts = r.turn, []
+        for i, message in enumerate(() if r.silence else t.messages):
+            began = f" · {r.spent.at.astimezone():%Y-%m-%d %H:%M}" if metadata and r.spent and i == 0 else ""
+            parts.append(f"**User**{began}\n\n{message.strip()}")
+        parts += [f"**Session {p.name}**\n\n{p.text.strip()}" for p in t.sent]
+        text = t.path.read_text()
+        m = FRONTMATTER.match(text)
+        body = text[m.end():] if m else text
+        label = f"**Agent** · turn {t.key}" if isinstance(t, Turn) else "**Agent** · chat"
+        if metadata:
+            label += f" · {r.when}" + (f" · {spent_line(r.spent)}" if r.spent else "")
+            if isinstance(t, Turn) and (front := re.sub(r"^date:.*\n", "", m.group(1) or "", flags=re.M) if m else ""):
+                label += f"\n\n```yaml\n{front}```"
+        parts.append(f"{label}\n\n{body.strip()}")
+        turns.append("\n\n".join(parts))
+    return "\n\n---\n\n".join(filter(None, ["\n\n".join(head), *turns])) + "\n"
+
+
+def spent_line(s: Spent) -> str:
+    """What a turn's requests took, as `spent` splits it, in one line of text."""
+    uncached = s.cache_write_tokens + s.input_tokens
+    return f"tokens: {tokens(s.cache_read_tokens)} cached in, {tokens(uncached)} uncached in, {tokens(s.output_tokens)} out"
+
+
+def meta_line(v: View, now: datetime) -> str:
+    """The line under the title: how many turns, the dates they fall on, and when the page was
+    rendered, each an icon and its value, what it is in its tooltip."""
+    turns = len(v.rows)
+    today = bool(v.span) and v.span[-1] == f"{now:%Y-%m-%d}"
+    items = [item("turns", f"{turns} turn{'s' * (turns != 1)}", str(turns))]
+    if v.span:
+        items.append(item("calendar", "The days the turns fall on", " – ".join(v.span)))
+    items.append(item("clock", f"Rendered {now:%Y-%m-%d %H:%M}", f"{now:%H:%M}" if today else f"{now:%Y-%m-%d %H:%M}"))
+    if v.rows:
+        items.append(copy_session())
+    return f'\n        <p class="v-meta meta" id="meta">{"".join(items)}</p>'
+
+
+def copy_session() -> str:
+    """The last item of the meta line: the buttons that copy the whole session as markdown, as `Y` and `M` do,
+    without its metadata and with it."""
+    plain = tip("Copy the session as markdown (Y)\nEvery message and every turn, oldest first.")
+    meta = tip("Copy it with its metadata (M)\nEach turn's times and tokens, and each record's frontmatter.")
+    return ('<span class="m copy-session">'
+            f'<button type="button" class="copy-all" data-source="session" aria-keyshortcuts="Y"{plain}>{COPY_ICON}markdown</button>'
+            f'<button type="button" class="copy-all" data-source="session-meta" aria-keyshortcuts="M"{meta}>+ metadata</button></span>')
+
+
+def item(icon: str, says: str, value: str) -> str:
+    """A value of the meta line: its icon, then the value, and what it is in the tooltip."""
+    return f'<span class="m"{tip(says)}><span role="img" aria-label="{esc(says)}">{ICONS[icon]}</span>{esc(value)}</span>'
 
 
 def handoffs(session: Session) -> str:
     """The links to the page of the session this one continued from, to each that continued from
     it, and to the copy of the page of the session it forks, as their file URLs, which the hub routes
-    to their units: a line each under the title, by the session's title where it has one. Nothing
-    where none is there."""
-    def line(label: str, other: str, page: Path, title: str, where: str = "") -> str:
+    to their units: each an icon and the session's title where it has one, what kind of link it is
+    in its tooltip. Nothing where none is there."""
+    def line(icon: str, kind: str, other: str, page: Path, title: str, detail: str) -> str:
         text = inline(title, paths=False) if title else esc(other[:8])
-        return (f'<span class="handoff"><span class="v-meta">{label}</span> '
-                f'<a href="{esc(page.as_uri())}" title="{esc(strip_tags(text))} · {esc(other)}">{text}</a>{where}</span>')
-    def handoff(label: str, other: str) -> str:
-        return line(label, other, session.others[other] / PAGE, session.titles.get(other, ""))
-    lines = ([handoff("previous", session.previous)] if session.previous else []) + [handoff("next", s) for s in session.following]
+        return (f'<span class="handoff"{tip(f"{kind}{chr(10)}{detail}{other}")}><span role="img" aria-label="{esc(kind)}">{ICONS[icon]}</span>'
+                f'<a href="{esc(page.as_uri())}">{text}</a></span>')
+    def handoff(icon: str, kind: str, other: str, detail: str) -> str:
+        return line(icon, kind, other, session.others[other] / PAGE, session.titles.get(other, ""), detail)
+    lines = ([handoff("previous", "The session this one continues", session.previous, "It wrote the handoff this one picked up.\n")]
+             if session.previous else [])
+    lines += [handoff("following", "A session that continues this one", s, "It picked up a handoff this one wrote.\n") for s in session.following]
     if fork := session.forked:
-        # worded as the container hub's own line, which this one takes over
         title = fork.title or f"session {fork.session[:8]}"
-        lines.append(line("forks", fork.session, fork.page, title, f' <span class="v-meta">of {esc(fork.host)}</span>'))
+        pulled = f" as pulled {fork.pulled.astimezone():%Y-%m-%d %H:%M}" if fork.pulled else ""
+        lines.append(line("fork", f"Forks a session of {fork.host}", fork.session, fork.page, title,
+                          f"This one started from its transcript{pulled}.\n"))
     return f'\n      <p class="handoffs" id="handoffs">{"".join(lines)}</p>' if lines else ""
 
 
@@ -1821,8 +1971,7 @@ ICONS = {
     "wait": svg('<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/>'
                 '<path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>', 15),
     "next": svg('<circle cx="12" cy="12" r="9"/>', 15),
-    "doing": '<span class="spin">' + svg('<path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/>'
-                                         '<path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/>', 15) + "</span>",
+"doing": '<span class="ring" aria-hidden="true"></span>',
     "open": svg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
     "note": svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
     "send": svg('<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/>'
@@ -1844,6 +1993,13 @@ ICONS = {
     "right": svg('<path d="m9 18 6-6-6-6"/>'),
     "left": svg('<path d="m15 18-6-6 6-6"/>'),
     "log": svg('<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>'),
+    "previous": svg('<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>', 14),
+    "following": svg('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>', 14),
+    "fork": svg('<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/>'
+                '<path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>', 14),
+    "calendar": svg('<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>', 14),
+    "what": svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
+    "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
 }
 # What an artefact is, by its path, as its icon says: (the icon, its name in the tooltip).
 TYPES = (
@@ -1941,7 +2097,12 @@ def step_row(step: PlanStep, depth: int) -> str:
     see = "".join(f'<a class="ib" href="{esc(href(path))}" target="_blank" rel="noopener" {ARTEFACT}="{esc(resolved(path, ROOT.get(), DIRECTORY.get()))}"'
                   f'{tip(artefact_type(path)[1] + chr(10) + path)}>{ICONS[artefact_type(path)[0]]}</a>' for path in step.see)
     return (f'<div class="t-task {step.state}" style="--d:{depth}"><span class="si"{tip(STATE_TIPS[step.state])}>{ICONS[step.state]}</span>'
-            f'<span class="t-txt">{inline(step.text)}</span>{jobs}{see}</div>')
+            f'<span class="t-txt">{inline(step.text)}{jobs}</span>{see}</div>')
+
+
+def wait_button() -> str:
+    """What sends "wait what" for an item: something is off with it, which RULES.md has the agent work out."""
+    return button("what", "w", "wait", "Wait what\nSomething is off with it, and the agent says it again. A note says what, where you know.")
 
 
 def item_row(handle: str, kind: str, card: str, tag: str, headline: str, picks: str, data: str = "") -> str:
@@ -1950,7 +2111,7 @@ def item_row(handle: str, kind: str, card: str, tag: str, headline: str, picks: 
     return (f'<div class="t-row" data-handle="{esc(handle)}" data-kind="{kind}" data-card="{card}"{data}>'
             f'<a class="qt v-num" href="#{card}">{tag}</a><span class="t-h">{headline}</span>'
             f'<span class="t-acts">{button("note", "n", "note", "Add a note" + chr(10) + "n works from anywhere on the page.")}</span>'
-            f'<span class="t-pick">{picks}</span></div>')
+            f'<span class="t-pick">{picks}{wait_button()}</span></div>')
 
 
 def decide_row(turn: Turn, q: Question | TicketQuestion) -> str:
@@ -1979,7 +2140,7 @@ def look_row(turn: Turn, s: Shown) -> str:
             f'{button("x", "x", "dismissed", "Dismiss it" + chr(10) + "You need not look at it. It leaves this list when you send, and the agent is told.")}'
             f'<a class="ib" href="{esc(s.href)}" target="_blank" rel="noopener" aria-keyshortcuts="o" aria-label="open it"{tip("Open it" + chr(10) + "Nothing opens by itself.")}>{ICONS["open"]}</a></span>'
             f'<span class="t-pick"><button type="button" class="seen-btn" data-act="seen" aria-pressed="false" aria-keyshortcuts="s"'
-            f'{tip("Mark it seen" + chr(10) + "It leaves this list when you send, and the agent is told.")}>{ICONS["eye"]}<span>Mark seen</span></button></span></div>')
+            f'{tip("Mark it seen" + chr(10) + "It leaves this list when you send, and the agent is told.")}>{ICONS["eye"]}<span>Mark seen</span></button>{wait_button()}</span></div>')
 
 
 def strip_links(html_text: str) -> str:
@@ -2001,7 +2162,7 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     <h3 class="v-h2">{headline}</h3>
     <p class="v-meta from">{kind} · {meta}</p>
     <div class="card-body">{body}</div>
-    <p class="keys-row v-meta">{keys}<span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>
+    <p class="keys-row v-meta">{keys}<span><kbd>w</kbd> wait what</span><span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>
     <p class="staged v-small" hidden></p>
   </div>
 </article>"""
@@ -2117,9 +2278,8 @@ def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     return f"""
 <details class="turn blk" id="t{r.key}" data-block{ended(r)}{' open' if r.open else ''}>
   <summary class="head">
-    <span class="rail v-num">{r.key}{COPY_TURN}{LOG_TURN}</span>
-    <span class="hl v-h3">{inline(t.headline)}</span>
-    <span class="v-meta date">{esc(r.when)}{spent(r.spent)}</span>{chips(r)}
+    {rail(r, f'<span class="v-num">{r.key}</span>')}
+    <span class="hl v-h3">{inline(t.headline)}</span>{chips(r)}
   </summary>
   <div class="turn-body">
     {you(r)}{"".join(map(peer, t.sent))}{answers(t)}{details}{links(r.links)}{asked}
@@ -2133,11 +2293,32 @@ def chat_row(r: Row) -> str:
     nothing to open or close."""
     return f"""
 <article class="turn chat blk" id="{r.key}" tabindex="-1" data-block{ended(r)}>
-  <span class="rail v-meta">chat{COPY_TURN}{LOG_TURN}</span>
+  {rail(r, '<span class="v-meta">chat</span>')}
   <div class="chat-head">{you(r)}{"".join(map(peer, r.turn.sent))}</div>
-  <span class="v-meta date">{esc(r.when)}{spent(r.spent)}</span>
   <div class="reply prose">{block(r.turn.reply)}</div>
 </article>"""
+
+
+def rail(r: Row, key: str) -> str:
+    """A turn's left column, stacked: its number or `chat`, the time it ended with the date on hover, the size of
+    what the user sent it, and what its requests took."""
+    when = r.when[11:] or r.when  # a record the transcript has no time for has only its date
+    return (f'<span class="rail">{key}<span class="meta v-meta"><span class="when"{tip(r.when)}>{esc(when)}</span>'
+            f'{what_you_sent(r)}{spent(r.spent)}</span>{COPY_TURN}{LOG_TURN}</span>')
+
+
+def what_you_sent(r: Row) -> str:
+    """How many messages the user sent the turn, where more than one, and their size."""
+    messages = () if r.silence else r.turn.messages
+    if not messages:
+        return ""
+    count = f'<span{tip(f"{len(messages)} messages")}>{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
+    return f'<span class="sent">{count}{weight("".join(messages))}</span>'
+
+
+def weight(text: str, cls: str = "size") -> str:
+    """A text's size in bytes, its tokens on hover."""
+    return f'<span class="{cls}"{tip(f"{len(text.encode()):,} bytes, {about_tokens(text)}")}>{size(len(text.encode()))}</span>'
 
 
 def spent(s: Spent | None) -> str:
@@ -2202,27 +2383,23 @@ def you(r: Row) -> str:
     messages = r.turn.messages
     if not messages:
         return ""
-    lead = f'<span data-tip="{len(messages)} messages">{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
-    return message_block("said you", "you", messages, lead)
+    return message_block("said you", "you", messages, "")
 
 
 def peer(s: Sent) -> str:
     """A message another session sent, behind one click, under that session's name."""
-    return message_block("said peer", s.name, (s.text,), "another session")
+    return message_block("said peer", s.name, (s.text,), f'<span class="v-meta count"><span class="lead">another session</span>{weight(s.text)}</span>')
 
 
-def message_block(cls: str, who: str, messages: tuple[str, ...], lead: str) -> str:
-    """Messages behind one click, each whole, its paragraphs and line breaks kept, and its size in bytes, its tokens on
-    hover."""
-    weigh = lambda text: (f'<span class="v-meta size" data-tip="{len(text.encode()):,} bytes, {about_tokens(text)}">'
-                          f'{size(len(text.encode()))}</span>')
+def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> str:
+    """Messages behind one click, each whole, its paragraphs and line breaks kept, each of several with its size."""
     parts = "".join(
-        '<div class="msg">' + (weigh(m) if len(messages) > 1 else "") + "".join(f"<p>{esc(p.strip()).replace(chr(10), '<br>')}</p>"
-                                      for p in re.split(r"\n[ \t]*\n+", m) if p.strip()) + "</div>"
+        '<div class="msg">' + (weight(m, "v-meta size") if len(messages) > 1 else "")
+        + "".join(f"<p>{esc(p.strip()).replace(chr(10), '<br>')}</p>" for p in re.split(r"\n[ \t]*\n+", m) if p.strip()) + "</div>"
         for m in messages)
     return f"""
 <details class="{cls}">
-  <summary><span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span><span class="v-meta count"><span class="lead">{lead}</span>{weigh("".join(messages))}</span></summary>
+  <summary><span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
   <div class="said-text">{parts}</div>
 </details>"""
 

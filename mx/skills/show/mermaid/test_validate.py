@@ -1,5 +1,5 @@
-"""Checks for `tools/validate.sh`: the seam is its command line, the way an agent runs it. Every run
-installs Pele from npm, so it reaches the network."""
+"""Checks for `tools/validate.sh`: the seam is its command line, the way an agent runs it. A full-path
+check, since its first run installs Pele from npm."""
 
 import os
 import shutil
@@ -20,7 +20,7 @@ def validate(tmp_path: Path, source: str, *out: Path) -> subprocess.CompletedPro
                           capture_output=True, text=True, env=env, timeout=300)
 
 
-@pytest.mark.network
+@pytest.mark.full_path
 def test_a_diagram_pele_draws_passes_and_one_it_cannot_parse_fails_at_its_line_and_column(tmp_path: Path) -> None:
     if not shutil.which("npm"):
         pytest.skip("no npm to install Pele with")

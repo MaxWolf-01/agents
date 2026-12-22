@@ -64,6 +64,12 @@ def test_a_failure_that_names_no_test_ends_with_an_error_line_and_reads_only_its
     ]
 
 
+def test_an_exit_status_named_passing_passes(tmp_path: Path) -> None:
+    run = stage(tmp_path, "pytest", "/^ERROR /p", "sh", "-c", "echo no tests ran; exit 5", flags=("--passing", "5"))
+
+    assert (run.returncode, run.stdout) == (0, "pytest: no tests ran\n")
+
+
 def test_a_failing_typecheck_names_each_error_by_file_and_position(tmp_path: Path) -> None:
     tsc = "echo \"src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.\"; exit 2"
 
@@ -95,8 +101,8 @@ def test_a_failing_node_stage_names_each_failure_where_it_happened(tmp_path: Pat
     assert log.splitlines()[-1].startswith("4 failed, 1 passed in ")
 
 
-def stage(cwd: Path, name: str, errors: str, *command: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([str(STAGE), name, "log", errors, *command], cwd=cwd, capture_output=True, text=True)
+def stage(cwd: Path, name: str, errors: str, *command: str, flags: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(STAGE), *flags, name, "log", errors, *command], cwd=cwd, capture_output=True, text=True)
 
 
 def pytest() -> list[str]:

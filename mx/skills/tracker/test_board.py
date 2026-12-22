@@ -20,7 +20,7 @@ edge; one tracker directory holds every ticket the board shows, a build in fligh
 ticket the tracker's own parser refuses is refused here, with its file and its line.
 
 The watcher is checked at its pass (`look`, `turn`), its loop (`watch`) and its restart's
-hand-over, and run as a process on a copy of its code changed under it.
+hand-over, and, as a full-path check, run as a process on a copy of its code changed under it.
 
 Under "properties" at the end sit the executable Properties of
 mx/skills/tracker/corpus/board-orients.md that belong to these seams; that spec is their oracle.
@@ -2713,7 +2713,7 @@ def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_with
 
 
 def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watcher_hands_on(
-    repo: Path, tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    repo: Path, tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_with: Callable[..., Path],
 ) -> None:
     """An editor saving a module twice in a row: the first save starts, but what is on disk is the second."""
     out = tmp_path / "board.html"
@@ -2737,6 +2737,7 @@ def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
     listening: str,
 ) -> None:
+    path_with("claude", "echo '{}'")  # answering nothing, for the briefing run the new code's first pass starts
     out = tmp_path / "board.html"
     render(tracker, repo, out)
     at = datetime(2026, 10, 13, 9, 30).astimezone()
@@ -2759,6 +2760,9 @@ def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing
 
     rendered = out.stat().st_mtime_ns
     board.turn(resumed, tracker, repo, out)
+    if resumed.session.running:
+        resumed.session.running.join(30)
+        assert not resumed.session.running.is_alive(), "the briefing run the first pass started did not end in 30 s"
     assert out.stat().st_mtime_ns != rendered, "the new code's first pass did not draw the page"
 
 
@@ -2774,6 +2778,7 @@ def test_a_hand_over_the_new_code_cannot_read_keeps_the_tabs_address(
     assert not held.exists()
 
 
+@pytest.mark.full_path
 def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
 ) -> None:
@@ -2820,6 +2825,7 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     assert "Traceback" not in log, log
 
 
+@pytest.mark.full_path
 def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_started(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
 ) -> None:
