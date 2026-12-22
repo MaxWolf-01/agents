@@ -1,0 +1,81 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""Put max's instructions, the mx plugin and the status line where a base harness loads them, and update them.
+
+The instructions, settings and status line are links into ~/repos/github/MaxWolf-01/agents, so an edit there applies
+at once. The plugin is the version on GitHub. A second run changes nothing but a plugin with a newer version. A file
+of the user's own where a link goes is moved to ~/.local/state/mx/replaced/.
+
+`install plugin` updates mx alone, in every base harness this machine has. JSON schema (plugin --json):
+
+    {"installed": {"HOME": "VERSION"}, "failed": {"HOME": "WHY"}}
+
+HOME is the directory in ~ the base harness keeps its files in. Exit 1 where anything failed.
+
+Examples:
+
+    install claude --also ~/notes/private.md
+    install claude --profile work
+    install agy
+    install plugin --json
+"""
+
+import json
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import tyro
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from base_harness import installers, plugin_updates  # noqa: E402
+from installing import Failed  # noqa: E402
+
+
+@dataclass(frozen=True)
+class Plugin:
+    """The mx plugin alone, in every base harness this machine has."""
+
+    json: bool = False
+    """Print what is installed as JSON."""
+
+    def run(self) -> tuple[dict[str, str], dict[str, str]]:
+        """The version of mx in each home, and why it is in no other."""
+        installed, failed = {}, {}
+        for home, update in plugin_updates().items():
+            try:
+                installed[home.name] = update(home)
+            except Failed as why:
+                failed[home.name] = str(why)
+        if not installed and not failed:
+            raise Failed("no base harness that takes the plugin is on PATH")
+        return installed, failed
+
+
+def coloured(colour: int, text: str) -> str:
+    return f"\033[{colour}m{text}\033[0m" if sys.stdout.isatty() and "NO_COLOR" not in os.environ else text
+
+
+def main() -> int:
+    chosen = tyro.extras.subcommand_cli_from_dict({**installers(), "plugin": Plugin}, description=__doc__)
+    try:
+        installed, failed = chosen.run() if isinstance(chosen, Plugin) else (chosen.run(), {})
+    except Failed as why:
+        print(f"install: {why}", file=sys.stderr)
+        return 1
+    if isinstance(chosen, Plugin) and chosen.json:
+        print(json.dumps({"installed": installed, "failed": failed}))
+    else:
+        for home, version in installed.items():
+            print(f"{coloured(32, 'ok')}      ~/{home}  mx {version}")
+        for home, why in failed.items():
+            print(f"{coloured(31, 'failed')}  ~/{home}  {why}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

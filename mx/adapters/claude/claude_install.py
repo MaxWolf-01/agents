@@ -1,0 +1,97 @@
+"""Puts max's instructions, settings and plugins into a Claude Code profile, and updates the plugins."""
+
+import json
+import os
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from installing import Failed, link, repo, run, say, tilde, write
+
+HOLDS = ("claude plugin",)
+MX, MARKETPLACE, SOURCE = "mx@MaxWolf-01", "MaxWolf-01", "MaxWolf-01/agents"
+
+
+@dataclass(frozen=True)
+class Install:
+    """Claude Code: max's instructions, output style and settings, the status line among them, and every plugin the
+    settings enable or the profile has, updated."""
+
+    profile: str = ""
+    """The profile ~/.claude-PROFILE, in place of ~/.claude."""
+    also: tuple[Path, ...] = ()
+    """Further instruction files the profile imports. One imported before stays."""
+    skills: tuple[Path, ...] = ()
+    """Directories of skills, each skill linked into the profile."""
+
+    def run(self) -> dict[str, str]:
+        also, skills = ([path.expanduser().absolute() for path in given] for given in (self.also, self.skills))
+        if missing := [path for path in also if not path.is_file()] + [path for path in skills if not path.is_dir()]:
+            raise Failed(f"{', '.join(map(tilde, missing))}: not there")
+        source, home = repo() / "claude", default() if not self.profile else Path.home() / f".claude-{self.profile}"
+        for name in ("settings.json", "commands", "output-styles", *(["mcp.json"] if home == default() else [])):
+            link(home / name, source / name)
+        import_into(home / "CLAUDE.md", [source / "CLAUDE.md", *also])
+        for skill in (skill for directory in skills for skill in sorted(directory.glob("*/"))):
+            link(home / "skills" / skill.name, skill)
+        update_every_plugin(home, json.loads((source / "settings.json").read_text()))
+        return {home.name: installed(home)[MX]}
+
+
+def default() -> Path:
+    return Path.home() / ".claude"
+
+
+def plugin_updates() -> dict[Path, Callable[[Path], str]]:
+    """Every profile that has plugins, and the default one where claude is on PATH."""
+    import shutil  # here, since the live hook never needs it
+    return {home: update_plugin for home in (default(), *sorted(Path.home().glob(".claude-*")))
+            if (home / "plugins/installed_plugins.json").is_file() or home == default() and shutil.which("claude")}
+
+
+def import_into(at: Path, files: list[Path]) -> None:
+    """Add the imports the profile's CLAUDE.md lacks. It is a file, since each profile imports files of its own."""
+    if at.is_symlink():
+        say(f"{tilde(at)} no longer links to {tilde(at.readlink())}")
+        at.unlink()
+    lines = at.read_text().splitlines() if at.is_file() else []
+    wanted = [f"@{tilde(file)}" for file in files]
+    write(at, "".join(f"{line}\n" for line in [*lines, *(line for line in wanted if line not in lines)]))
+
+
+def claude(home: Path, *arguments: str, read: bool = False) -> str:
+    """The default profile runs with CLAUDE_CONFIG_DIR unset: with it set to ~/.claude, claude keeps its state in
+    ~/.claude/.claude.json and not in ~/.claude.json."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"} | ({} if home == default() else {"CLAUDE_CONFIG_DIR": str(home)})
+    return run("claude", "plugin", *arguments, env=env, read=read)
+
+
+def installed(home: Path) -> dict[str, str]:
+    """The version of each plugin the user installed, by its id."""
+    listed = json.loads(claude(home, "list", "--json", read=True))
+    return {p["id"]: p["version"] for p in listed if p["scope"] == "user" and not p["id"].endswith("@builtin")}
+
+
+def update_plugin(home: Path) -> str:
+    """mx alone; its version."""
+    claude(home, "marketplace", "add", SOURCE)
+    claude(home, "marketplace", "update", MARKETPLACE)
+    claude(home, "update" if MX in installed(home) else "install", MX)
+    return installed(home)[MX]
+
+
+def update_every_plugin(home: Path, settings: dict) -> None:
+    """The plugins the settings enable, and any other the profile has. One that fails keeps no other from its update."""
+    sources = [market["source"] for market in settings["extraKnownMarketplaces"].values()]
+    steps = [("marketplace", "add", source.get("repo") or source["url"]) for source in sources] + [("marketplace", "update")]
+    has = installed(home)
+    enabled = {plugin for plugin, on in settings["enabledPlugins"].items() if on}
+    steps += [("update" if plugin in has else "install", plugin) for plugin in sorted(enabled | has.keys())]
+    failed = []
+    for step in steps:
+        try:
+            claude(home, *step)
+        except Failed as why:
+            failed.append(str(why))
+    if failed:
+        raise Failed("; ".join(failed))

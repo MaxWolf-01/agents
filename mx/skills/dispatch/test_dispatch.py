@@ -3489,6 +3489,21 @@ def test_init_brings_the_job_it_fetched_current(toy: Path, spelling: str) -> Non
     assert os.access(fetched / "job", os.X_OK)
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_init_updates_mx_in_every_base_harness_through_the_install_of_the_one_it_just_updated(toy: Path, fails: bool) -> None:
+    fakes = toy.parent / "nix-profile" / "bin"
+    installer = toy.parent / "mx" / "adapters" / "install"
+    for script, body in ((installer, f'echo "$*" > "{toy.parent}/asked"; exit {int(fails)}'),
+                         (fakes / "claude", f"""echo '[{{"id": "mx@MaxWolf-01", "scope": "user", "version": "9", "installPath": "{toy.parent}/mx"}}]'""")):
+        script.parent.mkdir(parents=True)
+        script.write_text(f"#!/bin/sh\n{body}\n")
+        script.chmod(0o755)
+    said = init_with_job(toy, fakes)
+    assert said.returncode == 0, said.stderr
+    assert (toy.parent / "asked").read_text() == "plugin\n"
+    assert ("updating mx in every base harness here failed" in said.stderr) == fails, said.stderr
+
+
 def test_init_leaves_a_job_elsewhere_on_path_alone(toy: Path) -> None:
     """`dispatch-init-refreshes-fetched-job`: home-manager's `job` on the orchestrator's machine is
     not dispatch's to replace."""

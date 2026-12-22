@@ -231,8 +231,7 @@ The workflow's own machinery.
 **Local development:**
 
 ```bash
-rm -rf ~/.claude/plugins/cache/MaxWolf-01/mx/0.1.0
-ln -s /path/to/mx ~/.claude/plugins/cache/MaxWolf-01/mx/0.1.0
+claude --plugin-dir /path/to/mx
 ```
 
-`claude plugin update mx@MaxWolf-01` replaces the symlink.
+The session loads that directory in place of the installed plugin.

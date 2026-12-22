@@ -1,3 +1,20 @@
-"""Put mx's instructions and plugin where the base harness loads them."""
+"""Put max's instructions, the mx plugin and the status line where the base harness loads them."""
 
-ADAPTER_DEFINES = ()
+from collections.abc import Callable
+from pathlib import Path
+
+from base_harness import implementing
+
+ADAPTER_DEFINES = ("Install", "plugin_updates")
+
+
+def installers() -> dict[str, type]:
+    """What installs each base harness, by its name: a dataclass of the options it takes, whose `run` gives the version
+    of mx in each home it installed the plugin into."""
+    return {adapter.name: adapter.Install for adapter in implementing("install")}
+
+
+def plugin_updates() -> dict[Path, Callable[[Path], str]]:
+    """Every home on this host the mx plugin goes into: one that has plugins, or whose base harness is on PATH. Each with
+    what updates the plugin there and gives its version."""
+    return {home: update for adapter in implementing("install") for home, update in adapter.plugin_updates().items()}
