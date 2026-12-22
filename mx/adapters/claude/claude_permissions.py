@@ -1,17 +1,12 @@
-"""Claude Code's permission rules and its auto mode: what a profile sets, what is in effect, and what Claude Code finds
-of rules proposed for it."""
+"""Claude Code's permission rules and its auto mode: what a profile sets, and what is in effect."""
 
 import json
 import os
 import subprocess
 from pathlib import Path
 
-from claude import home
-
 HOLDS = ("claude auto-mode",)
 SETTINGS = ("settings.json", "settings.local.json")  # a profile's own settings files
-CRITIQUE_TIMEOUT = 600  # seconds; a critique of a few entries takes about 30
-NO_CRITIQUE = "No critique was generated"
 
 
 def permissions(profile: Path, cwd: Path) -> dict[str, str]:
@@ -31,26 +26,6 @@ def rules(settings: Path) -> dict:
     except json.JSONDecodeError as e:
         return {"unreadable": str(e)}
     return {key: data[key] for key in ("permissions", "autoMode") if key in data}
-
-
-def critique(proposed: dict[str, list[str]]) -> tuple[bool, str]:
-    """Run on a throwaway profile whose settings hold the shipped defaults and the proposed entries alone, logged in as
-    this one: a critique judges every rule of the profile it runs under, and fails on a rule set as long as max's (cut
-    off halfway, or NO_CRITIQUE)."""
-    import tempfile  # here, since the live hook never needs it
-    with tempfile.TemporaryDirectory(prefix="auto-mode-critique-") as made:
-        credentials = home() / ".credentials.json"
-        if credentials.is_file():
-            (Path(made) / credentials.name).symlink_to(credentials)
-        settings = {"autoMode": {section: ["$defaults", *entries] for section, entries in proposed.items()}}
-        (Path(made) / "settings.json").write_text(json.dumps(settings, indent=1))
-        ran, said = auto_mode("critique", Path(made), Path(made), CRITIQUE_TIMEOUT)
-    if not ran:
-        return False, said
-    text = "\n".join(line for line in said.splitlines() if not line.startswith("Analyzing your auto mode rules")).strip()
-    if not text or NO_CRITIQUE in text:
-        return False, f"claude auto-mode critique printed no critique: {text or 'nothing'}"
-    return True, text
 
 
 def auto_mode(what: str, profile: Path, cwd: Path, timeout: int) -> tuple[bool, str]:

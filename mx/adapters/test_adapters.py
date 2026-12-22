@@ -22,7 +22,6 @@ MX = HERE.parent
 
 # What files outside an adapter still name of it, each with the ticket that moves it into the adapter, or why it stays.
 NOT_YET_MOVED = {
-    ("skills/retro/PERMISSIONS.md", "~/.claude"): "prose on where Claude Code reads auto mode rules from, matched by nothing",
     ("README.md", "--plugin-dir"): "the command line a developer of mx types, matched by nothing",
     # An agy started in a Claude Code session inherits its variables; unset, a hook's session is agy's alone.
     ("hooks.json", "CLAUDE_CODE_SESSION_ID"): "agy's manifest keeps it",

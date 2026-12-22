@@ -78,18 +78,18 @@ test("a window name is letters, digits, - and _, starting with neither - nor _",
 	fc.assert(fc.property(fc.string(), (text) => assert.match(slug(text), /^([A-Za-z0-9][A-Za-z0-9_-]*)?$/)));
 });
 
-test("spawn starts the repo's tmux session with the window, runs claude in auto mode with the prompt, says where the work went and why, and records the window", async () => {
+test("spawn starts the repo's tmux session with the window, runs claude with the prompt, says where the work went and why, and records the window", async () => {
 	const { home: at, store, repo } = home();
 	answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
 	assert.equal(
 		await spawn({ home: at, store }, { dir: "my.repo", name: "board fix", prompt: " fix the board ", kind: "code" }),
-		`Started my-repo:board-fix in ${repo}. max steps in with: tmux switch-client -t %5\nclaude-opus-5-6 at low effort on claude/personal, held by: classifier; the default for code.`,
+		`Started my-repo:board-fix in ${repo}. max steps in with: tmux switch-client -t %5\nclaude-opus-5-6 at low effort on claude/personal, held by: instructions, and the user can be asked; the default for code.`,
 	);
 	const opened = called().find((c) => c.argv[0] === "new-session")!;
 	assert.deepEqual(opened.argv.slice(0, 11), ["new-session", "-d", "-s", "my-repo", "-n", "board-fix", "-c", repo, "-P", "-F", "#{pane_id} #{pane_pid}"]);
 	assert.deepEqual(windowRuns(), [
 		...["env", "-u", "CLAUDE_ACCOUNT", "-u", "CLAUDE_CODE_OAUTH_TOKEN", "-u", "CLAUDE_CONFIG_DIR"],
-		...["claude", "--permission-mode", "auto", "--name", "board-fix", "--model", "claude-opus-5-6", "--effort", "low", "--", `fix the board\n\n${reportBack(store)}`],
+		...["claude", "--permission-mode", "bypassPermissions", "--name", "board-fix", "--model", "claude-opus-5-6", "--effort", "low", "--", `fix the board\n\n${reportBack(store)}`],
 	]);
 	assert.deepEqual(
 		(await spawnedWindows(store)).map(({ at: _, ...w }) => w),

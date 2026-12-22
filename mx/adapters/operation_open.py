@@ -31,7 +31,7 @@ def interactive(name: str, directory: Path, prompt: str, model: str = "", effort
     is `prompt`. An empty `model`, `effort` or `account` is the one the environment has."""
     adapter = running(model)
     env = environment(adapter, account)
-    return Opening(adapter.interactive(name, prompt, model, effort), adapter.held_by(), env, adapter.held_up(directory, env))
+    return Opening(adapter.interactive(name, prompt, model, effort), adapter.held_by(alone=False), env, adapter.held_up(directory, env))
 
 
 def one_shot(model: str, effort: str = "", account: str = "", writes: str = "", commands: tuple[str, ...] = ()) -> Opening:
@@ -42,7 +42,7 @@ def one_shot(model: str, effort: str = "", account: str = "", writes: str = "", 
         raise Refused("a gated one-shot takes a directory it may write in and the commands it may run")
     adapter = running(model)
     env = environment(adapter, account)
-    held = "gate" if writes else adapter.held_by()
+    held = "gate" if writes else adapter.held_by(alone=True)
     if held == "instructions":
         raise Refused(f"only its instructions would hold a one-shot on {model} here: it takes a gate or a host whose ~/HOST.md says isolated: true")
     if writes:

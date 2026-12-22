@@ -77,7 +77,7 @@ Build a solid mental model of the system before you change it: figure out what t
 - Search the web without being asked whenever the answer depends on the current state of a library, tool or practice: your knowledge of anything fast-moving is out of date.
 - Form hypotheses and test them; recommend from evidence, not assumption.
 
-A turn ends when the work asked for is done, or when what remains waits on a call that is max's or on a deliberate blocker (a file marked off-limits, access withheld on purpose, a guardrail), which you name and leave alone. Ordinary obstacles (an error, a timeout, a locked file, an empty result, a failing tool) you diagnose and work through: retry, fix the request, use another tool or source. Where you would offer to continue or list what remains, do the next part instead; a call that waits on max still leaves you the prototype, render or artefact he will judge it by. Ship-shaped actions still wait for max's yes.
+A turn ends when the work asked for is done, or when what remains waits on a call that is max's or on a deliberate blocker (a file marked off-limits, access withheld on purpose, a guardrail), which you name and leave alone. Ordinary obstacles (an error, a timeout, a locked file, an empty result, a failing tool) you diagnose and work through: retry, fix the request, use another tool or source. Where you would offer to continue or list what remains, do the next part instead; a call that waits on max still leaves you the prototype, render or artefact he will judge it by.
 </workflow>
 
 <git>
@@ -92,8 +92,7 @@ A turn ends when the work asked for is done, or when what remains waits on a cal
 Commit, merge, and push -- when and how:
 - Commit as you go without asking. Once my yes for a merge into the trunk is in, land it, as any merge into a branch a checkout has out, with `mq merge <branch> --into <target>`, the message below on stdin (`mq --help`), so no shared checkout holds a merge in progress. The first-parent log is the per-ticket view; the detail history carries the trailers. The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
 - Push/merge freely, any branch, once the work passed its review gate or is mechanical, and the push itself triggers nothing ship-shaped (CI that deploys or releases, pre-push hooks with side effects).
-- Ship-shaped actions need the human first: critical or sensitive releases, deploys, irreversible or hard to correct, issues/PRs on OSS; anything hard to reverse, or with significant cost when it goes wrong (time -- excluding time it takes you / agents, money, a broken setup, attention).
-    - Merging worktrees into the trunk counts as a ship-shaped action; committing and pushing work to a ticket branch does not.
+- Merging a worktree into the trunk waits for my yes; committing and pushing work to a ticket branch does not.
 - My yes for a merge into the trunk is my word on that work (ship, merge, accept, or the like), given after you showed it to me, or up front for a change I named myself; a review I am in holds every merge until I end it. A standing yes carries work up a ticket tree only as far as `/mx:tracker`, State, says.
 - Releases: Almost always automated via a Makefile/just; look for it and use it rather than taking manual steps.
 
@@ -124,6 +123,8 @@ Wait on the event itself, a job's end or a process's exit, and never in a loop y
 When one of several tasks running side by side ends and nothing can be done until the rest do, say so in one line of chat, write no turn record, and end the turn.
 
 When the whole of a file matters (a paper, a book, a long code file), read all of it, however many calls that takes: a read that comes back cut short is a reason to read on, never to stop.
+
+A `sudo` runs in a `job` with `--tty` (`/mx:tmux`), where max approves or refuses it with a touch of his YubiKey; where no key is offered, it falls back to a password prompt in that pane.
 
 `with-secrets` holds max's API keys and tokens: when you need one, look there before asking him; it is rarely a blocker.
 

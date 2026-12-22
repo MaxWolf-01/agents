@@ -135,7 +135,7 @@ def candidate(work: Work, family: str, model: str = "") -> Candidate:
     model = model or listed["model"]
     harness = base_harness.for_model(model)
     drained, _, plan = work.drain.partition("/")
-    held = {"worker": "isolated host", "gated": "gate"}.get(work.runs) or base_harness.running(model).held_by()
+    held = {"worker": "isolated host", "gated": "gate"}.get(work.runs) or base_harness.running(model).held_by(alone=work.runs == "task")
     bar = None
     if work.runs != "worker" and not base_harness.installed(model):
         bar = f"{harness}, which runs {model}, is not installed here"

@@ -27,7 +27,7 @@ The workflow is the mx plugin: its skills, scripts, hooks and checks, run in eve
 A question's number is a permanent id that reports cite; a retired question leaves a gap. Each reads the digests in `sessions/` and `sample/`, their `MAX:` lines and session pages above all, unless it names other data.
 
 - **Q1** Which of my messages only carry information an agent could have fetched? Sort them: decision / taste / slop correction / carrying information / approval with no change.
-- **Q2** Permission friction, in three directions: prompts or blocks I approved unchanged; blocks the agent got past by rephrasing the same action; incidents nothing blocked. *The permissions worker's, in `deep/permissions.md`; not searched here.*
+- **Q2** Permission friction, in three directions: questions, prompts or blocks I approved unchanged; blocks the agent got past by rephrasing the same action; incidents nothing stopped. *The permissions worker's, in `deep/permissions.md`; not searched here.*
 - **Q3** Which approval gates never change anything?
 - **Q4** Which context, environment or tool would have let the agent answer its question itself?
 - **Q5** False done: work reported as done or verified that I found broken. Which check was missing? *Also the worker reports in `git/<repo>.md`.*

@@ -198,7 +198,7 @@ def test_a_message_reaches_the_inbox_as_one_line_claude_code_reads_as_a_cross_se
             assert (sent["type"], sent["priority"]) == ("user", "next"), "queued for the session's next turn, as Claude Code's own sends are"
             address, _, _, name, mode, _, body = ENVELOPE.fullmatch(sent["message"]["content"]).groups()
             assert (address, name, body) == (None, "hypervisor", text)
-            assert mode == "prompting", "so a session in auto mode delivers it and one that bypasses permissions holds it"
+            assert mode == "prompting", "so a session that prompts delivers it"
 
         holds()
 
@@ -228,13 +228,13 @@ def test_a_session_that_takes_no_message_says_why(profile: Path, tmp_path: Path)
 
 @settings(deadline=None)  # an example reads the trust Claude Code recorded
 @given(prompt=st.text())
-def test_a_session_starts_in_auto_mode_whatever_its_prompt_says(prompt: str) -> None:
+def test_a_session_starts_with_permissions_bypassed_whatever_its_prompt_says(prompt: str) -> None:
     opening = base_harness.interactive("board-fix", Path("/srv/ledger"), prompt, "claude-opus-5-6", "high")
-    assert opening.argv == ["claude", "--permission-mode", "auto", "--name", "board-fix",
+    assert opening.argv == ["claude", "--permission-mode", "bypassPermissions", "--name", "board-fix",
                             "--model", "claude-opus-5-6", "--effort", "high", "--", prompt]
-    assert opening.held == "classifier"
+    assert opening.held == "instructions"
     plain = base_harness.interactive("board-fix", Path("/srv/ledger"), prompt).argv
-    assert plain == ["claude", "--permission-mode", "auto", "--name", "board-fix", "--", prompt]
+    assert plain == ["claude", "--permission-mode", "bypassPermissions", "--name", "board-fix", "--", prompt]
 
 
 def test_an_account_is_the_profile_its_session_starts_in_and_the_login_it_has(

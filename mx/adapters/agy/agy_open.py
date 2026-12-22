@@ -14,7 +14,7 @@ def interactive(name: str, prompt: str, model: str, effort: str) -> list[str]:
     return ["agy", "--model", model, *(["--effort", effort] if effort else []), "--prompt-interactive", prompt]
 
 
-def held_by() -> str:
+def held_by(alone: bool) -> str:
     return "isolated host" if isolated() else "instructions"
 
 

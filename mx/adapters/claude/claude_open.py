@@ -1,9 +1,10 @@
-"""The command line of a Claude Code session in auto mode, the account it runs on, and what may hold it up."""
+"""The command line of a Claude Code session, the account it runs on, and what may hold it up."""
 
 import json
 import os
 from pathlib import Path
 
+from base_harness import isolated
 from claude import homes
 from claude_hook import ACCOUNT_VARIABLE, account_of
 
@@ -14,11 +15,11 @@ UNATTENDED = "auto"
 def interactive(name: str, prompt: str, model: str, effort: str) -> list[str]:
     chosen = [word for flag, value in (("--model", model), ("--effort", effort)) if value for word in (flag, value)]
     # Joined, since `test_launches.py` reads a `claude` list that unpacks another as an unattended launch.
-    return ["claude", "--permission-mode", "auto", "--name", name] + chosen + ["--", prompt]
+    return ["claude", "--permission-mode", "bypassPermissions", "--name", name] + chosen + ["--", prompt]
 
 
-def held_by() -> str:
-    return "classifier"
+def held_by(alone: bool) -> str:
+    return "classifier" if alone else "isolated host" if isolated() else "instructions"
 
 
 def accounts() -> dict[str, dict[str, str | None]]:

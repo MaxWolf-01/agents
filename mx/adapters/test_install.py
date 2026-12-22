@@ -141,6 +141,7 @@ def test_a_fresh_home_gets_agys_instructions_status_line_and_plugin(machine: Mac
     machine.installs("agy")
     assert machine.in_repo(".gemini/config/AGENTS.md") == Path("agy/AGENTS.md")
     assert machine.in_repo(".gemini/config/rules/mx-answering.md") == Path("agy/answering.md")
+    assert machine.in_repo(".gemini/config/rules/mx-permissions.md") == Path("agy/permissions.md")
     script = json.loads((machine.home / ".gemini/antigravity-cli/settings.json").read_text())["statusLine"]["command"]
     assert machine.in_repo(script.removeprefix("~/")) == Path("agy/statusline.sh")
     assert machine.plugin(".gemini") == "1.0.1"
@@ -149,6 +150,7 @@ def test_a_fresh_home_gets_agys_instructions_status_line_and_plugin(machine: Mac
 def test_a_fresh_home_gets_pis_instructions(machine: Machine) -> None:
     machine.installs("pi")
     assert machine.in_repo(".pi/agent/AGENTS.md") == Path("base-harness/AGENTS.md")
+    assert machine.in_repo(".pi/agent/APPEND_SYSTEM.md") == Path("base-harness/PERMISSIONS.md")
 
 
 def test_a_second_install_writes_nothing(machine: Machine) -> None:

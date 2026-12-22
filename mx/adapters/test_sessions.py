@@ -58,10 +58,10 @@ def test_the_command_reads_text_on_stdin_and_answers_json(uv: None, host: Path) 
     assert json.loads(run("list").stdout)[0]["status"]["context"] == {"used": 40, "tokens": 9000}
     assert [(s["id"], s["background"], s["status"]) for s in json.loads(run("list", "--background").stdout)][1:] == [("b-1", True, None)]
     opened = json.loads(run("open", "--name", "board-fix", "--dir", str(host), "--model", "opus", "--effort", "high", text="--help; $(x)").stdout)
-    assert opened["argv"] == ["claude", "--permission-mode", "auto", "--name", "board-fix", "--model", "opus", "--effort", "high",
+    assert opened["argv"] == ["claude", "--permission-mode", "bypassPermissions", "--name", "board-fix", "--model", "opus", "--effort", "high",
                               "--", "--help; $(x)"]
     assert "trust dialog" in opened["warning"]
-    assert (opened["held"], opened["env"]) == ("classifier", {})
+    assert (opened["held"], opened["env"]) == ("instructions", {})
 
 
 def one_shot(host: Path, *args: str) -> tuple[dict, subprocess.CompletedProcess]:

@@ -176,15 +176,15 @@ function afterOptions(args: string[], valued: string): { flags: string; rest: st
 
 /** claude's commands that start no session. */
 const CLAUDE_COMMANDS = new Set(["agents", "--version", "-v", "--help", "-h"]);
-// Flags that let a session act without the classifier judging it, or change what it permits.
+// Flags that change what a session may do beside the permission mode.
 const UNGUARDED = /^--(dangerously-skip-permissions|allow-dangerously-skip-permissions|allowedTools|allowed-tools|settings|permission-prompt-tool)(=|$)/;
 
-/** A session runs in auto mode, where the classifier judges its side effects (`lifelong-hypervisor`'s safety boundary, P4). */
+/** A session runs in the permission mode mx's adapter gives it, held by the policy in its instructions (ADR 0004), and nothing else changes what it may do. */
 function claudeProblems(args: string[]): string[] {
 	if (CLAUDE_COMMANDS.has(args[0])) return [];
-	const problems = args.filter((arg) => UNGUARDED.test(arg)).map((arg) => `claude ${arg}: changes what the classifier judges`);
+	const problems = args.filter((arg) => UNGUARDED.test(arg)).map((arg) => `claude ${arg}: changes what the session may do`);
 	const mode = args.flatMap((arg, i) => (arg === "--permission-mode" ? [args[i + 1]] : arg.startsWith("--permission-mode=") ? [arg.slice(arg.indexOf("=") + 1)] : []));
-	if (mode.length !== 1 || mode[0] !== "auto") problems.push(`claude ${args.join(" ")}: a session not in auto mode`);
+	if (mode.length !== 1 || mode[0] !== "bypassPermissions") problems.push(`claude ${args.join(" ")}: a session not in the mode the adapter gives it`);
 	return problems;
 }
 
