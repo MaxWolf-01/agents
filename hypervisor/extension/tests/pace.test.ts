@@ -114,7 +114,7 @@ test("a background delegate returns an id at once, and its answer reaches the in
 	const said = await delegate({ task: "summarise the board", background: true });
 	const id = /Delegated as (\w+)/.exec(said)?.[1];
 	assert.ok(id, said);
-	assert.match(said, /\nclaude-opus-5-6 at medium effort on claude\/personal, held by: classifier\. Rule Fit: /);
+	assert.match(said, /\nclaude-opus-5-6 at low effort on claude\/personal, held by: classifier; the default for code\./);
 	assert.deepEqual(await waitingPings(store), []);
 	answers("three tickets wait on max");
 	assert.deepEqual(await pinged(store), [`[delegate ${id}] three tickets wait on max`]);
@@ -133,7 +133,7 @@ test("a background delegate that fails says so in its ping; one with no task is 
 test("without background, delegate answers in the turn and posts no ping", async () => {
 	const { store, delegate } = setUp();
 	answers("the answer");
-	assert.match(await delegate({ task: "x" }), /^claude-opus-5-6 at medium effort on claude\/personal, held by: classifier\. Rule Fit: [^]*\n\nthe answer$/);
+	assert.match(await delegate({ task: "x" }), /^claude-opus-5-6 at low effort on claude\/personal, held by: classifier; the default for code\.[^]*\n\nthe answer$/);
 	assert.deepEqual(await waitingPings(store), []);
 });
 

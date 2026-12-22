@@ -5,7 +5,7 @@ import type { Inbox } from "./inbox.ts";
 import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
-import { FAMILIES, KINDS, MODELS } from "./place.ts";
+import { EFFORTS, FAMILIES, KINDS, MODELS } from "./place.ts";
 
 /** A tool's answer: the text it printed, or `(nothing)`. */
 export const answer = (text: string) => ({ content: [{ type: "text" as const, text: text.trimEnd() || "(nothing)" }], details: undefined });
@@ -54,9 +54,10 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 	const dir = (what: string) => Type.String({ description: `${what}, absolute, under ~/, or relative to max's home.` });
 	/** What decides where the work goes, the same for a session and a delegated task. */
 	const work = {
-		kind: Type.Unsafe<string>({ type: "string", enum: KINDS.map((kind) => kind.name), description: `The kind of work, the first of these that describes it. ${KINDS.map((kind) => `${kind.name}: ${kind.says}.`).join(" ")}` }),
+		kind: Type.Unsafe<string>({ type: "string", enum: KINDS.map((kind) => kind.name), description: `The kind of work, the one of these that describes it best. ${KINDS.map((kind) => `${kind.name}: ${kind.says}.`).join(" ")}` }),
 		account: Type.Optional(Type.String({ description: "The account the project's work is on, where it is not max's personal one." })),
-		model: Type.Optional(Type.String({ description: `The model max named for this work, by its full name, such as ${MODELS.join(" or ")}. Only his word sets it; it decides first.` })),
+		model: Type.Optional(Type.String({ description: `A model to use in the default's place, by its full name, such as ${MODELS.join(" or ")}: the one max named, or one you have a reason for.` })),
+		effort: Type.Optional(Type.Unsafe<string>({ type: "string", enum: EFFORTS, description: "Another effort than the kind's default, where you have a reason: medium for more sophisticated code, say." })),
 		wrote: Type.Optional(Type.Unsafe<string>({ type: "string", enum: FAMILIES, description: "For a review: the family of models that wrote what it judges, claude if not given. The other family reviews it." })),
 		drain: Type.Optional(Type.String({ description: "For work of a usage drain: the drain's subscription, as look lists it. The work stays on it." })),
 	};

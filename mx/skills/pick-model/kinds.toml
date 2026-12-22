@@ -1,60 +1,38 @@
-# What `pick-model` decides by: the kinds of work, the limits of a subscription, and what each rule says.
+# What `pick-model` decides by: the kinds of work, and when a subscription is full.
 
-# The kinds stand in the order to try them: a piece of work is the first kind that describes it.
-# `fit` is the family better at the kind, absent where both are as good.
-# `stand_in` says whether the other family may do it where the better one cannot.
-
-[kinds.review]
-says = "judging prose or code that is already written"
-fit = "gemini" # unless Gemini wrote it: a review goes to the family that did not
-stand_in = true
-claude = { model = "claude-opus-5-6", effort = "high" }
-gemini = { model = "gemini-4-neon", effort = "high" }
+# A kind lists the models that do it, the default first; the other stands in where the default cannot take the work, and where none is listed the work waits.
+# For a review the default is the family that did not write what it judges.
+# `note` says when another effort than the default's fits.
 
 [kinds.ml]
-says = "machine learning: models, training, data, experiments"
-fit = "gemini"
-stand_in = true
+says = "machine learning"
+gemini = { model = "gemini-4-neon", effort = "high" }
+claude = { model = "claude-opus-5-6", effort = "high" }
+
+[kinds.review]
+says = "reviewing prose or code"
+gemini = { model = "gemini-4-neon", effort = "high" }
+claude = { model = "claude-opus-5-6", effort = "high" }
+
+[kinds.code]
+says = "regular code and UI, lookups, errands"
+claude = { model = "claude-opus-5-6", effort = "low", note = "medium where it is more sophisticated" }
+
+[kinds.critical]
+says = "critical code (harness, infrastructure, app logic), and orchestrating any work"
+claude = { model = "claude-opus-5-6", effort = "medium", note = "or more" }
+
+[kinds.think]
+says = "planning, grilling, research, design, discussion"
 claude = { model = "claude-opus-5-6", effort = "high" }
 gemini = { model = "gemini-4-neon", effort = "high" }
 
-[kinds.code]
-says = "any other code, and all UI design"
-fit = "claude"
-stand_in = false
-claude = { model = "claude-opus-5-6", effort = "medium" }
-gemini = { model = "gemini-4-neon", effort = "high" }
-
-[kinds.prose]
-says = "writing, or work with much prose in it"
-fit = "gemini"
-stand_in = true
-claude = { model = "claude-opus-5-6", effort = "medium" }
+[kinds.light]
+says = "narrating, talking, writing"
 gemini = { model = "gemini-4-neon", effort = "medium" }
-
-[kinds.talk]
-says = "a session the user talks with a lot: planning, grilling, orchestrating"
-fit = "gemini"
-stand_in = true
-claude = { model = "claude-opus-5-6", effort = "medium" }
-gemini = { model = "gemini-4-neon", effort = "medium" }
-
-[kinds.chore]
-says = "a lookup or an errand, and nothing above"
-stand_in = true
 claude = { model = "claude-opus-5-6", effort = "low" }
-gemini = { model = "gemini-4-hydrogen", effort = "low" }
 
 [limits]
 full = { 5h = 90, week = 95 } # percent used from which a window is full
 stale = 15 # minutes after which a reading no longer counts
-
-[rules]
-Here = "Work that runs on this machine goes only to a model whose base harness is installed here."
-Held = "Work nobody can be asked about goes only where a classifier, a gate or an isolated host holds it."
-Named = "A model the user named is used, whatever the work. If its subscription is full, nothing starts until it resets."
-Drain = "Work of a usage drain stays on the drain's subscription, and only work its model may do."
-Account = "Work of a project on another account stays on that account's subscription."
-Fit = "The model better at the work takes it, however much of its quota is used, until that is full."
-Full = "When the better model's subscription is full, the other model stands in if it may; otherwise the work waits for the reset."
-Even = "Where both are as good, the one whose week is further behind the clock takes it."
+unlisted = "high" # the effort of a model asked for that its kind does not list
