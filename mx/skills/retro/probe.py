@@ -23,10 +23,13 @@ Each group runs in a sandbox of its own, which holds whatever a patch changes, t
 
 - It is given a clone of HEAD without its history, the patches, the system's software (/usr, /nix/store), and uv with
   its Pythons and its cache, all read-only. Nothing else of the host is there: no home, no /run, no socket, no
-  network, no process, no IPC, and of the environment only PATH and the names `KEPT` lists.
+  network, no process, no IPC, and of the environment only PATH and the names `KEPT` lists. uv takes the Python there
+  that it takes in the repo on the host.
+- uv's cache is readable, so it shows the source of a private project that was installed from it and not as editable.
 - What it writes stays in memory and is gone when it ends. Its output comes back through a pipe, cut to size here.
 - It runs in a systemd scope of at most {memory} GiB and {tasks} tasks. A group that outgrows the memory is
   killed whole, so it gets no verdicts rather than false ones. Where the scope's bounds are not in force, nothing runs.
+  The host's other work goes first on the CPU.
 
 Exits 1 when a group was left without verdicts, 0 otherwise.
 
@@ -117,7 +120,7 @@ def run_group(repo: Path, group: Path) -> str:
             shutil.copy(group / name, given / "group" / name)
         shutil.copy(MUTATE, given / "mutate")
         logs = [f"{patches[0]}.baseline.log", *(f"{p}.log" for p in patches)]
-        out, code = piped([*scope(seconds), *sandbox(given), "bash", "-c", RECORD, "record",
+        out, code = piped([*scope(seconds), *sandbox(given, repo), "bash", "-c", RECORD, "record",
                            "/given/mutate", "--jobs", str(jobs), "--timeout", str(RUN_TIMEOUT),
                            *(f"/tmp/group/{p}" for p in patches), "--",
                            "make", "-s", "test-contained", "JOBS=1", f"TESTS={' '.join(tests)}"],
@@ -154,22 +157,26 @@ def unpacked(archive: bytes, names: list[str]) -> dict[str, bytes]:
 
 def scope(seconds: int) -> list[str]:
     """The command line that runs the rest of it in a bounded systemd scope, for at most `seconds`."""
-    bounds = dict(MemoryMax=MEMORY, MemorySwapMax=0, OOMPolicy="kill", TasksMax=TASKS, RuntimeMaxSec=seconds)
+    bounds = dict(MemoryMax=MEMORY, MemorySwapMax=0, OOMPolicy="kill", TasksMax=TASKS, CPUWeight=20, RuntimeMaxSec=seconds)
     return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *(f"--property={k}={v}" for k, v in bounds.items()), "--",
             "bash", "-c", BOUNDED, f"{MEMORY} 0 1 {TASKS}"]
 
 
-def sandbox(given: Path) -> list[str]:
-    """The command line of a sandbox that holds `given` at /given, where the rest of it starts in the repo.
+def sandbox(given: Path, repo: Path) -> list[str]:
+    """The command line of a sandbox that holds `given` at /given, where the rest of it starts in its clone of `repo`.
     bwrap's root is an empty tmpfs, so what no line below names is not there."""
     cache, pythons = (Path(subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip())
                       for what in ("cache", "python"))
+    # The user's own pin lies in uv's configuration, which may hold a credential, so what it comes to goes in instead.
+    # --system: the repo's .venv is not in the clone.
+    python = subprocess.run(["uv", "python", "find", "--system"], cwd=repo, capture_output=True, text=True).stdout.strip()
     uv, bwrap = (Path(shutil.which(tool) or tool).resolve() for tool in ("uv", "bwrap"))
     # Each PATH entry by where it leads: a profile's directory is a link into the store, and the home's hold no software.
     path = [p for p in dict.fromkeys(Path(d).resolve() for d in os.environ["PATH"].split(":")) if any(map(p.is_relative_to, SOFTWARE))]
     env = {name: os.environ[name] for name in KEPT if name in os.environ}
     env |= dict(PATH=":".join(["/tools", *map(str, path)]), HOME="/tmp/home", TMPDIR="/tmp",
-                UV_OFFLINE="1", UV_CACHE_DIR=str(cache), UV_PYTHON_INSTALL_DIR=str(pythons))
+                UV_OFFLINE="1", UV_CACHE_DIR=str(cache), UV_PYTHON_INSTALL_DIR=str(pythons),
+                **({"UV_PYTHON": str(Path(python).resolve())} if python else {}))
     top = [d for d in map(Path, ("/bin", "/sbin", "/lib", "/lib32", "/lib64")) if d.exists()]
     # `env -i`, not bwrap's --clearenv, which leaves the host's environment to read in /proc/1/environ
     return ["env", "-i", *(f"{k}={v}" for k, v in env.items()),

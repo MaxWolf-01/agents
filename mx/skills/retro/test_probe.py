@@ -174,6 +174,7 @@ def test_a_run_reaches_nothing_of_the_host_but_what_it_is_given(run, repo, tmp_p
     assert [f for f in reached["files"] if not f.startswith(given) and Path(f).parent != Path("/")] == []
     assert [f for f in reached["files"] if ".env" in f or "agent" in f.removeprefix("/given/repo").split("/")] == []
     assert set(reached["environ"]) <= {*probe.KEPT, "PATH", "HOME", "TMPDIR", "UV_OFFLINE", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR",
+                                       "UV_PYTHON",
                                        # what bash, make and bwrap set for their own children
                                        "PWD", "OLDPWD", "SHLVL", "_", "MAKEFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "MFLAGS", "MAKE_TERMOUT",
                                        "MAKE_TERMERR", "TESTS", "JOBS"}
@@ -181,6 +182,28 @@ def test_a_run_reaches_nothing_of_the_host_but_what_it_is_given(run, repo, tmp_p
     assert set(reached["links"]) == {"all", "default", "lo"}
     assert reached["read_only"] == ["/given", "/given/repo", "/tools/uv"]
     assert "written-by-a-probe" not in set(os.listdir(cache)) - before, "uv's cache is the run's own to write, and the host's stays as it was"
+
+
+def test_uv_takes_the_python_the_hosts_pin_names_and_not_the_newest_installed(run, repo, tmp_path):
+    """The pin lies in uv's configuration in the home, which a run does not see."""
+    found, managed = (subprocess.run(["uv", "python", *args], capture_output=True, text=True, check=True).stdout.strip()
+                      for args in (["list", "--only-installed", "--output-format", "json"], ["dir"]))
+    installed = sorted({(p["version_parts"]["major"], p["version_parts"]["minor"])
+                        for p in json.loads(found) if Path(p["path"]).is_relative_to(managed)})
+    if len(installed) < 2:
+        pytest.skip("uv has one Python installed here, so it has none to confuse with the pinned one")
+    pinned = "{}.{}".format(*installed[-2])
+    (tmp_path / "config/uv").mkdir(parents=True)
+    (tmp_path / "config/uv/.python-version").write_text(f"{pinned}\n")
+    (repo / "test_python.sh").write_text("uv run --no-project python -c 'import sys; print(\"TOOK %d.%d\" % sys.version_info[:2])'\n")
+    subprocess.run([*GIT, "add", "test_python.sh"], cwd=repo, check=True)
+    subprocess.run([*GIT, "commit", "-qm", "python"], cwd=repo, check=True)
+    at = group(run, "backup/python", fewer=("retries", "-3\n+2"))
+    (at / "tests").write_text("test_python.sh\n")
+
+    probed(run, XDG_CONFIG_HOME=str(tmp_path / "config"), UV_PYTHON_PREFERENCE="only-managed")
+
+    assert f"TOOK {pinned}\n" in (at / "fewer.patch.log").read_text()
 
 
 def test_a_run_that_prints_without_end_leaves_the_end_of_it_and_nothing_else_on_the_disk(run):
@@ -231,6 +254,13 @@ def test_nothing_starts_where_the_scopes_bounds_are_not_in_force():
 
     assert done.returncode == 1
     assert done.stdout == f"the scope's bounds are '{probe.MEMORY} 0 1 {probe.TASKS}', not '{probe.MEMORY} 0 1 7'\n"
+
+
+def test_the_hosts_other_work_goes_first_on_the_cpu():
+    weight = "cat /sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/cpu.weight"
+    done = subprocess.run([*probe.scope(60), "bash", "-c", weight], capture_output=True, text=True, check=True)
+
+    assert int(done.stdout) < 100, "100 is every other unit's"
 
 
 def test_a_sandbox_that_prints_without_end_is_stopped_and_what_is_no_archive_holds_no_verdicts():
