@@ -272,8 +272,9 @@ done
 
 [ -n "$stopped" ] && rc=stopped
 # A server the worker left, where no scope ended it. Its directory stays, for a job that outlives the
-# run: with TMUX_TMPDIR gone, tmux takes the default server under /tmp.
-tmux -S "$tmux_dir/tmux-$(id -u)/default" kill-server 2> /dev/null
+# run: with TMUX_TMPDIR gone, tmux takes the default server under /tmp. TMUX_TMPDIR is unset for the kill, since a guard
+# around tmux that keeps the default server alive (dotfiles' tmux-guard.sh) reads which one that is off it.
+env -u TMUX_TMPDIR tmux -S "$tmux_dir/tmux-$(id -u)/default" kill-server 2> /dev/null
 rm -rf "$view"
 # Last act: the orchestrator's wait returns on this file, and reads off it whether the worker left
 # a report to import.

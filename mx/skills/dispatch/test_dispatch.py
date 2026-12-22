@@ -3419,14 +3419,15 @@ def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path
     env = really_run(
         toy, staged, f'#!/bin/sh\ncase " $* " in *" -p "*) \n'
         '  tmux -S "$JOB_TMUX_SOCKET" new-session -d -s job-build "sleep 600"\n'
-        f'  tmux new-session -d -s its-own "sleep 600"; tmux kill-server; echo $? >> "{killed}"\n'
+        f'  tmux new-session -d -s its-own "sleep 600"; tmux kill-server > "{killed}" 2>&1; echo $? >> "{killed}"\n'
         '  tmux new-session -d -s left-behind "sleep 600"\n'
         '  echo \'{"type": "result", "subtype": "success"}\' ;; esac\n')
     subprocess.run(["tmux", "new-session", "-d", "-s", "another-worker", "sleep 600"], env=env, check=True)
     assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
     waited(toy)
 
-    assert killed.read_text().split()[0] == "0", "the worker's kill-server found a server to kill"
+    said = killed.read_text()
+    assert said.split()[-1] == "0" or "tmux guard" in said, "the worker's kill-server found a server to kill, or max's guard kept it: " + said
     sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env)
     assert sorted(sessions.stdout.split()) == ["another-worker", "dispatch-lamp-warm-preset", "job-build"], sessions.stderr
     (own,) = tmux_dir(toy).glob("dispatch-*")
