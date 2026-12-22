@@ -78,10 +78,11 @@ The session keeps its plan in `plan`, in the directory `session-page` prints: it
 wait  Prototype the new top of the session page | waits Q12 Q13 | see agent/show/top/index.html
   next  The phone layout of it
 doing Collect last week's auto-mode denials | job a local subagent
-done  Merge the heavy-work line | settles Q14
+done  Merge the heavy-work line | settles Q14 | landed 2026-12-22 14:05
 ```
 
-- A line is `<state> <text>`, the state `wait` (on a question or to-do of the user's), `doing`, `next` or `done`, then fields after ` | `: `waits Q7 A3` for what holds the step up, `settles Q14` for what its going done answered, `see <path>` for an artefact to look at for it, `job <what runs it>` for work running in the background.
+- A line is `<state> <text>`, the state `wait` (on a question or to-do of the user's), `doing`, `next` or `done`, then fields after ` | `: `waits Q7 A3` for what holds the step up, `settles Q14` for what its going done answered, `see <path>` for an artefact to look at for it, `job <what runs it>` for work running in the background, `landed <YYYY-MM-DD HH:MM>` on a `done` line for when its merge or release landed.
+- The page draws a `done` step only where it carries `landed`, under what has landed, so every merge into a trunk, release and deploy the session made has a line of its own.
 - A line indented two spaces under another is a step under it: a tangent off it, or a step waiting on it.
 
 ## What the user decides

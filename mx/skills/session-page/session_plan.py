@@ -5,7 +5,7 @@ One step a line, `<state> <text>`, then fields after ` | `, each opened by its k
 
     doing Prototype the new top of the session page | waits Q12 Q13 | see agent/show/top/index.html
       next The phone layout of it
-    done  Merge the heavy-work line | settles Q14
+    done  Merge the heavy-work line | settles Q14 | landed 2026-12-22 14:05
     doing Collect last week's denials | job a local subagent
 
 A line indented two spaces deeper than the one above is a step under it: a tangent, or a step that
@@ -33,6 +33,7 @@ class PlanStep:
     settles: tuple[str, ...] = ()  # those its going done answers, as `waits` ones do too once it is done
     see: tuple[str, ...] = ()  # artefacts to look at for it, paths as a turn record's links take them
     jobs: tuple[str, ...] = ()  # what runs it in the background, in words
+    landed: str = ""  # when a done step's work landed or shipped, `YYYY-MM-DD HH:MM`
     under: tuple["PlanStep", ...] = ()
 
 
@@ -56,7 +57,7 @@ def read_plan(directory: Path) -> tuple[PlanStep, ...]:
 
 
 def built(level: list[tuple[PlanStep, list]]) -> tuple[PlanStep, ...]:
-    return tuple(PlanStep(s.state, s.text, s.waits, s.settles, s.see, s.jobs, built(children)) for s, children in level)
+    return tuple(PlanStep(s.state, s.text, s.waits, s.settles, s.see, s.jobs, s.landed, built(children)) for s, children in level)
 
 
 def step_of(line: str) -> PlanStep:
@@ -64,7 +65,7 @@ def step_of(line: str) -> PlanStep:
     first, _, rest = head.partition(" ")
     state, text = (first, rest.strip()) if first in STATES else ("next", head)
     named: dict[str, list[str]] = {"waits": [], "settles": []}
-    see, jobs = [], []
+    see, jobs, landed = [], [], ""
     for f in fields:
         keyword, _, value = f.strip().partition(" ")
         if keyword in named:
@@ -73,9 +74,11 @@ def step_of(line: str) -> PlanStep:
             see += value.split()
         elif keyword == "job":
             jobs.append(value.strip())
+        elif keyword == "landed":
+            landed = value.strip()
         else:
             text = f"{text} | {f}"
-    return PlanStep(state, text, tuple(named["waits"]), tuple(named["settles"]), tuple(see), tuple(jobs))  # type: ignore[arg-type]
+    return PlanStep(state, text, tuple(named["waits"]), tuple(named["settles"]), tuple(see), tuple(jobs), landed)  # type: ignore[arg-type]
 
 
 def walk(steps: tuple[PlanStep, ...]):

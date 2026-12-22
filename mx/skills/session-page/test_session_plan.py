@@ -9,14 +9,14 @@ from session_plan import PLAN, PlanStep, read_plan
 def test_a_plan_reads_as_steps_nested_by_indent_with_what_each_names(tmp_path: Path) -> None:
     (tmp_path / PLAN).write_text(
         "# the plan of a session\n"
-        "done  Merge the heavy-work line | settles Q14 | see agent/diffviews/heavy.html\n"
+        "done  Merge the heavy-work line | settles Q14 | see agent/diffviews/heavy.html | landed 2026-12-22 14:05\n"
         "  wait  Enforce placement beyond it? | waits Q27\n"
         "    next  Write the hook\n"
         "doing Collect the denials | job a local subagent\n"
         "\n"
         "Rename the status, a line with no state | owner max\n")
     assert read_plan(tmp_path) == (
-        PlanStep("done", "Merge the heavy-work line", settles=("Q14",), see=("agent/diffviews/heavy.html",), under=(
+        PlanStep("done", "Merge the heavy-work line", settles=("Q14",), see=("agent/diffviews/heavy.html",), landed="2026-12-22 14:05", under=(
             PlanStep("wait", "Enforce placement beyond it?", ("Q27",), under=(PlanStep("next", "Write the hook"),)),)),
         PlanStep("doing", "Collect the denials", jobs=("a local subagent",)),
         PlanStep("next", "Rename the status, a line with no state | owner max"),

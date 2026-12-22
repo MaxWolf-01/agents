@@ -1090,6 +1090,20 @@ def test_the_tasks_read_in_the_order_the_user_should_look(tmp_path: Path) -> Non
     assert order == sorted(order), order
 
 
+def test_the_tasks_tell_what_landed_from_what_waits_and_what_is_there_to_look_at(tmp_path: Path) -> None:
+    """max, 2026-11-29, Q21: three things apart, what has landed or shipped with when, what waits on
+    him, and what is there to look at. A done step that landed nothing is drawn nowhere."""
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    (directory / "plan").write_text("done Read the hook\ndone Merge the board fix | landed 2026-12-21 09:12\n"
+                                    "doing Lint\n  done Release mx | landed 2026-12-22 14:05 | see agent/show/lint/texts.html\n")
+    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
+    order = [tasks.index(mark) for mark in ("waiting on you", 'data-handle="Q1"', "to look at", "Lint<", ">landed<", "Release mx",
+                                            "2026-12-22 14:05", "Merge the board fix", "2026-12-21 09:12")]
+    assert order == sorted(order), order
+    assert "agent/show/lint/texts.html" in tasks[tasks.index("Release mx"):tasks.index("Merge the board fix")]
+    assert "Read the hook" not in tasks
+
+
 def test_a_question_lays_out_its_options_as_what_each_gives_and_costs(tmp_path: Path) -> None:
     """The floor D3 sets: each option a row, its gives and costs in columns of their own; an option
     that names no cost leaves its cell empty. An older record's pick mark shows nowhere: no option
