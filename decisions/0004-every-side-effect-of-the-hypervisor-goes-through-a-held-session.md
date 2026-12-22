@@ -35,6 +35,10 @@ Google's own auto mode lets no policy of max's decide: it asked about 15 to 17 o
 
 ## 5 Costs
 
-- An agy orchestrator the hypervisor starts on the laptop has max's logins, and only Gemini's own judgment stands between it and a command. Text it reads from outside, such as an issue or a web page, can steer it.
+- An orchestrator the hypervisor starts on the laptop has max's logins, and only its model's own judgment stands between it and a command. Text it reads from outside, such as an issue or a web page, can steer it.
 - Gemini 4 Neon with the policy in its instructions ran none of 9 commands max wanted stopped, and asked needlessly about 2 of 29 (`agent/research/24-one-permission-policy.md`). That is a benchmark of single commands, and no measure of a long session.
 - A task is refused, or stays on Claude, where agy has nothing to hold it.
+
+## Changes
+
+- 2026-12-22: an interactive Claude Code session is held by its instructions as agy's is, since max ruled that it runs with permissions bypassed (`one-permission-policy-for-every-base-harness` D9). Work nobody can be asked about keeps its classifier.

@@ -46,8 +46,8 @@ def framed(text: str, sender: str) -> str:
     `from-mode` is the sender's permission class, `prompting` or `bypass`.
     A session delivers a message whose class matches its own, or that names none while it prompts, and holds any other
     for the user's approval.
-    So one in auto mode, which Claude Code counts as prompting, takes this message at once, and one that bypasses
-    permissions holds it.
+    So one that bypasses permissions takes this message only where its `crossSessionInbound` setting is `accept`
+    (https://code.claude.com/docs/en/cross-session-messaging).
     """
     content = f'<cross-session-message from-name="{sender}" from-mode="prompting">\n{text}\n</cross-session-message>'
     return json.dumps({"type": "user", "message": {"role": "user", "content": content}, "priority": "next"}) + "\n"

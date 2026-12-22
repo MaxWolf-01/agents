@@ -14,7 +14,8 @@ class Install:
     """pi: max's instructions. mx is no pi package, so there is no plugin."""
 
     def run(self) -> dict[str, str]:
-        link(Path.home() / ".pi/agent/AGENTS.md", repo() / "base-harness/AGENTS.md")
+        for name, file in (("AGENTS.md", "AGENTS.md"), ("APPEND_SYSTEM.md", "PERMISSIONS.md")):
+            link(Path.home() / ".pi/agent" / name, repo() / "base-harness" / file)
         return {}
 
 
