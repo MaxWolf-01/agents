@@ -657,6 +657,7 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     (("--inherit", "nothing"), "is one of"),
     (("--inherit", "project", "--permissions", "auto"), "skips its permissions"),
     (("--inherit", "project", "--permissions", "skip"), "isolated"),
+    (("--inherit", "user", "--permissions", "skip"), "isolated"),
     (("--inherit", "project", "--permissions", "skip", "--writes", "."), "is one of"),
     (("--inherit", "project", "--writes", ".", "--command", "date"), "is one of"),
     (("--inherit", "nothing", "--writes", "."), "--command with --writes"),

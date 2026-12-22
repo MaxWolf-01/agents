@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from claude import homes
-from claude_hook import account_of
+from claude_hook import ACCOUNT_VARIABLE, account_of
 
 HOLDS = ("hasTrustDialogAccepted", ".claude.json")
 UNATTENDED = "auto"
@@ -13,6 +13,7 @@ UNATTENDED = "auto"
 
 def interactive(name: str, prompt: str, model: str, effort: str) -> list[str]:
     chosen = [word for flag, value in (("--model", model), ("--effort", effort)) if value for word in (flag, value)]
+    # Joined, since `test_launches.py` reads a `claude` list that unpacks another as an unattended launch.
     return ["claude", "--permission-mode", "auto", "--name", name] + chosen + ["--", prompt]
 
 
@@ -21,10 +22,12 @@ def held_by() -> str:
 
 
 def accounts() -> dict[str, dict[str, str | None]]:
-    """Each with what starts a session in its profile: for the default one the variable unset, since where it names
-    that profile Claude Code looks for its `.claude.json` inside it."""
+    """Each with what starts a session in its profile, on the login that profile has and not on a token the caller runs
+    on. For the default profile the directory is unset: where the variable names it, Claude Code looks for its
+    `.claude.json` inside it."""
     default = Path.home() / ".claude"
-    return {account: {"CLAUDE_CONFIG_DIR": None if home == default else str(home)} for home in homes() if (account := account_of(home))}
+    callers = dict.fromkeys((ACCOUNT_VARIABLE, "CLAUDE_CODE_OAUTH_TOKEN"))
+    return {account: callers | {"CLAUDE_CONFIG_DIR": None if home == default else str(home)} for home in homes() if (account := account_of(home))}
 
 
 def held_up(directory: Path, env: dict[str, str | None]) -> str:

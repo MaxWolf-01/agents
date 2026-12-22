@@ -44,9 +44,12 @@ def one_shot(model: str, effort: str = "", account: str = "", writes: str = "", 
     held = "gate" if writes else adapter.held_by()
     if held == "instructions":
         raise Refused(f"only its instructions would hold a one-shot on {model} here: it takes a gate or a host whose ~/HOST.md says isolated: true")
-    may = (("inherit", "nothing"), ("writes", writes), *(("command", c) for c in commands)) if writes else (("inherit", "user"), ("permissions", adapter.UNATTENDED))
-    needs = (("model", model), *((("effort", effort),) if effort else ()), *may)
-    return Opening([str(MODEL_RUNS), "run", "--site", "one-shot", *(word for need, value in needs for word in (f"--{need}", value))], held, env)
+    if writes:
+        may = ["--inherit", "nothing", "--writes", writes, *(word for pattern in commands for word in ("--command", pattern))]
+    else:
+        may = ["--inherit", "user", "--permissions", adapter.UNATTENDED]
+    chosen = ["--model", model, *(["--effort", effort] if effort else [])]
+    return Opening([str(MODEL_RUNS), "run", "--site", "one-shot", *chosen, *may], held, env)
 
 
 def environment(adapter: object, account: str) -> dict[str, str | None]:

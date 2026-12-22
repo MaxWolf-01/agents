@@ -33,7 +33,8 @@ MX = Path(__file__).resolve().parent
 
 RULE = """\
 Every `claude` mx starts unattended names what it inherits from the machine it runs on with
-`--setting-sources`: "" for nothing, `project` for the project's own settings and AGENTS.md or CLAUDE.md.
+`--setting-sources`: "" for nothing, `project` for the project's own settings and AGENTS.md or CLAUDE.md,
+`user,project,local` for all that the user's own sessions load.
 `--strict-mcp-config` keeps every MCP server out beside it. A caller that asks `model-runs run` for what its run
 needs writes no `claude` at all. These state nothing:"""
 
@@ -232,11 +233,13 @@ def test_nothing_in_mx_but_the_adapters_starts_a_model_unattended() -> None:
 @pytest.mark.parametrize("asked", [
     (), (("permissions", "skip"),), (("plugin", "/p"), ("no-subagents", "")), (("writes", "/w"), ("command", "date")),
     (("reads", "/r"), ("writes", "/w"), ("command", "date"), ("subagents", "opus"))])
-@pytest.mark.parametrize("source, sources", [("nothing", ""), ("project", "project")])
+@pytest.mark.parametrize("source, sources", [("nothing", ""), ("project", "project"), ("user", "user,project,local")])
 def test_whatever_is_asked_of_claude_codes_adapter_its_launch_states_what_it_inherits(
         tmp_path: Path, asked: tuple, source: str, sources: str) -> None:
     argv = launch(Ask((("model", "opus"), *asked, ("inherit", source)), "x", tmp_path)).argv
-    assert argv[:2] == ["claude", "-p"] and argv[argv.index(STATES) + 1] == sources and "--strict-mcp-config" in argv
+    assert argv[:2] == ["claude", "-p"] and argv[argv.index(STATES) + 1] == sources
+    assert ("--strict-mcp-config" in argv) == (source != "user")
+    assert ('"deny": ["Agent"]' in " ".join(argv)) == (("no-subagents", "") in asked)
 
 
 def write(tmp_path: Path, name: str, text: str) -> Path:

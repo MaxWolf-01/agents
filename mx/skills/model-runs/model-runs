@@ -60,7 +60,8 @@
 #     --inherit nothing|project|user   what a run that is not bare loads: no
 #                       setting, skill or memory; the project's settings and
 #                       instructions, without the user's or an MCP server; or
-#                       all that the user's own sessions load
+#                       all that the user's own sessions load. On agy the
+#                       project's come with the user's either way
 #     --plugin <dir>    the plugin it loads beside that
 #     --permissions auto|skip   auto judges each call by a classifier, skip
 #                       allows every one, for a host that isolates its runs; on

@@ -55,8 +55,9 @@ def test_the_command_reads_text_on_stdin_and_answers_json(uv: None, host: Path) 
     assert json.loads(run("list").stdout) == [{"harness": "claude", "id": "c-1", "name": "agents-46", "state": "idle", "cwd": "/srv/ledger",
                                                "pid": os.getpid(), "pane": "%17", "background": False}]
     assert [(s["id"], s["background"]) for s in json.loads(run("list", "--background").stdout)] == [("c-1", False), ("b-1", True)]
-    opened = json.loads(run("open", "--name", "board-fix", "--dir", str(host), text="--help; $(x)").stdout)
-    assert (opened["argv"][0], opened["argv"][-1]) == ("claude", "--help; $(x)")
+    opened = json.loads(run("open", "--name", "board-fix", "--dir", str(host), "--model", "opus", "--effort", "high", text="--help; $(x)").stdout)
+    assert opened["argv"] == ["claude", "--permission-mode", "auto", "--name", "board-fix", "--model", "opus", "--effort", "high",
+                              "--", "--help; $(x)"]
     assert "trust dialog" in opened["warning"]
     assert (opened["held"], opened["env"]) == ("classifier", {})
 
@@ -93,9 +94,11 @@ echo '{{"event": "result", "result": {{"status": "SUCCESS", "response": "4"}}}}'
     refused = run("one-shot", *gemini)
     assert (refused.returncode, refused.stdout) == (1, "") and "only its instructions would hold" in refused.stderr
     for half in (("--writes", str(host)), ("--command", "git log *")):
-        assert run("one-shot", *gemini, *half).returncode == 1
+        assert "a gated one-shot takes" in run("one-shot", *gemini, *half).stderr
     answer, ran = one_shot(host, *gemini, "--writes", str(host), "--command", "git log *", "--command", "date")
     assert (answer["held"], ran.stdout, ran.stderr) == ("gate", "4\n", "")
+    assert answer["argv"][1:] == ["run", "--site", "one-shot", "--model", "gemini-4-neon", "--inherit", "nothing",
+                                  "--writes", str(host), "--command", "git log *", "--command", "date"]
     assert "skip-permissions" not in (host / "argv").read_text()
     (host / "HOST.md").write_text("---\nisolated: true\n---\n")
     answer, ran = one_shot(host, *gemini)

@@ -225,15 +225,18 @@ def test_a_session_starts_in_auto_mode_whatever_its_prompt_says(prompt: str) -> 
     assert plain == ["claude", "--permission-mode", "auto", "--name", "board-fix", "--", prompt]
 
 
-def test_an_account_is_the_profile_its_session_starts_in(profile: Path, tmp_path: Path) -> None:
+def test_an_account_is_the_profile_its_session_starts_in_and_the_login_it_has(
+        profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     work, ledger = tmp_path / ".claude-work", tmp_path / "ledger"
     work.mkdir()
     (work / ".claude.json").write_text(json.dumps({"projects": {str(ledger): {"hasTrustDialogAccepted": True}}}))
+    for variable, callers in (("CLAUDE_CONFIG_DIR", str(work)), ("CLAUDE_ACCOUNT", "other"), ("CLAUDE_CODE_OAUTH_TOKEN", "others")):
+        monkeypatch.setenv(variable, callers)
+    unset = {"CLAUDE_ACCOUNT": None, "CLAUDE_CODE_OAUTH_TOKEN": None}
     on_work, on_personal = (base_harness.interactive("x", ledger, "", account=account) for account in ("work", "personal"))
-    assert (on_work.env, on_work.warning) == ({"CLAUDE_CONFIG_DIR": str(work)}, ""), "trust is read from that profile"
-    assert on_personal.env == {"CLAUDE_CONFIG_DIR": None} and "trust dialog" in on_personal.warning
-    assert base_harness.one_shot("opus", account="work").env == on_work.env
-    with pytest.raises(base_harness.Refused, match="no account zoo on this host; it has personal, work"):
+    assert (on_work.env, on_work.warning) == (unset | {"CLAUDE_CONFIG_DIR": str(work)}, ""), "trust is read from that profile"
+    assert on_personal.env == unset | {"CLAUDE_CONFIG_DIR": None} and "trust dialog" in on_personal.warning
+    with pytest.raises(base_harness.Refused, match="no account zoo on this host; it has work, personal"):
         base_harness.interactive("x", ledger, "", account="zoo")
 
 

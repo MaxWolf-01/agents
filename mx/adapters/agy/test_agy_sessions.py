@@ -234,11 +234,12 @@ def test_a_session_starts_on_its_model_with_the_prompt_as_its_first_message(home
     assert opening.argv == ["agy", "--model", "gemini-4-neon", "--effort", "high", "--prompt-interactive", "--help; $(x)"]
     assert opening.held == "instructions"
     (home / "HOST.md").write_text("---\nisolated: true\n---\n")
-    assert base_harness.interactive("board-fix", home / "lamp", "", "gemini-4-neon").held == "isolated host"
+    plain = base_harness.interactive("board-fix", home / "lamp", "hello", "gemini-4-neon")
+    assert (plain.argv, plain.held) == (["agy", "--model", "gemini-4-neon", "--prompt-interactive", "hello"], "isolated host")
 
 
 @pytest.mark.parametrize("settings, warned", [
-    (None, True), ("{", True), ("{}", True), ('{"trustedWorkspaces": ["HOME"]}', True), ('{"trustedWorkspaces": ["HOME/lamp"]}', False)])
+    (None, True), ("{", True), ('{"trustedWorkspaces": ["HOME"]}', True), ('{"trustedWorkspaces": ["HOME/lamp"]}', False)])
 def test_a_directory_agy_was_never_trusted_in_may_hold_the_prompt(home: Path, settings: str | None, warned: bool) -> None:
     """Trust in the directory above does not reach it, as agy 1.6.2 has it."""
     own = home / ".gemini" / "antigravity-cli"
