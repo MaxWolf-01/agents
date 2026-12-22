@@ -179,7 +179,6 @@ touches '(^|/)(tests?|spec)/|(^|/)(test_[^/]+|conftest)\.py$|_test\.(py|go|ts|js
 touches '(^|/)(SKILL|AGENTS|CLAUDE)\.md$|(^|/)skills/|(^|/)\.?claude/(commands|agents|output-styles)/|prompt[^/]*\.md$' && process=1 || process=
 touches '(^|/)GLOSSARY(-MAP)?\.md$|(^|/)decisions/' && formats=1 || formats=
 
-[ -z "$model" ] || [ -z "$wrote" ] || die "--wrote picks a model, and --model names one: give one of them"
 on_agy() { # <model>
     local harness
     harness=$("$skill/../../adapters/runs-on" "$1") || die "adapters/runs-on did not name the base harness of $1"
@@ -414,8 +413,8 @@ for one in $reviewer_list; do
         echo "review: the $one reviewer left no report at $dir/$one.md${last:+ (\"$last\")}; its output is $dir/$one.log" >&2
         continue
     fi
-    [ -s "$dir/$one.md" ] && wrote="what it wrote before that is at $dir/$one.md" || wrote="it left no report"
-    echo "review: the $one reviewer died: it exited $rc${last:+ (\"$last\")}; $wrote; its output is $dir/$one.log" >&2
+    [ -s "$dir/$one.md" ] && partial="what it wrote before that is at $dir/$one.md" || partial="it left no report"
+    echo "review: the $one reviewer died: it exited $rc${last:+ (\"$last\")}; $partial; its output is $dir/$one.log" >&2
 done
 if [ ${#missing[@]} -gt 0 ]; then
     # The merge-base rather than the caller's fixed point, and before HEAD

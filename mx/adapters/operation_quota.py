@@ -40,4 +40,4 @@ def plans(week_of: Callable[[str], dict | None]) -> list[tuple[str, Plan]]:
 def subscription(model: str, account: str) -> str:
     """The plan a run of `model` on `account` draws on, as `<base harness>/<Plan.account>`."""
     adapter = running(model)
-    return f"{adapter.name}/{adapter.plan_of(model, account)}"
+    return f"{adapter.name}/{adapter.plan_of(account)}"

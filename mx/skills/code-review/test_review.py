@@ -80,11 +80,11 @@ def repo(tmp_path: Path) -> Path:
 
 
 def quota(repo: Path, gemini: int, claude: int = 10) -> None:
-    """A stand-in `clawd` that says what percent of each subscription's week is used."""
+    """A stand-in `clawd` that says what percent of each subscription's week is used; Gemini's resets a day later."""
     said = {"subscriptions": [
         {"subscription": name, "harness": name.partition("/")[0], "read": "2099-01-01T00:00:00Z", "error": None,
-         "windows": {"week": {"used": used, "resets": "2099-01-02T00:00:00Z"}}}
-        for name, used in (("claude/personal", claude), ("agy/gemini", gemini))]}
+         "windows": {"week": {"used": used, "resets": resets}}}
+        for name, used, resets in (("claude/personal", claude, "2099-01-02T00:00:00Z"), ("agy/gemini", gemini, "2099-01-03T00:00:00Z"))]}
     (repo.parent / "bin" / "clawd").write_text(f"#!/bin/sh\ncat <<'END'\n{json.dumps(said)}\nEND\n")
     (repo.parent / "bin" / "clawd").chmod(0o755)
 
@@ -483,11 +483,11 @@ def test_a_spec_given_as_a_file_is_read_as_the_file(repo):
 
 def test_a_missing_report_is_rerun_at_the_same_effort_and_on_the_spec_as_it_was_given(repo):
     ticketed(repo)
-    done = run(repo, "--reviewers", "read", "--effort", "low", "--spec", "lamp-presets", FAKE_NO_REPORT="1")
+    done = run(repo, "--reviewers", "read", "--effort", "low", "--model", "opus", "--spec", "lamp-presets", FAKE_NO_REPORT="1")
 
     assert done.returncode == 1
     rerun = done.stderr.strip().splitlines()[-1]
-    assert "--reviewers read" in rerun and "--effort low" in rerun
+    assert "--reviewers read" in rerun and "--model opus --effort low" in rerun
     assert "--spec lamp-presets" in rerun, f"the re-run reads the assembled file rather than the ticket: {rerun}"
 
 
@@ -600,8 +600,11 @@ def test_a_gemini_model_reviews_on_agy_into_the_same_report(repo):
     assert done.stdout.strip() == str(review_dir(repo) / "read.md")
     assert (review_dir(repo) / "prompts" / "read.md").read_text() == prompt
     assert (value(launched(repo), "--model"), value(launched(repo), "--effort")) == ("gemini-4-neon", "low")
-    answers = [json.loads(line)["decision"] for line in Path(f"{argv_file(repo)}.answers").read_text().splitlines()]
-    assert answers == ["allow"] * 3 + ["deny"] * 2, "its report, a git read and a search; not the tree, nor another command"
+    assert hook_answers(repo) == ["allow"] * 3 + ["deny"] * 2, "its report, a git read and a search; not the tree, nor another command"
+
+
+def hook_answers(repo: Path) -> list[str]:
+    return [json.loads(line)["decision"] for line in Path(f"{argv_file(repo)}.answers").read_text().splitlines()]
 
 
 def test_the_tests_reviewer_is_refused_on_a_gemini_model(repo):
@@ -632,6 +635,8 @@ def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_clau
 
     assert done.returncode == 0, done.stderr
     assert models(repo) == {"read": "gemini-4-neon", "tests": "opus"}
+    assert hook_answers(repo)[:3] == ["allow"] * 3, "the reader on agy searches with git grep"
+    assert "git\\ grep" not in next(line for line in done.stderr.splitlines() if "--axis tests" in line)
     assert done.stdout.split() == [str(review_dir(repo) / name) for name in ("read.md", "tests.md")]
 
     assert run(repo, "--wrote", "gemini").returncode == 0
@@ -657,10 +662,11 @@ def test_with_both_families_full_no_reviewer_starts_and_the_reset_is_named(repo)
 
 
 def test_a_rerun_picks_its_reader_as_the_review_did(repo):
-    done = run(repo, "--reviewers", "read", "--wrote", "gemini", FAKE_NO_REPORT="1")
+    """The first `--wrote` shared its variable with the message on a reviewer that died, which the command then named."""
+    done = run(repo, "--reviewers", "read", "--wrote", "gemini", FAKE_DIES="read")
 
     rerun = done.stderr.strip().splitlines()[-1]
-    assert "--wrote gemini" in rerun and "--model" not in rerun
+    assert "--wrote gemini --effort" in rerun and "--model" not in rerun
 
 
 if __name__ == "__main__":

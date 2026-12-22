@@ -30,7 +30,7 @@ def plans(week_of: Callable[[str], dict | None]) -> list[Plan]:
     return [Plan(name, error=why) for name in MODEL_GROUPS]
 
 
-def plan_of(model: str, account: str) -> str:
+def plan_of(account: str) -> str:
     """The Gemini models', the only ones mx runs on agy, whatever the account: agy has one sign-in."""
     return "gemini"
 

@@ -64,8 +64,8 @@ CASES = [
     ("a README, Gemini unread", Work("prose", "worker"), CALM, UNREAD, {"model": NEON, "rule": "Fit"}),
     ("a letter by a one-shot", Work("prose", "task"), CALM, CALM, {"model": OPUS, "held": "classifier", "instead": NEON, "rule": "Held"}),
     ("a planning session with max", Work("talk"), CALM, CALM, {"model": NEON, "held": "instructions, and the user can be asked", "rule": "Fit"}),
-    ("review of Claude's branch", Work("review", "gated", "claude"), CALM, CALM, {"model": NEON, "held": "gate", "rule": "Fit"}),
-    ("review of Gemini's script", Work("review", "gated", "gemini"), CALM, CALM, {"model": OPUS, "rule": "Fit"}),
+    ("review of Claude's branch", Work("review", "gated", "claude"), CALM, CALM, {"model": NEON, "effort": "high", "held": "gate", "rule": "Fit"}),
+    ("review of Gemini's script", Work("review", "gated", "gemini"), CALM, CALM, {"model": OPUS, "effort": "high", "rule": "Fit"}),
     ("review of Claude's branch, Gemini full", Work("review", "gated", "claude"), CALM, HOUR, {"model": OPUS, "instead": NEON, "rule": "Full"}),
     ("a lookup, Claude's week ahead", Work("chore", "gated"), FAST, CALM, {"model": HYDROGEN, "effort": "low", "rule": "Even"}),
     ("a lookup, Gemini's week further ahead", Work("chore", "gated"), CALM, FAST, {"model": OPUS, "effort": "low", "rule": "Even"}),
@@ -101,6 +101,21 @@ def test_a_drain_of_a_claude_account_runs_on_that_account(laptop) -> None:
 def test_a_named_model_waits_for_its_own_subscription(laptop) -> None:
     answer = said(choose(Work("prose", "worker", named="opus"), both(FULL, CALM)))
     assert (answer["wait"], answer["rule"]) == (48, "Named")
+    both_windows = said(choose(Work("prose", "worker", named="opus"), both(sub(93, 97, 2), CALM)))
+    assert both_windows["wait"] == 48, "the later of its two resets"
+
+
+def test_even_work_goes_by_the_clock_and_not_by_the_use_alone(laptop) -> None:
+    behind, ahead = sub(20, 60, 1), sub(20, 40, 6)
+    assert said(choose(Work("chore", "gated"), both(behind, ahead)))["model"] == OPUS
+
+
+@pytest.mark.parametrize("claude, standing", [
+    (sub(89, 40, 4), "open"), (sub(90, 40, 4), "full"), (sub(20, 94, 4), "open"), (sub(20, 95, 4), "full"),
+    (Subscription(15, None, CALM.windows), "open"), (Subscription(16, None, CALM.windows), "unread"),
+])
+def test_a_window_is_full_from_90_and_a_week_from_95_and_a_reading_counts_for_15_minutes(claude, standing: str) -> None:
+    assert claude.standing == standing
 
 
 def test_a_limit_a_subscription_does_not_have_leaves_it_open(laptop) -> None:
@@ -126,8 +141,9 @@ def test_what_runs_here_goes_to_a_base_harness_installed_here(laptop) -> None:
 windows = st.builds(Window, st.sampled_from([0, 50, 92, 97]), st.sampled_from([2, 6, 90, 160]))
 readings = st.builds(Subscription, st.sampled_from([1, 60, None]), st.sampled_from([None, "refused"]),
                      st.fixed_dictionaries({}, optional={"5h": windows, "week": windows}))
+named = st.sampled_from(["", "", NEON, "opus"])
 works = st.builds(Work, st.sampled_from(list(pick_model.KINDS)), st.sampled_from(["window", "worker", "task", "gated"]),
-                  st.sampled_from(["claude", "gemini"]), account=st.sampled_from(["personal", "work"]))
+                  st.sampled_from(["claude", "gemini"]), named, account=st.sampled_from(["personal", "work"]))
 
 
 @settings(max_examples=600, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
@@ -135,6 +151,14 @@ works = st.builds(Work, st.sampled_from(list(pick_model.KINDS)), st.sampled_from
 def test_quota_moves_work_only_as_the_rules_allow(laptop, work: Work, claude: Subscription, gemini: Subscription) -> None:
     subscriptions = {"claude/personal": claude, "claude/work": claude, "agy/gemini": gemini}
     answer = choose(work, subscriptions)
+    if work.named:
+        subscription = subscriptions["agy/gemini" if work.named == NEON else f"claude/{work.account}"]
+        if answer.refused:
+            assert (work.named, work.runs) == (NEON, "task")
+        else:
+            assert (answer.wait is not None) == (subscription.standing == "full"), "it waits for its own subscription alone"
+            assert answer.wait is not None or answer.run.model == work.named
+        return
     if work.kind == "code":
         assert not answer.run or answer.run.harness == "claude", "quota never sends code to Gemini"
         assert (answer.wait is not None) == (claude.standing == "full")
@@ -182,7 +206,10 @@ def test_the_answer_names_the_rule_the_readings_and_the_better_model(laptop) -> 
         "claude/personal": ("open", 11.8), "agy/gemini": ("full", 97)}
     assert answer["readings"]["claude/personal"]["windows"]["week"]["left"] == 168, "nothing used of it yet"
 
+    assert "stands in" in answer["says"]
+
     text = pick(laptop, "ml", "--runs", "worker").stdout
+    assert "\033[" not in text, "stdout is no terminal"
     for part in (OPUS, "Full:", NEON, "claude/personal open", "agy/gemini full", "97% used"):
         assert part in text
 
@@ -223,14 +250,23 @@ def test_no_clawd_and_one_that_never_answers_read_as_unread(laptop, monkeypatch)
     assert "did not answer within" in pick_model.read_subscriptions()[1]
 
 
-@pytest.mark.parametrize("env, subscription", [
-    ({}, "agy/gemini"),
-    ({"CLAUDE_ACCOUNT": "work"}, "claude/work"),
-    ({"CLAUDE_ACCOUNT": "personal", "DISPATCH_ACCOUNT": "work"}, "claude/work"),
+@pytest.mark.parametrize("args, env, subscription", [
+    (["window"], {}, "agy/gemini"),
+    (["window"], {"CLAUDE_ACCOUNT": "work"}, "claude/work"),
+    (["window"], {"CLAUDE_CONFIG_DIR": "/home/max/.claude-work"}, "claude/work"),
+    (["worker"], {"CLAUDE_ACCOUNT": "work"}, "agy/gemini"),  # `dispatch` spawns on `personal` too
+    (["worker"], {"DISPATCH_ACCOUNT": "work"}, "claude/work"),
+    (["worker", "--account", "work"], {"DISPATCH_ACCOUNT": "personal"}, "claude/work"),
 ])
-def test_the_account_is_the_projects_else_the_sessions(laptop, env: dict, subscription: str) -> None:
+def test_the_account_is_the_one_given_else_the_one_the_run_would_be_on(laptop, args: list, env: dict, subscription: str) -> None:
     clawd(laptop, report(OPEN, OPEN))
-    assert json.loads(pick(laptop, "prose", "--runs", "worker", "--json", **env).stdout)["subscription"] == subscription
+    assert json.loads(pick(laptop, "prose", "--json", "--runs", *args, **env).stdout)["subscription"] == subscription
+
+
+def test_the_model_the_user_named_decides_first(laptop) -> None:
+    clawd(laptop, report(OPEN, OPEN))
+    answer = json.loads(pick(laptop, "code", "--runs", "worker", "--model", NEON, "--json").stdout)
+    assert (answer["model"], answer["rule"]) == (NEON, "Named")
 
 
 def test_a_review_goes_to_the_family_this_session_is_not(laptop) -> None:
@@ -238,9 +274,3 @@ def test_a_review_goes_to_the_family_this_session_is_not(laptop) -> None:
     model = lambda **env: json.loads(pick(laptop, "review", "--runs", "gated", "--json", **env).stdout)["model"]
     assert model(CLAUDE_CODE_SESSION_ID="s") == NEON
     assert model(CLAUDE_CODE_SESSION_ID="", ANTIGRAVITY_CONVERSATION_ID="c") == OPUS
-
-
-def test_colour_is_for_a_terminal() -> None:
-    answer = pick_model.as_json(Work("code"), Answer("Full", wait=2), {}, 0)
-    assert "\033[" in pick_model.as_text(answer, colour=True)
-    assert "\033[" not in pick_model.as_text(answer, colour=False)

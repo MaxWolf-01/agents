@@ -49,7 +49,7 @@ KINDS, LIMITS, RULES = DATA["kinds"], DATA["limits"], DATA["rules"]
 HOURS = {"5h": 5, "week": 168}
 FAMILIES = ("claude", "gemini")
 PERSONAL = "personal"
-QUOTA_WITHIN = 180  # seconds; `clawd quota` itself gives agy 60 and each request 30
+QUOTA_WITHIN = 180  # seconds
 
 Runs = Literal["window", "worker", "task", "gated"]
 
@@ -115,8 +115,7 @@ class Candidate:
     harness: str
     subscription: str
     held: str | None
-    bar: str = ""  # the rule that keeps the work from it
-    barred: str = ""  # and why
+    bar: tuple[str, str] | None = None  # the rule that keeps the work from it, and why
 
 
 @dataclass(frozen=True)
@@ -137,15 +136,15 @@ def candidate(work: Work, family: str, model: str = "") -> Candidate:
     harness = base_harness.for_model(model)
     drained, _, plan = work.drain.partition("/")
     held = {"worker": "isolated host", "gated": "gate"}.get(work.runs) or base_harness.running(model).held_by()
-    bar = barred = ""
+    bar = None
     if work.runs != "worker" and not base_harness.installed(model):
-        bar, barred = "Here", f"{harness}, which runs {model}, is not installed here"
+        bar = "Here", f"{harness}, which runs {model}, is not installed here"
     elif held == "instructions" and work.runs == "task":
-        bar, barred = "Held", f"nothing but its instructions would hold {model} here"
+        bar = "Held", f"nothing but its instructions would hold {model} here"
     elif held == "instructions":
         held += ", and the user can be asked"
     return Candidate(model, choice["effort"], harness, base_harness.subscription(model, plan if drained == harness else work.account),
-                     None if bar else held, bar, barred)
+                     None if bar else held, bar)
 
 
 def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
@@ -156,7 +155,7 @@ def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
         only = candidate(work, family_of(base_harness.for_model(work.named)), work.named)
         considered = (only.subscription,)
         if only.bar:
-            return Answer(only.bar, refused=only.barred, considered=considered)
+            return Answer(only.bar[0], refused=only.bar[1], considered=considered)
         if of(only).standing == "full":
             return Answer("Named", wait=of(only).resets, considered=considered)
         return Answer("Named", only, considered=considered)
@@ -177,19 +176,22 @@ def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
     def by_quota(candidates: list[Candidate]) -> Answer:
         """Which of the candidates takes it, the better one first."""
         opened = [c for c in candidates if of(c).standing == "open"]
-        if fit and of(candidates[0]).standing != "full":
+        unread = [c for c in candidates if of(c).standing == "unread"]
+        if not fit:
+            opened.sort(key=lambda c: of(c).pace)
+            if opened or unread:
+                return Answer(scope or "Even", (opened or unread)[0])
+        elif of(candidates[0]).standing != "full":
             return Answer(scope or "Fit", candidates[0])
-        if fit and opened:
+        elif opened:
             return Answer("Full", opened[0])
-        if not fit and (able := sorted(opened, key=lambda c: of(c).pace) or [c for c in candidates if of(c).standing == "unread"]):
-            return Answer(scope or "Even", able[0])
         return Answer("Full", wait=min(of(c).resets for c in candidates if of(c).standing == "full"))
 
     free = [c for c in in_scope if not c.bar]
     if not free:
-        return Answer(in_scope[0].bar, refused="; ".join(c.barred for c in in_scope), considered=considered)
+        return Answer(in_scope[0].bar[0], refused="; ".join(c.bar[1] for c in in_scope), considered=considered)
     unbarred, answer = by_quota(in_scope), by_quota(free)
-    rule = unbarred.rule if unbarred.run == answer.run else next(c.bar for c in in_scope if c.bar)
+    rule = unbarred.rule if unbarred.run == answer.run else next(c.bar[0] for c in in_scope if c.bar)
     better = kind[fit]["model"] if fit else None
     return replace(answer, rule=rule, considered=considered,
                    instead=better if answer.run and answer.run.model != better else None)
@@ -234,9 +236,12 @@ def at(iso: str) -> float:
 # --- the command
 
 
-def default_account() -> str:
+def default_account(runs: Runs) -> str:
+    """DISPATCH_ACCOUNT, else the one the run would be on: a worker's is `dispatch`'s own default, and what runs here is
+    on this session's."""
     session = base_harness.current()
-    return os.environ.get("DISPATCH_ACCOUNT") or session.named_account() or session.account_of(session.home()) or PERSONAL
+    here = "" if runs == "worker" else session.named_account() or session.account_of(session.home())
+    return os.environ.get("DISPATCH_ACCOUNT") or here or PERSONAL
 
 
 @dataclass
@@ -250,7 +255,7 @@ class Args:
     wrote: Literal["claude", "gemini"] | None = None
     """The family that wrote what a review judges; the one this session runs on if not given."""
     account: str = ""
-    """The account the project's work is on; DISPATCH_ACCOUNT, else this session's, if not given."""
+    """The account the project's work is on. If not given: DISPATCH_ACCOUNT, else `personal` for a worker and this session's for the rest."""
     drain: str = ""
     """The subscription whose usage drain the work is part of, as `clawd quota --json` names it."""
     json: bool = False
@@ -264,7 +269,7 @@ def main() -> int:
     args = tyro.cli(Args, prog="pick-model", description=f"{__doc__}\nKinds of work, in the order to try them:\n\n{kinds}")
     subscriptions, unread = read_subscriptions()
     wrote = args.wrote or family_of(base_harness.current().name)
-    work = Work(args.kind, args.runs, wrote, args.model, args.account or default_account(), args.drain)
+    work = Work(args.kind, args.runs, wrote, args.model, args.account or default_account(args.runs), args.drain)
     answer = choose(work, subscriptions)
     readings = {name: subscriptions.get(name, Subscription(error=unread or "`clawd quota` does not list it")) for name in answer.considered}
     said = as_json(work, answer, readings, time.time())
