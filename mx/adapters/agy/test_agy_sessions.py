@@ -294,6 +294,18 @@ def test_a_session_says_since_when_it_has_been_doing_what_it_does(start: Callabl
     assert working < rested == changed()
 
 
+def test_a_session_an_earlier_mx_registered_is_listed_and_registered_again(start: Callable[..., Agy]) -> None:
+    """One that runs on while mx is updated: its entry then held neither when its state changed nor who sits at it."""
+    agy = start()
+    agy.hook("PreInvocation")
+    [entry] = [e for r in base_harness.registries() for e in r.glob("*.json")]
+    entry.write_text(json.dumps({k: v for k, v in json.loads(entry.read_text()).items() if k in ("session", "began", "state", "updated")}))
+    [live] = base_harness.live_sessions()
+    assert (live.id, live.state, live.changed, live.interactive) == (FIRST, "busy", None, True)
+    agy.status("working")
+    assert base_harness.live_sessions()[0].changed
+
+
 def test_an_entry_cut_off_hides_no_other_session(start: Callable[..., Agy]) -> None:
     start().hook("PreInvocation")
     [registry] = [r for r in base_harness.registries() if r.is_dir()]

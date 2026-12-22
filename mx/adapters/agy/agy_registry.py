@@ -52,7 +52,7 @@ def runs(pid: int, argv: list[str], session: str, state: State) -> None:
         forget_the_ended(running.parent)
     now, same = time.time(), {"session": session, "began": began(pid), "state": state}
     before = agy.loaded_json(running)
-    changed = before["changed"] if same.items() <= before.items() else now
+    changed = before.get("changed", now) if same.items() <= before.items() else now
     write_whole(running, {**same, "interactive": not agy.prints(argv), "changed": changed, "updated": now})
 
 
