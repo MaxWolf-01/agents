@@ -119,6 +119,7 @@ def test_a_draft_in_the_box_or_an_open_dialog_holds_the_notice_back_until_it_cle
         assert notice_in(s.lines(), "dialog-check") is None, "nothing is typed while a dialog is open"
         s.tmux("send-keys", "-t", s.pane, "Enter")
         s.until(lambda: notice_in(s.lines(), "dialog-check") is not None, 120, "end notice once the dialog is answered", "dialog-check")
-        assert (tmp_path / "dialog-file").exists(), "the dialog took the Enter, not the notice"
+        # The notice is queued as soon as the dialog closes, while the call it let through still runs.
+        s.until((tmp_path / "dialog-file").exists, 60, "file of the call the dialog's Enter let through")
     finally:
         s.close()
