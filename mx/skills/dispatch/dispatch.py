@@ -725,9 +725,7 @@ def is_merged(repo: Repo, tip: str) -> bool:
 
 
 def landed(name: str, repo: Repo, tip: str) -> bool:
-    """`is_merged`, or, in the code and agent repos, merged into HEAD, where a parent's accept has
-    merged the parent's branch."""
-    return is_merged(repo, tip) or (name in ("code", "agent") and git_ok(repo.top, "merge-base", "--is-ancestor", tip, "HEAD"))
+    return landing.landed(name, tip, repo.onto, landing.Git({name: str(repo.top)}))
 
 
 # ---- git -------------------------------------------------------------------
