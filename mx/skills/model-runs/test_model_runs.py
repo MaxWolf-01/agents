@@ -288,6 +288,30 @@ def test_a_base_harness_that_is_not_on_path_is_named_and_leaves_no_line(tmp_path
     assert not (tmp_path / "runs.jsonl").exists()
 
 
+@pytest.mark.parametrize("held, lists", [
+    (("--reads", ".", "--command", "date"), ("--allowedTools", "--tools")),
+    (("--writes", ".", "--command", "date"), ("--allowedTools", "--tools")),
+    (("--command", "date"), ("--allowedTools",))])
+def test_asking_for_the_web_adds_the_two_web_tools_and_nothing_else(tmp_path: Path, held: tuple, lists: tuple) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+
+    def listed(*needs: str) -> dict[str, set[str]]:
+        """What each flag of the command line names, its values split where commas join them."""
+        done = model_runs(tmp_path, "run", "--site", "update-review", *ON_CLAUDE, *needs)
+        assert done.returncode == 0, done.stderr
+        named: dict[str, set[str]] = {}
+        for word in (tmp_path / "argv").read_text().splitlines():
+            if word.startswith("--"):
+                flag = named.setdefault(word, set())
+            elif named:
+                flag |= set(word.split(","))
+        return named
+
+    without, asked = listed(*held), listed(*held, "--web")
+    assert asked == {flag: names | ({"WebSearch", "WebFetch"} if flag in lists else set()) for flag, names in without.items()}
+    assert {"WebSearch", "WebFetch"} <= listed("--web")["--allowedTools"], "it holds a run by itself"
+
+
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
     done = model_runs(tmp_path, "run", "--site", "change-summary",
@@ -664,6 +688,7 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     (("--inherit", "nothing", "--writes", "none", "--command", "date"), "a directory that is there"),
     (("--inherit", "nothing", "--writes", ".", "--writes", "bin", "--command", "date"), "one directory"),
     (("--inherit", "nothing", "--writes", ".", "--command", "date", "--reads", "."), "nothing for --reads"),
+    (("--inherit", "nothing", "--writes", ".", "--command", "date", "--web"), "nothing for --web"),
     (("--inherit", "nothing", "--writes", ".", "--command", "date", "--system-prompt", "x"), "goes with --bare"),
     (("--bare",), "--system-prompt"),
     (("--bare", "--system-prompt", "x", "--prompt", "y"), "nothing for --prompt"),

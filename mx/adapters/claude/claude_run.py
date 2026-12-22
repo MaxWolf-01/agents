@@ -30,7 +30,7 @@ FLAGS = {
     "schema": "--json-schema", "agent": "--agent", "session": "--session-id", "resume": "--resume",
 }
 # The needs that say together what the run may do, written once, where the first of them was asked for.
-HOLDS_TO = ("reads", "hides", "writes", "command", "refuse")
+HOLDS_TO = ("reads", "hides", "writes", "command", "refuse", "web")
 RULES = {"command": "Bash({})", "refuse": "Bash({})", "writes": "Edit(/{}/**)", "hides": "Read(/{}/**)"}
 # The needs another need's flags or the environment carry.
 CARRIED = ("plugin", "subagents", "no-subagents", "short-cache", "apart")
@@ -85,14 +85,16 @@ def held(ask: Ask) -> list[str]:
     allowed, refused = ([RULES[need].format(value) for need, value in ask.all(*kinds)]
                         for kinds in (("command", "writes"), ("refuse", "hides")))
     denied = ["--disallowedTools", *refused] if refused else []
+    web = ["WebSearch", "WebFetch"] if "web" in ask else []
+    allowed += web
     agent = ["Agent"] if "subagents" in ask else []
     if "reads" in ask:
         others = [place for _, place in ask.all("reads") if Path(place).resolve() != Path.cwd()]
-        tools = ["Read", "Grep", "Glob", "Write", "Edit", *agent, *(["Bash"] if "command" in ask else [])]
+        tools = ["Read", "Grep", "Glob", "Write", "Edit", *web, *agent, *(["Bash"] if "command" in ask else [])]
         return ["--restricted", *(["--add-dir", *others] if others else []), *denied, "--allowedTools", *allowed,
                 "--tools", ",".join(tools), "--permission-mode", "manual", "--permission-prompts", "none"]
     if "writes" in ask:
-        return ["--tools", ",".join(["Read", "Grep", "Glob", "Bash", "Edit", "Write", *agent]),
+        return ["--tools", ",".join(["Read", "Grep", "Glob", "Bash", "Edit", "Write", *web, *agent]),
                 "--permission-mode", "manual", *denied, "--allowedTools", "Read", "Grep", "Glob", *allowed]
     return ["--allowedTools", ",".join(["Read", "Glob", "Grep", *allowed]),
             "--disallowedTools", ",".join(["Write", "Edit", "NotebookEdit", *refused])]

@@ -38,7 +38,7 @@
 #           starts, with status 1 and no line. On agy a run is --bare,
 #           --inherit nothing with one --writes and at least one --command, or
 #           --inherit project or user with --permissions skip; and none of
-#           --reads, --hides, --refuse, --schema, --prompt, --session, --fork,
+#           --reads, --hides, --refuse, --web, --schema, --prompt, --session, --fork,
 #           --unsaved, --append-system-prompt, --plugin or the two on
 #           subagents holds there.
 #   What a run needs:
@@ -66,7 +66,7 @@
 #     --permissions auto|skip   auto judges each call by a classifier, skip
 #                       allows every one, for a host that isolates its runs; on
 #                       Claude Code also any other permission mode of its own
-#     Any of the next five holds the run to what they list, any other call refused:
+#     Any of --command to --web holds the run to what it allows, any other call refused:
 #     --command <pattern>   a command it may run, one per flag: its words,
 #                       whose last may be `*` for one argument or more
 #                       (`git log *`); on Claude Code `:*` after the words is
@@ -75,6 +75,7 @@
 #     --reads <dir>     the only places it may read, one per flag; without it, anywhere
 #     --hides <dir>     a directory in those it may not read
 #     --refuse <pattern>   a command refused although a --command lists it
+#     --web             it may search the web and fetch pages
 #     --subagents <model>, --no-subagents   the model its subagents run on, or none
 #     --short-cache     the calls come close together, so the prompt cache need not outlive a few minutes
 #     --apart           a session of its own, though the caller runs in one:
@@ -188,7 +189,7 @@ run() {
             --range)   range=${2:-};   shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
-            --bare|--unsaved|--no-subagents|--short-cache|--apart) needs+=("$1"); shift ;;
+            --bare|--web|--unsaved|--no-subagents|--short-cache|--apart) needs+=("$1"); shift ;;
             --) die "run takes what the run needs, not a command line after --: model-runs --help lists the needs" ;;
             --*)
                 [ $# -gt 1 ] || die "$1 takes a value"
