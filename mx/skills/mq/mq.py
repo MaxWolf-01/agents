@@ -91,7 +91,7 @@ class Merge:
     check: str = ""
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
 
-    deadline: int = 1800
+    deadline: int = 3600
     """Seconds the check may run before it is stopped."""
 
     json: bool = False
@@ -111,7 +111,7 @@ class Commit:
     check: str = ""
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
 
-    deadline: int = 1800
+    deadline: int = 3600
     """Seconds the build and the check may each run before it is stopped."""
 
     json: bool = False
