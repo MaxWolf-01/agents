@@ -1,5 +1,6 @@
 """Say how much of each plan on this host is used."""
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -11,14 +12,16 @@ ADAPTER_DEFINES = ("plans",)
 
 @dataclass(frozen=True)
 class Plan:
-    """What an account is subscribed to, and how much of it is used."""
+    """What an account is subscribed to, and how much of it is used. A limit it does not list, with no `error`, is one
+    it does not have."""
 
-    account: str  # as the user names it; the base harness's name where it has no accounts
+    account: str  # as the user names it; where the base harness has no accounts, the models the plan is for
     tier: str = ""  # which plan it is; empty where nothing says
     limits: tuple[Limit, ...] = ()
     credit: dict[str, tuple[float, float]] = field(default_factory=dict)  # dollars left and granted, by the limit's id
-    note: str = ""  # why some of its limits are missing
-    error: str = ""  # why nothing of it could be read
+    note: str = ""  # why limits beside its windows' own are missing
+    error: str = ""  # why a window of it could not be read, or none could
+    read: float = field(default_factory=time.time)  # when it was, in seconds since the epoch
 
 
 class Unread(Exception):
@@ -28,6 +31,7 @@ class Unread(Exception):
 def plans(week_of: Callable[[str], dict | None]) -> list[tuple[str, Plan]]:
     """Every plan of every base harness on this host, each with its base harness's name.
 
-    `week_of` reads the week of an account the caller holds a token of: its percent `used`, when it `resets_at` (ISO)
-    and the `org` the token belongs to, or None where the caller holds none. It raises Unread where it cannot."""
+    `week_of` reads the week of an account the caller holds a token of: its percent `used`, when it `resets_at` (ISO),
+    `five_hour`, the same two of its 5-hour window, None where the account has none, and the `org` the token belongs to;
+    or None where the caller holds none. It raises Unread where it cannot."""
     return [(adapter.name, plan) for adapter in implementing("quota") for plan in adapter.plans(week_of)]

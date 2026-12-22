@@ -1,18 +1,15 @@
-"""How much of agy's plan is used, as the interface gives it, from a stand-in `agy usage` that answers in the shape agy
-1.6.2 does. Run: make test, or pytest on this file."""
+"""How much of agy's plan is used, as the interface gives it, from a stand-in `agy usage` that prints what the real
+one did, signed in (`fixtures/README.md`). Run: make test, or pytest on this file."""
 
 import json
 from pathlib import Path
 
 import pytest
 
-import base_harness
+import base_harness  # first, since the adapters import from it
+import agy_quota
 
-GROUPS = [
-    {"name": "Gemini Models", "buckets": [
-        {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.92, "reset_time": "2026-12-28T11:36:33Z"},
-        {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.2, "reset_time": "2026-12-22T12:00:00Z"}]},
-    {"name": "Claude and GPT models", "buckets": [{"id": "3p-5h", "window": "5h", "remaining_amount": 12}]}]
+RECORDED = (Path(__file__).resolve().parent / "fixtures" / "usage.json").read_text()
 
 
 @pytest.fixture
@@ -24,41 +21,68 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def answers(home: Path, said: str = "", error: str = "", code: int = 0) -> base_harness.Plan:
-    """The plan where `agy usage --json` prints `said`, and `error` on stderr."""
+def answers(home: Path, said: str = "", error: str = "", code: int = 0) -> list[base_harness.Plan]:
+    """The plans where `agy usage --json` prints `said`, and `error` on stderr."""
+    (home / "said").write_text(said)
     agy = home / "bin" / "agy"
-    agy.write_text(f"#!/bin/sh\n[ \"$*\" = 'usage --json' ] || exit 9\necho '{said}'\necho '{error}' >&2\nexit {code}\n")
+    agy.write_text(f"#!/bin/sh\n[ \"$*\" = 'usage --json' ] || exit 9\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done <{home}/said\necho '{error}' >&2\nexit {code}\n")
     agy.chmod(0o755)
-    [plan] = [plan for harness, plan in base_harness.plans(lambda account: None) if harness == "agy"]
-    return plan
+    return [plan for harness, plan in base_harness.plans(lambda account: None) if harness == "agy"]
 
 
-def test_both_windows_of_each_group_of_models_are_reported_and_one_counted_in_requests_is_named(home: Path) -> None:
-    plan = answers(home, json.dumps({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": GROUPS}}}))
-    assert [(limit.models, limit.window, limit.used, limit.resets_at) for limit in plan.limits] == [
-        ("gemini", "5h", 80, 1797940800), ("gemini", "week", 8, 1798457793)]
-    assert (plan.account, plan.note, plan.error) == ("agy", "agy says no share used of 3p-5h", "")
+def recorded(**fields: object) -> dict:
+    """The recorded answer's first bucket, the week of the Gemini models, with `fields` for its own; one that is None is left out."""
+    answer = json.loads(RECORDED)
+    bucket = answer["command"]["data"]["groups"][0]["buckets"][0]
+    bucket |= fields
+    for name in [name for name, value in fields.items() if value is None]:
+        del bucket[name]
+    return answer
+
+
+def test_each_group_of_models_is_a_plan_with_its_two_windows_and_one_nothing_was_used_of_has_no_reset(home: Path) -> None:
+    assert [(plan.account, plan.error, [(limit.window, limit.used, limit.resets_at) for limit in plan.limits]) for plan in answers(home, RECORDED + "\n")] == [
+        ("gemini", "", [("5h", 36.23, 1797913061), ("week", 11.79, 1798238596)]),
+        ("3p", "", [("5h", 0, None), ("week", 0, None)])]
+
+
+def test_a_window_whose_share_agy_leaves_out_is_named_and_the_rest_of_its_plan_stands(home: Path) -> None:
+    gemini, other = answers(home, json.dumps(recorded(remaining_fraction=None, remaining_amount=12)) + "\n")
+    assert ([limit.window for limit in gemini.limits], gemini.error) == (["5h"], "agy says no share used of gemini-weekly")
+    assert other.error == ""
+
+
+def test_a_window_agy_has_turned_off_is_one_the_plan_does_not_have(home: Path) -> None:
+    gemini, _ = answers(home, json.dumps(recorded(disabled=True)) + "\n")
+    assert ([limit.window for limit in gemini.limits], gemini.error) == (["5h"], "")
+
+
+def test_a_group_of_models_agy_leaves_out_is_never_an_unused_one(home: Path) -> None:
+    answer = json.loads(RECORDED)
+    del answer["command"]["data"]["groups"][1]
+    gemini, other = answers(home, json.dumps(answer) + "\n")
+    assert (gemini.error, other.account, other.limits, other.error) == ("", "3p", (), "agy says nothing of these models' limits")
 
 
 @pytest.mark.parametrize("answer, error", [
     ({"error": "Error: Please sign in to view account usage.", "code": 1}, "Error: Please sign in to view account usage."),
     ({"code": 3}, "`agy usage` failed (exit 3)"),
-    ({"said": "{}"}, "`agy usage --json` answered in a shape mx does not know"),
-    ({"said": '{"command": {"data": {"groups": [{"buckets": [{"name": "gemini-5h"}]}]}}}'}, "`agy usage --json` answered in a shape mx does not know"),
+    ({"said": json.dumps(json.loads(RECORDED) | {"status": "ERROR"}) + "\n"}, "`agy usage` answered ERROR"),
+    ({"said": "{}\n"}, "`agy usage --json` answered in a shape mx does not know"),
+    ({"said": json.dumps(recorded(id=None)) + "\n"}, "`agy usage --json` answered in a shape mx does not know"),
 ])
-def test_a_plan_agy_does_not_say_the_use_of_carries_why(home: Path, answer: dict, error: str) -> None:
-    plan = answers(home, **answer)
-    assert (plan.error, plan.limits) == (error, ())
+def test_plans_agy_does_not_say_the_use_of_each_carry_why(home: Path, answer: dict, error: str) -> None:
+    assert [(plan.account, plan.error, plan.limits) for plan in answers(home, **answer)] == [("gemini", error, ()), ("3p", error, ())]
 
 
 def test_an_agy_that_never_answers_is_not_waited_for(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(base_harness.ADAPTERS["agy"], "USAGE_WITHIN", 0)
-    assert answers(home).error == "`agy usage` did not answer within 0 s"
+    monkeypatch.setattr(agy_quota, "USAGE_WITHIN", 0)
+    assert {plan.error for plan in answers(home)} == {"`agy usage` did not answer within 0 s"}
 
 
 def test_a_host_without_agy_says_so_only_where_agy_was_used(home: Path) -> None:
     listed = lambda: [plan.error for harness, plan in base_harness.plans(lambda account: None) if harness == "agy"]
-    assert listed() == ["agy is not on PATH"]
+    assert listed() == ["agy is not on PATH"] * 2
     (home / ".gemini" / "antigravity-cli" / "brain").rmdir()
     (home / ".gemini" / "antigravity-cli" / "settings.json").write_text("{}")
     assert listed() == []

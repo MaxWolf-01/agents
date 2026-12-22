@@ -1,4 +1,4 @@
-"""How much of a Claude plan is used: the week of its account's token, where the caller holds one, and what Anthropic's
+"""How much of a Claude plan is used: the windows of its account's token, where the caller holds one, and what Anthropic's
 OAuth usage endpoint says to the profile's own login."""
 
 import json
@@ -38,16 +38,17 @@ def plan(home: Path, account: str, week_of: Callable[[str], dict | None]) -> Pla
         return Plan(account, error=str(e))
     if week is None:
         return oauth and of_login(account, oauth)
-    limits = (limit("seven_day", week["used"], week["resets_at"]),)
+    windows = {"seven_day": week, "five_hour": week["five_hour"]}
+    limits = tuple(limit(key, one["used"], one["resets_at"]) for key, one in windows.items() if one)
     if oauth is None:
         return Plan(account, limits=limits, note="no login here to read its other buckets from")
     try:
         if ask("profile", oauth)["organization"]["uuid"] != week["org"]:
-            return Plan(account, limits=limits, note="its login is another account's, so only its token's week is shown")
+            return Plan(account, limits=limits, note="its login is another account's, so only its token's windows are shown")
         usage = ask("usage", oauth)
     except (OSError, ValueError, KeyError, TypeError):
-        return Plan(account, limits=limits, note="the usage endpoint refused its login, so only its token's week is shown")
-    others = filled(usage | {"seven_day": None})
+        return Plan(account, limits=limits, note="the usage endpoint refused its login, so only its token's windows are shown")
+    others = filled(usage | {limit.id: None for limit in limits})
     return Plan(account, tier(oauth), limits + of(others), credit(others))
 
 

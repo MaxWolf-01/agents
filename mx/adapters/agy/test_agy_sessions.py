@@ -237,7 +237,7 @@ def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home:
     sessions = HERE.parent / "sessions"
     claude, other = json.loads(subprocess.run([sessions, "list"], capture_output=True, text=True, check=True).stdout)
     assert (claude["harness"], claude["id"], claude["pane"]) == ("claude", SECOND, None)
-    assert other == {"harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.process.pid, "pane": "%21", "background": False}
+    assert other == {"harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.process.pid, "pane": "%21", "background": False, "status": None}
     told = subprocess.run([sessions, "tell", "--pid", str(agy.process.pid), "--sender", "hypervisor"], input="hi", capture_output=True, text=True)
     assert (told.returncode, told.stderr) == (1, f"{FIRST} cannot be messaged: agy sessions take no message from outside\n")
 

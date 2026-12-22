@@ -4,3 +4,5 @@ The second queues a message mid-turn, runs a skill, and is compacted.
 
 `parallel.jsonl` is one step of a third, which reads three files at once, one of them missing; `subagent.jsonl` is a fourth, which starts a subagent and is woken by its answer.
 The model's thinking is left out of both.
+
+`usage.json` is what `agy usage --json` printed on agy 1.5.29, signed in and with no session running, whole.

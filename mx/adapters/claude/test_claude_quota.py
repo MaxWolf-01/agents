@@ -54,8 +54,8 @@ def login(home: Path, profile: str = ".claude", lasts: float = 3600) -> None:
         {"claudeAiOauth": {"accessToken": "t", "expiresAt": (time.time() + lasts) * 1000, "subscriptionType": "max"}}))
 
 
-def week(org: str = "org-1") -> dict:
-    return {"used": 32.5, "resets_at": "2026-10-16T05:00:00Z", "org": org}
+def week(org: str = "org-1", five_hour: dict | None = None) -> dict:
+    return {"used": 32.5, "resets_at": "2026-10-16T05:00:00Z", "five_hour": five_hour, "org": org}
 
 
 def used(plan: base_harness.Plan) -> dict[str, float]:
@@ -80,6 +80,17 @@ def test_a_tokens_week_stands_before_the_logins_and_the_login_adds_the_rest(home
     [plan] = plans(lambda account: week())
     assert (used(plan), plan.note) == ({"seven_day": 32.5, "five_hour": 12.0, "seven_day_opus": 55.0, "iguana_necktie": 40.0}, "")
     assert (plan.tier, plan.credit) == ("max", {"iguana_necktie": (150.0, 250)})
+
+
+def test_a_token_that_says_its_five_hour_window_needs_no_login_for_it(home: Path) -> None:
+    (home / ".claude").mkdir()
+    [plan] = plans(lambda account: week(five_hour={"used": 7.0, "resets_at": "2026-10-14T22:10:00Z"}))
+    assert [(limit.window, limit.used, limit.resets_at) for limit in plan.limits] == [("week", 32.5, WEEK_END), ("5h", 7.0, 1792015800)]
+    assert plan.error == ""
+    (home / ".claude").rmdir()
+    login(home)
+    [plan] = plans(lambda account: week(five_hour={"used": 7.0, "resets_at": "2026-10-14T22:10:00Z"}))
+    assert used(plan)["five_hour"] == 7.0
 
 
 def test_a_login_of_another_account_lends_the_token_nothing(home: Path) -> None:

@@ -1,31 +1,54 @@
-"""How much of the plan agy is signed in to is used."""
+"""How much is used of what agy is signed in to: a plan of its own for each group of models, since each has limits of its
+own."""
 
 import json
 import shutil
 import subprocess
 from collections.abc import Callable
+from dataclasses import replace
 
 from agy import agy_directory
-from agy_status import limits
-from base_harness import Plan
+from agy_status import MODEL_GROUPS, limits
+from base_harness import Plan, Unread
 
+HOLDS = ("agy usage",)
 USAGE_WITHIN = 60  # seconds; on 1.5.27 it took 4 to 10 (google-antigravity/antigravity-cli#2425)
 
 
 def plans(week_of: Callable[[str], dict | None]) -> list[Plan]:
-    """The plan of the one account agy is signed in to; none on a host agy was never used on."""
+    """None on a host agy was never used on. Each is named by what its limits' ids open with."""
     if not (agy_directory() / "brain").is_dir():  # agy's first conversation makes it; the directory itself holds settings an install writes
         return []
+    try:
+        groups = reported()
+        return [plan(name, groups.get(name, [])) for name in dict.fromkeys([*MODEL_GROUPS, *groups])]
+    except Unread as e:
+        why = str(e)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        why = "`agy usage --json` answered in a shape mx does not know"
+    return [Plan(name, error=why) for name in MODEL_GROUPS]
+
+
+def reported() -> dict[str, list[dict]]:
+    """The limits agy reports, by the group of models they hold for."""
     if not shutil.which("agy"):
-        return [Plan("agy", error="agy is not on PATH")]
+        raise Unread("agy is not on PATH")
     try:
         done = subprocess.run(["agy", "usage", "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=USAGE_WITHIN, check=False)
-        if done.returncode:
-            return [Plan("agy", error=(done.stderr.strip().splitlines() or [f"`agy usage` failed (exit {done.returncode})"])[-1])]
-        buckets = [bucket for group in json.loads(done.stdout)["command"]["data"]["groups"] for bucket in group.get("buckets") or []]
-        unsaid = [b["id"] for b in buckets if b.get("remaining_fraction") is None]
-        return [Plan("agy", limits=limits(buckets), note=f"agy says no share used of {', '.join(unsaid)}" if unsaid else "")]
     except subprocess.TimeoutExpired:
-        return [Plan("agy", error=f"`agy usage` did not answer within {USAGE_WITHIN} s")]
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return [Plan("agy", error="`agy usage --json` answered in a shape mx does not know")]
+        raise Unread(f"`agy usage` did not answer within {USAGE_WITHIN} s") from None
+    if done.returncode:
+        raise Unread((done.stderr.strip().splitlines() or [f"`agy usage` failed (exit {done.returncode})"])[-1])
+    answer = json.loads(done.stdout)
+    if answer["status"] != "SUCCESS":
+        raise Unread(f"`agy usage` answered {answer['status']}")
+    groups: dict[str, list[dict]] = {}
+    for bucket in (bucket for group in answer["command"]["data"]["groups"] for bucket in group["buckets"]):
+        groups.setdefault(bucket["id"].rpartition("-")[0], []).append(bucket)
+    return groups
+
+
+def plan(name: str, buckets: list[dict]) -> Plan:
+    unsaid = [b["id"] for b in buckets if b.get("remaining_fraction") is None and not b.get("disabled")]
+    why = f"agy says no share used of {', '.join(unsaid)}" if unsaid else "" if buckets else "agy says nothing of these models' limits"
+    return Plan(name, limits=tuple(replace(limit, models="") for limit in limits(buckets)), error=why)
