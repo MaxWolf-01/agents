@@ -3,7 +3,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro"]
 # ///
-"""Say which model, effort and subscription a piece of work goes to, and which rule decided. Starts nothing.
+"""Say which model, effort and subscription a piece of work goes to, and which rule decided; without a kind of work, what
+each subscription has left. Starts nothing.
 
 What each subscription has left is read from `clawd quota --json`, which can take a minute.
 
@@ -11,13 +12,16 @@ JSON schema (--json), where one of model, wait and refused is not null:
 
     {"kind": "str", "rule": "str", "says": "what the rule says",
      "model": "str|null", "effort": "str|null", "harness": "str|null", "subscription": "str|null",
+     "account": "the account to start it on, null where its base harness has none to choose from",
      "held": "what stops the run from an action nobody wants|null",
      "instead": "the better model, where another stands in|null",
      "wait": {"hours": "float", "until": "ISO time"}|null, "refused": "why nothing can run it|null",
      "readings": {"<subscription>": {"standing": "open|full|unread", "why": "why it is unread|null",
                                      "windows": {"5h|week": {"used": "percent", "left": "hours to its reset"}}}}}
 
-Exit status: 0 with a model, 3 where the work waits for a reset, 1 where it is refused, 2 for a wrong argument.
+Without a kind, `readings` of every subscription, and `unread`: why none could be read, else null.
+
+Exit status: 0 with a model or without a kind, 3 where the work waits for a reset, 1 where it is refused, 2 for a wrong argument.
 
 Examples:
 
@@ -25,6 +29,7 @@ Examples:
     pick-model review --runs gated --wrote claude --json | jq -r .model
     pick-model prose --runs worker --model opus
     pick-model ml --runs worker --drain agy/gemini
+    pick-model
 """
 
 import json
@@ -114,6 +119,7 @@ class Candidate:
     effort: str
     harness: str
     subscription: str
+    account: str | None  # None where its base harness has none to choose from
     held: str | None
     bar: tuple[str, str] | None = None  # the rule that keeps the work from it, and why
 
@@ -143,8 +149,9 @@ def candidate(work: Work, family: str, model: str = "") -> Candidate:
         bar = "Held", f"nothing but its instructions would hold {model} here"
     elif held == "instructions":
         held += ", and the user can be asked"
-    return Candidate(model, choice["effort"], harness, base_harness.subscription(model, plan if drained == harness else work.account),
-                     None if bar else held, bar)
+    account = plan if drained == harness else work.account
+    return Candidate(model, choice["effort"], harness, base_harness.subscription(model, account),
+                     account if base_harness.running(model).accounts() else None, None if bar else held, bar)
 
 
 def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
@@ -251,8 +258,8 @@ def default_account(runs: Runs) -> str:
 
 @dataclass
 class Args:
-    kind: Annotated[Literal[tuple(KINDS)], tyro.conf.Positional]
-    """The first kind of the list above that describes the work."""
+    kind: Annotated[Literal[tuple(KINDS)] | None, tyro.conf.Positional] = None
+    """The first kind of the list above that describes the work. Without one, what each subscription has left."""
     runs: Runs = "window"
     """How it runs: `window`, a session on this machine whose user can be asked; `worker`, on an isolated host; `task`, a one-shot on this machine; `gated`, a one-shot held to listed commands."""
     model: str = ""
@@ -273,6 +280,11 @@ def main() -> int:
     kinds = "\n".join(f"- {name}: {kind['says']}" for name, kind in KINDS.items())
     args = tyro.cli(Args, prog="pick-model", description=f"{__doc__}\nKinds of work, in the order to try them:\n\n{kinds}")
     subscriptions, unread = read_subscriptions()
+    colour = sys.stdout.isatty() and not args.plain and not os.environ.get("NO_COLOR")
+    if args.kind is None:
+        left = as_readings(subscriptions)
+        print(json.dumps({"readings": left, "unread": unread or None}) if args.json else "\n".join(reading_lines(left)) or f"unread: {unread}")
+        return 0
     wrote = args.wrote or family_of(base_harness.current().name)
     work = Work(args.kind, args.runs, wrote, args.model, args.account or default_account(args.runs), args.drain)
     answer = choose(work, subscriptions)
@@ -281,7 +293,7 @@ def main() -> int:
     if args.json:
         print(json.dumps(said))
     else:
-        print(as_text(said, colour=sys.stdout.isatty() and not args.plain and not os.environ.get("NO_COLOR")))
+        print(as_text(said, colour))
     return 0 if answer.run else 3 if answer.wait is not None else 1
 
 
@@ -289,15 +301,19 @@ def as_json(work: Work, answer: Answer, readings: dict[str, Subscription], now: 
     run = asdict(answer.run) if answer.run else {}
     return {
         "kind": work.kind, "rule": answer.rule, "says": RULES[answer.rule],
-        **{name: run.get(name) for name in ("model", "effort", "harness", "subscription", "held")},
+        **{name: run.get(name) for name in ("model", "effort", "harness", "subscription", "account", "held")},
         "instead": answer.instead,
         "wait": None if answer.wait is None else {
             "hours": round(answer.wait, 1),
             "until": datetime.fromtimestamp(now + answer.wait * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
         "refused": answer.refused,
-        "readings": {name: {"standing": one.standing, "why": one.why,
-                            "windows": {window: {"used": w.used, "left": round(w.left, 1)} for window, w in one.windows.items()}}
-                     for name, one in readings.items()}}
+        "readings": as_readings(readings)}
+
+
+def as_readings(subscriptions: dict[str, Subscription]) -> dict:
+    return {name: {"standing": one.standing, "why": one.why,
+                   "windows": {window: {"used": w.used, "left": round(w.left, 1)} for window, w in one.windows.items()}}
+            for name, one in subscriptions.items()}
 
 
 def as_text(said: dict, colour: bool) -> str:
@@ -313,10 +329,14 @@ def as_text(said: dict, colour: bool) -> str:
     lines = [head, f"{said['rule']}: {paint(said['says'], '2')}"]
     if said["instead"]:
         lines.append(f"stands in for {said['instead']}, the better one at {said['kind']}")
-    for name, one in said["readings"].items():
-        windows = [f"{window} {w['used']:g}% used, resets in {w['left']:g} h" for window, w in one["windows"].items()]
-        lines.append(f"{name} {one['standing']}: {'; '.join(filter(None, [one['why'], *windows]))}")
-    return "\n".join(lines)
+    return "\n".join(lines + reading_lines(said["readings"]))
+
+
+def reading_lines(readings: dict) -> list[str]:
+    def windows(one: dict) -> list[str]:
+        return [f"{window} {w['used']:g}% used, resets in {w['left']:g} h" for window, w in one["windows"].items()]
+
+    return [f"{name} {one['standing']}: {'; '.join(filter(None, [one['why'], *windows(one)]))}" for name, one in readings.items()]
 
 
 if __name__ == "__main__":

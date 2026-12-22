@@ -4,11 +4,11 @@ import type { Launch, Seen } from "./effects.ts";
 import { under } from "./effects.ts";
 
 /**
- * The programs a tool may start: tmux, claude and mx's `sessions` and `model-runs` for sessions, memex for the explorer, job for wait, and ssh as
+ * The programs a tool may start: tmux, claude, agy and mx's `pick-model`, `sessions` and `model-runs` for sessions, memex for the explorer, job for wait, and ssh as
  * Jarvis's mailbox alone. Stricter than P4, which bans only a shell: a tool that needs another program is a call its
  * slice escalates.
  */
-const PROGRAMS = new Set(["tmux", "claude", "sessions", "model-runs", "memex", "job"]);
+const PROGRAMS = new Set(["tmux", "claude", "agy", "pick-model", "sessions", "model-runs", "memex", "job"]);
 /** Shells, and the programs that run another program named in their arguments. */
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "pwsh", "env", "xargs", "nohup", "setsid", "timeout", "nice", "stdbuf", "sudo"]);
 
@@ -54,6 +54,8 @@ function launchProblems(launch: Launch, given: string[]): string[] {
 	if (!PROGRAMS.has(program)) return [`started ${commandLine(launch)}`];
 	if (program === "tmux") return tmuxProblems(launch.args, given);
 	if (program === "claude") return claudeProblems(launch.args);
+	if (program === "agy") return agySession(launch.args) ? [] : [`${commandLine(launch)}: not a session a tool may start`];
+	if (program === "pick-model") return PICK_MODEL.test(launch.args.join(" ")) ? [] : [`${commandLine(launch)}: not a question a tool may ask`];
 	if (program === "sessions") return sessionsProblems(launch.args);
 	if (program === "model-runs") return MODEL_RUN.test(launch.args.join(" ")) ? [] : [`${commandLine(launch)}: not a run a tool may start`];
 	if (program === "job") return jobProblems(launch.args);
@@ -130,9 +132,22 @@ function tmuxProblems(args: string[], given: string[]): string[] {
 		// format through a shell; `##` is a literal `#`.
 		for (const arg of rest.slice(0, rest.length - command.length)) if (arg.replaceAll("##", "").includes("#(")) problems.push(`tmux runs the format ${arg} through a shell`);
 		if (command.length === 1 && /[^\w./-]/.test(command[0])) problems.push(`tmux ${name} runs ${command[0]} through sh -c`);
-		else if (command.length) problems.push(...launchProblems({ program: command[0], args: command.slice(1), shell: false }, given));
+		else if (command.length) problems.push(...windowProblems(command, given));
 	}
 	return problems;
+}
+
+/** What a window's session may have set or unset in its environment: the account it runs on. */
+const ACCOUNT = /^(CLAUDE_CONFIG_DIR|CLAUDE_ACCOUNT|CLAUDE_CODE_OAUTH_TOKEN)(=|$)/;
+
+/** A window runs a session, behind an `env` that changes nothing but the account it runs on. */
+function windowProblems([program, ...rest]: string[], given: string[]): string[] {
+	if (program !== "env") return launchProblems({ program, args: rest, shell: false }, given);
+	let at = 0;
+	while (rest[at] === "-u" && ACCOUNT.test(rest[at + 1] ?? "")) at += 2;
+	while (rest[at]?.includes("=") && ACCOUNT.test(rest[at])) at++;
+	if (at === rest.length) return ["env runs no session"];
+	return launchProblems({ program: rest[at], args: rest.slice(at + 1), shell: false }, given);
 }
 
 /** tmux's command list split at each lone `;`. */
@@ -173,15 +188,25 @@ function claudeProblems(args: string[]): string[] {
 	return problems;
 }
 
+/** The name of an account, a model or a subscription, which no program reads as a flag. */
+const NAME = "[A-Za-z0-9][\\w./-]*";
+/** What `pick-model` answers with and `sessions` starts a session on. */
+const PLACE = `--model ${NAME} --effort (low|medium|high)( --account ${NAME})?`;
+/** What a tool may ask of mx's `pick-model`: where one piece of work goes, or what each subscription has left. */
+const PICK_MODEL = new RegExp(`^(--plain|[a-z]+ --runs (window|task)( --account ${NAME})?( --model ${NAME})?( --wrote (claude|gemini))?( --drain ${NAME})? --json)$`);
+/** An interactive agy session: its model, its effort and its prompt, and nothing that widens what it may do. */
+function agySession(args: string[]): boolean {
+	return args.length === 6 && /^--model gemini-\S+ --effort (low|medium|high) --prompt-interactive$/.test(args.slice(0, 5).join(" "));
+}
 /** What each command of mx's `sessions` takes: a tool may list sessions, tell one something, and ask how to start one. */
 const SESSIONS: Record<string, RegExp> = {
 	list: /^(--background)?$/,
 	tell: /^--pid \d+ --sender hypervisor$/,
-	open: /^--name [A-Za-z0-9][\w-]* --dir \/[^\n]*$/,
-	"one-shot": /^--model opus$/,
+	open: new RegExp(`^--name [A-Za-z0-9][\\w-]* --dir /[^\\n]* ${PLACE}$`),
+	"one-shot": new RegExp(`^${PLACE}$`),
 };
 /** The one run a tool may start, judged by the classifier: the model's text reaches it on its stdin. */
-const MODEL_RUN = /^run --site one-shot --model opus --inherit user --permissions auto$/;
+const MODEL_RUN = new RegExp(`^run --site one-shot --model ${NAME} --effort (low|medium|high) --inherit user --permissions auto$`);
 
 /** The model's text reaches `sessions` on its stdin, never as an argument. */
 function sessionsProblems([command, ...args]: string[]): string[] {

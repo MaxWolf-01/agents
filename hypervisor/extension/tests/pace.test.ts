@@ -39,6 +39,8 @@ answer();
 	);
 	chmodSync(path.join(bin, program), 0o755);
 }
+// No quota is read, whatever this host has: where the work goes does not hang on it.
+writeFileSync(path.join(bin, "clawd"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 process.env.PATH = `${bin}:${process.env.PATH}`;
 process.env.MODEL_RUNS_LOG = path.join(dir, "runs.jsonl");
 
@@ -50,7 +52,7 @@ function setUp() {
 	const work = background(inbox(store));
 	const call = (tool: ToolDefinition, params: object) => tool.execute("call", params as never, undefined, undefined, undefined as never).then(resultText);
 	const wait = (params: object) => call(waitTool(work), params);
-	const delegate = (params: object) => call(sessionTools({ home, store }, work).find((t) => t.name === "delegate")!, params);
+	const delegate = (params: object) => call(sessionTools({ home, store }, work).find((t) => t.name === "delegate")!, { kind: "code", ...params });
 	return { store, work, wait, delegate };
 }
 
@@ -112,6 +114,7 @@ test("a background delegate returns an id at once, and its answer reaches the in
 	const said = await delegate({ task: "summarise the board", background: true });
 	const id = /Delegated as (\w+)/.exec(said)?.[1];
 	assert.ok(id, said);
+	assert.match(said, /\nclaude-opus-5-6 at medium effort on claude\/personal, held by: classifier\. Rule Fit: /);
 	assert.deepEqual(await waitingPings(store), []);
 	answers("three tickets wait on max");
 	assert.deepEqual(await pinged(store), [`[delegate ${id}] three tickets wait on max`]);
@@ -130,7 +133,7 @@ test("a background delegate that fails says so in its ping; one with no task is 
 test("without background, delegate answers in the turn and posts no ping", async () => {
 	const { store, delegate } = setUp();
 	answers("the answer");
-	assert.equal(await delegate({ task: "x" }), "the answer");
+	assert.match(await delegate({ task: "x" }), /^claude-opus-5-6 at medium effort on claude\/personal, held by: classifier\. Rule Fit: [^]*\n\nthe answer$/);
 	assert.deepEqual(await waitingPings(store), []);
 });
 
