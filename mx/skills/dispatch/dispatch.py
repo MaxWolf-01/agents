@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import hashlib
 import io
 import json
@@ -123,9 +124,11 @@ FULL = 3  # dispatch-ctl's exit for a machine with every slot held
 def main(argv: Sequence[str]) -> int:
     sys.stdout.reconfigure(line_buffering=True)
     command, args = (argv[0] if argv else ""), list(argv[1:])
+    clock = FileClock(os.environ["DISPATCH_CLOCK"]) if os.environ.get("DISPATCH_CLOCK") else CLOCK
     commands: dict[str, Callable[[list[str]], int]] = {
-        "claim": claim, "push": push, "prompt": prompt, "ctl": ctl, "wait": wait, "fetch": fetch,
-        "review": review, "accept": accept, "ps": ps, "attach": attach, "peek": peek}
+        "claim": claim, "push": push, "prompt": prompt, "ctl": functools.partial(ctl, clock=clock),
+        "wait": functools.partial(wait, clock=clock), "fetch": fetch, "review": review, "accept": accept,
+        "ps": functools.partial(ps, clock=clock), "attach": attach, "peek": peek}
     if command in ("", "-h", "--help"):
         print(__doc__.strip())
         return 0
@@ -140,6 +143,46 @@ def main(argv: Sequence[str]) -> int:
         if died.said:
             print(f"dispatch: {died.said}", file=sys.stderr)
         return 1
+
+
+class Clock:
+    """The time dispatch's loops read and wait on: the machine's."""
+
+    def now(self) -> float:
+        return time.time()
+
+    def wait_until(self, deadline: float, stop: threading.Event | None = None, what: str = "") -> bool:
+        """Returns at <deadline>, or once <stop> is set, which it says; <what> names the wait."""
+        left = max(0.0, deadline - self.now())
+        if stop is None:
+            time.sleep(left)
+            return False
+        return stop.wait(left)
+
+
+CLOCK = Clock()
+
+
+class FileClock(Clock):
+    """A check's stand-in, which DISPATCH_CLOCK names: the epoch second the file <path> holds, which
+    only the check moves. Each wait is a line of <path>.waits, its deadline and what it is for, so
+    the check sees it begin."""
+
+    def __init__(self, path: str) -> None:
+        self.path = Path(path)
+
+    def now(self) -> float:
+        return float(self.path.read_text())
+
+    def wait_until(self, deadline: float, stop: threading.Event | None = None, what: str = "") -> bool:
+        with open(f"{self.path}.waits", "a") as waits:
+            waits.write(f"{deadline:.0f}\t{what}\n")
+        stop = stop or threading.Event()
+        # Nothing says when the stand-in moves.
+        while self.now() < deadline:
+            if stop.wait(0.05):
+                return True
+        return stop.is_set()
 
 
 class Died(Exception):
@@ -200,7 +243,7 @@ def push(args: list[str]) -> int:
     return 0 if ok else 1
 
 
-def ctl(args: list[str]) -> int:
+def ctl(args: list[str], clock: Clock = CLOCK) -> int:
     if args[:1] in ([], ["-h"], ["--help"]):
         os.execvp("bash", ["bash", str(CTL), "--help"])
     # Absolute before locate moves to the worktree root.
@@ -255,9 +298,9 @@ def ctl(args: list[str]) -> int:
     if host == "local":
         raise Died(f"--host takes this machine by its name, {SELF}, as it takes any other")
     if sub == "spawn":
-        return spawn(here, host, (account, needs) if placing else None, setup, runner, args)
+        return spawn(here, host, (account, needs) if placing else None, setup, runner, args, clock)
     if sub == "resume":
-        return resume(here, host, setup, runner, args)
+        return resume(here, host, setup, runner, args, clock)
     if sub == "cleanup":
         # Staged, so a host that lost its scratch dir with the run can still forget it.
         stage(here, host, setup)
@@ -269,7 +312,8 @@ def ctl(args: list[str]) -> int:
     return forward(here, host, args)
 
 
-def spawn(here: Here, host: str, placed: tuple[str, list[str]] | None, setup: str, runner: str, args: list[str]) -> int:
+def spawn(here: Here, host: str, placed: tuple[str, list[str]] | None, setup: str, runner: str, args: list[str],
+          clock: Clock = CLOCK) -> int:
     """The ticket's branches cut from this branch's current tip, pushed to a remote host, its round
     carried there and its worker started: on <host>, or where `hosts place` puts it on <placed>'s
     account and needs."""
@@ -294,10 +338,10 @@ def spawn(here: Here, host: str, placed: tuple[str, list[str]] | None, setup: st
         return rc
 
     where = f"any machine {name} may go to" if placed else f"the machine of {host}"
-    return in_a_slot(where, (lambda: place_spawn(name, *placed)) if placed else (lambda: [host]), on)
+    return in_a_slot(where, (lambda: place_spawn(name, *placed)) if placed else (lambda: [host]), on, clock)
 
 
-def resume(here: Here, host: str, setup: str, runner: str, args: list[str]) -> int:
+def resume(here: Here, host: str, setup: str, runner: str, args: list[str], clock: Clock = CLOCK) -> int:
     """The run's conversation on the message: the last round fetched and its report imported
     before the worker can replace it, so the context staged carries it, and a ticket in `review`
     claimed again."""
@@ -316,20 +360,24 @@ def resume(here: Here, host: str, setup: str, runner: str, args: list[str]) -> i
             not tracker_ran("set", name, "status=claimed", "--message", f"claim {name}"):
         raise Died()
     return in_a_slot(f"the machine of {host}", lambda: [host],
-                     lambda candidate: carried(here, candidate, "resume", name, "", runner, args))
+                     lambda candidate: carried(here, candidate, "resume", name, "", runner, args), clock)
 
 
-def in_a_slot(where: str, candidates: Callable[[], list[str]], attempt: Callable[[str], int]) -> int:
+SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all full
+
+
+def in_a_slot(where: str, candidates: Callable[[], list[str]], attempt: Callable[[str], int],
+              clock: Clock = CLOCK) -> int:
     """<attempt> on each candidate until one is not a machine full (exit 3); once every one is, the
-    candidates are asked again after DISPATCH_SLOT_WAIT seconds, 60 unless set: a seam for the
-    checks, which wait a second, rather than a dispatcher's setting."""
+    candidates are asked again SLOT_WAIT seconds later on <clock>."""
     while True:
         for candidate in candidates():
             if (rc := attempt(candidate)) != FULL:
                 return rc
-        pause = os.environ.get("DISPATCH_SLOT_WAIT") or "60"
-        say(f"no slot free on {where}; looking again in {pause}s")
-        time.sleep(float(pause))
+        # Read before it is said, so a check that heard it can move its clock past it.
+        deadline = clock.now() + SLOT_WAIT
+        say(f"no slot free on {where}; looking again in {SLOT_WAIT}s")
+        clock.wait_until(deadline, what="slot")
 
 
 def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, runner: str, args: list[str]) -> int:
@@ -378,15 +426,16 @@ def place_spawn(name: str, account: str, needs: list[str]) -> list[str]:
     raise Died(f"`hosts place` failed, so no host was chosen for {name}")
 
 
-def wait(args: list[str]) -> int:
+def wait(args: list[str], clock: Clock = CLOCK) -> int:
     here = locate()
     host = ticket_host(here, args[0])
     for attempt in range(1, 9):
         rc = on_host(host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "wait", *args).returncode
         if rc != SSH_LOST:  # a lost connection is retried for two minutes
             return rc
+        deadline = clock.now() + 15
         say(f"no connection to {host} (attempt {attempt} of 8); retrying in 15s")
-        time.sleep(15)
+        clock.wait_until(deadline, what="retry")
     raise Died(f"{host} unreachable for two minutes; probe it when it is back and arm a new wait")
 
 
@@ -1424,7 +1473,7 @@ def draw_board(here: Here) -> None:
 # ---- ps, attach and peek; dispatch-ps is the part that runs on each host ----
 
 
-def ps(args: list[str]) -> int:
+def ps(args: list[str], clock: Clock = CLOCK) -> int:
     """A row per worker, then a count per state; what went unread is an `unreachable`,
     `unreadable` or `incomplete` row. In color on a terminal or with --color, unless NO_COLOR."""
     color = sys.stdout.isatty()
@@ -1433,7 +1482,7 @@ def ps(args: list[str]) -> int:
             raise Died("ps takes --color and --follow and nothing else")
     color = (color or "--color" in args) and not os.environ.get("NO_COLOR")
     if "--follow" in args:
-        follow(color)
+        follow(color, clock)
     rows, missing = gather()
     print(table(rows, measure()[0], color))
     return 1 if missing else 0
@@ -1629,13 +1678,14 @@ def fit(out: str, rows: Sequence[str], cols: int, lines: int, color: bool) -> st
     return "\n".join([*drawn[:lines - 3], f"({len(drawn) - lines + 1} more rows than the screen holds)", *drawn[-2:]])
 
 
-def follow(color: bool) -> None:
-    """ps --follow: a dispatch-ps --follow connection per host, the table redrawn every second from
-    each host's latest frame, its ages counted on from its arrival. The host list is reread every
-    30s. Ends on Ctrl-C."""
+def follow(color: bool, clock: Clock) -> None:
+    """ps --follow: a dispatch-ps --follow connection per host, the table redrawn as each host's
+    frame arrives and every second, each frame's ages counted on from its arrival. The host list is
+    reread every 30s. Ends on Ctrl-C."""
     targets, rows, _ = fleet_hosts()
     frames: dict[str, tuple[int, list[str]]] = {}
     followers: dict[str, Follower] = {}
+    arrived = threading.Event()
 
     def stop(*_: object) -> None:
         raise SystemExit(0)
@@ -1643,18 +1693,19 @@ def follow(color: bool) -> None:
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
     try:
-        follow_fleet(targets, rows, followers, frames)
+        follow_fleet(targets, rows, followers, frames, clock, arrived)
         sys.stdout.write("\033[H\033[2J")
-        shown, asked = None, time.monotonic()
+        shown, asked = None, clock.now()
         while True:
-            if time.monotonic() - asked >= 30:
+            arrived.clear()
+            now = clock.now()
+            if now - asked >= 30:
                 # A failed read keeps the hosts there rather than ending the follow.
                 with contextlib.suppress(Died), contextlib.redirect_stderr(io.StringIO()):
                     targets, rows, _ = fleet_hosts()
-                follow_fleet(targets, rows, followers, frames)
-                asked = time.monotonic()
+                follow_fleet(targets, rows, followers, frames, clock, arrived)
+                asked = now
             cols, lines = measure()
-            now = int(time.time())
             drawing = list(rows)
             for host in targets:
                 if host not in frames:
@@ -1665,22 +1716,22 @@ def follow(color: bool) -> None:
                     cells = line.split("\t")
                     for at in (4, 5):  # age and idle, counted on from the frame's arrival
                         if len(cells) > at and re.fullmatch(r"[0-9]+", cells[at]):
-                            cells[at] = str(int(cells[at]) + now - stamp)
+                            cells[at] = str(int(cells[at]) + int(now) - stamp)
                     drawing.append("\t".join(cells))
-            out = fit(table(drawing, cols, color), drawing, cols, lines, color)
+            drawn = fit(table(drawing, cols, color), drawing, cols, lines, color)
             # Drawn over the last frame, each line cleared to its end, so it does not flicker.
-            if out != shown:
-                sys.stdout.write("\033[H" + out.replace("\n", "\033[K\n") + "\033[K\033[J")
+            if drawn != shown:
+                sys.stdout.write("\033[H" + drawn.replace("\n", "\033[K\n") + "\033[K\033[J")
                 sys.stdout.flush()
-            shown = out
-            time.sleep(1)
+            shown = drawn
+            clock.wait_until(int(now) + 1, arrived, "redraw")
     finally:
         for one in followers.values():
             one.stop()
 
 
 def follow_fleet(targets: list[str], rows: list[str], followers: dict[str, Follower],
-                 frames: dict[str, tuple[int, list[str]]]) -> None:
+                 frames: dict[str, tuple[int, list[str]]], clock: Clock, arrived: threading.Event) -> None:
     """A follower for each host in <targets> that has none, and the one of each host that left
     stopped. A register that failed (its `incomplete` row is in <rows>) has left no host."""
     if not rows:
@@ -1689,15 +1740,26 @@ def follow_fleet(targets: list[str], rows: list[str], followers: dict[str, Follo
             frames.pop(host, None)
     for host in targets:
         if host not in followers:
-            followers[host] = Follower(host, frames)
+            followers[host] = Follower(host, frames, clock, arrived)
+
+
+def backoff(delay: int | None, held: float) -> int:
+    """The wait before a host's next connection, after a wait of <delay> (None before the first)
+    and a connection that held <held> seconds: doubling from 2 up to 60, and 2 again once one held
+    a minute."""
+    if delay is None or held >= 60:
+        return 2
+    return delay * 2 if delay < 30 else 60
 
 
 class Follower:
     """One host's connection, opened again with backoff each time it drops; its latest frame is
-    `frames[host]`, stamped with the second it arrived, replaced whole so a draw never reads half."""
+    `frames[host]`, stamped with the second it arrived, replaced whole so a draw never reads half,
+    and <arrived> set once it is."""
 
-    def __init__(self, host: str, frames: dict[str, tuple[int, list[str]]]) -> None:
-        self.host, self.frames = host, frames
+    def __init__(self, host: str, frames: dict[str, tuple[int, list[str]]], clock: Clock,
+                 arrived: threading.Event) -> None:
+        self.host, self.frames, self.clock, self.arrived = host, frames, clock, arrived
         self.stopped = threading.Event()
         self.connection: subprocess.Popen | None = None
         self.thread = threading.Thread(target=self.follow, daemon=True)
@@ -1708,9 +1770,9 @@ class Follower:
         command = ["bash", "-s", STATE_ROOT, "--follow"]
         if not is_here(self.host):
             command = ["ssh", *SSH_OPTIONS, self.host, remote_line(command)]
-        delay = 2
+        delay = None
         while not self.stopped.is_set():
-            opened = time.monotonic()
+            opened = self.clock.now()
             with open(SKILL / "dispatch-ps") as script:
                 self.connection = subprocess.Popen(command, stdin=script, stdout=subprocess.PIPE, text=True, env=env)
             kept: list[str] = []
@@ -1724,17 +1786,17 @@ class Follower:
                 else:
                     kept.append(line)
             rc = self.connection.wait()
+            ended = self.clock.now()
             if self.stopped.is_set():
                 return
             self.publish([unanswered(self.host, rc)])
-            if time.monotonic() - opened >= 60:
-                delay = 2
-            if self.stopped.wait(delay):
+            delay = backoff(delay, ended - opened)
+            if self.clock.wait_until(ended + delay, self.stopped, f"backoff {self.host}"):
                 return
-            delay = delay * 2 if delay < 30 else 60
 
     def publish(self, rows: list[str]) -> None:
-        self.frames[self.host] = (int(time.time()), rows)
+        self.frames[self.host] = (int(self.clock.now()), rows)
+        self.arrived.set()
 
     def stop(self) -> None:
         self.stopped.set()
