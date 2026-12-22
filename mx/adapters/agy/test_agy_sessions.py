@@ -30,9 +30,10 @@ RUNS_HOOKS = 'exec -a agy bash -c \'while IFS= read -r line; do sh -c "$line"; e
 class Agy:
     """A running agy, which hands its hooks and its status line what they are for."""
 
-    def __init__(self, cwd: Path, *args: str):
+    def __init__(self, cwd: Path, *args: str, holds: tuple[int, ...] = ()):
         self.cwd, self.payload = cwd, cwd.parent / f"payload-{os.urandom(4).hex()}"
-        self.process = subprocess.Popen(["bash", "-c", RUNS_HOOKS, "bash", *args], cwd=MX, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.process = subprocess.Popen(["bash", "-c", RUNS_HOOKS, "bash", *args], cwd=MX, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                        pass_fds=holds)
 
     def runs(self, command: str, given: dict) -> list[str]:
         """What it printed, line by line."""
@@ -74,8 +75,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def start(home: Path) -> Iterator[Callable[..., Agy]]:
     started: list[Agy] = []
 
-    def one(*args: str) -> Agy:
-        started.append(Agy(home / "lamp", *args))
+    def one(*args: str, holds: tuple[int, ...] = ()) -> Agy:
+        started.append(Agy(home / "lamp", *args, holds=holds))
         return started[-1]
     yield one
     for agy in started:
@@ -146,6 +147,18 @@ def test_a_session_left_by_a_clear_no_longer_runs(start: Callable[..., Agy]) -> 
     agy = start()
     agy.hook("PreInvocation")
     agy.status("idle", SECOND)
+    assert states() == {SECOND: "idle"}
+
+
+def test_a_session_left_by_a_clear_stays_left_when_a_command_it_started_ends(home: Path, start: Callable[..., Agy]) -> None:
+    """agy gives the left conversation a turn then, whose hooks run as any turn's; the process has the new one's lock open."""
+    presence = home / ".gemini" / "antigravity-cli" / "presence"
+    presence.mkdir(parents=True)
+    with (presence / f"{SECOND}.lock").open("w") as lock:
+        agy = start(holds=(lock.fileno(),))
+    agy.status("idle", SECOND)
+    agy.hook("PreInvocation")
+    agy.hook("Stop", fullyIdle=True)
     assert states() == {SECOND: "idle"}
 
 
