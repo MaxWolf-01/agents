@@ -8,7 +8,7 @@ AGY_HOOKS := mx/hooks.json
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
 
-.PHONY: install check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit
+.PHONY: install check test test-affected test-contained test-full-path coverage version release-patch release-minor release-major release-commit
 
 # Puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
 install:
@@ -133,6 +133,12 @@ test-affected:
 	! echo "$$tests" | grep -qE '^(mx/cli|tools)/.*\.ts$$' || full="$$full $(CLI_FULL_PATH)"; \
 	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""; \
 	exit $$s
+
+# The fast checks in the test files TESTS names on the command line that touch nothing outside the checkout, which
+# leaves out the user_systemd ones too: what a retro's probes run (mx/skills/retro/probe.py).
+test-contained:
+	$(if $(filter command line,$(origin TESTS)),,$(error test-contained takes TESTS="<test file>..."))
+	@$(PYTEST) -q -rfE --tb=short -m 'not full_path and not user_systemd' $(TESTS)
 
 # The fast suite's line and branch coverage of mx's Python, against .coveragerc. The scripts the tests start run in
 # environments `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py
