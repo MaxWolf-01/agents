@@ -13,12 +13,13 @@ from operation_status import statuses
 from transcripts import loaded
 
 ADAPTER_DEFINES = (
-    "owns_line", "home", "homes", "recorded", "registry", "live", "background", "title", "transcript_of", "resume",
+    "owns_line", "home", "homes", "recorded", "registry", "registered", "background", "title", "transcript_of", "resume",
 )
 
-# What a running session is doing: a turn, something it started in the background with its turn over, waiting on the user
-# in its terminal, or nothing.
-State = Literal["busy", "background", "waiting", "idle"]
+# What a running session is doing: starting up, before it takes a prompt; a turn; something it started in the background
+# with its turn over; waiting on the user in its terminal; or nothing. One whose registry cannot tell the second from the
+# third says `busy` for both, and its transcript tells them apart (`front_end.Reading.ended`).
+State = Literal["starting", "busy", "background", "waiting", "idle"]
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,11 @@ class LiveSession:
     # Where its registry says neither, `placed` reads them off the process.
     cwd: Path | None = None
     pane: str | None = None  # its tmux pane, as `%N`; empty outside tmux
+    changed: float | None = None  # when its state last did, in seconds since the epoch, where the registry says
+    began: str = ""  # when its process started, as `began` gives it; empty where the registry does not say
+    since: float | None = None  # the same in seconds since the epoch, where the registry says
+    interactive: bool = True  # whether someone can type into it
+    waiting_for: str = ""  # what it waits on in its terminal, in the base harness's words
 
     @property
     def status(self) -> dict | None:
@@ -88,7 +94,13 @@ def registries() -> list[Path]:
 
 
 def live_sessions() -> list[LiveSession]:
-    return [session for adapter, home in session_homes() for session in adapter.live(home)]
+    return [session for adapter, home in session_homes() for session in adapter.registered(home) if runs(session)]
+
+
+def runs(session: LiveSession) -> bool:
+    """Whether the process a registry entry names runs, and is the one it was written of."""
+    now = began(session.pid)
+    return now is not None and session.began in ("", now)
 
 
 def background_sessions(live: list[LiveSession]) -> list[tuple[str, BackgroundSession]]:

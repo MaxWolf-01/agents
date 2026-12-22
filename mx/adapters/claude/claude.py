@@ -3,6 +3,8 @@
 import os
 from pathlib import Path
 
+from looks import looked
+
 HOLDS = ("CLAUDE_CONFIG_DIR", '.claude"', "~/.claude")
 MODELS: tuple[str, ...] = ()  # none of its own: it is the default for every model no other adapter claims
 # Files of Claude Code's outside this directory, where Claude Code looks for them.
@@ -16,4 +18,6 @@ def home() -> Path:
 
 def homes() -> list[Path]:
     """This profile's directory, then every profile's on this host."""
+    for holds in ("projects", "sessions"):  # one that holds neither yet, as a lock directory, is heard of once it does
+        looked(home().parent, f".claude*/{holds}")
     return [home(), *sorted(d for d in home().parent.glob(".claude*") if d.is_dir())]

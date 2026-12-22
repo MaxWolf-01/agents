@@ -129,7 +129,7 @@ def named_account() -> str:
 
 
 def on_the_hub() -> bool:
-    return False
+    return True
 
 
 def plugin_data() -> Path | None:

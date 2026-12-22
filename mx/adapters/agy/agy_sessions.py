@@ -5,7 +5,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from agy import LOG, about, agy_directory, conversation_of, loaded_json
-from base_harness import BackgroundSession, LiveSession, Session, began
+from base_harness import BackgroundSession, LiveSession, Session
+from looks import globbed, looked
 
 HOLDS = ("conversation_summaries", "--conversation", "agent_state", "fullyIdle")
 
@@ -22,13 +23,17 @@ def recorded(home: Path) -> Iterator[Session]:
             yield Session(session, home, transcript, resume(session))
 
 
-def live(home: Path) -> Iterator[LiveSession]:
-    for path in sorted(registry(home).glob("*.json")):
-        entry = loaded_json(path)
-        if entry and began(pid := int(path.stem)) == entry["began"]:
-            where = loaded_json(about(home, entry["session"])).get("cwd")
-            yield LiveSession(entry["session"], home, resume(entry["session"]), pid=pid, name="", state=entry["state"], updated=entry["updated"],
-                              cwd=Path(where) if where else None)
+def registered(home: Path) -> Iterator[LiveSession]:
+    for path in sorted(globbed(registry(home), "*.json")):
+        looked(path)
+        if not (entry := loaded_json(path)):
+            continue
+        session = entry["session"]
+        looked(about(home, session))
+        known = loaded_json(about(home, session))
+        yield LiveSession(session, home, resume(session), pid=int(path.stem), name="", state=entry["state"], updated=entry["updated"],
+                          cwd=Path(known["cwd"]) if known.get("cwd") else None, changed=entry["updated"], began=entry["began"],
+                          interactive=known.get("interactive", True))
 
 
 def background(live: set[int]) -> list[BackgroundSession]:

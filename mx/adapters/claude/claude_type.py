@@ -16,7 +16,7 @@ from pathlib import Path
 
 from base_harness import NotTaken, above, began
 from claude import homes
-from claude_sessions import pane_of, registered
+from claude_sessions import pane_of, registry_entries
 
 # What the live hook never needs is imported as it is used.
 
@@ -235,7 +235,8 @@ def prompt_box(shown: str) -> list[str] | None:
 
 def processes() -> list[dict]:
     """Every running process's entry in Claude Code's registry."""
-    return [entry for home in dict.fromkeys(homes()) for entry in registered(home)]
+    return [entry for home in dict.fromkeys(homes()) for entry in registry_entries(home)
+            if runs(int(entry["pid"]), str(entry.get("procStart") or "") or None)]
 
 
 def runs(pid: int, started: str | None) -> bool:

@@ -1,0 +1,166 @@
+"""What a front end shows of an Antigravity session, and the command lines it starts and resumes one with
+(`front_end.py`)."""
+
+import os
+import shlex
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
+
+import agy
+import agy_sessions
+from agy_transcript import transcript_of
+from front_end import Indexed, Reading
+from looks import globbed, looked, stamp
+from transcripts import loaded
+
+NAME = "Antigravity"
+MODELS = ("gemini-4-neon", "gemini-4-carbon")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MODES = ("accept-edits", "auto", "plan")
+"""As agy 1.6.2's --help lists them; `agy models` names every model an account has."""
+FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
+ACCOUNTS = False
+NAMES_ITS_SESSIONS = True
+TYPED_INTO = False
+MOVES = False
+RELOAD = ""
+
+
+def owns_transcript(path: Path) -> bool:
+    return path.name == agy.LOG.name
+
+
+def is_home(home: Path) -> bool:
+    return home.resolve() == agy.home().resolve()
+
+
+def homes_in(root: Path) -> list[Path]:
+    return []
+
+
+def label(home: Path) -> str:
+    return "agy"
+
+
+def home_of(transcript: Path) -> Path:
+    return agy.home()
+
+
+listed: dict[Path, tuple[tuple, dict[str, list[Path]]]] = {}
+"""The transcripts of a home by session, with those that were there and the subagents left out when they were looked for."""
+
+
+def transcripts(home: Path) -> dict[str, list[Path]]:
+    there = tuple(path for path in (d / agy.LOG for d in globbed(agy.agy_directory() / "brain", "*/")) if stamp(path))
+    subagents = {session for session, parent in kept("parent_conversation_id").items() if parent}
+    if home not in listed or listed[home][0] != (there, subagents):
+        listed[home] = (there, subagents), {s: [p] for p in there if (s := agy.conversation_of(p)) not in subagents}
+    return listed[home][1]
+
+
+def written(home: Path, session: str) -> list[Path]:
+    return [path] if (path := transcript_of(home, session)) else []
+
+
+rows: dict[str, tuple[tuple, dict[str, str]]] = {}
+"""Each column `kept` read of agy's database, with the stamps of its files then."""
+
+
+def kept(column: str) -> dict[str, str]:
+    """Each conversation's `column`. A write goes to the file beside the database first (`-wal`)."""
+    database = agy.agy_directory() / "conversation_summaries.db"
+    at = stamp(database), stamp(f"{database}-wal")
+    if column not in rows or rows[column][0] != at:
+        rows[column] = at, dict(agy_sessions.summaries(column))
+    return rows[column][1]
+
+
+prompts: dict[Path, tuple[int, float | None]] = {}
+"""How far each transcript was read, to a whole line, and its last prompt by then."""
+
+
+def reading(path: Path) -> Reading | None:
+    looked(path)
+    try:
+        size = path.stat().st_size
+    except OSError:
+        prompts.pop(path, None)
+        return None
+    upto, prompted = prompts.get(path, (0, None))
+    if size < upto:  # rewritten, not grown
+        upto, prompted = 0, None
+    with path.open("rb") as f:
+        f.seek(upto)
+        added = f.read(size - upto)
+    whole = added[:added.rfind(b"\n") + 1]
+    for line in loaded(raw for raw in whole.splitlines() if b"USER_INPUT" in raw):
+        if line.get("type") == "USER_INPUT":
+            prompted = datetime.fromisoformat(line["created_at"]).timestamp()
+    prompts[path] = upto + len(whole), prompted
+    return Reading(title=kept("title").get(agy.conversation_of(path)) or "", prompted=prompted)
+
+
+def indexed(path: Path, st: os.stat_result, held: Indexed) -> Indexed:
+    cwd, person = started_in(path)
+    return Indexed(st.st_size, st.st_mtime_ns, st.st_size, None, kept("title").get(agy.conversation_of(path)), cwd or None, person)
+
+
+def started_in(transcript: Path) -> tuple[str, bool]:
+    looked(known := agy.about(agy.home(), agy.conversation_of(transcript)))
+    said = agy.loaded_json(known)
+    return said.get("cwd", ""), bool(said.get("interactive"))
+
+
+def ran_with(transcript: Path) -> dict[str, str]:
+    """Nothing: agy records neither, and resumes a conversation on what its own settings say."""
+    return {}
+
+
+def branch_of(transcript: Path) -> str:
+    return ""
+
+
+def turns_ended(lines: bytes) -> int:
+    return 0
+
+
+def bring(transcript: Path, home: Path) -> Path:
+    raise NotImplementedError("an Antigravity session is not moved (MOVES)")
+
+
+def flags(picked: dict[str, str]) -> list[str]:
+    return [a for k, flag in FLAGS.items() if picked.get(k) for a in (flag, picked[k])]
+
+
+def started(session: str, home: Path, picked: dict[str, str], prompt: str) -> str:
+    """agy gives the conversation an id of its own, at its first prompt."""
+    return shlex.join(["agy", *flags(picked), "--prompt-interactive", prompt])
+
+
+def resumed(session: str, home: Path, picked: dict[str, str]) -> str:
+    return shlex.join([*agy_sessions.resume(session).split(), *flags(picked)])
+
+
+def forked(session: str, source: str, home: Path, picked: dict[str, str]) -> str:
+    raise NotImplementedError("an Antigravity session is not copied, so none is forked from a copy")
+
+
+def resume_in_a_shell(session: str, home: Path | None) -> str:
+    return agy_sessions.resume(session)
+
+
+def unreleased(session: str, home: Path, released: str) -> str:
+    return ""
+
+
+def plugin_file(path: str) -> Iterator[tuple[tuple[int, ...], Path]]:
+    return iter(())
+
+
+def plugin_installed(home: Path) -> str | None:
+    return None
+
+
+def plugin_loaded(home: Path, session: str) -> str | None:
+    return None

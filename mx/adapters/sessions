@@ -10,7 +10,7 @@ Every command that answers prints JSON.
 `list`, one object per session (`harness` is the adapter's directory under mx/adapters; a session in the background has
 no pid and no pane, and its state is in its base harness's own word):
 
-    [{"harness": "str", "id": "str", "name": "str", "state": "busy|background|waiting|idle", "cwd": "str|null", "pid": "int|null", "pane": "%N|null", "background": "bool", "status": "object|null"}]
+    [{"harness": "str", "id": "str", "name": "str", "state": "starting|busy|background|waiting|idle", "cwd": "str|null", "pid": "int|null", "pane": "%N|null", "background": "bool", "status": "object|null"}]
 
 `status` is what the session's status line last said of its context use and its plan's limits, in the shape
 `keep_status` in operation_status.py has; null where none has run, and for every session

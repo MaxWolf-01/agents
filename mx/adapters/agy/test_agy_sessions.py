@@ -9,11 +9,13 @@ import sqlite3
 import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 import base_harness
+import front_end
 import retro_collect
 
 HERE = Path(__file__).resolve().parent
@@ -260,3 +262,73 @@ def test_a_directory_agy_was_never_trusted_in_may_hold_the_prompt(home: Path, se
     if settings:
         (own / "settings.json").write_text(settings.replace("HOME", str(home)))
     assert ("trust dialog" in base_harness.interactive("x", home / "lamp", "", "gemini-4-neon").warning) == warned
+
+
+def test_a_running_session_says_where_it_runs_and_whether_someone_sits_at_it(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TMUX_PANE", "%7")
+    sat_at, printed = start(), start("-p", "hi")
+    sat_at.hook("PreInvocation")
+    printed.hook("PreInvocation", SECOND)
+    found = {s.id: s for s in map(base_harness.placed, base_harness.live_sessions())}
+    assert {i: (s.pane, s.cwd, s.interactive) for i, s in found.items()} == {
+        FIRST: ("%7", home / "lamp", True), SECOND: ("%7", home / "lamp", False)}
+
+
+def test_a_front_end_is_told_a_sessions_title_its_last_prompt_and_where_it_ran(home: Path, start: Callable[..., Agy]) -> None:
+    transcript = conversation(home, FIRST, "Mend the lamp")
+    conversation(home, SECOND, parent=FIRST)
+    start().hook("PreInvocation")
+    agy = front_end.of(transcript)
+    [place] = [h for h in front_end.homes() if agy is front_end.at(h)]
+    assert agy.transcripts(place) == {FIRST: [transcript]}
+    assert agy.transcripts(place) is agy.transcripts(place)
+    assert front_end.written(FIRST) == [transcript]
+    asked = [json.loads(line)["created_at"] for line in transcript.read_text().splitlines() if '"USER_INPUT"' in line]
+    found = agy.reading(transcript)
+    assert (found.title, found.prompted) == ("Mend the lamp", datetime.fromisoformat(asked[-1]).timestamp())
+    with transcript.open("a") as f:
+        f.write(json.dumps({"type": "USER_INPUT", "created_at": "2036-01-01T00:00:00Z"}) + "\n" + '{"type": "USER_INPUT", "cre')
+    assert agy.reading(transcript).prompted == datetime(2036, 1, 1, tzinfo=UTC).timestamp()
+    listed = agy.indexed(transcript, transcript.stat(), front_end.Indexed())
+    assert (listed.title, listed.cwd, listed.person) == ("Mend the lamp", str(home / "lamp"), True)
+    assert (agy.ran_with(transcript), agy.branch_of(transcript), agy.turns_ended(b""), agy.home_of(transcript)) == ({}, "", 0, place)
+    assert front_end.resume_line(FIRST) == f"cd {home / 'lamp'} && agy --conversation {FIRST}"
+    transcript.write_text("")
+    assert agy.reading(transcript).prompted is None
+    transcript.unlink()
+    assert agy.reading(transcript) is None
+
+
+def test_a_title_agy_gives_later_is_read(home: Path) -> None:
+    transcript = conversation(home, FIRST)
+    assert front_end.of(transcript).reading(transcript).title == ""
+    with closing(sqlite3.connect(home / ".gemini/antigravity-cli/conversation_summaries.db")) as database, database:
+        database.execute("UPDATE conversation_summaries SET title = 'Mend the lamp, and then the other one'")
+    assert front_end.of(transcript).reading(transcript).title == "Mend the lamp, and then the other one"
+
+
+def test_a_session_is_started_with_its_first_prompt_and_resumed_on_what_is_picked(home: Path) -> None:
+    agy, place = front_end.running("gemini-4-neon"), home / "state" / "mx"
+    picked = {"model": "gemini-4-neon", "effort": "", "mode": "plan"}
+    assert agy.started("", place, picked, "mend 'it'") == "agy --model gemini-4-neon --mode plan --prompt-interactive 'mend '\"'\"'it'\"'\"''"
+    assert front_end.own_home("gemini-4-neon") == place
+    place.mkdir(parents=True)
+    assert front_end.restore_line(FIRST, place, "/srv", ".gone.json") == f"cd /srv && agy --conversation {FIRST}"
+    assert (agy.homes_in(home), agy.label(place), agy.plugin_installed(place), agy.plugin_loaded(place, FIRST)) == ([], "agy", None, None)
+    for refused in (lambda: agy.bring(home, place), lambda: agy.forked("", FIRST, place, {})):
+        with pytest.raises(NotImplementedError):
+            refused()
+
+
+def test_the_running_sessions_are_listed_for_a_program_with_the_command_that_restores_each(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
+    agy = start()
+    agy.hook("PreInvocation")
+    listed = lambda *args: json.loads(subprocess.run([MX / "adapters" / "live-sessions", *args], capture_output=True, text=True, check=True).stdout)
+    [session] = listed()
+    assert {k: session[k] for k in ("id", "pid", "state", "restore")} == {
+        "id": FIRST, "pid": agy.process.pid, "state": "busy", "restore": f"cd {home / 'lamp'} && agy --conversation {FIRST}"}
+    assert listed("--here") == []
+    monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", SECOND)
+    assert listed("--here") == [{"id": SECOND}]
+    monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", FIRST)
+    assert listed("--here") == [session]
