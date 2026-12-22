@@ -37,6 +37,24 @@ Then walk the codebase, exploring freely rather than by checklist, and note wher
 - Where would a change that looks right from the one file an agent opened be wrong for the repo? The next contributor is an agent that sees only the files it opened, copies the nearest example and takes the shortest path that compiles, so both of two ways to do one task keep gaining callers, internals a caller can import become part of the interface, and lists kept in sync by hand drift apart. The candidate leaves one way, the easiest path.
 - ...
 
+The maxims of `/mx:codebase-design` ask more of a whole codebase and its history than of one diff.
+A question that meets no friction yields no candidate:
+
+- **Functional core, imperative shell**, **push I/O to the edges**, **no global mutable state**: which decisions can only be run with a disk, a network, a clock or a shared variable in place?
+- **Make illegal states unrepresentable**: which invariant do several modules each check, or several fix commits restore, that one type could hold?
+- **Parse, don't validate**, **transform data once at the boundary**: which input is checked, defaulted or reshaped again at a second depth?
+- **Composition over inheritance**: which base class can't change without its subclasses changing in the same commit?
+- **Make the change easy, then make the easy change**: which kind of change keeps coming back in the history and is hard every time? The refactor that would make the next one easy is the candidate.
+- **Errors never pass silently**, **crash safely**: which failure surfaced far from its cause, and what would a restart in the middle of the work corrupt or repeat?
+- **One owner per write domain**: which file, table or key do two modules or processes write, and what decides the outcome when both do?
+- **Event-based state transitions**: which state is overwritten in place where someone has needed to know how it got there, or to replay it?
+- **Wall-clock assumptions are unsafe**: what is correct only while a job runs on time?
+- **Rollouts are non-atomic**: which two parts upgrade separately and share a format only the newer one reads?
+- **Finish migrations completely**: which replacement stopped partway, with both ways live and callers on each?
+- **Design data before abstractions**: which layer exists to work around the shape of the data under it?
+- **Start with the dumbest solution**: which machinery serves a case the history never shows happening?
+- **Observability is a functional requirement**: which failure could be diagnosed only after someone added logging?
+
 The scan is done when every candidate carries:
 
 - **Files**: the files and modules involved
