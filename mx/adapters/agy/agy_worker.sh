@@ -20,26 +20,28 @@ harness_ready() {
 
 harness_env() { :; }
 
-# agy copies a plugin it installs into its config, whatever its version, so the path never says one.
+# agy keeps one copy of a plugin and an install replaces it, so a worker loads a copy of its own version's, which no
+# later install changes.
 harness_mx() {
-    local at
-    at=$(agy plugin list --json 2> /dev/null | jq -r '[.[] | select(.name == "mx")][0].path // empty' 2> /dev/null)
-    [ -d "$at" ] || { echo "\`agy plugin list --json\` names no mx here; \`agy plugin install <checkout of the agents repo>/mx\` installs it"; return 1; }
-    echo "$at"
+    local version at copy part
+    IFS=$'\t' read -r version at < <(agy plugin list --json 2> /dev/null | jq -r '.[] | select(.name == "mx") | [.version, .path] | @tsv' 2> /dev/null)
+    [ -d "${at:-}" ] || { echo "\`agy plugin list --json\` names no mx here; \`agy plugin install <checkout of the agents repo>/mx\` installs it"; return 1; }
+    copy=$(dirname "$here")/mx-agy/$version
+    if [ ! -d "$copy" ]; then
+        mkdir -p "${copy%/*}" && part=$(mktemp -d "$copy.XXXXXX") && cp -r "$at/." "$part" && mv "$part" "$copy" ||
+            { echo "could not copy $at to $copy"; return 1; }
+    fi
+    echo "$copy"
 }
 
-harness_mx_version() { jq -r '.version // empty' "$1/.antigravity-plugin/plugin.json" 2> /dev/null; }
-
-# agy has no update of a plugin, only another install over it, which takes a directory. Only a new
-# version is installed, as a running worker reads the one directory.
+# agy has no update of a plugin, only another install over it, which takes a directory.
 harness_update_mx() {
-    (
-        checkout=$(mktemp -d) && trap 'rm -rf "$checkout"' EXIT
-        run timeout 300 git clone -q --depth 1 https://github.com/MaxWolf-01/agents "$checkout" || exit 1
-        new=$(harness_mx_version "$checkout/mx")
-        [ -n "$new" ] || { echo "the released mx carries no manifest of agy's"; exit 1; }
-        had=$(harness_mx) && [ "$(harness_mx_version "$had")" = "$new" ] || run agy plugin install "$checkout/mx"
-    )
+    local checkout
+    checkout=$(mktemp -d)
+    run timeout 300 git clone -q --depth 1 https://github.com/MaxWolf-01/agents "$checkout" && run agy plugin install "$checkout/mx"
+    set -- $?
+    rm -rf "$checkout"
+    return "$1"
 }
 
 # agy comes from the host's packages, which a spawn does not change.

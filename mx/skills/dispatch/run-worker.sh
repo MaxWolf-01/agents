@@ -14,7 +14,7 @@
 # Env:
 #   DISPATCH_HARNESS          the base harness the worker runs on; required. Its
 #                             adapter's <harness>_worker.sh is what runs it
-#   DISPATCH_PERMISSION_MODE  the worker's permission mode, as its base harness names it
+#   DISPATCH_PERMISSION_MODE  the worker's permission mode, one `model-runs --permissions` takes
 #   DISPATCH_EFFORT           the worker's effort for every attempt; `medium` unless set
 #   DISPATCH_CPU_WEIGHT       the CPUWeight of each attempt's scope; 100, every worker's
 #                             equal share, unless set
@@ -121,7 +121,7 @@ handed_off() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.
 # nothing after starting, where a missing file would say it was never told about the log.
 version=$(harness_version)
 printf '%s runner: started %s on %s at %s effort with %s %s and mx %s (%s)\n' "$(date -u +%FT%TZ)" "$slug" \
-    "$model" "$effort" "$harness" "${version:-?}" "$(harness_mx_version "$plugin")" "$run_id" >> "$DISPATCH_WORKLOG"
+    "$model" "$effort" "$harness" "${version:-?}" "$(basename "$plugin")" "$run_id" >> "$DISPATCH_WORKLOG"
 # Said once, here: without that repo the worker has nowhere to commit a report, so every attempt
 # would end in `report=no` with nothing saying why.
 has_agent_repo=1

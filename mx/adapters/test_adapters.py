@@ -161,7 +161,7 @@ def test_the_hypervisors_extension_names_nothing_of_claude_codes() -> None:
 
 
 def test_dispatchs_scripts_on_a_worker_host_name_no_base_harness() -> None:
-    """Its command, a flag, path or variable of it, or a permission mode of Claude Code's."""
+    """Its command, a variable of it, or a permission mode of Claude Code's."""
     words = re.compile(rf"\b({'|'.join(NAMES)}|gemini|antigravity)\b|CLAUDE_|bypassPermissions", re.I)
     scripts = [MX / "skills" / "dispatch" / name for name in ("dispatch-ctl", "run-worker.sh")]
     assert {path.name: found for path in scripts if (found := sorted({m[0] for m in words.finditer(path.read_text())}))} == {}

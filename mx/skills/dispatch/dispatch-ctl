@@ -40,8 +40,8 @@
 # (`adapters/runs-on`), logged in; exit 1 says what it lacks.
 #
 # Env:
-#   DISPATCH_PERMISSION_MODE  the worker's permission mode, as its base
-#                             harness names it (default: its adapter's, by
+#   DISPATCH_PERMISSION_MODE  the worker's mode, as `model-runs --permissions`
+#                             takes it (default: its base harness's, by
 #                             whether ~/HOST.md is isolated)
 #   DISPATCH_EFFORT           the worker's effort (default medium; at a
 #                             resume, its last round's)
@@ -52,7 +52,7 @@
 set -u
 
 # State is plain text in this scratch dir: config (init), setup (--setup-cmd), stamp (the staged
-# version), mx-<harness> (the stamp its mx was last brought current at), manifest (name TAB run TAB
+# version), mx-<harness> (the stamp its mx update last ran at), manifest (name TAB run TAB
 # worktree TAB runner TAB effort TAB harness, a line per run), <run>.status and <run>.log (the
 # runner's), and per ticket the files `names` sets and runner-<slug>.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -105,7 +105,7 @@ names() {
 }
 
 # Sets `run_id`, `run_runner` (the runner that run was started with), `run_harness` (the base
-# harness it ran on, empty for a line from before the column) and `run_effort` (the effort it
+# harness it ran on, empty for a line from before the column, whose run was the default's) and `run_effort` (the effort it
 # ran at) from the newest manifest line for <name>; all empty when it never ran.
 current_run() {
     run_id= run_runner= run_effort= run_harness=
@@ -354,7 +354,7 @@ spawn() {
 
     ( flock 9; printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$run_id" "$worktree" "$runner" "$effort" "$harness" >> "$manifest" ) 9>>"$manifest.lock"
     hand_slot
-    echo "spawned $name  run=$run_id  model=$model  effort=$effort  $harness=${version:-?}  mx=$(harness_mx_version "$plugin_dir")"
+    echo "spawned $name  run=$run_id  model=$model  effort=$effort  $harness=${version:-?}  mx=${plugin_dir##*/}"
 }
 
 # A machine runs at most as many workers as its slots, whichever of its worker users runs them, and
@@ -395,18 +395,21 @@ use_harness() { # <model>
 }
 
 # Sets `plugin_dir`, the mx install the worker loads by path, as it reads no user settings:
-# DISPATCH_PLUGIN_DIR where set (the tests set it), else the one its base harness has, brought
-# current once per staging. Locked, as a wave spawns side by side.
+# DISPATCH_PLUGIN_DIR where set (the tests set it), else the one its base harness has, after an
+# update once per staging. Locked per user, whose one install every scratch dir's spawns share.
 find_plugin() {
     if [ -n "${DISPATCH_PLUGIN_DIR:-}" ]; then
         plugin_dir=$DISPATCH_PLUGIN_DIR
         [ -d "$plugin_dir" ] || die "no mx plugin for $name: DISPATCH_PLUGIN_DIR=$plugin_dir is no directory"
     else
-        ( flock 9
-          cmp -s "$here/stamp" "$here/mx-$harness" && exit
-          if harness_update_mx; then cp "$here/stamp" "$here/mx-$harness"
-          else echo "spawn: the mx update on $harness failed; $name runs on the mx this host has"; fi ) 9>>"$here/mx.lock" >&2
-        plugin_dir=$(harness_mx) || die "no mx plugin for $name: $plugin_dir"
+        plugin_dir=$( (
+            flock 9
+            if ! cmp -s "$here/stamp" "$here/mx-$harness"; then
+                harness_update_mx >&2 || echo "spawn: the mx update on $harness failed; $name runs on the mx this host has" >&2
+                cp "$here/stamp" "$here/mx-$harness"
+            fi
+            harness_mx
+        ) 9>>"$(dirname "$here")/mx-$harness.lock" ) || die "no mx plugin for $name: $plugin_dir"
     fi
 }
 
@@ -484,7 +487,8 @@ resume() {
     # The session id is the spawning harness's, so with no DISPATCH_RUNNER the run's runner resumes it,
     # and only a model of the base harness it ran on can.
     [ -n "${DISPATCH_RUNNER:-}" ] || runner=$run_runner
-    [ "${DISPATCH_HARNESS:-}" = "${run_harness:-${DISPATCH_HARNESS:-}}" ] ||
+    run_harness=${run_harness:-${DISPATCH_DEFAULT_HARNESS:-}}
+    [ "${DISPATCH_HARNESS:-}" = "$run_harness" ] ||
         die "$name ran on $run_harness, whose conversation $2 cannot resume; resume it on a model $run_harness runs, or spawn afresh"
     # Empty for a round started before the manifest recorded efforts: it ran at a spawn's default.
     effort=${effort:-$run_effort}

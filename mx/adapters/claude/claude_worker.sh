@@ -11,7 +11,8 @@ harness_ready() { :; }
 # What the runner's environment needs of this base harness's own, as assignments: the profile.
 harness_env() { echo "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }
 
-# Prints the directory of the mx install a worker loads, or why there is none, and fails.
+# Prints the directory of the mx install a worker loads, named by its version, or why there is none,
+# and fails.
 harness_mx() {
     local at
     at=$(claude plugin list --json 2> /dev/null |
@@ -20,10 +21,7 @@ harness_mx() {
     echo "$at"
 }
 
-# The version of the mx install in <dir>, which Claude Code names the directory by.
-harness_mx_version() { basename "$1"; }
-
-# Brings this host's mx current. A running worker keeps its version's directory.
+# Brings this host's mx current; a running worker keeps the directory of its version.
 harness_update_mx() { run claude plugin marketplace update MaxWolf-01 && run claude plugin update mx@MaxWolf-01; }
 
 # A stale claude resolves a model alias to an older model, and hosts running only print-mode workers

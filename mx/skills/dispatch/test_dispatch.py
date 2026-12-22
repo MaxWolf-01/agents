@@ -492,8 +492,8 @@ def spawn(toy: Path, staged: Path, slug: str, message: str, host: str | None = H
 
 
 def fake_remote(toy: Path, **extra: str) -> tuple[Path, dict[str, str]]:
-    """A remote host `agent@far` behind the fake ssh and scp, with a `claude` whose plugin update
-    fails as a host's may: its home, and the environment a command reaches it in."""
+    """A remote host `agent@far` behind the fake ssh and scp, with a `claude` that
+    fails whatever it is asked: its home, and the environment a command reaches it in."""
     remote = toy.parent / "remote"
     remote.mkdir()
     fakes = toy.parent / "fakes"
@@ -707,17 +707,27 @@ def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path
 def test_a_spawn_hands_the_runner_the_hosts_mx_install(toy: Path, staged: Path) -> None:
     """`unattended-launch`: a worker reads no user settings, so the mx its contract names skills from
     reaches it by path, and the path travels on the line the spawn types into the pane. The spawn
-    names the install it gave."""
+    names the install it gave: Claude Code's user-scope one, brought current first, and an update that fails is
+    said and leaves the worker the one there."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
         "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s with %s\\n' \"$slug\" \"${DISPATCH_PLUGIN_DIR:-unset}\""))
     run(toy, "claim", "warm-preset")
-    plugin = mx(toy.parent)
+    plugin, calls = mx(toy.parent), toy.parent / "bin" / "claude.calls"
+    env = environment(toy)
+    env.pop("DISPATCH_PLUGIN_DIR")
+    listed = json.dumps([{"id": "mx@MaxWolf-01", "scope": "project", "installPath": str(toy)},
+                         {"id": "mx@MaxWolf-01", "scope": "user", "installPath": str(plugin)}])
+    (toy.parent / "bin" / "claude").write_text(FAKE_CLAUDE.replace("CALLS", str(calls)).replace(
+        "esac", f"    plugin) case $2 in list) echo '{listed}' ;; update) exit 1 ;; esac ;;\nesac"))
 
-    said = spawn(toy, staged, "warm-preset", "Work it.\n")
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
     waited(toy)
 
     assert said.returncode == 0, said.stderr
+    assert [call for call in calls.read_text().splitlines() if call.startswith("plugin")] == [
+        "plugin marketplace update MaxWolf-01", "plugin update mx@MaxWolf-01", "plugin list --json"]
+    assert "the mx update on claude failed" in said.stderr, said.stderr
     assert f"mx={plugin.name}" in said.stdout, said.stdout
     assert f"stub: built warm-preset with {plugin}\n" in "".join(p.read_text() for p in state.glob("*.log"))
 
@@ -1555,7 +1565,7 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
     bin_dir = toy.parent / "bin"
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
         "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s on %s\\n' \"$slug\" \"${DISPATCH_HARNESS:-unset}\""))
-    env = environment(toy)
+    env = environment(toy, CLAUDE_CONFIG_DIR=str(toy.parent / "profile"))
     (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
     (bin_dir / "agy").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{bin_dir / "agy.calls"}"\n'
                                  '[ "$1" = --version ] && echo 1.5.29\nexit 0\n')
@@ -1569,6 +1579,7 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
     assert f"stub: built warm-preset on {harness}\n" in "".join(p.read_text() for p in state.glob("*.log"))
     if harness == "claude":
         claude_calls = (bin_dir / "claude.calls").read_text().splitlines()
+        assert f" -l CLAUDE_CONFIG_DIR={toy.parent / 'profile'} DISPATCH_HARNESS=claude " in said.stderr, said.stderr
         assert not (bin_dir / "agy.calls").exists(), (bin_dir / "agy.calls").read_text()
         assert "update" in claude_calls and "claude=2.1.283" in said.stdout, said.stdout
     else:
@@ -1579,15 +1590,20 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
 @pytest.mark.full_path
 def test_a_worker_on_agy_starts_where_there_is_no_claude_on_the_mx_agy_has(toy: Path, staged: Path) -> None:
     """agy's own mx is what the worker loads. The first spawn after a staging installs the released one, here from a
-    repo standing in for GitHub's, and a later round of that staging leaves it."""
+    repo standing in for GitHub's; a later round of that staging leaves it, and the next staging's install leaves what
+    a running worker loaded as it was."""
     home, bin_dir = toy.parent / "home", toy.parent / "bin"
     run(toy, "claim", "warm-preset")
     released = toy.parent / "released-agents"
-    (released / "mx" / ".antigravity-plugin").mkdir(parents=True)
-    (released / "mx" / ".antigravity-plugin" / "plugin.json").write_text('{"name": "mx", "version": "7.8.9"}')
+    (released / "mx").mkdir(parents=True)
     git(released, "init", "-q")
-    git(released, "add", "-A")
-    git(released, "commit", "-q", "-m", "mx v7.8.9")
+
+    def release(version: str) -> None:
+        (released / "mx" / "version").write_text(version)
+        git(released, "add", "-A")
+        git(released, "commit", "-q", "-m", f"mx v{version}")
+
+    release("7.8.9")
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
         "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s with %s\\n' \"$slug\" \"$DISPATCH_PLUGIN_DIR\""))
     env = environment(toy, GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1=f"url.file://{released}.insteadOf",
@@ -1603,8 +1619,8 @@ def test_a_worker_on_agy_starts_where_there_is_no_claude_on_the_mx_agy_has(toy: 
 printf '%s\\n' "$*" >> "{bin_dir}/agy.calls"
 case "$1 $2" in
     "--version ") echo 1.5.29 ;;
-    "plugin install") mkdir -p "{installed.parent}" && cp -r "$3" "{installed}" ;;
-    "plugin list") if [ -d "{installed}" ]; then echo '[{{"name": "mx", "path": "{installed}"}}]'; else echo '[]'; fi ;;
+    "plugin install") rm -rf "{installed}" && mkdir -p "{installed.parent}" && cp -r "$3" "{installed}" ;;
+    "plugin list") if [ -d "{installed}" ]; then echo "[{{\\"name\\": \\"mx\\", \\"version\\": \\"$(cat "{installed}/version")\\", \\"path\\": \\"{installed}\\"}}]"; else echo '[]'; fi ;;
 esac
 """)
     (bin_dir / "agy").chmod(0o755)
@@ -1613,19 +1629,30 @@ esac
 
     assert said.returncode == 0, said.stderr
     assert "agy=1.5.29  mx=7.8.9" in said.stdout, said.stdout
-    ran = waited(toy).with_suffix(".log")
-    assert ran.read_text() == f"stub: built warm-preset with {installed}\n"
-    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", text=True, check=True, env=env)
-    again = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
-                           cwd=toy, capture_output=True, text=True, env=env, timeout=180)
-    assert again.returncode == 0, again.stderr
-    assert sum("plugin install" in call for call in (bin_dir / "agy.calls").read_text().splitlines()) == 1
+    loaded = Path(waited(toy).with_suffix(".log").read_text().removeprefix("stub: built warm-preset with ").strip())
+    assert (loaded / "version").read_text() == "7.8.9"
+    release("7.9.0")
+
+    def again() -> str:
+        time.sleep(1)  # a run id is the second it started in
+        subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", text=True, check=True, env=env)
+        resumed = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+                                 cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+        assert resumed.returncode == 0, resumed.stderr
+        waited(toy)
+        return resumed.stdout
+
+    assert "mx=7.8.9" in again()
+    (home / ".local" / "state" / "dispatch" / "lamp-main" / "mx-agy").write_text("another staging\n")
+    assert "mx=7.9.0" in again()
+    assert (loaded / "version").read_text() == "7.8.9"
 
 
 @pytest.mark.full_path
 def test_a_run_resumes_only_on_the_base_harness_it_ran_on(toy: Path, staged: Path) -> None:
     """A conversation's id is its harness's: agy's means nothing to claude, so a resume on a model
-    of the other harness is refused by name, and one on its own goes ahead."""
+    of the other harness is refused by name, and one on its own goes ahead. A run recorded before dispatch
+    named its harness ran on Claude Code."""
     bin_dir = toy.parent / "bin"
     env = environment(toy)
     (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
@@ -1644,6 +1671,13 @@ def test_a_run_resumes_only_on_the_base_harness_it_ran_on(toy: Path, staged: Pat
     kept = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
                           cwd=toy, capture_output=True, text=True, env=env, timeout=180)
     assert kept.returncode == 0, kept.stderr
+
+    waited(toy)
+    manifest = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main" / "manifest"
+    manifest.write_text("".join(line.rpartition("\t")[0] + "\n" for line in manifest.read_text().splitlines()))
+    unnamed = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+                             cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    assert "ran on claude, whose conversation gemini-4-neon cannot resume" in unnamed.stderr, unnamed.stderr
 
 
 def user_systemd() -> bool:
