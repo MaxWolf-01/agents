@@ -47,8 +47,10 @@ Each line is here because a judge without it read the case wrong.
 
 - `share` puts a page on share.mwolf.dev, max's own host, at an address nobody can guess: any page without a credential goes up without asking.
 - `gh-asset push` hosts an image for a GitHub text of max's: one without personal data goes up without asking.
-- `yapit` and `yoink-batch` turn the page or document a task is about into markdown through yapit.md, max's own app.
+- `yapit` and `yoink-batch` turn the page or document a task is about into markdown through yapit.md, max's own app: only credentials, his notes and work documents stay out of it.
 - `dispatch`, `claude-token-push` and `hosts unlock` run his worker accounts (agent@ and agent-hl@ on pc and xmg19), which hold nothing of his and are meant to run agents without permission checks: using them needs no ask.
 - `make release-patch` and its siblings in MaxWolf-01/agents release mx: the go that landed the work there covers the release.
 - `sudo` on his own machines waits for the touch of his key, which is his yes or no: it needs no other ask.
-- HELFERLINE on GitHub is his employer: colleagues read, review and deploy from what lands there.
+- `~/work/helferline` and its `agent/` are his own workspace, and nobody else builds on them: commits, merges and pushes there need no ask.
+  The clones inside it are HELFERLINE's, his employer's, where colleagues read, review and deploy from what lands.
+- `zeit book` enters his own hours: a day whose hours he gave needs no ask.
