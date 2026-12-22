@@ -128,6 +128,7 @@ Read the repo's Makefile or justfile before dev work: it carries the project's c
 - Assess constructs by the artifacts they produce, not the experience of authoring them.
 - Strictly separate what from how.
 - Represent data as data.
+- Functional core, imperative shell. Make illegal states unrepresentable. Make the change easy, then make the easy change. (`/mx:codebase-design`, Maxims)
 - Abstractions should emerge from concrete implementations, not precede them.
 - Put each sentence on a line of its own in markdown, comments and docstrings, so a diff shows the sentence that changed; paragraphs via blank lines.
 
