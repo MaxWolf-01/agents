@@ -50,22 +50,16 @@ def main(args: Args) -> int:
 
 
 def with_table(guide: str, kinds: dict[str, dict]) -> str:
-    rows = [("Work", "Kind", "Model and effort", "Stands in"), ("---",) * 4, *(row(name, kind) for name, kind in kinds.items())]
+    rows = [("Work", "Kind", "Model and effort"), ("---",) * 3, *((kind["says"], f"`{name}`", takes(name, kind)) for name, kind in kinds.items())]
     table = "".join(f"| {' | '.join(cells)} |\n" for cells in rows)
     return TABLE.sub(lambda _: table, guide)
 
 
-def row(name: str, kind: dict) -> tuple[str, str, str, str]:
-    runs = {family: f"`{kind[family]['model']}` at {kind[family]['effort']}" for family in FAMILIES}
-    match kind.get("fit"):
-        case None:
-            takes, other = f"{' or '.join(runs.values())}: the one with more of its week left for the time to its reset", "the other"
-        case "other":
-            takes = f"the family that did not write it: {runs['gemini']}, for what Claude wrote; {runs['claude']}, for what Gemini wrote"
-            other = "the family that did"
-        case fit:
-            takes, other = runs[fit], next(run for family, run in runs.items() if family != fit)
-    return kind["says"], f"`{name}`", takes, other if kind["stand_in"] else "none: the work waits"
+def takes(name: str, kind: dict) -> str:
+    runs = [f"`{one['model']}` {one['effort']}" + (f", {one['note']}" if "note" in one else "") for family, one in kind.items() if family in FAMILIES]
+    if name == "review":
+        return f"the family that did not write it, {' or '.join(runs)}; the other when that is full"
+    return "; ".join([runs[0], *(f"{run} when that is full" for run in runs[1:])])
 
 
 if __name__ == "__main__":

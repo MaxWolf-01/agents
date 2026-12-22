@@ -56,7 +56,6 @@ const quota = (used: Record<string, number>) => ({
 	"clawd quota": { out: JSON.stringify({ subscriptions: Object.entries(used).map(([subscription, week]) => ({ subscription, read: "2099-01-01T00:00:00Z", error: null, windows: { week: { used: week, resets: "2099-01-02T00:00:00Z" } } })) }) },
 });
 const OPEN = quota({ "claude/personal": 40, "agy/gemini": 20 });
-const FIT = "Rule Fit: The model better at the work takes it, however much of its quota is used, until that is full.";
 /** What the window a call opened runs: tmux's arguments after the format it prints. */
 const windowRuns = () => {
 	const { argv } = called().find((c) => /^new-(session|window)$/.test(c.argv[0]))!;
@@ -84,13 +83,13 @@ test("spawn starts the repo's tmux session with the window, runs claude in auto 
 	answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
 	assert.equal(
 		await spawn({ home: at, store }, { dir: "my.repo", name: "board fix", prompt: " fix the board ", kind: "code" }),
-		`Started my-repo:board-fix in ${repo}. max steps in with: tmux switch-client -t %5\nclaude-opus-5-6 at medium effort on claude/personal, held by: classifier. ${FIT}`,
+		`Started my-repo:board-fix in ${repo}. max steps in with: tmux switch-client -t %5\nclaude-opus-5-6 at low effort on claude/personal, held by: classifier; the default for code.`,
 	);
 	const opened = called().find((c) => c.argv[0] === "new-session")!;
 	assert.deepEqual(opened.argv.slice(0, 11), ["new-session", "-d", "-s", "my-repo", "-n", "board-fix", "-c", repo, "-P", "-F", "#{pane_id} #{pane_pid}"]);
 	assert.deepEqual(windowRuns(), [
 		...["env", "-u", "CLAUDE_ACCOUNT", "-u", "CLAUDE_CODE_OAUTH_TOKEN", "-u", "CLAUDE_CONFIG_DIR"],
-		...["claude", "--permission-mode", "auto", "--name", "board-fix", "--model", "claude-opus-5-6", "--effort", "medium", "--", `fix the board\n\n${reportBack(store)}`],
+		...["claude", "--permission-mode", "auto", "--name", "board-fix", "--model", "claude-opus-5-6", "--effort", "low", "--", `fix the board\n\n${reportBack(store)}`],
 	]);
 	assert.deepEqual(
 		(await spawnedWindows(store)).map(({ at: _, ...w }) => w),
@@ -98,11 +97,11 @@ test("spawn starts the repo's tmux session with the window, runs claude in auto 
 	);
 });
 
-test("prose opens on agy, with the prompt as its first message, and the answer names the rule and what holds it", async () => {
+test("light work opens on agy, with the prompt as its first message, and the answer says why and what holds it", async () => {
 	const { home: at, store, repo } = home();
 	answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	const said = await spawn({ home: at, store }, { dir: repo, name: "readme", prompt: "rewrite it", kind: "prose" });
-	assert.ok(said.includes(`\ngemini-4-neon at medium effort on agy/gemini, held by: instructions, and the user can be asked. ${FIT}\n`), said);
+	const said = await spawn({ home: at, store }, { dir: repo, name: "readme", prompt: "rewrite it", kind: "light" });
+	assert.ok(said.includes(`\ngemini-4-neon at medium effort on agy/gemini, held by: instructions, and the user can be asked; the default for light.\n`), said);
 	assert.match(said, /its trust dialog may hold the prompt/);
 	assert.deepEqual(windowRuns(), ["env", "agy", "--model", "gemini-4-neon", "--effort", "medium", "--prompt-interactive", `rewrite it\n\n${reportBack(store)}`]);
 });
@@ -111,11 +110,11 @@ test("work on another account runs in that account's profile, whatever account t
 	const { home: at, store, repo } = home();
 	mkdirSync(path.join(at, ".claude-work"));
 	answering({ ...quota({ "claude/work": 10 }), "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" }, "claude -p": { out: `${JSON.stringify({ type: "result", subtype: "success", result: "4" })}\n` } });
-	await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b", kind: "talk", account: "work" });
+	await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b", kind: "light", account: "work" });
 	assert.deepEqual(windowRuns().slice(0, 7), ["env", "-u", "CLAUDE_ACCOUNT", "-u", "CLAUDE_CODE_OAUTH_TOKEN", `CLAUDE_CONFIG_DIR=${at}/.claude-work`, "claude"]);
 	process.env.CLAUDE_CODE_OAUTH_TOKEN = "the hypervisor's own";
 	try {
-		await (await delegation({ home: at, store }, { task: "2 + 2?", kind: "chore", account: "work" })).run();
+		await (await delegation({ home: at, store }, { task: "2 + 2?", kind: "light", account: "work" })).run();
 	} finally {
 		delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 	}
@@ -123,15 +122,15 @@ test("work on another account runs in that account's profile, whatever account t
 	assert.deepEqual([token, profile], [undefined, path.join(at, ".claude-work")]);
 });
 
-test("with Claude full, code starts nothing and the answer says when it resets, while prose stands on its own subscription", async () => {
+test("with Claude full, code starts nothing and the answer says when it resets, while light work stands on its own subscription", async () => {
 	const { home: at, store, repo } = home();
 	answering({ ...quota({ "claude/personal": 97, "agy/gemini": 20 }), "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
 	const work = { dir: repo, name: "w", prompt: "b" };
-	const waits = /^Error: nothing started: claude\/personal is full, and the work waits until Fri, 2 Jan 2099, 01:00 CET, in [\d.]+ h\. Rule Full: .* Tell max\.$/;
+	const waits = /^Error: nothing started: claude\/personal is full, and the work waits until Fri, 2 Jan 2099, 01:00 CET, in [\d.]+ h\. Tell max\.$/;
 	await assert.rejects(spawn({ home: at, store }, { ...work, kind: "code" }), waits);
 	await assert.rejects(delegation({ home: at, store }, { task: "fix it", kind: "code" }), waits);
 	assert.ok(!called().some((c) => c.argv[0] === "new-session" || c.program === "claude"), "nothing started");
-	await spawn({ home: at, store }, { ...work, kind: "prose" });
+	await spawn({ home: at, store }, { ...work, kind: "light" });
 	assert.equal(windowRuns()[1], "agy");
 });
 
@@ -140,13 +139,21 @@ test("the model max named is the one started, or nothing is and the answer says 
 	const work = { dir: repo, name: "w", prompt: "b", kind: "code", model: "gemini-4-neon" };
 	const tmux = { "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } };
 	answering({ ...OPEN, ...tmux });
-	assert.match(await spawn({ home: at, store }, work), /\ngemini-4-neon at high effort on agy\/gemini, .* Rule Named: /);
+	assert.match(await spawn({ home: at, store }, work), /\ngemini-4-neon at high effort on agy\/gemini, .*; asked for by name\./);
 	assert.deepEqual(windowRuns().slice(0, 4), ["env", "agy", "--model", "gemini-4-neon"]);
 	answering({ ...quota({ "claude/personal": 40, "agy/gemini": 99 }), ...tmux });
-	await assert.rejects(spawn({ home: at, store }, work), /nothing started: agy\/gemini is full, and the work waits until Fri, 2 Jan 2099.* Rule Named: /);
+	await assert.rejects(spawn({ home: at, store }, work), /nothing started: agy\/gemini is full, and the work waits until Fri, 2 Jan 2099/);
 	assert.ok(!called().some((c) => c.argv[0] === "new-session"));
-	await assert.rejects(delegation({ home: at, store }, { task: "x", kind: "prose", model: "gemini-4-neon" }), /nothing started: nothing but its instructions would hold gemini-4-neon here\. Rule Held: /);
+	await assert.rejects(delegation({ home: at, store }, { task: "x", kind: "light", model: "gemini-4-neon" }), /nothing started: nothing but its instructions would hold gemini-4-neon here\. Tell max\.$/);
 	await assert.rejects(spawn({ home: at, store }, { ...work, model: "--json" }), /"--json" is no name pick-model takes/);
+});
+
+test("an effort given with the work is the one it runs at, in the default's place", async () => {
+	const { home: at, store, repo } = home();
+	answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
+	const said = await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b", kind: "code", effort: "medium" });
+	assert.match(said, /\nclaude-opus-5-6 at medium effort on /);
+	assert.equal(windowRuns()[windowRuns().indexOf("--effort") + 1], "medium");
 });
 
 test("a review goes to the family that did not write it, and a drain's work stays on the drain's subscription", async () => {
@@ -157,14 +164,14 @@ test("a review goes to the family that did not write it, and a drain's work stay
 	};
 	assert.match(await says({ kind: "review" }), /^gemini-4-neon at high effort/);
 	assert.match(await says({ kind: "review", wrote: "gemini" }), /^claude-opus-5-6 at high effort/);
-	assert.match(await says({ kind: "talk", drain: "claude/personal" }), /^claude-opus-5-6 at medium effort on claude\/personal, .* Rule Drain: /);
+	assert.match(await says({ kind: "light", drain: "claude/personal" }), /^claude-opus-5-6 at low effort on claude\/personal, .*; stands in for gemini-4-neon: the work stays on claude\/personal\.$/);
 });
 
-test("where another model stands in the answer names the better one, and a subscription that cannot be read is named", async () => {
+test("where another model stands in the answer names the default, and a subscription that cannot be read is named", async () => {
 	const { home: at, store } = home();
 	answering(quota({ "claude/personal": 40, "agy/gemini": 99 }));
 	const { says } = await delegation({ home: at, store }, { task: "x", kind: "ml" });
-	assert.match(says, /^claude-opus-5-6 at high effort .*\nIt stands in for gemini-4-neon, the better one at ml: tell max\.$/);
+	assert.match(says, /^claude-opus-5-6 at high effort .*; stands in for gemini-4-neon: nothing but its instructions would hold gemini-4-neon here\.$/);
 	answering({ "clawd quota": { code: 4 } });
 	assert.match((await delegation({ home: at, store }, { task: "x", kind: "code" })).says, /\nWhat claude\/personal has left could not be read: .*exit 4/);
 });
@@ -173,8 +180,8 @@ test("the kinds of work the tools offer are pick-model's, in its order", () => {
 	const help = spawnSync(path.resolve(import.meta.dirname, "../../../mx/bin/pick-model"), ["--help"], { encoding: "utf8", env: { ...process.env, COLUMNS: "1000" } }).stdout;
 	const listed = [...help.matchAll(/^- (\w+): (.*?)\s*$/gm)].map(([, name, says]) => ({ name, says }));
 	assert.deepEqual(KINDS, listed);
-	assert.deepEqual(MODELS, ["claude-opus-5-6", "gemini-4-neon", "gemini-4-hydrogen"]);
-	assert.deepEqual(FAMILIES, ["claude", "gemini"]);
+	assert.deepEqual(MODELS, ["gemini-4-neon", "claude-opus-5-6"]);
+	assert.deepEqual(FAMILIES, ["gemini", "claude"]);
 });
 
 test("spawn opens a window in a repo session that runs, and refuses a window name it already has", async () => {
@@ -270,15 +277,15 @@ test("delegate has a model run answer the task in auto mode, marked as spawned, 
 	const { home: at, store, repo } = home();
 	process.env.MODEL_RUNS_LOG = path.join(at, "runs.jsonl");
 	answering({ "claude -p": { out: `${JSON.stringify({ type: "result", subtype: "success", session_id: "s", result: "4" })}\n` } });
-	assert.equal(await (await delegation({ home: at, store }, { task: "2 + 2?", dir: "~/my.repo", kind: "prose" })).run(), "4\n");
-	await (await delegation({ home: at, store }, { task: "2 + 2?", kind: "prose" })).run();
+	assert.equal(await (await delegation({ home: at, store }, { task: "2 + 2?", dir: "~/my.repo", kind: "light" })).run(), "4\n");
+	await (await delegation({ home: at, store }, { task: "2 + 2?", kind: "light" })).run();
 	const [inRepo, inHome] = called().filter((c) => c.program === "claude");
-	assert.deepEqual(inRepo.argv.slice(0, 9), ["-p", "--model", "claude-opus-5-6", "--effort", "medium", "--setting-sources", "user,project,local", "--permission-mode", "auto"]);
+	assert.deepEqual(inRepo.argv.slice(0, 9), ["-p", "--model", "claude-opus-5-6", "--effort", "low", "--setting-sources", "user,project,local", "--permission-mode", "auto"]);
 	assert.match(inRepo.input!, /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);
 	assert.deepEqual([inRepo.cwd, inHome.cwd], [repo, at]);
 	assert.equal(inRepo.spawned, "1", "its long shell calls block, since nothing wakes a -p session once its turn ends");
 	answering({ "claude -p": { code: 3 } });
-	await assert.rejects((await delegation({ home: at, store }, { task: "2 + 2?", kind: "prose" })).run(), /model-runs run: /);
+	await assert.rejects((await delegation({ home: at, store }, { task: "2 + 2?", kind: "light" })).run(), /model-runs run: /);
 });
 
 const session = (pid: number, name: string, window?: string): Session => ({ harness: "claude", id: `id-${pid}`, pid, name, cwd: "/r", state: "idle", pane: null, background: false, ...(window ? { window } : {}) });

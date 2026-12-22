@@ -61,10 +61,10 @@ Tell the user each call the build rests on that they may want to set: an answer 
 
 For each ticket in the wave:
 
-1. `pick-model <kind> --runs worker` names the worker's model and effort, by the kind of work and what each subscription has left (its `--help` lists the kinds). Give it the spawn's `--account`, and as `--model` a model the user named for this run, which decides first. Exit 3 is a wait: leave the ticket `open` and tell the user when the subscription resets. Where the answer names a better model it stands in for, your status line says so.
+1. `pick-model <kind> --runs worker` names the worker's model and effort, by the kind of work and what each subscription has left (its `--help` lists the kinds). Give it the spawn's `--account`, and as `--model` a model to use in the default's place: one the user named for this run, or one you have a reason for. Exit 3 is a wait: leave the ticket `open` and tell the user when the subscription resets. Where the model stands in for the default, or you left the default, your status line says so and why.
 2. `dispatch claim <slug>`.
 3. Write the ticket message (Worker contract): `dispatch prompt <slug> < <file>`.
-4. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--cpu-weight <n>]`, then `dispatch wait <slug> --deadline <secs>`, run as `/mx:tmux` says a wait runs, the deadline the longest you will go without checking; where every machine is full, run the two as one command (`… spawn … && dispatch wait …`). The model and effort are the ones `pick-model` answered, always given, never inherited. `model-runs report --site worker` shows what past workers cost and took.
+4. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--cpu-weight <n>]`, then `dispatch wait <slug> --deadline <secs>`, run as `/mx:tmux` says a wait runs, the deadline the longest you will go without checking; where every machine is full, run the two as one command (`… spawn … && dispatch wait …`). The model and effort are the ones `pick-model` answered, or another effort you have a reason for, always given, never inherited. `model-runs report --site worker` shows what past workers cost and took.
 
 ### 5. Stop or sleep
 

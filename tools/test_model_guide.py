@@ -11,7 +11,7 @@ from pick_model import Subscription, Window, Work, choose
 GUIDE = model_guide.GUIDE.read_text()
 ROWS = {cells[1].strip("`"): cells for line in GUIDE.splitlines() if line.startswith("| ")
         for cells in [[cell.strip() for cell in line.strip("|").split("|")]] if cells[1].startswith("`")}
-RUN = re.compile(r"`([\w-]+)` at (\w+)")
+RUN = re.compile(r"`([\w-]+)` (\w+)")
 OPEN = Subscription(1, None, {"week": Window(40, 96)})
 FULL = Subscription(1, None, {"week": Window(97, 96)})
 
@@ -34,22 +34,13 @@ def test_the_check_fails_on_a_guide_whose_table_is_not_pick_models(damage, tmp_p
     assert model_guide.main(model_guide.Args(check=True)) == 1
 
 
-@pytest.mark.parametrize("kind", [kind for kind in ROWS if kind not in ("review", "chore")])
+@pytest.mark.parametrize("kind", [kind for kind in ROWS if kind != "review"])
 def test_a_row_names_what_pick_model_answers_and_what_it_answers_once_that_is_full(kind: str) -> None:
-    _, _, takes, stands_in = ROWS[kind]
-    assert RUN.findall(takes) == [answer(kind)]
-    better = "claude/personal" if answer(kind)[0].startswith("claude") else "agy/gemini"
-    instead = answer(kind, full=better)
-    assert RUN.findall(stands_in) == ([instead] if instead else []) and ("waits" in stands_in) == (instead is None)
+    default = answer(kind)
+    instead = answer(kind, full="claude/personal" if default[0].startswith("claude") else "agy/gemini")
+    assert RUN.findall(ROWS[kind][2]) == [run for run in (default, instead) if run]
 
 
 def test_the_review_row_names_the_reviewer_of_each_familys_work() -> None:
-    pairs = re.findall(RUN.pattern + r", for what (\w+) wrote", ROWS["review"][2])
-    assert {wrote: (model, effort) for model, effort, wrote in pairs} == {
-        "Claude": answer("review", "claude"), "Gemini": answer("review", "gemini")}
-    assert ROWS["review"][3] == "the family that did"
-
-
-def test_the_chore_row_names_both_models_that_may_take_it() -> None:
-    assert RUN.findall(ROWS["chore"][2]) == [answer("chore", full="agy/gemini"), answer("chore", full="claude/personal")]
-    assert ROWS["chore"][3] == "the other"
+    assert set(RUN.findall(ROWS["review"][2])) == {answer("review", "claude"), answer("review", "gemini")}
+    assert answer("review", "claude", full="agy/gemini") == answer("review", "gemini"), "the other when that is full"

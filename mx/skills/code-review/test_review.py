@@ -10,7 +10,7 @@ records its arguments, works for a set time and writes the report its prompt nam
 are the user's rulings in `agent/tickets/review-launcher.md`: D113, a review that was killed,
 by kill -9 or a crash, never blocks a later one, and a review that is still running, or anything
 it started, is never disturbed by another; D114 and D115, a reviewer starts from none of the
-caller's setup and runs at the effort the caller gives, `medium` by default; and
+caller's setup and runs at the effort the caller gives, by default the model table's for read and `medium` for tests; and
 `agent/tickets/ticket-file-contract.md` P4, that a reviewer's context is the ticket's body with
 every ancestor's, assembled by the one command that assembles a worker's prompt; and
 `agent/tickets/review-says-when-an-axis-died.md`, that a reviewer that died reads
@@ -278,14 +278,14 @@ def test_a_reviewer_starts_from_none_of_the_callers_setup(repo):
     assert set(value(argv, "--tools").split(",")) == {"Read", "Grep", "Glob", "Bash", "Edit", "Write"}
 
 
-def test_every_reviewer_runs_the_model_it_is_told_at_medium_effort_unless_told_otherwise(repo):
+def test_a_reader_runs_the_model_it_is_told_at_the_tables_effort_unless_told_otherwise(repo):
     assert run(repo, "--reviewers", "read", "--model", "opus").returncode == 0
-    assert (value(launched(repo), "--model"), value(launched(repo), "--effort")) == ("opus", "medium")
+    assert (value(launched(repo), "--model"), value(launched(repo), "--effort")) == ("opus", "high")
     assert Path(f"{argv_file(repo)}.cache").read_text() == "1\n", "a reviewer writes its cache at the 5-minute rate"
     # `run-log`: one line per reviewer, naming it and the spec's ticket where one was given
     (logged,) = [json.loads(l) for l in (repo.parent / "runs.jsonl").read_text().splitlines()]
     assert (logged["site"], logged["axis"], logged["ticket"], logged["model"], logged["effort"]) == \
-        ("review", "read", "", "opus", "medium")
+        ("review", "read", "", "opus", "high")
 
     assert run(repo, "--reviewers", "read", "--effort", "low").returncode == 0
     assert value(launched(repo), "--effort") == "low"
@@ -650,6 +650,7 @@ def test_the_tests_reviewer_is_refused_on_a_gemini_model(repo):
     assert refused.returncode == 1 and "holds those to its checkout" in refused.stderr
     assert not argv_file(repo).exists()
 
+    quota(repo, gemini=10)
     unnamed = on_gemini(repo)
     assert unnamed.returncode == 0 and "holds those to its checkout" in unnamed.stderr
     assert unnamed.stdout.split() == [str(review_dir(repo) / "read.md")]
@@ -659,10 +660,10 @@ def test_the_tests_reviewer_is_refused_on_a_gemini_model(repo):
 # pick-model-by-the-work: read runs on the family that did not write the branch, tests on Claude
 
 
-def models(repo: Path) -> dict[str, str]:
-    """The model each reviewer ran on, by the runs' log."""
+def models(repo: Path) -> dict[str, tuple[str, str]]:
+    """The model and effort each reviewer ran at, by the runs' log."""
     logged = [json.loads(line) for line in (repo.parent / "runs.jsonl").read_text().splitlines()]
-    return {one["axis"]: one["model"] for one in logged}
+    return {one["axis"]: (one["model"], one["effort"]) for one in logged}
 
 
 def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_claude(repo):
@@ -672,21 +673,21 @@ def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_clau
     done = run(repo, "--wrote", "claude")
 
     assert done.returncode == 0, done.stderr
-    assert models(repo) == {"read": "gemini-4-neon", "tests": "opus"}
+    assert models(repo) == {"read": ("gemini-4-neon", "high"), "tests": ("opus", "medium")}
     assert hook_answers(repo)[:3] == ["allow"] * 3, "the reader on agy searches with git grep"
     assert "git\\ grep" not in next(line for line in done.stderr.splitlines() if "--axis tests" in line)
     assert done.stdout.split() == [str(review_dir(repo) / name) for name in ("read.md", "tests.md")]
 
     assert run(repo, "--wrote", "gemini").returncode == 0
-    assert models(repo) == {"read": "claude-opus-5-6", "tests": "opus"}
+    assert models(repo) == {"read": ("claude-opus-5-6", "high"), "tests": ("opus", "medium")}
 
 
 def test_where_the_better_reviewer_has_no_quota_the_review_says_which_it_stands_in_for(repo):
     done = run(repo, "--reviewers", "read", "--wrote", "claude")
 
     assert done.returncode == 0, done.stderr
-    assert models(repo) == {"read": "claude-opus-5-6"}
-    assert "standing in for gemini-4-neon" in done.stderr
+    assert models(repo) == {"read": ("claude-opus-5-6", "high")}
+    assert "stands in for gemini-4-neon" in done.stderr
 
 
 def test_with_both_families_full_no_reviewer_starts_and_the_reset_is_named(repo):
@@ -703,7 +704,7 @@ def test_a_rerun_picks_its_reader_as_the_review_did(repo):
     done = run(repo, "--reviewers", "read", "--wrote", "gemini", FAKE_DIES="read")
 
     rerun = done.stderr.strip().splitlines()[-1]
-    assert "--wrote gemini --effort" in rerun and "--model" not in rerun
+    assert "--wrote gemini --minutes" in rerun and "--model" not in rerun
 
 
 if __name__ == "__main__":

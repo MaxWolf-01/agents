@@ -25,8 +25,9 @@
 #            file (an issue body fetched to one, a prompt), and whatever
 #            discussion the reviewers should not reopen. With it, read judges
 #            the diff against it too, and tests reads its Testing seams.
-#   --effort every reviewer's effort: low, medium (the default), high, xhigh
-#            or max.
+#   --effort every reviewer's effort: low, medium, high, xhigh or max.
+#            Omitted: read runs at the one `pick-model review` answers, and
+#            tests at medium.
 #   --model  every reviewer's model. Omitted: read runs on the one
 #            `pick-model review` answers, and tests on `opus`. Only read runs
 #            on agy, held to the same reads and its report directory by
@@ -113,7 +114,7 @@ case ${1:-} in
     *)         fixed=$1; shift ;;
 esac
 
-reviewers= spec= model= wrote= effort=medium minutes=10
+reviewers= spec= model= wrote= effort= minutes=10
 while [ $# -gt 0 ]; do
     case $1 in
         --reviewers) reviewers=${2:-}; [ -n "$reviewers" ] || die "--reviewers takes a comma-separated list: read, tests"; shift 2 ;;
@@ -204,17 +205,18 @@ for one in $reviewer_list; do
     if [ "$one" = tests ] && [ -n "$agy" ]; then die "$no_tests; run it on a Claude model, or --reviewers read"; fi
 done
 
-declare -A model_of=([read]=$model [tests]=${model:-opus})
+declare -A model_of=([read]=$model [tests]=${model:-opus}) effort_of=([read]=$effort [tests]=${effort:-medium})
 case " $reviewer_list " in *" read "*)
-    if [ -z "$model" ]; then
-        picked=$("$skill/../pick-model/pick_model.py" review --runs gated --json ${wrote:+--wrote "$wrote"})
+    if [ -z "$model" ] || [ -z "$effort" ]; then
+        picked=$("$skill/../pick-model/pick_model.py" review --runs gated --json ${wrote:+--wrote "$wrote"} ${model:+--model "$model"})
         case $? in
             0) ;;
-            3) die "no model has quota for the read reviewer until $(jq -r .wait.until <<< "$picked"); --model names one to run anyway" ;;
-            *) die "pick-model named no model for the read reviewer: $(jq -r .refused <<< "$picked")" ;;
+            3) die "no model has quota for the read reviewer until $(jq -r .wait.until <<< "$picked"); --model with --effort runs one anyway" ;;
+            *) die "pick-model named no model for the read reviewer: $(jq -r .why <<< "$picked")" ;;
         esac
         model_of[read]=$(jq -r .model <<< "$picked")
-        echo "review: read runs on $(jq -r '"\(.model), by pick-model'"'"'s rule \(.rule)" + if .instead then ", standing in for \(.instead)" else "" end' <<< "$picked")" >&2
+        effort_of[read]=${effort:-$(jq -r .effort <<< "$picked")}
+        echo "review: read runs on $(jq -r '"\(.model), \(.why)"' <<< "$picked")" >&2
         on_agy "${model_of[read]}" && agy=1
     fi ;;
 esac
@@ -388,7 +390,7 @@ reviewer() { # <reviewer>
     [ "$name" != read ] || [ -z "$agy" ] || after+=("${agy_reads[@]}")
     # A reviewer's calls come seconds apart and it is done in minutes.
     local cmd=(bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range"
-               --model "${model_of[$name]}" --effort "$effort" --short-cache --inherit nothing)
+               --model "${model_of[$name]}" --effort "${effort_of[$name]}" --short-cache --inherit nothing)
     for pattern in "${before[@]}"; do cmd+=(--command "$pattern"); done
     cmd+=(--writes "$dir")
     for pattern in "${after[@]}"; do cmd+=(--command "$pattern"); done
@@ -405,7 +407,7 @@ reviewer() { # <reviewer>
     return "$rc"
 }
 
-echo "review: $range, $(for one in $reviewer_list; do printf '%s on %s, ' "$one" "${model_of[$one]}"; done)at $effort effort; reports in $dir" >&2
+echo "review: $range, $(for one in $reviewer_list; do printf '%s on %s at %s effort, ' "$one" "${model_of[$one]}" "${effort_of[$one]}"; done)reports in $dir" >&2
 declare -A pid
 for one in $reviewer_list; do reviewer "$one" & pid[$one]=$!; done
 
@@ -431,5 +433,5 @@ done
 if [ ${#missing[@]} -gt 0 ]; then
     # The merge-base rather than the caller's fixed point, and before HEAD
     # moves: a re-run after a commit lands its report under another range.
-    die "re-run what is missing, before HEAD moves: review $base --reviewers $(IFS=,; echo "${missing[*]}")${spec:+ --spec ${slug:-$spec}}${model:+ --model $model}${wrote:+ --wrote $wrote} --effort $effort --minutes $minutes"
+    die "re-run what is missing, before HEAD moves: review $base --reviewers $(IFS=,; echo "${missing[*]}")${spec:+ --spec ${slug:-$spec}}${model:+ --model $model}${wrote:+ --wrote $wrote}${effort:+ --effort $effort} --minutes $minutes"
 fi

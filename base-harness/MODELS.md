@@ -1,27 +1,30 @@
-<models>
-Which model does which work, and at which effort: a piece of work goes to the first row that describes it.
-A model max names decides first.
-Before you start an agent, ask `pick-model <kind> --runs task` for a subagent on this machine, `--runs worker` for a dispatched worker: it answers from this table, from what each subscription has left, and from what may run there unattended.
+# Which model does which work
 
-The table is max's defaults, and changing one is one line of `mx/skills/pick-model/kinds.toml` in the agents repo: `fit` for the family a kind goes to, or a model or effort beside it.
-`tools/model_guide.py` then writes the table anew, and the installed `pick-model` follows with the next release of mx.
+These are max's defaults: start from the row that describes the work best, and leave it where you have a reason, which you tell him.
+A model he names comes before any row.
 
-| Work | Kind | Model and effort | Stands in |
-| --- | --- | --- | --- |
-| orchestrating, whatever the work: a session that hands it to others and lands what they build | `orchestrate` | `claude-opus-5-6` at medium | `gemini-4-neon` at medium |
-| judging prose or code that is already written | `review` | the family that did not write it: `gemini-4-neon` at high, for what Claude wrote; `claude-opus-5-6` at high, for what Gemini wrote | the family that did |
-| machine learning: models, training, data, experiments | `ml` | `gemini-4-neon` at high | `claude-opus-5-6` at high |
-| code whose result a test, a build or a review checks, UI design aside | `checked` | `claude-opus-5-6` at low | none: the work waits |
-| any other code, and all UI design | `code` | `claude-opus-5-6` at medium | none: the work waits |
-| any other session the user talks with a lot: planning, grilling | `talk` | `gemini-4-neon` at medium | `claude-opus-5-6` at medium |
-| research, analysis and design | `research` | `claude-opus-5-6` at high | none: the work waits |
-| writing, or work with much prose in it | `prose` | `gemini-4-neon` at medium | `claude-opus-5-6` at medium |
-| a lookup or an errand, and nothing above | `chore` | `claude-opus-5-6` at low or `gemini-4-hydrogen` at low: the one with more of its week left for the time to its reset | the other |
+| Work | Kind | Model and effort |
+| --- | --- | --- |
+| machine learning | `ml` | `gemini-4-neon` high; `claude-opus-5-6` high when that is full |
+| reviewing prose or code | `review` | the family that did not write it, `gemini-4-neon` high or `claude-opus-5-6` high; the other when that is full |
+| regular code and UI | `code` | `claude-opus-5-6` low, medium where it is more sophisticated |
+| critical code (harness, infrastructure, app logic), and orchestrating any work | `critical` | `claude-opus-5-6` medium, or more |
+| planning, grilling, research, design, discussion | `think` | `claude-opus-5-6` high; `gemini-4-neon` high when that is full |
+| narrating, talking, writing, lookups, errands | `light` | `gemini-4-neon` medium; `claude-opus-5-6` low when that is full |
+
+Where a row names one model, the work waits while that one is full.
+For planning, research and design both models are as good, and the first is the one he prefers at the time.
+
+`pick-model <kind>` answers from this table, from what each subscription has left and from what may run there unattended: ask it before you start an agent, with `--runs task` for a subagent on this machine and `--runs worker` for a dispatched worker.
+To change a default, edit its line in `mx/skills/pick-model/kinds.toml` in the agents repo and run `tools/model_guide.py`, which writes the table; the installed `pick-model` follows with the next release of mx.
+
+## Effort
 
 Effort is how much a model thinks.
 On Opus 5.6 thinking is always on, and lowering the effort cuts it more reliably than a prompt asking for less.
-On agentic coding its effort barely moves the result (FrontierCode 2.0: 56% at `low`, `medium` and `high`, 58% at `xhigh`); on research and judgment it still does (WANDR deep research: 70% at `low`, 72.5% at `high`, 76% at `max`).
-So where no row settles it: `low` for mechanical work whose result something checks, `medium`, its default, for everyday work and wherever a wrong claim would go unchecked, and `high` for work that scales with thinking.
+Its effort barely moves the result on agentic coding (FrontierCode 2.0: 56% at `low`, `medium` and `high`, 58% at `xhigh`), and still does on research and judgment (WANDR deep research: 70% at `low`, 72.5% at `high`, 76% at `max`).
+Neon's effort moves it everywhere: on Artificial Analysis's index it scores 39 at `low`, 50 at `medium` and 57 at `high`, where Opus 5.6 has 59 at `low`.
+So where no row settles it: `low` for mechanical work whose result something checks, `medium` for everyday work and wherever a wrong claim would go unchecked, and `high` for work that scales with thinking.
 `xhigh` is for an exceptionally hard problem or where max asks for more thinking; never `max`.
-(Anthropic's effort docs and the Opus 5.6 system card, 2026-12.)
-</models>
+
+The figures by effort, and their sources, are in `agent/research/27-neon-and-opus-by-effort.md` of the agents repo.

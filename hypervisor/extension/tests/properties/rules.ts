@@ -191,12 +191,12 @@ function claudeProblems(args: string[]): string[] {
 /** The name of an account, a model or a subscription, which no program reads as a flag. */
 const NAME = "[A-Za-z0-9][\\w./-]*";
 /** What `pick-model` answers with and `sessions` starts a session on. */
-const PLACE = `--model ${NAME} --effort (low|medium|high)( --account ${NAME})?`;
+const PLACE = `--model ${NAME} --effort (low|medium|high|xhigh)( --account ${NAME})?`;
 /** What a tool may ask of mx's `pick-model`: where one piece of work goes, or what each subscription has left. */
 const PICK_MODEL = new RegExp(`^(--plain|[a-z]+ --runs (window|task)( --account ${NAME})?( --model ${NAME})?( --wrote (claude|gemini))?( --drain ${NAME})? --json)$`);
 /** An interactive agy session: its model, its effort and its prompt, and nothing that widens what it may do. */
 function agySession(args: string[]): boolean {
-	return args.length === 6 && /^--model gemini-\S+ --effort (low|medium|high) --prompt-interactive$/.test(args.slice(0, 5).join(" "));
+	return args.length === 6 && /^--model gemini-\S+ --effort (low|medium|high|xhigh) --prompt-interactive$/.test(args.slice(0, 5).join(" "));
 }
 /** What each command of mx's `sessions` takes: a tool may list sessions, tell one something, and ask how to start one. */
 const SESSIONS: Record<string, RegExp> = {
@@ -206,7 +206,7 @@ const SESSIONS: Record<string, RegExp> = {
 	"one-shot": new RegExp(`^${PLACE}$`),
 };
 /** The one run a tool may start, judged by the classifier: the model's text reaches it on its stdin. */
-const MODEL_RUN = new RegExp(`^run --site one-shot --model ${NAME} --effort (low|medium|high) --inherit user --permissions auto$`);
+const MODEL_RUN = new RegExp(`^run --site one-shot --model ${NAME} --effort (low|medium|high|xhigh) --inherit user --permissions auto$`);
 
 /** The model's text reaches `sessions` on its stdin, never as an argument. */
 function sessionsProblems([command, ...args]: string[]): string[] {
