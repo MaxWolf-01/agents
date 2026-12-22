@@ -2,7 +2,7 @@
 # One code review's mechanics: two `claude -p` reviewers, each on the prompt
 # composed from the templates in prompts/, each leaving a report the caller
 # reads. `read` reads the diff, its correctness, the spec, the standards and
-# what should not exist in turn; `tests` runs the suite under mutations. `/mx:code-review` is the
+# what should not exist in turn; `tests` runs the tests the diff reaches. `/mx:code-review` is the
 # judgment around it: which fixed point, where the spec is, what effort, and
 # what to do with the findings.
 #
@@ -46,13 +46,13 @@
 # git commands the `git_reads` list at the top of this script names, and writes
 # inside its report directory. The Tests reviewer works in <range>/checkout, a
 # worktree of the pinned tip this script adds before it starts and removes when
-# it ends; the next review removes one a killed review left. The code it
-# mutates to see what the tests catch is its own. The
-# same one Edit rule covers that checkout and its report, and it may run the
-# test commands the `runners` list at the top of this script names, in a tree
-# that holds what the commit holds and nothing an install would add. Running a
-# suite runs the tree's own test files and build recipes, which makes the Tests
-# reviewer one to point at a tip you would run tests from anyway.
+# it ends; the next review removes one a killed review left. A test it writes
+# there to show a bug is its own. The same one Edit rule covers that checkout
+# and its report, and it may run the test commands the `runners` list at the
+# top of this script names, in a tree that holds what the commit holds and
+# nothing an install would add. Running a suite runs the tree's own test files
+# and build recipes, which makes the Tests reviewer one to point at a tip you
+# would run tests from anyway.
 set -u
 
 skill=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -77,16 +77,20 @@ git_reads=("Bash(git status)" "Bash(git status *)" "Bash(git log)" "Bash(git log
 # `glossary-lint` is the mechanical half of the glossary format and reads only,
 # so the reviewer handed that format runs it.
 linters=("Bash(glossary-lint)" "Bash(glossary-lint *)")
-# The project's test command, by the test target and not by the tool, and
-# `git restore` to undo a mutation, which reaches only the checkout the Tests
-# reviewer stands in. A command this project needs that is missing here is a
-# denial the reviewer reports, never a workaround it finds.
+# The project's test command, by the test target and not by the tool. A
+# command this project needs that is missing here is a denial the reviewer
+# reports, never a workaround it finds. The list steers rather than bounds:
+# `uv run` and a test file each run whatever code they are given.
 runners=("Bash(make test)" "Bash(make check)"
          "Bash(nix develop -c make test)" "Bash(nix develop -c make check)"
          "Bash(uv run *)" "Bash(uvx *)" "Bash(pytest)" "Bash(pytest *)"
          "Bash(npm test)" "Bash(npm test *)" "Bash(node --test *)"
-         "Bash(cargo test)" "Bash(cargo test *)" "Bash(go test)" "Bash(go test *)"
-         "Bash(git restore *)")
+         "Bash(cargo test)" "Bash(cargo test *)" "Bash(go test)" "Bash(go test *)")
+
+# The same list as the Tests reviewer's prompt reads it, so the commands it
+# reaches for are ones it may run.
+runner_list=$(for r in "${runners[@]}"; do r=${r#Bash(}; printf '`%s`, ' "${r%)}"; done)
+runner_list=${runner_list%, }
 
 die() { echo "review: $1" >&2; exit 1; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
@@ -219,8 +223,8 @@ case " $reviewer_list " in
 esac
 
 # The Tests reviewer is the one that runs what it reads, so it gets a checkout
-# of the pinned tip to itself, inside its report directory: it mutates code
-# there to find out what the suite catches, and the tree the caller works in
+# of the pinned tip to itself, inside its report directory: it runs the tests
+# there and writes the ones that show a bug, and the tree the caller works in
 # and the one the read reviewer reads stay as they are.
 checkout=$dir/checkout
 
@@ -299,6 +303,7 @@ render() { # <reviewer>
         one=${one//'{{STANDARDS}}'/$sources_block}
         one=${one//'{{SPEC}}'/$spec}
         one=${one//'{{CHECKOUT}}'/$checkout}
+        one=${one//'{{RUNNERS}}'/$runner_list}
         one=${one//'{{MINUTES}}'/$minutes}
         one=${one//'{{ID}}'/$id}
         left=$(printf '%s' "$one" | grep -o '{{[A-Z_]*}}' | sort -u | grep -v '^{{COMMITS}}$' | tr '\n' ' ')
