@@ -66,6 +66,8 @@ DENIAL = re.compile(r"^(Permission to use \S+ has been denied|The user doesn't w
 CLASSIFIER_ALLOWED = "[classifier allowed]"  # a digest's mark on a call auto mode's classifier let run
 # An absolute path, or one from the home, as a word of a command or of a file's text.
 NAMED_PATH = re.compile(r"(?<![\w.~/$-])~?/[^\s\"'`;|&<>(){}\[\],]*")
+# A tool input's field that holds a path and nothing else, or a list of them, by its name: `file_path`, `paths`, `cwd`.
+PATH_FIELD = re.compile(r"(paths?|files?|cwd|dir|directory)$", re.I)
 PASTED = re.compile(r"(<pasted_content\b[^>]*>)(.*?)(</pasted_content>)", re.S)
 TODO_FILE = re.compile(r"todos?(\.\w+)?", re.I)  # a file name of max's TODO files at a repo's root
 IN_FLIGHT = tuple(s for s in tracker.STATUSES if s not in ("proposed", "done"))  # ruled on, not done yet
@@ -152,13 +154,16 @@ def collect_todos(run: Path, repos: list[Path]) -> None:
 
 
 def repo_names(repos: list[Path]) -> list[str]:
-    """Each repo's name in the run directory: its directory's, without a leading dot, with the
-    first number from 2 on that makes it new where an earlier repo has that name."""
+    """Each repo's name in the run directory: its directory's, without a leading dot.
+    Where an earlier repo was given that name, the first free number from 2 on is added."""
     out: list[str] = []
     for repo in repos:
-        name = repo.resolve().name.lstrip(".")
-        numbered = (f"{name}-{n}" for n in itertools.count(2))
-        out.append(next(n for n in itertools.chain([name], numbered) if n not in out))
+        name = given = repo.resolve().name.lstrip(".")
+        n = 1
+        while given in out:
+            n += 1
+            given = f"{name}-{n}"
+        out.append(given)
     return out
 
 
@@ -543,17 +548,17 @@ def digest(session: Session, records: list[Path]) -> Digest | None:
 
 
 def named_paths(value: object, field: str = "") -> Iterable[str]:
-    """The paths in a tool call's input: a field named as a path (`path`, `file_path`) whole, spaces
-    included, and those NAMED_PATH finds in every other string."""
+    """The paths in a tool call's input: a PATH_FIELD's whole, spaces included, and those
+    NAMED_PATH finds in every other string."""
     if isinstance(value, str):
-        whole = field.lower().endswith("path") and value.startswith(("/", "~/"))
+        whole = PATH_FIELD.search(field) and value.startswith(("/", "~/"))
         yield from [value] if whole else NAMED_PATH.findall(value)
     elif isinstance(value, dict):
         for key, item in value.items():
             yield from named_paths(item, key)
     elif isinstance(value, list):
         for item in value:
-            yield from named_paths(item)
+            yield from named_paths(item, field)
 
 
 def said(content: object) -> str:

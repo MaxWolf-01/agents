@@ -582,18 +582,25 @@ def test_a_repo_retro_reads_the_sessions_that_worked_in_its_repos_their_removed_
     assert not {only_said.sid, a_neighbour.sid, before_the_period.sid, older_elsewhere.sid} & {p.stem for p in run.rglob("*.md")}
 
 
-def test_a_repo_retro_reads_a_path_field_whole_and_a_command_word_by_word(tmp_path: Path, projects: Path) -> None:
-    """Two repos, `api` and `api notes`, so a path cut at its space names the wrong one."""
+def test_a_repo_retro_reads_a_path_field_whole_and_a_command_word_by_word(
+        tmp_path: Path, projects: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two repos, `api` and `api notes`, so a path cut at its space names the wrong one. The retro runs
+    inside `api notes`, which a session's relative path says nothing about."""
+    monkeypatch.setenv("HOME", str(tmp_path))
     api, notes = tmp_path / "api", tmp_path / "api notes"
     for r in (api, notes):
         r.mkdir()
         git(r, "init", "-q", "-b", "main")
+    monkeypatch.chdir(notes)
 
     def calls(tool: str, inputs: dict) -> str:
         return Transcript(projects, str(tmp_path), SINCE + timedelta(days=1)).says("go on").calls(tool, inputs, "ok").sid
 
     edits_notes = calls("Edit", {"file_path": f"{notes}/a.md", "old_string": "a", "new_string": "b"})
-    searches_notes = calls("Grep", {"pattern": "a", "path": str(notes)})
+    searches_notes = calls("Grep", {"pattern": "a", "path": "~/api notes"})
+    lists_notes = calls("mcp__files__read", {"paths": [f"{notes}/a.md"]})
+    runs_in_notes = calls("mcp__shell__run", {"command": "ls", "cwd": str(notes)})
+    calls("Grep", {"pattern": "a", "path": "a.md"})
     runs_on_api = calls("Bash", {"command": f"/bin/ls {api}"})
 
     def read(repo: Path) -> set[str]:
@@ -602,7 +609,7 @@ def test_a_repo_retro_reads_a_path_field_whole_and_a_command_word_by_word(tmp_pa
                                        worked=retro_collect.Worked.of([repo]))
         return {p.stem for p in (run / "sessions").glob("*.md")}
 
-    assert read(notes) == {edits_notes, searches_notes}
+    assert read(notes) == {edits_notes, searches_notes, lists_notes, runs_in_notes}
     assert read(api) == {runs_on_api}
 
 
@@ -610,3 +617,4 @@ def test_a_repo_retro_reads_a_path_field_whole_and_a_command_word_by_word(tmp_pa
 def test_every_repo_has_a_name_of_its_own_in_the_run_directory(directories: list[str]) -> None:
     names = retro_collect.repo_names([Path(f"/repos/{i}/{d}") for i, d in enumerate(directories)])
     assert len(set(names)) == len(names) == len(directories)
+    assert not any(name.startswith(".") for name in names)
