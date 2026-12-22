@@ -32,8 +32,8 @@ def registered(home: Path) -> Iterator[LiveSession]:
         looked(about(home, session))
         known = loaded_json(about(home, session))
         yield LiveSession(session, home, resume(session), pid=int(path.stem), name="", state=entry["state"], updated=entry["updated"],
-                          cwd=Path(known["cwd"]) if known.get("cwd") else None, changed=entry["updated"], began=entry["began"],
-                          interactive=known.get("interactive", True))
+                          cwd=Path(known["cwd"]) if known.get("cwd") else None, changed=entry["changed"], began=entry["began"],
+                          interactive=entry["interactive"])
 
 
 def background(live: set[int]) -> list[BackgroundSession]:
@@ -49,12 +49,17 @@ def title(transcript: Path, entries: list[dict]) -> str:
 def summaries(column: str) -> list[tuple[str, str]]:
     """Each conversation's id and `column`, from the database agy lists its conversations from; none where it cannot
     be read."""
+    return summaries_read(column) or []
+
+
+def summaries_read(column: str) -> list[tuple[str, str]] | None:
+    """The same, but None where the database cannot be read."""
     import sqlite3  # here, since the live hook never needs it
     try:
         with contextlib.closing(sqlite3.connect(f"file:{agy_directory()}/conversation_summaries.db?mode=ro", uri=True)) as database:
             return database.execute(f"SELECT conversation_id, {column} FROM conversation_summaries").fetchall()
     except sqlite3.Error:
-        return []
+        return None
 
 
 def resume(session: str) -> str:

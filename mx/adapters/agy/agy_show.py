@@ -1,6 +1,7 @@
 """What a front end shows of an Antigravity session, and the command lines it starts and resumes one with
 (`front_end.py`)."""
 
+import json
 import os
 import shlex
 from collections.abc import Callable, Iterator
@@ -11,7 +12,7 @@ from pathlib import Path
 import agy
 import agy_sessions
 from agy_transcript import transcript_of
-from front_end import Indexed, Reading
+from front_end import Indexed, Reading, flags
 from looks import globbed, looked, stamp
 from transcripts import loaded
 
@@ -80,11 +81,14 @@ rows: dict[str, tuple[tuple, dict[str, str]]] = {}
 
 
 def kept(column: str) -> dict[str, str]:
-    """Each conversation's `column`. A write goes to the file beside the database first (`-wal`)."""
+    """Each conversation's `column`, as last read where the database cannot be read now. A write goes to the file beside
+    the database first (`-wal`)."""
     database = agy.agy_directory() / "conversation_summaries.db"
     at = stamp(database), stamp(f"{database}-wal")
     if column not in rows or rows[column][0] != at:
-        rows[column] = at, dict(agy_sessions.summaries(column))
+        if (read := agy_sessions.summaries_read(column) if at[0] else []) is None:
+            return rows.get(column, (at, {}))[1]
+        rows[column] = at, dict(read)
     return rows[column][1]
 
 
@@ -115,7 +119,11 @@ def reading(path: Path) -> Reading | None:
 
 def indexed(path: Path, st: os.stat_result, held: Indexed) -> Indexed:
     cwd, person = started_in(path)
-    return Indexed(st.st_size, st.st_mtime_ns, st.st_size, None, kept("title").get(agy.conversation_of(path)), cwd or None, person)
+    return Indexed(st.st_size, st.st_mtime_ns, st.st_size, None, kept("title").get(agy.conversation_of(path)), cwd or None, person, beside(path))
+
+
+def beside(path: Path) -> str:
+    return json.dumps([kept("title").get(agy.conversation_of(path)), *started_in(path)])
 
 
 def started_in(transcript: Path) -> tuple[str, bool]:
@@ -145,24 +153,20 @@ def bring(transcript: Path, home: Path) -> Path:
     raise NotImplementedError("an Antigravity session is not moved (MOVES)")
 
 
-def flags(picked: dict[str, str]) -> list[str]:
-    return [a for k, flag in FLAGS.items() if picked.get(k) for a in (flag, picked[k])]
-
-
 def started(session: str, home: Path, picked: dict[str, str], prompt: str) -> str:
     """agy gives the conversation an id of its own, at its first prompt."""
-    return shlex.join(["agy", *flags(picked), "--prompt-interactive", prompt])
+    return shlex.join(["agy", *flags(FLAGS, picked), "--prompt-interactive", prompt])
 
 
 def resumed(session: str, home: Path, picked: dict[str, str]) -> str:
-    return shlex.join([*agy_sessions.resume(session).split(), *flags(picked)])
+    return shlex.join([*agy_sessions.resume(session).split(), *flags(FLAGS, picked)])
 
 
 def forked(session: str, source: str, home: Path, picked: dict[str, str]) -> str:
     raise NotImplementedError("an Antigravity session is not copied, so none is forked from a copy")
 
 
-def resume_in_a_shell(session: str, home: Path | None) -> str:
+def resume_in_a_shell(session: str, home: Path) -> str:
     return agy_sessions.resume(session)
 
 

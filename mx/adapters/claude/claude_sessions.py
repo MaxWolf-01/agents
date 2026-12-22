@@ -9,7 +9,7 @@ from pathlib import Path
 from base_harness import BackgroundSession, LiveSession, Session, State
 from looks import globbed, looked
 
-HOLDS = ("custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart", "claude --resume", "claude agents")
+HOLDS = ("custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart", "statusUpdatedAt", "waitingFor", "claude --resume", "claude agents")
 
 # What Claude Code's registry says of a session, as 2.1.354 writes it: `shell` is a turn that is over with a shell of
 # its own still running, and an entry has no status while Claude Code starts, when it loses the Enter of a prompt pasted

@@ -13,9 +13,10 @@ from pathlib import Path
 
 import claude
 import claude_sessions
-from front_end import Copied, Indexed, Reading
+from front_end import Copied, Indexed, Reading, flags
 from looks import globbed, looked
 
+HOLDS = ("async_launched", "resumedAgentId", "derived-from", "api-request", "installed_plugins.json")
 NAME = "Claude Code"
 COPIED = Copied(".claude*", ("projects", "session-pages"), "sessions/*.json")
 HOME_VARIABLES = ("CLAUDE_CONFIG_DIR",)
@@ -32,14 +33,6 @@ MOVES = True
 RELOAD = "/reload-plugins"
 
 # ---- where it keeps them ------------------------------------------------------
-
-
-def owns_transcript(path: Path) -> bool:
-    return path.suffix == ".jsonl"
-
-
-def is_home(home: Path) -> bool:
-    return home.name.startswith(".claude")
 
 
 def homes_in(root: Path) -> list[Path]:
@@ -119,25 +112,21 @@ def under(home: Path) -> str:
     return f"CLAUDE_CONFIG_DIR={shlex.quote(str(home))} claude"
 
 
-def flags(picked: dict[str, str]) -> list[str]:
-    return [a for k, flag in FLAGS.items() if picked.get(k) for a in (flag, picked[k])]
-
-
 def started(session: str, home: Path, picked: dict[str, str], prompt: str) -> str:
     """Its first prompt is typed once it is idle."""
-    return f"{under(home)} {shlex.join(['--session-id', session, *flags(picked)])}"
+    return f"{under(home)} {shlex.join(['--session-id', session, *flags(FLAGS, picked)])}"
 
 
 def resumed(session: str, home: Path, picked: dict[str, str]) -> str:
-    return f"{under(home)} {shlex.join(['--resume', session, *flags(picked)])}"
+    return f"{under(home)} {shlex.join(['--resume', session, *flags(FLAGS, picked)])}"
 
 
 def forked(session: str, source: str, home: Path, picked: dict[str, str]) -> str:
-    return f"{under(home)} {shlex.join(['--session-id', session, '--resume', source, '--fork-session', *flags(picked)])}"
+    return f"{under(home)} {shlex.join(['--session-id', session, '--resume', source, '--fork-session', *flags(FLAGS, picked)])}"
 
 
-def resume_in_a_shell(session: str, home: Path | None) -> str:
-    account = "" if home is None or home == Path.home() / ".claude" else f"CLAUDE_CONFIG_DIR={shlex.quote(str(home))} "
+def resume_in_a_shell(session: str, home: Path) -> str:
+    account = "" if home == Path.home() / ".claude" else f"CLAUDE_CONFIG_DIR={shlex.quote(str(home))} "
     return account + claude_sessions.resume(session)
 
 
@@ -421,6 +410,10 @@ def prompted_at(raw: bytes) -> float | None:
 def turns_ended(lines: bytes) -> int:
     """The turns of the session's main thread that ended in these lines."""
     return sum(1 for _, raw in lines_with(lines, TURN_END_LINE) if b'"toolUseResult"' not in raw and b'"isSidechain":true' not in raw)
+
+
+def beside(path: Path) -> str:
+    return ""
 
 
 def started_in(transcript: Path) -> tuple[str, bool]:

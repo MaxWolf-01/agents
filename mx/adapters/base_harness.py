@@ -46,7 +46,11 @@ def implementing(operation: str) -> list:
 def claimed(operation: str, claims) -> object:
     """The first adapter but the default that implements `operation` and claims what `claims` asks it of; else the
     default."""
-    default, *others = implementing(operation)
+    return claiming(implementing(operation), claims)
+
+
+def claiming(adapters: list, claims) -> object:
+    default, *others = adapters
     return next((adapter for adapter in others if claims(adapter)), default)
 
 
