@@ -64,8 +64,7 @@ PASTE_CLIP = 600  # pasted text in a message of max's
 # A denial in a transcript that predates `toolDenialKind`: the harness's own wordings, not a shell's "Permission denied".
 DENIAL = re.compile(r"^(Permission to use \S+ has been denied|The user doesn't want to proceed)")
 CLASSIFIER_ALLOWED = "[classifier allowed]"  # a digest's mark on a call auto mode's classifier let run
-# An absolute path, or one from the home, in any string of a tool call's input: a field of its own, or a word of a
-# command or of a file's text.
+# An absolute path, or one from the home, as a word of a command or of a file's text.
 NAMED_PATH = re.compile(r"(?<![\w.~/$-])~?/[^\s\"'`;|&<>(){}\[\],]*")
 PASTED = re.compile(r"(<pasted_content\b[^>]*>)(.*?)(</pasted_content>)", re.S)
 TODO_FILE = re.compile(r"todos?(\.\w+)?", re.I)  # a file name of max's TODO files at a repo's root
@@ -395,7 +394,7 @@ class _Inline:
         return map(f, *items)
 
 
-CACHE_FORMAT = 11  # raised when a cached digest's shape changes, so every cached digest is redone
+CACHE_FORMAT = 12  # raised when what a cached digest holds changes, so every cached digest is redone
 
 
 def cache_key(transcript: Path, records: list[Path]) -> list:
@@ -543,12 +542,18 @@ def digest(session: Session, records: list[Path]) -> Digest | None:
                   paths={day: sorted(named) for day, named in paths.items()} if interactive else {})
 
 
-def named_paths(value: object) -> Iterable[str]:
-    """The paths NAMED_PATH finds in every string of a tool call's input."""
+def named_paths(value: object, field: str = "") -> Iterable[str]:
+    """The paths in a tool call's input: a field named as a path (`path`, `file_path`) whole, spaces
+    included, and those NAMED_PATH finds in every other string."""
     if isinstance(value, str):
-        yield from NAMED_PATH.findall(value)
-    for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
-        yield from named_paths(item)
+        whole = field.lower().endswith("path") and value.startswith(("/", "~/"))
+        yield from [value] if whole else NAMED_PATH.findall(value)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from named_paths(item, key)
+    elif isinstance(value, list):
+        for item in value:
+            yield from named_paths(item)
 
 
 def said(content: object) -> str:

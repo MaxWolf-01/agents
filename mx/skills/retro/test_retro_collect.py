@@ -582,6 +582,30 @@ def test_a_repo_retro_reads_the_sessions_that_worked_in_its_repos_their_removed_
     assert not {only_said.sid, a_neighbour.sid, before_the_period.sid, older_elsewhere.sid} & {p.stem for p in run.rglob("*.md")}
 
 
+def test_a_repo_retro_reads_a_path_field_whole_and_a_command_word_by_word(tmp_path: Path, projects: Path) -> None:
+    """Two repos, `api` and `api notes`, so a path cut at its space names the wrong one."""
+    api, notes = tmp_path / "api", tmp_path / "api notes"
+    for r in (api, notes):
+        r.mkdir()
+        git(r, "init", "-q", "-b", "main")
+
+    def calls(tool: str, inputs: dict) -> str:
+        return Transcript(projects, str(tmp_path), SINCE + timedelta(days=1)).says("go on").calls(tool, inputs, "ok").sid
+
+    edits_notes = calls("Edit", {"file_path": f"{notes}/a.md", "old_string": "a", "new_string": "b"})
+    searches_notes = calls("Grep", {"pattern": "a", "path": str(notes)})
+    runs_on_api = calls("Bash", {"command": f"/bin/ls {api}"})
+
+    def read(repo: Path) -> set[str]:
+        run = tmp_path / "runs" / repo.name
+        retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "cache", [projects.parent], [repo], sample_seed=0,
+                                       worked=retro_collect.Worked.of([repo]))
+        return {p.stem for p in (run / "sessions").glob("*.md")}
+
+    assert read(notes) == {edits_notes, searches_notes}
+    assert read(api) == {runs_on_api}
+
+
 @given(st.lists(st.sampled_from(["a", ".a", "a-2", "a-2-2", "a-3", "b"]), max_size=8))
 def test_every_repo_has_a_name_of_its_own_in_the_run_directory(directories: list[str]) -> None:
     names = retro_collect.repo_names([Path(f"/repos/{i}/{d}") for i, d in enumerate(directories)])
