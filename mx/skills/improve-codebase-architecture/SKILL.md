@@ -23,7 +23,7 @@ It works from the project's domain model and a shared design vocabulary:
 
 Then walk the codebase, exploring freely rather than by checklist, and note where you meet friction:
 
-- Which feature, mode, option or module serves nobody, so that removing it whole would cost nothing? The removal is the candidate.
+- Which feature, mode, option or module serves nobody, or only a case the history never shows happening (**start with the dumbest solution**), so that removing it whole would cost nothing? The removal is the candidate.
 - Where does understanding one concept require bouncing between many small modules?
 - Where do files of two modules keep changing in the same commits? Count it from the walk-back: for each pair of files, the commits that touched both. A seam most changes cross is in the wrong place; a module whose files never change together holds things that do not belong together (low **cohesion**). The counts go in the candidate's Problem.
 - Where are modules **shallow**, with an interface nearly as complex as the implementation?
@@ -37,7 +37,25 @@ Then walk the codebase, exploring freely rather than by checklist, and note wher
 - Where would a change that looks right from the one file an agent opened be wrong for the repo? The next contributor is an agent that sees only the files it opened, copies the nearest example and takes the shortest path that compiles, so both of two ways to do one task keep gaining callers, internals a caller can import become part of the interface, and lists kept in sync by hand drift apart. The candidate leaves one way, the easiest path.
 - ...
 
-The scan is done when every candidate carries:
+The maxims of `/mx:codebase-design` ask more of a whole codebase and its history than of one diff.
+A question that meets no friction yields no candidate:
+
+- **Functional core, imperative shell**, **push I/O to the edges**, **no global mutable state**: which decisions can only be run with a disk, a network, a clock or a shared variable in place?
+- **Make illegal states unrepresentable**: which invariant do several modules each check, or several fix commits restore, that one type could hold?
+- **Parse, don't validate**, **transform data once at the boundary**: which input is checked, defaulted or reshaped again at a second depth?
+- **Composition over inheritance**: which base class can't change without its subclasses changing in the same commit?
+- **Make the change easy, then make the easy change**: which kind of change keeps coming back in the history and is hard every time? The refactor that would make the next one easy is the candidate.
+- **Errors never pass silently**: which failure reads as an ordinary result, or surfaced far from its cause?
+- **Crash safely**: what would a restart in the middle of the work corrupt, repeat or leave unfinished?
+- **One owner per write domain**: which file, table or key do two modules or processes write, and what decides the outcome when both do?
+- **Event-based state transitions**: which state is overwritten in place where someone has needed to know how it got there, or to replay it?
+- **Wall-clock assumptions are unsafe**: what is correct only while a job runs on time?
+- **Rollouts are non-atomic**: which two parts upgrade separately and share a format only the newer one reads?
+- **Finish migrations completely**: which replacement stopped partway, with both ways live and callers on each?
+- **Design data before abstractions**: which layer exists to work around the shape of the data under it?
+- **Observability is a functional requirement**: which failure could be diagnosed only after someone added logging?
+
+The scan is done when each maxim's question has been put to the code in scope and every candidate carries:
 
 - **Files**: the files and modules involved
 - **Problem**: why the current architecture causes friction

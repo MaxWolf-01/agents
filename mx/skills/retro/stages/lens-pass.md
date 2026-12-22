@@ -46,7 +46,7 @@ Write `{{run}}/lens-pass/<code lens>.md`: the candidates in the order of REPORT.
 
 ### architecture
 
-Seams and deepening. Run the scan of `{{skills}}/improve-codebase-architecture/SKILL.md`, its step 1 alone, with the direction as the user's; its vocabulary is `{{skills}}/codebase-design/SKILL.md`. Each candidate carries every field the scan names, beside the prompt's.
+Seams and deepening. Run the scan of `{{skills}}/improve-codebase-architecture/SKILL.md`, its step 1 alone, with the direction as the user's; its vocabulary is `{{skills}}/codebase-design/SKILL.md`. Each candidate carries every field the scan names, beside the prompt's, and the line on where you looked names the maxims that met no friction.
 
 ### bloat
 

@@ -1,3 +1,12 @@
+## 1.0.187
+
+- The design maxims steer the code agents write
+- The December reading is kept in the repo and credited
+- Dispatch in Python, checks that wait on events, and test runs kept off the user's systemd
+  The command that hands tickets to workers on other machines and merges their work, `dispatch`, is now Python in place of bash, with the same subcommands; what a landing decides sits apart from the commands around it, in `landing.py`, and is tested without a repo. The tracker's rules take the history they read as an argument, so they are tested in memory. Tests wait on an event or on a clock the test moves, no longer on real time. Tracker writes of runs going at once take turns, which git could refuse before. A runner of one's own (DISPATCH_RUNNER) has to signal that it has started, or each start waits 15 seconds. A test run can no longer reach the user's systemd session, which on 2026-12-22 took a test's process number for a process of the machine and ended max's tmux server. A stopped `mutate` no longer spins for ever on bash 5.3.9, and `mq`'s own status check can no longer hang the queue that runs it.
+- A code reviewer can run the tests it reviews
+- Tests review under ten minutes
+
 ## 1.0.186
 
 - chore(license): agents moves from MIT to MITNC-1.0, the default for new repos

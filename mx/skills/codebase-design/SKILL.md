@@ -48,6 +48,30 @@ Use these terms exactly, in place of the substitutes each entry's _Avoid_ names.
 - **Three questions before an interface is final**: can I reduce the number of methods? Can I simplify the parameters? Can I hide more complexity inside? Each "yes" is depth left on the table.
 - **One adapter means a hypothetical seam. Two adapters means a real one.** Introduce a seam only where something actually varies across it (typically production and test); a single-adapter seam is just indirection.
 
+## Maxims
+
+What each means here, beyond its name; **deep modules** is the rest of this page.
+
+- **Functional core, imperative shell** (_push I/O to the edges_, _no global mutable state_): the decisions take values and return values, and the shell around them reads, calls and writes.
+  Where decisions and I/O alternate, the core returns commands for the shell to run; where that reads worse than the plain sequence, the plain sequence wins.
+- **Make illegal states unrepresentable**: an invariant the type holds is one no caller has to learn, so the interface shrinks by it.
+- **Parse, don't validate** (_transform data once at the boundary_): data from outside becomes a domain type at the seam it enters by, with nulls, legacy fields and defaults settled there, and the code inside trusts the type.
+- **Composition over inheritance**: a subclass depends on its base's implementation, so the base's interface is as wide as its implementation: **shallow**.
+- **Make the change easy, then make the easy change**: the refactor is commits of its own, which change no behaviour.
+- **Errors never pass silently**: a broken invariant stops the work where it breaks, and an expected failure reaches the caller as a failure, distinct from an empty result.
+- **Crash safely**: the work restarts from durable state, and a retry is idempotent.
+- **One owner per write domain**: one module or process writes a piece of state and the rest ask it.
+  Where several have to write, locks, atomic updates or idempotency keys decide the outcome.
+- **Event-based state transitions**: a change that matters is recorded as an event and the state derived from it.
+  Weigh it first where replay or recovery matters; elsewhere a plain write is enough.
+- **Wall-clock assumptions are unsafe**: correctness rests on recorded state and the order its owner gave the events, never on a job having run on time.
+  A timestamp says when a thing happened; it does not order events from two clocks.
+- **Rollouts are non-atomic**: parts that upgrade separately meet each other's old version, so the reader accepts both shapes before any writer sends the new one.
+- **Finish migrations completely**: a migration is done when the old path is deleted, a rollout's tolerance for the old shape included.
+- **Design data before abstractions**: settle keys, access patterns and growth first; no layer on top makes up for a wrong shape.
+- **Start with the dumbest solution**: the signal that would justify more is named up front.
+- **Observability is a functional requirement**: what failed, for whom and since when can be answered without changing the code.
+
 ## Going deeper
 
 - **Deepening a cluster given its dependencies**, in [DEEPENING.md](DEEPENING.md): dependency categories and replace-don't-layer testing.
