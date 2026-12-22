@@ -8,7 +8,20 @@ import os
 import re
 from pathlib import Path
 
-from base_harness import Ask, Launch, Refused
+from base_harness import Ask, Launch, Reading, Refused
+
+HOLDS = (
+    "--setting-sources", "--strict-mcp-config", "--permission-mode", "--allowedTools", "--disallowedTools", "--json-schema",
+    "--session-id", "--fork-session", "--plugin-dir", "--no-session-persistence", "FORCE_PROMPT_CACHING_5M",
+    "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDECODE",
+)
+# What Claude Code sets in its shells for the session they belong to.
+SESSION_VARIABLES = (
+    "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+)
 
 # The needs that are one flag and its value.
 FLAGS = {
@@ -44,6 +57,15 @@ def launch(ask: Ask) -> Launch:
     flags = [flag for need, value in asked.items() for flag in written[need](value)]
     return Launch(["claude", "-p", *flags, "--verbose", "--output-format", "stream-json"], environment(ask),
                   sites_directory(ask.site) if "bare" in ask else None)
+
+
+def read_run(output: Path) -> Reading:
+    """Its events are the ones `model-runs` reads."""
+    return Reading()
+
+
+def bare_flags() -> list[str]:
+    return BARE
 
 
 def inherited(source: str, ask: Ask) -> list[str]:

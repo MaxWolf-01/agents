@@ -9,6 +9,7 @@ payload its base harness writes, as that base harness writes it.
 import ast
 import re
 import subprocess
+import sys
 from functools import cache
 from pathlib import Path
 
@@ -105,6 +106,20 @@ def test_an_adapter_defines_every_function_of_each_operation_it_implements() -> 
         if lacks := sorted(f for f in needed if not hasattr(adapter, f)):
             missing[name] = lacks
     assert missing == {}
+
+
+@pytest.mark.parametrize("modules", [
+    [f"operation_{op}" for op in OPERATIONS],
+    *([name, *(f"{name}_{op}" for op in ADAPTERS[name].IMPLEMENTS)] for name in NAMES),
+], ids=["interface", *NAMES])
+def test_no_two_operations_give_one_name_to_two_things(modules: list[str]) -> None:
+    """The interface, and each adapter, is had as one namespace, where the second would replace the first."""
+    meant: dict[str, dict[int, str]] = {}
+    for module in modules:
+        for name, value in vars(sys.modules[module]).items():
+            if not name.startswith("_") and name not in ("HOLDS", "ADAPTER_DEFINES"):
+                meant.setdefault(name, {}).setdefault(id(value), module)
+    assert {name: sorted(by.values()) for name, by in meant.items() if len(by) > 1} == {}
 
 
 def test_no_file_outside_an_adapter_but_the_interface_imports_from_it() -> None:
