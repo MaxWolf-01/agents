@@ -40,6 +40,7 @@ answer();
 	chmodSync(path.join(bin, program), 0o755);
 }
 process.env.PATH = `${bin}:${process.env.PATH}`;
+process.env.MODEL_RUNS_LOG = path.join(dir, "runs.jsonl");
 
 /** A store of the test's own, background work posting to its inbox, and the tools that start that work. */
 function setUp() {
@@ -54,6 +55,8 @@ function setUp() {
 }
 
 const release = (program: string, code: number, said: string) => writeFileSync(path.join(dir, `${program}.release`), `${code}\n${said}`);
+/** Claude Code ends its run with `said` as the answer. */
+const answers = (said: string) => release("claude", 0, `${JSON.stringify({ type: "result", subtype: "success", result: said })}\n`);
 const calls = (program: string) => readFileSync(path.join(dir, `${program}.calls`), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]);
 
 test("wait on a job returns at once, and the job's end reaches the inbox as a ping [wait <job>] with job's status line", async () => {
@@ -110,9 +113,9 @@ test("a background delegate returns an id at once, and its answer reaches the in
 	const id = /Delegated as (\w+)/.exec(said)?.[1];
 	assert.ok(id, said);
 	assert.deepEqual(await waitingPings(store), []);
-	release("claude", 0, "three tickets wait on max\n");
+	answers("three tickets wait on max");
 	assert.deepEqual(await pinged(store), [`[delegate ${id}] three tickets wait on max`]);
-	assert.equal(calls("claude")[0][1], "--permission-mode");
+	assert.equal(calls("claude").length, 1);
 });
 
 test("a background delegate that fails says so in its ping; one with no task is refused before it starts", async () => {
@@ -121,12 +124,12 @@ test("a background delegate that fails says so in its ping; one with no task is 
 	await delegate({ task: "x", background: true });
 	release("claude", 1, "");
 	const [ping] = await pinged(store);
-	assert.match(ping, /^\[delegate \w+\] failed: claude -p/);
+	assert.match(ping, /^\[delegate \w+\] failed: model-runs run/);
 });
 
 test("without background, delegate answers in the turn and posts no ping", async () => {
 	const { store, delegate } = setUp();
-	release("claude", 0, "the answer");
+	answers("the answer");
 	assert.equal(await delegate({ task: "x" }), "the answer");
 	assert.deepEqual(await waitingPings(store), []);
 });

@@ -12,22 +12,27 @@ no pid and no pane, and its state is in its base harness's own word):
 
     [{"harness": "str", "id": "str", "name": "str", "state": "busy|background|waiting|idle", "cwd": "str|null", "pid": "int|null", "pane": "%N|null", "background": "bool"}]
 
-`open` and `one-shot`, the command line to run, of a session whose base harness's own automatic mode judges what it does
-(`warning`, from `open` alone, says what may keep it from its prompt, and is empty where nothing does):
+`open` and `one-shot`, how to start a session (`env` is what differs from the caller's environment, null for a variable
+to unset; `held` is what stops the session from an action nobody wants: its base harness's judge of each call, a list
+of what it may do, a host that has nothing to lose, or its instructions alone; `warning` says what may keep a session
+from its first message, and is empty where nothing does):
 
-    {"argv": ["str"], "warning": "str"}
+    {"argv": ["str"], "held": "classifier|gate|isolated host|instructions", "env": {"str": "str|null"}, "warning": "str"}
 
 Examples:
 
     sessions list --background | jq -r '.[] | select(.state == "idle") | .name'
     echo "the migration is merged" | sessions tell --pid 4242 --sender hypervisor
-    echo "fix the board" | sessions open --name board-fix --dir ~/repos/agents
-    echo "what is 2 + 2?" | sessions one-shot
+    echo "fix the board" | sessions open --name board-fix --dir ~/repos/agents --model gemini-4-neon --effort high
+    sessions one-shot --model opus --account work
+    sessions one-shot --model gemini-4-neon --writes /tmp/notes --command 'git log *' --command 'git show *'
 """
 
+import dataclasses
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import tyro
@@ -73,20 +78,42 @@ def tell(pid: int, sender: str) -> None:
 
 
 @app.command(name="open")
-def open_(name: str, dir: Path) -> None:
-    """Print the command line of an interactive session whose first message is stdin.
+def open_(name: str, dir: Path, model: str = "", effort: str = "", account: str = "") -> None:
+    """Say how to start an interactive session whose first message is stdin.
 
     Args:
-        name: What the session is called.
+        name: What the session is called, on a base harness that names its sessions.
         dir: The directory it will be started in.
+        model: The model, which decides the base harness; the default base harness on its own default if not given.
+        effort: The model's reasoning effort; the base harness's default if not given.
+        account: The account it runs on, by its name on the base harness; the environment's if not given.
     """
-    print(json.dumps({"argv": base_harness.interactive(name, sys.stdin.read()), "warning": base_harness.held_up(dir)}))
+    answer(lambda: base_harness.interactive(name, dir, sys.stdin.read(), model, effort, account))
 
 
 @app.command(name="one-shot")
-def one_shot() -> None:
-    """Print the command line of a session that prints its answer to stdin and ends."""
-    print(json.dumps({"argv": base_harness.one_shot(sys.stdin.read())}))
+def one_shot(model: str, effort: str = "", account: str = "", writes: Path | None = None,
+             command: tyro.conf.UseAppendAction[tuple[str, ...]] = ()) -> None:
+    """Say how to start a run that prints its answer to the prompt on its stdin and ends.
+
+    One that only its instructions would hold is refused. --writes and --command, given together, hold it to those and to
+    reading, and it then loads nothing of this machine's setup.
+
+    Args:
+        model: The model, which decides the base harness.
+        effort: The model's reasoning effort; the base harness's default if not given.
+        account: The account it runs on, as for `open`.
+        writes: The one directory it may write in.
+        command: A command it may run, one per flag, as `model-runs run --command` takes it.
+    """
+    answer(lambda: base_harness.one_shot(model, effort, account, str(writes or ""), command))
+
+
+def answer(opening: Callable[[], base_harness.Opening]) -> None:
+    try:
+        print(json.dumps(dataclasses.asdict(opening())))
+    except base_harness.Refused as why:
+        sys.exit(str(why))
 
 
 if __name__ == "__main__":

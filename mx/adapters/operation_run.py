@@ -58,9 +58,9 @@ def launch(ask: Ask) -> Launch:
     if not ask.get("model"):
         raise Refused("run takes --model <model>")
     if ("bare" in ask) == ("inherit" in ask):
-        raise Refused("run takes --inherit nothing, --inherit project or --bare, which says what it loads from this machine")
-    if ask.get("inherit") not in ("", "nothing", "project"):
-        raise Refused(f"--inherit takes nothing or project, not {ask.get('inherit')}")
+        raise Refused("run takes --inherit nothing, project or user, or --bare, which says what it loads from this machine")
+    if ask.get("inherit") not in ("", "nothing", "project", "user"):
+        raise Refused(f"--inherit takes nothing, project or user, not {ask.get('inherit')}")
     if "bare" in ask and not ask.get("system-prompt"):
         raise Refused("a --bare run takes its own --system-prompt: a base harness's default one is written for a session with tools")
     made = running(ask.get("model")).launch(ask)

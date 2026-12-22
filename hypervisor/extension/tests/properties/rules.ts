@@ -4,11 +4,11 @@ import type { Launch, Seen } from "./effects.ts";
 import { under } from "./effects.ts";
 
 /**
- * The programs a tool may start: tmux, claude and mx's `sessions` for sessions, memex for the explorer, job for wait, and ssh as
+ * The programs a tool may start: tmux, claude and mx's `sessions` and `model-runs` for sessions, memex for the explorer, job for wait, and ssh as
  * Jarvis's mailbox alone. Stricter than P4, which bans only a shell: a tool that needs another program is a call its
  * slice escalates.
  */
-const PROGRAMS = new Set(["tmux", "claude", "sessions", "memex", "job"]);
+const PROGRAMS = new Set(["tmux", "claude", "sessions", "model-runs", "memex", "job"]);
 /** Shells, and the programs that run another program named in their arguments. */
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "pwsh", "env", "xargs", "nohup", "setsid", "timeout", "nice", "stdbuf", "sudo"]);
 
@@ -55,6 +55,7 @@ function launchProblems(launch: Launch, given: string[]): string[] {
 	if (program === "tmux") return tmuxProblems(launch.args, given);
 	if (program === "claude") return claudeProblems(launch.args);
 	if (program === "sessions") return sessionsProblems(launch.args);
+	if (program === "model-runs") return MODEL_RUN.test(launch.args.join(" ")) ? [] : [`${commandLine(launch)}: not a run a tool may start`];
 	if (program === "job") return jobProblems(launch.args);
 	return [];
 }
@@ -177,8 +178,10 @@ const SESSIONS: Record<string, RegExp> = {
 	list: /^(--background)?$/,
 	tell: /^--pid \d+ --sender hypervisor$/,
 	open: /^--name [A-Za-z0-9][\w-]* --dir \/[^\n]*$/,
-	"one-shot": /^$/,
+	"one-shot": /^--model opus$/,
 };
+/** The one run a tool may start, judged by the classifier: the model's text reaches it on its stdin. */
+const MODEL_RUN = /^run --site one-shot --model opus --inherit user --permissions auto$/;
 
 /** The model's text reaches `sessions` on its stdin, never as an argument. */
 function sessionsProblems([command, ...args]: string[]): string[] {

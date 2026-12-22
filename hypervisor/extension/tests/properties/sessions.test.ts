@@ -19,12 +19,12 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-home-")));
 const NAMED = ["repo with spaces; and $(x)", "x#(touch pwned)", "x##(y)", "a#{pane_id}"];
 for (const name of NAMED) mkdirSync(path.join(home, name));
 // What mx's `sessions` answers: two live sessions, one named as a model would and one as a hostile string, each in a
-// pane of its own, and command lines as Claude Code's adapter writes them (mx/adapters/claude holds those).
+// pane of its own, and command lines as mx/adapters writes them (its own checks hold those).
 const live = [["orch", 4242, "%5"], ["#(touch pwned)", 4243, "%6"]].map(([name, pid, pane]) => ({ harness: "claude", id: `id-${pid}`, name, state: "idle", cwd: home, pid, pane, background: false }));
 const answers: Record<string, (prompt: string) => unknown> = {
 	list: () => live,
 	open: (prompt) => ({ argv: ["claude", "--permission-mode", "auto", "--", prompt], warning: "" }),
-	"one-shot": (prompt) => ({ argv: ["claude", "-p", "--permission-mode", "auto", "--", prompt] }),
+	"one-shot": () => ({ argv: ["/mx/model-runs", "run", "--site", "one-shot", "--model", "opus", "--inherit", "user", "--permissions", "auto"], held: "classifier", env: {}, warning: "" }),
 };
 const effects = watchEffects(store, ({ program, args }, input) => (path.basename(program) === "sessions" && answers[args[0]] ? JSON.stringify(answers[args[0]](input)) : ""));
 after(() => {
@@ -63,7 +63,7 @@ test("lifelong-hypervisor#P4: the session tools and wait run no shell, start not
 				}
 				if (seen.launches.some((l) => l.args[0] === "capture-pane")) captured++;
 				if (seen.launches.some((l) => l.args[0] === "tell")) told++;
-				if (seen.launches.some((l) => l.program === "claude")) delegated++;
+				if (seen.launches.some((l) => path.basename(l.program) === "model-runs")) delegated++;
 				if (seen.launches.some((l) => l.program === "job" && l.args[0] === "wait")) waited++;
 			}),
 			{ numRuns: 200 },

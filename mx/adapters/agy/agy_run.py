@@ -15,18 +15,18 @@ FLAGS = {"model": "--model", "effort": "--effort", "agent": "--agent", "resume":
 # The needs another need's flags, the agent file or the gate carry, or that change what a run costs and nothing else.
 CARRIED = ("bare", "system-prompt", "inherit", "writes", "command", "apart", "short-cache")
 # agy's default permission mode runs a command outside its sandbox without asking, so each run is held in one of these
-# ways, with what it then inherits.
-HELD = {"bare": "", "writes": "nothing", "permissions": "project"}
+# ways, with what it may then inherit. Its rules and settings are the user's in every project.
+HELD = {"bare": ("",), "writes": ("nothing",), "permissions": ("project", "user")}
 
 
 def launch(ask: Ask) -> Launch:
     if unknown := {need for need, _ in ask.needs} - {*FLAGS, *CARRIED, "permissions"}:
         raise Refused(f"a run on agy has nothing for {', '.join(f'--{need}' for need in sorted(unknown))}")
     ways = [way for way in HELD if way in ask]
-    if len(ways) != 1 or ask.get("inherit") != HELD[ways[0]]:
-        raise Refused("a run on agy is one of --bare, --inherit nothing with --writes, and --inherit project with --permissions skip")
+    if len(ways) != 1 or ask.get("inherit") not in HELD[ways[0]]:
+        raise Refused("a run on agy is one of --bare, --inherit nothing with --writes, and --inherit project or user with --permissions skip")
     if ways == ["permissions"] and not (ask.get("permissions") == "skip" and isolated()):
-        raise Refused("a run on agy that inherits the project skips its permissions, on a host whose ~/HOST.md says isolated: true")
+        raise Refused("a run on agy that inherits the project or the user's setup skips its permissions, on a host whose ~/HOST.md says isolated: true")
     if ("system-prompt" in ask) != ("bare" in ask) or ("command" in ask) != ("writes" in ask):
         raise Refused("on agy --system-prompt goes with --bare, and --command with --writes")
     written = {need: lambda value, flag=flag: [flag, value] for need, flag in FLAGS.items()} | {

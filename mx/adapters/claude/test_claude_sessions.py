@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import base_harness
@@ -214,23 +214,40 @@ def test_a_session_that_takes_no_message_says_why(profile: Path, tmp_path: Path)
         base_harness.send(live, "ship it", "hypervisor")
 
 
+@settings(deadline=None)  # an example reads the trust Claude Code recorded
 @given(prompt=st.text())
 def test_a_session_starts_in_auto_mode_whatever_its_prompt_says(prompt: str) -> None:
-    for argv in (base_harness.interactive("board-fix", prompt), base_harness.one_shot(prompt)):
-        flags, last = argv[:argv.index("--")], argv[argv.index("--") + 1:]
-        assert last == [prompt]
-        assert flags[flags.index("--permission-mode") + 1] == "auto"
-        assert not [f for f in flags if "skip-permissions" in f or f in ("--settings", "--allowedTools")]
+    opening = base_harness.interactive("board-fix", Path("/srv/ledger"), prompt, "claude-opus-5-6", "high")
+    assert opening.argv == ["claude", "--permission-mode", "auto", "--name", "board-fix",
+                            "--model", "claude-opus-5-6", "--effort", "high", "--", prompt]
+    assert opening.held == "classifier"
+    plain = base_harness.interactive("board-fix", Path("/srv/ledger"), prompt).argv
+    assert plain == ["claude", "--permission-mode", "auto", "--name", "board-fix", "--", prompt]
+
+
+def test_an_account_is_the_profile_its_session_starts_in_and_the_login_it_has(
+        profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    work, ledger = tmp_path / ".claude-work", tmp_path / "ledger"
+    work.mkdir()
+    (work / ".claude.json").write_text(json.dumps({"projects": {str(ledger): {"hasTrustDialogAccepted": True}}}))
+    for variable, callers in (("CLAUDE_CONFIG_DIR", str(work)), ("CLAUDE_ACCOUNT", "other"), ("CLAUDE_CODE_OAUTH_TOKEN", "others")):
+        monkeypatch.setenv(variable, callers)
+    unset = {"CLAUDE_ACCOUNT": None, "CLAUDE_CODE_OAUTH_TOKEN": None}
+    on_work, on_personal = (base_harness.interactive("x", ledger, "", account=account) for account in ("work", "personal"))
+    assert (on_work.env, on_work.warning) == (unset | {"CLAUDE_CONFIG_DIR": str(work)}, ""), "trust is read from that profile"
+    assert on_personal.env == unset | {"CLAUDE_CONFIG_DIR": None} and "trust dialog" in on_personal.warning
+    with pytest.raises(base_harness.Refused, match="no account zoo on this host; it has work, personal"):
+        base_harness.interactive("x", ledger, "", account="zoo")
 
 
 def test_a_directory_claude_code_was_never_trusted_in_may_hold_the_prompt(profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config, ledger = tmp_path / ".claude.json", tmp_path / "ledger"
-    assert "trust dialog" in base_harness.held_up(ledger), "no config at all"
+    assert "trust dialog" in base_harness.interactive("x", ledger, "").warning, "no config at all"
     config.write_text(json.dumps({"projects": {str(tmp_path): {"hasTrustDialogAccepted": False}, str(tmp_path / "other"): {"hasTrustDialogAccepted": True}}}))
-    assert str(ledger) in base_harness.held_up(ledger)
+    assert str(ledger) in base_harness.interactive("x", ledger, "").warning
     config.write_text(json.dumps({"projects": {str(tmp_path): {"hasTrustDialogAccepted": True}}}))
-    assert base_harness.held_up(ledger) == "", "a directory below a trusted one is trusted"
+    assert base_harness.interactive("x", ledger, "").warning == "", "a directory below a trusted one is trusted"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
-    assert "trust dialog" in base_harness.held_up(ledger), "a profile named in the environment keeps a config of its own"
+    assert "trust dialog" in base_harness.interactive("x", ledger, "").warning, "a profile named in the environment keeps a config of its own"
     config.rename(profile / ".claude.json")
-    assert base_harness.held_up(ledger) == ""
+    assert base_harness.interactive("x", ledger, "").warning == ""
