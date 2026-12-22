@@ -169,8 +169,8 @@ def merges(repos: list[Path], since: datetime, trunks: dict[Path, str]) -> int:
     count = 0
     for repo in repos:
         branch = (trunks.get(repo.resolve()) or tracker.origin_head(repo)
-                  or next((b for b in ("main", "master") if tracker.integration_refs(repo, b)), None))
-        if not branch or not (refs := tracker.integration_refs(repo, branch)):
+                  or next((b for b in ("main", "master") if tracker.integration_refs(tracker.GIT, repo, b)), None))
+        if not branch or not (refs := tracker.integration_refs(tracker.GIT, repo, branch)):
             sys.exit(f"{repo} has no trunk to count merges on: name its `integration` in the repo list, "
                      f"or let origin/HEAD name it (`git remote set-head origin --auto`)")
         count += int(git(repo, "rev-list", "--count", "--first-parent", "--merges",
