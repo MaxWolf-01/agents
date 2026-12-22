@@ -30,13 +30,15 @@ class Tab:
     """A tab holding a page `tall` pixels high, opened scrolled `scrolled` down, whose in-page
     measurement finds `found[width]` at each window width. At the widths in `moving` it never comes
     to rest, and at every width it moves for `settling` seconds after the window changes; a `slow`
-    page never loads; a `pending` one starts a request that never finishes. Its own clock moves only
-    as render-lint runs it forward, and the real one only while render-lint waits on a request."""
+    page never loads; a `pending` one starts a request that never finishes; what it shows is `undrawn`
+    by the browser for that many real seconds, and found once drawn. Its own clock moves only
+    as render-lint runs it forward, and the real one only while render-lint waits on a request or a draw."""
 
     def __init__(self, found: dict[int, list[dict]] | None = None, tall: int = 900, scrolled: int = 0,
-                 moving: tuple[int, ...] = (), settling: float = 0, slow: bool = False, pending: bool = False) -> None:
+                 moving: tuple[int, ...] = (), settling: float = 0, slow: bool = False, pending: bool = False,
+                 undrawn: float = 0) -> None:
         self.found, self.tall, self.scrolled, self.moving = found or {}, tall, scrolled, moving
-        self.slow, self.pending, self.settling = slow, pending, settling
+        self.slow, self.pending, self.settling, self.undrawn = slow, pending, settling, undrawn
         self.resized = 0.0
         self.viewport_size: dict = {}
         self.now, self.real, self.ticks = 0.0, 0.0, 0
@@ -75,7 +77,7 @@ class Tab:
         if script == render_lint.FRAME:
             return None
         if script == render_lint.UNRENDERED:
-            return 0
+            return int(self.real < self.undrawn)
         if script == "document.documentElement.scrollHeight":
             return self.tall
         if script == "scrollX || scrollY":
@@ -85,7 +87,7 @@ class Tab:
             return None
         assert script == render_lint.MEASURE
         self.read.append((width, height, self.scrolled))
-        return [dict(f) for f in self.found.get(width, [])]
+        return [dict(f) for f in self.found.get(width, [])] if self.real >= self.undrawn else []
 
 
 class PageClock:
@@ -156,6 +158,17 @@ def test_a_page_that_never_loads_is_unmeasurable():
 
 def test_a_page_with_a_request_that_never_finishes_is_unmeasurable_and_never_read():
     tab = Tab(pending=True)
+    found = lint(tab, patience=2)
+    assert [(f["kind"], f["text"]) for f in found] == [("unmeasurable", "still loading after 2s")]
+    assert tab.read == []
+
+
+def test_a_page_is_read_once_the_browser_has_drawn_what_is_in_view():
+    assert [f["el"] for f in lint(Tab({1400: [B]}, undrawn=1))] == ["div#b"]
+
+
+def test_a_page_whose_view_is_never_drawn_is_unmeasurable_and_never_read():
+    tab = Tab(undrawn=100)
     found = lint(tab, patience=2)
     assert [(f["kind"], f["text"]) for f in found] == [("unmeasurable", "still loading after 2s")]
     assert tab.read == []

@@ -535,7 +535,8 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
             page.evaluate("scrollTo({top: 0, left: 0, behavior: 'instant'})")
             still, left = at_rest(page, loading, args, left, clock)
         if not still:
-            return [*found, unmeasurable(width, f"still {'loading' if loading else 'moving'} after {args.patience:g}s")]
+            waiting = loading or page.evaluate(UNRENDERED)
+            return [*found, unmeasurable(width, f"still {'loading' if waiting else 'moving'} after {args.patience:g}s")]
         here = page.evaluate(MEASURE, args.pad)
         for f in [f for f in here if same(f) not in made]:
             f["width"] = width
