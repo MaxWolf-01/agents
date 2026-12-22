@@ -1,4 +1,5 @@
 PLUGIN := mx/.claude-plugin/plugin.json
+BUN := $(CURDIR)/node_modules/.bin/bun
 MARKETPLACE := .claude-plugin/marketplace.json
 HOOKS := mx/hooks/hooks.json
 # Each release puts its section on top, as tools/changelog_section.py writes it. A session moved to a newer mx reads the sections it
@@ -56,35 +57,40 @@ UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
 PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS)
 # The full-path checks test-full-path runs: every one, or those in the test files TESTS names on
 # the command line. Never read from the environment, so an exported TESTS cannot narrow a release.
-TESTS = mx/ $(EXTENSION_FULL_PATH)
+TESTS = mx/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
 
 EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
+# The CLI library's: a real zsh asked for completions, and a second repo that installs this one.
+CLI_FULL_PATH := $(wildcard cli/*.full.ts)
 
 # A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
 # `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Every stage runs, so one run names
 # every failure, and the run fails if any stage did. Each *_ERRORS script makes those
-# lines from its tool's output: pytest's -rfE summary, which -vv keeps whole; tsc's error lines; and
-# tools/node_test_reporter.mjs's own.
+# lines from its tool's output: pytest's -rfE summary, which -vv keeps whole; tsc's error lines;
+# tools/node_test_reporter.mjs's own; and bun's `(fail)` lines, each with the `error:` line printed before it.
 TEST_LOG := .test.log
 STAGE := $(CURDIR)/tools/run_stage
 PYTEST_ERRORS := 's/^(FAILED|ERROR) /ERROR /p'
 TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
 NODE_ERRORS := '/^ERROR /p'
+BUN_ERRORS := '/^\# Unhandled error/,/^error: /{s/^error: (.*)/ERROR unhandled error between tests - \1/p;d};/^error: /h;/^\(fail\) /{G;s/^\(fail\) (.*) \[[0-9.]+m?s\]\n(error: )?/ERROR \1 - /;s/ - $$/ - failed without a message/;p;s/.*//;h}'
 PYTEST_REPORT := -vv -rfE --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
 USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
+BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test
 
 # The whole fast suite.
-test: $(EXTENSION)/node_modules
+test: $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); s=0; \
 	$(PYTEST_STAGE) -m 'not full_path and not user_systemd' mx/ || s=1; \
 	$(USER_SYSTEMD_STAGE) mx/ || s=1; \
 	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false || s=1; \
-	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; exit $$s
+	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; \
+	$(BUN_STAGE) ./cli ./tools || s=1; exit $$s
 
 # The fast tests in the files this tree's changes since BASE reach (tools/affected_tests.py says how).
 # The recipe then prints the test-full-path command that runs those files' full-path checks.
@@ -94,7 +100,8 @@ test-affected:
 	@: >$(TEST_LOG); s=0; tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
 	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
-	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '\.ts$$'); full=; \
+	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '^$(EXTENSION)/.*\.ts$$'); \
+	bun=$$(echo "$$tests" | grep -E '^(cli|tools)/.*\.ts$$'); full=; \
 	if [ -n "$$py" ]; then \
 	  $(PYTEST_STAGE) -m 'not full_path and not user_systemd' $$py || s=1; \
 	  $(USER_SYSTEMD_STAGE) $$py || s=1; \
@@ -102,6 +109,9 @@ test-affected:
 	if [ -n "$$ts" ]; then \
 	  { $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts; } || s=1; \
 	  full="$$full $(EXTENSION_FULL_PATH)"; fi; \
+	if [ -n "$$bun" ]; then \
+	  { $(MAKE) -s node_modules && $(BUN_STAGE) $$(printf './%s ' $$bun); } || s=1; \
+	  full="$$full $(CLI_FULL_PATH)"; fi; \
 	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""; \
 	exit $$s
 
@@ -116,13 +126,19 @@ coverage:
 	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
-# A .ts file in TESTS is one of the extension's full-path checks, which node runs; the rest go to pytest.
-test-full-path: $(EXTENSION)/node_modules
-	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '\.ts$$'); \
-	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; exit $$s
+# Of the .ts files in TESTS, node runs the extension's and bun the ones under cli/; the rest go to pytest.
+test-full-path: $(EXTENSION)/node_modules node_modules
+	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
+	bun=$$(printf '%s\n' $(TESTS) | grep '^cli/.*\.ts$$'); \
+	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; \
+	{ [ -z "$$bun" ] || $(BUN_STAGE) $$(printf './%s ' $$bun); } || s=1; exit $$s
 
 $(EXTENSION)/node_modules: $(EXTENSION)/package-lock.json
 	cd $(EXTENSION) && npm ci --no-audit --no-fund
+	@touch $@
+
+node_modules: package-lock.json
+	npm ci --no-audit --no-fund
 	@touch $@
 
 version:

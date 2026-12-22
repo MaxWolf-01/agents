@@ -101,6 +101,26 @@ def test_a_failing_node_stage_names_each_failure_where_it_happened(tmp_path: Pat
     assert log.splitlines()[-1].startswith("4 failed, 1 passed in ")
 
 
+def test_a_failing_bun_stage_names_each_failure_with_its_reason(tmp_path: Path) -> None:
+    (tmp_path / "scratch.test.ts").write_text(
+        'import { describe, expect, test } from "bun:test";\n'
+        'test("passes", () => {});\n'
+        'test("compares [a]", () => { expect(1).toBe(2); });\n'
+        'describe("group", () => { test("hangs", () => new Promise(() => {}), 50); });\n'
+        'test("throws", () => { throw new Error("broke\\nthere"); });\n')
+    (tmp_path / "dies.test.ts").write_text('import "./missing.ts";\n')
+
+    run = stage(tmp_path, "bun", make_var("BUN_ERRORS"), make_var("BUN"), "test")
+
+    assert run.returncode == 1
+    assert sorted(run.stdout.splitlines()[1:]) == [
+        "ERROR compares [a] - expect(received).toBe(expected)",
+        "ERROR group > hangs - failed without a message",
+        "ERROR throws - broke",
+        f"ERROR unhandled error between tests - Cannot find module './missing.ts' from '{tmp_path}/dies.test.ts'",
+    ]
+
+
 def stage(cwd: Path, name: str, errors: str, *command: str, flags: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     return subprocess.run([str(STAGE), *flags, name, "log", errors, *command], cwd=cwd, capture_output=True, text=True)
 
