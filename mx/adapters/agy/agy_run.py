@@ -8,6 +8,8 @@ from pathlib import Path
 
 from base_harness import Ask, Launch, Reading, Refused, isolated
 
+HOLDS = ("--dangerously-skip-permissions",)
+SESSION_VARIABLES = ("ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA")
 HERE = Path(__file__).resolve().parent
 FLAGS = {"model": "--model", "effort": "--effort", "agent": "--agent", "resume": "--conversation"}
 # The needs another need's flags, the agent file or the gate carry, or that change what a run costs and nothing else.
