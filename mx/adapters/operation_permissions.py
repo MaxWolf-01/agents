@@ -1,10 +1,10 @@
-"""Say what the sessions of a home may do unasked, and judge rules proposed for them."""
+"""Say what the sessions of a home may do unasked."""
 
 from pathlib import Path
 
-from base_harness import holding, implementing
+from base_harness import holding
 
-ADAPTER_DEFINES = ("homes", "permissions", "critique")
+ADAPTER_DEFINES = ("homes", "permissions")
 
 
 def permissions(home: Path, cwd: Path) -> dict[str, str]:
@@ -12,9 +12,3 @@ def permissions(home: Path, cwd: Path) -> dict[str, str]:
     `cwd` is a directory of no project."""
     adapter = holding("hook", home)
     return adapter.permissions(home, cwd) if "permissions" in adapter.IMPLEMENTS else {}
-
-
-def critique(proposed: dict[str, list[str]]) -> tuple[bool, str]:
-    """What the base harness finds of the rules proposed for its automatic classifier, by section; or False, and why it
-    found nothing."""
-    return implementing("permissions")[0].critique(proposed)

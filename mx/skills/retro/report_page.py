@@ -79,7 +79,6 @@ BARE_NAMES: dict[str, str] = {
     **dict.fromkeys("checkpoint.py pickup.py".split(), "handoff"),
     "CATALOGUE.md": "writing-for-humans",
     "SMELLS.md": "code-review",
-    "auto_mode_critique.py": "retro",
     "build.py": "docs",
     "plugin_updates.py": "mx hooks",
     "change_summary.py": "github",

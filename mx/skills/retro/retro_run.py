@@ -119,7 +119,6 @@ TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks t
 # The hypervisor's command, which a run tells of the tickets it filed: the agents repo's own, beside the mx this
 # file is in, since the nightly units' PATH lacks the `~/bin` that links to it; `hv` on PATH for an installed plugin copy.
 HV = str(OWN_HV) if (OWN_HV := HERE.parents[2] / "hypervisor" / "hv").is_file() else "hv"
-AUTO_MODE_CRITIQUE = HERE / "auto_mode_critique.py"
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
 # path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;
 # `log -p` and `show` read the same history from the repo's objects alone.
@@ -136,8 +135,6 @@ class Stage:
     """Files in the run directory the stage writes; `{batch}` stands for each batch's name."""
     fresh: bool = False
     """Confined to the run directory, which holds no earlier report while it runs."""
-    runs: tuple[Path, ...] = ()
-    """Scripts the stage may run, each given the run directory and nothing else."""
     model: str = MODEL
     """The model the stage and its subagents run on; a run's --model overrides it for every stage."""
     effort: str = EFFORT
@@ -161,7 +158,7 @@ SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS), check=la
 WORKFLOW = Kind("workflow retro", (
     READ_FRESH,
     FOLLOW_UP,
-    Stage("go-deep", ("deep/leading-words.md", "deep/permissions.md", "deep/critique.md"), runs=(AUTO_MODE_CRITIQUE,)),
+    Stage("go-deep", ("deep/leading-words.md", "deep/permissions.md")),
     LENS_PASS,
     SYNTHESIZE,
 ))
@@ -243,7 +240,6 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
             (run / "run.json").write_text(json.dumps(dict(repo=str(repo), since=stamp(since), until=stamp(until),
                                                           focus=focus, seed=[str(p) for p in seed], base=base)) + "\n")
         values = dict(run=str(run), repo=str(repo), skills=str(HERE.parent), since=stamp(since), until=stamp(until),
-                      critique=f"{AUTO_MODE_CRITIQUE} {run}",
                       kind=kind.name, agent=str(agent), repos="\n".join(f"- {r}" for r in repos),
                       code="\n".join(f"- {r}" for r in code),
                       sessions="every interactive session of max's, from every Claude Code profile" if kind is WORKFLOW
@@ -535,9 +531,8 @@ def end(process: subprocess.Popen, grace: float = 60) -> None:
 
 def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
     """The command line of a stage's model run. It starts from none of the host's settings and reads the run
-    directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, runs the
-    stage's scripts on the run directory alone, and git without the options that write a file or read one outside
-    the repo. Every other call is refused, since nobody is there to approve it."""
+    directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, and runs git
+    without the options that write a file or read one outside the repo. Every other call is refused, since nobody is there to approve it."""
     needs = [("reads", run), ("writes", run)]
     if not stage.fresh:
         needs += [("reads", d) for d in within.read]
@@ -545,7 +540,6 @@ def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
         needs += [("refuse", f"git -C {d} * {option}*") for d in within.git for option in ("--output", "--contents")]
         needs += [("hides", h) for h in within.hidden]
         needs += [("command", f"git -C {d} {sub}{rest}") for d in within.git for sub in GIT_READS for rest in ("", " *")]
-        needs += [("command", f"{script} {run}") for script in stage.runs]
     return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
             "--model", stage.model, "--effort", stage.effort, "--subagents", stage.model, "--inherit", "nothing",
             *(f"--{need}={value}" for need, value in needs)]
