@@ -560,7 +560,7 @@ def fetched(history: History, to: str, last: str | None = "round") -> dict:
 
 
 @pytest.mark.parametrize("here, to, moves", [
-    (None, "round", {"code": {"to": "round", "had": None}}),  # the first fetch here
+    (None, "round", {"code": {"to": "round", "had": None}}),  # no branch here yet
     ("round", "rebased", {"code": {"to": "rebased", "had": "round"}}),  # the worker's rebase comes through
     ("round", "more", {"code": {"to": "more", "had": "round"}}),
     ("round", "round", {}),  # nothing new on the host
@@ -570,8 +570,12 @@ def test_a_fetch_moves_the_branch_here_to_the_hosts_tip_wherever_nothing_was_com
     assert fetched(fetching(here), to) == {"moves": moves, "ahead": [], "lost": {}}
 
 
-def test_a_branch_here_the_hosts_tip_is_behind_stays_and_is_said() -> None:
-    assert fetched(fetching("mine", also=("mine",)), "round") == {"moves": {}, "ahead": ["code"], "lost": {}}
+def test_a_branch_here_the_hosts_tip_is_behind_stays_and_is_said_while_another_repos_moves() -> None:
+    history = fetching("mine", also=("mine",))
+    history.repos["agent"] = fetching("round").repos["code"]
+    said = landing.fetch_of("ticket/warm-preset", {"code": {"fetched": "round", "last": "round"},
+                                                   "agent": {"fetched": "more", "last": "round"}}, history)
+    assert said == {"moves": {"agent": {"to": "more", "had": "round"}}, "ahead": ["code"], "lost": {}}
 
 
 def test_a_fetch_that_would_drop_a_commit_made_here_names_it_and_moves_no_branch_anywhere() -> None:
@@ -623,15 +627,6 @@ def test_a_landing_goes_on_without_the_commands_mx_does_not_install(tmp_path: Pa
     assert landing.sources_of(str(tmp_path / "page.html")) == []
     assert landing.Gh(landing.Git({"Backend": str(tmp_path)})).pull_request("helferline/Backend", "7") is None
     assert dispatch.run("diffview", "--serve", str(tmp_path)).returncode == 127
-
-
-def test_a_fetch_is_decided_over_the_repos_git_holds(tmp_path: Path) -> None:
-    git(tmp_path, "init", "-q", "-b", "main", str(tmp_path / "lamp"))
-    git(tmp_path / "lamp", "commit", "-q", "--allow-empty", "-m", "the round, on the host")
-    tip = git(tmp_path / "lamp", "rev-parse", "HEAD").strip()
-    history = landing.Git({"code": str(tmp_path / "lamp"), "agent": str(tmp_path / "agent")})
-    assert landing.fetch_of("ticket/warm-preset", {"code": {"fetched": tip, "last": None}}, history) == \
-        {"moves": {"code": {"to": tip, "had": None}}, "ahead": [], "lost": {}}
 
 
 # `Graph` held to git: the same history built in a real repo, and each read asked of both.

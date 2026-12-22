@@ -4,7 +4,8 @@
 # ///
 """Checks for `dispatch ps`, `attach` and `peek`, and the host-side reader under them. Run: pytest test_dispatch_ps.py
 
-One seam: the scripts as subprocesses, over scratch dirs laid out as `dispatch-ctl` leaves them, in
+The seam is the scripts as subprocesses, and beside it `dispatch.backoff` and `dispatch.Clock` called
+directly, for the wait a follow chooses and the clock every other check stands in for. The scripts run over scratch dirs laid out as `dispatch-ctl` leaves them, in
 a HOME of the check's own and on a tmux server of its own. The adapters are a `hosts` and an
 `ssh` of the check's own on PATH, which is how the real ones arrive too; a host the check's ssh has
 no answer for is a host that is off. The oracle is `dispatch-ctl`'s probe contract (a status file
@@ -924,15 +925,19 @@ def test_the_backoff_doubles_up_to_a_minute_and_starts_over_after_a_connection_t
     assert backoff(delay, held) == then
 
 
-def test_the_machines_clock_ends_a_wait_at_its_deadline_or_once_it_is_stopped():
-    """What every loop of dispatch waits through when no check stands in for it, on deadlines
-    already past, so the check waits on nothing."""
-    clock, stop = MachineClock(), threading.Event()
-    assert abs(clock.now() - time.time()) < 5
-    assert clock.wait_until(clock.now() - 1) is False
-    assert clock.wait_until(clock.now() - 1, stop) is False
+def test_the_machines_clock_ends_a_wait_at_its_deadline_or_once_it_is_stopped(monkeypatch: pytest.MonkeyPatch):
+    """What every loop of dispatch waits through when no check stands in for it, over a machine whose
+    second is 1000 and whose sleeps and event waits are noted and not slept."""
+    slept: list[float] = []
+    stop = threading.Event()
+    monkeypatch.setattr(time, "time", lambda: 1000.0)
+    monkeypatch.setattr(time, "sleep", slept.append)
+    monkeypatch.setattr(stop, "wait", lambda left: slept.append(left) or stop.is_set())
+    clock = MachineClock()
+    assert [clock.wait_until(1060), clock.wait_until(999), clock.wait_until(1060, stop)] == [False, False, False]
+    assert slept == [60, 0, 60]
     stop.set()
-    assert clock.wait_until(clock.now() + 3600, stop) is True
+    assert clock.wait_until(1060, stop) is True
 
 
 @pytest.mark.full_path
