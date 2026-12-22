@@ -361,6 +361,10 @@ def open_pages(port: int, code: Path, pages: dict[str, Path]) -> str:
         if not u["status_line"]:
             fail(f"{s.name} has no status line: the hub did not read its session page through the plugin's reader")
         details = api(port, f"/api/u/{s.id}")
+        deadline = time.monotonic() + 10
+        while s.handoff and not details["handoff"] and time.monotonic() < deadline:  # the hub looks for it behind its first answer
+            time.sleep(0.2)
+            details = api(port, f"/api/u/{s.id}")
         if details["session_page"]["url"].startswith("/pages/"):
             fail(f"{s.name} shows the hub's stand-in, not its session page")
         if s.runs and len(details["background"]) != len(s.runs):
