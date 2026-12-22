@@ -72,7 +72,7 @@ def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str
     """
     sockets = Path("/tmp") / f"dispatch-ps-check-{hashlib.sha1(str(tmp_path).encode()).hexdigest()[:12]}"
     sockets.mkdir()
-    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "JOB_TMUX_SOCKET")}
     env["TMUX_TMPDIR"] = str(sockets)
     env["JOB_STATE_DIR"] = str(tmp_path / "jobs")
     (tmp_path / "zdotdir").mkdir()
@@ -648,7 +648,7 @@ def test_ctrl_c_in_a_pane_ends_the_run_the_way_stop_does(tmp_path: Path, tmux: d
     (tmp_path / "message.md").write_text("Work it.\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "claude").write_text('#!/bin/sh\n[ "$1" = --version ] && exit 0\ntmux wait-for -S started\nsleep 30\n')
+    (bin_dir / "claude").write_text('#!/bin/sh\n[ "$1" = --version ] && exit 0\ntmux -S "$JOB_TMUX_SOCKET" wait-for -S started\nsleep 30\n')
     (bin_dir / "claude").chmod(0o755)
     env = {**tmux, "PATH": f"{bin_dir}:{tmux['PATH']}", "HOME": str(tmp_path), "DISPATCH_PLUGIN_DIR": str(mx(tmp_path))}
     subprocess.run(

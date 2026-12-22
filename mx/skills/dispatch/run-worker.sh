@@ -6,7 +6,7 @@
 #   slug          the ticket this worker holds: its report is agent/show/<slug>/report.md, and
 #                 a handoff it writes instead agent/show/<slug>/handoff.md, committed in the
 #                 agent repo this pane's worktree holds at `agent`
-#   run           id of this run, unique; names <run>.{status,log} beside this script, and
+#   run           id of this run, unique; names <run>.{status,log,session} beside this script, and
 #                 <run>.plugin, the worker's view of the mx install, there while the run lasts
 #   session-id    resume this conversation instead of starting a new one
 # TERM (from `dispatch-ctl stop`) and INT (a Ctrl-C in the pane) end the run: the status line then
@@ -28,9 +28,11 @@
 # arguments and that environment; worker-prompt.md from its directory in the worker's system
 # prompt, where a worker's whole contract lives; no retry once the worker has committed its report
 # or a handoff; <run>.log created beside itself as it starts, then the tmux channel <run> signalled
-# (`tmux wait-for -S <run>`), which the spawn waits on; and, as its last act,
-# <run>.status there, one key=value line with `session=`, `report=` and `handoff=`, written on TERM
-# too, with exit=stopped.
+# (`tmux wait-for -S <run>`), which the spawn waits on; <run>.session beside it, the session id
+# alone, before the worker starts, which a resume reads where the runner died with no status; a worker
+# with no $TMUX, a TMUX_TMPDIR of its own and JOB_TMUX_SOCKET, the socket of the pane's tmux server;
+# and, as its last act, <run>.status there, one key=value line with `session=`, `report=` and
+# `handoff=`, written on TERM too, with exit=stopped.
 set -u
 
 message=$1
@@ -82,6 +84,12 @@ if [ ! -f "$worker_skills" ]; then
 fi
 # Kept from the worker, so a `dispatch-ctl` it runs lists the host's mx for itself.
 unset DISPATCH_PLUGIN_DIR
+# Not beside this script, since a socket path over about a hundred bytes is refused.
+if ! tmux_dir=$(mktemp -d "${TMUX_TMPDIR:-/tmp}/dispatch-XXXXXX"); then
+    printf 'attempts=0 exit=1 report=no handoff=no session=- error=%s\n' \
+        "no directory for the worker's own tmux server" | tee "$here/$run_id.status" >&2
+    exit 1
+fi
 # The install as the worker loads it: every file of it, linked, less the SKILL.md of each skill
 # worker-skills does not name, so the worker's listing holds those skills alone while a path into
 # any skill's directory still resolves. Claude Code can narrow a plugin's skills no other way:
@@ -104,6 +112,7 @@ done
 # directory, which stops being this worker's the moment anything else runs
 # claude here (someone attaching to try something).
 session=${resume_session:-$(cat /proc/sys/kernel/random/uuid)}
+echo "$session" > "$here/$run_id.session"
 # Print mode kills its own subagents after 600s unless this ceiling is lifted, which silently
 # truncates the code review that closes a worker's contract.
 export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0
@@ -148,7 +157,15 @@ models() {
 claude_version=$(claude --version 2> /dev/null | cut -d' ' -f1)
 printf '%s runner: started %s on %s at %s effort with claude %s and mx %s (%s)\n' "$(date -u +%FT%TZ)" "$slug" \
     "$model" "$effort" "${claude_version:-?}" "$(basename "$plugin")" "$run_id" >> "$DISPATCH_WORKLOG"
-[ -z "${TMUX:-}" ] || tmux wait-for -S "$run_id"
+if [ -n "${TMUX:-}" ]; then
+    tmux wait-for -S "$run_id"
+    # Where `job` starts the worker's jobs, for the user to find and attach to.
+    export JOB_TMUX_SOCKET=${TMUX%%,*}
+fi
+# The worker's own tmux commands go to a server of its own, so that a `kill-server` ends no other
+# worker: $TMUX beats TMUX_TMPDIR, and unset alone it leaves tmux the host's default server.
+export TMUX_TMPDIR=$tmux_dir
+unset TMUX TMUX_PANE
 # Said once, here: without that repo the worker has nowhere to commit a report, so every attempt
 # would end in `report=no` with nothing saying why.
 has_agent_repo=1
@@ -200,7 +217,7 @@ fi
 # this runs, and the loop below ends the run instead of retrying it. The status line says
 # `exit=stopped` and carries the session id, which is what a later resume needs. INT is the same
 # event typed by hand by someone attached to the pane; untrapped it would kill this script before
-# the status line, leaving a run that reads as a crash and cannot be resumed.
+# the status line, leaving a run that reads as a crash.
 stopped=
 trap 'stopped=1' TERM INT
 
@@ -254,6 +271,9 @@ for attempt in $(seq 1 $max_attempts); do
 done
 
 [ -n "$stopped" ] && rc=stopped
+# A server the worker left, where no scope ended it. Its directory stays, for a job that outlives the
+# run: with TMUX_TMPDIR gone, tmux takes the default server under /tmp.
+tmux -S "$tmux_dir/tmux-$(id -u)/default" kill-server 2> /dev/null
 rm -rf "$view"
 # Last act: the orchestrator's wait returns on this file, and reads off it whether the worker left
 # a report to import.
