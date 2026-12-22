@@ -70,9 +70,6 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     own = next((t for t in session.turns if t.path == record), None)
     if own and own.written and session.began and own.written < session.began:
         raise Refused(f"{record} is an earlier turn's record. This turn's notes go in a file of their own, which `session-page` names")
-    if own is None and session.turns and session.turns[-1].number > int(notes.stem):
-        raise Refused(f"{notes} is older than the newest record, {session.turns[-1].path.name}. This turn's notes go in a file of their own, "
-                      "which `session-page` names")
     front = settled_by(notes)
     check_notes(notes)
     record.parent.mkdir(exist_ok=True)

@@ -204,7 +204,6 @@ def test_notes_narrated_again_in_their_turn_replace_the_record_and_a_failure_lea
 REFUSED = {
     "no notes": (lambda n: n.unlink(), "no notes in"),
     "notes of an earlier turn, whose record stands": (lambda n: n.rename(n.with_name("04.md")), "an earlier turn's record"),
-    "notes numbered under the newest record": (lambda n: n.rename(n.with_name("00.md")), "older than the newest record"),
     "a question with one option": (lambda n: n.write_text(NOTES.replace("  - (b) keep it: the import still reads it\n", "")), "Q8 needs at least two"),
     "an answer to a question nobody asked": (lambda n: n.write_text(NOTES.replace("Q7: a", "Q9: a")), "Q9 is not a question"),
     "a field the record sets itself": (lambda n: n.write_text(NOTES.replace("answered:", "date: 2026-09-23\nanswered:")), "'date'"),
