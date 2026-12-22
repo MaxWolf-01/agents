@@ -132,7 +132,7 @@ class Session:
                 entry = json.loads(path.read_text())
             except (OSError, ValueError):  # one written as it was read
                 continue
-            if entry.get("pid") and self.panes.holds(self.pane, int(entry["pid"])):
+            if entry.get("pid") and base_harness.holds(self.pane, int(entry["pid"]), self.panes.tmux):
                 return entry
         return None
 
