@@ -4,19 +4,19 @@
 # ///
 """Checks for `dispatch ps`, `attach` and `peek`, and the host-side reader under them. Run: pytest test_dispatch_ps.py
 
-The seam is the scripts as subprocesses, and beside it `dispatch.backoff` and `dispatch.Clock` called
-directly, for the wait a follow chooses and the clock every other check stands in for. The scripts
-run over scratch dirs laid out as `dispatch-ctl` leaves them, in a HOME of the check's own and on a tmux server of its own. The adapters are a `hosts` and an
-`ssh` of the check's own on PATH, which is how the real ones arrive too; a host the check's ssh has
-no answer for is a host that is off. The oracle is `dispatch-ctl`'s probe contract (a status file
-is a finished run, a live runner process a running one, neither is `gone`), and
-`agent/tickets/dispatch-ps.md` for the rest: P1 a host that did not answer is a row and a nonzero
-exit; P2 a register that fails is an `incomplete` row and a nonzero exit; P3 a worker resolves
-exactly, and a slug held twice resolves to nothing; P4 an empty worklog reads apart from an absent
-one; P5 a Ctrl-C in a worker's pane leaves the status line a resume needs. `ps --follow` is held to
-`agent/tickets/dispatch-ps-follow.md`, cited as dispatch-ps-follow P<n>: P1 one login per host plus
-one per reconnect; P2 a silent host holds up no other; P3 what follow draws is what ps prints at
-that moment.
+The seam is the scripts as subprocesses, and beside it `dispatch.backoff` and `dispatch.Clock`
+called directly, for the wait a follow chooses and the clock every other check stands in for. The
+scripts run over scratch dirs laid out as `dispatch-ctl` leaves them, in a HOME of the check's own
+and on a tmux server of its own. The adapters are a `hosts` and an `ssh` of the check's own on PATH,
+which is how the real ones arrive too; a host the check's ssh has no answer for is a host that is
+off. The oracle is `dispatch-ctl`'s probe contract (a status file is a finished run, a live runner
+process a running one, neither is `gone`), and `agent/tickets/dispatch-ps.md` for the rest: P1 a
+host that did not answer is a row and a nonzero exit; P2 a register that fails is an `incomplete`
+row and a nonzero exit; P3 a worker resolves exactly, and a slug held twice resolves to nothing; P4
+an empty worklog reads apart from an absent one; P5 a Ctrl-C in a worker's pane leaves the status
+line a resume needs. `ps --follow` is held to `agent/tickets/dispatch-ps-follow.md`, cited as
+dispatch-ps-follow P<n>: P1 one login per host plus one per reconnect; P2 a silent host holds up no
+other; P3 what follow draws is what ps prints at that moment.
 """
 
 import hashlib

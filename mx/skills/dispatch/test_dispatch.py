@@ -3291,6 +3291,27 @@ def test_a_command_typed_wrong_is_refused_before_it_reads_or_writes_anything(
     assert capsys.readouterr().err == f"dispatch: {says}\n"
 
 
+def test_a_ctrl_c_ends_a_wait_as_a_shell_reports_one_and_says_nothing_of_its_own(
+        toy: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Pressed while `wait` sits out the 15 s before it tries a host it lost again."""
+    class Interrupted(dispatch.Clock):
+        def wait_until(self, deadline: float, stop: threading.Event | None = None, what: str = "") -> bool:
+            raise KeyboardInterrupt
+
+    for name, value in environment(toy).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("DISPATCH_CLOCK", raising=False)
+    monkeypatch.setattr(dispatch, "CLOCK", Interrupted())
+    monkeypatch.chdir(toy)
+    (toy.parent / "bin" / "ssh").write_text("#!/bin/sh\nexit 255\n")
+    (toy.parent / "bin" / "ssh").chmod(0o755)
+    record = toy / ".git" / "dispatch" / "runs"
+    record.parent.mkdir(exist_ok=True)
+    record.write_text("main\twarm-preset\tagent@far\n")
+    assert dispatch.main(["wait", "warm-preset"]) == 130
+    assert capsys.readouterr().err == "dispatch: no connection to agent@far (attempt 1 of 8); retrying in 15s\n"
+
+
 @pytest.mark.full_path
 def test_a_remote_spawn_runs_the_runner_it_was_given(toy: Path, staged: Path) -> None:
     """DISPATCH_RUNNER set on the orchestrator reaches a remote host and is the one its worker runs.
