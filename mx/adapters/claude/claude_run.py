@@ -69,13 +69,15 @@ def bare_flags() -> list[str]:
 
 
 def inherited(source: str, ask: Ask) -> list[str]:
-    """Of this machine: the project's settings and AGENTS.md or CLAUDE.md, or nothing; never the user's settings,
-    an MCP server or auto memory."""
-    settings = {"autoMemoryEnabled": False} | ({"permissions": {"deny": ["Agent"]}} if "no-subagents" in ask else {})
-    return ["--setting-sources", "project" if source == "project" else "", "--strict-mcp-config",
+    """Of this machine: all the user's own sessions load, the project's settings and AGENTS.md or CLAUDE.md, or nothing.
+    Short of the first, never the user's settings, an MCP server or auto memory."""
+    users = source == "user"
+    settings = ({} if users else {"autoMemoryEnabled": False}) | ({"permissions": {"deny": ["Agent"]}} if "no-subagents" in ask else {})
+    return ["--setting-sources", {"user": "user,project,local", "project": "project", "nothing": ""}[source],
+            *([] if users else ["--strict-mcp-config"]),
             *(["--plugin-dir", ask.get("plugin")] if "plugin" in ask else []),
             *(["--disable-slash-commands"] if source == "nothing" else []),
-            "--settings", json.dumps(settings)]
+            *(["--settings", json.dumps(settings)] if settings else [])]
 
 
 def held(ask: Ask) -> list[str]:

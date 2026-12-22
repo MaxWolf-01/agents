@@ -1,22 +1,58 @@
-"""Start a session whose own automatic mode judges what it does, interactive or for one answer."""
+"""Say how to start a session: its command line, its environment, and what holds it to what it may do."""
 
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
-from base_harness import implementing
+from base_harness import running
+from operation_run import Refused
 
-ADAPTER_DEFINES = ("interactive", "one_shot", "held_up")
+ADAPTER_DEFINES = ("interactive", "held_up", "held_by", "UNATTENDED", "accounts", "on_account")
+MODEL_RUNS = Path(__file__).resolve().parents[1] / "skills" / "model-runs" / "model-runs"
 
-
-def interactive(name: str, prompt: str) -> list[str]:
-    """The command line of an interactive session called `name` whose first message is `prompt`."""
-    return implementing("open")[0].interactive(name, prompt)
-
-
-def one_shot(prompt: str) -> list[str]:
-    """The command line of a session that prints its answer to `prompt` and ends."""
-    return implementing("open")[0].one_shot(prompt)
+# What stops a session from an action nobody wants: its base harness's own judge of each call, a list of what it may
+# do, a host that has nothing to lose, or nothing beyond what it was told.
+Held = Literal["classifier", "gate", "isolated host", "instructions"]
 
 
-def held_up(directory: Path) -> str:
-    """What may keep an interactive session started in `directory` from its first message; empty where nothing does."""
-    return implementing("open")[0].held_up(directory)
+@dataclass(frozen=True)
+class Opening:
+    """How to start a session."""
+
+    argv: list[str]
+    held: Held
+    env: dict[str, str | None] = field(default_factory=dict)  # what differs from the caller's; None unsets
+    warning: str = ""  # what may keep it from its first message; empty where nothing does
+
+
+def interactive(name: str, directory: Path, prompt: str, model: str = "", effort: str = "", account: str = "") -> Opening:
+    """An interactive session called `name`, where its base harness names sessions, in `directory`, whose first message
+    is `prompt`. An empty `model`, `effort` or `account` is the one the environment has."""
+    adapter = running(model)
+    env = environment(adapter, account)
+    return Opening(adapter.interactive(name, prompt, model, effort), adapter.held_by(), env, adapter.held_up(directory, env))
+
+
+def one_shot(model: str, effort: str = "", account: str = "", writes: str = "", commands: tuple[str, ...] = ()) -> Opening:
+    """A `model-runs` run that answers the prompt on its stdin and ends. `writes` and `commands`, the needs of
+    `model-runs`, gate it; without them it loads what the user's own sessions do. Refused where only its instructions
+    would hold it, since nobody is there to be asked."""
+    if bool(writes) != bool(commands):
+        raise Refused("a gated one-shot takes a directory it may write in and the commands it may run")
+    adapter = running(model)
+    env = environment(adapter, account)
+    held = "gate" if writes else adapter.held_by()
+    if held == "instructions":
+        raise Refused(f"only its instructions would hold a one-shot on {model} here: it takes a gate or a host whose ~/HOST.md says isolated: true")
+    may = (("inherit", "nothing"), ("writes", writes), *(("command", c) for c in commands)) if writes else (("inherit", "user"), ("permissions", adapter.UNATTENDED))
+    needs = (("model", model), *((("effort", effort),) if effort else ()), *may)
+    return Opening([str(MODEL_RUNS), "run", "--site", "one-shot", *(word for need, value in needs for word in (f"--{need}", value))], held, env)
+
+
+def environment(adapter: object, account: str) -> dict[str, str | None]:
+    """What starts a session of the adapter's on `account`."""
+    if not account:
+        return {}
+    if account not in (known := adapter.accounts()):
+        raise Refused(f"{adapter.name} has no account {account} on this host; it has {', '.join(known) or 'none to choose from'}")
+    return adapter.on_account(account)

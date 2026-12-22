@@ -264,7 +264,7 @@ def test_json_prints_the_result_object_for_a_caller_that_reads_it(tmp_path: Path
     (ON_CLAUDE, "--site"),
     (("--site", "x", "--inherit", "nothing"), "--model"),
     (("--site", "x", "--model", "opus"), "--inherit"),
-    (("--site", "x", "--model", "opus", "--inherit", "everything"), "nothing or project"),
+    (("--site", "x", "--model", "opus", "--inherit", "everything"), "nothing, project or user"),
     (("--site", "x", *ON_CLAUDE, "--bare", "--system-prompt", "x"), "--inherit"),
     (("--site", "x", *ON_CLAUDE, "--tools", "Bash"), "nothing for --tools"),
     (("--site", "x", *ON_CLAUDE, "--effort"), "takes a value"),

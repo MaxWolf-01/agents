@@ -52,6 +52,8 @@ const SESSIONS = fileURLToPath(new URL("../../../mx/adapters/sessions", import.m
 const SPAWNED = "spawned.jsonl";
 /** How long a delegated task runs before it is stopped. */
 export const DELEGATE_MINUTES = 45;
+/** The model a delegated task runs on. */
+const DELEGATE_MODEL = "opus";
 /** How many lines of a pane `look` shows. */
 const PANE_LINES = 50;
 const BRIEFLY = "Your answer goes back to the hypervisor, an agent that coordinates max's sessions and pays for every word it reads: answer with what it asked for and nothing else, as briefly as the answer allows.";
@@ -117,10 +119,10 @@ export async function delegation(config: SessionConfig, { task, dir }: { task: s
 	const cwd = dir === undefined ? config.home : await directory(config.home, dir);
 	return async (signal) => {
 		const stop = AbortSignal.any([AbortSignal.timeout(DELEGATE_MINUTES * 60_000), ...(signal ? [signal] : [])]);
-		const { argv } = JSON.parse(await adapters(config.home, ["one-shot"], `${task.trim()}\n\n${BRIEFLY}`)) as { argv: string[] };
+		const { argv } = JSON.parse(await adapters(config.home, ["one-shot", "--model", DELEGATE_MODEL])) as { argv: string[] };
 		// Marked as spawned, so its long shell calls block: its run ends with its turn.
 		const env = { ...process.env, MX_SPAWNED: "1" };
-		return run(argv[0], argv.slice(1), { cwd, env, signal: stop });
+		return run(argv[0], argv.slice(1), { cwd, env, signal: stop, input: `${task.trim()}\n\n${BRIEFLY}` });
 	};
 }
 

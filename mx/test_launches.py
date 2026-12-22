@@ -224,9 +224,9 @@ def test_every_agy_launch_in_mx_is_held_by_rules_or_by_its_host() -> None:
 
 def test_nothing_in_mx_but_the_adapters_starts_a_model_unattended() -> None:
     """A reading that finds none would pass the checks above by finding nothing. `plugin_session.py` is what the
-    hooks' full-path checks share, and `claude_open.py` holds the one-shot session the hypervisor starts."""
+    hooks' full-path checks share."""
     assert {launch.path.relative_to(MX).as_posix() for launch in mx_launches()} == {
-        *LAUNCHERS.values(), "adapters/claude/claude_open.py", "hooks/plugin_session.py"}
+        *LAUNCHERS.values(), "hooks/plugin_session.py"}
 
 
 @pytest.mark.parametrize("asked", [

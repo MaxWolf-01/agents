@@ -27,7 +27,7 @@ for (const program of ["tmux", "claude"]) {
 		`#!${process.execPath}
 const fs = require("node:fs");
 const argv = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ program: ${JSON.stringify(program)}, argv, cwd: process.cwd(), spawned: process.env.MX_SPAWNED }) + "\\n");
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ program: ${JSON.stringify(program)}, argv, cwd: process.cwd(), spawned: process.env.MX_SPAWNED, input: argv[0] === "-p" ? fs.readFileSync(0, "utf8") : undefined }) + "\\n");
 const said = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, "utf8"))[${JSON.stringify(program)} + " " + argv[0]] ?? { out: "" };
 process.stdout.write(said.out ?? "");
 process.exit(said.code ?? 0);
@@ -42,7 +42,7 @@ function answering(said: Record<string, { out?: string; code?: number }>) {
 	writeFileSync(answers, JSON.stringify(said));
 	rmSync(calls, { force: true });
 }
-const called = (): { program: string; argv: string[]; cwd: string; spawned?: string }[] =>
+const called = (): { program: string; argv: string[]; cwd: string; spawned?: string; input?: string }[] =>
 	readFileSync(calls, "utf8")
 		.trim()
 		.split("\n")
@@ -161,16 +161,19 @@ test("tell gives the session the message with the report-back line under it, and
 	}
 });
 
-test("delegate runs claude -p in auto mode, marked as spawned, in the directory given or home, and answers with what it printed", async () => {
+test("delegate has a model run answer the task in auto mode, marked as spawned, in the directory given or home", async () => {
 	const { home: at, store, repo } = home();
-	answering({ "claude -p": { out: "4\n" } });
+	process.env.MODEL_RUNS_LOG = path.join(at, "runs.jsonl");
+	answering({ "claude -p": { out: `${JSON.stringify({ type: "result", subtype: "success", session_id: "s", result: "4" })}\n` } });
 	assert.equal(await (await delegation({ home: at, store }, { task: "2 + 2?", dir: "~/my.repo" }))(), "4\n");
 	await (await delegation({ home: at, store }, { task: "2 + 2?" }))();
 	const [inRepo, inHome] = called();
-	assert.deepEqual(inRepo.argv.slice(0, 8), ["-p", "--permission-mode", "auto", "--setting-sources", "user,project,local", "--output-format", "text", "--"]);
-	assert.match(inRepo.argv[8], /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);
+	assert.deepEqual(inRepo.argv.slice(0, 7), ["-p", "--model", "opus", "--setting-sources", "user,project,local", "--permission-mode", "auto"]);
+	assert.match(inRepo.input!, /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);
 	assert.deepEqual([inRepo.cwd, inHome.cwd], [repo, at]);
 	assert.equal(inRepo.spawned, "1", "its long shell calls block, since nothing wakes a -p session once its turn ends");
+	answering({ "claude -p": { code: 3 } });
+	await assert.rejects((await delegation({ home: at, store }, { task: "2 + 2?" }))(), /model-runs run: /);
 });
 
 const session = (pid: number, name: string, window?: string): Session => ({ harness: "claude", id: `id-${pid}`, pid, name, cwd: "/r", state: "idle", pane: null, background: false, ...(window ? { window } : {}) });

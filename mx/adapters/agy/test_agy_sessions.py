@@ -227,3 +227,22 @@ def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home:
     assert other == {"harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.process.pid, "pane": "%21", "background": False}
     told = subprocess.run([sessions, "tell", "--pid", str(agy.process.pid), "--sender", "hypervisor"], input="hi", capture_output=True, text=True)
     assert (told.returncode, told.stderr) == (1, f"{FIRST} cannot be messaged: agy sessions take no message from outside\n")
+
+
+def test_a_session_starts_on_its_model_with_the_prompt_as_its_first_message(home: Path) -> None:
+    opening = base_harness.interactive("board-fix", home / "lamp", "--help; $(x)", "gemini-4-neon", "high")
+    assert opening.argv == ["agy", "--model", "gemini-4-neon", "--effort", "high", "--prompt-interactive", "--help; $(x)"]
+    assert opening.held == "instructions"
+    (home / "HOST.md").write_text("---\nisolated: true\n---\n")
+    assert base_harness.interactive("board-fix", home / "lamp", "", "gemini-4-neon").held == "isolated host"
+
+
+@pytest.mark.parametrize("settings, warned", [
+    (None, True), ("{", True), ("{}", True), ('{"trustedWorkspaces": ["HOME"]}', True), ('{"trustedWorkspaces": ["HOME/lamp"]}', False)])
+def test_a_directory_agy_was_never_trusted_in_may_hold_the_prompt(home: Path, settings: str | None, warned: bool) -> None:
+    """Trust in the directory above does not reach it, as agy 1.6.2 has it."""
+    own = home / ".gemini" / "antigravity-cli"
+    own.mkdir(parents=True)
+    if settings:
+        (own / "settings.json").write_text(settings.replace("HOME", str(home)))
+    assert ("trust dialog" in base_harness.interactive("x", home / "lamp", "", "gemini-4-neon").warning) == warned
