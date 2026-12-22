@@ -4,18 +4,19 @@
 # ///
 """Checks for `dispatch ps`, `attach` and `peek`, and the host-side reader under them. Run: pytest test_dispatch_ps.py
 
-One seam: the scripts as subprocesses, over scratch dirs laid out as `dispatch-ctl` leaves them, in
-a HOME of the check's own and on a tmux server of its own. The adapters are a `hosts` and an
-`ssh` of the check's own on PATH, which is how the real ones arrive too; a host the check's ssh has
-no answer for is a host that is off. The oracle is `dispatch-ctl`'s probe contract (a status file
-is a finished run, a live runner process a running one, neither is `gone`), and
-`agent/tickets/dispatch-ps.md` for the rest: P1 a host that did not answer is a row and a nonzero
-exit; P2 a register that fails is an `incomplete` row and a nonzero exit; P3 a worker resolves
-exactly, and a slug held twice resolves to nothing; P4 an empty worklog reads apart from an absent
-one; P5 a Ctrl-C in a worker's pane leaves the status line a resume needs. `ps --follow` is held to
-`agent/tickets/dispatch-ps-follow.md`, cited as dispatch-ps-follow P<n>: P1 one login per host plus
-one per reconnect; P2 a silent host holds up no other; P3 what follow draws is what ps prints at
-that moment.
+The seam is the scripts as subprocesses, and beside it `dispatch.backoff` and `dispatch.Clock`
+called directly, for the wait a follow chooses and the clock every other check stands in for. The
+scripts run over scratch dirs laid out as `dispatch-ctl` leaves them, in a HOME of the check's own
+and on a tmux server of its own. The adapters are a `hosts` and an `ssh` of the check's own on PATH,
+which is how the real ones arrive too; a host the check's ssh has no answer for is a host that is
+off. The oracle is `dispatch-ctl`'s probe contract (a status file is a finished run, a live runner
+process a running one, neither is `gone`), and `agent/tickets/dispatch-ps.md` for the rest: P1 a
+host that did not answer is a row and a nonzero exit; P2 a register that fails is an `incomplete`
+row and a nonzero exit; P3 a worker resolves exactly, and a slug held twice resolves to nothing; P4
+an empty worklog reads apart from an absent one; P5 a Ctrl-C in a worker's pane leaves the status
+line a resume needs. `ps --follow` is held to `agent/tickets/dispatch-ps-follow.md`, cited as
+dispatch-ps-follow P<n>: P1 one login per host plus one per reconnect; P2 a silent host holds up no
+other; P3 what follow draws is what ps prints at that moment.
 """
 
 import hashlib
@@ -329,6 +330,21 @@ def test_the_table_names_its_columns_and_the_worker(home: Path, tmux: dict[str, 
     assert re.fullmatch(r"\d+s", row.split()[4]), "spawned seconds ago"
     assert (gap, tally) == ("", "0 running  1 exited"), "running and exited hold their places at zero"
     assert "\x1b[" not in out.stdout, "no color into a pipe unless asked"
+
+
+def test_a_worklog_line_cut_inside_a_character_costs_its_host_no_row(home: Path, tmux: dict[str, str]):
+    d = home / ROOT / "agents-master"
+    run = spawned(d, "attach-and-peek")
+    (d / f"{run}.log").write_bytes(b"make test 45 passed \xe2\x80\n")
+    worker = running(d, run)
+    try:
+        out = dispatch(tmux, home, "ps")
+    finally:
+        worker.kill()
+        worker.wait()
+    assert out.returncode == 0, out.stderr
+    assert re.search(r"attach-and-peek +running .*make test 45 passed", out.stdout), out.stdout
+    assert "hypofuzz-default" in out.stdout
 
 
 def test_under_watch_the_table_is_cut_to_its_width_and_painted_when_asked(home: Path, tmux: dict[str, str]):
@@ -814,7 +830,7 @@ def aged(root: Path, repo: str, slug: str, seconds: int, clock: Clock) -> Path:
 @pytest.mark.full_path
 def test_following_draws_what_ps_prints(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3, across what a host's rows are read from: a worklog line, a runner
-    that dies, a new run."""
+    that dies, a new run. The worklog line ends inside a character, as one cut to a length does."""
     home = tmp_path / "home"
     aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
     d = aged(remote(home, "agent@far") / ROOT, "jarvis", "thread-registry", 9000, clock)
@@ -829,8 +845,8 @@ def test_following_draws_what_ps_prints(tmp_path: Path, follow, clock: Clock):
         assert re.search(r"dns-filter-toggle +running", drawn), drawn
         assert drawn == printed
 
-        with log.open("a") as said:
-            said.write("review round 2: make test 45 passed\n")
+        with log.open("ab") as said:
+            said.write(b"review round 2: make test 45 passed \xe2\x80\n")
         drawn, printed = f.matches_ps()
         assert "review round 2" in drawn
         assert drawn == printed
@@ -924,15 +940,19 @@ def test_the_backoff_doubles_up_to_a_minute_and_starts_over_after_a_connection_t
     assert backoff(delay, held) == then
 
 
-def test_the_machines_clock_ends_a_wait_at_its_deadline_or_once_it_is_stopped():
-    """What every loop of dispatch waits through when no check stands in for it, on deadlines
-    already past, so the check waits on nothing."""
-    clock, stop = MachineClock(), threading.Event()
-    assert abs(clock.now() - time.time()) < 5
-    assert clock.wait_until(clock.now() - 1) is False
-    assert clock.wait_until(clock.now() - 1, stop) is False
+def test_the_machines_clock_ends_a_wait_at_its_deadline_or_once_it_is_stopped(monkeypatch: pytest.MonkeyPatch):
+    """What every loop of dispatch waits through when no check stands in for it, over a machine whose
+    second is 1000 and whose sleeps and event waits are noted and not slept."""
+    slept: list[float] = []
+    stop = threading.Event()
+    monkeypatch.setattr(time, "time", lambda: 1000.0)
+    monkeypatch.setattr(time, "sleep", slept.append)
+    monkeypatch.setattr(stop, "wait", lambda left: slept.append(left) or stop.is_set())
+    clock = MachineClock()
+    assert [clock.wait_until(1060), clock.wait_until(999), clock.wait_until(1060, stop)] == [False, False, False]
+    assert slept == [60, 0, 60]
     stop.set()
-    assert clock.wait_until(clock.now() + 3600, stop) is True
+    assert clock.wait_until(1060, stop) is True
 
 
 @pytest.mark.full_path
@@ -981,6 +1001,20 @@ def test_a_host_the_register_comes_to_publish_is_followed(tmp_path: Path, follow
     drawn, printed = f.matches_ps()
     assert "far-one" in drawn
     assert drawn == printed
+
+
+@pytest.mark.full_path
+def test_a_register_that_comes_to_fail_is_a_row_and_writes_nothing_over_the_table(tmp_path: Path, follow, clock: Clock):
+    """dispatch-ps P2 in a follow: the hosts it had stay, and what the register says of its failure
+    never reaches the terminal the table is drawn on."""
+    home = tmp_path / "home"
+    aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
+    f = follow(home)
+    assert "hypofuzz-default" in f.shows(lambda t: "hypofuzz-default" in t)
+    (home / "bin" / "hosts").write_text(f"#!/usr/bin/env bash\necho {SELF}\necho 'hosts: half a register' >&2\nexit 1\n")
+    clock.advance(30)
+    assert "incomplete" in f.shows(lambda t: "incomplete" in t)
+    assert "hosts: half a register" not in f.out
 
 
 @pytest.mark.full_path

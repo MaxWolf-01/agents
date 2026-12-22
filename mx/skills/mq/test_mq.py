@@ -120,22 +120,24 @@ def test_status_lists_each_targets_running_request_and_those_waiting_and_joins_n
     git(repo, "branch", "dev")
     for name in ("first", "second", "third", "other"):
         branch(repo, name, f"{name}.txt")
-    gate = tmp_path / "gate"
+    # One each: a write lets go every reader waiting on a FIFO, and the next then waits for one for good.
+    gate, dev_gate = tmp_path / "gate", tmp_path / "dev-gate"
     os.mkfifo(gate)
+    os.mkfifo(dev_gate)
     first = start(repo, "merge", "first", "--into", "master", "--check", f"cat {gate}")
     until(first, "checking")
     waiting = []
     for name in ("second", "third"):
         waiting.append(start(repo, "merge", name, "--into", "master", "--check", "true"))
         until(waiting[-1], "queued")
-    other = start(repo, "merge", "other", "--into", "dev", "--check", f"cat {gate}")
+    other = start(repo, "merge", "other", "--into", "dev", "--check", f"cat {dev_gate}")
     until(other, "checking")
 
     listed = json.loads(queue(repo, "status", "--json").stdout)
     said = queue(repo, "status").stdout
     requests_after = sorted(path.name for path in (repo / ".git/mq/master").glob("*.json"))
     gate.write_text("")
-    gate.write_text("")
+    dev_gate.write_text("")
 
     assert [finish(run) for run in (first, *waiting, other)] == [0, 0, 0, 0]
     assert [(one["target"], one["running"]["what"], [request["what"] for request in one["waiting"]]) for one in listed] == [

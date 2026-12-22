@@ -122,6 +122,8 @@ SELF = f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 # terminal of its own.
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2")
 SSH_LOST = 255  # ssh's own exit, a lost connection
+# A read that carries a worklog's last line, which holds whatever bytes the worker wrote.
+WORKLOG_TEXT = {"text": True, "errors": "replace"}
 FULL = 3  # dispatch-ctl's exit for a machine with every slot held
 
 
@@ -144,9 +146,10 @@ def main(argv: Sequence[str]) -> int:
             raise Died(f"{command} takes a ticket's slug")
         return commands[command](args)
     except Died as died:
-        if died.said:
-            print(f"dispatch: {died.said}", file=sys.stderr)
+        died.tell()
         return 1
+    except KeyboardInterrupt:
+        return 130
 
 
 class Clock:
@@ -196,6 +199,10 @@ class Died(Exception):
         super().__init__(said)
         self.said = said
 
+    def tell(self) -> None:
+        if self.said:
+            say(self.said)
+
 
 say = landing.say
 
@@ -241,13 +248,12 @@ def push(args: list[str]) -> int:
                 ticket = one_ticket(tracked(slug), slug)
                 ok &= push_listed(here, host, ticket_listed(here, ticket))
             except Died as died:
-                if died.said:
-                    say(died.said)
+                died.tell()
                 ok = False
     return 0 if ok else 1
 
 
-def ctl(args: list[str], clock: Clock = CLOCK) -> int:
+def ctl(args: list[str], clock: Clock) -> int:
     if args[:1] in ([], ["-h"], ["--help"]):
         os.execvp("bash", ["bash", str(CTL), "--help"])
     # Absolute before locate moves to the worktree root.
@@ -317,7 +323,7 @@ def ctl(args: list[str], clock: Clock = CLOCK) -> int:
 
 
 def spawn(here: Here, host: str, placed: tuple[str, list[str]] | None, setup: str, runner: str, args: list[str],
-          clock: Clock = CLOCK) -> int:
+          clock: Clock) -> int:
     """The ticket's branches cut from this branch's current tip, pushed to a remote host, its round
     carried there and its worker started: on <host>, or where `hosts place` puts it on <placed>'s
     account and needs."""
@@ -345,7 +351,7 @@ def spawn(here: Here, host: str, placed: tuple[str, list[str]] | None, setup: st
     return in_a_slot(where, (lambda: place_spawn(name, *placed)) if placed else (lambda: [host]), on, clock)
 
 
-def resume(here: Here, host: str, setup: str, runner: str, args: list[str], clock: Clock = CLOCK) -> int:
+def resume(here: Here, host: str, setup: str, runner: str, args: list[str], clock: Clock) -> int:
     """The run's conversation on the message: the last round fetched and its report imported
     before the worker can replace it, so the context staged carries it, and a ticket in `review`
     claimed again."""
@@ -354,8 +360,7 @@ def resume(here: Here, host: str, setup: str, runner: str, args: list[str], cloc
     try:
         fetch_round(here, host, one_ticket(tracked(name), name))
     except Died as died:
-        if died.said:
-            say(died.said)
+        died.tell()
         raise Died(f"fetching {name}'s round from {host} failed, so it was not resumed")
     if not tracker_ran("import", name):
         raise Died(f"the tracker refused {name}'s report, so it was not resumed; the lines above say why")
@@ -371,7 +376,7 @@ SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all fu
 
 
 def in_a_slot(where: str, candidates: Callable[[], list[str]], attempt: Callable[[str], int],
-              clock: Clock = CLOCK) -> int:
+              clock: Clock) -> int:
     """<attempt> on each candidate until one is not a machine full (exit 3); once every one is, the
     candidates are asked again SLOT_WAIT seconds later on <clock>."""
     while True:
@@ -430,7 +435,7 @@ def place_spawn(name: str, account: str, needs: list[str]) -> list[str]:
     raise Died(f"`hosts place` failed, so no host was chosen for {name}")
 
 
-def wait(args: list[str], clock: Clock = CLOCK) -> int:
+def wait(args: list[str], clock: Clock) -> int:
     here = locate()
     host = ticket_host(here, args[0])
     for attempt in range(1, 9):
@@ -482,13 +487,15 @@ def accept(args: list[str]) -> int:
     if not [one for one in read["tickets"] if one["parent"] == slug]:
         merge_ticket(here, read, slug, verify, listed)
         return landed_round(here, read, slug, ["accept", slug], "accept", listed)
-    if [name for one in read["tickets"] if slug in (one["slug"], one["parent"]) for name in one["repos"]]:
+    named = any(one["repos"] for one in read["tickets"] if slug in (one["slug"], one["parent"]))
+    if named:
         unmerged = [name for name, repo in listed.repos().items()
                     if (own := tip_of(repo.top, f"refs/heads/{slug}")) and not is_merged(repo, own)]
         if unmerged:
             land_on_github(here, read, slug, unmerged, listed)
-        # Each child's listed branches merged into this ticket's branch, where retire checks them.
-        listed = Listed(here, slug)
+    # Each child's listed branches merged into this ticket's branch, where retire checks them.
+    listed = Listed(here, slug)
+    if named:
         listed.repos()
     said = tracker_said("accept", slug, shown=True)
     if said is None:
@@ -501,8 +508,7 @@ def accept(args: list[str]) -> int:
         try:
             ok &= retire(replace(here, base=slug), child["slug"], child["repos"], listed)
         except Died as died:
-            if died.said:
-                say(died.said)
+            died.tell()
             ok = False
     return 0 if ok else 1
 
@@ -723,9 +729,7 @@ def is_merged(repo: Repo, tip: str) -> bool:
 
 
 def landed(name: str, repo: Repo, tip: str) -> bool:
-    """`is_merged`, or, in the code and agent repos, merged into HEAD, where a parent's accept has
-    merged the parent's branch."""
-    return is_merged(repo, tip) or (name in ("code", "agent") and git_ok(repo.top, "merge-base", "--is-ancestor", tip, "HEAD"))
+    return landing.landed(name, tip, repo.onto, landing.Git({name: str(repo.top)}))
 
 
 # ---- git -------------------------------------------------------------------
@@ -753,7 +757,7 @@ def echo(*command: str) -> None:
 def run(*command: str, **options) -> subprocess.CompletedProcess:
     echo(*command)
     sys.stdout.flush()
-    return subprocess.run(command, **options)
+    return landing.called(command, **options)
 
 
 # ---- the run record ----------------------------------------------------------
@@ -1046,7 +1050,7 @@ def probe_all(here: Here) -> int:
     ok = True
     for host in hosts:
         probed = on_host(host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "probe",
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **WORKLOG_TEXT)
         out = probed.stdout.rstrip("\n")
         if probed.returncode != 0:
             gap = host_gap(here, host) if probed.returncode != SSH_LOST else 0
@@ -1391,7 +1395,7 @@ def sweep(here: Here) -> None:
         there = replace(here, base=spawned)
         if (spawned, host) not in probed:
             said = on_host(host, "bash", f"{scratch_dir(there, host)}/dispatch-ctl", "probe",
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **WORKLOG_TEXT)
             if said.returncode == SSH_LOST:
                 down.add(host)
                 say(f"{host} did not answer, so its runs of tickets done or out of the tracker stay")
@@ -1400,11 +1404,10 @@ def sweep(here: Here) -> None:
         try:
             retire_swept(there, slug, host, whole.get(slug), probed[spawned, host])
         except Died as died:
-            if died.said:
-                say(died.said)
+            died.tell()
 
 
-def retire_swept(here: Here, slug: str, host: str, ticket: dict | None, probe: str) -> bool:
+def retire_swept(here: Here, slug: str, host: str, ticket: dict | None, probe: str) -> None:
     left = "done"
     if ticket is None:
         left = "gone from the tracker"
@@ -1417,8 +1420,8 @@ def retire_swept(here: Here, slug: str, host: str, ticket: dict | None, probe: s
     why = retirable(here, slug, host, probe, listed)
     if why is not None:
         say(f"{slug} is {left}, and its run on {host} stays: {why or 'its branches could not be read'}")
-        return False
-    return retire(here, slug, ticket["repos"], listed)
+    else:
+        retire(here, slug, ticket["repos"], listed)
 
 
 def retirable(here: Here, slug: str, host: str, probe: str, listed: Listed) -> str | None:
@@ -1467,7 +1470,7 @@ def draw_board(here: Here) -> None:
 # ---- ps, attach and peek; dispatch-ps is the part that runs on each host ----
 
 
-def ps(args: list[str], clock: Clock = CLOCK) -> int:
+def ps(args: list[str], clock: Clock) -> int:
     """A row per worker, then a count per state; what went unread is an `unreachable`,
     `unreadable` or `incomplete` row. In color on a terminal or with --color, unless NO_COLOR."""
     color = sys.stdout.isatty()
@@ -1498,12 +1501,13 @@ def fleet(published: str) -> list[str]:
     return sorted({host for host in hosts if host})
 
 
-def fleet_hosts() -> tuple[list[str], list[str], list[str]]:
+def fleet_hosts(stderr: int | None = None) -> tuple[list[str], list[str], list[str]]:
     """Every host the register publishes and this repo's runs name, with the rows and the unread
-    things that start a table off: the register's failure, if it failed."""
+    things that start a table off: the register's failure, if it failed. What the register says on
+    stderr goes to <stderr>, or to dispatch's own."""
     published, failed = "", ""
     if shutil.which("hosts"):
-        said = subprocess.run(["hosts", "targets"], stdout=subprocess.PIPE, text=True)
+        said = subprocess.run(["hosts", "targets"], stdout=subprocess.PIPE, stderr=stderr, text=True)
         published = said.stdout
         if said.returncode != 0:
             failed = f"`hosts targets` failed (exit {said.returncode}): the hosts listed are only the ones this repo has run on"
@@ -1534,7 +1538,7 @@ def gather() -> tuple[list[str], list[str]]:
     def ask(host: str) -> None:
         # The root travels relative, so the home it is under is the host's.
         with open(SKILL / "dispatch-ps") as script:
-            said = look(host, "bash", "-s", STATE_ROOT, stdin=script, stdout=subprocess.PIPE, text=True)
+            said = look(host, "bash", "-s", STATE_ROOT, stdin=script, stdout=subprocess.PIPE, **WORKLOG_TEXT)
         answers[host] = (said.returncode, said.stdout)
 
     asking = [threading.Thread(target=ask, args=(host,)) for host in targets]
@@ -1695,8 +1699,8 @@ def follow(color: bool, clock: Clock) -> None:
             now = clock.now()
             if now - asked >= 30:
                 # A failed read keeps the hosts there rather than ending the follow.
-                with contextlib.suppress(Died), contextlib.redirect_stderr(io.StringIO()):
-                    targets, rows, _ = fleet_hosts()
+                with contextlib.suppress(Died):
+                    targets, rows, _ = fleet_hosts(stderr=subprocess.DEVNULL)  # a line there would land in the table
                 follow_fleet(targets, rows, followers, frames, clock, arrived)
                 asked = now
             cols, lines = measure()
@@ -1768,7 +1772,7 @@ class Follower:
         while not self.stopped.is_set():
             opened = self.clock.now()
             with open(SKILL / "dispatch-ps") as script:
-                self.connection = subprocess.Popen(command, stdin=script, stdout=subprocess.PIPE, text=True, env=env)
+                self.connection = subprocess.Popen(command, stdin=script, stdout=subprocess.PIPE, env=env, **WORKLOG_TEXT)
             kept: list[str] = []
             for line in self.connection.stdout or ():
                 line = line.rstrip("\n")
@@ -1857,5 +1861,15 @@ def peek(args: list[str]) -> int:
         print(line)
     return 0
 
+
+def leave_environment() -> None:
+    """`uv run --script` names this script's environment in VIRTUAL_ENV and puts it first on PATH, where
+    a setup line run on this machine, and every pane of a tmux server a spawn starts here, would take
+    it for the project's."""
+    if made := os.environ.pop("VIRTUAL_ENV", ""):
+        os.environ["PATH"] = os.pathsep.join(at for at in os.environ["PATH"].split(os.pathsep) if at != f"{made}/bin")
+
+
 if __name__ == "__main__":
+    leave_environment()
     sys.exit(main(sys.argv[1:]))

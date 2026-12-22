@@ -472,7 +472,7 @@ def test_labels_an_intersection_observer_places_once_in_view_are_measured(tmp_pa
     assert code == 1
 
 
-def test_labels_a_lazy_image_pushes_together_once_loaded_are_measured(tmp_path):
+def test_labels_a_lazy_image_pushes_apart_once_loaded_are_not_reported(tmp_path):
     """A lazy image's load starts once the browser renders it in view, after the page loaded."""
     (tmp_path / "tall.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="28"/>')
     code, findings = lint(
