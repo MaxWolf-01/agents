@@ -332,6 +332,7 @@ def test_a_tag_runs_as_one_sequence_across_the_questions_and_the_closing_comment
     ({"needs-user": "maybe"}, "`needs-user` is true or false"),
     ({"close-out": "maybe"}, "`close-out` is true or false"),
     ({"close-out": "true"}, "goes on a child of that parent"),
+    ({"unseen": "maybe"}, "`unseen` is true or false"),
     ({"hinge": "true"}, "`hinge` is gone"),
     ({"parent": "one-flow"}, "a ticket is not its own parent ticket"),
     ({"gh": "[acme/backend]"}, "a reference is `owner/repo#number`"),
@@ -1797,6 +1798,23 @@ def test_a_finished_tree_a_live_ticket_cites_stays_until_the_citing_one_finishes
     assert run(repo, "set", "map-columns", "status=done").code == 0
     assert run(repo, "retire").code == 0
     assert not list(tickets.glob("*.md")), "the citing tree and the one it cites leave together"
+
+
+def test_a_tree_that_landed_unseen_stays_with_its_show_until_the_user_has_looked(tickets: Path, repo: Path) -> None:
+    ticket(tickets, "one-flow", status="done")
+    ticket(tickets, "map-columns", parent="one-flow", status="done", **{"unseen": "true"})
+    show = tickets.parent / "show" / "one-flow" / "index.html"
+    show.parent.mkdir(parents=True)
+    show.write_text("what was built\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    said = run(repo, "retire")
+    assert said.code == 0 and "one-flow stays: the user has not looked at map-columns" in said.out, said.said
+    assert show.exists()
+
+    assert run(repo, "set", "map-columns", "unseen=").code == 0
+    assert "retired one-flow, 2 tickets in all" in run(repo, "retire").out
+    assert not show.exists()
 
 
 def test_a_done_subtree_leaves_an_open_umbrella_and_a_tree_with_a_ticket_not_done_stays(tickets: Path, repo: Path) -> None:
