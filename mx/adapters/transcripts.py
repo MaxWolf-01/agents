@@ -11,7 +11,10 @@ Only the standard library, since the live hook imports this on every tool call.
 """
 
 import json
+import re
 from collections.abc import Iterable, Iterator
+from datetime import datetime
+from itertools import islice
 from pathlib import Path
 
 BLOCK = 64 * 1024
@@ -55,6 +58,21 @@ def flat(content: object) -> str:
 def from_the_end(transcript: Path) -> Iterator[dict]:
     """The transcript's own lines, last first, skipped as `parsed` skips them; none where there is no file."""
     return loaded(lines_from_the_end(transcript))
+
+
+def lasted(transcript: Path, key: str) -> int | None:
+    """Whole seconds from the first line that holds a time under `key` to the last, among the end's 50 lines; None
+    where either holds it deeper than its top level, or there is none."""
+    holds = re.compile(rf'"{key}": ?"'.encode())
+
+    def at(lines: Iterable[bytes]) -> int:
+        return int(datetime.fromisoformat(json.loads(next(filter(holds.search, lines)))[key]).timestamp())
+    try:
+        with transcript.open("rb") as lines:
+            first = at(lines)
+        return at(islice(filter(None, lines_from_the_end(transcript)), 50)) - first
+    except (OSError, StopIteration, ValueError, KeyError):
+        return None
 
 
 def lines_from_the_end(path: Path) -> Iterator[bytes]:

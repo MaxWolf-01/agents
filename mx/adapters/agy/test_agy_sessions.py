@@ -31,20 +31,24 @@ class Agy:
         self.cwd, self.payload = cwd, cwd.parent / f"payload-{os.urandom(4).hex()}"
         self.process = subprocess.Popen(["bash", "-c", RUNS_HOOKS, "bash", *args], cwd=MX, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
-    def runs(self, command: str, given: dict) -> None:
+    def runs(self, command: str, given: dict) -> list[str]:
+        """What it printed, line by line."""
         self.payload.write_text(json.dumps(given))
         self.process.stdin.write(f"{command} <{self.payload}\n")
         self.process.stdin.flush()
-        while self.process.stdout.readline() != "over\n":  # the status line's own rows come first
+        printed = []
+        while (said := self.process.stdout.readline()) != "over\n":
             assert self.process.poll() is None
+            printed.append(said)
+        return printed
 
     def hook(self, event: str, session: str = FIRST, conversation: str = "", **fields: object) -> None:
         [command] = [h["command"] for h in json.loads((MX / "hooks.json").read_text())["sessions"][event]]
         self.runs(command, {"hookEventName": event, "conversationId": conversation or session, "rootConversationId": session,
                             "cwd": str(self.cwd), "transcriptPath": "", "invocationNum": 0, **fields})
 
-    def status(self, state: str, session: str = FIRST, **fields: object) -> None:
-        self.runs(str(STATUS_LINE), {"conversation_id": session, "cwd": str(self.cwd), "agent_state": state, **fields})
+    def status(self, state: str, session: str = FIRST, **fields: object) -> list[str]:
+        return self.runs(str(STATUS_LINE), {"conversation_id": session, "cwd": str(self.cwd), "agent_state": state, **fields})
 
     def killed(self) -> None:
         self.process.send_signal(signal.SIGKILL)
@@ -124,6 +128,15 @@ def test_the_status_line_says_what_no_hook_does(start: Callable[..., Agy], said:
     agy.hook("PreInvocation")
     agy.status(**said)
     assert states() == {FIRST: state}
+
+
+def test_the_status_line_draws_the_session_and_reports_its_context_with_it(start: Callable[..., Agy]) -> None:
+    agy = start()
+    agy.hook("PreInvocation")
+    who, use = agy.status("idle", context_window={"used_percentage": 40, "total_input_tokens": 9000})
+    assert (FIRST in who, "ctx" in use) == (True, True)
+    [live] = base_harness.live_sessions()
+    assert (live.id, live.status["harness"], live.status["context"]) == (FIRST, "agy", {"used": 40, "tokens": 9000})
 
 
 def test_a_session_left_by_a_clear_no_longer_runs(start: Callable[..., Agy]) -> None:
@@ -224,7 +237,7 @@ def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home:
     sessions = HERE.parent / "sessions"
     claude, other = json.loads(subprocess.run([sessions, "list"], capture_output=True, text=True, check=True).stdout)
     assert (claude["harness"], claude["id"], claude["pane"]) == ("claude", SECOND, None)
-    assert other == {"harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.process.pid, "pane": "%21", "background": False}
+    assert other == {"harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.process.pid, "pane": "%21", "background": False, "status": None}
     told = subprocess.run([sessions, "tell", "--pid", str(agy.process.pid), "--sender", "hypervisor"], input="hi", capture_output=True, text=True)
     assert (told.returncode, told.stderr) == (1, f"{FIRST} cannot be messaged: agy sessions take no message from outside\n")
 

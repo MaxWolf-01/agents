@@ -245,11 +245,11 @@ def register(s: fixture.Session, code: Path, home: Path, now: float, last: float
              **({"waitingFor": s.waiting_for} if s.waiting_for else {})}
     write(home / ".claude" / "sessions" / f"{s.id[:8]}.json", json.dumps(entry))
     pct, tokens = s.context
-    write(home / ".cache" / "claude-statusline" / f"{s.id}.json", json.dumps({
-        "session_id": s.id, "config_dir": str(home / ".claude"), "written_at": now,
-        "context_window": {"used_percentage": pct, "total_input_tokens": tokens},
-        "rate_limits": {k: {"used_percentage": used, "resets_at": now + 3600 * hours}
-                        for k, (used, hours) in fixture.USAGE.items()}}))
+    used, hours = fixture.WEEK
+    write(home / ".local" / "state" / "mx" / "status" / f"{s.id}.json", json.dumps({
+        "harness": "claude", "session": s.id, "home": str(home / ".claude"), "account": "personal", "at": now, "model": "", "effort": "",
+        "context": {"used": pct, "tokens": tokens},
+        "limits": [{"id": "seven_day", "window": "week", "seconds": 7 * 86400, "used": used, "resets_at": now + 3600 * hours, "models": ""}]}))
 
 
 def install_plugin(home: Path) -> None:
@@ -361,6 +361,10 @@ def open_pages(port: int, code: Path, pages: dict[str, Path]) -> str:
         if not u["status_line"]:
             fail(f"{s.name} has no status line: the hub did not read its session page through the plugin's reader")
         details = api(port, f"/api/u/{s.id}")
+        deadline = time.monotonic() + 10
+        while s.handoff and not details["handoff"] and time.monotonic() < deadline:  # the hub looks for it behind its first answer
+            time.sleep(0.2)
+            details = api(port, f"/api/u/{s.id}")
         if details["session_page"]["url"].startswith("/pages/"):
             fail(f"{s.name} shows the hub's stand-in, not its session page")
         if s.runs and len(details["background"]) != len(s.runs):

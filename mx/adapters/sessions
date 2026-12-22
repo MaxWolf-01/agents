@@ -10,7 +10,11 @@ Every command that answers prints JSON.
 `list`, one object per session (`harness` is the adapter's directory under mx/adapters; a session in the background has
 no pid and no pane, and its state is in its base harness's own word):
 
-    [{"harness": "str", "id": "str", "name": "str", "state": "busy|background|waiting|idle", "cwd": "str|null", "pid": "int|null", "pane": "%N|null", "background": "bool"}]
+    [{"harness": "str", "id": "str", "name": "str", "state": "busy|background|waiting|idle", "cwd": "str|null", "pid": "int|null", "pane": "%N|null", "background": "bool", "status": "object|null"}]
+
+`status` is what the session's status line last said of its context use and its plan's limits, in the shape
+`keep_status` in operation_status.py has; null where none has run, and for every session
+in the background.
 
 `open` and `one-shot`, how to start a session (`env` is what differs from the caller's environment, null for a variable
 to unset; `held` is what stops the session from an action nobody wants: its base harness's judge of each call, a list
@@ -53,10 +57,10 @@ def list_(background: bool = False) -> None:
     """
     live = base_harness.live_sessions()
     rows = [{"harness": base_harness.harness_of(s), "id": s.id, "name": s.name, "state": s.state,
-             "cwd": s.cwd and str(s.cwd), "pid": s.pid, "pane": s.pane or None, "background": False} for s in map(base_harness.placed, live)]
+             "cwd": s.cwd and str(s.cwd), "pid": s.pid, "pane": s.pane or None, "background": False, "status": s.status} for s in map(base_harness.placed, live)]
     if background:
         rows += [{"harness": harness, "id": s.id, "name": s.name, "state": s.state, "cwd": s.cwd and str(s.cwd),
-                  "pid": None, "pane": None, "background": True} for harness, s in base_harness.background_sessions(live)]
+                  "pid": None, "pane": None, "background": True, "status": None} for harness, s in base_harness.background_sessions(live)]
     print(json.dumps(rows))
 
 

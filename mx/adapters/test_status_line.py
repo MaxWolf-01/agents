@@ -1,0 +1,209 @@
+"""The status line of every base harness: the rows it draws from the payload each hands it, and what it keeps of the
+session, which a live session reports. Run: make test, or pytest on this file.
+
+The payloads are in the shape Claude Code 2.1.354 and agy 1.6.2 document them. Colours are left out of the rows but
+where a check is about one.
+"""
+
+import json
+import os
+import re
+import subprocess
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+import base_harness
+
+MX = Path(__file__).resolve().parents[1]
+STATUS_LINE = MX / "adapters" / "status-line"
+SESSION = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f"
+HOUR, DAY = 3600, 86400
+GREEN, YELLOW, RED = "\033[32m", "\033[33m", "\033[31m"
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    monkeypatch.setenv("UV_CACHE_DIR", cache)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT", "ANTIGRAVITY_CONVERSATION_ID"):
+        monkeypatch.delenv(variable, raising=False)
+    (tmp_path / "lamp").mkdir()
+    return tmp_path
+
+
+def line(payload: dict) -> str:
+    return subprocess.run([STATUS_LINE], input=json.dumps(payload), capture_output=True, text=True, check=True).stdout
+
+
+def rows(payload: dict) -> list[str]:
+    return re.sub(r"\033\[[\d;]*m", "", line(payload)).splitlines()
+
+
+def claude(home: Path, used: float = 42.5, week: tuple[float, float] | None = None, **fields: object) -> dict:
+    return {"session_id": SESSION, "model": {"id": "claude-opus-5-6", "display_name": "Opus 5.6"}, "effort": {"level": "high"},
+            "workspace": {"current_dir": str(home / "lamp")}, "transcript_path": "",
+            "context_window": {"used_percentage": used, "total_input_tokens": 85_000},
+            "rate_limits": {"seven_day": {"used_percentage": week[0], "resets_at": int(time.time() + week[1])}} if week else {}} | fields
+
+
+def agy(home: Path, **fields: object) -> dict:
+    return {"conversation_id": SESSION, "cwd": str(home), "workspace": {"current_dir": str(home / "lamp")}, "agent_state": "idle",
+            "model": {"id": "Gemini 4 Neon (High)", "display_name": "Gemini 4 Neon (High)", "effort": "high"},
+            "context_window": {"used_percentage": 14.24, "total_input_tokens": 88_244, "current_usage": {
+                "input_tokens": 63_382, "output_tokens": 346, "cache_read_input_tokens": 20_857}}} | fields
+
+
+def bucket(left: float, resets_in: float) -> dict:
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + resets_in))
+    return {"remaining_fraction": left, "reset_time": at, "reset_in_seconds": int(resets_in)}
+
+
+def test_claude_codes_line_names_the_session_and_draws_its_context_and_its_week(home: Path) -> None:
+    who, use = rows(claude(home, week=(30, 2 * DAY + HOUR)))
+    assert re.fullmatch(rf"{SESSION} │ \[[^\]]+\] \S+ in lamp with Opus 5\.6 \(high\)", who)
+    assert use == "ctx ━━╸─── 85k   week ━━──── ↻2d"
+
+
+def test_agys_line_is_the_same_with_its_mode_and_the_limits_of_each_group_of_models(home: Path) -> None:
+    who, use = rows(agy(home, cycle_mode="plan", quota={
+        "3p-weekly": bucket(1.0, 6 * DAY + HOUR), "gemini-weekly": bucket(0.5, 3 * DAY + HOUR), "gemini-5h": bucket(0.92, 2 * HOUR + 60)}))
+    assert re.fullmatch(rf"{SESSION} │ \[[^\]]+\] \S+ in lamp with Gemini 4 Neon \(High\)", who)
+    assert use == "plan │ ctx ━───── 84k   gemini 5h ╸───── ↻2h   week ━━━─── ↻3d   claude week ────── ↻6d"
+
+
+def test_a_line_before_the_first_prompt_names_no_session_and_keeps_none(home: Path) -> None:
+    who, use = rows(agy(home, conversation_id="", model=None, context_window=None))
+    assert who.startswith("[") and who.endswith(" in lamp")
+    assert use == "ctx ────── 0"
+    assert not (home / "state").exists()
+
+
+@pytest.mark.parametrize("used, colour", [(50, GREEN), (65, YELLOW), (66, RED)])
+def test_a_limits_colour_says_how_far_its_use_runs_ahead_of_its_window(home: Path, used: int, colour: str) -> None:
+    """Half the week is gone."""
+    assert f"{colour}━" in line(claude(home, used=0, week=(used, 3.5 * DAY))).splitlines()[1]
+
+
+@pytest.mark.parametrize("used, colour", [(49, GREEN), (50, YELLOW), (74, YELLOW), (75, RED)])
+def test_the_context_bars_colour_says_how_full_it_is(home: Path, used: int, colour: str) -> None:
+    assert f"{colour}━" in line(claude(home, used=used)).splitlines()[1]
+
+
+def test_a_limit_whose_window_mx_does_not_know_keeps_its_name_and_claims_no_pace(home: Path) -> None:
+    payload = agy(home, context_window=None, quota={"gemini-monthly": bucket(0.8, 20 * DAY + HOUR)})
+    assert rows(payload)[1].endswith("gemini monthly ━───── ↻20d")
+    assert f"{GREEN}━" in line(payload).splitlines()[1]
+
+
+def test_agys_effort_is_named_where_the_models_name_leaves_it_out(home: Path) -> None:
+    assert rows(agy(home, model={"display_name": "Gemini 4 Neon", "effort": "high"}))[0].endswith("with Gemini 4 Neon (high)")
+
+
+def test_a_window_nothing_was_used_in_yet_has_no_reset(home: Path) -> None:
+    """agy gives such a window the epoch's start."""
+    assert rows(agy(home, quota={"gemini-5h": {"remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"}}))[1].endswith("gemini 5h ──────")
+
+
+def test_a_limit_agy_counts_in_requests_or_has_turned_off_is_left_out(home: Path) -> None:
+    quota = {"gemini-5h": {"remaining_amount": 12}, "gemini-weekly": bucket(0.5, DAY) | {"disabled": True}}
+    assert rows(agy(home, quota=quota))[1] == "ctx ━───── 84k"
+
+
+def git(where: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=where, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("payload", [claude, agy])
+def test_the_line_says_how_the_repo_stands(home: Path, payload: Callable[[Path], dict]) -> None:
+    lamp, upstream = home / "lamp", home / "upstream"
+    git(home, "init", "-qb", "main", str(upstream))
+    for name in ("base", "wick", "glass"):
+        (upstream / name).write_text(name * 20)
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "a lamp")
+    git(home, "clone", "-q", str(upstream), str(lamp))
+    git(upstream, "commit", "-qm", "theirs", "--allow-empty")
+    git(lamp, "fetch", "-q")
+    for one in ("ours", "ours too"):
+        git(lamp, "commit", "-qm", one, "--allow-empty")
+    (lamp / "base").write_text("staged")
+    git(lamp, "add", "base")
+    (lamp / "wick").write_text("modified")
+    (lamp / "glass").unlink()
+    (lamp / "oil").write_text("untracked")
+    assert rows(payload(home))[0].endswith(" │ main ↑2↓1 +1 ~2 ?1")
+    git(lamp, "checkout", "-q", "--detach")
+    assert "│" not in rows(payload(home))[0].partition("lamp")[2]
+
+
+@pytest.mark.parametrize("last, said", [("09:00:40.100", "<1m"), ("09:12:00.000", "12m"), ("11:05:59.000", "2h5m")])
+def test_the_line_says_how_long_the_session_lasted(home: Path, last: str, said: str) -> None:
+    transcript = home / "transcript.jsonl"
+    entries = [{"type": "mode"}, *({"timestamp": f"2026-12-22T{at}Z"} for at in ("09:00:00.900", "09:00:01.000", last)), {"type": "mode"}]
+    transcript.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in entries))
+    assert rows(claude(home, transcript_path=str(transcript)))[0].endswith(f"(high) │ {said}")
+
+
+def test_a_session_whose_log_holds_its_times_deeper_is_drawn_without_how_long_it_lasted(home: Path) -> None:
+    transcript = home / "transcript.jsonl"
+    transcript.write_text('{"message":{"timestamp":"2026-12-22T09:00:00Z"}}\n')
+    assert rows(claude(home, transcript_path=str(transcript)))[0].endswith("(high)")
+
+
+def test_agys_session_is_timed_from_its_own_log(home: Path) -> None:
+    log = home / ".gemini" / "antigravity-cli" / "brain" / SESSION / ".system_generated" / "logs" / "transcript_full.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text('{"created_at":"2026-12-22T09:00:00Z"}\n{"created_at":"2026-12-22T10:01:00Z"}\n')
+    assert rows(agy(home))[0].endswith(" │ 1h1m")
+
+
+def test_both_base_harnesses_sessions_are_kept_in_one_shape_and_reported_with_the_session(home: Path) -> None:
+    (home / ".claude" / "sessions").mkdir(parents=True)
+    resets = int(time.time()) + DAY
+    line(claude(home, rate_limits={"seven_day": {"used_percentage": 30, "resets_at": resets}}))
+    (home / ".claude" / "sessions" / "1.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SESSION}))
+    [live] = base_harness.live_sessions()
+    ours = live.status
+    assert ours.pop("at") == pytest.approx(time.time(), abs=60)
+    assert ours == {"harness": "claude", "session": SESSION, "home": str(home / ".claude"), "account": "personal", "model": "Opus 5.6",
+                    "effort": "high", "context": {"used": 42.5, "tokens": 85_000},
+                    "limits": [{"id": "seven_day", "window": "week", "seconds": 7 * DAY, "used": 30, "resets_at": resets, "models": ""}]}
+    line(agy(home, quota={"gemini-5h": {"remaining_fraction": 0.92, "reset_time": "2026-12-22T12:00:00Z"}}))
+    theirs = live.status
+    assert theirs.keys() - {"at"} == ours.keys()
+    assert (theirs["harness"], theirs["home"], theirs["account"], theirs["context"]) == (
+        "agy", str(home / "state" / "mx"), "", {"used": 14.24, "tokens": 84_239})
+    assert theirs["limits"] == [{"id": "gemini-5h", "window": "5h", "seconds": 5 * HOUR, "used": 8, "resets_at": 1797940800, "models": "gemini"}]
+
+
+def test_a_session_on_another_accounts_token_is_kept_under_that_account(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_ACCOUNT", "work")
+    line(claude(home))
+    assert json.loads((base_harness.statuses() / f"{SESSION}.json").read_text())["account"] == "work"
+
+
+def test_a_session_whose_status_line_never_ran_reports_none(home: Path) -> None:
+    (home / ".claude" / "sessions").mkdir(parents=True)
+    (home / ".claude" / "sessions" / "1.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SESSION}))
+    [live] = base_harness.live_sessions()
+    assert live.status is None
+
+
+def test_a_new_session_clears_what_was_kept_of_sessions_a_week_gone(home: Path) -> None:
+    kept = base_harness.statuses()
+    kept.mkdir(parents=True)
+    for name, days in (("gone.json", 8), ("recent.json", 6)):
+        (kept / name).write_text("{}")
+        os.utime(kept / name, (time.time() - days * DAY,) * 2)
+    line(claude(home))
+    assert sorted(p.name for p in kept.iterdir()) == [f"{SESSION}.json", "recent.json"]
+
+
+def test_the_line_is_drawn_where_nothing_can_be_kept(home: Path) -> None:
+    (home / "state").write_text("a file where the directory would go")
+    assert len(rows(claude(home))) == 2

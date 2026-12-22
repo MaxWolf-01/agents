@@ -1,0 +1,120 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+"""Draw a session's status line in two rows from the payload any base harness hands one on stdin, and keep what it says
+of the session (`base_harness.keep_status`).
+
+    session id │ [host] user in dir with model (effort) │ git │ how long the session lasted
+    mode │ context use   each limit of the plan, its colour saying whether its use runs ahead of its window
+
+Only the standard library, since the base harness waits for it.
+"""
+
+import json
+import os
+import pwd
+import socket
+import subprocess
+import sys
+import time
+from contextlib import suppress
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from base_harness import Limit, Status, keep_status, read_status  # noqa: E402
+
+DIM, RED, GREEN, YELLOW, MAGENTA, CYAN, WHITE = (f"\033[{code}m" for code in (90, 31, 32, 33, 35, 36, 37))
+END = "\033[0m"
+
+
+def main() -> None:
+    adapter, status = read_status(json.load(sys.stdin))
+    if status.session:
+        with suppress(OSError):
+            keep_status(adapter, status)
+    print(f"{who(status)}\n{use(status, time.time())}")
+
+
+def who(status: Status) -> str:
+    user, host = pwd.getpwuid(os.geteuid()).pw_name, socket.gethostname().partition(".")[0]
+    row = f"{DIM}{status.session} │{END} " if status.session else ""
+    row += f"{CYAN}[{WHITE}{host}{CYAN}]{END} {WHITE}{user}{END} {GREEN}in{END} \033[33;1m{status.cwd.name}{END}"
+    if status.model:
+        row += f" {GREEN}with{END} {CYAN}{status.model}{END}"
+    if status.effort:
+        row += f" {DIM}({status.effort}){END}"
+    if repo := git(status.cwd):
+        row += f" {DIM}│{END} {MAGENTA}{repo}{END}"
+    if status.lasted is not None:
+        row += f" {DIM}│{END} {WHITE}{length(status.lasted)}{END}"
+    return row
+
+
+def use(status: Status, now: float) -> str:
+    row = f"{WHITE}{status.mode}{END} {DIM}│{END} " if status.mode else ""
+    used = int(status.context_used)
+    row += f"{DIM}ctx{END} {bar(used, level(used))} {DIM}{tokens(status.context_tokens)}{END}"
+    models = ""
+    for limit in status.limits:
+        named = "" if limit.models == models else f"{CYAN}{limit.models}{END} "
+        row += f"   {named}{DIM}{limit.window}{END} {drawn(limit, now)}"
+        models = limit.models
+    return row
+
+
+def drawn(limit: Limit, now: float) -> str:
+    used = int(limit.used)
+    if limit.resets_at is None:
+        return bar(used, GREEN if used < 100 else RED)
+    left = int(limit.resets_at) - int(now)
+    return f"{bar(used, pace(used, limit.seconds, left) if limit.seconds else level(used))} {DIM}↻{until(left)}{END}"
+
+
+def level(used: int) -> str:
+    return GREEN if used < 50 else YELLOW if used < 75 else RED
+
+
+def pace(used: int, seconds: int, left: int) -> str:
+    gone = int((seconds - left) * 100 / seconds)
+    return GREEN if used <= gone else YELLOW if used <= gone + 15 else RED
+
+
+def bar(used: int, colour: str) -> str:
+    """Six cells in half-cell steps: ━ used, ╸ half, ─ left."""
+    halves = min((used * 12 + 50) // 100, 12)
+    return f"{colour}{'━' * (halves // 2)}{'╸' * (halves % 2)}{DIM}{'─' * ((12 - halves) // 2)}{END}"
+
+
+def until(seconds: int) -> str:
+    return f"{seconds // 86400}d" if seconds >= 86400 else f"{seconds // 3600}h" if seconds >= 3600 else f"{int(seconds / 60)}m"
+
+
+def length(seconds: int) -> str:
+    return f"{seconds // 3600}h{seconds % 3600 // 60}m" if seconds >= 3600 else f"{seconds // 60}m" if seconds >= 60 else "<1m"
+
+
+def tokens(count: int) -> str:
+    return f"{count / 1e6:.1f}M" if count >= 1_000_000 else f"{count // 1000}k" if count >= 1000 else str(count)
+
+
+def git(directory: Path) -> str:
+    """The branch, the commits ahead of its upstream and behind it, and the files staged, modified and untracked; empty
+    where no branch is checked out."""
+    said = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch"], capture_output=True, text=True, check=False,
+                          cwd=directory if directory.is_dir() else None).stdout.splitlines()
+    head = {key: value for key, _, value in (line[2:].partition(" ") for line in said if line.startswith("# "))}
+    branch = head.get("branch.head", "(detached)")
+    if branch == "(detached)":
+        return ""
+    ahead, behind = (abs(int(n)) for n in head.get("branch.ab", "+0 -0").split())
+    changed = [line.split(" ", 2)[1] for line in said if line[0] in "12u"]
+    apart = f"{f'↑{ahead}' if ahead else ''}{f'↓{behind}' if behind else ''}"
+    counts = (("+", sum(xy[0] in "MADRC" for xy in changed)), ("~", sum(xy[1] in "MD" for xy in changed)), ("?", sum(line[0] == "?" for line in said)))
+    return " ".join(filter(None, (branch, apart, *(f"{mark}{n}" for mark, n in counts if n))))
+
+
+if __name__ == "__main__":
+    main()

@@ -13,14 +13,13 @@ Prints nothing. Only the standard library, since agy waits for it.
 """
 
 import json
-import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from base_harness import ADAPTERS, State, began  # noqa: E402
+from base_harness import ADAPTERS, State, began, write_whole  # noqa: E402
 
 agy = ADAPTERS["agy"]
 
@@ -44,14 +43,14 @@ def main() -> None:
     runs(pid, event.session, resting(not given["fullyIdle"]) if event.name == "Stop" else "busy")
     known, interactive = agy.about(agy.home(), event.session), not agy.prints(argv)
     if interactive or not known.exists():
-        write(known, {"cwd": str(event.cwd), "interactive": interactive})
+        write_whole(known, {"cwd": str(event.cwd), "interactive": interactive})
 
 
 def runs(pid: int, session: str, state: State) -> None:
     running = agy.registry(agy.home()) / f"{pid}.json"
     if not running.exists():
         forget_the_ended(running.parent)
-    write(running, {"session": session, "began": began(pid), "state": state, "updated": time.time()})
+    write_whole(running, {"session": session, "began": began(pid), "state": state, "updated": time.time()})
 
 
 def resting(tasks: bool) -> State:
@@ -62,14 +61,6 @@ def forget_the_ended(registry: Path) -> None:
     for path in registry.glob("*.json"):
         if began(int(path.stem)) is None:
             path.unlink(missing_ok=True)
-
-
-def write(path: Path, entry: dict) -> None:
-    """Whole or not at all, since a reader may come at any moment."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_suffix(f".{os.getpid()}")
-    partial.write_text(json.dumps(entry))
-    partial.replace(path)
 
 
 if __name__ == "__main__":

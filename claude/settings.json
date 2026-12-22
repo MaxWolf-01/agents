@@ -67,7 +67,7 @@
   "workflowKeywordTriggerEnabled": false,
   "statusLine": {
     "type": "command",
-    "command": "~/repos/github/MaxWolf-01/agents/claude/statusline.sh"
+    "command": "~/repos/github/MaxWolf-01/agents/mx/adapters/status-line"
   },
   "enabledPlugins": {
     "claude-code-wakatime@wakatime": true,

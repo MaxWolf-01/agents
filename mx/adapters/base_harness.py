@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 # or a process no other adapter claims.
 NAMES = ("claude", "agy", "pi")
 # By which an adapter claims a payload or a transcript: every adapter but the default defines them.
-CLAIMS = ("owns", "owns_line")
+CLAIMS = ("owns", "owns_line", "owns_status")
 
 
 def running(model: str) -> SimpleNamespace:
