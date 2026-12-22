@@ -261,6 +261,7 @@ def test_a_reviewer_starts_from_none_of_the_callers_setup(repo):
     assert value(argv, "--setting-sources") == ""
     assert {"--strict-mcp-config", "--disable-slash-commands"} <= set(argv)
     assert json.loads(value(argv, "--settings")) == {"autoMemoryEnabled": False}
+    assert value(argv, "--permission-mode") == "manual"
     # The file and shell tools; Write is the one that creates the report.
     assert set(value(argv, "--tools").split(",")) == {"Read", "Grep", "Glob", "Bash", "Edit", "Write"}
 

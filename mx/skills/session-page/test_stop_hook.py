@@ -1160,7 +1160,7 @@ def test_the_reviewer_flags_a_reply_that_hands_the_user_work_and_lets_a_status_l
 
     def with_login(argv, *args, **kwargs):
         if argv[0] == str(turn_review.MODEL_RUNS):
-            env = {k: v for k, v in kwargs["env"].items() if k != "CLAUDE_CONFIG_DIR"}
+            env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
             kwargs["env"] = env if LOGIN_CONFIG is None else {**env, "CLAUDE_CONFIG_DIR": LOGIN_CONFIG}
         return started(argv, *args, **kwargs)
     monkeypatch.setattr(turn_review.subprocess, "run", with_login)

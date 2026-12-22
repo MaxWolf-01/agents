@@ -21,12 +21,6 @@ MX = HERE.parent
 
 # What files outside an adapter still name of it, each with the ticket that moves it into the adapter, or why it stays.
 NOT_YET_MOVED = {
-    ("skills/spawn/spawn", "CLAUDE_CODE_SESSION_ATTENDED"): "a-run-is-asked-for-by-what-it-needs",
-    ("skills/spawn/spawn", "CLAUDE_CODE_SESSION_ID"): "a-run-is-asked-for-by-what-it-needs",
-    ("skills/spawn/spawn", "CLAUDE_PID"): "a-run-is-asked-for-by-what-it-needs",
-    ("skills/model-runs/model-runs", "step_index"): "a-run-is-asked-for-by-what-it-needs",
-    ("skills/model-runs/model-runs", "adapters/agy/"): "a-run-is-asked-for-by-what-it-needs",
-    ("skills/model-runs/model-runs", ".gemini"): "a-run-is-asked-for-by-what-it-needs",
     ("skills/dispatch/worker-claude.sh", "CLAUDE_CONFIG_DIR"): "dispatch-asks-the-adapter-for-its-worker",
     ("skills/dispatch/dispatch-ctl", "CLAUDE_CONFIG_DIR"): "dispatch-asks-the-adapter-for-its-worker",
     ("skills/dispatch/worker-agy.sh", ".gemini"): "dispatch-asks-the-adapter-for-its-worker",

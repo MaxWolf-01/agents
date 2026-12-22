@@ -12,21 +12,49 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
-from base_harness import BackgroundSession, Call, Kind, LiveSession, Session, State, Unreachable, began
+from base_harness import Ask, BackgroundSession, Call, Kind, Launch, LiveSession, Reading, Session, State, Unreachable, began
 from transcripts import flat
 
-IMPLEMENTS = ("hook", "transcript", "sessions", "send", "open", "permissions")
+IMPLEMENTS = ("run", "hook", "transcript", "sessions", "send", "open", "permissions")
 MODELS: tuple[str, ...] = ()  # none of its own: it is the default for every model no other adapter claims
 HOLDS = (
     "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "hook_event_name", "transcript_path", "stop_hook_active", "last_assistant_message", "PostToolUseFailure",
     "permissionDecision", "permissionDecisionReason", "hookSpecificOutput", "additionalContext",
     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT",
     "cross-session-message", "custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart",
+    "--setting-sources", "--strict-mcp-config", "--permission-mode", "--allowedTools", "--disallowedTools", "--json-schema",
+    "--session-id", "--fork-session", "--plugin-dir", "--no-session-persistence", "FORCE_PROMPT_CACHING_5M", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDECODE",
     "claude --resume", "claude auto-mode", "claude agents", "hasTrustDialogAccepted", "messagingSocketPath", ".claude.json",
     '.claude"', "~/.claude",
 )
 # Files of Claude Code's outside this directory, where Claude Code looks for them.
 ELSEWHERE = ("hooks/hooks.json", ".claude-plugin/plugin.json")
+
+# ---- run ----------------------------------------------------------------------
+
+# What Claude Code sets in its shells for the session they belong to.
+SESSION_VARIABLES = (
+    "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+)
+
+
+def launch(ask: Ask) -> Launch:
+    import claude_run  # as it is called, since the live hook never needs it
+    return claude_run.launch(ask)
+
+
+def bare_flags() -> list[str]:
+    import claude_run
+    return claude_run.BARE
+
+
+def read_run(output: Path) -> Reading:
+    """Its events are the ones `model-runs` reads."""
+    return Reading()
+
 
 # ---- hook ---------------------------------------------------------------------
 

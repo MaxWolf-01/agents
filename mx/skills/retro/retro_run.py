@@ -27,7 +27,7 @@ but the report lives in its run directory, `<data>/<repo>/runs/<end of period>/`
 repo: what collect gathered, each stage's prompt, notes and output, and the new report. Each event
 of a run is a line of `<data>/<repo>/runs.log`.
 
-The stages run one after another, each a `claude -p` that may write only in the run directory.
+The stages run one after another, each a model run that may write only in the run directory.
 The first, read-fresh, may read nothing outside it either, and runs before the earlier reports are
 copied into it, under `previous/`. A repo retro's stages read sessions as the digests in the run
 directory alone: they may not read the session pages in its agent repos, and run no git command
@@ -464,9 +464,7 @@ def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) ->
         process = subprocess.Popen(launch(stage, run, within), cwd=run, stdin=subprocess.PIPE, stdout=out,
                                    stderr=subprocess.STDOUT, text=True, start_new_session=True,
                                    preexec_fn=dies_with(os.getpid()),
-                                   env={**os.environ, "CLAUDE_CODE_SUBAGENT_MODEL": stage.model, "GIT_OPTIONAL_LOCKS": "0",
-                                        # print mode otherwise stops a subagent still running 10 minutes after the last turn
-                                        "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"})
+                                   env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
         try:
             process.communicate(prompt)
         except Stopped:
@@ -536,25 +534,21 @@ def end(process: subprocess.Popen, grace: float = 60) -> None:
 
 
 def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
-    """The command line of a stage's model run. It starts from none of the host's settings, and
-    `--restricted` confines its file tools to the run directory and, after read-fresh, what is
-    `within` its reach; the one write rule covers the run directory alone, the stage's scripts may
-    be run on the run directory alone, git's options that write a file or read one outside the repo
-    are denied, and every other write is refused, since nobody is there to approve it."""
-    tools, allowed, add = "Read,Grep,Glob,Write,Edit,Agent", [f"Edit(/{run}/**)"], []
+    """The command line of a stage's model run. It starts from none of the host's settings and reads the run
+    directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, runs the
+    stage's scripts on the run directory alone, and git without the options that write a file or read one outside
+    the repo. Every other call is refused, since nobody is there to approve it."""
+    needs = [("reads", run), ("writes", run)]
     if not stage.fresh:
-        tools += ",Bash"
+        needs += [("reads", d) for d in within.read]
         # --output writes a file; blame's --contents reads any file on disk, a hidden one included.
-        denied = [*(f"Bash(git -C {d} * {option}*)" for d in within.git for option in ("--output", "--contents")),
-                  *(f"Read(/{h}/**)" for h in within.hidden)]
-        add = ["--add-dir", *map(str, within.read), "--disallowedTools", *denied]
-        allowed += [f"Bash(git -C {d} {sub}{rest})" for d in within.git for sub in GIT_READS for rest in ("", " *")]
-        allowed += [f"Bash({script} {run})" for script in stage.runs]
-    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT), "--",
-            "claude", "-p", "--model", stage.model, "--effort", stage.effort,
-            "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-            "--settings", '{"autoMemoryEnabled": false}', "--restricted", *add, "--allowedTools", *allowed,
-            "--tools", tools, "--permission-mode", "manual", "--permission-prompts", "none"]
+        needs += [("refuse", f"git -C {d} * {option}*") for d in within.git for option in ("--output", "--contents")]
+        needs += [("hides", h) for h in within.hidden]
+        needs += [("command", f"git -C {d} {sub}{rest}") for d in within.git for sub in GIT_READS for rest in ("", " *")]
+        needs += [("command", f"{script} {run}") for script in stage.runs]
+    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
+            "--model", stage.model, "--effort", stage.effort, "--subagents", stage.model, "--inherit", "nothing",
+            *(f"--{need}={value}" for need, value in needs)]
 
 
 def render(template: str, values: dict[str, str]) -> str:

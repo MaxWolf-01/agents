@@ -3,11 +3,11 @@
 # requires-python = ">=3.12"
 # dependencies = ["tyro"]
 # ///
-"""Start a subagent: a `claude -p` session running as the job NAME, whose answer is a report file.
+"""Start a subagent: an unattended session running as the job NAME, whose answer is a report file.
 
 `spawn NAME TASK` starts the job and returns once it runs, printing the run's directory and its report's path. The
 job's own message tells the caller when it ends (`job --help`, Messages); a caller that has to block on it runs `job
-wait NAME`. The run's job ends non-zero when claude does, or when it wrote no report.
+wait NAME`. The run's job ends non-zero when the model run does, or when it wrote no report.
 
 A run's directory is $SPAWN_STATE_DIR/NAME/N (default ~/.local/state/spawn), N counting the runs of NAME from 1:
 
@@ -15,12 +15,12 @@ A run's directory is $SPAWN_STATE_DIR/NAME/N (default ~/.local/state/spawn), N c
 - message      the task as the subagent received it
 - prompt.md    what is appended to its system prompt: spawn's prompt.md, the shared blocks of dispatch's
                worker-prompt.md and the session page rules' What the user decides
-- session      its Claude Code session id
-- run          the command the job runs, the claude launch and its environment written out
+- session      its session id
+- run          the command the job runs, the model run and its environment written out
 
 The subagent reads the project's settings and none of the user's, loads the mx plugin this script belongs to, and has
 no Agent tool. It runs with MX_SPAWNED=1, so its long calls run in place, and MX_ORIGIN_SESSION, the session the
-user talks to, which a spawned caller passes on. Its permission mode is auto, or bypassPermissions where ~/HOST.md's front matter says `isolated:
+user talks to, which a spawned caller passes on. A classifier judges its calls, or nothing does where ~/HOST.md's front matter says `isolated:
 true`. Every run goes through `model-runs run --site spawn`.
 
 JSON schema (--json):
@@ -53,15 +53,12 @@ import tyro
 
 HERE = Path(__file__).resolve().parent
 MX = HERE.parent.parent
+sys.path.insert(0, str(MX / "adapters"))
+from base_harness import isolated, session_id, to_fork  # noqa: E402
+
 NAME = re.compile(r"[A-Za-z0-9._-]+")
 # The worker contract's blocks every spawned agent shares; the rest of it is a dispatched worker's alone.
 SHARED_BLOCKS = ("workflow", "style", "tools", "taste")
-# What Claude Code sets in its shells for the session they belong to. The subagent is a session of its own.
-CALLERS_SESSION = ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "CLAUDE_CODE_SESSION_ID",
-                   "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
-                   "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-                   "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS")
-SETTINGS = {"autoMemoryEnabled": False, "permissions": {"deny": ["Agent"]}}
 
 
 @dataclass(frozen=True)
@@ -71,15 +68,15 @@ class Args:
     task: Annotated[tyro.conf.Positional[str], tyro.conf.arg(metavar="TASK")]
     """What the subagent is to do. A last line naming its report's path is added."""
     model: str
-    """claude --model: an alias (opus, sonnet, fable) or a full model name."""
+    """An alias (opus, sonnet, fable) or a full model name."""
     effort: Literal["low", "medium", "high", "xhigh", "max"]
-    """claude --effort."""
+    """How hard it thinks."""
     fork: bool = False
-    """Start from the caller's conversation as it stands ($CLAUDE_CODE_SESSION_ID), as a session of its own."""
+    """Start from the caller's conversation as it stands, as a session of its own."""
     continue_: Annotated[bool, tyro.conf.arg(name="continue")] = False
     """Resume NAME's latest run's session with TASK, as a new run of NAME."""
     agent: Annotated[str | None, tyro.conf.arg(metavar="AGENT")] = None
-    """claude --agent: an agent definition of the project's or the plugin's (mx:<name>)."""
+    """An agent definition of the project's or the plugin's (mx:<name>)."""
     cwd: Path = Path(".")
     """The directory the subagent runs in."""
     base: Literal["claude", "pi"] = "claude"
@@ -95,9 +92,9 @@ def main(args: Args) -> int:
         return refuse(f"bad name '{args.name}': letters, digits, dot, dash and underscore only")
     if args.fork and args.continue_:
         return refuse("--fork starts from the caller's conversation and --continue from NAME's: give one")
-    caller = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    if args.fork and not caller:
-        return refuse("--fork needs the caller's session, and $CLAUDE_CODE_SESSION_ID is unset")
+    caller = session_id()
+    if args.fork and not to_fork(args.model):
+        return refuse(f"--fork needs the caller's session on the base harness {args.model} runs on, and this shell is in none")
     runs = Path(os.environ.get("SPAWN_STATE_DIR") or Path.home() / ".local/state/spawn") / args.name
     before = latest(runs)
     if args.continue_ and not (before and (before / "session").is_file()):
@@ -112,19 +109,19 @@ def main(args: Args) -> int:
         which = ["--resume", session]
     elif args.fork:
         session = str(uuid.uuid4())
-        which = ["--resume", caller, "--fork-session", "--session-id", session]
+        which = ["--fork", caller, "--session", session]
     else:
         session = str(uuid.uuid4())
-        which = ["--session-id", session]
+        which = ["--session", session]
     (run / "session").write_text(session + "\n")
     (run / "message").write_text(f"{args.task}\n\nYour report goes to {report}.\n")
     (run / "prompt.md").write_text(prompt)
-    claude = ["claude", "-p", *which, "--model", args.model, "--effort", args.effort,
-              "--permission-mode", permission_mode(), "--setting-sources", "project",
-              "--strict-mcp-config", "--plugin-dir", str(MX), "--settings", json.dumps(SETTINGS),
-              "--append-system-prompt-file", str(run / "prompt.md"), *(["--agent", args.agent] if args.agent else [])]
+    needs = [*which, "--model", args.model, "--effort", args.effort,
+             "--permissions", "skip" if isolated() else "auto", "--inherit", "project", "--plugin", str(MX),
+             "--no-subagents", "--apart", "--append-system-prompt-file", str(run / "prompt.md"),
+             *(["--agent", args.agent] if args.agent else [])]
     origin = os.environ.get("MX_ORIGIN_SESSION") or caller
-    (run / "run").write_text(launch(run, claude, origin))
+    (run / "run").write_text(launch(run, needs, origin))
     (run / "run").chmod(0o755)
 
     started = subprocess.run(["job", "run", args.name, "--cwd", str(args.cwd.resolve()), "--", str(run / "run")],
@@ -154,21 +151,13 @@ def system_prompt() -> str:
     return "\n".join([(HERE / "prompt.md").read_text(), *(b.group(0) for b in blocks), asking.group(0)])
 
 
-def permission_mode() -> str:
-    """auto, or bypassPermissions on a host whose ~/HOST.md says it isolates what runs on it."""
-    host = Path.home() / "HOST.md"
-    front = re.match(r"---\n(.*?)^---$", host.read_text(), re.M | re.S) if host.is_file() else None
-    return "bypassPermissions" if front and re.search(r"^isolated: *true$", front[1], re.M) else "auto"
-
-
-def launch(run: Path, claude: list[str], origin: str) -> str:
-    """The script the job runs: the claude launch, logged by model-runs, then the line saying where the report is."""
+def launch(run: Path, needs: list[str], origin: str) -> str:
+    """The script the job runs: the model run, then the line saying where the report is."""
     report = shlex.quote(str(run / "report.md"))
     return "\n".join([
         "#!/usr/bin/env bash",
-        f"unset {' '.join(CALLERS_SESSION)}",
         f"export MX_SPAWNED=1{f' MX_ORIGIN_SESSION={shlex.quote(origin)}' if origin else ''}",
-        f"{shlex.quote(str(MX / 'skills/model-runs/model-runs'))} run --site spawn -- {shlex.join(claude)} "
+        f"{shlex.quote(str(MX / 'skills/model-runs/model-runs'))} run --site spawn {shlex.join(needs)} "
         f"< {shlex.quote(str(run / 'message'))}",
         "rc=$?",
         f"[ -s {report} ] && echo report: {report} && exit $rc",

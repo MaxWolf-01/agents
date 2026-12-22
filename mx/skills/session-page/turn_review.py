@@ -24,7 +24,6 @@ reviewed; the hooks log their own decisions there too.
 
 import contextlib
 import json
-import os
 import re
 import subprocess
 import time
@@ -314,21 +313,18 @@ def user_messages(messages: tuple[str, ...]) -> str:
 
 
 def review(system: str, prompt: str, schema: dict = SCHEMA, site: str = "turn-review") -> list[dict]:
-    """The reviewer's findings on `prompt`, from a bare `claude -p` with `system` in place of Claude
-    Code's own system prompt, under which the model answers the text instead of reviewing it."""
+    """The reviewer's findings on `prompt`, from a bare model call with `system` in place of the base
+    harness's own system prompt, under which the model answers the text instead of reviewing it."""
     proc = subprocess.run(
-        [str(MODEL_RUNS), "run", "--site", site, "--json", "--timeout", str(REVIEWER_TIMEOUT_S), "--bare", "--",
-         "claude", "-p", "--model", MODEL, "--effort", EFFORT, "--system-prompt", system, "--json-schema", json.dumps(schema)],
+        [str(MODEL_RUNS), "run", "--site", site, "--json", "--timeout", str(REVIEWER_TIMEOUT_S), "--model", MODEL, "--effort", EFFORT,
+         "--system-prompt", system, "--schema", json.dumps(schema), "--bare", "--short-cache"],  # one call, so nothing reads its cache later
         input=prompt, capture_output=True, text=True, timeout=WRAPPER_TIMEOUT_S,
-        # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the cache at the
-        # 5-minute rate, 1.25x input instead of the 1-hour 2x; one call, so nothing reads it later.
-        env={**os.environ, "FORCE_PROMPT_CACHING_5M": "1"},
     )
     if proc.returncode != 0:
         ended = f"ran past {REVIEWER_TIMEOUT_S}s" if proc.returncode == 124 else f"exited {proc.returncode}"
-        # model-runs prints what a claude that reported no result printed, so its stdout says why
-        raise RuntimeError(f"claude {ended}: {(proc.stderr.strip() or proc.stdout.strip())[:300]}")
-    final = json.loads(proc.stdout)  # claude's result object, which `model-runs --json` prints
+        # model-runs prints what a run that reported no result printed, so its stdout says why
+        raise RuntimeError(f"the model {ended}: {(proc.stderr.strip() or proc.stdout.strip())[:300]}")
+    final = json.loads(proc.stdout)  # the run's result object, which `model-runs --json` prints
     answer = (final.get("structured_output") or {}).get("findings")
     if not isinstance(answer, list):
         raise RuntimeError(f"no findings in reviewer output: {proc.stdout[:300]}")

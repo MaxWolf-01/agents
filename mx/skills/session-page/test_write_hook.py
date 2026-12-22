@@ -679,7 +679,7 @@ def test_a_reviewer_run_that_fails_is_still_one_line_in_the_run_log_and_the_reco
     assert {(site, line["exit"], line["end"]) for site, line in runs(claude).items()} == {
         ("turn-review", 1, "no result"), ("turn-seen", 1, "no result")}
     (entry,) = logged(attended, "decision")
-    assert (entry["decision"], entry["why"]) == ("failed", "claude exited 1: API Error: overloaded; claude exited 1: API Error: overloaded")
+    assert (entry["decision"], entry["why"]) == ("failed", "the model exited 1: API Error: overloaded; the model exited 1: API Error: overloaded")
 
 
 def test_a_reviewer_run_that_answers_with_no_findings_lets_the_record_through_and_logs_what_it_said(
@@ -702,7 +702,7 @@ def test_a_reviewer_past_its_limit_is_ended_with_its_line_written_and_the_record
     assert {(site, line["exit"], line["end"]) for site, line in runs(claude).items()} == {
         ("turn-review", "timeout", "no result"), ("turn-seen", "timeout", "no result")}
     (entry,) = logged(attended, "decision")
-    assert entry["decision"] == "failed" and entry["why"].startswith("claude ran past 1s")
+    assert entry["decision"] == "failed" and entry["why"].startswith("the model ran past 1s")
 
 
 def test_the_plugin_runs_the_hook_after_every_tool_that_writes_a_file_and_waits_out_the_review() -> None:

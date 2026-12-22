@@ -22,14 +22,11 @@ harness_version() { claude --version 2> /dev/null | cut -d' ' -f1; }
 # nor an MCP server, the host's connectors and the project's `.mcp.json` alike, nor auto memory.
 harness_prepare() {
     common=(
-        -p
-        --permission-mode "$permission_mode"
+        --permissions "$permission_mode"
         --model "$model"
         --effort "$effort"
-        --setting-sources project
-        --strict-mcp-config
-        --plugin-dir "$view"
-        --settings '{"autoMemoryEnabled": false}'
+        --inherit project
+        --plugin "$view"
         --append-system-prompt "$(cat "$prompt_file")
 
 $asking_rule"
@@ -42,16 +39,16 @@ $asking_rule"
     transcript_before=$(transcript | wc -l)
 }
 
-# A new conversation's id, chosen here: claude takes it with --session-id.
+# A new conversation's id, chosen here.
 harness_new_session() { cat /proc/sys/kernel/random/uuid; }
 
 # By id, never --continue: --continue means the newest conversation in this directory, which stops
 # being this worker's the moment anything else runs claude here (someone attaching to try something).
 harness_attempt() { # <unit> start <message-file> | <unit> resume <text>
     if [ "$2" = start ]; then
-        scoped "$1" "${logged[@]}" claude "${common[@]}" --session-id "$session" < "$3"
+        scoped "$1" "${logged[@]}" "${common[@]}" --session "$session" < "$3"
     else
-        scoped "$1" "${logged[@]}" claude "${common[@]}" --resume "$session" "$3"
+        scoped "$1" "${logged[@]}" "${common[@]}" --resume "$session" --prompt "$3"
     fi
 }
 

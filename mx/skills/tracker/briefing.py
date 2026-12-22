@@ -1,8 +1,8 @@
 """The board briefing: the session that writes it, and what a tracker change does to that session.
 
-A fresh `claude -p` session explores the repo and writes where things stand and the next picks; the
-board's watcher keeps it current by sending each change of a ticket's status to that same session
-with `--resume`, five minutes after the last status to move and no sooner than a briefing every ten
+A fresh unattended session explores the repo and writes where things stand and the next picks; the
+board's watcher keeps it current by sending each change of a ticket's status to that same session,
+resumed, five minutes after the last status to move and no sooner than a briefing every ten
 minutes, until the session retires and the next change starts a new one. This holds the cache file the
 session's state lives in, beside the rendered board, the rule that decides a change's fate, and the
 two runs of the model behind it.
@@ -21,8 +21,8 @@ from pathlib import Path
 
 QUIET = timedelta(minutes=5)  # a status change is pinged out once the tracker has been this long without another
 CADENCE = timedelta(minutes=10)  # and no run of the session is started sooner than this after the one before it
-# The prompt cache's lifetime, which is what a ping rereads the session's context at: a run of the
-# command below reports its input under `cache_creation.ephemeral_1h_input_tokens` and nothing
+# The prompt cache's lifetime, which is what a ping rereads the session's context at: a briefing
+# run reports its input under `cache_creation.ephemeral_1h_input_tokens` and nothing
 # under the five-minute one, so it is the hour-long cache this is set against.
 IDLE = timedelta(hours=1)
 PING_CAP = 20  # pings one session takes before a fresh one explores from scratch: PING_CAP * CADENCE of a tracker whose statuses move every window
@@ -32,10 +32,8 @@ MODEL_RUNS = Path(__file__).resolve().parent.parent / "model-runs" / "model-runs
 MODEL = "opus"  # the alias, so the newest Opus writes it; how hard it thinks is the spec's Decisions under "The board briefing"
 EFFORT = "medium"
 # What the session explores with: reading the repo is the whole of its work. The run reads none of
-# the machine's settings (ask), so the list is all it is allowed; the three that write are denied by
-# name besides.
-TOOLS = "Read,Glob,Grep,Bash(git log:*),Bash(git show:*),Bash(git diff:*)"
-DENIED = "Write,Edit,NotebookEdit"
+# the machine's settings (ask), so reading files and these is all it is allowed.
+COMMANDS = ("git log:*", "git show:*", "git diff:*")
 RUN_LIMIT = 900  # seconds a run gets, which model-runs enforces; one that has not answered by then is dropped and the next change tries again
 UNCHANGED = "unchanged"  # what a ping answers when what changed leaves the briefing standing
 
@@ -63,7 +61,7 @@ class Briefing:
 
     text: str
     written: datetime
-    session: str  # the Claude Code session id, what `--resume` takes
+    session: str  # the id of the session that wrote it, which a ping resumes
     started: datetime
     last_activity: datetime
     pings: int
@@ -171,10 +169,8 @@ def ping(cached: Briefing, note: str, repo: Path, now: datetime) -> Briefing | N
 
 
 def ask(args: list[str], prompt: str, repo: Path) -> dict | None:
-    """One `claude -p` run in `repo` on `prompt`, through `model-runs`: what it answered and the session
+    """One model run in `repo` on `prompt`, through `model-runs`: what it answered and the session
     it answered in, or None where it did not answer at all.
-
-    The prompt goes on stdin: as an argument, one past 128 KiB (MAX_ARG_STRLEN) fails before claude starts.
 
     The board renders without the model, so every way this comes back empty is one the caller goes
     on from: no claude on the machine, no auth, no network, a run past RUN_LIMIT, an error. Each of
@@ -187,11 +183,9 @@ def ask(args: list[str], prompt: str, repo: Path) -> dict | None:
     # CLAUDE.md is a file it reads like any other.
     try:
         done = subprocess.run(
-            [str(MODEL_RUNS), "run", "--site", "briefing", "--json", "--timeout", str(RUN_LIMIT), "--",
-             COMMAND, "-p", *args, "--model", MODEL, "--effort", EFFORT,
-             "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-             "--settings", '{"autoMemoryEnabled": false}',
-             "--allowedTools", TOOLS, "--disallowedTools", DENIED],
+            [str(MODEL_RUNS), "run", "--site", "briefing", "--json", "--timeout", str(RUN_LIMIT), *args,
+             "--model", MODEL, "--effort", EFFORT, "--inherit", "nothing",
+             *(part for command in COMMANDS for part in ("--command", command))],
             input=prompt, cwd=repo, capture_output=True, text=True, timeout=RUN_LIMIT + 30,  # the limit model-runs sets ends the run and writes its line; this one is for a model-runs that hangs
         )
     except (OSError, subprocess.TimeoutExpired) as e:
