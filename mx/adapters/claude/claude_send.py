@@ -135,8 +135,8 @@ class Wake:
         time.sleep(COALESCE)
         for fd in (self.output, self.changes):
             try:
-                while os.read(fd, 65536):
-                    pass
+                while True:
+                    os.read(fd, 65536)
             except BlockingIOError:
                 pass
         return True

@@ -34,6 +34,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_harness  # noqa: E402
 
 
+def address() -> int:
+    if to := base_harness.address():
+        print(base_harness.session_id(), to, sep="\n")
+    return 0
+
+
+def send(text: str, to: str, deadline: float) -> int:
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so a wait stopped by TERM undoes what it set up
+    code, said = base_harness.deliver(text, to, deadline)
+    print(said, file=sys.stderr if code else sys.stdout)
+    return code
+
+
 def command():
     import tyro
 
@@ -41,8 +54,7 @@ def command():
     class Address:
         """Print the id of the session this runs in, and the address a message reaches it by."""
 
-        def run(self) -> int:
-            return address()
+        run = staticmethod(address)
 
     @dataclass
     class Send:
@@ -59,19 +71,6 @@ def command():
             return send(self.text, self.to, self.deadline)
 
     return tyro.extras.subcommand_cli_from_dict({"address": Address, "send": Send}, description=__doc__)
-
-
-def address() -> int:
-    if to := base_harness.address():
-        print(base_harness.session_id(), to, sep="\n")
-    return 0
-
-
-def send(text: str, to: str, deadline: float) -> int:
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so a wait stopped by TERM undoes what it set up
-    code, said = base_harness.deliver(text, to, deadline)
-    print(said, file=sys.stderr if code else sys.stdout)
-    return code
 
 
 if __name__ == "__main__":
