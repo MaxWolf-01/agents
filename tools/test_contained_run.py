@@ -48,7 +48,9 @@ import pytest
 
 @pytest.mark.full_path
 def test_says_which_bus_it_has():
-    open("{seen}", "w").write(os.environ["DBUS_SESSION_BUS_ADDRESS"])
+    runtime = f"/run/user/{{os.getuid()}}"
+    held = os.listdir(runtime) if os.path.isdir(runtime) else []
+    open("{seen}", "w").write(f"{{os.environ['DBUS_SESSION_BUS_ADDRESS']}} {{held}}")
 """
 
 
@@ -127,4 +129,4 @@ def test_a_run_is_given_no_user_bus(tmp_path: Path) -> None:
     subprocess.run(full_path_run(tmp_path, tmp_path / "test_bus.py"), cwd=ROOT, capture_output=True, timeout=300,
                    env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/the/callers/bus"})
 
-    assert seen.read_text() == "unix:path=/dev/null"
+    assert seen.read_text() == "unix:path=/dev/null []"
