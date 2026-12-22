@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
-// Shows each script to the TypeScript 7 compiler as `<name>.ts`, through the virtual file system its
+// Shows each script to the TypeScript 7 compiler as `<name>.bun-script.ts`, through the virtual file system its
 // API takes: tsc reads no file without an extension. The API is published as `unstable`, and only its
 // async variant runs under bun.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { API } from "typescript/unstable/async";
 import { cli, pos, str, type Io } from "../cli/cli.ts";
+
+const SUFFIX = ".bun-script.ts";
 
 await cli({
   name: "typecheck_scripts",
@@ -41,14 +43,20 @@ async function check(root: string, io: Io): Promise<number> {
         const entries = readdirSync(directory, { withFileTypes: true });
         const files = entries.filter((entry) => !entry.isDirectory()).map((entry) => entry.name);
         return {
-          files: [...files, ...files.map((name) => `${name}.ts`).filter((name) => scriptBehind(`${directory}/${name}`))],
+          files: [...files, ...files.map((name) => name + SUFFIX).filter((name) => scriptBehind(`${directory}/${name}`))],
           directories: entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
         };
       },
     },
   });
   const { program, rootFiles } = (await api.updateSnapshot({ openProject: config })).getProject(config)!;
-  const found = [...(await program.getConfigFileParsingDiagnostics()), ...(await program.getSyntacticDiagnostics()), ...(await program.getSemanticDiagnostics())];
+  const found = [
+    ...(await program.getConfigFileParsingDiagnostics()),
+    ...(await program.getProgramDiagnostics()),
+    ...(await program.getGlobalDiagnostics()),
+    ...(await program.getSyntacticDiagnostics()),
+    ...(await program.getSemanticDiagnostics()),
+  ];
   for (const { fileName, pos, code, text } of found) {
     const file = fileName ? (scriptBehind(fileName) ?? fileName) : config;
     const before = fileName ? readFileSync(file, "utf8").slice(0, pos).split("\n") : [""];
@@ -60,10 +68,10 @@ async function check(root: string, io: Io): Promise<number> {
   return found.length ? 1 : 0;
 }
 
-/** The script that `<name>.ts` under `root` stands for. */
+/** The script that `<name>.bun-script.ts` under `root` stands for. */
 function bunScript(root: string, name: string): string | undefined {
-  if (!name.endsWith(".ts") || !name.startsWith(`${root}/`) || name.includes("/node_modules/")) return undefined;
-  const script = name.slice(0, -".ts".length);
+  if (!name.endsWith(SUFFIX) || !name.startsWith(`${root}/`) || name.includes("/node_modules/")) return undefined;
+  const script = name.slice(0, -SUFFIX.length);
   if (!statSync(script, { throwIfNoEntry: false })?.isFile()) return undefined;
   return /^#!.*\bbun\b/.test(readFileSync(script, "utf8").split("\n", 1)[0]!) ? script : undefined;
 }

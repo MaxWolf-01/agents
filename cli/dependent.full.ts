@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { devDependencies } from "../package.json";
 
 const AGENTS = `${import.meta.dirname}/..`;
 
@@ -13,7 +14,7 @@ test("a repo naming this one at a commit has the library after bun install, for 
     const commit = execFileSync("git", ["-C", AGENTS, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     writeFileSync(`${repo}/package.json`, JSON.stringify({
       dependencies: { "@maxwolf-01/agents": `git+file://${execFileSync("git", ["-C", AGENTS, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()}#${commit}` },
-      devDependencies: { "@types/bun": "1.4.5", typescript: "7.0.2" },
+      devDependencies,
     }));
     writeFileSync(`${repo}/tsconfig.json`, JSON.stringify({ extends: "@maxwolf-01/agents/tsconfig.json", include: ["bin"] }));
     mkdirSync(`${repo}/bin`);

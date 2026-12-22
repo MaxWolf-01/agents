@@ -82,7 +82,7 @@ export async function run<A extends Args = {}>(app: App<A>, argv: readonly strin
   const plain = flags.includes("--plain");
   const out = io(sys, "out", plain);
   const tokens = argv.filter((token, i) => token !== "--plain" || (end >= 0 && i > end));
-  const sub = app.commands?.[tokens[0] ?? ""];
+  const sub = Object.hasOwn(app.commands ?? {}, tokens[0] ?? "") ? app.commands?.[tokens[0]!] : undefined;
   const spec: Partial<Command> = sub ?? app;
   const name = sub ? `${app.name} ${tokens[0]}` : app.name;
   const refuse = (errors: readonly string[]) => {
@@ -128,7 +128,7 @@ function parse(args: Args, argv: readonly string[]): { values: Record<string, un
       errors.push(`${label}: ${(error as Error).message}`);
     }
   };
-  // A value that starts with `--` is written `--message=--amend`, so a forgotten value is not read from the next flag.
+  // A value that starts with `-` and is no number is written `--message=--amend`, so a forgotten value is not read from the next flag.
   const valued = (key: string, field: Field<unknown>, label: string, attached: string | undefined, next: () => string | undefined) => {
     const raw = attached ?? next();
     if (raw === undefined) errors.push(`${label} takes a value: ${field.metavar}`);
@@ -137,12 +137,12 @@ function parse(args: Args, argv: readonly string[]): { values: Record<string, un
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
-    const next = () => (argv[i + 1]?.startsWith("--") ? undefined : argv[++i]);
+    const next = () => (isFlag(argv[i + 1] ?? "") ? undefined : argv[++i]);
     if (token === "--") {
       loose.push(...argv.slice(i + 1));
       break;
     }
-    if (!token.startsWith("-") || token === "-" || !Number.isNaN(Number(token))) {
+    if (!isFlag(token)) {
       loose.push(token);
     } else if (token.startsWith("--")) {
       const eq = token.indexOf("=");
@@ -186,6 +186,7 @@ function parse(args: Args, argv: readonly string[]): { values: Record<string, un
   return { values, errors };
 }
 
+const isFlag = (token: string) => token.startsWith("-") && token !== "-" && Number.isNaN(Number(token));
 const kebab = (key: string) => key.replace(/_/g, "-").replace(/[A-Z]/g, (upper) => `-${upper.toLowerCase()}`);
 const placeholder = (key: string) => kebab(key).toUpperCase();
 
@@ -314,7 +315,7 @@ export function zshCompletion(app: App<any>): string {
 
 // ── Output ──────────────────────────────────────────────────────────────────
 
-const SGR = { bold: 1, dim: 2, italic: 3, underline: 4, red: 31, green: 32, yellow: 33, blue: 34, magenta: 35, cyan: 36 } as const;
+const SGR = { bold: 1, dim: 2, red: 31, green: 32, yellow: 33, cyan: 36 } as const;
 export type Style = keyof typeof SGR | readonly (keyof typeof SGR)[];
 
 /** Where a run writes and what it can tell about its terminal; a test passes its own. */
@@ -337,7 +338,7 @@ export type Io = {
   table: (head: readonly string[], rows: readonly (readonly string[])[], style?: (cell: string, column: number) => Style) => void;
 };
 
-export const system = (): Sys => ({
+const system = (): Sys => ({
   out: (text) => void process.stdout.write(text),
   err: (text) => void process.stderr.write(text),
   outTty: !!process.stdout.isTTY,
@@ -346,9 +347,9 @@ export const system = (): Sys => ({
   env: process.env,
 });
 
-export function io(sys: Sys, stream: "out" | "err", plainFlag: boolean): Io {
+function io(sys: Sys, stream: "out" | "err", plainFlag: boolean): Io {
   const tty = stream === "out" ? sys.outTty : sys.errTty;
-  const plain = plainFlag || !!sys.env.NO_COLOR || !(tty || !!sys.env.FORCE_COLOR);
+  const plain = plainFlag || !!sys.env.NO_COLOR || !(tty || !["", "0"].includes(sys.env.FORCE_COLOR ?? ""));
   const paint = (style: Style, text: string) => {
     const codes = (typeof style === "string" ? [style] : style).map((s) => SGR[s]);
     return plain || !codes.length || !text ? text : `\x1b[${codes.join(";")}m${text}\x1b[0m`;

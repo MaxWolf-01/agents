@@ -84,6 +84,7 @@ test("a command line that cannot be read exits 2 with every reason on stderr and
     [["new", "x", "--priority", "1", "-nqj"], "unknown flag -q in -nqj"],
     [["new", "x", "--priority", "1", "-w"], "-w takes a value: INT"],
     [["new", "x", "--priority", "1", "--size", "--needs-user"], "--size takes a value: {S,M}"],
+    [["new", "x", "--priority", "1", "--blocked-by", "-n"], "--blocked-by takes a value: STR"],
     [["new", "x", "y", "z", "--priority", "1"], 'unexpected argument "z"'],
     [["new", "x", "--priority", "1", "--needs-user=yes"], "--needs-user takes no value"],
     [["nwe", "x"], "tracker: unknown command nwe; did you mean new?"],
@@ -115,7 +116,6 @@ test("--help shows defaults, choices, required flags, examples and the JSON's sc
     /--no-merge +merge it\./,
     /-n, --needs-user +the user is in the loop\./,
     /-w, --weeks INT +how long it may wait\. \(default: 4\)/,
-    /--weeks INT +how long it may wait\. \(default: 4\)/,
     /\[AFTER\] +the ticket it follows\. \(default: none\)/,
     /Examples\n  tracker new map-columns --priority 2   # the usual/,
     /JSON schema \(--json\)\n  \{"slug": "str"\}/,
@@ -134,6 +134,7 @@ test("a program with a command of its own runs it for anything that names no sub
   expect((await call(hosts, ["pc"])).out).toBe("view pc\n");
   expect((await call(hosts, [])).out).toBe("view undefined\n");
   expect((await call(hosts, ["unlock"])).out).toBe("unlock\n");
+  expect((await call(hosts, ["constructor"])).out).toBe("view constructor\n");
   expect((await call(hosts, ["--help"])).out).toContain("Usage: hosts [TARGET] [options]\n       hosts COMMAND [options]");
 });
 
@@ -154,6 +155,7 @@ test("output is plain, a table tab-separated, for a pipe, --plain and NO_COLOR, 
   expect((await call(hosts, ["list"], { outTty: true, env: { NO_COLOR: "1" } })).out).toBe(tsv);
   expect((await call(hosts, ["list", "--help"], { outTty: true, env: { NO_COLOR: "1" } })).out).not.toContain(ESCAPE);
   expect((await call(hosts, ["list"], { env: { FORCE_COLOR: "1" } })).out).toContain(ESCAPE);
+  for (const off of ["", "0"]) expect((await call(hosts, ["list"], { env: { FORCE_COLOR: off } })).out).toBe(tsv);
 });
 
 test("an error is styled only where stderr is a terminal", async () => {

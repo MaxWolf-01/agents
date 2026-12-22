@@ -37,13 +37,14 @@ await cli({
 - A field with no default is required; `optional(…)` makes it `undefined` when left out, and `rest(…)` takes every positional left.
 - A program with one command puts `args` and `run` beside `name`, with no `commands`.
 - The handler returns the exit status, 0 when it returns nothing; a command line that cannot be read exits 2.
+- `io` writes to stdout alone, so a handler's own error goes through `console.error`.
 - Print through `io`: `io.table` is aligned for a person and TSV when plain, and `io.paint` colours nothing when plain.
 - A type of your own is `custom("PORT", (raw) => …)`, whose thrown message says what was expected.
 
 ## What differs from other parsers
 
 - A list takes one value per flag: `--blocked-by a --blocked-by b`.
-- A value that starts with `--` is attached: `--title=--json`.
+- A value that starts with `-` and is no number is attached: `--title=--json`, `--title=-n`.
 - A flag given twice is refused, unless it is a list.
 - Commands are one level deep.
 - Two fields given the same `short` letter are not refused; the later one answers to it.
@@ -57,9 +58,11 @@ Pin the agents repo by full commit, and commit `package.json` and `bun.lock`:
 {
   "private": true,
   "dependencies": { "@maxwolf-01/agents": "github:MaxWolf-01/agents#<commit>" },
-  "devDependencies": { "@types/bun": "1.4.5", "bun": "1.4.5", "typescript": "7.0.2" }
+  "devDependencies": { "@types/bun": "<version>", "bun": "<version>", "typescript": "<version>" }
 }
 ```
+
+The three versions are those of the agents repo's own `package.json` at that commit, which the checker below is tested with.
 
 `bun install` runs once per checkout, before the first script, so it belongs in the repo's setup target.
 On a host with no bun, `npm install` brings bun as the devDependency above, at `node_modules/.bin/bun`, and `package-lock.json` is the lockfile.

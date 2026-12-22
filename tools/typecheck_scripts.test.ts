@@ -43,6 +43,26 @@ test("a project without an error passes, and names the scripts and .ts files it 
   expect(status).toBe(0);
 });
 
+test("a script and the .ts file of the same name beside it are both checked, the script importing the file", () => {
+  const { status, stdout } = check({
+    ...PROJECT,
+    "bin/tickets": '#!/usr/bin/env bun\nimport { main } from "./tickets.ts";\nmain(1);\n',
+    "bin/tickets.ts": 'export const main = () => {};\nexport const n: number = "x";\n',
+  });
+  expect(stdout.split("\n").sort()).toEqual([
+    "",
+    "bin/tickets(3,6): error TS2554: Expected 0 arguments, but got 1.",
+    "bin/tickets.ts(2,14): error TS2322: Type 'string' is not assignable to type 'number'.",
+  ]);
+  expect(status).toBe(1);
+});
+
+test("types the tsconfig.json names and nobody installed are an error", () => {
+  const { status, stdout } = check({ "tsconfig.json": TSCONFIG.replace('"types":[]', '"types":["nonesuch"]'), "bin/sound": "#!/usr/bin/env bun\n" });
+  expect(stdout).toContain("error TS2688: Cannot find type definition file for 'nonesuch'.");
+  expect(status).toBe(1);
+});
+
 test("a directory with no tsconfig.json is refused by name", () => {
   const { status, stderr } = check({ "bin/greet": "#!/usr/bin/env bun\n" });
   expect(stderr).toMatch(/no \/.*\/tsconfig\.json; DIR is the directory that holds one/);
