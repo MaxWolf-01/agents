@@ -1,5 +1,6 @@
 """List the sessions on this host, the running and the recorded, with the command that resumes each."""
 
+import json
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -8,6 +9,7 @@ from typing import Literal
 
 from base_harness import claimed, holding, implementing
 from operation_hook import current, session_id
+from operation_status import statuses
 from transcripts import loaded
 
 ADAPTER_DEFINES = (
@@ -44,6 +46,14 @@ class LiveSession:
     # Where its registry says neither, `placed` reads them off the process.
     cwd: Path | None = None
     pane: str | None = None  # its tmux pane, as `%N`; empty outside tmux
+
+    @property
+    def status(self) -> dict | None:
+        """Its context use and its plan's limits, as `keep_status` last kept them; None where it never did."""
+        try:
+            return json.loads((statuses() / f"{self.id}.json").read_text())
+        except FileNotFoundError:
+            return None
 
 
 @dataclass(frozen=True)
