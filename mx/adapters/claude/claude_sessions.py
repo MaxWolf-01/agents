@@ -35,7 +35,7 @@ def registered(home: Path) -> Iterator[LiveSession]:
                           cwd=Path(entry["cwd"]) if entry.get("cwd") else None, pane=pane_of(entry),
                           changed=seconds(entry.get("statusUpdatedAt")), began=str(entry.get("procStart") or ""),
                           since=seconds(entry.get("startedAt")), interactive=entry.get("kind", "interactive") == "interactive",
-                          waiting_for=str(entry.get("waitingFor") or ""))
+                          window=str(entry.get("tmux") or "").rpartition(".")[0], waiting_for=str(entry.get("waitingFor") or ""))
 
 
 def registry_entries(home: Path) -> Iterator[dict]:

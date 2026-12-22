@@ -51,6 +51,7 @@ class LiveSession:
     began: str = ""  # when its process started, as `began` gives it; empty where the registry does not say
     since: float | None = None  # the same in seconds since the epoch, where the registry says
     interactive: bool = True  # whether someone can type into it
+    window: str = ""  # the tmux session and window it was started in, `<session>:@<window>`, where its registry says
     waiting_for: str = ""  # what it waits on in its terminal, in the base harness's words
 
     @property
