@@ -49,10 +49,11 @@
 # it ends; the next review removes one a killed review left. A test it writes
 # there to show a bug is its own. The same one Edit rule covers that checkout
 # and its report, and it may run the test commands the `runners` list at the
-# top of this script names, in a tree that holds what the commit holds and
-# nothing an install would add. Running a suite runs the tree's own test files
-# and build recipes, which makes the Tests reviewer one to point at a tip you
-# would run tests from anyway.
+# top of this script names, in a tree that holds what the commit holds and, by
+# link, the installed dependencies of the worktree this runs in
+# (`link-installs`, beside this script, says which). Running a suite runs the
+# tree's own test files and build recipes, which makes the Tests reviewer one
+# to point at a tip you would run tests from anyway.
 set -u
 
 skill=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -332,6 +333,11 @@ case " $reviewer_list " in *" tests "*)
     echo "+ git worktree add --detach $checkout $head" >&2
     git worktree add --quiet --detach "$checkout" "$head" ||
         die "cannot give the Tests reviewer a checkout at $checkout"
+    "$skill/link-installs" "$root" "$checkout" | sed 's/^/review: linked /' >&2
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        drop_checkout "$checkout"
+        die "cannot give the Tests reviewer's checkout the installs of $root"
+    fi
     ;;
 esac
 
