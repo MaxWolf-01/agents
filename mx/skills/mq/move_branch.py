@@ -15,7 +15,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-RETRY = 0.1
 ENDINGS = {signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM}
 
 
@@ -54,7 +53,7 @@ def move(ref: str, old: str, new: str, note: str, wait: float = 10) -> Moved | N
         except Held:
             if time.monotonic() >= deadline:
                 raise
-        time.sleep(RETRY)
+        time.sleep(0.1)
 
 
 def moved(ref: str, old: str, new: str, note: str, locks: dict[str, Path], in_the_way: dict[str, str]) -> Moved | None:

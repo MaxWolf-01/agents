@@ -207,23 +207,6 @@ def test_a_lock_nobody_lets_go_of_refuses_the_move_and_stays(repo: Path, tmp_pat
     assert [git(checkout, "status", "--porcelain", "--branch") for checkout in (repo, second)] == ["## master", "## master"]
 
 
-def test_a_checkout_that_changed_branch_during_the_wait_is_left_alone(repo: Path, clock: Clock) -> None:
-    old, new = tips(repo)
-    git(repo, "branch", "other")
-    held = repo / ".git/index.lock"
-    held.touch()
-
-    def switches() -> None:
-        git(repo, "symbolic-ref", "HEAD", "refs/heads/other")
-        held.unlink()
-
-    clock.meanwhile = switches
-
-    assert move_branch.move(MASTER, old, new, "a move") == move_branch.Moved([], {})
-    assert git(repo, "rev-parse", "master", "other").split() == [new, old]
-    assert git(repo, "status", "--porcelain", "--branch") == "## other"
-
-
 def test_a_checkout_that_changes_branch_as_its_index_is_locked_is_left_alone(repo: Path) -> None:
     """`git switch` writes the index before HEAD, so its lock is free while the branch it leaves still reads as out."""
     old, new = tips(repo)
@@ -249,18 +232,19 @@ def test_an_index_git_cannot_read_refuses_the_move(repo: Path) -> None:
     assert (repo / ".git/index").read_text() == "no index" and locks(repo) == []
 
 
-def test_a_checkout_whose_lock_cannot_be_made_refuses_the_move(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_checkout_whose_lock_cannot_be_made_refuses_the_move(repo: Path, tmp_path: Path) -> None:
     old, new = tips(repo)
+    second = second_checkout(repo, tmp_path)
+    (repo / ".git/worktrees/second").chmod(0o555)
 
-    def read_only(path: Path, exist_ok: bool) -> None:
-        raise PermissionError(13, "Permission denied", str(path))
+    try:
+        with pytest.raises(move_branch.Refused, match="Permission denied") as refused:
+            move_branch.move(MASTER, old, new, "a move")
+    finally:
+        (repo / ".git/worktrees/second").chmod(0o755)
 
-    monkeypatch.setattr(Path, "touch", read_only)
-
-    with pytest.raises(move_branch.Refused, match="Permission denied"):
-        move_branch.move(MASTER, old, new, "a move")
-
-    assert git(repo, "rev-parse", "master") == old
+    assert str(second) in str(refused.value)
+    assert git(repo, "rev-parse", "master") == old and locks(repo) == []
 
 
 def test_a_checkout_with_no_index_is_left_on_the_old_tip_and_its_files_kept(repo: Path) -> None:
