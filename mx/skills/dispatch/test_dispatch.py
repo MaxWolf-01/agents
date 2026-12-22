@@ -1995,15 +1995,6 @@ def test_an_accept_checks_with_the_command_it_is_given_in_place_of_the_makefile(
     assert status_of(toy, "warm-preset") == "done"
 
 
-def test_an_accept_in_a_repo_with_no_check_merges_unchecked_and_says_so(toy: Path) -> None:
-    _, tip = reviewed_unmerged(toy)
-    accepted = run(toy, "accept", "warm-preset")
-
-    assert accepted.returncode == 0, accepted.stderr
-    assert "code has no check (no --verify, no Makefile check or test target), so its merge goes in unchecked" in accepted.stderr
-    assert git(toy, "merge-base", "--is-ancestor", tip, "main") == ""
-
-
 def test_an_accept_whose_check_goes_red_merges_nothing_and_says_so(toy: Path) -> None:
     main, _ = reviewed_unmerged(toy, "check:\n\tfalse\n")
 

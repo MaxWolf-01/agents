@@ -46,16 +46,17 @@ review <slug> [--merge [--verify <cmd>]]
                 renders agent/diffviews/<slug>.html; a `done` retires the run.
                 An unmerged branch leaves the ticket in `review`, waiting for a
                 ruling; a merged one is found by its --no-ff merge commit.
-                --merge first merges each unmerged branch, here and in listed
-                repos with no `gh:` PR, checked by <cmd> or make check|test.
-                Exit 1, nothing merged: a conflict, red check, or a ticket
-                not in review; also a page in the way (named), an unread PR
-                or one missing a commit, a tracker refusal, an unretired run.
+                --merge first lands unmerged branches through `mq`: here
+                (<cmd> checks), on a listed repo's local base without `gh:`
+                PR (repos.toml's `check`). Exit 1: a conflict or red check
+                (repos merged named), a ticket not in review, no such base,
+                a page in the way (named), an unread PR or one missing a
+                commit, a tracker refusal, an unretired run.
 accept <slug> [--verify <cmd>]
                 a childless ticket merges as with `review --merge` and must
                 land `done`; a parent and its children in `review` get `done`,
                 one commit, squashed or rebased PRs read as `review` does.
-                Exit 1, nothing written: as for review, or an unmerged parent.
+                Exit 1: as for review, or an unmerged parent.
 ps [--color] [--follow]
                 every worker on every host, as a table; --follow redraws it
                 as the hosts change, until Ctrl-C. Exit 1: a host or a
@@ -107,6 +108,9 @@ STATE_ROOT = ".local/state/dispatch"
 TRACKER = SKILL.parent / "tracker" / "tracker.py"
 # A fetch or a cleanup pulls the host's model-runs log lines here (`model-runs --help`).
 MODEL_RUNS = SKILL.parent / "model-runs" / "model-runs"
+# Every merge into a branch here goes through it (`mq --help`).
+MQ = SKILL.parent / "mq" / "mq.py"
+CONFLICT, RED = 3, 4  # mq's exits for a branch that does not merge, and for a check that failed
 CTL = SKILL / "dispatch-ctl"
 # What `stage` copies to a host's scratch dir: no reader of a ticket file among them.
 STAGED = (CTL, SKILL / "run-worker.sh", SKILL / "worker-prompt.md", MODEL_RUNS, SKILL.parent / "tracker" / "pre-commit")
@@ -577,13 +581,21 @@ def scratch_dir(here: Here, host: str) -> str:
 
 
 def tracker_said(*args: str, shown: bool = False) -> str | None:
-    """What the tracker prints for `args`, run in this process; None where it refused, which it said."""
+    """What the tracker prints for `args`, run in this process; None where it refused, which it said.
+    `shown` is for a write, and says it first."""
     if shown:
         echo(str(TRACKER), *args)
     out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+    with tracker_turn() if shown else contextlib.nullcontext(), contextlib.redirect_stdout(out):
         rc = tracker.cli(args)
     return out.getvalue() if rc == 0 else None
+
+
+def tracker_turn() -> contextlib.AbstractContextManager[None]:
+    """Held for one tracker write: two dispatches at once commit in the agent repo's one checkout, where
+    git refuses a commit made during another."""
+    common = git_out(Path.cwd(), "rev-parse", "--path-format=absolute", "--git-common-dir") or ".git"
+    return locked(Path(common) / "dispatch" / "tracker")
 
 
 def tracker_ran(*args: str) -> bool:
@@ -626,6 +638,8 @@ class Repo:
 
     top: Path
     onto: tuple[str, ...]
+    into: str  # the local branch a merge made here lands on
+    check: str = ""  # what that merge has to pass, as the repo list names it
 
 
 @dataclass
@@ -644,13 +658,14 @@ class Listed:
                 raise Died()
             self.read = {}
             for line in said.splitlines():
-                name, path, integration = line.split("\t")
+                name, path, integration, check = line.split("\t")
                 top = Path(path)
                 if self.parent and git_ok(top, "rev-parse", "-q", "--verify", f"refs/heads/{self.parent}"):
-                    self.read[name] = Repo(top, (self.parent,))
+                    self.read[name] = Repo(top, (self.parent,), self.parent, check)
                     continue
-                self.read[name] = Repo(top, tuple(ref for ref in (integration, f"origin/{integration}")
-                                                  if git_ok(top, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")))
+                onto = tuple(ref for ref in (integration, f"origin/{integration}")
+                             if git_ok(top, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"))
+                self.read[name] = Repo(top, onto, integration, check)
         return self.read
 
     def loaded(self) -> dict[str, Repo]:
@@ -659,8 +674,8 @@ class Listed:
 
     def all(self) -> dict[str, Repo]:
         """Every repo a round may land in, the code and agent repos first, the listed ones as read so far."""
-        return {"code": Repo(self.here.root, (self.here.base,)), "agent": Repo(self.here.agent, (self.here.agent_base,)),
-                **self.loaded()}
+        return {"code": Repo(self.here.root, (self.here.base,), self.here.base),
+                "agent": Repo(self.here.agent, (self.here.agent_base,), self.here.agent_base), **self.loaded()}
 
     def tops(self) -> dict[str, str]:
         return {name: str(repo.top) for name, repo in self.all().items()}
@@ -1255,56 +1270,33 @@ def render_page(here: Here, slug: str, ticket: dict, written: list[str], shown: 
 
 
 def merge_ticket(here: Here, read: dict, slug: str, verify: str, listed: Listed) -> None:
-    """Merges what `landing.merges_of` says the ticket's accept merges --no-ff --no-commit into the
-    branch out, runs each repo's check on the result, and commits each with the ticket's H1 as its
-    subject and a `Ticket: <slug>` trailer, by which the tracker finds the merge once the branch is
-    gone. A refusal, a conflict or a red check aborts every merge made here and stops."""
+    """Lands each ticket branch `landing.merges_of` names through `mq`, on its repo's own base whatever
+    the checkout there has out. The merge commit has the ticket's H1 as its subject and a `Ticket: <slug>`
+    trailer, by which the tracker finds the merge once the branch is gone. The code repo's check is
+    <verify>, a listed repo's the one the repo list names, and mq's default where there is neither. A
+    conflict or a red check stops there and names the repos already merged, which a second run leaves
+    as they are."""
     ticket = one_ticket(read, slug)
     if ticket["repos"]:
         listed.repos()
-    # What it merges, with the refusals `landed_round` would meet after the commit.
-    plan = decided(lambda: landing.merges_of(slug, ticket, list(listed.loaded()), {k: list(v.onto) for k, v in listed.all().items()},
-                                             listed.history()))
-    merged: list[Path] = []
-
-    def unmerge(these: Sequence[Path]) -> None:
-        for top in these:
-            git_ok(top, "merge", "--abort")
-
-    for one in plan:
-        top = listed.all()[one["repo"]].top
-        if run("git", "-C", str(top), "merge", "-q", "--no-ff", "--no-commit", f"ticket/{slug}").returncode != 0:
-            git_ok(top, "merge", "--abort")
-            unmerge(merged)
-            raise Died(f"ticket/{slug} does not merge cleanly into {one['out']} in {one['repo']}, so nothing is merged: `dispatch push`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\"")
-        merged.append(top)
-    for one, top in zip(plan, merged):
-        check = check_of(top, verify if one["repo"] == "code" else "")
-        if not check:
-            say(f"{one['repo']} has no check (no --verify, no Makefile check or test target), so its merge goes in unchecked")
-        elif run("bash", "-c", check, cwd=top).returncode != 0:
-            unmerge(merged)
-            raise Died(f"`{check}` went red on ticket/{slug} merged into {one['repo']}, so nothing is merged: fix it on the ticket's branch, by a resume of its worker")
-    message = f"{ticket['title']}\n\nTicket: {slug}\n"
-    for at, (one, top) in enumerate(zip(plan, merged)):
-        if run("git", "-C", str(top), "commit", "-q", "-m", message).returncode != 0:
-            unmerge(merged[at:])
-            committed = " ".join(done["repo"] for done in plan[:at])
-            raise Died(f"the merge in {one['repo']} did not commit, so it and those after it are aborted"
-                      + (f"; committed already, in {committed}: undo with `git revert -m 1 HEAD` there" if committed else ""))
-
-
-def check_of(top: Path, verify: str) -> str:
-    """The check a merge in <top> runs: <verify> where given, else the Makefile's check or test
-    target; nothing where it has neither."""
-    if verify:
-        return verify
-    makefile = top / "Makefile"
-    targets = makefile.read_text(errors="replace").splitlines() if makefile.is_file() else []
-    for target in ("check", "test"):
-        if any(line.startswith(f"{target}:") for line in targets):
-            return f"make {target}"
-    return ""
+    repos = listed.all()
+    merged: list[str] = []
+    for name in decided(lambda: landing.merges_of(slug, ticket, list(listed.loaded()), repos, listed.history())):
+        top, into = repos[name].top, repos[name].into
+        check = verify if name == "code" else repos[name].check
+        out = git_out(top, "branch", "--show-current")
+        rc = run(str(MQ), "merge", f"ticket/{slug}", "--into", into, *(["--check", check] if check else []),
+                 cwd=top, input=f"{ticket['title']}\n\nTicket: {slug}\n", text=True).returncode
+        so = f"it is merged in {' '.join(merged)} alone, where `git revert -m 1` undoes it" if merged else "nothing is merged"
+        if rc == CONFLICT:
+            raise Died(f"ticket/{slug} does not merge cleanly into {into} in {name}, so {so}: `dispatch push`, then resume the worker with \"the branch moved: rebase onto it, resolve, re-verify, report again\"")
+        if rc == RED:
+            raise Died(f"the check went red on ticket/{slug} merged into {into} in {name}, so {so}: fix it on the ticket's branch, by a resume of its worker")
+        if rc:
+            raise Died(f"mq refused ticket/{slug} into {into} in {name}, so {so}")
+        if out == into and git_out(top, "branch", "--show-current") != into:
+            raise Died(f"ticket/{slug} is merged into {into} in {name}, whose checkout could not follow, as mq says above: catch it up, then run this again")
+        merged.append(name)
 
 
 def land_on_github(here: Here, read: dict, slug: str, unmerged: list[str], listed: Listed) -> bool:
@@ -1356,7 +1348,7 @@ def retire(here: Here, slug: str, named: Sequence[str], listed: Listed) -> bool:
         pull_runs(host)
         forget_run(here, slug)
     for name, top, base in (("code", here.root, here.base), ("agent", here.agent, here.agent_base)):
-        repo = Repo(top, (base,))
+        repo = Repo(top, (base,), base)
         if not (tip := tip_of(top, f"refs/heads/ticket/{slug}")):
             continue
         if not landed(name, repo, tip):
