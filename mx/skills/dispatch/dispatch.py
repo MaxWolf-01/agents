@@ -929,9 +929,11 @@ def push_listed(here: Here, host: str, listed: TicketRepos) -> bool:
 def push_named(host: str, what: str, top: Path, remote: str, refspec: str) -> bool:
     """Pushes <refspec> from <top> to <remote>, git's lines shown as they come; a refusal is named
     with the reason the host's git gave, which it prints in parentheses on its ` ! [...]` line."""
-    echo("git", "-C", str(top), "push", "-q", remote, refspec)
-    pushing = subprocess.Popen(["git", "-C", str(top), "push", "-q", remote, refspec],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    # --no-verify: a repo's own pre-push hook is for its pushes to its real remotes (the knowledge-base's
+    # publishes a site), never for this copy to a worker host.
+    command = ["git", "-C", str(top), "push", "-q", "--no-verify", remote, refspec]
+    echo(*command)
+    pushing = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     said = []
     for line in pushing.stdout or ():
         sys.stderr.write(line)
