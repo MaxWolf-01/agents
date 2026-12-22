@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -32,10 +32,17 @@ class History(Protocol):
     # Whether `head` holds a commit no commit of `upstream` carries the patch of (`git cherry`).
     def unpicked(self, repo: str, upstream: str, head: str) -> bool: ...
     def origin_url(self, repo: str) -> str | None: ...
-    # The branch the repo's checkout has out; "" on a detached HEAD.
-    def checked_out(self, repo: str) -> str: ...
     # The commits `tip` holds and none of `excluded` does, newest first, each as `<short SHA> <subject>`.
     def made(self, repo: str, tip: str, excluded: Sequence[str]) -> list[str]: ...
+
+
+class Base(Protocol):
+    """Where a repo's ticket branch merges."""
+
+    @property
+    def onto(self) -> Sequence[str]: ...  # the branches a merge of it may land on, origin's among them
+    @property
+    def into(self) -> str: ...  # the local one, which a merge made here lands on
 
 
 class GitHub(Protocol):
@@ -262,13 +269,12 @@ def page_of(slug: str, ticket: dict, written: Sequence[str], shown: Sequence[dic
     return {"specs": specs, "render": render, "notes": notes_of(slug, ticket, specs, tops, listed)}
 
 
-def merges_of(slug: str, ticket: dict, listed: Sequence[str], onto: dict[str, list[str]], history: History) -> list[dict]:
-    """What an accept of a childless ticket merges, each `{"repo", "out"}`: its unmerged ticket
-    branch in the code repo and in each listed repo its `repos:` names, but one whose work goes
+def merges_of(slug: str, ticket: dict, listed: Sequence[str], bases: Mapping[str, Base], history: History) -> list[str]:
+    """The repos an accept of a childless ticket merges its ticket branch in, in order: the code repo
+    and each listed repo its `repos:` names, where the branch is unmerged, but one whose work goes
     through a pull request in its `gh:`, which merges on GitHub. Refused, before anything is merged,
     for a repo the list lacks, and, where anything is left to merge, for a ticket not in review or a
-    repo with a branch out that is not one `onto` names, the branches each repo's ticket branch
-    merges into."""
+    repo with no local branch to merge into."""
     pulled = {ref.rpartition("#")[0].lower() for ref in ticket["gh"]}
     repos = ["code"]
     for name in ticket["repos"]:
@@ -279,20 +285,20 @@ def merges_of(slug: str, ticket: dict, listed: Sequence[str], onto: dict[str, li
     merges = []
     for name in repos:
         tip = history.tip(name, f"refs/heads/ticket/{slug}")
-        if not tip or landed(name, tip, onto, history):
+        if not tip or landed(name, tip, bases[name].onto, history):
             continue
         if ticket["status"] != "review":
             raise Refused(f"{slug} is {ticket['status']}, not in review, so nothing is merged")
-        if (out := history.checked_out(name)) not in onto[name]:
-            raise Refused(f"{name} has {out} out, not {' '.join(onto[name])}, which ticket/{slug} merges into; nothing is merged")
-        merges.append({"repo": name, "out": out})
+        if not history.tip(name, f"refs/heads/{bases[name].into}"):
+            raise Refused(f"{name} has no branch {bases[name].into} of its own, which ticket/{slug} merges into, origin's being merged into on GitHub; nothing is merged")
+        merges.append(name)
     return merges
 
 
-def landed(repo: str, tip: str, onto: dict[str, list[str]], history: History) -> bool:
-    """Whether `tip` has merged into a branch it merges into or, in the code and agent repos, into
-    the branch out, where a parent's accept has merged the parent's branch."""
-    return any(history.is_ancestor(repo, tip, one) for one in onto[repo]) or \
+def landed(repo: str, tip: str, onto: Sequence[str], history: History) -> bool:
+    """Whether `tip` has merged into one of `onto`, the branches it merges into, or, in the code and
+    agent repos, into the branch out, where a parent's accept has merged the parent's branch."""
+    return any(history.is_ancestor(repo, tip, one) for one in onto) or \
         (repo in ("code", "agent") and history.is_ancestor(repo, tip, "HEAD"))
 
 
@@ -348,9 +354,6 @@ class Git:
 
     def origin_url(self, repo: str) -> str | None:
         return self.read(repo, "config", "--get", "remote.origin.url").stdout.strip() or None
-
-    def checked_out(self, repo: str) -> str:
-        return self.read(repo, "branch", "--show-current").stdout.strip()
 
     def made(self, repo: str, tip: str, excluded: Sequence[str]) -> list[str]:
         return self.read(repo, "log", "--format=%h %s", tip, *(f"^{one}" for one in excluded)).stdout.splitlines()

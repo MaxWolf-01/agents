@@ -31,6 +31,7 @@
     ],
     "defaultMode": "auto"
   },
+  "model": "opus",
   "skillOverrides": {
     "loop": "off",
     "security-review": "user-invocable-only",
@@ -40,7 +41,12 @@
     "fewer-permission-prompts": "off",
     "artifact-design": "off",
     "keybindings-help": "user-invocable-only",
-    "init": "user-invocable-only"
+    "init": "user-invocable-only",
+    "schedule": "off",
+    "ship": "off",
+    "steward": "off",
+    "run": "off",
+    "plugin-authoring": "off"
   },
   "worktree": {
     "baseRef": "head"
@@ -156,6 +162,5 @@
   "voiceEnabled": true,
   "feedbackSurveyState": {
     "lastShownTime": 1754064350328
-  },
-  "model": "opus"
+  }
 }

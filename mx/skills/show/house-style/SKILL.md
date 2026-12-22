@@ -57,33 +57,35 @@ Roles, so a page asks for a heading rather than a size:
 1. **Separate with space, not with boxes.** A hairline only where two things would otherwise touch; a filled block only where something must be found. A number only where the content is a sequence. A hairline does what a shadow would, and the dimmed backdrop says which layer is in front.
 2. **Labels in sentence case, never small caps.** Small type in capitals shouts, and one shouting label makes the whole palette loud.
 3. **One accent, one job.** Links and the primary action wear it and nothing else does, so the eye can trust it: one meaning, however many marks carry it.
-4. **The screen holds what is read every time.** An explanation, a rare detail, a label the styling already carries: each sits one hover, click or key away, where the reader is. Decluttering moves a needed fact to a better place rather than deleting it.
-5. **Show a state rather than label it, and show each fact once.** A mark that says it needs no word beside it, and the good state needs no mark at all.
+4. **Progressive disclosure: the screen holds what is read every time.** A chart or a table few read, the tail of a long list, an explanation, a label the styling already carries: each sits one hover, click or key away, where the reader is. A long list shows its first rows and a button for the next ones, and a thing already on the page opens its own details, so no second section repeats it. Decluttering moves a needed fact to a better place rather than deleting it.
+5. **Encode a state or a kind visually rather than label it, and show each fact once.** A mark that says it needs no word beside it, and the good state needs no mark at all. Things of several kinds stay one list, the most important first, each kind shown in the item itself the way syntax highlighting shows a keyword: a column or a heading per kind spreads them out until nobody skims them. Where the accent or the series colours already mean something else on the page, the kind gets another look, such as an icon or the mono face.
 6. **Each thing sits beside what it is about**: a status with the item it describes, an action next to its subject, a control where its effect shows.
 7. **Every word reads cold**, in words the user already has.
-8. **The content gets the room.** Margins as wide as reading needs and no wider, no horizontal scroll, full names wherever the space allows.
-9. **A dashboard leads with what the user can act on**, in the user's scales (days, gigabytes left) rather than the system's counters. A chart earns its place by showing change over time; a count nobody acts on goes. Every status page is a small dashboard.
-10. **A page opens on what it is for.** A tool or a dashboard is no report: no preamble, no large header, no summary ahead of the thing itself.
+8. **The content gets the room.** Margins as wide as reading needs and no wider, no horizontal scroll, full names wherever the space allows. A phone and a desktop each get the component that suits them, so neither is compromised for the other.
+9. **A dashboard leads with what the user can act on**, in the user's scales (days, gigabytes left) rather than the system's counters. A chart earns its place by showing change over time. Every status page is a small dashboard.
+10. **The information architecture follows the reader's tasks, never the data's schema.** A field is no reason for a section, a count nobody acts on goes, and a key from the schema is no heading. What the reader came to do is in sight on every view, where the thing comes from stands at the top, and nothing leads that makes sense only after the rest is read. A tool or a dashboard is no report: no preamble, no large header, no summary ahead of the thing itself.
 11. **Reuse what already works.** One component and one icon set per job across every surface of a project, and the best surface it already has as the reference for the next.
 
 Copy on the page is artefact text: `/mx:writing-for-humans` binds every label and every line of chrome.
 
 ## How a UI behaves
 
-Every page or app of max's that the user clicks, types into or reads more than once behaves like this; `PARTS.md` says how each part looks doing it.
+Every page or app of max's that the user clicks, types into or reads more than once behaves like this; `PARTS.md` says how each part looks doing it, and [`docs/how-a-ui-behaves.html`](../../../../docs/how-a-ui-behaves.html), in this repo, shows each rule broken beside kept.
 
 - **Anything clickable is a control and looks like one.** It answers hover, its on and off states differ at a glance, and an action is a button rather than a bare click zone.
-- **Every action carries an icon**, from the project's one icon set ([Lucide](https://lucide.dev) where it has none). A word joins the icon only where the icon alone would be a guess.
-- **Every control has a tooltip**, shown after half a second of hover. It says what the name does not: what the thing does and when it matters, in several lines where the meaning needs them, with the key, an icon or a small graphic where that says it faster.
-- **Every action has a key**, read from the project's config where it keeps one, and moving through a list is vim-shaped (`j`/`k`). The keys show while Alt is held, beside their controls, and nowhere otherwise. Enter confirms the highlighted choice and Ctrl+Enter submits; no key shadows one the page underneath already takes.
-- **Every option is visible at once.** Two buttons beat a mode switch, a few good presets beat a raw slider, a filter row of pills beats a dropdown that hides two of three words, and a door opens the thing itself rather than a menu holding it.
+- **Every action carries an icon**, from the project's one icon set ([Lucide](https://lucide.dev) where it has none). An action is a control that does something (save, delete, open); a choice among options (a pill, a switch, a select) and a field are none. A word joins the icon only where the icon alone would be a guess.
+- **Every action has a tooltip**, shown after 750 ms of hover or 500 ms of keyboard focus. It says what the name does not: what the thing does and when it matters, in several lines where the meaning needs them, with the key, an icon or a small graphic where that says it faster.
+- **Every action has a key**, read from the project's config where it keeps one, and moving through a list is vim-shaped (`j`/`k`). The keys show once Ctrl (Cmd on a Mac) has been held alone for 400 ms, beside their controls, and nowhere otherwise; any other key or a pointer press hides them, so Ctrl+C never flashes them, and Alt is no trigger, since Firefox opens its menu bar on a lone Alt and a page cannot stop it. A key with no control of its own (`j`, `k`, Enter) shows at the end of the highlighted row. Enter confirms the highlighted choice and Ctrl+Enter submits. A page leaves alone the keys the browser takes (Firefox's quick find on `/` and `'`, Space, the arrows) and those of the page underneath.
+- **Every option is visible at once.** Two buttons beat a mode switch, a few good presets beat a raw slider, a filter row of pills beats a dropdown that hides two of three words, and a door opens the thing itself rather than a menu holding it. From about seven options on, a dropdown is right again, since a row of them crowds the page.
 - **Nothing moves but what answers the user**: a colour on hover, an overlay fading in place. Nothing shifts the layout as it appears, a jump is instant, and `prefers-reduced-motion` turns the fades off.
-- **The page appears at once.** A slow part arrives when it is ready, in a place held for it, and a key acts in the page before the server confirms it.
-- **Focus always shows, and the page works at 700px wide.**
+- **What is static stays static.** A control keeps its place when the content beside it changes length, so the hand finds it where it was: the changing part sits where it cannot push the control (below it, say) or is bounded (a fixed size, a scroll area).
+- **The page appears at once.** A slow part arrives when it is ready, in a place held for it, and a click or a key acts in the page before the server confirms it; where the server refuses, the page puts the thing back and says why.
+- **Focus always shows**, on everything Tab reaches.
+- **The page works at 700px wide**: nothing scrolls sideways and nothing is cut off.
 
 ## Ruled out
 
-The default-page kit: a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow (three of equal width the commonest), `→` appended to links, dark backgrounds with a cyan or purple glow, entrance fades on every section; in a figure, an identical box for every node, which erases its hierarchy. The mono meta lines and the legend strip are not on this list: they are the house, chosen, and they stay.
+The default-page kit: a middle dot between facts, a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow (three of equal width the commonest), `→` appended to links, dark backgrounds with a cyan or purple glow, entrance fades on every section; in a figure, an identical box for every node, which erases its hierarchy. The mono meta lines and the legend strip are not on this list: they are the house, chosen, and they stay.
 
 ## Companions
 
@@ -91,4 +93,4 @@ The default-page kit: a hero with a big number and a small label, gradient washe
 - `FIGURES.md`: the house worn by a figure whose coordinates are placed by hand, and by one GitHub renders. Read it before drawing one.
 - `demo.html`: every token, role and part rendered, with the toggle and the `?theme=` reading to copy.
 
-Before presenting anything built on this, lint it, look at both schemes and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present.
+Before presenting anything built on this, lint it, look at both schemes and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present. Then go through Habits and How a UI behaves rule by rule on the render, and fix what breaks: most of what max sends back was already written here.

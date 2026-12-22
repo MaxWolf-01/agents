@@ -54,6 +54,9 @@ import pytest
 
 from lint_pages import LINT, NARROW, RESTLESS, WIDE, page_of
 
+# Every check here starts a browser.
+pytestmark = pytest.mark.full_path
+
 TWO_LABELS = """
 <div style="position:relative;height:60px">
   <span style="position:absolute;left:20px;top:{one}px">Row label one</span>

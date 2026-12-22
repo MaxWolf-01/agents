@@ -9,10 +9,10 @@ When the document is a skill, also read [`SKILL-MECHANICS.md`](SKILL-MECHANICS.m
 
 A **context pointer** is a reference in the agent's context that names material outside it and encodes the condition for reaching it: a skill's description, or a line in `AGENTS.md` naming a doc. The pointer's _wording_, not its target, decides when the agent reaches the material, and how reliably. A must-have target behind a weakly worded pointer is a variance bug: sharpen the wording first, and inline the material only if that fails.
 
-A pointer states what the material is and lists the **branches** that should trigger reaching it (a branch is a distinct case the document handles, so different runs take different paths through it). An always-loaded pointer costs on every turn, so prune it harder than the body:
+An always-loaded pointer costs on every turn, so prune it harder than the body:
 
 - **Front-load the leading word**: the pointer is where it triggers.
-- **One trigger per branch.** Synonyms that rename one branch collapse into one trigger.
+- **One trigger per branch**, a **branch** being a distinct case the document handles, so different runs take different paths through it. Synonyms that rename one branch collapse into one trigger.
 - **Cut identity the body already carries.**
 
 ## The two loads
@@ -47,6 +47,10 @@ Every step ends on a **completion criterion**, the condition that tells the agen
 - **Clarity**: can the agent tell done from not-done? A vague bound ("understanding reached") invites **premature completion**, ending the step before it is done, pulled by the visible steps ahead, the **post-completion steps**; a clear criterion resists the pull. **Sharpen the bound first**, since that is local and cheap. Only if it is irreducibly fuzzy _and_ you have observed the rush, hide the later steps by splitting the sequence across a real context boundary (a hand-off or a subagent dispatch); an inline call leaves the later steps in context.
 - **Demand**: how much it requires. "Every modified model accounted for" forces thorough work where "produce a change list" does not. Demand drives **digging**, the work a step's wording implies without writing it as its own step. It binds reference as well as steps: "every rule applied" gives an all-reference document its exhaustiveness bar, as "every step done" does a sequence.
 
+## Questions over answers
+
+A capable agent answers well once it asks the right thing, so the **question** is what a skill has to bring: the one an expert asks here and the agent would not. Write that one down, and leave its answer to the agent, the case at hand and the sources a pointer leads to. An answer earns its line only where it is a fact or a ruling the agent cannot reach. "Which questions does the reader open this page with?" changes every page; a list of sections fits the page it was written for.
+
 ## When to split
 
 Splitting one document into two spends one of the two loads, so split only when the cut earns it:
@@ -78,7 +82,7 @@ Test a word for what else it primes: _branches_ in a planning skill made git-awa
 
 ### The test a sentence passes to stay
 
-Ask what each sentence obliges, forbids or tells the reader. It stays if that is something the reader could not find by looking and would not do unprompted: a gotcha the environment does not confess, a tool's contract, a decision and its reason, a quality bar, a judgment a capable model gets wrong here. A sentence with nothing of the kind goes whole. A sentence with something keeps it and loses the rest: the method its goal already implies, restated context, a lead-in announcing what follows, an example that only repeats its rule. Three things read like explanation and stay: a reason that decides a case the rule does not list, an example that marks a boundary (a hit beside a miss), and the steps of a sequence where only one order is safe (a merge, a release, a destructive command). A rule judged dispensable is cut in its own commit, apart from any rewrite, so the reader of the change can tell "the same rule in fewer words" from "a rule gone". Once every sentence has been deleted or reworded down to what it carries, a document gets shorter only by losing something it obliges, forbids or tells: a decision about behaviour, made as above.
+Ask what each sentence obliges, forbids or tells the reader. It stays if that is something the reader could not find by looking and would not do unprompted: a gotcha the environment does not confess, a tool's contract, a decision and its reason, a quality bar, a judgment a capable model gets wrong here. A sentence with nothing of the kind goes whole. A sentence with something keeps it and loses the rest: the method its goal already implies, restated context, a lead-in announcing what follows, an example that only repeats its rule. Three things read like explanation and stay: a reason that decides a case the rule does not list, an example that marks a boundary (a hit beside a miss), and the steps of a sequence where only one order is safe (a merge, a release, a destructive command). Once every sentence has been deleted or reworded down to what it carries, a document gets shorter only by losing something it obliges, forbids or tells: a decision about behaviour, made as above.
 
 Examples from mx's own skills:
 

@@ -107,9 +107,6 @@ class History:
     def origin_url(self, repo: str) -> str | None:
         return self.repos[repo].url
 
-    def checked_out(self, repo: str) -> str:
-        return self.repos[repo].out
-
     def made(self, repo: str, tip: str, excluded: list[str]) -> list[str]:
         """Each commit's subject is its name."""
         graph = self.repos[repo]
@@ -453,8 +450,7 @@ def test_an_assumption_in_a_listed_repo_is_noted_on_its_file_in_that_repos_secti
     assert said["resolved"] == ["C1", "C4"]
 
 
-# What an accept merges. The toy's code repo has `main` out, and the ticket's branch on it; Backend has
-# `development` out.
+# What an accept merges: the ticket's branch in the code repo into `main`, and in Backend into `development`.
 
 
 def accepting(**refs: str) -> History:
@@ -475,23 +471,31 @@ def accepting(**refs: str) -> History:
     return History(**repos)
 
 
-ONTO = {"code": ["main"], "agent": ["main"], "Backend": ["development", "origin/development"]}
+@dataclass(frozen=True)
+class Base:
+    onto: tuple[str, ...]
+    into: str
 
 
-def accept(history: History, status: str = "review", repos: tuple[str, ...] = ("Backend",), gh: str = "") -> list[dict]:
+BASES = {"code": Base(("main",), "main"), "Backend": Base(("development", "origin/development"), "development")}
+
+
+def accept(history: History, status: str = "review", repos: tuple[str, ...] = ("Backend",), gh: str = "") -> list[str]:
     ticket = {"status": status, "repos": list(repos), "gh": [one for one in gh.split(", ") if one]}
-    return landing.merges_of("warm-preset", ticket, ["Backend"], ONTO, history)
+    return landing.merges_of("warm-preset", ticket, ["Backend"], BASES, history)
 
 
-def test_an_accept_merges_each_unmerged_ticket_branch_into_the_branch_out() -> None:
-    assert accept(accepting()) == [{"repo": "code", "out": "main"}, {"repo": "Backend", "out": "development"}]
+def test_an_accept_merges_each_unmerged_ticket_branch_whatever_a_listed_repo_has_out() -> None:
+    history = accepting(Backend_elsewhere="merged")
+    history.repos["Backend"].out = "elsewhere"
+    assert accept(history) == ["code", "Backend"]
 
 
 def test_an_accept_leaves_to_github_a_listed_repo_whose_work_is_a_pull_request() -> None:
     history = accepting()
     history.repos["Backend"].url = "git@github.com:Helferline/backend.git"
-    assert accept(history, gh="helferline/Backend#7") == [{"repo": "code", "out": "main"}]
-    assert accept(history, gh="helferline/Helix#7") == [{"repo": "code", "out": "main"}, {"repo": "Backend", "out": "development"}]
+    assert accept(history, gh="helferline/Backend#7") == ["code"]
+    assert accept(history, gh="helferline/Helix#7") == ["code", "Backend"]
 
 
 def test_an_accept_merges_nothing_already_merged_into_a_branch_it_merges_into() -> None:
@@ -514,19 +518,18 @@ def test_a_merge_with_nothing_left_to_merge_asks_no_review_of_the_ticket() -> No
 def test_an_accept_merges_nothing_in_a_repo_with_no_ticket_branch() -> None:
     history = accepting()
     del history.repos["Backend"].refs["ticket/warm-preset"]
-    assert accept(history) == [{"repo": "code", "out": "main"}]
+    assert accept(history) == ["code"]
 
 
-@pytest.mark.parametrize("status, repos, out, says", [
+@pytest.mark.parametrize("status, repos, trunk, says", [
     ("claimed", ("Backend",), "development", "warm-preset is claimed, not in review, so nothing is merged"),
     ("review", ("Backend", "Helix"), "development", "warm-preset's repos: names Helix, which `tracker repos` does not list; nothing is merged"),
-    ("review", ("Backend",), "elsewhere", "Backend has elsewhere out, not development origin/development, which ticket/warm-preset merges into; nothing is merged"),
+    ("review", ("Backend",), "origin/development", "Backend has no branch development of its own, which ticket/warm-preset merges into, origin's being merged into on GitHub; nothing is merged"),
 ])
-def test_an_accept_that_cannot_merge_every_repo_merges_none(status: str, repos: tuple[str, ...], out: str, says: str) -> None:
-    """The branch out counts as merged into only in the code and agent repos: in Backend, `elsewhere`
-    holding the ticket's tip is no branch it merges into."""
-    history = accepting(Backend_elsewhere="merged")
-    history.repos["Backend"].out = out
+def test_an_accept_that_cannot_merge_every_repo_merges_none(status: str, repos: tuple[str, ...], trunk: str, says: str) -> None:
+    history = accepting()
+    refs = history.repos["Backend"].refs
+    refs[trunk] = refs.pop("development")
     with pytest.raises(landing.Refused, match=re.escape(says)):
         accept(history, status, repos)
 
@@ -674,7 +677,6 @@ def test_the_stand_in_history_answers_every_read_as_git_does(tmp_path: Path) -> 
         for other in ("fork", "w2", "squash", "merge8", "w3"):
             assert real.is_ancestor("Backend", sha[one], sha[other]) == stand_in.is_ancestor("Backend", one, other)
             assert named(real.merge_base("Backend", sha[one], sha[other])) == stand_in.merge_base("Backend", one, other)
-    assert real.checked_out("Backend") == stand_in.checked_out("Backend")
     for tip, excluded in (("w3", ["squash"]), ("w3", ["theirs", "w1"]), ("w2", ["w2"])):
         assert [name[real.tip("Backend", line.split()[0])] for line in real.made("Backend", sha[tip], [sha[one] for one in excluded])] == \
             [line.split()[0] for line in stand_in.made("Backend", tip, excluded)], (tip, excluded)

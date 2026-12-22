@@ -1,0 +1,132 @@
+"""A test run the Makefile starts is contained: every process it started is gone once it has ended, however
+it ended and whatever session the process moved to, no file it writes grows past FILE_LIMIT,
+and it has no user bus."""
+
+import os
+import random
+import select
+import signal
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Starts one process in a session of its own and one daemon that double-forked, each a `sleep` whose
+# duration carries TAG, says so on the fifo READY, and holds the run for HOLD seconds.
+ESCAPING = """
+import os, subprocess, time
+import pytest
+
+@pytest.mark.full_path
+def test_starts_what_escapes_the_run():
+    tag = os.environ["TAG"]
+    subprocess.Popen(["sleep", "600." + tag + "1"], start_new_session=True)
+    if not os.fork():
+        subprocess.Popen(["sleep", "600." + tag + "2"], start_new_session=True)
+        os._exit(0)
+    os.wait()
+    with open(os.environ["READY"], "w") as ready:
+        ready.write("started")
+    time.sleep(float(os.environ["HOLD"]))
+"""
+
+WRITING = """
+import subprocess
+import pytest
+
+@pytest.mark.full_path
+def test_writes_past_the_limit():
+    subprocess.run(["head", "-c", "32M", "/dev/zero"], stdout=open("{out}", "wb"))
+"""
+
+BUS = """
+import os
+import pytest
+
+@pytest.mark.full_path
+def test_says_which_bus_it_has():
+    runtime = f"/run/user/{{os.getuid()}}"
+    held = os.listdir(runtime) if os.path.isdir(runtime) else []
+    open("{seen}", "w").write(f"{{os.environ['DBUS_SESSION_BUS_ADDRESS']}} {{held}}")
+"""
+
+
+def full_path_run(tmp_path: Path, tests: Path, *args: str) -> list[str]:
+    """`make test-full-path` over the stand-in file `tests` alone, with no install of the extension's
+    node modules, which only its .ts checks need, and its log kept out of the repo's."""
+    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "test-full-path", f"TESTS={tests}", "JOBS=0",
+            f"TEST_LOG={tmp_path / 'test.log'}", *args]
+
+
+def tagged(tag: str) -> list[int]:
+    found = subprocess.run(["pgrep", "-f", rf"^sleep 600\.{tag}[12]$"], capture_output=True, text=True).stdout.split()
+    return [int(pid) for pid in found]
+
+
+def pytest_under(root: int) -> int:
+    """The process running pytest itself, among root's descendants; uv's own command line names pytest too."""
+    for child in map(int, subprocess.run(["pgrep", "-P", str(root)], capture_output=True, text=True).stdout.split()):
+        argv = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
+        if "python" in os.path.basename(argv[0].decode()) and os.path.basename(argv[1].decode()) == "pytest":
+            return child
+        if found := pytest_under(child):
+            return found
+    return 0
+
+
+@pytest.mark.parametrize("ending", ["exited", "pytest killed", "make killed"])
+def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., None], ending: str) -> None:
+    """However the run ends: on its own, or with SIGKILL, so no cleanup of its own runs, to the pytest process
+    alone or to make's whole process group. What outlives it carries this process's leak-check mark, so is
+    this process's to wait for."""
+    (tmp_path / "test_escaping.py").write_text(ESCAPING)
+    tag, ready = str(random.randrange(10**9)), tmp_path / "ready"
+    os.mkfifo(ready)
+    # The write end held here makes the fifo read as empty, not as closed, until the stand-in writes.
+    said, held = os.open(ready, os.O_RDONLY | os.O_NONBLOCK), os.open(ready, os.O_WRONLY)
+    run = subprocess.Popen(full_path_run(tmp_path, tmp_path / "test_escaping.py"), cwd=ROOT, start_new_session=True,
+                           env={**os.environ, "TAG": tag, "READY": str(ready), "HOLD": "0" if ending == "exited" else "600"},
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert select.select([said], [], [], 120)[0], "the stand-in test never started its processes"
+        assert len(tagged(tag)) == 2
+
+        if ending == "make killed":
+            os.killpg(run.pid, signal.SIGKILL)
+        elif ending == "pytest killed":
+            os.kill(pytest_under(run.pid), signal.SIGKILL)
+        run.wait(timeout=120)
+
+        awaited(f"sleep 600.{tag}", within=30)
+    finally:
+        os.close(said)
+        os.close(held)
+        if run.poll() is None:
+            os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+
+
+def test_a_file_a_run_writes_stops_at_the_limit(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    (tmp_path / "test_writing.py").write_text(WRITING.format(out=out))
+    # Past any file uv writes as it builds the run's environment, which the limit holds too.
+    limit = 16 * 1024 * 1024
+
+    subprocess.run(full_path_run(tmp_path, tmp_path / "test_writing.py", f"FILE_LIMIT={limit}"), cwd=ROOT,
+                   capture_output=True, timeout=300)
+
+    assert out.stat().st_size == limit
+
+
+def test_a_run_is_given_no_user_bus(tmp_path: Path) -> None:
+    """systemd reads a pid a contained tmux sends it over the bus as the host's process of that number."""
+    seen = tmp_path / "seen"
+    (tmp_path / "test_bus.py").write_text(BUS.format(seen=seen))
+
+    subprocess.run(full_path_run(tmp_path, tmp_path / "test_bus.py"), cwd=ROOT, capture_output=True, timeout=300,
+                   env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/the/callers/bus"})
+
+    assert seen.read_text() == "unix:path=/dev/null []"

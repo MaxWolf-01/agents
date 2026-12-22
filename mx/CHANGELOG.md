@@ -1,3 +1,153 @@
+## 1.0.186
+
+- chore(license): agents moves from MIT to MITNC-1.0, the default for new repos
+  The LICENSE becomes MITNC-1.0, MIT terms for everyone except Anthropic, and carries the notices of the projects mx adapts skills from, two of which were missing. The project-setup skill gives new repos MITNC-1.0 in place of MIT, from a template in its assets.
+
+## 1.0.185
+
+- Merges and releases go through a local queue per target branch
+  Merges into a shared branch now go through `mq`, which lands one request at a time per target branch and runs different targets in parallel. Each merge is built and checked in a scratch worktree, never in a shared checkout, and the branch moves only by compare-and-swap from the tip the check ran on. `mq status` lists the queues. `make release-*`, `dispatch accept`, `dispatch review --merge` and the tracker's merges all land through it, and the git rules name it as how a merge into a trunk is made. A listed repo now merges into its own trunk whatever branch its checkout has out, and agent/repos.toml can name a repo's own check. A checkout whose uncommitted edits overlap the merge is detached at the old tip rather than overwritten.
+- Session page task rows fit a phone: controls under the words
+  On a phone a task row's five controls sat beside its words and squeezed a title to a few characters per line; they now take a line of their own under it.
+- Session page marks a step under way with the rail's still ring
+  A step the plan has under way is now a hollow ring in the second accent, the mark the hub's rail gives a working session, with the same halo while a turn is under way; the spinner and its animation are gone, so nothing on the page moves. Its browser check now asserts the ring, the halo once a turn starts, and no animation at either point.
+- Idle hub pages cost next to no CPU
+
+## 1.0.184
+
+- A test run leaves no process behind
+  Every test run the Makefile starts (test, test-affected, test-full-path, coverage, check, and so each release) now runs in a PID namespace of its own (bubblewrap, --die-with-parent) under a 2 GiB limit on any file it writes, so whatever it started ends with it, however it ends. The root conftest.py adds a leak check: a test that leaves a process it started still running fails, names the process, and has it killed; it finds them under the test process and by an environment mark an orphan keeps. The 33 tests that leaked are fixed, each by waiting for or ending what its command under test started; two checks that drive `systemctl --user` run outside the namespace in a stage of their own. The testing and project-setup skills say so.
+
+## 1.0.183
+
+- feat(clean-s2t): /mx:clean-s2t turns a dictated draft into a sendable message
+  Adds a user-invoked skill (disable-model-invocation) that cleans up a speech-to-text draft in the user's own voice, returns it paste-ready, split to fit the platform's message limit, with every guess listed below it.
+
+## 1.0.182
+
+- feat(show, codebase-design): the established terms max wants used
+  The show skill asks for usage scenarios grouped by actor and a component diagram where a command-line tool is shown, and for one-way arrows where a module boundary is. The codebase-design glossary gains separation of concerns with one-way dependencies.
+
+## 1.0.181
+
+- feat(principles): work backwards from the question, never up from the data
+  The global CLAUDE.md's guiding principles open with it, and writing-for-agents gains a section: a skill brings the question an expert asks and the agent would not, and leaves the answer to the agent unless it is a fact or a ruling out of reach.
+- feat(show): pages are planned from the reader's tasks and checked against the house rules
+  Building a page now starts with a task analysis: who reads it, which questions they bring, and for each piece of content whether it is on screen, one click away or cut. The habits on progressive disclosure, on showing kinds in the item and on the order of a page hold for reports too, where they spoke of dashboards only, and a middle dot between facts joins the kit that is ruled out. A phone and a desktop each get the component that suits them. Before a page is shown, the agent goes through the habits and the rules on how a UI behaves one by one on the render. mx/skills/show/examples/ holds pages max called good, starting with the design page of rec, scribe and yoink.
+
+## 1.0.180
+
+- The session page copies the whole session as markdown, with or without metadata
+  The session page now has two buttons under its title that copy the whole session as one markdown conversation, oldest turn first: each of the user's messages (and each message another session sent) labelled before the turn record or chat reply that answered it. "markdown" (key Y) copies just that; "+ metadata" (key M) adds the session id, repo and dates, when each turn began and ended, its tokens, and a record's frontmatter beyond its date. Y used to join session.md and the records as written, with no user messages, times or tokens, and no button reached it. A turn's own copy button and y are unchanged.
+
+## 1.0.179
+
+- Retro take-ups reach a worker without max
+
+## 1.0.178
+
+- Retro entries read like a short RFC
+- Retro digest skips local commands
+- sembr keeps only its hint
+
+## 1.0.177
+
+- docs(domain-modelling): ADRs shaped after Earendil's RFCs, superseded ones deleted
+  The ADR format now asks for a title that states the decision, an opening sentence saying what is decided, then Problem, Decision, Non-goals, Alternatives, Costs and a dated Changes log, each section left out when empty, so a three-sentence decision stays one paragraph. A section on voice names Earendil's public RFCs as the tone reference. An amendment rewrites the body in place; a decision that no longer holds is deleted and named by the ADR that replaces it, so decisions/ holds only what binds now, and numbering counts deleted ADRs.
+- The real-reviewer check passes on a machine whose claude logs in from its config dir
+  The check of rule 57 against the real reviewer gave the reviewer's claude the test's empty config dir, so on zephylux it could not log in and failed open; only the reviewer's process now gets the config dir the run started under, and the check asks a question its status line answers. 5 of 5 runs on zephylux.
+- Agents finish what their tools reach
+- Session page pairs messages by turn
+- Tests pass inside a worker session
+- Session page hooks skip Bash calls
+
+## 1.0.176
+
+- dispatch push no longer runs a repo's pre-push hook
+  A push to a worker host ran the pushing repo's own pre-push hook, and the knowledge-base's syncs the vault and publishes mwolf.dev. dispatch's pushes now pass --no-verify, with a test that a pre-push hook stays unrun.
+- Session page pairs a record however it was written
+
+## 1.0.175
+
+- Master tests stay green under load
+
+## 1.0.174
+
+- Session pages stop logging 404s while no turn runs
+  The Stop hook no longer deletes live-calls.js as a turn ends; it writes `window.liveCalls = null` there, under the lock the live hook holds. The page's log loads that file every two seconds, so every open page of an idle session logged a 404 and a failed script every two seconds, which max saw as a console full of errors in the hub tab. A late tool result still starts no turn, now because the file says none is under way.
+- Session records commit without the network
+
+## 1.0.173
+
+- Two rulings from the rule audit's second batch are made
+  writing-for-agents loses the sentence saying a pointer lists its branches, which the section's opening sentence and its bullets already say; the definition of a branch that sentence held moves to the bullet that first needs it. In code-review's list of smells, Swiss-Army Tool becomes a case under Divergent Change, with its example of a mode flag.
+- Merge remote-tracking branch 'origin/master'
+- Prose keeps one sentence per line
+
+## 1.0.172
+
+- Prose keeps one sentence per line
+
+## 1.0.171
+
+- Session log: the size glyphs hold one place per column
+  The tool-call log's wrote and read glyphs no longer shift with the width of their counts: each count is now left-aligned after its glyph instead of right-aligned in its column. Right-aligning only the number, glyph pinned, was tried and dropped: the gap made the read glyph read as part of the wrote count.
+
+## 1.0.170
+
+- P1 test of bare calls runs behind the claude token wrapper
+- Bare model calls strip Claude Code in one place
+
+## 1.0.169
+
+- Nineteen audited skill rules cut or reworded
+  Seventeen of the nineteen changes max accepted on the rule audit's rating page (2026-12-10) are made: fifteen to mx/skills/session-page/RULES.md, which goes from 9,784 to 8,257 characters, and two to mx/skills/code-review/SKILL.md, from 6,070 to 5,787. Each cuts or shortens a rule another place already states or a hook already enforces.
+- Controls hold their place as content changes
+- Session page wait-what key
+- Session rules load where a page is read
+
+## 1.0.168
+
+- A plan step's long job label no longer runs over the step's words
+  The session page's tasks column drew a plan step's `job` label on the step's row and never wrapped it, so a long one squeezed the step's words to one per line and was drawn over them. The label now sits on its own line under the words and wraps anywhere.
+
+## 1.0.167
+
+- The pdf skill's chromium launch carries its run
+- A pdf skill names the local tool for each kind of PDF job
+  New mx skill `pdf`: chromium print-to-pdf for designed HTML, pandoc into it for Markdown, xelatex for paper-grade text, qpdf for merge, split and encrypt, ghostscript for PDF/A. It warns that qpdf merges and gs PDF/A drop Chromium's tag tree. Chosen over a Gotenberg service (session Q1).
+- Session page notes keep their new lines
+  The note field on a task or card is a growing textarea instead of a one-line input, so a pasted multi-line note (a review's comments) keeps its new lines, shows them under the card, and clears its item once sent. Enter keeps the note, Shift+Enter breaks the line.
+
+## 1.0.166
+
+- The session page's and the board's tooltips wait 750 ms of hover
+  Both pages now hold a tooltip back for the 750 ms the house style gives: the session page waited 500 ms, and the tracker board showed its tooltips the moment the pointer arrived. The board's wait is a zero-length CSS animation with a 750 ms delay on the tooltip's pseudo-element, seen holding in headless Chromium (hidden at 300 ms, visible at 900 ms).
+
+## 1.0.165
+
+- The house style's keys show on a held Ctrl instead of Alt
+  The keys beside each control now show once Ctrl (Cmd on a Mac) is held alone for 400 ms, and any other key or a pointer press hides them; Alt no longer shows them. SKILL.md's rule, the living demo in docs/how-a-ui-behaves.html and house-style/demo.html all change together.
+
+## 1.0.164
+
+- A tooltip shows after 750 ms of hover
+  The house style's rule "Every action has a tooltip" gave one second of hover; it now gives 750 ms, and states the keyboard-focus delay as 500 ms beside it. The living demo in docs starts at 750 ms with that pill active in its delay picker, and the house style's own demo waits the same.
+
+## 1.0.163
+
+- The house style's UI rules have a living demo in docs, and six of them say what building it found
+  docs/how-a-ui-behaves.html shows each rule of the house style's "How a UI behaves" as a live pair, the same small piece of UI against the rule and following it. It is its own source, links tokens.css, and is linked from the README and from the rules; docs/test_how_a_ui_behaves.py, in make check, fails when a rule is changed on the page or in the house style alone. Six rules are reworded, each in one commit with its pair: icons and tooltips are for actions (a pill, a switch, a select and a field are none); a tooltip waits a second of hover or half a second of keyboard focus; the key rule names the keys left to the browser and where a list's keys show; a dropdown is right again from about seven options; a click acts before the server confirms, and a refusal puts the thing back and says why; focus and the 700px width are two rules, the second defining "works". house-style/demo.html follows them: its worded buttons are actions with an icon, a tooltip and a key, the scheme toggle has both, and search moved from / to s.
+
+## 1.0.162
+
+- The session page's title lines are icons with values, and a turn's meta stacks in its left column
+  On the session page, each turn's left column now stacks its number (or "chat"), the time it ended with the date on hover, how much the user sent, and the tokens it used. These used to sit in a date column on the right. The line under the title and the links to previous, following and forked sessions now show icons in place of words, with tooltips saying what each item is. A fork's tooltip also gives when its copy was pulled.
+
+## 1.0.161
+
+- A fuzzy idea gets its expert words before it gets options
+
 ## 1.0.160
 
 - Five audited skill rules are cut or rewritten as max ruled them
