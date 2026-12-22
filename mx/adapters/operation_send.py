@@ -19,10 +19,7 @@ class Unreachable(Exception):
 
 def send(session: LiveSession, text: str, sender: str) -> None:
     """Give the session `text` as a message from `sender`; raises Unreachable where it took none."""
-    adapter = holding("sessions", session.home)
-    if "send" not in adapter.IMPLEMENTS:
-        raise Unreachable(f"{adapter.name} sessions take no message from outside")
-    adapter.send(session, text, sender)
+    holding("sessions", session.home).send(session, text, sender)
 
 
 def address() -> str:
