@@ -63,7 +63,7 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 			name: "start_session",
 			label: "Start session",
 			description:
-				"Start an orchestrator: an interactive session on the model that is good at the work, in a new tmux window of the repo's tmux session, with the prompt as its first message. Answers with where it went, why, and what holds it; where the work has to wait, nothing starts and the answer says until when. Its reports wait in your inbox; it pings you when it needs max. look shows what it is doing.",
+				"Start an orchestrator: an interactive session on the model that is good at the work, in a new tmux window of the repo's tmux session, with the prompt as its first message. Its reports wait in your inbox; it pings you when it needs max. look shows what it is doing.",
 			parameters: Type.Object({
 				dir: dir("The repo's directory"),
 				name: Type.String({ description: "The window's name: the ticket's slug, or a few words for the activity." }),
@@ -91,7 +91,7 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 			name: "delegate",
 			label: "Delegate",
 			description:
-				`Have a one-shot session do a task and answer: reading a ticket, a board or a session page, or any side effect. It goes to the model that is good at the work and starts only where something holds what it does. Returns where it went and why, then its answer, within ${DELEGATE_MINUTES} minutes; where the work has to wait, nothing starts and the answer says until when.`,
+				`Have a one-shot session do a task and answer: reading a ticket, a board or a session page, or any side effect. It starts only where something holds what it does. Returns where it went and why, then its answer, within ${DELEGATE_MINUTES} minutes.`,
 			parameters: Type.Object({
 				task: Type.String({ description: "What to do or find out, and what to answer with." }),
 				dir: Type.Optional(dir("Where it runs, max's home if not given")),
