@@ -1373,7 +1373,7 @@ def test_p7_no_file_a_worker_host_holds_reads_or_writes_a_ticket(tmp_path: Path)
         adapters.extractall(tmp_path / "unpacked", filter="data")
     staged = [*(path for path in listed if path.name != "adapters.tar"),
               *(path for path in (tmp_path / "unpacked").rglob("*") if path.is_file())]
-    assert {"dispatch-ctl", "run-worker.sh", "worker-prompt.md"} <= {path.name for path in staged}, staged
+    assert {"dispatch-ctl", "run-worker.sh", "worker-prompt.md", "claude_worker.sh", "agy_worker.sh"} <= {path.name for path in staged}, staged
     invokes = re.compile(r"\$\{?tracker\b|tracker\.py")
     holding = {path.name: invokes.findall(path.read_text()) for path in staged if path.name != "pre-commit"}
     assert not any(holding.values()), f"a reader of a ticket file on a worker host: {holding}"

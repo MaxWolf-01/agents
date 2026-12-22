@@ -3639,6 +3639,8 @@ def test_each_help_states_the_interface_within_its_budget(script: str, budget: i
     (["ctl", "--needs"], "--needs takes a capability a host offers (`hosts`)"),
     (["ctl", "--setup-cmd", ""], "--setup-cmd takes the project's setup line"),
     (["ctl", "--host", "agent@far", "spawn"], "spawn takes a ticket's slug"),
+    (["ctl", "spawn", "warm-preset"], "spawn takes the model right after the slug: dispatch ctl spawn warm-preset <model>"),
+    (["ctl", "resume", "warm-preset", "--effort", "low"], "resume takes the model right after the slug: dispatch ctl resume warm-preset <model>"),
     (["review", "warm-preset", "--verify", "true"], "review takes --merge, then --verify <cmd>, after the slug, or nothing"),
     (["review", "warm-preset", "--merge", "--verify"], "--verify takes the command that checks a merge"),
     (["accept", "warm-preset", "--merge"], "accept takes --verify <cmd> after the slug, or nothing"),

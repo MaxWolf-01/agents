@@ -114,8 +114,6 @@ MQ = SKILL.parent / "mq" / "mq.py"
 CONFLICT, RED = 3, 4  # mq's exits for a branch that does not merge, and for a check that failed
 CTL = SKILL / "dispatch-ctl"
 ADAPTERS = SKILL.parents[1] / "adapters"
-# The files `stage` copies to a host's scratch dir as they are here; `staged_files` adds the adapters.
-STAGED = (CTL, SKILL / "run-worker.sh", SKILL / "worker-prompt.md", MODEL_RUNS, SKILL.parent / "tracker" / "pre-commit")
 # This machine, as the run record and the placer name a host. Commands for it run here rather than
 # over ssh, and its ticket branches are cut from the checkouts here rather than pushed to bare repos.
 SELF = f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
@@ -288,10 +286,10 @@ def ctl(args: list[str], clock: Clock) -> int:
     if slugged and len(args) < 2:
         raise Died(f"{sub} takes a ticket's slug")
     name = args[1] if slugged else ""
+    if sub in ("spawn", "resume") and (len(args) < 3 or not args[2] or args[2].startswith("-")):
+        raise Died(f"{sub} takes the model right after the slug: dispatch ctl {sub} {name} <model>")
     here = locate()
     if sub in ("spawn", "resume"):
-        if len(args) < 3 or not args[2] or args[2].startswith("-"):
-            raise Died(f"{sub} takes the model right after the slug: dispatch ctl {sub} {name} <model>")
         # Refused here, as the host reads no ticket.
         if one_ticket(tracked(name), name)["needs-user"]:
             raise Died(f"{name} needs the user in the loop: it is worked with them, never handed to a worker")
@@ -425,10 +423,7 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, runn
 
 def harness_of(model: str) -> str:
     """The base harness <model> runs on."""
-    said = subprocess.run([str(ADAPTERS / "runs-on"), model], stdout=subprocess.PIPE, text=True)
-    if said.returncode != 0:
-        raise Died(f"adapters/runs-on did not name the base harness of {model}")
-    return said.stdout.strip()
+    return subprocess.run([str(ADAPTERS / "runs-on"), model], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
 
 
 def forward(here: Here, host: str, args: list[str], env: Sequence[str] = ()) -> int:
@@ -884,8 +879,9 @@ def copy_to(host: str, into: str, files: Sequence[Path | str]) -> None:
 
 
 def staged_files(aside: Path) -> list[Path]:
-    """What `stage` copies to a host's scratch dir, no reader of a ticket file among them: STAGED, and
-    the base harnesses' adapters as an archive written in <aside>, its bytes theirs alone."""
+    """What `stage` copies to a host's scratch dir, no reader of a ticket file among them. The base
+    harnesses' adapters go as an archive in <aside>, whose bytes depend on their contents alone, as
+    `stage` digests them into the stamp."""
     def plain(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
         name = os.path.basename(member.name)
         if name in ("__pycache__", "fixtures") or name.startswith("test_"):
@@ -896,7 +892,8 @@ def staged_files(aside: Path) -> list[Path]:
     # dereference: a checkout may link them in.
     with tarfile.open(aside / "adapters.tar", "w", dereference=True) as archive:
         archive.add(ADAPTERS, "adapters", filter=plain)
-    return [*STAGED, aside / "adapters.tar"]
+    return [CTL, SKILL / "run-worker.sh", SKILL / "worker-prompt.md", MODEL_RUNS, SKILL.parent / "tracker" / "pre-commit",
+            aside / "adapters.tar"]
 
 
 def stage(here: Here, host: str, setup: str) -> None:
