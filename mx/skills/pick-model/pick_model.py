@@ -168,7 +168,9 @@ def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
         return Answer("Named", only, considered=considered)
 
     kind = KINDS[work.kind]
-    fit = "claude" if work.kind == "review" and work.wrote == "gemini" else kind.get("fit")
+    fit = kind.get("fit")
+    if fit == "other":
+        fit = next(family for family in FAMILIES if family != work.wrote)
     families = sorted(FAMILIES, key=lambda family: family != fit) if kind["stand_in"] else [fit]
     in_scope = [candidate(work, family) for family in families]
     scope = ""

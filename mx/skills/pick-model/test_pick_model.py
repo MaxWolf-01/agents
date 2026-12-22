@@ -1,7 +1,8 @@
 """`pick-model`'s rules, and its command beside a stand-in `clawd`. Run: pytest test_pick_model.py
 
 The oracle is the design max ruled on for pick-model-by-the-work: CASES are the worked cases of its `cases.mjs`, each
-with the answer written there, and the properties are its rules' own.
+with the answer written there, after two of the model guide's rows that the design has no case for.
+The properties are its rules' own.
 The adapters are the real ones, on a machine set up as max's laptop: both base harnesses on PATH, and no ~/HOST.md that
 says the host is isolated.
 """
@@ -53,6 +54,8 @@ UNUSED = Subscription(1, None, {"5h": Window(0, 5), "week": Window(0, 168)})
 MEASURED = Subscription(1, None, {"5h": Window(36, 3.75), "week": Window(12, 94)})
 
 CASES = [
+    ("a ticket whose tests and review check it", Work("checked", "worker"), CALM, CALM, {"model": OPUS, "effort": "low", "rule": "Fit"}),
+    ("research for a decision", Work("research", "worker"), CALM, CALM, {"model": OPUS, "effort": "high", "rule": "Fit"}),
     ("a ticket that adds a feature", Work("code", "worker"), CALM, CALM, {"model": OPUS, "effort": "medium", "rule": "Fit"}),
     ("the same, Claude's week ahead of the clock", Work("code", "worker"), FAST, MEASURED, {"model": OPUS, "rule": "Fit"}),
     ("the same, Claude's week full for 2 days", Work("code", "worker"), FULL, CALM, {"wait": 48, "rule": "Full"}),
@@ -169,7 +172,7 @@ def test_quota_moves_work_only_as_the_rules_allow(laptop, work: Work, claude: Su
             assert (answer.wait is not None) == (subscription.standing == "full"), "it waits for its own subscription alone"
             assert answer.wait is not None or answer.run.model == work.named
         return
-    if work.kind == "code":
+    if work.kind in ("checked", "code"):
         assert not answer.run or answer.run.harness == "claude", "quota never sends code to Gemini"
         assert (answer.wait is not None) == (claude.standing == "full")
     if answer.run:
