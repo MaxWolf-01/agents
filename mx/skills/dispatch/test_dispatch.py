@@ -439,7 +439,7 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
     environ.pop("DISPATCH_EFFORT", None)  # whatever the shell running these checks carries
     environ.pop("DISPATCH_PERMISSION_MODE", None)
     if harness == "agy":
-        environ["DISPATCH_PERMISSION_MODE"] = "bypassPermissions"
+        environ["DISPATCH_PERMISSION_MODE"] = "skip"
         (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
     if "DISPATCH_PLUGIN_DIR" not in env:
         environ["DISPATCH_PLUGIN_DIR"] = str(mx(tmp_path))
@@ -465,7 +465,7 @@ def skill_copy(toy: Path) -> Path:
     skill = toy.parent / "skills"
     (skill / "dispatch").mkdir(parents=True)
     (skill / "tracker").mkdir()
-    for name in ("dispatch", "dispatch-ctl", "worker-claude.sh", "worker-agy.sh", "worker-prompt.md"):
+    for name in ("dispatch", "dispatch-ctl", "worker-prompt.md"):
         shutil.copy(SKILL / name, skill / "dispatch" / name)
     # uv keys a script's environment by its path, so a copy of tracker.py would install one per test.
     (skill / "tracker" / "tracker.py").write_text(f'#!/bin/sh\nexec "{SKILL.parent / "tracker" / "tracker.py"}" "$@"\n')
@@ -1510,9 +1510,9 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     assert (home / ".gemini" / "antigravity-cli" / "login").exists()
 
 
-def no_agy_path() -> str:
-    """This machine's PATH less any directory that holds an agy."""
-    return ":".join(d for d in os.environ["PATH"].split(":") if not (Path(d) / "agy").exists())
+def path_without(program: str) -> str:
+    """This machine's PATH less any directory that holds `program`."""
+    return ":".join(d for d in os.environ["PATH"].split(":") if not (Path(d) / program).exists())
 
 
 @pytest.mark.parametrize("isolated, mode, agy, says", [
@@ -1531,7 +1531,7 @@ def test_a_gemini_spawn_on_a_host_that_cannot_run_agy_says_which_and_starts_noth
     env = environment(toy)
     if mode:
         env["DISPATCH_PERMISSION_MODE"] = mode
-    env["PATH"] = f"{toy.parent / 'bin'}:{no_agy_path()}"
+    env["PATH"] = f"{toy.parent / 'bin'}:{path_without('agy')}"
     if isolated:
         (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
     if agy:
@@ -1549,7 +1549,8 @@ def test_a_gemini_spawn_on_a_host_that_cannot_run_agy_says_which_and_starts_noth
 @pytest.mark.parametrize("model, harness", [("sonnet", "claude"), ("gemini-4-neon", "agy")])
 def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, staged: Path, model: str, harness: str) -> None:
     """A gemini-* model runs on agy and any other on Claude Code, which is unchanged: no agy command
-    runs for it, and claude is brought current as before. agy, the host's package, is never updated."""
+    runs for it, and claude is brought current as before. For a gemini-* model no claude command runs, and agy, the
+    host's package, is never updated."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     bin_dir = toy.parent / "bin"
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
@@ -1566,13 +1567,59 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
 
     assert said.returncode == 0, said.stderr
     assert f"stub: built warm-preset on {harness}\n" in "".join(p.read_text() for p in state.glob("*.log"))
-    claude_calls = (bin_dir / "claude.calls").read_text().splitlines()
     if harness == "claude":
+        claude_calls = (bin_dir / "claude.calls").read_text().splitlines()
         assert not (bin_dir / "agy.calls").exists(), (bin_dir / "agy.calls").read_text()
         assert "update" in claude_calls and "claude=2.1.283" in said.stdout, said.stdout
     else:
         assert (bin_dir / "agy.calls").read_text().splitlines() == ["login --status", "--version"]
-        assert "update" not in claude_calls and "agy=1.5.29" in said.stdout, said.stdout
+        assert not (bin_dir / "claude.calls").exists() and "agy=1.5.29" in said.stdout, said.stdout
+
+
+@pytest.mark.full_path
+def test_a_worker_on_agy_starts_where_there_is_no_claude_on_the_mx_agy_has(toy: Path, staged: Path) -> None:
+    """agy's own mx is what the worker loads. The first spawn after a staging installs the released one, here from a
+    repo standing in for GitHub's, and a later round of that staging leaves it."""
+    home, bin_dir = toy.parent / "home", toy.parent / "bin"
+    run(toy, "claim", "warm-preset")
+    released = toy.parent / "released-agents"
+    (released / "mx" / ".antigravity-plugin").mkdir(parents=True)
+    (released / "mx" / ".antigravity-plugin" / "plugin.json").write_text('{"name": "mx", "version": "7.8.9"}')
+    git(released, "init", "-q")
+    git(released, "add", "-A")
+    git(released, "commit", "-q", "-m", "mx v7.8.9")
+    (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
+        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s with %s\\n' \"$slug\" \"$DISPATCH_PLUGIN_DIR\""))
+    env = environment(toy, GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1=f"url.file://{released}.insteadOf",
+                      GIT_CONFIG_VALUE_1="https://github.com/MaxWolf-01/agents")
+    env.pop("DISPATCH_PLUGIN_DIR")
+    (bin_dir / "claude").unlink()
+    env["PATH"] = f"{bin_dir}:{path_without('claude')}"
+    assert not shutil.which("claude", path=env["PATH"])
+    installed = home / ".gemini" / "config" / "plugins" / "mx"
+    home.mkdir(exist_ok=True)
+    (home / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
+    (bin_dir / "agy").write_text(f"""#!/bin/sh
+printf '%s\\n' "$*" >> "{bin_dir}/agy.calls"
+case "$1 $2" in
+    "--version ") echo 1.5.29 ;;
+    "plugin install") mkdir -p "{installed.parent}" && cp -r "$3" "{installed}" ;;
+    "plugin list") if [ -d "{installed}" ]; then echo '[{{"name": "mx", "path": "{installed}"}}]'; else echo '[]'; fi ;;
+esac
+""")
+    (bin_dir / "agy").chmod(0o755)
+
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=env, model="gemini-4-neon")
+
+    assert said.returncode == 0, said.stderr
+    assert "agy=1.5.29  mx=7.8.9" in said.stdout, said.stdout
+    ran = waited(toy).with_suffix(".log")
+    assert ran.read_text() == f"stub: built warm-preset with {installed}\n"
+    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", text=True, check=True, env=env)
+    again = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+                           cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    assert again.returncode == 0, again.stderr
+    assert sum("plugin install" in call for call in (bin_dir / "agy.calls").read_text().splitlines()) == 1
 
 
 @pytest.mark.full_path

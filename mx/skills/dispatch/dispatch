@@ -282,7 +282,7 @@ stage() { # <host> [setup-command]
     # EXIT too, since `die` exits the shell.
     trap 'rm -rf "$staged"' RETURN EXIT
     adapters > "$staged/adapters.tar" || die "no adapters to stage"
-    files=("$skill/dispatch-ctl" "$skill/run-worker.sh" "$skill/worker-claude.sh" "$skill/worker-agy.sh" "$skill/worker-prompt.md" "$model_runs" "$skill/../tracker/pre-commit" "$staged/adapters.tar")
+    files=("$skill/dispatch-ctl" "$skill/run-worker.sh" "$skill/worker-prompt.md" "$model_runs" "$skill/../tracker/pre-commit" "$staged/adapters.tar")
     stamp=$(cat "${files[@]}" | sha256sum | cut -d' ' -f1)
     # Staged as `setup`, which every later spawn there runs until another --setup-cmd.
     if [ -n "$cmd" ]; then

@@ -1,21 +1,45 @@
-# agy's side of a dispatch worker, for a model agy runs (`adapters/runs-on`): the functions worker-claude.sh
-# defines, which dispatch-ctl and run-worker.sh call the same way.
+# agy's side of a dispatch worker: the functions `claude_worker.sh` says what each is for.
+
+harness_mode() { echo skip; }
 
 # agy's default permission mode runs a command outside its sandbox without asking
 # (agent/research/19-agy-1-5-29-measured.md, Permissions), so a worker on agy runs with its
-# permissions skipped, which only an isolated host can carry; dispatch-ctl reads `isolated` off
-# ~/HOST.md, and the mode from it unless the caller set one.
+# permissions skipped, which only an isolated host can carry.
 harness_ready() {
     [ -n "$isolated" ] || {
         echo "~/HOST.md does not say isolated: true, and a worker on agy runs with its permissions skipped"
         return 1
     }
-    [ "$mode" = bypassPermissions ] || {
-        echo "a worker on agy runs with its permissions skipped, and this spawn's DISPATCH_PERMISSION_MODE is $mode"
+    [ "$mode" = skip ] || {
+        echo "a worker on agy runs with its permissions skipped, and this spawn's DISPATCH_PERMISSION_MODE is $mode, not skip"
         return 1
     }
     command -v agy > /dev/null || { echo "no agy on PATH"; return 1; }
     agy login --status > /dev/null 2>&1 || { echo "agy is not signed in; \`agy login --no-browser\` signs it in"; return 1; }
+}
+
+harness_env() { :; }
+
+# agy copies a plugin it installs into its config, whatever its version, so the path never says one.
+harness_mx() {
+    local at
+    at=$(agy plugin list --json 2> /dev/null | jq -r '[.[] | select(.name == "mx")][0].path // empty' 2> /dev/null)
+    [ -d "$at" ] || { echo "\`agy plugin list --json\` names no mx here; \`agy plugin install <checkout of the agents repo>/mx\` installs it"; return 1; }
+    echo "$at"
+}
+
+harness_mx_version() { jq -r '.version // empty' "$1/.antigravity-plugin/plugin.json" 2> /dev/null; }
+
+# agy has no update of a plugin, only another install over it, which takes a directory. Only a new
+# version is installed, as a running worker reads the one directory.
+harness_update_mx() {
+    (
+        checkout=$(mktemp -d) && trap 'rm -rf "$checkout"' EXIT
+        run timeout 300 git clone -q --depth 1 https://github.com/MaxWolf-01/agents "$checkout" || exit 1
+        new=$(harness_mx_version "$checkout/mx")
+        [ -n "$new" ] || { echo "the released mx carries no manifest of agy's"; exit 1; }
+        had=$(harness_mx) && [ "$(harness_mx_version "$had")" = "$new" ] || run agy plugin install "$checkout/mx"
+    )
 }
 
 # agy comes from the host's packages, which a spawn does not change.

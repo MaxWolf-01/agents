@@ -1,9 +1,30 @@
 # Claude Code's side of a dispatch worker, sourced by dispatch-ctl for a spawn and by run-worker.sh
-# for the run; worker-agy.sh is the other base harness's. Each defines the functions below,
-# which read the variables of the script that sourced them.
+# for the run. Every `<adapter>_worker.sh` defines the functions below, which read the variables of
+# the script that sourced them.
 
-# Prints why this host cannot run the worker, and fails; dispatch-ctl's own checks cover Claude Code.
+# The permission mode of a worker whose spawn names none.
+harness_mode() { if [ -n "$isolated" ]; then echo bypassPermissions; else echo auto; fi; }
+
+# Prints why this host cannot run the worker, and fails; harness_mx fails where there is no claude.
 harness_ready() { :; }
+
+# What the runner's environment needs of this base harness's own, as assignments: the profile.
+harness_env() { echo "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }
+
+# Prints the directory of the mx install a worker loads, or why there is none, and fails.
+harness_mx() {
+    local at
+    at=$(claude plugin list --json 2> /dev/null |
+        jq -r '[.[] | select(.id == "mx@MaxWolf-01" and .scope == "user")][0].installPath // empty' 2> /dev/null)
+    [ -d "$at" ] || { echo "\`claude plugin list --json\` names no user-scope mx@MaxWolf-01 here"; return 1; }
+    echo "$at"
+}
+
+# The version of the mx install in <dir>, which Claude Code names the directory by.
+harness_mx_version() { basename "$1"; }
+
+# Brings this host's mx current. A running worker keeps its version's directory.
+harness_update_mx() { run claude plugin marketplace update MaxWolf-01 && run claude plugin update mx@MaxWolf-01; }
 
 # A stale claude resolves a model alias to an older model, and hosts running only print-mode workers
 # fall behind, so every spawn updates it. Locked per user, as a wave spawns side by side; a failure
@@ -20,9 +41,12 @@ harness_version() { claude --version 2> /dev/null | cut -d' ' -f1; }
 # user's settings, CLAUDE.md or output style, written for a human at a terminal in a conversation
 # this worker is not in (worker-prompt.md stands in for them), nor their hooks and other plugins,
 # nor an MCP server, the host's connectors and the project's `.mcp.json` alike, nor auto memory.
+# The plugin is a view (run-worker.sh) because nothing of Claude Code's narrows a plugin's skills:
+# `skillOverrides` skips plugin skills, a manifest's `skills` adds to the `skills/` scan, and a
+# `Skill(...)` deny rule blocks a call but leaves the skill listed.
 harness_prepare() {
     common=(
-        --permissions "$permission_mode"
+        --permissions "${DISPATCH_PERMISSION_MODE:-auto}"
         --model "$model"
         --effort "$effort"
         --inherit project
@@ -42,6 +66,7 @@ $asking_rule"
 # A new conversation's id, chosen here.
 harness_new_session() { cat /proc/sys/kernel/random/uuid; }
 
+# claude -p retries a transient API error itself (~13 requests over ~13 min) before it exits nonzero.
 # By id, never --continue: --continue means the newest conversation in this directory, which stops
 # being this worker's the moment anything else runs claude here (someone attaching to try something).
 harness_attempt() { # <unit> start <message-file> | <unit> resume <text>
