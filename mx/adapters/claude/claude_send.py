@@ -8,11 +8,11 @@ import socket
 import time
 from pathlib import Path
 
-from base_harness import DEADLINE, NO_WAY, SENT, LiveSession, NotTaken, Unreachable, began
+from base_harness import DEADLINE, NO_WAY, SENT, LiveSession, NotTaken, Tmux, Unreachable, began, own_tmux
 from claude import homes
 from claude_hook import session_id
 from claude_sessions import registry
-from claude_type import Terminal, Tmux, own_tmux
+from claude_type import Terminal
 
 HOLDS = ("messagingSocketPath",)
 

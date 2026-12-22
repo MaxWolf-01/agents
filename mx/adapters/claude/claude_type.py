@@ -4,60 +4,17 @@ A session is found by its process while that runs, else by its id in Claude Code
 process and changes the id, a close and a resume keep the id and change the process and its pane.
 """
 
-import fcntl
-import os
 import re
-import shutil
-import subprocess
-import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 
-from base_harness import NotTaken, began, holds
+from base_harness import NotTaken, Tmux, Typist, began, holds, own_tmux
 from claude import homes
 from claude_sessions import pane_of, registry_entries
-
-# What the live hook never needs is imported as it is used.
-
-Tmux = Callable[..., subprocess.CompletedProcess]
-
-
-def own_tmux(command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
-    """A command to the tmux server of this process's environment."""
-    return subprocess.run([shutil.which("tmux") or "tmux", command, *args], input=given, capture_output=True,
-                          text=True, check=False, timeout=10)
 
 
 def terminal(tmux: Tmux | None = None) -> "Terminal":
     return Terminal(tmux or own_tmux)
-
-
-LOCK = Path("/tmp") / f"claude-pane-{os.getuid()}.lock"  # one path, whatever the caller's environment
-
-
-class Typing:
-    """One paste into a pane at a time, whoever types it, in this process or another: a lock a thread takes again
-    as often as it likes, over a lock on a file every process typing takes."""
-
-    def __init__(self) -> None:
-        self.held = threading.RLock()
-        self.depth = 0
-        self.file = None
-
-    def __enter__(self):
-        self.held.acquire()
-        if self.depth == 0:
-            self.file = open(LOCK, "a")
-            fcntl.flock(self.file, fcntl.LOCK_EX)
-        self.depth += 1
-        return self
-
-    def __exit__(self, *_) -> None:
-        self.depth -= 1
-        if self.depth == 0:
-            self.file.close()
-        self.held.release()
 
 
 DIM = re.compile(r"\x1b\[2m.*?(?:\x1b\[(?:0|22)?m|$)")
@@ -68,15 +25,9 @@ as an image's does."""
 SETTLED = 0.2  # seconds a pane's screen stays the same once a paste has changed it
 SETTLE_LIMIT = 3.0
 PASTING = "Pasting\u2026"  # Claude Code's footer while it reads a pasted image
-TAKEN_WAIT = 2.0  # seconds Claude Code has to show it took a message once its Enter is pressed
 
 
-class Terminal:
-    typing = Typing()
-
-    def __init__(self, tmux: Tmux = own_tmux) -> None:
-        self.tmux = tmux
-
+class Terminal(Typist):
     # ---- which pane holds a session
 
     def find(self, pid: int, started: str | None, session: str, pane: str) -> tuple[str, dict, str]:
@@ -99,10 +50,7 @@ class Terminal:
     # ---- typing
 
     def paste(self, pane: str, text: str) -> str:
-        """Type the text into the pane and press Enter; why tmux refused, else nothing. A paste, so a newline stays a
-        newline rather than sending the message early; tmux types it as plain keys where the program asked for no
-        bracketed paste. A pane in copy mode leaves it first: the paste would reach the program, but copy mode would
-        take the Enter.
+        """Type the text into the pane and press Enter; why tmux refused, else nothing.
 
         A text naming images goes in a piece at a time, each image's path a paste of its own, and each piece waits for
         the pane to settle. Claude Code attaches an image whose path is pasted, but it finds a path's start only after
@@ -122,21 +70,16 @@ class Terminal:
             return self.pasted(pane, text)
 
     def pasted(self, pane: str, text: str) -> str:
-        import secrets
         # the space between two images is Claude Code's to put in; pasted alone, it would change nothing to settle on
         images = bool(IMAGE_PATH.search(text))
         pieces = [p for p in IMAGE_PATH.split(text) if p.strip()] if images else [text]
-        if self.tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}").stdout.strip() == "1":
-            if (run := self.tmux("send-keys", "-t", pane, "-X", "cancel")).returncode != 0:
-                return f"tmux send-keys into {pane}: {run.stderr.strip()}"
+        if failed := self.leave_copy_mode(pane):
+            return failed
         before = prompt_box(self.screen(pane))
         for piece in pieces:
-            buffer = f"claude-pane-{secrets.token_hex(4)}"
             shown = self.screen(pane) if images else ""
-            for args, given in [(("load-buffer", "-b", buffer, "-"), piece), (("paste-buffer", "-p", "-d", "-b", buffer, "-t", pane), None)]:
-                if (run := self.tmux(*args, given=given)).returncode != 0:
-                    self.tmux("delete-buffer", "-b", buffer)
-                    return f"tmux {args[0]} into {pane}: {run.stderr.strip()}"
+            if failed := self.insert(pane, piece):
+                return failed
             if images:
                 self.settle(pane, shown)
         shows = self.box_until(pane, lambda box: box not in (None, before, ["❯"]))  # a box drawn only once its prompt starts too
@@ -148,8 +91,8 @@ class Terminal:
         look for, Enter goes once, unchecked."""
         taken = lambda box: box is None or box[0] != typed
         for pressed in range(1, presses + 1):
-            if (run := self.tmux("send-keys", "-t", pane, "Enter")).returncode != 0:
-                return NotTaken(f"tmux send-keys into {pane}: {run.stderr.strip()}")
+            if failed := self.press_enter(pane):
+                return failed
             if typed is None or self.box_until(pane, taken) or taken(prompt_box(self.screen(pane))):
                 return ""
             if not self.idle_in(pane):
@@ -182,14 +125,8 @@ class Terminal:
         return any(pane_of(p) == pane and p.get("status") in ("idle", "shell") for p in processes())
 
     def box_until(self, pane: str, done: Callable[[list[str] | None], bool]) -> bool:
-        """Whether `done` came to hold for the pane's input box (None where it shows none) within TAKEN_WAIT seconds.
-        Read every 50 ms: the wait is short, and a pipe that would tell of each change may be another's."""
-        deadline = time.monotonic() + TAKEN_WAIT
-        while not done(prompt_box(self.screen(pane))):
-            if time.monotonic() > deadline:
-                return False
-            time.sleep(0.05)
-        return True
+        """Whether `done` came to hold in time for the pane's input box, None where it shows none."""
+        return self.until(lambda: done(prompt_box(self.screen(pane))))
 
     def settle(self, pane: str, shown: str) -> None:
         """Wait until the pane shows something other than `shown`, without PASTING, and has stayed the same for SETTLED
@@ -202,9 +139,6 @@ class Terminal:
                 last, since = current, time.monotonic()
             elif last != shown and PASTING not in last and now - since >= SETTLED:
                 return
-
-    def screen(self, pane: str) -> str:
-        return self.tmux("capture-pane", "-p", "-t", pane).stdout
 
 
 def prompt_box(shown: str) -> list[str] | None:
