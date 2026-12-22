@@ -21,6 +21,8 @@ Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 
 **Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN. They stay out of `make test`, behind a target of their own (`make test-full-path`), and run deliberately on a host that has what they drive: before a release, and on a change that reaches their path. A change reaches the full-path checks in the test files that exercise what it touched.
 
+In either, a test waits on an event (a signal, a process exit, a line read off a pipe, a selector in the page) or on a stand-in clock run forward (the page's, a seam the code takes); one that sleeps or polls real time is a **Clocked Test**.
+
 Both run contained (`/mx:project-setup`): nothing a run starts outlives it, and a test that ends with a process it started still running fails, naming it. A command under test that starts background work has its test wait for that work, end it, or stand in for it.
 
 ## Coverage
