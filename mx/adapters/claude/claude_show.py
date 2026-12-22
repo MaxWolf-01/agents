@@ -6,17 +6,19 @@ import os
 import re
 import shlex
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 import claude
 import claude_sessions
-from front_end import Indexed, Reading
+from front_end import Copied, Indexed, Reading
 from looks import globbed, looked
 
 NAME = "Claude Code"
+COPIED = Copied(".claude*", ("projects", "session-pages"), "sessions/*.json")
+HOME_VARIABLES = ("CLAUDE_CONFIG_DIR",)
 MODELS = ("fable", "opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MODES = ("manual", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions")
@@ -82,6 +84,18 @@ def transcripts(home: Path) -> dict[str, list[Path]]:
 
 def written(home: Path, session: str) -> list[Path]:
     return list((home / "projects").glob(f"*/{session}.jsonl"))
+
+
+def drop_ended(home: Path, runs: Callable[[int, str], bool]) -> None:
+    """Claude Code leaves the entry of a process that was killed behind."""
+    for path in home.glob(COPIED.registry):
+        try:
+            entry = json.loads(path.read_text())
+            running = runs(int(entry["pid"]), str(entry.get("procStart") or ""))
+        except (OSError, ValueError, KeyError, TypeError):
+            running = False
+        if not running:
+            path.unlink(missing_ok=True)
 
 
 def bring(transcript: Path, home: Path) -> Path:

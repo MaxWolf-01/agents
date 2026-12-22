@@ -10,7 +10,7 @@ Every read reports what it looked at (`looks.py`).
 
 import importlib
 import shlex
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -20,9 +20,9 @@ import looks
 from base_harness import ADAPTERS, NAMES, for_model, session_homes
 
 SHOWS = (
-    "NAME", "MODELS", "EFFORTS", "MODES", "ACCOUNTS", "NAMES_ITS_SESSIONS", "TYPED_INTO", "MOVES", "RELOAD",
+    "NAME", "COPIED", "HOME_VARIABLES", "MODELS", "EFFORTS", "MODES", "ACCOUNTS", "NAMES_ITS_SESSIONS", "TYPED_INTO", "MOVES", "RELOAD",
     "owns_transcript", "is_home", "homes_in", "label", "home_of", "has_run", "transcripts", "written", "reading", "indexed", "started_in",
-    "ran_with", "branch_of", "turns_ended", "bring", "started", "resumed", "forked", "resume_in_a_shell", "unreleased",
+    "ran_with", "branch_of", "turns_ended", "bring", "drop_ended", "started", "resumed", "forked", "resume_in_a_shell", "unreleased",
     "plugin_file", "plugin_installed", "plugin_loaded",
 )
 
@@ -57,6 +57,14 @@ class Indexed(NamedTuple):
     @property
     def title(self) -> str:
         return self.given or self.made or ""
+
+
+class Copied(NamedTuple):
+    """What another host is given of the homes in a user's home directory, to read their sessions by."""
+
+    homes: str  # their glob
+    whole: tuple[str, ...]  # the directories of a home taken whole
+    registry: str  # the glob of its registry's entries, one directory down
 
 
 SHOWN = {name: importlib.import_module(f"{name}_show") for name in NAMES if (base_harness.HERE / name / f"{name}_show.py").is_file()}
@@ -97,6 +105,11 @@ def own_home(model: str = "") -> Path:
     return ADAPTERS[for_model(model)].home()
 
 
+def home_variables() -> list[str]:
+    """The environment variables that pick the home a session runs under."""
+    return [variable for adapter in SHOWN.values() for variable in adapter.HOME_VARIABLES]
+
+
 def homes_in(root: Path) -> list[Path]:
     """The homes in a copy of a user's home directory."""
     return [home for adapter in SHOWN.values() for home in adapter.homes_in(root)]
@@ -105,6 +118,14 @@ def homes_in(root: Path) -> list[Path]:
 def registered(home: Path) -> Iterator[base_harness.LiveSession]:
     """Every registry entry in a home, a copied one's included, whose processes are another host's."""
     return ADAPTERS[next(name for name, adapter in SHOWN.items() if adapter is at(home))].registered(home)
+
+
+def drop_ended(root: Path, runs: Callable[[int, str], bool]) -> None:
+    """Rid the copied homes in a directory of each registry entry whose process `runs` says does not: it is told the pid
+    and when the entry says that process began, empty where it does not say."""
+    for adapter in SHOWN.values():
+        for home in adapter.homes_in(root):
+            adapter.drop_ended(home, runs)
 
 
 def written(session: str) -> list[Path]:

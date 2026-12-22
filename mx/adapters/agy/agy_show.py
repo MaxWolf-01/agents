@@ -3,7 +3,7 @@
 
 import os
 import shlex
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -16,6 +16,8 @@ from looks import globbed, looked, stamp
 from transcripts import loaded
 
 NAME = "Antigravity"
+COPIED = None
+HOME_VARIABLES = ()
 MODELS = ("gemini-4-neon", "gemini-4-carbon")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MODES = ("accept-edits", "auto", "plan")
@@ -133,6 +135,10 @@ def branch_of(transcript: Path) -> str:
 
 def turns_ended(lines: bytes) -> int:
     return 0
+
+
+def drop_ended(home: Path, runs: Callable[[int, str], bool]) -> None:
+    raise NotImplementedError("an Antigravity home is not copied (COPIED)")
 
 
 def bring(transcript: Path, home: Path) -> Path:

@@ -198,14 +198,18 @@ def test_a_session_is_started_and_forked_under_an_id_given_to_it(account: Path) 
     claude, picked = front_end.running("opus"), {"model": "opus", "effort": "", "mode": "plan"}
     assert claude.started(ONE, account, picked, "hi") == f"env -u CLAUDE_CONFIG_DIR claude --session-id {ONE} --model opus --permission-mode plan"
     assert claude.forked(TWO, ONE, account, {}) == f"env -u CLAUDE_CONFIG_DIR claude --session-id {TWO} --resume {ONE} --fork-session"
-    assert front_end.own_home("opus") == account
+    assert (front_end.own_home("opus"), front_end.home_variables()) == (account, ["CLAUDE_CONFIG_DIR"])
 
 
 def test_a_copied_registry_is_read_whether_or_not_its_processes_run_here(tmp_path: Path, account: Path) -> None:
     (copied := tmp_path / "copy" / ".claude-work" / "sessions").mkdir(parents=True)
     (copied / "7.json").write_text(json.dumps({"sessionId": ONE, "pid": 7, "status": "waiting", "waitingFor": "input needed"}))
     [home] = front_end.homes_in(tmp_path / "copy")
-    assert [(s.id, s.state, s.waiting_for) for s in front_end.registered(home)] == [(ONE, "waiting", "input needed")]
+    (copied / "8.json").write_text(json.dumps({"sessionId": TWO, "pid": 8, "procStart": "80"}))
+    (copied / "9.json").write_text('{"pid":')
+    assert [(s.id, s.state, s.waiting_for) for s in front_end.registered(home)] == [(ONE, "waiting", "input needed"), (TWO, "starting", "")]
+    front_end.drop_ended(tmp_path / "copy", lambda pid, began: (pid, began) == (7, ""))
+    assert [p.name for p in copied.iterdir()] == ["7.json"]
 
 
 def test_an_account_has_run_sessions_once_it_keeps_a_project(account: Path) -> None:
