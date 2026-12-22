@@ -224,9 +224,14 @@ def read_subscriptions() -> tuple[dict[str, Subscription], str]:
 
 
 def subscription(said: dict, now: float) -> Subscription:
-    windows = {name: Window(one["used"], (at(one["resets"]) - now) / 3600 if one["resets"] else HOURS[name])
-               for name, one in said["windows"].items() if name in HOURS}
+    windows = {name: window(name, one["used"], one["resets"], now) for name, one in said["windows"].items() if name in HOURS}
     return Subscription((now - at(said["read"])) / 60, said["error"], windows)
+
+
+def window(name: str, used: float, resets: str | None, now: float) -> Window:
+    """One whose reset has passed since it was read has nothing of it used."""
+    left = (at(resets) - now) / 3600 if resets else HOURS[name]
+    return Window(used, left) if left > 0 else Window(0, HOURS[name])
 
 
 def at(iso: str) -> float:

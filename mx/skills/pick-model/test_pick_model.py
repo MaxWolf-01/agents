@@ -9,6 +9,7 @@ says the host is isolated.
 import json
 import os
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -127,6 +128,15 @@ def test_a_limit_a_subscription_does_not_have_leaves_it_open(laptop) -> None:
 def test_a_reading_too_old_to_count_moves_no_work(laptop) -> None:
     old = Subscription(16, None, CALM.windows)
     assert said(choose(Work("ml", "worker"), both(old, HOUR)))["wait"] == 3
+
+
+def test_a_window_that_reset_since_it_was_read_is_open_again() -> None:
+    def iso(minutes: float) -> str:
+        return datetime.fromtimestamp(minutes * 60, timezone.utc).isoformat()
+
+    read = {"read": iso(990), "error": None, "windows": {"5h": {"used": 95, "resets": iso(995)}, "week": {"used": 20, "resets": iso(5000)}}}
+    assert pick_model.subscription(read, 994 * 60).standing == "full"
+    assert pick_model.subscription(read, 996 * 60).standing == "open"
 
 
 def test_what_runs_here_goes_to_a_base_harness_installed_here(laptop) -> None:

@@ -662,7 +662,6 @@ def test_with_both_families_full_no_reviewer_starts_and_the_reset_is_named(repo)
 
 
 def test_a_rerun_picks_its_reader_as_the_review_did(repo):
-    """The first `--wrote` shared its variable with the message on a reviewer that died, which the command then named."""
     done = run(repo, "--reviewers", "read", "--wrote", "gemini", FAKE_DIES="read")
 
     rerun = done.stderr.strip().splitlines()[-1]
