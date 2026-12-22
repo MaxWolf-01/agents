@@ -18,7 +18,7 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-home-")));
 /** Directories a model could name, those tmux would read a format in among them. */
 const NAMED = ["repo with spaces; and $(x)", "x#(touch pwned)", "x##(y)", "a#{pane_id}"];
 for (const name of NAMED) mkdirSync(path.join(home, name));
-// What mx's commands answer. `pick-model`: prose in a window goes to agy, a review waits, and the rest goes to Claude Code
+// What mx's commands answer. `pick-model`: light work in a window goes to agy, a review waits, and the rest goes to Claude Code
 // on the account and the model asked for. `sessions`: two live sessions, one named as a model would and one as a hostile
 // string, each in a pane of its own, and command lines as mx/adapters writes them (its own checks hold those).
 const live = [["orch", 4242, "%5"], ["#(touch pwned)", 4243, "%6"]].map(([name, pid, pane]) => ({ harness: "claude", id: `id-${pid}`, name, state: "idle", cwd: home, pid, pane, background: false }));
@@ -34,10 +34,10 @@ const sessions: Record<string, (args: string[], prompt: string) => unknown> = {
 	"one-shot": (args) => ({ argv: ["/mx/model-runs", "run", "--site", "one-shot", "--model", valueOf(args, "--model"), "--effort", valueOf(args, "--effort"), "--inherit", "user", "--permissions", "auto"], held: "classifier", env: env(args), warning: "" }),
 };
 const pickModel = ([kind, ...args]: string[]) => {
-	const agy = kind === "prose" && args.includes("window");
+	const agy = kind === "light" && args.includes("window");
 	const run = agy ? { model: "gemini-4-neon", account: null } : { model: valueOf(args, "--model") ?? "claude-opus-5-6", account: valueOf(args, "--account") ?? null };
 	const waits = { model: null, wait: { hours: 3, until: "2099-01-01T03:00:00Z" } };
-	return { kind, rule: "Fit", says: "It fits.", effort: "medium", subscription: "claude/personal", held: "classifier", instead: null, wait: null, refused: null, readings: {}, ...(kind === "review" ? waits : run) };
+	return { kind, why: "it fits", effort: "medium", subscription: "claude/personal", held: "classifier", wait: null, readings: {}, ...(kind === "review" ? waits : run) };
 };
 const effects = watchEffects(store, ({ program, args }, input) => {
 	if (path.basename(program) === "pick-model") return args[0] === "--plain" ? "claude/personal open: week 40% used" : JSON.stringify(pickModel(args));
@@ -82,8 +82,8 @@ test("lifelong-hypervisor#P4: the session tools and wait run no shell, start not
 				if (tool.name === "start_session") {
 					const window = seen.launches.find((l) => l.args[0] === "new-session" || l.args[0] === "new-window");
 					const kind = seen.launches.find((l) => path.basename(l.program) === "pick-model")?.args[0];
-					if (window) opened[kind === "prose" ? "agy" : "claude"]++;
-					if (window) assert.ok(window.args.includes(kind === "prose" ? "agy" : "claude"), "a window spawn opens runs the session its model runs on");
+					if (window) opened[kind === "light" ? "agy" : "claude"]++;
+					if (window) assert.ok(window.args.includes(kind === "light" ? "agy" : "claude"), "a window spawn opens runs the session its model runs on");
 					if (kind === "review") waiting++;
 					assert.ok(!window || kind !== "review", "work that waits opens no window");
 				}

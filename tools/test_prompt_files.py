@@ -3,6 +3,7 @@
 `base-harness/AGENTS.md` is the text every base harness gets: Claude Code imports it from `claude/CLAUDE.md`, pi
 links it, and agy includes it from `agy/AGENTS.md`, beside which `agy/answering.md` includes the output style.
 `base-harness/PERMISSIONS.md`, the permission policy, reaches each the same way, on agy from `agy/permissions.md`.
+The model guide, `base-harness/MODELS.md`, is in none of them: the core names its path.
 agy cuts a rule file after 23,992 bytes once its includes are expanded (measured on 1.5.29), and gives every
 always-on rule, a project's AGENTS.md among them, 20,000 tokens together, past which it demotes the largest to a
 path the agent may open (https://antigravity.google/docs/rules, Size limits and token budgets).
@@ -17,6 +18,7 @@ REPO = Path(__file__).resolve().parent.parent
 HOME_PATH = "~/repos/github/MaxWolf-01/agents/"
 CORE = REPO / "base-harness/AGENTS.md"
 POLICY = REPO / "base-harness/PERMISSIONS.md"
+MODELS = REPO / "base-harness/MODELS.md"
 CLAUDE = REPO / "claude/CLAUDE.md"
 OUTPUT_STYLE = REPO / "claude/output-styles/max.md"
 AGY = [REPO / "agy/AGENTS.md", REPO / "agy/answering.md", REPO / "agy/permissions.md"]
@@ -48,9 +50,16 @@ def test_claude_code_loads_the_core_and_the_permission_policy():
     assert {CORE, POLICY} <= set(claude_loads())
 
 
+def test_the_core_names_the_model_guide_and_no_base_harness_loads_it():
+    assert f"{HOME_PATH}{MODELS.relative_to(REPO)}" in CORE.read_text()
+    assert MODELS not in claude_loads()
+
+
 def test_agy_includes_the_core_the_permission_policy_and_the_output_style():
     included = {resolve(target) for path in AGY for target in AGY_INCLUDE.findall(path.read_text())}
     assert included == {CORE, POLICY, OUTPUT_STYLE}, f"agy includes {sorted(map(str, included))}"
+    rules = [path.name for path in AGY[1:] if "\ntrigger: always_on\n" not in path.read_text()]
+    assert not rules, f"agy loads a rule file always only where its frontmatter says so: {rules}"
 
 
 def test_every_file_agy_loads_fits_under_its_cut():

@@ -3,19 +3,20 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro"]
 # ///
-"""Say which model, effort and subscription a piece of work goes to, and which rule decided; without a kind of work, what
-each subscription has left. Starts nothing.
+"""Say which model, effort and subscription a piece of work goes to by default, and why; without a kind of work, what each
+subscription has left. Starts nothing. The default may be left for a reason: another model with --model, another effort
+where you start the run.
 
 What each subscription has left is read from `clawd quota --json`, which can take a minute.
 
-JSON schema (--json), where one of model, wait and refused is not null:
+JSON schema (--json), where a null model with a null wait is a refusal:
 
-    {"kind": "str", "rule": "str", "says": "what the rule says",
-     "model": "str|null", "effort": "str|null", "harness": "str|null", "subscription": "str|null",
+    {"kind": "str", "why": "what decided it, or why nothing can run it",
+     "model": "str|null", "effort": "str|null", "note": "when another effort fits|null",
+     "harness": "str|null", "subscription": "str|null",
      "account": "the account to start it on, null where its base harness has none to choose from",
      "held": "what stops the run from an action nobody wants|null",
-     "instead": "the better model, where another stands in|null",
-     "wait": {"hours": "float", "until": "ISO time"}|null, "refused": "why nothing can run it|null",
+     "wait": {"hours": "float", "until": "ISO time"}|null,
      "readings": {"<subscription>": {"standing": "open|full|unread", "why": "why it is unread|null",
                                      "windows": {"5h|week": {"used": "percent", "left": "hours to its reset"}}}}}
 
@@ -27,7 +28,7 @@ Examples:
 
     pick-model code --runs worker
     pick-model review --runs gated --wrote claude --json | jq -r .model
-    pick-model prose --runs worker --model opus
+    pick-model light --runs worker --model opus
     pick-model ml --runs worker --drain agy/gemini
     pick-model
 """
@@ -38,7 +39,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -50,7 +51,7 @@ sys.path.insert(0, str(HERE.parents[1] / "adapters"))
 import base_harness  # noqa: E402
 
 DATA = tomllib.loads((HERE / "kinds.toml").read_text())
-KINDS, LIMITS, RULES = DATA["kinds"], DATA["limits"], DATA["rules"]
+KINDS, LIMITS = DATA["kinds"], DATA["limits"]
 HOURS = {"5h": 5, "week": 168}
 FAMILIES = ("claude", "gemini")
 PERSONAL = "personal"
@@ -96,19 +97,13 @@ class Subscription:
         """Hours until no window of it is full."""
         return max(window.left for window in self.full)
 
-    @property
-    def pace(self) -> float:
-        """Points the week's use is ahead of the clock; below zero, behind it."""
-        week = self.windows.get("week", Window(0, HOURS["week"]))
-        return week.used - 100 * (1 - week.left / HOURS["week"])
-
 
 @dataclass(frozen=True)
 class Work:
     kind: str
     runs: Runs = "window"
     wrote: str = ""  # the family that wrote what a review judges
-    named: str = ""  # the model the user named
+    named: str = ""  # the model asked for in the default's place
     account: str = PERSONAL
     drain: str = ""  # the subscription a usage drain is of
 
@@ -117,96 +112,81 @@ class Work:
 class Candidate:
     model: str
     effort: str
+    note: str | None  # when another effort fits
     harness: str
     subscription: str
     account: str | None  # None where its base harness has none to choose from
     held: str | None
-    bar: tuple[str, str] | None = None  # the rule that keeps the work from it, and why
+    bar: str | None = None  # why it may not do the work here
 
 
 @dataclass(frozen=True)
 class Answer:
-    """A run, hours to `wait`, or why the work is `refused`."""
+    """A run, hours to `wait`, or a refusal where it has neither."""
 
-    rule: str
+    why: str
     run: Candidate | None = None
-    instead: str | None = None
     wait: float | None = None
-    refused: str | None = None
     considered: tuple[str, ...] = ()  # the subscriptions it was decided on
 
 
 def candidate(work: Work, family: str, model: str = "") -> Candidate:
-    choice = KINDS[work.kind][family]
-    model = model or choice["model"]
+    listed = KINDS[work.kind].get(family, {"effort": LIMITS["unlisted"]})
+    model = model or listed["model"]
     harness = base_harness.for_model(model)
     drained, _, plan = work.drain.partition("/")
     held = {"worker": "isolated host", "gated": "gate"}.get(work.runs) or base_harness.running(model).held_by(alone=work.runs == "task")
     bar = None
     if work.runs != "worker" and not base_harness.installed(model):
-        bar = "Here", f"{harness}, which runs {model}, is not installed here"
+        bar = f"{harness}, which runs {model}, is not installed here"
     elif held == "instructions" and work.runs == "task":
-        bar = "Held", f"nothing but its instructions would hold {model} here"
+        bar = f"nothing but its instructions would hold {model} here"
     elif held == "instructions":
         held += ", and the user can be asked"
     account = plan if drained == harness else work.account
-    return Candidate(model, choice["effort"], harness, base_harness.subscription(model, account),
+    return Candidate(model, listed["effort"], listed.get("note"), harness, base_harness.subscription(model, account),
                      account if base_harness.running(model).accounts() else None, None if bar else held, bar)
 
 
 def choose(work: Work, subscriptions: dict[str, Subscription]) -> Answer:
-    def of(one: Candidate) -> Subscription:
-        return subscriptions.get(one.subscription, Subscription())
+    def standing(one: Candidate) -> str:
+        return subscriptions.get(one.subscription, Subscription()).standing
 
-    if work.named:
-        only = candidate(work, family_of(base_harness.for_model(work.named)), work.named)
-        considered = (only.subscription,)
-        if only.bar:
-            return Answer(only.bar[0], refused=only.bar[1], considered=considered)
-        if of(only).standing == "full":
-            return Answer("Named", wait=of(only).resets, considered=considered)
-        return Answer("Named", only, considered=considered)
+    def in_scope(one: Candidate) -> bool:
+        """Whether the drain, or else the project's account, lets the work draw on its subscription; a model asked for is held to neither."""
+        if work.named:
+            return True
+        return one.subscription == work.drain if work.drain else work.account in (PERSONAL, one.subscription.partition("/")[2])
 
-    kind = KINDS[work.kind]
-    fit = "claude" if work.kind == "review" and work.wrote == "gemini" else kind.get("fit")
-    families = sorted(FAMILIES, key=lambda family: family != fit) if kind["stand_in"] else [fit]
-    in_scope = [candidate(work, family) for family in families]
-    scope = ""
-    if work.drain:
-        scope, in_scope = "Drain", [c for c in in_scope if c.subscription == work.drain]
-    elif work.account != PERSONAL:
-        scope, in_scope = "Account", [c for c in in_scope if c.subscription.partition("/")[2] == work.account]
-    if not in_scope:
-        return Answer(scope, refused=f"no model that may do this draws on {work.drain or work.account}")
-    considered = tuple(c.subscription for c in in_scope)
-
-    def by_quota(candidates: list[Candidate]) -> Answer:
-        """Which of the candidates takes it, the better one first."""
-        opened = [c for c in candidates if of(c).standing == "open"]
-        unread = [c for c in candidates if of(c).standing == "unread"]
-        if not fit:
-            opened.sort(key=lambda c: of(c).pace)
-            if opened or unread:
-                return Answer(scope or "Even", (opened or unread)[0])
-        elif of(candidates[0]).standing != "full":
-            return Answer(scope or "Fit", candidates[0])
-        elif opened:
-            return Answer("Full", opened[0])
-        return Answer("Full", wait=min(of(c).resets for c in candidates if of(c).standing == "full"))
-
-    free = [c for c in in_scope if not c.bar]
+    listed = [candidate(work, family_of(base_harness.for_model(work.named)), work.named)] if work.named else [candidate(work, family) for family in families(work)]
+    allowed = [one for one in listed if in_scope(one)]
+    free = [one for one in allowed if not one.bar]
+    considered = tuple(one.subscription for one in allowed)
     if not free:
-        return Answer(in_scope[0].bar[0], refused="; ".join(c.bar[1] for c in in_scope), considered=considered)
-    unbarred, answer = by_quota(in_scope), by_quota(free)
-    rule = unbarred.rule if unbarred.run == answer.run else next(c.bar[0] for c in in_scope if c.bar)
-    better = kind[fit]["model"] if fit else None
-    return replace(answer, rule=rule, considered=considered,
-                   instead=better if answer.run and answer.run.model != better else None)
+        return Answer("; ".join(one.bar for one in allowed if one.bar) or f"no model listed for {work.kind} draws on {work.drain or work.account}", considered=considered)
+    first, *others = free
+    run = first if standing(first) != "full" else next((one for one in others if standing(one) == "open"), None)
+    if not run:
+        full = [one.subscription for one in free if standing(one) == "full"]
+        return Answer(f"{' and '.join(full)} full", wait=min(subscriptions[name].resets for name in full), considered=considered)
+    default = listed[0]
+    if run == default:
+        why = "asked for by name" if work.named else f"the default for {work.kind}"
+    else:
+        kept = f"the work stays on {run.subscription}" if not in_scope(default) else default.bar or f"{default.subscription} is full"
+        why = f"stands in for {default.model}: {kept}"
+    return Answer(why, run, considered=considered)
+
+
+def families(work: Work) -> list[str]:
+    """The families that may do the work, the default first."""
+    listed = [family for family in KINDS[work.kind] if family in FAMILIES]
+    return sorted(listed, key=lambda family: family == work.wrote) if work.kind == "review" else listed
 
 
 def family_of(harness: str) -> str:
     """The family whose models run on `harness`."""
-    return next(family for family in FAMILIES if base_harness.for_model(KINDS["code"][family]["model"]) == harness)
+    return next(family for family in FAMILIES if base_harness.for_model(KINDS["review"][family]["model"]) == harness)
 
 
 # --- what is left
@@ -259,11 +239,11 @@ def default_account(runs: Runs) -> str:
 @dataclass
 class Args:
     kind: Annotated[Literal[tuple(KINDS)] | None, tyro.conf.Positional] = None
-    """The first kind of the list above that describes the work. Without one, what each subscription has left."""
+    """The kind of the list above that describes the work best. Without one, what each subscription has left."""
     runs: Runs = "window"
     """How it runs: `window`, a session on this machine whose user can be asked; `worker`, on an isolated host; `task`, a one-shot on this machine; `gated`, a one-shot held to listed commands."""
     model: str = ""
-    """The model the user named for this work."""
+    """A model to use in the default's place: one the user named, or one you have a reason for."""
     wrote: Literal["claude", "gemini"] | None = None
     """The family that wrote what a review judges; the one this session runs on if not given."""
     account: str = ""
@@ -278,7 +258,7 @@ class Args:
 
 def main() -> int:
     kinds = "\n".join(f"- {name}: {kind['says']}" for name, kind in KINDS.items())
-    args = tyro.cli(Args, prog="pick-model", description=f"{__doc__}\nKinds of work, in the order to try them:\n\n{kinds}")
+    args = tyro.cli(Args, prog="pick-model", description=f"{__doc__}\nKinds of work:\n\n{kinds}")
     subscriptions, unread = read_subscriptions()
     colour = sys.stdout.isatty() and not args.plain and not os.environ.get("NO_COLOR")
     if args.kind is None:
@@ -300,13 +280,11 @@ def main() -> int:
 def as_json(work: Work, answer: Answer, readings: dict[str, Subscription], now: float) -> dict:
     run = asdict(answer.run) if answer.run else {}
     return {
-        "kind": work.kind, "rule": answer.rule, "says": RULES[answer.rule],
-        **{name: run.get(name) for name in ("model", "effort", "harness", "subscription", "account", "held")},
-        "instead": answer.instead,
+        "kind": work.kind, "why": answer.why,
+        **{name: run.get(name) for name in ("model", "effort", "note", "harness", "subscription", "account", "held")},
         "wait": None if answer.wait is None else {
             "hours": round(answer.wait, 1),
             "until": datetime.fromtimestamp(now + answer.wait * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
-        "refused": answer.refused,
         "readings": as_readings(readings)}
 
 
@@ -325,11 +303,9 @@ def as_text(said: dict, colour: bool) -> str:
     elif said["wait"]:
         head = paint(f"wait {said['wait']['hours']:g} h", "1;33") + f", until {said['wait']['until']}"
     else:
-        head = paint("refused", "1;31") + f": {said['refused']}"
-    lines = [head, f"{said['rule']}: {paint(said['says'], '2')}"]
-    if said["instead"]:
-        lines.append(f"stands in for {said['instead']}, the better one at {said['kind']}")
-    return "\n".join(lines + reading_lines(said["readings"]))
+        head = paint("refused", "1;31")
+    note = [f"effort: {said['note']}"] if said["note"] else []
+    return "\n".join([head, paint(said["why"], "2"), *note, *reading_lines(said["readings"])])
 
 
 def reading_lines(readings: dict) -> list[str]:

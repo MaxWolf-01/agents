@@ -18,6 +18,7 @@ Homes for...
 - Repos, generally: /home/max/repos/github/{MaxWolf-01,...}/; some older ones still in /home/max/repos/{...}.
 - Obsidian vault: /home/max/repos/obsidian/knowledge-base/{CLAUDE.md, ...} (context on me, my knowledge, etc. pp.).
 - Prompts, mx, config for your harness, ...: /repos/github/MaxWolf-01/agents/
+- The model guide, which model does which work and at which effort: ~/repos/github/MaxWolf-01/agents/base-harness/MODELS.md (read it before you start an agent)
 - MaxWolf-01/jarvis ... harness for a personal assistant discord bot on a VPS, MaxWolf-01-clanker/jarvis-vault contains their knowledge-base.
 - `hosts` ... My machines and the worker users dispatch sends workers to: what each is for, its state, ... 
     - Place heavy or long work (containers, strangers' projects and their installs, training, GPU runs) on the best suited machine (suitable, low load, ...), and long, unattended or timed runs preferrably on the stable machines (instead of the mobile laptop). Anything of a few minutes (a release, a single container, ...) can run from where you are.
