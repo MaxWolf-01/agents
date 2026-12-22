@@ -68,7 +68,9 @@ scratch=$(mktemp -d) || die "cannot make a scratch directory"
 # later. One to this
 # script alone reaches the runs still going through their pid files, and the
 # copies go with the script however it ends short of a kill -9.
-trap 'kill $(cat "$scratch"/*.pid 2>/dev/null) 2>/dev/null; wait; rm -rf "$scratch"' EXIT
+# The runs are waited for by pid: under bash 5.3.9 a bare `wait` in an exit
+# trap can spin for ever once a signal has cut another `wait` short.
+trap 'kill $(cat "$scratch"/*.pid 2>/dev/null) 2>/dev/null; wait $(jobs -p); rm -rf "$scratch"' EXIT
 trap 'exit 130' INT TERM
 
 # The lines of a log that name what failed, in the forms pytest, go test,
