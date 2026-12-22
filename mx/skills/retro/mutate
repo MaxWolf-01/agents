@@ -22,8 +22,9 @@
 #               --timeout times the runs (the patches and the baseline)
 #               divided by --jobs, rounded up.
 #
-# Each run gets a clone of HEAD of its own, which holds what the commit holds
-# and nothing an install would add or the working tree has uncommitted, and is
+# Each run gets a clone of HEAD of its own, which holds what the commit holds,
+# nothing the working tree has uncommitted, and the repo's installed
+# dependencies by link (code-review's `link-installs` says which), and is
 # deleted when the run ends. One run is of HEAD unmutated, the baseline: a
 # patch's failure is evidence only while the baseline passes. Every run's
 # output lands beside its patch as <patch>.log, the baseline's beside the
@@ -38,6 +39,8 @@
 # Exit 0 when the baseline passed and every patch ran; 1 when it failed or a
 # patch did not apply; 2 on a usage error or when it cannot start.
 set -u
+
+link_installs=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../code-review/link-installs
 
 die() { echo "mutate: $1" >&2; exit 2; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
@@ -82,6 +85,9 @@ one() { # <n> <patch or empty> <log>
     local n=$1 patch=$2 log=$3 tree=$scratch/$1 rc out start
     if ! out=$(git clone -q --shared --no-checkout "$root" "$tree" 2>&1 && git -C "$tree" checkout -q --detach "$head" 2>&1); then
         echo "error: cannot copy HEAD: $out" > "$scratch/$n.verdict"; return
+    fi
+    if ! out=$("$link_installs" "$root" "$tree" 2>&1 >/dev/null); then
+        echo "error: cannot link the installs: $out" > "$scratch/$n.verdict"; rm -rf "$tree"; return
     fi
     if [ -n "$patch" ] && ! out=$(git -C "$tree" apply --recount --unidiff-zero "$patch" 2>&1); then
         echo "does not apply: $(printf '%s' "$out" | paste -sd ';')" > "$scratch/$n.verdict"

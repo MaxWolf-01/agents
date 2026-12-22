@@ -198,3 +198,58 @@ def test_a_mutate_stopped_mid_run_leaves_none_of_its_runs_going(repo, tmp_path, 
         for pid in runs:
             with contextlib.suppress(ProcessLookupError):  # it ended between the look and the kill
                 os.kill(pid, signal.SIGKILL)
+
+
+@pytest.fixture
+def web(tmp_path: Path) -> Path:
+    """A node repo whose test requires `dep`, the one package of its node_modules, untracked as
+    an install is; and `m.js`, the code a patch from `node_patch` mutates."""
+    repo = tmp_path / "web"
+    git(tmp_path, "init", "-q", str(repo))
+    (repo / "m.js").write_text("module.exports = (a, b) => a + b;\n")
+    (repo / "m.test.js").write_text("const test = require('node:test');\nconst assert = require('node:assert');\n"
+                                    "const add = require('./m');\nconst two = require('dep');\n"
+                                    "test('add', () => assert.strictEqual(add(two, 3), 5));\n")
+    git(repo, "add", ".")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "add")
+    (repo / "node_modules").mkdir()
+    return repo
+
+
+def node_patch(repo: Path, path: str, old: str, new: str) -> Path:
+    patch = repo.parent / f"{Path(path).stem}.patch"
+    patch.write_text(f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-{old}\n+{new}\n")
+    return patch
+
+
+def test_every_run_reaches_the_installs_of_the_tree_it_runs_from_by_link_and_leaves_them_there(web):
+    """A suite that needs its installed dependencies once failed in every copy, which held none.
+    A copy links them rather than installing them again, and links no virtualenv: a linked one
+    would import the tree's own code instead of the copy's."""
+    dep = web / "node_modules" / "dep" / "index.js"
+    dep.parent.mkdir()
+    dep.write_text("module.exports = 2;\n")
+    (web / ".venv").mkdir()
+    mutation = node_patch(web, "m.js", "module.exports = (a, b) => a + b;", "module.exports = (a, b) => a - b;")
+
+    done = mutate(web, mutation, "--", "bash", "-c", "test -L node_modules && test ! -e .venv && node --test m.test.js")
+
+    assert done.returncode == 0, done.stdout
+    assert verdicts(done)["m"].startswith("killed:"), done.stdout
+    assert dep.read_text() == "module.exports = 2;\n"
+
+
+def test_a_mutation_of_a_workspace_package_never_reads_as_survived(web):
+    """A workspace's node_modules links to the repo's own packages, which a copy that linked it
+    would import from the tree it was copied from, unmutated."""
+    (web / "dep").mkdir()
+    (web / "dep" / "index.js").write_text("module.exports = 2;\n")
+    git(web, "add", ".")
+    git(web, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "workspace")
+    (web / "node_modules" / "dep").symlink_to("../dep")
+    three = node_patch(web, "dep/index.js", "module.exports = 2;", "module.exports = 3;")
+
+    done = mutate(web, three, "--", "node", "--test", "m.test.js")
+
+    assert verdicts(done)["index"] != "survived", done.stdout
+    assert done.stdout.startswith("baseline: HEAD unmutated failed"), done.stdout
