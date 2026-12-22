@@ -42,6 +42,7 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
 - `render-lint`, `browsers`, `blind-test`: lint a rendered page, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
+- `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
 
 </details>

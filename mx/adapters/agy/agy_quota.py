@@ -30,6 +30,11 @@ def plans(week_of: Callable[[str], dict | None]) -> list[Plan]:
     return [Plan(name, error=why) for name in MODEL_GROUPS]
 
 
+def plan_of(model: str, account: str) -> str:
+    """The Gemini models', the only ones mx runs on agy, whatever the account: agy has one sign-in."""
+    return "gemini"
+
+
 def reported() -> dict[str, list[dict]]:
     """The limits agy reports, by the group of models they hold for."""
     if not shutil.which("agy"):
