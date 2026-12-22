@@ -112,7 +112,7 @@ export async function run<A extends Args = {}>(app: App<A>, argv: readonly strin
 
 // ── Parsing ─────────────────────────────────────────────────────────────────
 
-export function parse(args: Args, argv: readonly string[]): { values: Record<string, unknown>; errors: string[] } {
+function parse(args: Args, argv: readonly string[]): { values: Record<string, unknown>; errors: string[] } {
   const fields = Object.entries(args);
   const named = new Map(fields.filter(([, field]) => field.kind === "option" || field.kind === "flag").map(([key, field]) => [kebab(key), [key, field] as const]));
   const lettered = new Map(fields.filter(([, field]) => field.short).map(([key, field]) => [field.short!, [key, field] as const]));
@@ -213,7 +213,7 @@ function distance(a: string, b: string): number {
 
 // ── Help ────────────────────────────────────────────────────────────────────
 
-export function helpText(name: string, spec: Partial<Command>, commands: Record<string, Command<any>> | undefined, io: Io): string {
+function helpText(name: string, spec: Partial<Command>, commands: Record<string, Command<any>> | undefined, io: Io): string {
   const fields = Object.entries(spec.args ?? {});
   const positionals = fields.filter(([, field]) => field.kind === "positional" || field.kind === "rest");
   const options = fields.filter(([, field]) => field.kind === "option" || field.kind === "flag");
