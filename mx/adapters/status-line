@@ -28,7 +28,6 @@ from base_harness import Limit, Status, keep_status, read_status  # noqa: E402
 
 DIM, RED, GREEN, YELLOW, MAGENTA, CYAN, WHITE = (f"\033[{code}m" for code in (90, 31, 32, 33, 35, 36, 37))
 END = "\033[0m"
-MODES = {"plan": CYAN, "accept-edits": YELLOW, "auto": GREEN}
 
 
 def main() -> None:
@@ -55,9 +54,9 @@ def who(status: Status) -> str:
 
 
 def use(status: Status, now: float) -> str:
-    row = f"{MODES.get(status.mode, WHITE)}{status.mode}{END} {DIM}│{END} " if status.mode else ""
+    row = f"{WHITE}{status.mode}{END} {DIM}│{END} " if status.mode else ""
     used = int(status.context_used)
-    row += f"{DIM}ctx{END} {bar(used, GREEN if used < 50 else YELLOW if used < 75 else RED)} {DIM}{tokens(status.context_tokens)}{END}"
+    row += f"{DIM}ctx{END} {bar(used, level(used))} {DIM}{tokens(status.context_tokens)}{END}"
     models = ""
     for limit in status.limits:
         named = "" if limit.models == models else f"{CYAN}{limit.models}{END} "
@@ -71,8 +70,16 @@ def drawn(limit: Limit, now: float) -> str:
     if limit.resets_at is None:
         return bar(used, GREEN if used < 100 else RED)
     left = int(limit.resets_at) - int(now)
-    gone = int((limit.seconds - left) * 100 / limit.seconds) if limit.seconds else 0
-    return f"{bar(used, GREEN if used <= gone else YELLOW if used <= gone + 15 else RED)} {DIM}↻{until(left)}{END}"
+    return f"{bar(used, pace(used, limit.seconds, left) if limit.seconds else level(used))} {DIM}↻{until(left)}{END}"
+
+
+def level(used: int) -> str:
+    return GREEN if used < 50 else YELLOW if used < 75 else RED
+
+
+def pace(used: int, seconds: int, left: int) -> str:
+    gone = int((seconds - left) * 100 / seconds)
+    return GREEN if used <= gone else YELLOW if used <= gone + 15 else RED
 
 
 def bar(used: int, colour: str) -> str:

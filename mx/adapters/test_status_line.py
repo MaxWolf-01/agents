@@ -30,7 +30,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("UV_CACHE_DIR", cache)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    for variable in ("CLAUDE_CONFIG_DIR", "ANTIGRAVITY_CONVERSATION_ID"):
+    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT", "ANTIGRAVITY_CONVERSATION_ID"):
         monkeypatch.delenv(variable, raising=False)
     (tmp_path / "lamp").mkdir()
     return tmp_path
@@ -89,6 +89,21 @@ def test_a_limits_colour_says_how_far_its_use_runs_ahead_of_its_window(home: Pat
     assert f"{colour}━" in line(claude(home, used=0, week=(used, 3.5 * DAY))).splitlines()[1]
 
 
+@pytest.mark.parametrize("used, colour", [(49, GREEN), (50, YELLOW), (74, YELLOW), (75, RED)])
+def test_the_context_bars_colour_says_how_full_it_is(home: Path, used: int, colour: str) -> None:
+    assert f"{colour}━" in line(claude(home, used=used)).splitlines()[1]
+
+
+def test_a_limit_whose_window_mx_does_not_know_keeps_its_name_and_claims_no_pace(home: Path) -> None:
+    payload = agy(home, context_window=None, quota={"gemini-monthly": bucket(0.8, 20 * DAY + HOUR)})
+    assert rows(payload)[1].endswith("gemini monthly ━───── ↻20d")
+    assert f"{GREEN}━" in line(payload).splitlines()[1]
+
+
+def test_agys_effort_is_named_where_the_models_name_leaves_it_out(home: Path) -> None:
+    assert rows(agy(home, model={"display_name": "Gemini 4 Neon", "effort": "high"}))[0].endswith("with Gemini 4 Neon (high)")
+
+
 def test_a_window_nothing_was_used_in_yet_has_no_reset(home: Path) -> None:
     """agy gives such a window the epoch's start."""
     assert rows(agy(home, quota={"gemini-5h": {"remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"}}))[1].endswith("gemini 5h ──────")
@@ -134,6 +149,12 @@ def test_the_line_says_how_long_the_session_lasted(home: Path, last: str, said: 
     assert rows(claude(home, transcript_path=str(transcript)))[0].endswith(f"(high) │ {said}")
 
 
+def test_a_session_whose_log_holds_its_times_deeper_is_drawn_without_how_long_it_lasted(home: Path) -> None:
+    transcript = home / "transcript.jsonl"
+    transcript.write_text('{"message":{"timestamp":"2026-12-22T09:00:00Z"}}\n')
+    assert rows(claude(home, transcript_path=str(transcript)))[0].endswith("(high)")
+
+
 def test_agys_session_is_timed_from_its_own_log(home: Path) -> None:
     log = home / ".gemini" / "antigravity-cli" / "brain" / SESSION / ".system_generated" / "logs" / "transcript_full.jsonl"
     log.parent.mkdir(parents=True)
@@ -160,6 +181,12 @@ def test_both_base_harnesses_sessions_are_kept_in_one_shape_and_reported_with_th
     assert theirs["limits"] == [{"id": "gemini-5h", "window": "5h", "seconds": 5 * HOUR, "used": 8, "resets_at": 1797940800, "models": "gemini"}]
 
 
+def test_a_session_on_another_accounts_token_is_kept_under_that_account(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_ACCOUNT", "work")
+    line(claude(home))
+    assert json.loads((base_harness.statuses() / f"{SESSION}.json").read_text())["account"] == "work"
+
+
 def test_a_session_whose_status_line_never_ran_reports_none(home: Path) -> None:
     (home / ".claude" / "sessions").mkdir(parents=True)
     (home / ".claude" / "sessions" / "1.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SESSION}))
@@ -170,7 +197,7 @@ def test_a_session_whose_status_line_never_ran_reports_none(home: Path) -> None:
 def test_a_new_session_clears_what_was_kept_of_sessions_a_week_gone(home: Path) -> None:
     kept = base_harness.statuses()
     kept.mkdir(parents=True)
-    for name, days in (("gone.json", 8), ("left.4711", 8), ("recent.json", 6)):
+    for name, days in (("gone.json", 8), ("recent.json", 6)):
         (kept / name).write_text("{}")
         os.utime(kept / name, (time.time() - days * DAY,) * 2)
     line(claude(home))

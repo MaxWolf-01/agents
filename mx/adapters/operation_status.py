@@ -61,7 +61,7 @@ def keep_status(adapter, status: Status) -> None:
          "context": {"used": float, "tokens": int},
          "limits": [{"id": str, "window": str, "seconds": int, "used": float, "resets_at": float|null, "models": str}]}
 
-    `account` is empty where the base harness has no accounts, `at` when it was kept, and the rest is as `Status` and
+    `account` is the one whose token the session runs on, empty where the base harness has no accounts, `at` when it was kept, and the rest is as `Status` and
     `Limit` have it."""
     path = statuses() / f"{status.session}.json"
     if not path.exists():
@@ -70,7 +70,7 @@ def keep_status(adapter, status: Status) -> None:
                 old.unlink(missing_ok=True)
     write_whole(path, {
         "harness": adapter.name, "session": status.session, "home": str(status.home),
-        "account": adapter.account_of(status.home), "at": time.time(), "model": status.model, "effort": status.effort,
+        "account": adapter.named_account() or adapter.account_of(status.home), "at": time.time(), "model": status.model, "effort": status.effort,
         "context": {"used": status.context_used, "tokens": status.context_tokens},
         "limits": [asdict(limit) for limit in status.limits]})
 

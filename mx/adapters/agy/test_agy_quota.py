@@ -20,7 +20,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     (tmp_path / "bin").mkdir()
-    (tmp_path / ".gemini" / "antigravity-cli").mkdir(parents=True)
+    (tmp_path / ".gemini" / "antigravity-cli" / "brain").mkdir(parents=True)
     return tmp_path
 
 
@@ -44,6 +44,7 @@ def test_both_windows_of_each_group_of_models_are_reported_and_one_counted_in_re
     ({"error": "Error: Please sign in to view account usage.", "code": 1}, "Error: Please sign in to view account usage."),
     ({"code": 3}, "`agy usage` failed (exit 3)"),
     ({"said": "{}"}, "`agy usage --json` answered in a shape mx does not know"),
+    ({"said": '{"command": {"data": {"groups": [{"buckets": [{"name": "gemini-5h"}]}]}}}'}, "`agy usage --json` answered in a shape mx does not know"),
 ])
 def test_a_plan_agy_does_not_say_the_use_of_carries_why(home: Path, answer: dict, error: str) -> None:
     plan = answers(home, **answer)
@@ -58,5 +59,6 @@ def test_an_agy_that_never_answers_is_not_waited_for(home: Path, monkeypatch: py
 def test_a_host_without_agy_says_so_only_where_agy_was_used(home: Path) -> None:
     listed = lambda: [plan.error for harness, plan in base_harness.plans(lambda account: None) if harness == "agy"]
     assert listed() == ["agy is not on PATH"]
-    (home / ".gemini" / "antigravity-cli").rmdir()
+    (home / ".gemini" / "antigravity-cli" / "brain").rmdir()
+    (home / ".gemini" / "antigravity-cli" / "settings.json").write_text("{}")
     assert listed() == []

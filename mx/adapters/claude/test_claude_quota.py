@@ -1,8 +1,11 @@
-"""How much of each Claude plan is used, as the interface gives it, from a stand-in for Anthropic's usage endpoint: a
-directory of its replies. Run: make test, or pytest on this file."""
+"""How much of each Claude plan is used, as the interface gives it, from a stand-in for Anthropic's usage endpoint,
+which answers the login's own token alone. Run: make test, or pytest on this file."""
 
 import json
+import threading
 import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -14,18 +17,35 @@ WEEK_END = 1792126800  # 2026-10-16T05:00:00Z
 
 
 @pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    monkeypatch.setattr(claude_quota, "API", f"file://{tmp_path}")
     replies = tmp_path / "api" / "oauth"
     replies.mkdir(parents=True)
     (replies / "profile").write_text(json.dumps({"organization": {"uuid": "org-1"}}))
     (replies / "usage").write_text(json.dumps({
-        "seven_day": {"utilization": 31.0, "resets_at": "2026-10-16T04:59:59.854121+00:00"}, "seven_day_opus": None,
+        "five_hour": {"utilization": 12.0, "resets_at": "2026-10-14T22:10:00+00:00"},
+        "seven_day": {"utilization": 31.0, "resets_at": "2026-10-16T04:59:59.854121+00:00"}, "seven_day_sonnet": None,
+        "seven_day_opus": {"utilization": 55.0, "resets_at": "2026-10-16T05:00:00+00:00"},
         "iguana_necktie": {"utilization": 40.0, "resets_at": "2026-11-05T07:59:00+00:00", "remaining_dollars": 150.0, "limit_dollars": 250},
         "extra_usage": {"is_enabled": False, "utilization": None}}))
-    return tmp_path
+
+    class Endpoint(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            reply = tmp_path / self.path.strip("/")
+            code = 401 if self.headers["Authorization"] != "Bearer t" else 200 if reply.is_file() else 404
+            self.send_response(code)
+            self.end_headers()
+            self.wfile.write(reply.read_bytes() if code == 200 else b"")
+
+        def log_message(self, *said: object) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Endpoint) as server:
+        monkeypatch.setattr(claude_quota, "API", f"http://127.0.0.1:{server.server_port}")
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield tmp_path
+        server.shutdown()
 
 
 def login(home: Path, profile: str = ".claude", lasts: float = 3600) -> None:
@@ -50,15 +70,16 @@ def test_a_login_reads_every_bucket_the_endpoint_fills_in_with_its_reset_on_the_
     login(home)
     [plan] = plans()
     assert (plan.account, plan.tier, plan.credit) == ("personal", "max", {"iguana_necktie": (150.0, 250)})
-    week, credit = plan.limits
-    assert (week.window, week.used, week.resets_at) == ("week", 31.0, WEEK_END)
-    assert (credit.window, credit.used) == ("cloud credit", 40.0)
+    assert [(limit.window, limit.models, limit.used) for limit in plan.limits] == [
+        ("5h", "", 12.0), ("week", "", 31.0), ("week", "opus", 55.0), ("cloud credit", "", 40.0)]
+    assert plan.limits[1].resets_at == WEEK_END
 
 
 def test_a_tokens_week_stands_before_the_logins_and_the_login_adds_the_rest(home: Path) -> None:
     login(home)
     [plan] = plans(lambda account: week())
-    assert (used(plan), plan.note) == ({"seven_day": 32.5, "iguana_necktie": 40.0}, "")
+    assert (used(plan), plan.note) == ({"seven_day": 32.5, "five_hour": 12.0, "seven_day_opus": 55.0, "iguana_necktie": 40.0}, "")
+    assert (plan.tier, plan.credit) == ("max", {"iguana_necktie": (150.0, 250)})
 
 
 def test_a_login_of_another_account_lends_the_token_nothing(home: Path) -> None:
@@ -86,7 +107,10 @@ def test_a_plan_that_cannot_be_read_says_why_and_a_profile_with_nothing_to_read_
     login(home, ".claude-old", lasts=-1)
     (home / ".claude-locked").mkdir()
     (home / ".claude-empty").mkdir()
+    (home / ".claude-torn").mkdir()
+    (home / ".claude-torn" / ".credentials.json").write_text('{"claudeAi')
     (home / "api" / "oauth" / "usage").unlink()
     assert {plan.account: (plan.error, plan.limits) for plan in plans(week_of)} == {
         "personal": ("the usage endpoint refused the request", ()), "locked": ("its setup-token did not decrypt", ()),
+        "torn": (".credentials.json cannot be read", ()),
         "old": ("token expired; open claude in this profile to renew it", ())}

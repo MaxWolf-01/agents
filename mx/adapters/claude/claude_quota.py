@@ -28,7 +28,10 @@ def plan(home: Path, account: str, week_of: Callable[[str], dict | None]) -> Pla
     """The plan of the profile `home`, None where nothing here can read it. A login is read with the access token it
     holds and never refreshed, since a refresh rotates the token Claude Code holds."""
     login = home / ".credentials.json"
-    oauth = (json.loads(login.read_text()).get("claudeAiOauth") or {}) if login.is_file() else None
+    try:
+        oauth = (json.loads(login.read_text()).get("claudeAiOauth") or {}) if login.is_file() else None
+    except (OSError, ValueError):
+        return Plan(account, error=f"{login.name} cannot be read")
     try:
         week = week_of(account)
     except Unread as e:
