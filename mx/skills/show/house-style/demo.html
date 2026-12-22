@@ -179,7 +179,7 @@
   <main class="page">
     <div class="hero">
       <h1 class="v-title">House style</h1>
-      <p class="v-meta">mwolf.dev · 16 tokens · 7 roles · 3 habits</p>
+      <p class="v-meta">mwolf.dev</p>
       <p class="v-lead muted measure">The floor for a personal site or tool: warm parchment over brown ink by day, charcoal and sand by night, moss green for anything you can act on. Everything on this page is drawn from <code>tokens.css</code> beside it, and the values shown are read from the stylesheet as it renders.</p>
     </div>
 
@@ -197,7 +197,7 @@
         <div class="role" data-role="v-lead"><p class="v-lead muted measure">A cushion so dense that the wind passes over it rather than through it.</p></div>
         <div class="role" data-role="body"><p class="measure">Running text is set in the serif at the body size and stopped at the measure, so a line holds about eighty characters whatever the window does. Numbers inside it, like the <span class="v-num">2050 m</span> here, go to the mono.</p></div>
         <div class="role" data-role="v-small"><p class="v-small muted">A caption, a line of chrome, an aside in the margin.</p></div>
-        <div class="role" data-role="v-meta"><p class="v-meta">h-0114 · 1998-07-12 · 2050 m · hochschwab</p></div>
+        <div class="role" data-role="v-meta"><p class="v-meta">h-0114&emsp;1998-07-12&emsp;2050 m&emsp;hochschwab</p></div>
       </div>
     </section>
 
@@ -432,7 +432,7 @@
           role.prepend(spec)
         }
         const lh = Math.round((parseFloat(s.lineHeight) / parseFloat(s.fontSize)) * 100) / 100
-        spec.innerHTML = `<span>${role.dataset.role}</span><span>${family(s.fontFamily)} ${s.fontWeight} · ${Math.round(parseFloat(s.fontSize))}px / ${lh}</span>`
+        spec.innerHTML = `<span>${role.dataset.role}</span><span>${family(s.fontFamily)} ${s.fontWeight}&emsp;${Math.round(parseFloat(s.fontSize))}px / ${lh}</span>`
       }
     }
     set(dark)

@@ -47,6 +47,10 @@ Every step ends on a **completion criterion**, the condition that tells the agen
 - **Clarity**: can the agent tell done from not-done? A vague bound ("understanding reached") invites **premature completion**, ending the step before it is done, pulled by the visible steps ahead, the **post-completion steps**; a clear criterion resists the pull. **Sharpen the bound first**, since that is local and cheap. Only if it is irreducibly fuzzy _and_ you have observed the rush, hide the later steps by splitting the sequence across a real context boundary (a hand-off or a subagent dispatch); an inline call leaves the later steps in context.
 - **Demand**: how much it requires. "Every modified model accounted for" forces thorough work where "produce a change list" does not. Demand drives **digging**, the work a step's wording implies without writing it as its own step. It binds reference as well as steps: "every rule applied" gives an all-reference document its exhaustiveness bar, as "every step done" does a sequence.
 
+## Questions over answers
+
+A capable agent answers well once it asks the right thing, so the **question** is what a skill has to bring: the one an expert asks here and the agent would not. Write that one down, and leave its answer to the agent, the case at hand and the sources a pointer leads to. An answer earns its line only where it is a fact or a ruling the agent cannot reach. "Which questions does the reader open this page with?" changes every page; a list of sections fits the page it was written for.
+
 ## When to split
 
 Splitting one document into two spends one of the two loads, so split only when the cut earns it:

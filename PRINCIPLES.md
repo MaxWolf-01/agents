@@ -4,6 +4,13 @@ The rules this workflow re-learned more than once, distilled from its own histor
 
 The workflow's why: automate every check a machine can make, even at compute cost; human attention goes to design decisions and taste, at deliberate stations, never to flagging obvious slop.
 
+## The workflow's fundamentals
+
+A workflow of agents is a system of parts, and it works while the parts are nearly decomposable: the work inside a part is dense, and what crosses between parts is narrow, a ticket handed down and a report handed back.
+The parts change at different paces, from the code inside a turn to the workflow itself; a slower part constrains a faster one, and a faster one hands it evidence.
+What lasts across model releases is the primitives (a ticket, a branch, a check, a queue, a page), the checks that judge the work, and the medium agents and people talk through.
+Instructions that tell a model how to do what it can already do are the part that expires: each is written to be deleted, and says what would retire it.
+
 ## 1. Make the right thing the easy thing; enforce, don't exhort
 
 Agents copy what exists and take the shortest path that compiles, so a mistake that recurs is fixed as high on this ladder as it will go. Four rungs: (1) the codebase itself, shaped so the wrong thing cannot be written: one way to do each task, one owner for each piece of state, internals a caller cannot reach, a list derived rather than kept in sync by hand, a type that cannot hold the invalid state; (2) a linter, a type check, a test, a script, or a tool-level block corrects the agent the moment it breaks the rule; (3) a reviewer applies the rule as a checklist against a finished diff; (4) the agent reads the rule while generating. Most effort belongs on rung one: a static check cannot express most rules worth having, and structure is the only rung that removes a whole class of mistake and leaves an abstraction that lasts. A hook that injects a message is rung four. A rule read while generating washes out under the pressure of finishing; the same rule read against a finished diff holds. So the style rules left `CLAUDE.md` for code-review's smell baseline, all but the one line on what a comment is for, which in-session work (where no review runs) reads while writing; and exhortation bullets ("question assumptions", "think deeply") were deleted after being watched not firing in the exact scenario they target. Three habits follow:

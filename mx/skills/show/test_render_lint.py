@@ -451,6 +451,45 @@ def test_a_section_the_browser_renders_late_is_measured(tmp_path):
     assert code == 1
 
 
+def test_labels_an_intersection_observer_places_once_in_view_are_measured(tmp_path):
+    """The observer's callback comes on a rendering update of the browser's own, which the page's
+    clock does not drive."""
+    code, findings = lint(
+        tmp_path,
+        f"""
+        <div style="height:3000px">A spacer taller than the first viewport.</div>
+        <section id="seen">{TWO_LABELS.format(one=10, two=40)}</section>
+        <script>
+          new IntersectionObserver(([entry], observer) => {{
+            if (!entry.isIntersecting) return
+            observer.disconnect()
+            document.querySelectorAll("#seen span")[1].style.top = "12px"
+          }}).observe(document.getElementById("seen"))
+        </script>
+        """,
+    )
+    assert kinds(findings) == ["overlap"]
+    assert code == 1
+
+
+def test_labels_a_lazy_image_pushes_apart_once_loaded_are_not_reported(tmp_path):
+    """A lazy image's load starts once the browser renders it in view, after the page loaded."""
+    (tmp_path / "tall.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="28"/>')
+    code, findings = lint(
+        tmp_path,
+        """
+        <div style="height:3000px">A spacer taller than the first viewport.</div>
+        <div style="position:relative;height:60px">
+          <span style="position:absolute;left:20px;top:10px">Row label one</span>
+          <div style="position:absolute;left:20px;top:12px;line-height:0"><img src="tall.svg" loading="lazy" style="display:block;height:auto">
+          <span>Row label two</span></div>
+        </div>
+        """,
+    )
+    assert kinds(findings) == []
+    assert code == 0
+
+
 def test_a_static_box_does_not_clip_the_labels_absolutely_positioned_inside_it(tmp_path):
     code, findings = lint(
         tmp_path,

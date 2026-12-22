@@ -9,6 +9,8 @@ period's start are collected. The older sample's draw is held as a property of a
 """
 
 import json
+import multiprocessing.forkserver
+import multiprocessing.resource_tracker
 import os
 import random
 import re
@@ -24,6 +26,14 @@ import retro_collect
 from retro_checks import SINCE, Transcript, commit, git, ticket
 
 UNTIL = datetime(2026, 10, 12, tzinfo=UTC)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def process_pool_helpers() -> None:
+    """The forkserver and resource tracker a process pool starts, which stay for the life of the process that
+    started them, here this one: started before the checks, so none of them reads as a check's leftover."""
+    multiprocessing.forkserver.ensure_running()
+    multiprocessing.resource_tracker.ensure_running()
 
 
 def collect(tmp_path: Path, repos: list[Path] = (), since: datetime = SINCE) -> Path:

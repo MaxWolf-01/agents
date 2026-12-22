@@ -89,7 +89,7 @@ A turn ends when the work asked for is done, or when what remains waits on a cal
   - Undo a commit with `git revert <sha>` (`-m 1` for a merge), never `git reset`: a revert adds a commit, so whatever landed on top of yours in the meantime survives. Before an amend or rebase, check `git status` and that the commit is unpushed and still the tip.
 
 Commit, merge, and push -- when and how:
-- Commit as you go without asking. Once my yes for a merge into the trunk is in, merge `--no-ff --no-commit` from the invocation checkout, which is already sitting on the trunk, run the project's checks on the result, then `git commit -F -` with the body below (`git merge` reads no message from stdin), or `git merge --abort` where they went red (the first-parent log is the per-ticket view; the detail history carries the trailers). The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
+- Commit as you go without asking. Once my yes for a merge into the trunk is in, land it, as any merge into a branch a checkout has out, with `mq merge <branch> --into <target>`, the message below on stdin (`mq --help`), so no shared checkout holds a merge in progress. The first-parent log is the per-ticket view; the detail history carries the trailers. The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
 - Push/merge freely, any branch, once the work passed its review gate or is mechanical, and the push itself triggers nothing ship-shaped (CI that deploys or releases, pre-push hooks with side effects).
 - Ship-shaped actions need the human first: critical or sensitive releases, deploys, irreversible or hard to correct, issues/PRs on OSS; anything hard to reverse, or with significant cost when it goes wrong (time -- excluding time it takes you / agents, money, a broken setup, attention).
     - Merging worktrees into the trunk counts as a ship-shaped action; committing and pushing work to a ticket branch does not.
@@ -157,6 +157,7 @@ If you find a tool that would help you accomplish your task more efficiently / e
 <taste>
 
 *Our guiding principles:*
+- Work backwards from the question, never up from the data. What does whoever this is for want to know, decide or do? The data answers that; it never sets the outline. Then look once at what the data says that no question asked for.
 - Correctness, simplicity, maintainability, readability over cleverness. 
 - Unix philosophy.
 - File over app.

@@ -1,3 +1,40 @@
+## 1.0.186
+
+- chore(license): agents moves from MIT to MITNC-1.0, the default for new repos
+  The LICENSE becomes MITNC-1.0, MIT terms for everyone except Anthropic, and carries the notices of the projects mx adapts skills from, two of which were missing. The project-setup skill gives new repos MITNC-1.0 in place of MIT, from a template in its assets.
+
+## 1.0.185
+
+- Merges and releases go through a local queue per target branch
+  Merges into a shared branch now go through `mq`, which lands one request at a time per target branch and runs different targets in parallel. Each merge is built and checked in a scratch worktree, never in a shared checkout, and the branch moves only by compare-and-swap from the tip the check ran on. `mq status` lists the queues. `make release-*`, `dispatch accept`, `dispatch review --merge` and the tracker's merges all land through it, and the git rules name it as how a merge into a trunk is made. A listed repo now merges into its own trunk whatever branch its checkout has out, and agent/repos.toml can name a repo's own check. A checkout whose uncommitted edits overlap the merge is detached at the old tip rather than overwritten.
+- Session page task rows fit a phone: controls under the words
+  On a phone a task row's five controls sat beside its words and squeezed a title to a few characters per line; they now take a line of their own under it.
+- Session page marks a step under way with the rail's still ring
+  A step the plan has under way is now a hollow ring in the second accent, the mark the hub's rail gives a working session, with the same halo while a turn is under way; the spinner and its animation are gone, so nothing on the page moves. Its browser check now asserts the ring, the halo once a turn starts, and no animation at either point.
+- Idle hub pages cost next to no CPU
+
+## 1.0.184
+
+- A test run leaves no process behind
+  Every test run the Makefile starts (test, test-affected, test-full-path, coverage, check, and so each release) now runs in a PID namespace of its own (bubblewrap, --die-with-parent) under a 2 GiB limit on any file it writes, so whatever it started ends with it, however it ends. The root conftest.py adds a leak check: a test that leaves a process it started still running fails, names the process, and has it killed; it finds them under the test process and by an environment mark an orphan keeps. The 33 tests that leaked are fixed, each by waiting for or ending what its command under test started; two checks that drive `systemctl --user` run outside the namespace in a stage of their own. The testing and project-setup skills say so.
+
+## 1.0.183
+
+- feat(clean-s2t): /mx:clean-s2t turns a dictated draft into a sendable message
+  Adds a user-invoked skill (disable-model-invocation) that cleans up a speech-to-text draft in the user's own voice, returns it paste-ready, split to fit the platform's message limit, with every guess listed below it.
+
+## 1.0.182
+
+- feat(show, codebase-design): the established terms max wants used
+  The show skill asks for usage scenarios grouped by actor and a component diagram where a command-line tool is shown, and for one-way arrows where a module boundary is. The codebase-design glossary gains separation of concerns with one-way dependencies.
+
+## 1.0.181
+
+- feat(principles): work backwards from the question, never up from the data
+  The global CLAUDE.md's guiding principles open with it, and writing-for-agents gains a section: a skill brings the question an expert asks and the agent would not, and leaves the answer to the agent unless it is a fact or a ruling out of reach.
+- feat(show): pages are planned from the reader's tasks and checked against the house rules
+  Building a page now starts with a task analysis: who reads it, which questions they bring, and for each piece of content whether it is on screen, one click away or cut. The habits on progressive disclosure, on showing kinds in the item and on the order of a page hold for reports too, where they spoke of dashboards only, and a middle dot between facts joins the kit that is ruled out. A phone and a desktop each get the component that suits them. Before a page is shown, the agent goes through the habits and the rules on how a UI behaves one by one on the render. mx/skills/show/examples/ holds pages max called good, starting with the design page of rec, scribe and yoink.
+
 ## 1.0.180
 
 - The session page copies the whole session as markdown, with or without metadata

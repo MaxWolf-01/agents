@@ -193,8 +193,9 @@ button.id:hover { color: var(--accent); }
 .t-task .t-job { display: flex; align-items: baseline; gap: 0.25rem; margin-top: 0.15rem; overflow-wrap: anywhere; }
 .t-task .t-job svg { flex: none; align-self: center; }
 .t-task .ib { align-self: center; width: 1.4rem; height: 1.4rem; }
-.spin { display: inline-flex; animation: spin 2.4s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
+/* a step under way: the hub rail's busy mark, a hollow ring, with its halo while a turn is (log.js marks the page live) */
+.ring { display: inline-block; box-sizing: border-box; width: 0.6rem; height: 0.6rem; margin: 0 0.2rem; border-radius: 50%; border: 1.5px solid var(--accent-2); }
+.live .ring { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-2) 30%, transparent); }
 .t-gap { height: 0.9rem; }
 .tasks.folded > :not(.t-head) { display: none; }
 .tasks.folded { padding-bottom: 0; }
@@ -448,6 +449,11 @@ body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-to
   .card-dialog { padding: 0; }
   .d-card { min-height: 100%; border: 0; border-radius: 0; padding: 1rem; }
   .t-row .t-acts { opacity: 1; }
+  /* a row's words take the screen's width, its controls a line of their own under them */
+  .t-row, .t-row.art { grid-template-columns: 2.4rem minmax(0, 1fr) auto; row-gap: 0.2rem; }
+  .t-row .t-h { grid-column: 2 / 4; }
+  .t-row .t-acts { grid-column: 2; grid-row: 2; margin-left: -0.35rem; }
+  .t-row .t-pick { grid-column: 3; grid-row: 2; }
   .turn-log { display: inline-flex; padding: 0.25rem; margin-left: -0.3rem; border: 0; background: none; color: var(--muted); }
 }
 @media (max-width: 50rem) {
