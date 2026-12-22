@@ -168,15 +168,15 @@ def test_an_index_reads_a_transcript_on_from_where_it_stopped(account: Path) -> 
 
 def test_a_transcript_says_where_and_on_what_its_session_ran(account: Path) -> None:
     path = wrote(account, ONE, '{"cwd" cut', {"cwd": ""}, said(1, "go", cwd="/srv/ledger", entrypoint="cli", gitBranch="main", permissionMode="plan"),
-                 {"type": "assistant", "message": {"model": "claude-opus-5-6"}, "effort": "high"},
-                 request(model="sonnet", betas=["context-1m-2025"]), {"type": "assistant", "message": {"model": "<synthetic>"}},
+                 request(model="claude-opus-5-6"), request(model="sonnet", betas=["context-1m-2025"]),
+                 {"type": "assistant", "message": {"model": "claude-opus-5-6"}, "effort": "high"}, {"type": "assistant", "message": {"model": "<synthetic>"}},
                  {"type": "assistant", "message": {"model": "other"}, "isSidechain": True}, '["model"]', '{"model" cut', '{"gitBranch" cut')
     claude = front_end.of(path)
     assert claude.started_in(path) == ("/srv/ledger", True)
     assert claude.branch_of(path) == "main"
     assert claude.ran_with(path) == {"model": "claude-opus-5-6", "effort": "high", "mode": "plan"}
     wrote(account, TWO, request(model="opus", betas=["context-1m-2025"]), {"type": "assistant", "message": {"model": "opus"}, "effort": "none"},
-          request(model="sonnet", betas=["context-1m-2025"]), said(2, "go", permissionMode="default"))
+          said(2, "go", permissionMode="default"))
     other = account / "projects" / "p" / f"{TWO}.jsonl"
     assert claude.ran_with(other) == {"model": "opus[1m]"}
     assert (claude.started_in(other), claude.branch_of(other), claude.started_in(other.with_name("gone.jsonl"))) == (("", False), "", ("", False))
