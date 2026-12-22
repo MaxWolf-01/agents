@@ -2,7 +2,7 @@
 // Shows each script to the TypeScript 7 compiler as `<name>.ts`, through the virtual file system its
 // API takes: tsc reads no file without an extension. The API is published as `unstable`, and only its
 // async variant runs under bun.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { API } from "typescript/unstable/async";
 import { cli, pos, str, type Io } from "../cli/cli.ts";
@@ -11,9 +11,9 @@ await cli({
   name: "typecheck_scripts",
   help: `Type-check a TypeScript project, its bun scripts that have no extension included.
 
-The project is DIR's tsconfig.json. A file its \`include\` reaches is a script when it has no .ts extension and its first line is a shebang that names bun.
+The project is DIR's tsconfig.json. A file its \`include\` reaches is a script when it has no .ts extension and its first line is a shebang that names bun. \`include\` reaches a script by its directory (\`bin\`), never by its own name.
 
-Prints each error as tsc does, \`path(line,column): error TS…\`, and on stderr the files it checked. Exits 1 when there is an error.`,
+Prints each error as tsc does, \`path(line,column): error TS…\`, and on stderr the files it checked. Exits 1 when there is an error, 2 when DIR has no tsconfig.json.`,
   examples: `
     typecheck_scripts        # the project here
     typecheck_scripts ~/bin  # another`,
@@ -23,6 +23,10 @@ Prints each error as tsc does, \`path(line,column): error TS…\`, and on stderr
 
 async function check(root: string, io: Io): Promise<number> {
   const config = `${root}/tsconfig.json`;
+  if (!existsSync(config)) {
+    console.error(`typecheck_scripts: no ${config}; DIR is the directory that holds one`);
+    return 2;
+  }
   const scriptBehind = (name: string) => bunScript(root, name);
   const api = new API({
     cwd: root,
