@@ -26,8 +26,6 @@ NOT_YET_MOVED = {
     ("README.md", "--plugin-dir"): "the command line a developer of mx types, matched by nothing",
     # An agy started in a Claude Code session inherits its variables; unset, a hook's session is agy's alone.
     ("hooks.json", "CLAUDE_CODE_SESSION_ID"): "agy's manifest keeps it",
-    # The skill tells the orchestrator which models it may pick; nothing reads the pattern from there.
-    ("skills/dispatch/SKILL.md", "gemini-*"): "prose naming the models, matched by nothing",
 }
 
 

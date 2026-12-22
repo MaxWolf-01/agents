@@ -4,10 +4,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from base_harness import implementing
+from base_harness import implementing, running
 from operation_status import Limit
 
-ADAPTER_DEFINES = ("plans",)
+ADAPTER_DEFINES = ("plans", "plan_of")
 
 
 @dataclass(frozen=True)
@@ -35,3 +35,9 @@ def plans(week_of: Callable[[str], dict | None]) -> list[tuple[str, Plan]]:
     `five_hour`, the same two of its 5-hour window, or why it is `unread`, None where the account has none, and the
     `org` the token belongs to; or None where the caller holds none. It raises Unread where it cannot."""
     return [(adapter.name, plan) for adapter in implementing("quota") for plan in adapter.plans(week_of)]
+
+
+def subscription(model: str, account: str) -> str:
+    """The plan a run of `model` on `account` draws on, as `<base harness>/<Plan.account>`."""
+    adapter = running(model)
+    return f"{adapter.name}/{adapter.plan_of(account)}"

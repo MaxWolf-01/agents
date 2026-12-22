@@ -25,6 +25,10 @@ def plans(week_of: Callable[[str], dict | None]) -> list[Plan]:
     return [one for home in dict.fromkeys(homes()) if (name := account_of(home)) and (one := plan(home, name, week_of))]
 
 
+def plan_of(account: str) -> str:
+    return account
+
+
 def plan(home: Path, account: str, week_of: Callable[[str], dict | None]) -> Plan | None:
     """The plan of the profile `home`, None where nothing here can read it. A login is read with the access token it
     holds and never refreshed, since a refresh rotates the token Claude Code holds."""

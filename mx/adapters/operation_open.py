@@ -1,5 +1,6 @@
 """Say how to start a session: its command line, its environment, and what holds it to what it may do."""
 
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -59,3 +60,8 @@ def environment(adapter: object, account: str) -> dict[str, str | None]:
     if account not in (known := adapter.accounts()):
         raise Refused(f"{adapter.name} has no account {account} on this host; it has {', '.join(known) or 'none to choose from'}")
     return known[account]
+
+
+def installed(model: str) -> bool:
+    """Whether the base harness `model` runs on is on PATH here."""
+    return shutil.which(running(model).interactive("", "", model, "")[0]) is not None
