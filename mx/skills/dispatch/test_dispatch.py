@@ -708,7 +708,7 @@ def test_a_spawn_hands_the_runner_the_hosts_mx_install(toy: Path, staged: Path) 
     """`unattended-launch`: a worker reads no user settings, so the mx its contract names skills from
     reaches it by path, and the path travels on the line the spawn types into the pane. The spawn
     names the install it gave: Claude Code's user-scope one, brought current first, and an update that fails is
-    said and leaves the worker the one there. An agy on the host is not run."""
+    said and leaves the worker the one there. An agy on the host is not updated."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
         "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s with %s\\n' \"$slug\" \"${DISPATCH_PLUGIN_DIR:-unset}\""))
@@ -721,14 +721,14 @@ def test_a_spawn_hands_the_runner_the_hosts_mx_install(toy: Path, staged: Path) 
     (toy.parent / "bin" / "claude").write_text(FAKE_CLAUDE.replace("CALLS", str(calls)).replace(
         "esac", f"    plugin) case $2 in list) echo '{listed}' ;; update) exit 1 ;; esac ;;\nesac"))
 
-    (toy.parent / "bin" / "agy").write_text(f'#!/bin/sh\ntouch "{toy.parent}/agy-ran"\n')
+    (toy.parent / "bin" / "agy").write_text("#!/bin/sh\n")
     (toy.parent / "bin" / "agy").chmod(0o755)
 
     said = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
     waited(toy)
 
     assert said.returncode == 0, said.stderr
-    assert not (toy.parent / "agy-ran").exists()
+    assert "~/.claude  " in said.stderr and "~/.gemini" not in said.stderr, said.stderr
     asked = [call for call in calls.read_text().splitlines() if call.startswith("plugin")]
     assert asked.count("plugin update mx@MaxWolf-01") == 1 and asked[-1] == "plugin list --json", asked
     assert "the mx update on claude failed" in said.stderr, said.stderr
