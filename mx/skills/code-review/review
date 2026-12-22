@@ -7,7 +7,8 @@
 # what to do with the findings.
 #
 # Usage: review [<fixed-point>] [--reviewers read,tests] [--spec <slug|path>]
-#               [--effort <level>] [--model <model>] [--minutes <n>]
+#               [--effort <level>] [--model <model> | --wrote <family>]
+#               [--minutes <n>]
 #   <fixed-point>  the commit, branch or tag the diff is measured from.
 #                  Omitted: since the last review, the nearest to HEAD of the
 #                  last commit with a `Workflow-stage: review` trailer, the
@@ -26,10 +27,12 @@
 #            the diff against it too, and tests reads its Testing seams.
 #   --effort every reviewer's effort: low, medium (the default), high, xhigh
 #            or max.
-#   --model  every reviewer's model, `opus` by default, run on the base
-#            harness `adapters/runs-on` names for it. Only read runs on agy,
-#            held to the same reads and its report directory by
-#            `model-runs run --writes`; it then judges the tests by reading them.
+#   --model  every reviewer's model. Omitted: read runs on the one
+#            `pick-model review` answers, and tests on `opus`. Only read runs
+#            on agy, held to the same reads and its report directory by
+#            `model-runs run --writes`; with --model naming a model of agy's,
+#            read judges the tests by reading them.
+#   --wrote  the family that wrote the diff, as `pick-model --wrote` takes it.
 #   --minutes every reviewer's time budget, which its prompt states and it
 #            paces its work to, 10 by default; a budget, not a timeout.
 # Reports land in ${XDG_STATE_HOME:-~/.local/state}/mx/reviews/<repo>/<range>/,
@@ -104,7 +107,7 @@ case ${1:-} in
     *)         fixed=$1; shift ;;
 esac
 
-reviewers= spec= model=opus effort=medium minutes=10
+reviewers= spec= model= wrote= effort=medium minutes=10
 while [ $# -gt 0 ]; do
     case $1 in
         --reviewers) reviewers=${2:-}; [ -n "$reviewers" ] || die "--reviewers takes a comma-separated list: read, tests"; shift 2 ;;
@@ -112,6 +115,7 @@ while [ $# -gt 0 ]; do
         --effort) effort=${2:-}; [[ $effort =~ ^(low|medium|high|xhigh|max)$ ]] ||
                       die "--effort takes low, medium, high, xhigh or max, not ${effort:-nothing}"; shift 2 ;;
         --model)  model=${2:-};  [ -n "$model" ]  || die "--model takes a model alias or id"; shift 2 ;;
+        --wrote)  wrote=${2:-};  [ -n "$wrote" ]  || die "--wrote takes the family that wrote the diff"; shift 2 ;;
         --minutes) minutes=${2:-}; [[ $minutes =~ ^[1-9][0-9]*$ ]] || die "--minutes takes a whole number of minutes"; shift 2 ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -175,8 +179,13 @@ touches '(^|/)(tests?|spec)/|(^|/)(test_[^/]+|conftest)\.py$|_test\.(py|go|ts|js
 touches '(^|/)(SKILL|AGENTS|CLAUDE)\.md$|(^|/)skills/|(^|/)\.?claude/(commands|agents|output-styles)/|prompt[^/]*\.md$' && process=1 || process=
 touches '(^|/)GLOSSARY(-MAP)?\.md$|(^|/)decisions/' && formats=1 || formats=
 
-harness=$("$skill/../../adapters/runs-on" "$model") || die "adapters/runs-on did not name the base harness of $model"
-[ "$harness" = agy ] && agy=1 || agy=
+[ -z "$model" ] || [ -z "$wrote" ] || die "--wrote picks a model, and --model names one: give one of them"
+on_agy() { # <model>
+    local harness
+    harness=$("$skill/../../adapters/runs-on" "$1") || die "adapters/runs-on did not name the base harness of $1"
+    [ "$harness" = agy ]
+}
+[ -n "$model" ] && on_agy "$model" && agy=1 || agy=
 no_tests="the Tests reviewer does not run on $model: it runs test commands over code it changed, and agy has no rule that holds those to its checkout"
 if [ -z "$reviewers" ]; then
     reviewers=read
@@ -189,6 +198,21 @@ for one in $reviewer_list; do
     case $one in read|tests) ;; *) die "no reviewer named $one: there are read and tests" ;; esac
     if [ "$one" = tests ] && [ -n "$agy" ]; then die "$no_tests; run it on a Claude model, or --reviewers read"; fi
 done
+
+declare -A model_of=([read]=$model [tests]=${model:-opus})
+case " $reviewer_list " in *" read "*)
+    if [ -z "$model" ]; then
+        picked=$("$skill/../pick-model/pick_model.py" review --runs gated --json ${wrote:+--wrote "$wrote"})
+        case $? in
+            0) ;;
+            3) die "no model has quota for the read reviewer until $(jq -r .wait.until <<< "$picked"); --model names one to run anyway" ;;
+            *) die "pick-model named no model for the read reviewer: $(jq -r .refused <<< "$picked")" ;;
+        esac
+        model_of[read]=$(jq -r .model <<< "$picked")
+        echo "review: read runs on $(jq -r '"\(.model), by pick-model'"'"'s rule \(.rule)" + if .instead then ", standing in for \(.instead)" else "" end' <<< "$picked")" >&2
+        on_agy "${model_of[read]}" && agy=1
+    fi ;;
+esac
 
 common=$(git rev-parse --path-format=absolute --git-common-dir) || die "cannot find the git dir of $root"
 common=${common%/.git}
@@ -350,10 +374,10 @@ reviewer() { # <reviewer>
     if [ "$name" = tests ]; then cwd=$checkout; after+=("${runners[@]}"); fi
     # Whoever reads the glossary format runs the half of it that is mechanical.
     if [ -n "$formats" ] && [ "$name" = read ]; then after+=("${linters[@]}"); fi
-    [ -z "$agy" ] || after+=("${agy_reads[@]}")
+    [ "$name" != read ] || [ -z "$agy" ] || after+=("${agy_reads[@]}")
     # A reviewer's calls come seconds apart and it is done in minutes.
     local cmd=(bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range"
-               --model "$model" --effort "$effort" --short-cache --inherit nothing)
+               --model "${model_of[$name]}" --effort "$effort" --short-cache --inherit nothing)
     for pattern in "${before[@]}"; do cmd+=(--command "$pattern"); done
     cmd+=(--writes "$dir")
     for pattern in "${after[@]}"; do cmd+=(--command "$pattern"); done
@@ -370,7 +394,7 @@ reviewer() { # <reviewer>
     return "$rc"
 }
 
-echo "review: $range, ${reviewer_list// /, } on $model at $effort effort; reports in $dir" >&2
+echo "review: $range, $(for one in $reviewer_list; do printf '%s on %s, ' "$one" "${model_of[$one]}"; done)at $effort effort; reports in $dir" >&2
 declare -A pid
 for one in $reviewer_list; do reviewer "$one" & pid[$one]=$!; done
 
@@ -396,5 +420,5 @@ done
 if [ ${#missing[@]} -gt 0 ]; then
     # The merge-base rather than the caller's fixed point, and before HEAD
     # moves: a re-run after a commit lands its report under another range.
-    die "re-run what is missing, before HEAD moves: review $base --reviewers $(IFS=,; echo "${missing[*]}")${spec:+ --spec ${slug:-$spec}} --model $model --effort $effort --minutes $minutes"
+    die "re-run what is missing, before HEAD moves: review $base --reviewers $(IFS=,; echo "${missing[*]}")${spec:+ --spec ${slug:-$spec}}${model:+ --model $model}${wrote:+ --wrote $wrote} --effort $effort --minutes $minutes"
 fi

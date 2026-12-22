@@ -10,7 +10,7 @@ records its arguments, works for a set time and writes the report its prompt nam
 are the user's rulings in `agent/tickets/review-launcher.md`: D113, a review that was killed,
 by kill -9 or a crash, never blocks a later one, and a review that is still running, or anything
 it started, is never disturbed by another; D114 and D115, a reviewer starts from none of the
-caller's setup and runs Opus at the effort the caller gives, `medium` by default; and
+caller's setup and runs at the effort the caller gives, `medium` by default; and
 `agent/tickets/ticket-file-contract.md` P4, that a reviewer's context is the ticket's body with
 every ancestor's, assembled by the one command that assembles a worker's prompt; and
 `agent/tickets/review-says-when-an-axis-died.md`, that a reviewer that died reads
@@ -75,7 +75,18 @@ def repo(tmp_path: Path) -> Path:
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "claude").write_text(FAKE_CLAUDE)
     (tmp_path / "bin" / "claude").chmod(0o755)
+    quota(repo, gemini=97)  # so no check reaches an agy this machine may have
     return repo
+
+
+def quota(repo: Path, gemini: int, claude: int = 10) -> None:
+    """A stand-in `clawd` that says what percent of each subscription's week is used."""
+    said = {"subscriptions": [
+        {"subscription": name, "harness": name.partition("/")[0], "read": "2099-01-01T00:00:00Z", "error": None,
+         "windows": {"week": {"used": used, "resets": "2099-01-02T00:00:00Z"}}}
+        for name, used in (("claude/personal", claude), ("agy/gemini", gemini))]}
+    (repo.parent / "bin" / "clawd").write_text(f"#!/bin/sh\ncat <<'END'\n{json.dumps(said)}\nEND\n")
+    (repo.parent / "bin" / "clawd").chmod(0o755)
 
 
 def spec(repo: Path) -> str:
@@ -89,7 +100,7 @@ def argv_file(repo: Path) -> Path:
 
 def command(repo: Path, secs: int, args: tuple[str, ...], **extra: str) -> dict:
     env = {**os.environ, "PATH": f"{repo.parent / 'bin'}:{os.environ['PATH']}",
-           "FAKE_REVIEW_SECS": str(secs), "FAKE_ARGV": str(argv_file(repo)),
+           "DISPATCH_ACCOUNT": "personal", "FAKE_REVIEW_SECS": str(secs), "FAKE_ARGV": str(argv_file(repo)),
            "MODEL_RUNS_LOG": str(repo.parent / "runs.jsonl"), "XDG_STATE_HOME": str(repo.parent / "state"), **extra}
     return {"args": [str(REVIEW), "main~1", *args], "cwd": repo, "env": env, "text": True}
 
@@ -266,8 +277,8 @@ def test_a_reviewer_starts_from_none_of_the_callers_setup(repo):
     assert set(value(argv, "--tools").split(",")) == {"Read", "Grep", "Glob", "Bash", "Edit", "Write"}
 
 
-def test_every_reviewer_runs_opus_at_medium_effort_unless_told_otherwise(repo):
-    assert run(repo, "--reviewers", "read").returncode == 0
+def test_every_reviewer_runs_the_model_it_is_told_at_medium_effort_unless_told_otherwise(repo):
+    assert run(repo, "--reviewers", "read", "--model", "opus").returncode == 0
     assert (value(launched(repo), "--model"), value(launched(repo), "--effort")) == ("opus", "medium")
     assert Path(f"{argv_file(repo)}.cache").read_text() == "1\n", "a reviewer writes its cache at the 5-minute rate"
     # `run-log`: one line per reviewer, naming it and the spec's ticket where one was given
@@ -559,8 +570,14 @@ def test_with_no_fixed_point_and_nothing_that_leaves_a_diff_the_review_asks_for_
 
 
 def on_gemini(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    """A review on a Gemini model, whose stand-in `agy` asks the hook it was started with about each call in
-    `calls` and reports the end of a turn as agy does."""
+    """A review on a Gemini model."""
+    stand_in_agy(repo)
+    return run(repo, "--model", "gemini-4-neon", *args)
+
+
+def stand_in_agy(repo: Path) -> None:
+    """An `agy` that asks the hook it was started with about each call in `calls` and reports the end of a turn as
+    agy does."""
     agy = FAKE_CLAUDE.replace("prompt=$(cat)", """prompt=$(jq -r .message.content)
 hook=$(jq -r '.[].PreToolUse[0].hooks[0].command' ~/.gemini/config/hooks.json)
 while IFS= read -r call; do sh -c "$hook" <<< "$call"; done < "$FAKE_ARGV.calls" > "$FAKE_ARGV.answers" """).replace(
@@ -571,7 +588,6 @@ while IFS= read -r call; do sh -c "$hook" <<< "$call"; done < "$FAKE_ARGV.calls"
              ("write_file", {"Path": str(repo / "README.md")}), ("run_command", {"CommandLine": "touch x"})]
     Path(f"{argv_file(repo)}.calls").write_text("".join(
         json.dumps({"cwd": "/", "toolCall": {"name": name, "args": args}}) + "\n" for name, args in asked))
-    return run(repo, "--model", "gemini-4-neon", *args)
 
 
 def test_a_gemini_model_reviews_on_agy_into_the_same_report(repo):
@@ -597,6 +613,54 @@ def test_the_tests_reviewer_is_refused_on_a_gemini_model(repo):
     assert unnamed.returncode == 0 and "holds those to its checkout" in unnamed.stderr
     assert unnamed.stdout.split() == [str(review_dir(repo) / "read.md")]
     assert "TEST-SMELLS.md" in (review_dir(repo) / "prompts" / "read.md").read_text()
+
+
+# pick-model-by-the-work: read runs on the family that did not write the branch, tests on Claude
+
+
+def models(repo: Path) -> dict[str, str]:
+    """The model each reviewer ran on, by the runs' log."""
+    logged = [json.loads(line) for line in (repo.parent / "runs.jsonl").read_text().splitlines()]
+    return {one["axis"]: one["model"] for one in logged}
+
+
+def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_claude(repo):
+    stand_in_agy(repo)
+    quota(repo, gemini=10)
+
+    done = run(repo, "--wrote", "claude")
+
+    assert done.returncode == 0, done.stderr
+    assert models(repo) == {"read": "gemini-4-neon", "tests": "opus"}
+    assert done.stdout.split() == [str(review_dir(repo) / name) for name in ("read.md", "tests.md")]
+
+    assert run(repo, "--wrote", "gemini").returncode == 0
+    assert models(repo) == {"read": "claude-opus-5-6", "tests": "opus"}
+
+
+def test_where_the_better_reviewer_has_no_quota_the_review_says_which_it_stands_in_for(repo):
+    done = run(repo, "--reviewers", "read", "--wrote", "claude")
+
+    assert done.returncode == 0, done.stderr
+    assert models(repo) == {"read": "claude-opus-5-6"}
+    assert "standing in for gemini-4-neon" in done.stderr
+
+
+def test_with_both_families_full_no_reviewer_starts_and_the_reset_is_named(repo):
+    stand_in_agy(repo)
+    quota(repo, gemini=97, claude=97)
+
+    done = run(repo)
+
+    assert done.returncode == 1 and "until 2099-01-02T00:00:00Z" in done.stderr
+    assert not argv_file(repo).exists()
+
+
+def test_a_rerun_picks_its_reader_as_the_review_did(repo):
+    done = run(repo, "--reviewers", "read", "--wrote", "gemini", FAKE_NO_REPORT="1")
+
+    rerun = done.stderr.strip().splitlines()[-1]
+    assert "--wrote gemini" in rerun and "--model" not in rerun
 
 
 if __name__ == "__main__":
