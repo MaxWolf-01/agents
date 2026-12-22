@@ -3,6 +3,8 @@ source = mx
 patch = subprocess, execv
 parallel = true
 branch = true
+# coverage's default core on Python 3.14, sysmon, takes a lock in Python code that a signal handler which raises, as mq's does, can leave held: the process then waits on it for good.
+core = ctrace
 
 [report]
 omit =
