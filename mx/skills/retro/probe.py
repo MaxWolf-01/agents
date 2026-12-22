@@ -54,7 +54,8 @@ from pathlib import Path
 
 import tyro
 
-MUTATE = Path(__file__).resolve().parent / "mutate"
+SKILLS = Path(__file__).resolve().parent.parent
+MUTATE = ("retro/mutate", "code-review/link-installs")  # the second is called by the first, from there
 PROBES = Path("lens-pass/probes")
 VERDICTS = "verdicts.txt"
 SPENT = "seconds-spent"  # beside the groups: how long each group that ran took, a line each
@@ -118,10 +119,12 @@ def run_group(repo: Path, group: Path) -> str:
         (given / "group").mkdir()
         for name in patches:
             shutil.copy(group / name, given / "group" / name)
-        shutil.copy(MUTATE, given / "mutate")
+        for script in MUTATE:
+            (given / script).parent.mkdir()
+            shutil.copy(SKILLS / script, given / script)
         logs = [f"{patches[0]}.baseline.log", *(f"{p}.log" for p in patches)]
         out, code = piped([*scope(seconds), *sandbox(given, repo), "bash", "-c", RECORD, "record",
-                           "/given/mutate", "--jobs", str(jobs), "--timeout", str(RUN_TIMEOUT),
+                           f"/given/{MUTATE[0]}", "--jobs", str(jobs), "--timeout", str(RUN_TIMEOUT),
                            *(f"/tmp/group/{p}" for p in patches), "--",
                            "make", "-s", "test-contained", "JOBS=1", f"TESTS={' '.join(tests)}"],
                           (len(logs) + 1) * (LOG_BYTES + 4096) + 10240)

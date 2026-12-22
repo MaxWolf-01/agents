@@ -1170,6 +1170,8 @@ def test_a_gated_workflow_retro_counts_the_merges_into_the_agents_repos_trunk_al
     retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST, after_merges=3)
 
     assert last_started(tmp_path, "agents").endswith(f"; due: 3 merges into its trunks since {retro_run.stamp(SINCE)}")
+    [run] = (tmp_path / "data/agents/runs").iterdir()
+    assert json.loads((run / "run.json").read_text())["code"] == {"agents": str(repo)}, "probe.py runs the code the lens pass reads alone"
     assert last_logged(tmp_path).startswith("committed ")
 
 
