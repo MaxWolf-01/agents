@@ -1527,7 +1527,6 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
     assert {"removed warm-build", "removed warm-suite"} <= set(cleaned.stdout.splitlines()), cleaned.stdout
     left = sorted(p.name for p in (toy.parent / "jobs").iterdir())
     assert left == ["elsewhere", "warm-more"]
-    assert not list(tmux_dir(toy).glob("dispatch-*")), "the ticket's own tmux server went with it"
     sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"],
                               capture_output=True, text=True, env=env).stdout.split()
     assert sorted(s for s in sessions if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
@@ -3398,19 +3397,30 @@ def test_push_runs_no_pre_push_hook_of_the_repo_it_pushes_from(toy: Path, staged
     assert not ran.exists(), "dispatch push ran the repo's pre-push hook"
 
 
+def really_run(toy: Path, staged: Path, claude: str) -> dict[str, str]:
+    """The environment of a spawn that runs the shipped runner in place of the stub, on the `claude` given, which
+    `environment` does not write over. The runner signals `ran` past its status line as the stub does."""
+    (staged.parent / "run-worker.sh").write_text(
+        (SKILL / "run-worker.sh").read_text() + 'tmux -S "$JOB_TMUX_SOCKET" wait-for -S ran\n')
+    (toy.parent / "real").mkdir()
+    (toy.parent / "real" / "claude").write_text(claude)
+    (toy.parent / "real" / "claude").chmod(0o755)
+    env = environment(toy)
+    return {**env, "PATH": f"{toy.parent / 'real'}:{env['PATH']}"}
+
+
 @pytest.mark.full_path
 def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path, staged: Path) -> None:
     """A worker's `tmux kill-server` once took down its host's default server and every worker on it.
     The one here names no socket, and runs from the real runner's `claude`; its own session, another
     worker's and the job it started where `job` is told to stay up, on the server the user attaches to."""
-    shutil.copy(SKILL / "run-worker.sh", staged.parent / "run-worker.sh")
     run(toy, "claim", "warm-preset")
-    env = environment(toy)
     killed = toy.parent / "killed"
-    (toy.parent / "bin" / "claude").write_text(
-        f'#!/bin/sh\ncase " $* " in *" -p "*) \n'
+    env = really_run(
+        toy, staged, f'#!/bin/sh\ncase " $* " in *" -p "*) \n'
         '  tmux -S "$JOB_TMUX_SOCKET" new-session -d -s job-build "sleep 600"\n'
         f'  tmux new-session -d -s its-own "sleep 600"; tmux kill-server; echo $? >> "{killed}"\n'
+        '  tmux new-session -d -s left-behind "sleep 600"\n'
         '  echo \'{"type": "result", "subtype": "success"}\' ;; esac\n')
     subprocess.run(["tmux", "new-session", "-d", "-s", "another-worker", "sleep 600"], env=env, check=True)
     assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
@@ -3419,6 +3429,9 @@ def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path
     assert killed.read_text().split()[0] == "0", "the worker's kill-server found a server to kill"
     sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env)
     assert sorted(sessions.stdout.split()) == ["another-worker", "dispatch-lamp-warm-preset", "job-build"], sessions.stderr
+    (own,) = tmux_dir(toy).glob("dispatch-*")
+    left = subprocess.run(["tmux", "list-sessions"], capture_output=True, text=True, env={**env, "TMUX_TMPDIR": str(own)})
+    assert left.returncode == 1, "the worker's own server went with its run: " + left.stdout
 
 
 @pytest.mark.full_path
@@ -3426,21 +3439,16 @@ def test_a_resume_continues_the_conversation_of_a_run_whose_runner_died_without_
         toy: Path, staged: Path) -> None:
     """A killed tmux server took four workers' runners with it, and each conversation had to be
     continued by hand from its transcript's file name."""
-    shutil.copy(SKILL / "run-worker.sh", staged.parent / "run-worker.sh")
     run(toy, "claim", "warm-preset")
-    env = environment(toy)
     calls = toy.parent / "calls"
-    (toy.parent / "bin" / "claude").write_text(
-        '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do case $1 in\n'
-        f'  --session-id) echo "started $2" >> "{calls}"; exec sleep 600 ;;\n'
+    env = really_run(
+        toy, staged, '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do case $1 in\n'
+        f'  --session-id) echo "started $2" >> "{calls}"; tmux -S "$JOB_TMUX_SOCKET" wait-for -S ran; exec sleep 600 ;;\n'
         f'  --resume) echo "resumed $2" >> "{calls}"\n'
         '            echo \'{"type": "result", "subtype": "success"}\'; exit 0 ;;\n'
         'esac; shift; done\n')
     assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
-    for _ in range(60):
-        if calls.exists():
-            break
-        time.sleep(0.5)
+    ended(toy, lambda: calls.exists() or None)
     runner = subprocess.run(["pgrep", "-f", f"^bash {toy.parent}.*/run-worker.sh "], capture_output=True, text=True, check=True)
     os.killpg(int(runner.stdout.split()[0]), signal.SIGKILL)  # the worker in it, as the killed server took both
     assert " gone  " in dispatched(toy, staged, env, "ctl", "probe").stdout
