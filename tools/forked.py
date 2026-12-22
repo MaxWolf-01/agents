@@ -14,8 +14,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 import traceback
 import types
 import warnings
@@ -82,7 +80,6 @@ def become(script: types.CodeType, args: list[str], cwd: Path | None, env: Mappi
         os.environ.update(env)
         if cwd is not None:
             os.chdir(cwd)
-        time.tzset()
         sys.argv = args
         main = types.ModuleType("__main__")
         main.__file__ = args[0]
@@ -96,13 +93,5 @@ def become(script: types.CodeType, args: list[str], cwd: Path | None, env: Mappi
     except BaseException:
         traceback.print_exc()
     finally:
-        for thread in threading.enumerate():
-            # The threads the script started; those the fork left behind in the parent are gone from here.
-            if thread is not threading.current_thread() and not thread.daemon:
-                thread.join()
-        for stream in (sys.stdout, sys.stderr):
-            try:
-                stream.flush()
-            except OSError:
-                code = 120  # as the interpreter exits where its last flush fails
+        sys.stdout.flush()
         os._exit(code & 0xFF)

@@ -3,8 +3,8 @@
 #
 # Runs <command> with its whole output appended to <log> and prints a few lines of its own, shaped for
 # an agent reading them. Stages may run at once on one <log>: until <command> ends, its output is in
-# <log>.<name>, and then goes into <log> in one piece. A pass prints `<name>: ` and the output's last line. A failure prints where
-# the output is, then one `ERROR <test> - <reason>` line per failure, which `sed -nE <sed script>`
+# <log>.<name>, and then goes into <log> in one piece. A pass prints `<name>: ` and the output's last
+# line. A failure prints where the output is, then one `ERROR <test> - <reason>` line per failure, which `sed -nE <sed script>`
 # makes from the output, or a single ERROR line naming <name> when the script makes none. Exits with
 # the command's status. --passing names one more exit status that counts as a pass, and exits 0 on it.
 set -u

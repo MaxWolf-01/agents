@@ -9,28 +9,24 @@ import pytest
 import forked
 
 SCRIPT = """#!/usr/bin/env python3
-import dataclasses, os, subprocess, sys, threading, time
+import dataclasses, os, subprocess, sys
 
 @dataclasses.dataclass
 class Named:
     at: "str"
-
-def later():
-    time.sleep(0.1)
-    print("a thread the script never joined")
 
 if __name__ == "__main__":
     print(Named(os.getcwd()), sys.argv, os.environ.get("LAMP"), "HOME" in os.environ, sys.stdin.read())
     print("aside", file=sys.stderr)
     subprocess.run(["echo", "a child"])
     ENDS = {"runs off its end": lambda: None, "a status": lambda: sys.exit(3), "a sentence": lambda: sys.exit("no lamp"),
-            "an error": lambda: 1 / 0, "a signal": lambda: os.kill(os.getpid(), 9), "a thread": threading.Thread(target=later).start}
+            "an error": lambda: 1 / 0, "a signal": lambda: os.kill(os.getpid(), 9)}
     sys.stdout.flush()
     ENDS[sys.argv[1]]()
 """
 
 
-@pytest.mark.parametrize("end", ["runs off its end", "a status", "a sentence", "an error", "a signal", "a thread"])
+@pytest.mark.parametrize("end", ["runs off its end", "a status", "a sentence", "an error", "a signal"])
 def test_a_script_on_a_fork_says_and_exits_as_one_started_by_its_path(tmp_path: Path, end: str) -> None:
     script = tmp_path / "lamp.py"
     script.write_text(SCRIPT)
