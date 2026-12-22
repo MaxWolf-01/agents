@@ -496,6 +496,22 @@ def test_no_stage_after_collect_may_run_a_command_but_gits_reads_or_ask_anyone(t
         assert {f"CLAUDE_CODE_SUBAGENT_MODEL={stage.model}", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0"} <= set(env), stage.name
 
 
+def test_the_lens_pass_alone_may_run_the_probes_and_on_its_own_run_directory_alone(tmp_path: Path, stub: Path, repo: Path) -> None:
+    run = retro(tmp_path, repo, FIRST, SINCE)
+    command = f"{retro_run.PROBE} {run}"
+    for stage in retro_run.WORKFLOW.stages[1:]:
+        args = (stub / f"{stage.name.replace('-', ' ')}.argv").read_text().splitlines()
+        denied = args[args.index("--disallowedTools") + 1:args.index("--allowedTools")]
+        allowed = args[args.index("--allowedTools") + 1:args.index("--tools")]
+        assert refused(command, allowed, denied) == (stage.name != "lens-pass"), stage.name
+        assert refused(f"{retro_run.PROBE} {tmp_path}", allowed, denied), stage.name
+        assert refused(f"{command}; rm -rf {run}", allowed, denied), stage.name
+    assert command in (run / "prompts/lens-pass.md").read_text(), "its prompt names the command its rule allows"
+    limit = f"BASH_DEFAULT_TIMEOUT_MS={retro_run.STAGE_TIMEOUT * 1000}"
+    assert limit in (stub / "lens pass.env").read_text().splitlines(), "the probes take an hour and more, which is cut off otherwise"
+    assert json.loads((run / "run.json").read_text())["code"] == {"agents": str(repo)}, "what probe.py may run"
+
+
 def test_read_fresh_sees_no_earlier_report_and_the_later_stages_read_the_last_three_from_git_history(
         tmp_path: Path, stub: Path, repo: Path) -> None:
     runs = [retro(tmp_path, repo, FIRST, SINCE)] + [retro(tmp_path, repo, FIRST + n * WEEK) for n in (1, 2, 3)]

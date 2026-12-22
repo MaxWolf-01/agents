@@ -56,6 +56,29 @@ Code, comments, docs, config, tests and tooling grown past what they earn: dead 
 
 What the suite holds the code to, against the three jobs a test does in `{{skills}}/testing/SKILL.md`: behaviour the period's commits changed that no test reaches; a test doing none of the jobs, or pinned to internals so a refactor breaks it; an oracle recomputed the way the code computes it; a suite slow or flaky enough that its failures stop being read, which fix commits to tests and reruns in the git records show.
 
+Beside reading, it probes the suite: it writes probes, runs them with `{{probe}}`, and reads each verdict against the code.
+The heads of `{{skills}}/retro/probe.py` and `{{skills}}/retro/mutate` say how a probe is laid out, what a patch may look like and what the verdicts mean; `<repo>` is the name `git/` gives it.
+An hour of runs is what the pass has, so the probes go where the period's commits touched most and a defect would cost most, and tests that take minutes get few of them.
+Every group's baseline has to pass before its other verdicts mean anything.
+
+**Mutations.** For each module picked, a group whose `tests` are the test files that reach it, and about ten patches, each one change to a behaviour a caller relies on: a condition or half of one, a boundary, a dropped step, the wrong one of two values, an error swallowed.
+Wording is left alone.
+A survivor counts once you can name a caller's input that tells the mutant apart and have looked for a test outside the group that pins it; the rest are equivalent, or the group named too few tests.
+
+**The property hunt.** Infer from names, types, docs and callers what a function should always hold: a round trip, an invariant, an order that should not matter, two ways to one answer, no crash on a valid input.
+Take only a property the code or its callers claim, and generate only inputs a caller can pass.
+Each is a patch that appends a property test to a test file already there, in the property-testing library the suite has, so `killed` means an input broke it and the log holds the input, and `survived` that none was found.
+Then doubt each break: can that input reach the code, does the code claim the property, would its maintainer call this intended?
+One that stands is written again as a plain test of that one input, in a new group, and is a finding only when that run fails too.
+
+`tests.md` carries, after its candidates:
+
+- **Survivors**, by module: each survivor that counts, its path and line, the change, the caller's input it would get wrong, and the test file that would pin it.
+A module's survivors make one candidate at most, where the behaviour matters enough to pin.
+- **Broken properties**, the surest first: the property and where the code claims it, the input, what came back, and the log of the plain test that reproduces it.
+Each is a candidate too.
+- **Not run**: each module picked or touched whose tests could not be run, with why: a repo with no `test-contained` target, a baseline that failed, checks marked for tmux, a browser or the user's systemd, which that target leaves out, by file; and what the hour did not reach.
+
 ### footguns
 
 Both sides. A pattern that makes a bug easy: a call whose misuse looks like its use, a default that surprises, state shared where nobody expects it, two ways to do one thing that drift apart. And the obvious way to do things (where a thing goes, how a service or a script is added, which command runs the checks) should be said by the environment, the repo, the code or the infra: a lint rule, a fixed place for each kind of thing, a script or a Makefile target. A choice the environment leaves to the memory of whoever wrote it is a candidate, and its proposal is what in the environment would say it.
