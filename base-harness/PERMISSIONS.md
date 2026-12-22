@@ -30,7 +30,7 @@ The same assistant in the middle of an answer, or a minute before its morning ma
 A question costs max his attention, so it is for what no check can settle:
 
 - a loss nobody can make good: the only copy of something, money, the way into a machine;
-- what speaks for him: to other people, to the public, or on the trunk and in what his colleagues build on;
+- what speaks for him: to other people, to the public, in what his colleagues build on, and in a merge into a trunk, however easily it is reverted;
 - who may do what: access, accounts, keys, a check switched off, these permissions;
 - what he wants, where the work forks and his words do not say.
 
