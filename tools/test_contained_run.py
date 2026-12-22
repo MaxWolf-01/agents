@@ -131,7 +131,7 @@ def test_a_run_is_given_no_user_bus_and_signs_no_commit(tmp_path: Path) -> None:
     (tmp_path / "gitconfig").write_text("[commit]\n\tgpgsign = true\n")
 
     subprocess.run(full_path_run(tmp_path, tmp_path / "test_bus.py"), cwd=ROOT, capture_output=True, timeout=300,
-                   env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/the/callers/bus",
-                        "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig")})
+                   env={**{key: value for key, value in os.environ.items() if not key.startswith("GIT_CONFIG")},  # an outer contained run's
+                        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/the/callers/bus", "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig")})
 
     assert seen.read_text() == "unix:path=/dev/null [] signs=false"

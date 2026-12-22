@@ -5,8 +5,8 @@
 """Checks for `dispatch ps`, `attach` and `peek`, and the host-side reader under them. Run: pytest test_dispatch_ps.py
 
 The seam is the scripts as subprocesses, and beside it `dispatch.backoff` and `dispatch.Clock` called
-directly, for the wait a follow chooses and the clock every other check stands in for. The scripts run over scratch dirs laid out as `dispatch-ctl` leaves them, in
-a HOME of the check's own and on a tmux server of its own. The adapters are a `hosts` and an
+directly, for the wait a follow chooses and the clock every other check stands in for. The scripts
+run over scratch dirs laid out as `dispatch-ctl` leaves them, in a HOME of the check's own and on a tmux server of its own. The adapters are a `hosts` and an
 `ssh` of the check's own on PATH, which is how the real ones arrive too; a host the check's ssh has
 no answer for is a host that is off. The oracle is `dispatch-ctl`'s probe contract (a status file
 is a finished run, a live runner process a running one, neither is `gone`), and
