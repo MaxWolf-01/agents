@@ -1,3 +1,9 @@
+## 1.0.188
+
+- mq moves a branch and its checkouts as one step
+  mq moved the target branch first and the checkouts that have it out after it. Between the two a checkout sat on the new tip with the old index, and a plain `git commit` there undid the merge without a word: 1 merge of 6 under steady commits on v1.0.186. The new module move_branch.py takes git's index.lock in each of those checkouts first, finds what is in the way, moves the branch, then brings the checkouts along, with ending signals held back meanwhile. A commit at that moment fails on the lock and works when run again. A lock another git holds for more than ten seconds refuses the request, the target unchanged.
+- Hub tab staging test holds under load
+
 ## 1.0.187
 
 - The design maxims steer the code agents write
