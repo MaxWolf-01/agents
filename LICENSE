@@ -89,68 +89,13 @@ is furnished to do so, subject to the following conditions:
 
 ---
 
-The parts named below come from other projects and stay under the licences given here.
-The fonts in `mx/skills/show/fonts/` and `docs/figures/story/fonts/` are under the SIL Open Font License 1.1, whose text sits beside them.
+Parts taken from other projects keep their licences.
+The fonts are under the SIL Open Font License 1.1, whose text sits beside them.
+Some skills under `mx/skills/` contain text from these projects, under the MIT License below:
 
----
-
-`mx/skills/benchmark-checklist` and `mx/skills/attack-the-premise` are adapted from pstack (https://github.com/cursor/plugins/tree/main/pstack):
-
-MIT License
-
-Copyright (c) 2026 Lauren Tan
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----
-
-Many skills under `mx/skills/` are adapted from Matt Pocock's skills (https://github.com/mattpocock/skills); `.claude/skills/upstream-sync/SKILL.md` lists which:
-
-MIT License
-
-Copyright (c) 2026 Matt Pocock
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----
-
-`mx/skills/gh-stack` is copied from gh-stack (https://github.com/github/gh-stack) and edited:
-
-MIT License
-
-Copyright GitHub, Inc.
+- https://github.com/mattpocock/skills, Copyright (c) 2026 Matt Pocock
+- https://github.com/cursor/plugins/tree/main/pstack, Copyright (c) 2026 Lauren Tan
+- https://github.com/github/gh-stack, Copyright GitHub, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
