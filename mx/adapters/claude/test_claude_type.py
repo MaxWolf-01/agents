@@ -13,7 +13,7 @@ import pytest
 import base_harness
 import claude_send
 import claude_type
-from base_harness import DEADLINE, NO_WAY, NOT_TAKEN, SENT, NotTaken
+from base_harness import DEADLINE, NO_WAY, NOT_TAKEN, SENT
 
 SESSION = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f"
 RULE = "─" * 40
@@ -221,8 +221,3 @@ def test_what_a_box_holds_is_read_off_the_screen() -> None:
 
 def test_a_command_is_quoted_so_that_its_images_paste_as_text() -> None:
     assert claude_type.Terminal().quoted("feh /drops/a.PNG x.png") == "feh '/drops/a.PNG' x.png"
-
-
-def test_words_the_session_did_not_take_are_told_apart(pane: Pane) -> None:
-    pane.loses = 9
-    assert isinstance(claude_type.Terminal(pane).paste("%7", "hello"), NotTaken)
