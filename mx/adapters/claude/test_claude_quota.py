@@ -58,6 +58,9 @@ def week(org: str = "org-1", five_hour: dict | None = None) -> dict:
     return {"used": 32.5, "resets_at": "2026-10-16T05:00:00Z", "five_hour": five_hour, "org": org}
 
 
+FIVE_HOUR = {"used": 7.0, "resets_at": "2026-10-14T22:10:00Z"}
+
+
 def used(plan: base_harness.Plan) -> dict[str, float]:
     return {limit.id: limit.used for limit in plan.limits}
 
@@ -84,28 +87,41 @@ def test_a_tokens_week_stands_before_the_logins_and_the_login_adds_the_rest(home
 
 def test_a_token_that_says_its_five_hour_window_needs_no_login_for_it(home: Path) -> None:
     (home / ".claude").mkdir()
-    [plan] = plans(lambda account: week(five_hour={"used": 7.0, "resets_at": "2026-10-14T22:10:00Z"}))
+    [plan] = plans(lambda account: week(five_hour=FIVE_HOUR))
     assert [(limit.window, limit.used, limit.resets_at) for limit in plan.limits] == [("week", 32.5, WEEK_END), ("5h", 7.0, 1792015800)]
     assert plan.error == ""
     (home / ".claude").rmdir()
     login(home)
-    [plan] = plans(lambda account: week(five_hour={"used": 7.0, "resets_at": "2026-10-14T22:10:00Z"}))
-    assert used(plan)["five_hour"] == 7.0
+    [plan] = plans(lambda account: week(five_hour=FIVE_HOUR))
+    assert [(limit.id, limit.used) for limit in plan.limits][:3] == [("seven_day", 32.5), ("five_hour", 7.0), ("seven_day_opus", 55.0)]
+
+
+def test_a_tokens_five_hour_window_that_could_not_be_read_leaves_its_week_and_says_why(home: Path) -> None:
+    (home / ".claude").mkdir()
+    [plan] = plans(lambda account: week(five_hour={"unread": "its headers do not parse"}))
+    assert (used(plan), plan.error) == ({"seven_day": 32.5}, "its headers do not parse")
+
+
+def test_a_window_nothing_was_used_of_is_listed_with_no_reset(home: Path) -> None:
+    login(home)
+    (home / "api" / "oauth" / "usage").write_text(json.dumps({"five_hour": {"utilization": 0.0, "resets_at": None}, "seven_day": None}))
+    [plan] = plans()
+    assert [(limit.window, limit.used, limit.resets_at) for limit in plan.limits] == [("5h", 0, None)]
 
 
 def test_a_login_of_another_account_lends_the_token_nothing(home: Path) -> None:
     login(home)
-    [plan] = plans(lambda account: week("org-2"))
-    assert used(plan) == {"seven_day": 32.5}
+    [plan] = plans(lambda account: week("org-2", FIVE_HOUR))
+    assert used(plan) == {"seven_day": 32.5, "five_hour": 7.0}
     assert "another account's" in plan.note
 
 
-def test_a_token_whose_profile_holds_no_login_or_a_refused_one_reports_its_week_alone(home: Path) -> None:
+def test_a_token_whose_profile_holds_no_login_or_a_refused_one_reports_its_windows_alone(home: Path) -> None:
     login(home)
     (home / "api" / "oauth" / "usage").unlink()
     (home / ".claude-work").mkdir()
-    personal, work = plans(lambda account: week())
-    assert used(personal) == used(work) == {"seven_day": 32.5}
+    personal, work = plans(lambda account: week(five_hour=FIVE_HOUR))
+    assert used(personal) == used(work) == {"seven_day": 32.5, "five_hour": 7.0}
     assert ("refused its login" in personal.note, "no login here" in work.note) == (True, True)
 
 

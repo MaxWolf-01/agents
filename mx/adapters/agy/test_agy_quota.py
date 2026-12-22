@@ -2,11 +2,12 @@
 one did, signed in (`fixtures/README.md`). Run: make test, or pytest on this file."""
 
 import json
+import time
 from pathlib import Path
 
 import pytest
 
-import base_harness  # first, since the adapters import from it
+import base_harness
 import agy_quota
 
 RECORDED = (Path(__file__).resolve().parent / "fixtures" / "usage.json").read_text()
@@ -41,9 +42,12 @@ def recorded(**fields: object) -> dict:
 
 
 def test_each_group_of_models_is_a_plan_with_its_two_windows_and_one_nothing_was_used_of_has_no_reset(home: Path) -> None:
-    assert [(plan.account, plan.error, [(limit.window, limit.used, limit.resets_at) for limit in plan.limits]) for plan in answers(home, RECORDED + "\n")] == [
-        ("gemini", "", [("5h", 36.23, 1797913061), ("week", 11.79, 1798238596)]),
-        ("3p", "", [("5h", 0, None), ("week", 0, None)])]
+    before = time.time()
+    plans = answers(home, RECORDED + "\n")
+    assert [(plan.account, plan.error, [(limit.window, limit.models, limit.used, limit.resets_at) for limit in plan.limits]) for plan in plans] == [
+        ("gemini", "", [("5h", "", 36.23, 1797913061), ("week", "", 11.79, 1798238596)]),
+        ("3p", "", [("5h", "", 0, None), ("week", "", 0, None)])]
+    assert all(before <= plan.read <= time.time() for plan in plans)
 
 
 def test_a_window_whose_share_agy_leaves_out_is_named_and_the_rest_of_its_plan_stands(home: Path) -> None:
@@ -53,14 +57,15 @@ def test_a_window_whose_share_agy_leaves_out_is_named_and_the_rest_of_its_plan_s
 
 
 def test_a_window_agy_has_turned_off_is_one_the_plan_does_not_have(home: Path) -> None:
-    gemini, _ = answers(home, json.dumps(recorded(disabled=True)) + "\n")
+    gemini, _ = answers(home, json.dumps(recorded(disabled=True, remaining_fraction=None)) + "\n")
     assert ([limit.window for limit in gemini.limits], gemini.error) == (["5h"], "")
 
 
-def test_a_group_of_models_agy_leaves_out_is_never_an_unused_one(home: Path) -> None:
+def test_a_group_of_models_agy_leaves_out_is_never_an_unused_one_and_a_new_one_is_listed(home: Path) -> None:
     answer = json.loads(RECORDED)
-    del answer["command"]["data"]["groups"][1]
-    gemini, other = answers(home, json.dumps(answer) + "\n")
+    answer["command"]["data"]["groups"][1] = {"name": "New", "buckets": [{"id": "new-5h", "window": "5h", "remaining_fraction": 0.5}]}
+    gemini, other, new = answers(home, json.dumps(answer) + "\n")
+    assert (new.account, [limit.used for limit in new.limits]) == ("new", [50])
     assert (gemini.error, other.account, other.limits, other.error) == ("", "3p", (), "agy says nothing of these models' limits")
 
 

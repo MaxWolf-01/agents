@@ -15,7 +15,7 @@ class Plan:
     """What an account is subscribed to, and how much of it is used. A limit it does not list, with no `error`, is one
     it does not have."""
 
-    account: str  # as the user names it; where the base harness has no accounts, the models the plan is for
+    account: str  # as the user names it; where the base harness has no accounts, its name for the models the plan is for
     tier: str = ""  # which plan it is; empty where nothing says
     limits: tuple[Limit, ...] = ()
     credit: dict[str, tuple[float, float]] = field(default_factory=dict)  # dollars left and granted, by the limit's id
@@ -32,6 +32,6 @@ def plans(week_of: Callable[[str], dict | None]) -> list[tuple[str, Plan]]:
     """Every plan of every base harness on this host, each with its base harness's name.
 
     `week_of` reads the week of an account the caller holds a token of: its percent `used`, when it `resets_at` (ISO),
-    `five_hour`, the same two of its 5-hour window, None where the account has none, and the `org` the token belongs to;
-    or None where the caller holds none. It raises Unread where it cannot."""
+    `five_hour`, the same two of its 5-hour window, or why it is `unread`, None where the account has none, and the
+    `org` the token belongs to; or None where the caller holds none. It raises Unread where it cannot."""
     return [(adapter.name, plan) for adapter in implementing("quota") for plan in adapter.plans(week_of)]

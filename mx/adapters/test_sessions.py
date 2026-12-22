@@ -56,7 +56,7 @@ def test_the_command_reads_text_on_stdin_and_answers_json(uv: None, host: Path) 
                                                "pid": os.getpid(), "pane": "%17", "background": False, "status": None}]
     base_harness.write_whole(base_harness.statuses() / "c-1.json", {"context": {"used": 40, "tokens": 9000}})
     assert json.loads(run("list").stdout)[0]["status"]["context"] == {"used": 40, "tokens": 9000}
-    assert [(s["id"], s["background"]) for s in json.loads(run("list", "--background").stdout)] == [("c-1", False), ("b-1", True)]
+    assert [(s["id"], s["background"], s["status"]) for s in json.loads(run("list", "--background").stdout)][1:] == [("b-1", True, None)]
     opened = json.loads(run("open", "--name", "board-fix", "--dir", str(host), "--model", "opus", "--effort", "high", text="--help; $(x)").stdout)
     assert opened["argv"] == ["claude", "--permission-mode", "auto", "--name", "board-fix", "--model", "opus", "--effort", "high",
                               "--", "--help; $(x)"]

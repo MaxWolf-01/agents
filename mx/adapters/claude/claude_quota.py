@@ -6,6 +6,7 @@ import os
 import re
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -38,8 +39,13 @@ def plan(home: Path, account: str, week_of: Callable[[str], dict | None]) -> Pla
         return Plan(account, error=str(e))
     if week is None:
         return oauth and of_login(account, oauth)
-    windows = {"seven_day": week, "five_hour": week["five_hour"]}
-    limits = tuple(limit(key, one["used"], one["resets_at"]) for key, one in windows.items() if one)
+    five_hour = week["five_hour"] or {}
+    return replace(of_token(account, oauth, week, five_hour), error=five_hour.get("unread", ""))
+
+
+def of_token(account: str, oauth: dict | None, week: dict, five_hour: dict) -> Plan:
+    windows = {"seven_day": week, "five_hour": five_hour}
+    limits = tuple(limit(key, one["used"], one["resets_at"]) for key, one in windows.items() if "used" in one)
     if oauth is None:
         return Plan(account, limits=limits, note="no login here to read its other buckets from")
     try:
@@ -75,8 +81,10 @@ def ask(what: str, oauth: dict) -> dict:
 
 
 def filled(usage: dict) -> dict[str, dict]:
-    """The buckets the endpoint's reply fills in, so one Anthropic adds later shows up under its own name."""
-    return {key: b for key, b in usage.items() if isinstance(b, dict) and b.get("utilization") is not None and b.get("resets_at") is not None}
+    """The buckets the endpoint's reply fills in, so one Anthropic adds later shows up under its own name. A window on
+    all of the plan's models needs no reset, since nothing may have been used of it yet."""
+    return {key: b for key, b in usage.items() if isinstance(b, dict) and b.get("utilization") is not None
+            and (b.get("resets_at") is not None or key in ("seven_day", "five_hour"))}
 
 
 def of(usage: dict[str, dict]) -> tuple[Limit, ...]:
@@ -87,8 +95,8 @@ def credit(usage: dict[str, dict]) -> dict[str, tuple[float, float]]:
     return {key: (b["remaining_dollars"], b.get("limit_dollars") or 0) for key, b in usage.items() if b.get("remaining_dollars") is not None}
 
 
-def limit(key: str, used: float, resets_at: str) -> Limit:
+def limit(key: str, used: float, resets_at: str | None) -> Limit:
     """Its reset is rounded to the minute it jitters around (04:59:59.85, then 05:00:00.24)."""
     window, seconds, models = BUCKETS.get(key, (key, 0, ""))
-    at = datetime.fromisoformat(re.sub(r"\.[0-9]+", "", resets_at)).timestamp()
-    return Limit(key, window, seconds, used, (at + 30) // 60 * 60, models)
+    at = resets_at and (datetime.fromisoformat(re.sub(r"\.[0-9]+", "", resets_at)).timestamp() + 30) // 60 * 60
+    return Limit(key, window, seconds, used, at, models)

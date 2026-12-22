@@ -16,7 +16,8 @@ USAGE_WITHIN = 60  # seconds; on 1.5.27 it took 4 to 10 (google-antigravity/anti
 
 
 def plans(week_of: Callable[[str], dict | None]) -> list[Plan]:
-    """None on a host agy was never used on. Each is named by what its limits' ids open with."""
+    """One for each group of models, named by what its limits' ids open with; an empty list on a host agy was never used
+    on."""
     if not (agy_directory() / "brain").is_dir():  # agy's first conversation makes it; the directory itself holds settings an install writes
         return []
     try:
@@ -43,12 +44,15 @@ def reported() -> dict[str, list[dict]]:
     if answer["status"] != "SUCCESS":
         raise Unread(f"`agy usage` answered {answer['status']}")
     groups: dict[str, list[dict]] = {}
-    for bucket in (bucket for group in answer["command"]["data"]["groups"] for bucket in group["buckets"]):
-        groups.setdefault(bucket["id"].rpartition("-")[0], []).append(bucket)
+    for group in answer["command"]["data"]["groups"]:
+        for bucket in group["buckets"]:
+            groups.setdefault(bucket["id"].rpartition("-")[0], []).append(bucket)
     return groups
 
 
 def plan(name: str, buckets: list[dict]) -> Plan:
+    if not buckets:
+        return Plan(name, error="agy says nothing of these models' limits")
     unsaid = [b["id"] for b in buckets if b.get("remaining_fraction") is None and not b.get("disabled")]
-    why = f"agy says no share used of {', '.join(unsaid)}" if unsaid else "" if buckets else "agy says nothing of these models' limits"
-    return Plan(name, limits=tuple(replace(limit, models="") for limit in limits(buckets)), error=why)
+    return Plan(name, limits=tuple(replace(limit, models="") for limit in limits(buckets)),
+                error=f"agy says no share used of {', '.join(unsaid)}" if unsaid else "")
