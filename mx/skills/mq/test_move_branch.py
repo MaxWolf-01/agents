@@ -94,14 +94,15 @@ def test_a_move_ended_as_the_branch_moves_has_brought_the_checkout_along(repo: P
     assert locks(repo) == []
 
 
-def test_a_move_signalled_while_it_holds_the_locks_leaves_none_and_brings_the_checkout_along(repo: Path) -> None:
+def test_a_move_signalled_as_it_takes_the_locks_leaves_none(repo: Path) -> None:
+    """A checkout with no index has git write an empty one into the lock, and git runs this hook once an index is written."""
     old, new = tips(repo)
-    as_the_locked_index_is_refreshed(repo, "kill -TERM -- -$(ps -o pgid= -p $$ | tr -d ' ')")
+    (repo / ".git/index").unlink()
+    script(repo, "post-index-change", "kill -TERM -- -$(ps -o pgid= -p $$ | tr -d ' ')")
 
     assert mover(repo, old, new).returncode == -signal.SIGTERM
 
-    assert git(repo, "rev-parse", "master") == new
-    assert git(repo, "status", "--porcelain", "--branch") == "## master"
+    assert git(repo, "rev-parse", "HEAD", "master").split() == [old, new]
     assert locks(repo) == []
 
 
@@ -176,10 +177,11 @@ def test_a_change_git_can_tell_only_by_the_indexs_own_timestamp_is_kept(repo: Pa
     """A file rewritten at the same size, in the instant the index was written: https://git-scm.com/docs/racy-git."""
     old, new = tips(repo)
     git(repo, "config", "core.trustctime", "false")
-    saved = (repo / "base.txt").stat().st_mtime_ns
+    os.utime(repo / "base.txt", (1000, 1000))
+    git(repo, "update-index", "--refresh")
     (repo / "base.txt").write_text("BASE\n")
     for path in ("base.txt", ".git/index"):
-        os.utime(repo / path, ns=(saved, saved))
+        os.utime(repo / path, (1000, 1000))
 
     moved = move_branch.move(MASTER, old, new, "a move")
 

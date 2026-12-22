@@ -353,8 +353,9 @@ def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_wor
 
 
 def test_a_caller_stopped_as_its_scratch_worktree_is_made_leaves_none(repo: Path, tmp_path: Path) -> None:
+    """Halfway through adding a worktree git creates its HEAD, and runs this hook."""
     branch(repo, "feature", "feature.txt")
-    stops = repo / ".git/hooks/post-checkout"
+    stops = repo / ".git/hooks/reference-transaction"
     stops.parent.mkdir(exist_ok=True)
     stops.write_text("#!/bin/sh\nkill -TERM -- -$(ps -o pgid= -p $$ | tr -d ' ')\n")
     stops.chmod(0o755)
@@ -366,19 +367,14 @@ def test_a_caller_stopped_as_its_scratch_worktree_is_made_leaves_none(repo: Path
     assert [path.name for path in (tmp_path / "scratch").glob("mq-*")] == []
 
 
-def test_a_call_under_nohup_lives_through_a_hangup(repo: Path, tmp_path: Path) -> None:
+def test_a_call_under_nohup_lives_through_a_hangup(repo: Path) -> None:
     tip = branch(repo, "feature", "feature.txt")
-    gate = tmp_path / "gate"
-    os.mkfifo(gate)
+    hangs_up = "kill -HUP -- -$(ps -o pgid= -p $PPID | tr -d ' ')"
     before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
     try:
-        run = start(repo, "merge", "feature", "--into", "master", "--check", f"cat {gate}")
+        run = start(repo, "merge", "feature", "--into", "master", "--check", hangs_up)
     finally:
         signal.signal(signal.SIGHUP, before)
-
-    until(run, "checking")
-    os.killpg(run.pid, signal.SIGHUP)
-    gate.write_text("")
 
     assert finish(run) == 0
     assert git(repo, "rev-parse", "master^2") == tip
