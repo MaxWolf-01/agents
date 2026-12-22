@@ -1560,9 +1560,20 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     assert (home / ".gemini" / "antigravity-cli" / "login").exists()
 
 
-def path_without(program: str) -> str:
-    """This machine's PATH less any directory that holds `program`."""
-    return ":".join(d for d in os.environ["PATH"].split(":") if not (Path(d) / program).exists())
+def path_without(program: str, links: Path) -> str:
+    """This machine's PATH less `program`: a directory that holds it, and often what dispatch needs beside it, is
+    stood in for by one under `links` that links to everything else in it."""
+    def less(directory: Path, number: int) -> Path:
+        if not (directory / program).exists():
+            return directory
+        stand_in = links / str(number)
+        stand_in.mkdir(parents=True)
+        for other in directory.iterdir():
+            if other.name != program:
+                (stand_in / other.name).symlink_to(other)
+        return stand_in
+
+    return ":".join(str(less(Path(d), number)) for number, d in enumerate(os.environ["PATH"].split(":")) if d)
 
 
 @pytest.mark.parametrize("isolated, mode, agy, says", [
@@ -1581,7 +1592,7 @@ def test_a_gemini_spawn_on_a_host_that_cannot_run_agy_says_which_and_starts_noth
     env = environment(toy)
     if mode:
         env["DISPATCH_PERMISSION_MODE"] = mode
-    env["PATH"] = f"{toy.parent / 'bin'}:{path_without('agy')}"
+    env["PATH"] = f"{toy.parent / 'bin'}:{path_without('agy', toy.parent / 'path')}"
     if isolated:
         (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
     if agy:
@@ -1651,7 +1662,7 @@ def test_a_worker_on_agy_starts_where_there_is_no_claude_on_the_mx_agy_has(toy: 
                       GIT_CONFIG_VALUE_1="https://github.com/MaxWolf-01/agents.git")
     env.pop("DISPATCH_PLUGIN_DIR")
     (bin_dir / "claude").unlink()
-    env["PATH"] = f"{bin_dir}:{path_without('claude')}"
+    env["PATH"] = f"{bin_dir}:{path_without('claude', toy.parent / 'path')}"
     assert not shutil.which("claude", path=env["PATH"])
     installed = home / ".gemini" / "config" / "plugins" / "mx"
     home.mkdir(exist_ok=True)
