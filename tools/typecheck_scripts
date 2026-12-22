@@ -1,0 +1,65 @@
+#!/usr/bin/env bun
+// Shows each script to the TypeScript 7 compiler as `<name>.ts`, through the virtual file system its
+// API takes: tsc reads no file without an extension. The API is published as `unstable`, and only its
+// async variant runs under bun.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { API } from "typescript/unstable/async";
+import { cli, pos, str, type Io } from "../cli/cli.ts";
+
+await cli({
+  name: "typecheck_scripts",
+  help: `Type-check a TypeScript project, its bun scripts that have no extension included.
+
+The project is DIR's tsconfig.json. A file its \`include\` reaches is a script when it has no .ts extension and its first line is a shebang that names bun.
+
+Prints each error as tsc does, \`path(line,column): error TS…\`, and on stderr the files it checked. Exits 1 when there is an error.`,
+  examples: `
+    typecheck_scripts        # the project here
+    typecheck_scripts ~/bin  # another`,
+  args: { dir: pos(str("the directory that holds tsconfig.json.", ".")) },
+  run: ({ dir }, io) => check(resolve(dir), io),
+});
+
+async function check(root: string, io: Io): Promise<number> {
+  const config = `${root}/tsconfig.json`;
+  const scriptBehind = (name: string) => bunScript(root, name);
+  const api = new API({
+    cwd: root,
+    fs: {
+      fileExists: (name) => (scriptBehind(name) ? true : undefined),
+      readFile: (name) => {
+        const script = scriptBehind(name);
+        return script && readFileSync(script, "utf8");
+      },
+      getAccessibleEntries: (directory) => {
+        if (!`${directory}/`.startsWith(`${root}/`) || directory.includes("/node_modules")) return undefined;
+        const entries = readdirSync(directory, { withFileTypes: true });
+        const files = entries.filter((entry) => !entry.isDirectory()).map((entry) => entry.name);
+        return {
+          files: [...files, ...files.map((name) => `${name}.ts`).filter((name) => scriptBehind(`${directory}/${name}`))],
+          directories: entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+        };
+      },
+    },
+  });
+  const { program, rootFiles } = (await api.updateSnapshot({ openProject: config })).getProject(config)!;
+  const found = [...(await program.getConfigFileParsingDiagnostics()), ...(await program.getSyntacticDiagnostics()), ...(await program.getSemanticDiagnostics())];
+  for (const { fileName, pos, code, text } of found) {
+    const file = fileName ? (scriptBehind(fileName) ?? fileName) : config;
+    const before = fileName ? readFileSync(file, "utf8").slice(0, pos).split("\n") : [""];
+    io.print(`${relative(process.cwd(), file)}(${before.length},${before.at(-1)!.length + 1}): error TS${code}: ${text}`);
+  }
+  await api.close();
+  const checked = rootFiles.map((file) => relative(dirname(config), scriptBehind(file) ?? file));
+  console.error(`${found.length} error${found.length === 1 ? "" : "s"} in ${checked.length} files: ${checked.join(", ")}`);
+  return found.length ? 1 : 0;
+}
+
+/** The script that `<name>.ts` under `root` stands for. */
+function bunScript(root: string, name: string): string | undefined {
+  if (!name.endsWith(".ts") || !name.startsWith(`${root}/`) || name.includes("/node_modules/")) return undefined;
+  const script = name.slice(0, -".ts".length);
+  if (!statSync(script, { throwIfNoEntry: false })?.isFile()) return undefined;
+  return /^#!.*\bbun\b/.test(readFileSync(script, "utf8").split("\n", 1)[0]!) ? script : undefined;
+}
