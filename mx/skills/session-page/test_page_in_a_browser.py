@@ -523,8 +523,11 @@ with sync_playwright() as pw:
                 out["review"] = inner.evaluate("document.querySelector('#review pre').textContent")
                 out["stays"] = inner.evaluate("[...document.querySelectorAll('#review p.left-out')].at(-1).textContent")
                 out["before"] = page.evaluate("window.sent")
+                kept = page.evaluate("window.saved.length")
                 page.keyboard.press("Enter")
                 inner.wait_for_function("!window.waitingReviewing()", timeout=10000)
+                # the hub is handed the staging the send left, which the page saves once its earlier saves are in
+                page.wait_for_function("(n) => window.saved.length > n", arg=kept, timeout=10000)
                 out["sent"] = page.evaluate("window.sent")
                 out["saved"] = page.evaluate("window.saved.at(-1)")
                 out["after"] = inner.evaluate(SHOWN)
