@@ -580,3 +580,9 @@ def test_a_repo_retro_reads_the_sessions_that_worked_in_its_repos_their_removed_
     assert {p.stem for p in (run / "sample").glob("*.md")} == {older_in_api.sid}
     assert {json.loads(r)["id"] for r in (run / "sessions.jsonl").read_text().splitlines()} == worked | {older_in_api.sid}
     assert not {only_said.sid, a_neighbour.sid, before_the_period.sid, older_elsewhere.sid} & {p.stem for p in run.rglob("*.md")}
+
+
+@given(st.lists(st.sampled_from(["a", ".a", "a-2", "a-2-2", "a-3", "b"]), max_size=8))
+def test_every_repo_has_a_name_of_its_own_in_the_run_directory(directories: list[str]) -> None:
+    names = retro_collect.repo_names([Path(f"/repos/{i}/{d}") for i, d in enumerate(directories)])
+    assert len(set(names)) == len(names) == len(directories)

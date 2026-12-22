@@ -153,13 +153,13 @@ def collect_todos(run: Path, repos: list[Path]) -> None:
 
 
 def repo_names(repos: list[Path]) -> list[str]:
-    """Each repo's name in the run directory: its directory's, without a leading dot, numbered from
-    the second repo of that name on."""
-    names, out = Counter(), []
+    """Each repo's name in the run directory: its directory's, without a leading dot, with the
+    first number from 2 on that makes it new where an earlier repo has that name."""
+    out: list[str] = []
     for repo in repos:
         name = repo.resolve().name.lstrip(".")
-        names[name] += 1
-        out.append(name if names[name] == 1 else f"{name}-{names[name]}")
+        numbered = (f"{name}-{n}" for n in itertools.count(2))
+        out.append(next(n for n in itertools.chain([name], numbered) if n not in out))
     return out
 
 
