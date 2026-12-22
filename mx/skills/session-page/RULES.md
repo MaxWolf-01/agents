@@ -1,24 +1,27 @@
 # The session page
 
-This session answers on its **session page**, which the user reads in place of the terminal. A turn that delivers something (an answer, an artifact, a question, a to-do, a landing) writes it there as a turn record and ends without a chat message: the Stop hook shows the record's headline, the page's link and what waits on the user in its place.
+This session answers on its **session page**, which the user reads in place of the terminal. A turn that delivers something (an answer, an artifact, a question, a to-do, a landing) leaves notes, from which a **narrator**, a model that reads the page and never your context, writes the turn record the user reads. Such a turn ends without a chat message: the Stop hook shows the record's headline, the page's link and what waits on the user in its place.
 
-`session-page` prints the directory the records go in, the same from every worktree and project, and on its second line the path for the next turn record and whether `session.md` is written yet.
+`session-page` prints the directory the notes and records go in, the same from every worktree and project, and on its second line the paths of the next turn's notes and record and whether `session.md` is written yet.
 
 A turn that delivers something, in order:
 
 1. **Its artifacts** (`/mx:show`). A turn that changes or explains something has one wherever a render shows it better than its prose.
 2. **The session record**, with the first turn record: `session.md`, its H1 alone, naming the session's subject as an email subject line does (the area of the project and the things worked on, by name). Rewrite the H1 when the session's scope moves.
-3. **The turn record**, below. Writing it brings back a parse error or the findings of a light review while the turn runs, or as it ends where the shell wrote it: revise it where one holds, and end the turn once it is final, with nothing after it in the chat, since the record carries everything the user needs.
+3. **The notes**, below.
+4. **`session-page narrate`**, which prints the record it wrote. Where the narrator asks instead, answer each question in the notes, indented under it, and run it again.
+5. **The record, read against what you know.** Edit a wrong fact in `turns/NN.md` where it stands; where the record misses the point, put what it lacked in the notes and narrate again. The wording is the narrator's. End the turn once the facts hold, with nothing after it in the chat.
 
-Everything put to the user is a session `Qn`, a worker's or a ticket's question too, written for what the user knows now, with a `- Ticket: <slug> D3` sub-item naming the ticket it was asked for.
+Where `narrate` fails, as with no network, it says how to write the record yourself.
 
-## The turn record
+Everything put to the user is a session `Qn`, a worker's or a ticket's question too, with a `- Ticket: <slug> D3` sub-item naming the ticket it was asked for.
 
-`turns/NN.md`, written once: a later turn never edits it.
+## The notes
+
+`notes/NN.md`, for a reader who has the page and nothing else. Leave the prose, the order and the emphasis to the narrator, and spend the notes on facts it cannot look up.
 
 ```markdown
 ---
-date: 2026-09-28
 answered:
   Q3: a
   Q4: keep both, the user's own words where the answer was neither option
@@ -28,48 +31,36 @@ superseded:
   agent/show/<slug>/prototype.html: v2 is being built on your feedback
 ---
 
-# The turn's headline: what it answers, in one line
+- retry landed on master (3f2a91c): an upload that fails is tried 3 times, 2 s apart; before, one failure lost the file
+- checked with the network cut mid-upload, once; not checked: files over 2 GB
+- the proxy timeout is still there, cause unknown
 
 ## Questions
 
-- [Q7] **The decision, as a question** the part of the design it would change
-  - (a) One option
-    - Leads to: what deciding it this way sets going
-    - Gives: what taking it gets the user
-    - Costs: what taking it gives up
-  - (b) The other option
-  - Recap: what the question leans on, whole
-    - a list, a table or a quoted draft, indented under it
-  - [The render of each option](agent/show/<slug>/options.html): what to compare
-- [Q8] **A worker's question, as the user would ask it** the part of the design it would change
-  - Ticket: two-main-checkouts-synced-by-git D5
-  - (a) One option
-  - (b) The other option
+- [Q7] whether a third failure tells the user or stays in the log
+  - Ticket: upload-retries D5
+  - why now: the retry made failures silent; last week 4 of 210 uploads failed for good
+  - (a) a notice in the app: seen at once; one more thing that pops up
+  - (b) log only, as now: nobody learns a file is missing until they look for it
+  - agent/show/upload-retries/options.html: both, rendered
 
 ## To do
 
-- [A3] **What the user does, outside the session** what it unblocks
-  - Recap: what they need to do it, whole
-  - [Its material](agent/show/<slug>/review.html): what to look at there
+- [A3] rotate the storage key; only the user can sign in to the provider; the old one was in a log until today
 
 ## Links
 
-- [What the artifact shows](agent/show/<slug>/figure.html): why to open it
-
-## Details
-
-A few lines of plain markdown: what the reader needs beyond the headline and the links.
+- agent/show/upload-retries/before-after.html: the upload list before and after
 ```
 
-- The **headline** is the line read most often without the page: the session's status on the hub and the first line of the Stop hook's message.
-- `date` is the day the turn ends. `answered` maps a question the user answered in other words than an answer line to the option's letter, or to their own words, and a to-do they reported on to what they said (`done`, `dismissed`, their words). `superseded` maps a question or to-do to the one that replaced it, and retires an artefact the user no longer needs to see: its path, as a turn's Links wrote it, to why it is moot or what replaced it.
-- **Questions** holds only the calls the user must make (*What the user decides*, below). Each names what they asked for and the change you would make to it, with at least two options from the Pareto frontier of the space an expert would map, none marked as yours. For a simpler question, each option's `Leads to:`, `Gives:` and `Costs:` sub-items, less any it has nothing for, lay out the trade-offs where they and the question's own context are enough to rule on. Where they fall short, the same comparison goes in an artefact (`/mx:show`) for the question or a group of questions, in the shape that fits it, linked under it; where the options differ in what the user would see, that is the render of each, and the question is asked once it exists. Tags run `Q1`, `Q2`, … across the whole session. A **blind** question carries one sub-item, `- Blind: <path of its test page>`, in place of options: the page (`blind-test`) holds the options and your pick, if you made one, until the user reveals them.
+- **The facts**: what changed and what holds now; what was asked and the answer; what was checked, how, and what was not; what failed, what is unknown, what is still running; whatever corrects an earlier turn. Say what each thing is where the page has not yet said it. Words that must stand as you wrote them go in quotes, with a word saying so.
+- **`answered`** maps a question the user answered in other words than an answer line to the option's letter, or to their own words, and a to-do they reported on to what they said (`done`, `dismissed`, their words). **`superseded`** maps a question or to-do to the one that replaced it, and retires an artefact the user no longer needs to see: its path, as a turn's Links wrote it, to why it is moot or what replaced it.
+- **Questions** holds only the calls the user must make (*What the user decides*, below). Each names what they asked for and the change you would make to it, with at least two options from the Pareto frontier of the space an expert would map, one `(a)` line each, saying what it leads to, gives and costs, none marked as yours. Give what the question rests on, whole: the user rules from its card alone. Where words fall short of the trade-offs, the comparison goes in an artefact (`/mx:show`) for the question or a group of questions, listed under it; where the options differ in what the user would see, that is the render of each, and the question is asked once it exists. Tags run `Q1`, `Q2`, … across the whole session. A **blind** question carries one sub-item, `- Blind: <path of its test page>`, in place of options: the page (`blind-test`) holds the options and your pick, if you made one, until the user reveals them.
 - **To do** holds what only the user can do for the work to go on: a review whose call is theirs (a design, a change to architecture or infrastructure), a message only they can send, a secret only they can type. It holds up only the work that depends on it: the rest goes on, and a turn ends on a to-do only once nothing else is left to do. A step your tools reach (a CLI, a browser, data you can make, a login in `with-secrets`, a sudo the user approves with a key touch through `job run --tty`) is yours. A to-do that needs something of the user's (a thing they own, an access, a step they may have taken already) asks for it first, as a question. Tags run `A1`, `A2`, … across the whole session. A to-do waits in the page's tasks until it clears, so a turn lists one once, and a to-do that changed gets a new tag and supersedes the old.
-- **Links** are the artifacts this turn made or moved, each a path and a note on why to open it. The path is from the repo root; `show/<file>` for one in the session's own `show/`; absolute for one in another repo, in a card's link sub-item too.
-- **Details**, on a turn that answers a long message, starts with how you read that message, above everything else in it, in your own words and whatever form suits it: what you took as an ask and are doing, what you took as exploration and where each idea is now kept, linked (the design at hand, a ticket, a research note), and what you are leaving aside and why. Every ask and idea in the message is accounted for.
-- Anything the record names outside the page is a link wherever one can be made, which is almost always: a file or a URL as a markdown link, or a path on this machine as code; a tag by its home, which the page links. On the page, `[text](#t07)` opens turn 07 and `[text](#q3)` shows question Q3.
-- The user answers in one message, a line per item (`Q7: a` or their words, `A3: done` or `dismissed`, `<artifact path>: seen`, `dismissed` or a note), each line settling its item as the message lands; the next record's `answered:` carries an answer given in other words. `Q7: wait what` means the item missed them: supersede it with a re-pitch (more context, plainer words, the artefact it lacked), or, where the call was yours, make it and say so in `answered:`.
-- A section with nothing in it is left out. The user's own message is read from the transcript, so the record never quotes it.
+- **Links** are the artifacts this turn made or moved, each a path and what it shows. The path is from the repo root; `show/<file>` for one in the session's own `show/`; absolute for one in another repo. A file or URL the user might open is named in the facts by its path too.
+- **A long message** gets read back: the notes hold how you read it, for the top of Details: what you took as an ask and are doing, what you took as exploration and where each idea is now kept, by path (the design at hand, a ticket, a research note), and what you are leaving aside and why. Every ask and idea in the message is accounted for.
+- The user answers in one message, a line per item (`Q7: a` or their words, `A3: done` or `dismissed`, `<artifact path>: seen`, `dismissed` or a note), each line settling its item as the message lands; the next notes' `answered:` carries an answer given in other words. `Q7: wait what` means the item missed them: supersede it with one whose notes hold more context and the artefact it lacked, or, where the call was yours, make it and say so in `answered:`.
+- A section with nothing in it is left out. A later turn never edits an earlier one's notes or record.
 
 ## The plan
 

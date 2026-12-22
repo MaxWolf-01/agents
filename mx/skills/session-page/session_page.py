@@ -49,7 +49,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from time import time_ns
-from typing import Literal, TypeVar
+from typing import Annotated, Literal, TypeVar
 
 import yaml
 from markdown_it import MarkdownIt
@@ -116,42 +116,92 @@ HERE = Path(__file__).resolve().parent
 TOKENS = HERE.parent / "show" / "house-style" / "tokens.css"
 
 
+NOTES = "notes"  # in a session's directory, the agent's notes for each turn, which the narrator writes its record from
+
 CLI = """Make the directory this session's records go in, where it is not there yet, and print it:
 `session-pages/<session-id>` under the Claude Code profile's directory ($CLAUDE_CONFIG_DIR, or
 ~/.claude), the same from every directory the session works in, the id being
 $CLAUDE_CODE_SESSION_ID. A new one is tied to the agent repo of the project the working directory
 is in, where the records are committed as the session ends.
 
-A second line says where the next turn record goes, how many are written, and whether session.md
-is written yet.
+A second line says where the next turn's notes and record go, how many records are written, and
+whether session.md is written yet.
 
-Exits 1, saying why, outside a Claude Code session, or where the session has no directory yet and
-the working directory is in no project with an agent repo.
+`narrate` has the narrator, a model that reads the page and the notes and nothing else, write the
+newest notes' record, and prints the record. It takes up to a minute, and up to three where a first
+draft does not parse.
+Where a note is unclear it writes no record: its questions are added to the notes and printed, and
+the next `narrate` writes the record from the notes as they then stand.
+
+Exits 1, saying why, outside a Claude Code session, where the session has no directory yet and
+the working directory is in no project with an agent repo, or where `narrate` wrote no record; 3
+where the narrator asked.
 
 Examples:
 
     session-page
+    session-page narrate
 """
 
 
 def main() -> None:
     import tyro
 
-    tyro.cli(lambda: None, description=CLI)
+    says = "Print where the notes and records go, or have the newest notes narrated."
+
+    def command(do: Annotated[Literal["where", "narrate"], tyro.conf.Positional, tyro.conf.arg(help=says)] = "where") -> str:
+        return do
+
+    do = tyro.cli(command, description=CLI)
     if not (session := os.environ.get("CLAUDE_CODE_SESSION_ID", "")):
         sys.exit("no session id: run it inside a Claude Code session")
     if (directory := make_session_directory(Path.cwd(), session)) is None:
         sys.exit(f"{Path.cwd()} is in no project with an agent repo")
+    if do == "narrate":
+        sys.exit(narrate(directory, session))
     print(f"{directory}\n{where_next(directory)}")
+
+
+def narrate(directory: Path, session: str) -> int:
+    """Have the newest notes narrated, say what came of it, and return the command's exit status."""
+    import narrator  # which imports this module
+
+    if (transcript := transcript_of(account(), session)) is None:
+        print(f"no transcript of {session} under {account()}", file=sys.stderr)
+        return 1
+    try:
+        n = narrator.narrate(directory, transcript)
+    # by name: run as a command this module is `__main__`, and the narrator raises `session_page`'s own RecordError
+    except (narrator.Refused, narrator.RecordError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    if n.how == "asked":
+        print(f"The narrator asks, under `{narrator.ASKED}` in {n.notes}:\n\n{n.text}\n\n"
+              "No record is written yet: `session-page narrate` writes it from the notes once they answer.")
+        return 3
+    if n.how == "failed":
+        print(f"No record: {n.why}", file=sys.stderr)
+        if n.text:
+            print(f"The narrator's last draft:\n\n{n.text}")
+        print(f"Write {n.record} yourself, in the shape {narrator.INSTRUCTIONS} gives under The record, "
+              "below a frontmatter of the `date` (2026-09-28) and the notes' own fields.")
+        return 1
+    print(f"{n.record}\n\n{n.text}")
+    return 0
+
+
+def transcript_of(account: Path, session: str) -> Path | None:
+    """The session's transcript, under the profile's directory it runs from."""
+    return next((account / "projects").glob(f"*/{session}.jsonl"), None)
 
 
 def where_next(directory: Path) -> str:
     """Read from file names alone, so a record that does not parse still gets its successor's path."""
     written = numbered(directory / "turns")
     number = int(written[-1].stem) + 1 if written else 1
-    path = directory / "turns" / f"{number:02d}.md"
+    name = f"{number:02d}.md"
     described = "session.md written" if (directory / "session.md").exists() else "session.md not yet written"
-    return f"next record: {path} · {len(written)} written · {described}"
+    return f"next notes: {directory / NOTES / name} · next record: {directory / 'turns' / name} · {len(written)} written · {described}"
 
 
 def account() -> Path:
