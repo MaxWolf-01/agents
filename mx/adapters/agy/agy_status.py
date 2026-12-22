@@ -36,8 +36,7 @@ def status(payload: dict) -> Status:
 def limits(buckets: list[dict], now: float) -> tuple[Limit, ...]:
     """The limits agy says the share left of, those of one group of models together, the shortest window first."""
     said = [limit(b, now) for b in buckets if b.get("remaining_fraction") is not None and not b.get("disabled")]
-    groups = list(MODEL_GROUPS.values())
-    return tuple(sorted(said, key=lambda one: (groups.index(one.models) if one.models in groups else len(groups), one.models, one.seconds)))
+    return tuple(sorted(said, key=lambda one: (one.models != "gemini", one.models, one.seconds)))
 
 
 def limit(bucket: dict, now: float) -> Limit:
