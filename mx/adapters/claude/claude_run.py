@@ -87,14 +87,14 @@ def held(ask: Ask) -> list[str]:
     denied = ["--disallowedTools", *refused] if refused else []
     web = ["WebSearch", "WebFetch"] if "web" in ask else []
     allowed += web
-    beside = [*web, *(["Agent"] if "subagents" in ask else [])]
+    agent = ["Agent"] if "subagents" in ask else []
     if "reads" in ask:
         others = [place for _, place in ask.all("reads") if Path(place).resolve() != Path.cwd()]
-        tools = ["Read", "Grep", "Glob", "Write", "Edit", *beside, *(["Bash"] if "command" in ask else [])]
+        tools = ["Read", "Grep", "Glob", "Write", "Edit", *web, *agent, *(["Bash"] if "command" in ask else [])]
         return ["--restricted", *(["--add-dir", *others] if others else []), *denied, "--allowedTools", *allowed,
                 "--tools", ",".join(tools), "--permission-mode", "manual", "--permission-prompts", "none"]
     if "writes" in ask:
-        return ["--tools", ",".join(["Read", "Grep", "Glob", "Bash", "Edit", "Write", *beside]),
+        return ["--tools", ",".join(["Read", "Grep", "Glob", "Bash", "Edit", "Write", *web, *agent]),
                 "--permission-mode", "manual", *denied, "--allowedTools", "Read", "Grep", "Glob", *allowed]
     return ["--allowedTools", ",".join(["Read", "Glob", "Grep", *allowed]),
             "--disallowedTools", ",".join(["Write", "Edit", "NotebookEdit", *refused])]

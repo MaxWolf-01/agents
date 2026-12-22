@@ -66,7 +66,7 @@
 #     --permissions auto|skip   auto judges each call by a classifier, skip
 #                       allows every one, for a host that isolates its runs; on
 #                       Claude Code also any other permission mode of its own
-#     Any of the next six holds the run to what they list, any other call refused:
+#     Any of --command to --web holds the run to what it allows, any other call refused:
 #     --command <pattern>   a command it may run, one per flag: its words,
 #                       whose last may be `*` for one argument or more
 #                       (`git log *`); on Claude Code `:*` after the words is

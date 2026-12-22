@@ -11,7 +11,6 @@ The seam is the script itself, run with a stand-in `claude` on PATH that prints 
 whether or not claude reported, carrying what the ticket lists; a host's lines come back once.
 """
 
-import itertools
 import json
 import os
 import re
@@ -289,24 +288,28 @@ def test_a_base_harness_that_is_not_on_path_is_named_and_leaves_no_line(tmp_path
     assert not (tmp_path / "runs.jsonl").exists()
 
 
-@pytest.mark.parametrize("held", [("--reads", "."), ("--writes", "."), ()])
-def test_a_run_reaches_the_web_only_where_it_was_asked_for(tmp_path: Path, held: tuple) -> None:
+@pytest.mark.parametrize("held, lists", [
+    (("--reads", ".", "--command", "date"), ("--allowedTools", "--tools")),
+    (("--writes", ".", "--command", "date"), ("--allowedTools", "--tools")),
+    (("--command", "date"), ("--allowedTools",))])
+def test_asking_for_the_web_adds_the_two_web_tools_and_nothing_else(tmp_path: Path, held: tuple, lists: tuple) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
 
-    def argv(*needs: str) -> list[str]:
-        done = model_runs(tmp_path, "run", "--site", "update-review", *ON_CLAUDE, *held, *needs)
+    def listed(*needs: str) -> dict[str, set[str]]:
+        """What each flag of the command line names, its values split where commas join them."""
+        done = model_runs(tmp_path, "run", "--site", "update-review", *ON_CLAUDE, *needs)
         assert done.returncode == 0, done.stderr
-        return (tmp_path / "argv").read_text().splitlines()
+        named: dict[str, set[str]] = {}
+        for word in (tmp_path / "argv").read_text().splitlines():
+            if word.startswith("--"):
+                flag = named.setdefault(word, set())
+            elif named:
+                flag |= set(word.split(","))
+        return named
 
-    def named_after(flag: str, words: list[str]) -> set[str]:
-        after = words[words.index(flag) + 1:]
-        return set(",".join(itertools.takewhile(lambda word: not word.startswith("--"), after)).split(","))
-
-    web = {"WebSearch", "WebFetch"}
-    asked, other = argv("--web"), argv("--command", "date")
-    assert web <= named_after("--allowedTools", asked)
-    assert "--tools" not in asked or web <= named_after("--tools", asked), "a list of the run's tools has them too"
-    assert not any("Web" in word for word in other)
+    without, asked = listed(*held), listed(*held, "--web")
+    assert asked == {flag: names | ({"WebSearch", "WebFetch"} if flag in lists else set()) for flag, names in without.items()}
+    assert {"WebSearch", "WebFetch"} <= listed("--web")["--allowedTools"], "it holds a run by itself"
 
 
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path) -> None:

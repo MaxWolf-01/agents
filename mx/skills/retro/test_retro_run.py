@@ -494,6 +494,7 @@ def test_go_deep_alone_may_run_the_auto_mode_critique_and_on_its_own_run_directo
         assert refused(f"{critique}; rm -rf {run}", allowed, denied), stage.name
         assert "--restricted" in args and args[args.index("--permission-mode") + 1] == "manual", stage.name
         assert args[args.index("--permission-prompts") + 1] == "none", stage.name
+        assert "Agent" in args[args.index("--tools") + 1].split(","), stage.name
         env = (stub / f"{stage.name.replace('-', ' ')}.env").read_text().splitlines()
         assert {f"CLAUDE_CODE_SUBAGENT_MODEL={stage.model}", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0"} <= set(env), stage.name
     assert critique in (run / "prompts/go-deep.md").read_text(), "its prompt names the command its rule allows"
