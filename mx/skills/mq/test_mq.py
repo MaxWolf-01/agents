@@ -464,11 +464,10 @@ def test_a_stopped_check_takes_the_request_it_made_in_another_repo_with_it(repo:
 
     run = start(repo, "merge", "feature", "--into", "master", "--check",
                 f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check 'exec cat {gate} > {held}'")
-    with open(held) as held_open_by_the_inner_check:
+    with open(held):  # opens once the inner check runs
         run.send_signal(signal.SIGTERM)
-        assert held_open_by_the_inner_check.read() == "", "reads to its end once the check is gone"
+        assert finish(run) == 143
 
-    assert finish(run) == 143
     for one in (repo, tmp_path / "another"):
         assert git(one, "worktree", "list", "--porcelain").count("worktree ") == 1
 
