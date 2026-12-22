@@ -38,7 +38,7 @@ check: node_modules
 	@uv run --quiet tools/show_conventions.py
 	@tools/model_guide.py --check
 	@$(BUN) tools/typecheck_scripts
-	@echo "manifests parse and carry one version, hooks point at executables, bin/ answers --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, the CLI library and every bun script under tools/ type-check"
+	@echo "manifests parse and carry one version, hooks point at executables, bin/ answers --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, the CLI library and every bun script under tools/ type-check, stages sharing a log each keep their output whole"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
@@ -94,14 +94,15 @@ USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTE
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test
 
-# The whole fast suite.
+# The whole fast suite, its stages side by side. A shell starts a background command deaf to Ctrl-C, so the trap ends those.
 test: $(EXTENSION)/node_modules node_modules
-	@: >$(TEST_LOG); s=0; \
+	@rm -f $(TEST_LOG).*; : >$(TEST_LOG); s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
+	$(USER_SYSTEMD_STAGE) mx/ & beside="$$beside $$!"; \
+	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false & beside="$$beside $$!"; \
+	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" & beside="$$beside $$!"; \
+	$(BUN_STAGE) ./mx/cli ./tools & beside="$$beside $$!"; \
 	$(PYTEST_STAGE) -m 'not full_path and not user_systemd' mx/ || s=1; \
-	$(USER_SYSTEMD_STAGE) mx/ || s=1; \
-	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false || s=1; \
-	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; \
-	$(BUN_STAGE) ./mx/cli ./tools || s=1; exit $$s
+	for stage in $$beside; do wait $$stage || s=1; done; exit $$s
 
 # The fast tests in the files this tree's changes since BASE reach (tools/affected_tests.py says how).
 # The recipe then prints the test-full-path command that runs those files' full-path checks.

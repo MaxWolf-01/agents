@@ -2,7 +2,8 @@
 # Usage: tools/run_stage [--passing <status>] <name> <log> <sed -E script> <command>...
 #
 # Runs <command> with its whole output appended to <log> and prints a few lines of its own, shaped for
-# an agent reading them. A pass prints `<name>: ` and the output's last line. A failure prints where
+# an agent reading them. Stages may run at once on one <log>: until <command> ends, its output is in
+# <log>.<name>, and then goes into <log> in one piece. A pass prints `<name>: ` and the output's last line. A failure prints where
 # the output is, then one `ERROR <test> - <reason>` line per failure, which `sed -nE <sed script>`
 # makes from the output, or a single ERROR line naming <name> when the script makes none. Exits with
 # the command's status. --passing names one more exit status that counts as a pass, and exits 0 on it.
@@ -12,10 +13,15 @@ passing=0
 [ $# -ge 4 ] || { sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; [ "${1:-}" = --help ] && exit 0; exit 2; }
 name=$1 log=$2 errors=$3
 shift 3
-from=$(($(wc -l <"$log" 2>/dev/null || echo 0) + 1))
-"$@" >>"$log" 2>&1
+"$@" >"$log.$name" 2>&1
 status=$?
-out=$(tail -n "+$from" "$log")
+out=$(cat "$log.$name")
+exec 9>>"$log"
+flock 9
+from=$(($(wc -l <"$log") + 1))
+cat "$log.$name" >&9
+exec 9>&-
+rm -f "$log.$name"
 if [ $status -eq 0 ] || [ $status -eq "$passing" ]; then
     echo "$name: $(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1 | sed -E 's/^=+ (.*) =+$/\1/' | grep . || echo passed)"
     exit 0
