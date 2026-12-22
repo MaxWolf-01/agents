@@ -82,38 +82,38 @@ class Shows(Protocol):
     def owns_transcript(self, path: Path) -> bool: ...
     def is_home(self, home: Path) -> bool: ...
 
-    def homes_in(self, root: Path) -> list[Path]: """The homes in a copy of a user's home directory."""
-    def label(self, home: Path) -> str: """A short name for the home."""
+    def homes_in(self, root: Path) -> list[Path]: ...  # The homes in a copy of a user's home directory.
+    def label(self, home: Path) -> str: ...  # A short name for the home.
     def home_of(self, transcript: Path) -> Path: ...
-    def has_run(self, home: Path) -> bool: """Whether a session ever ran under it."""
+    def has_run(self, home: Path) -> bool: ...  # Whether a session ever ran under it.
     def transcripts(self, home: Path) -> dict[str, list[Path]]:
         """Every transcript by its session: the same object until one comes or goes, so a caller compares by identity."""
-    def written(self, home: Path, session: str) -> list[Path]: """The session's, looked for anew."""
-    def reading(self, transcript: Path) -> "Reading | None": """None where the transcript is gone."""
+    def written(self, home: Path, session: str) -> list[Path]: ...  # The session's, looked for anew.
+    def reading(self, transcript: Path) -> "Reading | None": ...  # None where the transcript is gone.
     def indexed(self, transcript: Path, st: os.stat_result, held: "Indexed") -> "Indexed":
         """`held` read on to what the file holds at `st`."""
     def beside(self, transcript: Path) -> str:
         """What `reading`, `indexed` and `started_in` take from outside the transcript, as text that changes when it does."""
     def started_in(self, transcript: Path) -> tuple[str, bool]:
         """The directory the session ran in, empty where that is not known, and whether a person started it."""
-    def ran_with(self, transcript: Path) -> dict[str, str]: """What it last ran on, in the shape of `picked`."""
-    def branch_of(self, transcript: Path) -> str: """The git branch it last ran on; empty where that is not recorded."""
-    def turns_ended(self, lines: bytes) -> int: """How many turns ended in these lines of a transcript."""
-    def bring(self, transcript: Path, home: Path) -> Path: """Copy a session's transcript, another host's, into a home."""
-    def drop_ended(self, home: Path, runs: Callable[[int, str], bool]) -> None: """As `front_end.drop_ended`, of one home."""
+    def ran_with(self, transcript: Path) -> dict[str, str]: ...  # What it last ran on, in the shape of `picked`.
+    def branch_of(self, transcript: Path) -> str: ...  # The git branch it last ran on; empty where that is not recorded.
+    def turns_ended(self, lines: bytes) -> int: ...  # How many turns ended in these lines of a transcript.
+    def bring(self, transcript: Path, home: Path) -> Path: ...  # Copy a session's transcript, another host's, into a home.
+    def drop_ended(self, home: Path, runs: Callable[[int, str], bool]) -> None: ...  # as `front_end.drop_ended`, of one home.
 
     # Command lines, for a shell. `started` runs under the id given, where the adapter does not pick its own.
     def started(self, session: str, home: Path, picked: dict[str, str], prompt: str) -> str: ...
     def resumed(self, session: str, home: Path, picked: dict[str, str]) -> str: ...
     def forked(self, session: str, source: str, home: Path, picked: dict[str, str]) -> str: ...
-    def resume_in_a_shell(self, session: str, home: Path) -> str: """For a person to paste."""
+    def resume_in_a_shell(self, session: str, home: Path) -> str: ...  # For a person to paste.
     def unreleased(self, session: str, home: Path, released: str) -> str:
         """A test that fails once a file `<session><released>` is beside a transcript of it; empty where none is made."""
 
     def plugin_file(self, path: str) -> Iterator[tuple[tuple[int, ...], Path]]:
         """The file under each mx plugin it unpacked, by the plugin's version."""
-    def plugin_installed(self, home: Path) -> str | None: """The version of the mx plugin a session started now gets."""
-    def plugin_loaded(self, home: Path, session: str) -> str | None: """The version the session runs."""
+    def plugin_installed(self, home: Path) -> str | None: ...  # The version of the mx plugin a session started now gets.
+    def plugin_loaded(self, home: Path, session: str) -> str | None: ...  # The version the session runs.
 
 
 SHOWS = tuple(name for name in (*Shows.__annotations__, *vars(Shows)) if not name.startswith("_"))

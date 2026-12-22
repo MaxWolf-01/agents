@@ -96,6 +96,11 @@ def test_every_profile_that_holds_a_session_is_read_and_its_registry_watched(pro
     assert {profile / "sessions", work / "sessions"} <= set(base_harness.registries())
 
 
+def test_a_profile_whose_directory_is_not_there_yet_is_still_this_sessions(profile: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile / "none" / ".claude-new"))
+    assert (profile / "none" / ".claude-new" / "sessions") in base_harness.registries()
+
+
 def test_a_session_resumed_in_another_directory_is_read_from_its_newest_transcript(profile: Path) -> None:
     old, new = transcript(profile, "-srv-zebra", RUNNING), transcript(profile, "-srv-ledger", RUNNING)
     os.utime(old, (1, 1))

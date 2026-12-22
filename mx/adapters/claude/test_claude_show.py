@@ -112,11 +112,12 @@ def test_a_turn_has_ended_until_the_next_one_calls_the_model(account: Path) -> N
 
 
 def test_what_runs_in_the_background_is_what_no_notice_named_the_end_of(account: Path) -> None:
-    call = {"type": "assistant", "timestamp": at(1), "message": {"content": ["text", {
+    call = {"type": "assistant", "timestamp": at(1), "message": {"content": ["text", {"type": "tool_use", "id": "toolu_0", "name": "Bash", "input": {"command": "ls"}}, {
         "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "make test", "description": "the suite", "run_in_background": True}}]}}
     launched = {"type": "user", "timestamp": at(2), "toolUseResult": {"status": "async_launched", "agentId": "a1", "description": "survey"}}
     quoted = {"type": "user", "timestamp": at(2), "toolUseResult": {"stdout": '"resumedAgentId"', "resumedAgentId": ""}}
-    path = wrote(account, ONE, call, launched, quoted, '{"run_in_background": true cut', '{"resumedAgentId" cut', call | {"type": "user"})
+    path = wrote(account, ONE, call, launched, quoted, '{"run_in_background":true,"run_in_background":true cut', '{"resumedAgentId" cut',
+                 {"type": "assistant", "input": {"resumedAgentId": "a2"}}, call | {"type": "user"})
     assert {k: (r["what"], r["command"], r["at"]) for k, r in read(path).background.items()} == {
         "toolu_1": ("the suite", "make test", epoch(1)), "a1": ("survey", "agent", epoch(2))}
     notice = "<task-notification><{0}>{1}</{0}></task-notification>"
@@ -130,13 +131,13 @@ def test_what_runs_in_the_background_is_what_no_notice_named_the_end_of(account:
 
 
 def test_a_transcript_names_the_session_before_it_its_handoffs_and_the_commands_refused(account: Path) -> None:
-    path = wrote(account, ONE, {"type": "derived-from", "sessions": [{"id": "z", "via": "fork"}, {"id": TWO, "via": "clear"}]},
-                 '{"type":"derived-from" cut', '{"type":"derived-from"}',
+    path = wrote(account, ONE, '{"type":"derived-from" cut', '{"type":"derived-from"}', {"type": "derived-from", "sessions": [{"id": "z", "via": "fork"}, {"id": TWO, "via": "clear"}]},
                  {"type": "assistant", "input": {"file_path": "/srv/agent/handoffs/a.md"}},
-                 {"type": "system", "content": "Unknown command: /wrp. Did you mean /wrap?", "timestamp": at(2)}, '{"content":"Unknown command: / cut')
+                 {"type": "system", "content": "Unknown command: /wrp. Did you mean /wrap?", "timestamp": at(2)}, '{"content":"Unknown command: / cut',
+                 {"type": "user", "content": "Unknown command: /quoted"}, {"type": "system", "content": "Unknown command: /wip", "timestamp": "soon"})
     found = read(path)
     assert (found.cleared_from, found.handoffs) == (TWO, ("/srv/agent/handoffs/a.md",))
-    assert [r["command"] for r in found.refused] == ["/wrp"]
+    assert [(r["command"], r["at"]) for r in found.refused] == [("/wrp", epoch(2)), ("/wip", None)]
 
 
 def test_a_transcript_written_anew_is_read_anew_and_one_gone_is_none(account: Path) -> None:
@@ -152,7 +153,7 @@ def test_an_index_reads_a_transcript_on_from_where_it_stopped(account: Path) -> 
     path = wrote(account, ONE, {"type": "summary"}, '{"cwd" cut', {"type": "user", "cwd": "/srv/ledger", "entrypoint": "cli"}, {"type": "ai-title", "aiTitle": "A"})
     claude = front_end.of(path)
     first = claude.indexed(path, path.stat(), front_end.Indexed())
-    assert (first.title, first.cwd, first.person) == ("A", "/srv/ledger", True)
+    assert (first.title, first.cwd, first.person, first.beside) == ("A", "/srv/ledger", True, claude.beside(path))
     wrote(account, ONE, {"type": "custom-title", "customTitle": "B"})
     assert claude.indexed(path, path.stat(), first).title == "B"
     path.write_text('{"type":"user","cwd":"/srv","entrypoint":"sdk-cli"}\n')
@@ -205,10 +206,11 @@ def test_a_session_is_picked_up_where_it_ran_on_its_account(account: Path) -> No
     os.utime(older, (1, 1))
     assert front_end.resume_line(ONE) == f"cd '{there}' && CLAUDE_CONFIG_DIR={work} claude --resume {ONE}"
     os.utime(older, (epoch(59) * 2, epoch(59) * 2))
-    assert front_end.resume_line(ONE, front_end.written(ONE)) == f"cd {account} && CLAUDE_CONFIG_DIR={work} claude --resume {ONE}"
+    assert front_end.resume_line(ONE, [older.with_name("gone.jsonl"), *front_end.written(ONE)]) == f"cd {account} && CLAUDE_CONFIG_DIR={work} claude --resume {ONE}"
     assert front_end.resume_line(TWO) == f"claude --resume {TWO}"
     assert front_end.resume_line("never-ran") == "claude --resume never-ran"
     assert front_end.resume_line(ONE, []) == f"claude --resume {ONE}"
+    assert front_end.restore_line(ONE, work, "") == f"CLAUDE_CONFIG_DIR={work} claude --resume {ONE}"
     assert front_end.restore_line(ONE, account, str(there)) == f"cd '{there}' && env -u CLAUDE_CONFIG_DIR claude --resume {ONE}"
 
 
@@ -285,6 +287,7 @@ def test_whoever_listens_hears_where_a_change_to_the_sessions_would_show(account
     [session] = base_harness.live_sessions()
     read(path)
     front_end.at(account).transcripts(account)
+    looks.stamp(path.parent)
     assert session.state == "starting"
     assert {(str(account.parent), ".claude*/sessions"), (str(account / "sessions"), "*.json"), (str(account / "sessions" / "7.json"), None),
-            (str(path), None), (str(path.parent), "*.jsonl"), (str(account / "projects"), "*/")} <= heard
+            (str(path), None), (str(path.parent), "*.jsonl"), (str(path.parent), "*"), (str(account / "projects"), "*/")} <= heard

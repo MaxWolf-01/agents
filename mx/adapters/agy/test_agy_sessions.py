@@ -321,7 +321,7 @@ def test_a_front_end_is_told_when_a_session_was_last_prompted(home: Path) -> Non
     asked = [json.loads(line)["created_at"] for line in transcript.read_text().splitlines() if '"USER_INPUT"' in line]
     assert prompted() == datetime.fromisoformat(asked[-1]).timestamp()
     with transcript.open("a") as f:
-        f.write(json.dumps({"type": "USER_INPUT", "created_at": "2036-01-01T00:00:00Z"}) + "\n" + '{"type": "USER_INPUT", "cre')
+        f.write(json.dumps({"type": "USER_INPUT", "created_at": "2036-01-01T00:00:00Z"}) + "\n" + '{"type": "GENERIC", "content": "USER_INPUT"}\n{"type": "USER_INPUT", "cre')
     assert prompted() == datetime(2036, 1, 1, tzinfo=UTC).timestamp()
     transcript.write_text("")
     assert prompted() is None
@@ -402,6 +402,17 @@ def test_a_session_is_started_with_its_first_prompt_and_resumed_on_what_is_picke
     assert front_end.own_home("gemini-4-neon") == place
     place.mkdir(parents=True)
     assert front_end.restore_line(FIRST, place, "/srv", ".gone.json") == f"cd /srv && agy --conversation {FIRST}"
+
+
+def test_what_agy_has_none_of_is_shown_as_none_and_never_done(home: Path) -> None:
+    transcript = conversation(home, FIRST)
+    agy = front_end.of(transcript)
+    place = agy.home_of(transcript)
+    assert (agy.label(place), agy.homes_in(home), agy.ran_with(transcript), agy.branch_of(transcript), agy.turns_ended(transcript.read_bytes())) == ("agy", [], {}, "", 0)
+    assert (agy.plugin_installed(place), agy.plugin_loaded(place, FIRST)) == (None, None, None)
+    for undone in (lambda: agy.bring(transcript, place), lambda: agy.forked(SECOND, FIRST, place, {}), lambda: agy.drop_ended(place, lambda pid, began: False)):
+        with pytest.raises(NotImplementedError):
+            undone()
 
 
 def test_the_running_sessions_are_listed_for_a_program_with_the_command_that_restores_each(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
