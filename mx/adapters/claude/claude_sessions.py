@@ -44,10 +44,10 @@ def registry_entries(home: Path) -> Iterator[dict]:
         looked(path)
         try:
             entry = json.loads(path.read_text())
-            if entry["sessionId"] and int(entry["pid"]):
-                yield entry
+            _ = entry["sessionId"], int(entry["pid"])
         except (OSError, ValueError, KeyError, TypeError):
             continue  # half written, or gone since the glob
+        yield entry
 
 
 def seconds(milliseconds: object) -> float | None:
