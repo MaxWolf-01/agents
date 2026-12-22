@@ -48,9 +48,15 @@ def test_claude_code_loads_the_core_and_the_model_guide():
     assert {CORE, MODELS} <= set(claude_loads())
 
 
+def test_the_core_names_the_model_guides_path_for_pi():
+    assert f"{HOME_PATH}{MODELS.relative_to(REPO)}" in CORE.read_text()
+
+
 def test_agy_includes_the_core_the_model_guide_and_the_output_style():
     included = {resolve(target) for path in AGY for target in AGY_INCLUDE.findall(path.read_text())}
     assert included == {CORE, MODELS, OUTPUT_STYLE}, f"agy includes {sorted(map(str, included))}"
+    rules = [path.name for path in AGY[1:] if "\ntrigger: always_on\n" not in path.read_text()]
+    assert not rules, f"agy loads a rule file always only where its frontmatter says so: {rules}"
 
 
 def test_every_file_agy_loads_fits_under_its_cut():

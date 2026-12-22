@@ -1,7 +1,7 @@
 <models>
 Which model does which work, and at which effort: a piece of work goes to the first row that describes it.
 A model max names decides first.
-Before you start an agent, ask `pick-model <kind>` (`pick-model --help`): it answers from this table and from what each subscription has left.
+Before you start an agent, ask `pick-model <kind> --runs task` for a subagent on this machine, `--runs worker` for a dispatched worker: it answers from this table, from what each subscription has left, and from what may run there unattended.
 
 <!-- The table is written from mx/skills/pick-model/kinds.toml: edit that, then run tools/model_guide.py. -->
 
