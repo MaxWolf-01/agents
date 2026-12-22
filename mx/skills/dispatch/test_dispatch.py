@@ -34,6 +34,7 @@ import re
 import select
 import selectors
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -3422,6 +3423,35 @@ def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path
     assert killed.read_text().split()[0] == "0", "the worker's kill-server found a server to kill"
     sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env)
     assert sorted(sessions.stdout.split()) == ["another-worker", "dispatch-lamp-warm-preset"], sessions.stderr
+
+
+@pytest.mark.full_path
+def test_a_resume_continues_the_conversation_of_a_run_whose_runner_died_without_a_status_line(
+        toy: Path, staged: Path) -> None:
+    """A killed tmux server took four workers' runners with it, and each conversation had to be
+    continued by hand from its transcript's file name."""
+    shutil.copy(SKILL / "run-worker.sh", staged.parent / "run-worker.sh")
+    run(toy, "claim", "warm-preset")
+    env = environment(toy)
+    calls = toy.parent / "calls"
+    (toy.parent / "bin" / "claude").write_text(
+        '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do case $1 in\n'
+        f'  --session-id) echo "started $2" >> "{calls}"; exec sleep 600 ;;\n'
+        f'  --resume) echo "resumed $2" >> "{calls}"\n'
+        '            echo \'{"type": "result", "subtype": "success"}\'; exit 0 ;;\n'
+        'esac; shift; done\n')
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
+    waited_on(toy.parent, "calls")
+    runner = subprocess.run(["pgrep", "-f", f"^bash {toy.parent}.*/run-worker.sh "], capture_output=True, text=True, check=True)
+    os.killpg(int(runner.stdout.split()[0]), signal.SIGKILL)  # the worker in it, as the killed server took both
+    assert " gone  " in dispatched(toy, staged, env, "ctl", "probe").stdout
+
+    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message=("warm-preset", "continue\n"))
+
+    assert resumed.returncode == 0, resumed.stderr
+    waited_on(toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main", "*.status")
+    started, first, *_ = (line.split() for line in calls.read_text().splitlines())
+    assert first == ["resumed", started[1]]
 
 
 @pytest.mark.full_path

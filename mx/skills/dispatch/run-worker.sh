@@ -6,7 +6,7 @@
 #   slug          the ticket this worker holds: its report is agent/show/<slug>/report.md, and
 #                 a handoff it writes instead agent/show/<slug>/handoff.md, committed in the
 #                 agent repo this pane's worktree holds at `agent`
-#   run           id of this run, unique; names <run>.{status,log} beside this script, and
+#   run           id of this run, unique; names <run>.{status,log,session} beside this script, and
 #                 <run>.plugin, the worker's view of the mx install, there while the run lasts
 #   session-id    resume this conversation instead of starting a new one
 # TERM (from `dispatch-ctl stop`) and INT (a Ctrl-C in the pane) end the run: the status line then
@@ -104,6 +104,7 @@ done
 # directory, which stops being this worker's the moment anything else runs
 # claude here (someone attaching to try something).
 session=${resume_session:-$(cat /proc/sys/kernel/random/uuid)}
+echo "$session" > "$here/$run_id.session"
 # Print mode kills its own subagents after 600s unless this ceiling is lifted, which silently
 # truncates the code review that closes a worker's contract.
 export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0
