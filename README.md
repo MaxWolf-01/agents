@@ -37,12 +37,4 @@ Run coding agents in isolated Docker containers. `uvx clankr`; see [clankr repo]
 
 ### References
 
-Inspiration from:
-- https://github.com/mattpocock/skills
-  - [Software Fundamentals Matter More Than Ever](https://youtu.be/v4F1gFy-hqg)
-  - [Full Walkthrough: Workflow for AI Coding — Matt Pocock](https://youtu.be/-QFHIoCo-Ko)
-- https://github.com/mitsuhiko/agent-stuff
-- https://github.com/cursor/plugins/tree/main/pstack
-- [Simple Made Easy](https://mwolf.dev/library/simple-made-easy/simple-made-easy)
-- https://github.com/cathrynlavery/diagram-design
-
+[Where mx took its ideas from](./mx/README.md#where-mx-took-its-ideas-from), and [what was read along the way](./resources/README.md).
