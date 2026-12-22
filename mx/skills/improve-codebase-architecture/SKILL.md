@@ -23,7 +23,7 @@ It works from the project's domain model and a shared design vocabulary:
 
 Then walk the codebase, exploring freely rather than by checklist, and note where you meet friction:
 
-- Which feature, mode, option or module serves nobody, so that removing it whole would cost nothing? The removal is the candidate.
+- Which feature, mode, option or module serves nobody, or only a case the history never shows happening (**start with the dumbest solution**), so that removing it whole would cost nothing? The removal is the candidate.
 - Where does understanding one concept require bouncing between many small modules?
 - Where do files of two modules keep changing in the same commits? Count it from the walk-back: for each pair of files, the commits that touched both. A seam most changes cross is in the wrong place; a module whose files never change together holds things that do not belong together (low **cohesion**). The counts go in the candidate's Problem.
 - Where are modules **shallow**, with an interface nearly as complex as the implementation?
@@ -53,10 +53,9 @@ A question that meets no friction yields no candidate:
 - **Rollouts are non-atomic**: which two parts upgrade separately and share a format only the newer one reads?
 - **Finish migrations completely**: which replacement stopped partway, with both ways live and callers on each?
 - **Design data before abstractions**: which layer exists to work around the shape of the data under it?
-- **Start with the dumbest solution**: which machinery serves a case the history never shows happening?
 - **Observability is a functional requirement**: which failure could be diagnosed only after someone added logging?
 
-The scan is done when every candidate carries:
+The scan is done when each maxim's question has been put to the code in scope and every candidate carries:
 
 - **Files**: the files and modules involved
 - **Problem**: why the current architecture causes friction
