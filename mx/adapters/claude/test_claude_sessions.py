@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import base_harness
@@ -214,6 +214,7 @@ def test_a_session_that_takes_no_message_says_why(profile: Path, tmp_path: Path)
         base_harness.send(live, "ship it", "hypervisor")
 
 
+@settings(deadline=None)  # an example reads the trust Claude Code recorded
 @given(prompt=st.text())
 def test_a_session_starts_in_auto_mode_whatever_its_prompt_says(prompt: str) -> None:
     opening = base_harness.interactive("board-fix", Path("/srv/ledger"), prompt, "claude-opus-5-6", "high")
