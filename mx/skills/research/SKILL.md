@@ -10,5 +10,5 @@ Investigate a question exhaustively and write up only findings and citations, ev
 2. Investigate against **primary sources** (official docs, source code, standards, first-party APIs).
 3. **The findings**: the gist, the answers the question asked for, and each claim's source (URL, file path, commit). An inherited frame is reported with them: the shared premise, the strongest option outside it, and the verdict, whose "holds" needs its why.
 4. **What reaches the user**: a research note is written for the agents that build from it.
-   The user gets a page of figures built from it (`/mx:show`, its `PAGES.md`, A research finding).
-   Whatever puts the finding to them, a question on a ticket or a line in chat, links that page, never the note alone.
+   The user gets a page of figures built from it (`/mx:show`, its `PAGES.md`, A research finding), which the session that puts the finding to them has built first.
+   Its question on a ticket or line in chat links that page, never the note alone.
