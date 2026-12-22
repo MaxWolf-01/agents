@@ -58,7 +58,8 @@ What each means here, beyond its name; **deep modules** is the rest of this page
 - **Parse, don't validate** (_transform data once at the boundary_): data from outside becomes a domain type at the seam it enters by, with nulls, legacy fields and defaults settled there, and the code inside trusts the type.
 - **Composition over inheritance**: a subclass depends on its base's implementation, so a hierarchy is a seam with no interface.
 - **Make the change easy, then make the easy change**: the refactor lands first, in commits that change no behaviour.
-- **Errors never pass silently** (_crash safely_): a broken invariant stops the work where it breaks, and the work restarts from durable state, so a retry is idempotent.
+- **Errors never pass silently**: a broken invariant stops the work where it breaks.
+- **Crash safely**: the work restarts from durable state, and a retry is idempotent.
 - **One owner per write domain**: one module or process writes a piece of state and the rest ask it.
   Where several have to write, locks, atomic updates or idempotency keys decide the outcome.
 - **Event-based state transitions**: a change that matters is recorded as an event and the state derived from it.
