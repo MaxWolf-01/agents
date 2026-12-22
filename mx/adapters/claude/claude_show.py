@@ -13,18 +13,18 @@ from pathlib import Path
 
 import claude
 import claude_sessions
-from front_end import Copied, Indexed, Reading, flags
+from base_harness import Copied, Indexed, SessionState, flags
 from looks import globbed, looked
 
 HOLDS = ("async_launched", "resumedAgentId", "derived-from", "api-request", "installed_plugins.json")
 NAME = "Claude Code"
 COPIED = Copied(".claude*", ("projects", "session-pages"), "sessions/*.json")
 HOME_VARIABLES = ("CLAUDE_CONFIG_DIR",)
-MODELS = ("fable", "opus", "sonnet", "haiku")
+OFFERED = ("fable", "opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MODES = ("manual", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions")
 """As Claude Code 2.1.309's --help lists them; a model may be any other name it takes too."""
-FLAGS = {"model": "--model", "effort": "--effort", "mode": "--permission-mode"}
+PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--permission-mode"}
 MODEL_NAME = re.compile(r"[A-Za-z0-9._\[\]-]+")
 ACCOUNTS = True
 NAMES_ITS_SESSIONS = False
@@ -114,15 +114,15 @@ def under(home: Path) -> str:
 
 def started(session: str, home: Path, picked: dict[str, str], prompt: str) -> str:
     """Its first prompt is typed once it is idle."""
-    return f"{under(home)} {shlex.join(['--session-id', session, *flags(FLAGS, picked)])}"
+    return f"{under(home)} {shlex.join(['--session-id', session, *flags(PICK_FLAGS, picked)])}"
 
 
 def resumed(session: str, home: Path, picked: dict[str, str]) -> str:
-    return f"{under(home)} {shlex.join(['--resume', session, *flags(FLAGS, picked)])}"
+    return f"{under(home)} {shlex.join(['--resume', session, *flags(PICK_FLAGS, picked)])}"
 
 
 def forked(session: str, source: str, home: Path, picked: dict[str, str]) -> str:
-    return f"{under(home)} {shlex.join(['--session-id', session, '--resume', source, '--fork-session', *flags(FLAGS, picked)])}"
+    return f"{under(home)} {shlex.join(['--session-id', session, '--resume', source, '--fork-session', *flags(PICK_FLAGS, picked)])}"
 
 
 def resume_in_a_shell(session: str, home: Path) -> str:
@@ -213,13 +213,13 @@ class Read:
     custom: str = ""
     ai: str = ""
     agents: dict[str, str] = field(default_factory=dict)  # every agent the session launched, its description by its id
-    found: Reading = Reading()
+    found: SessionState = SessionState()
 
 
 transcripts_read: dict[Path, Read] = {}
 
 
-def reading(path: Path) -> Reading | None:
+def reading(path: Path) -> SessionState | None:
     """A transcript only grows, so what was read of it is kept, and a read takes only what was added since."""
     looked(path)
     try:
@@ -250,7 +250,7 @@ def reading(path: Path) -> Reading | None:
     prompts = [at for _, raw in lines_with(whole, USER_LINE) if b'"toolUseResult"' not in raw and (at := prompted_at(raw))]
     background, agents, notified = still_running(whole, was.background, held.agents)
     named = [m[1].decode(errors="replace") for m in HANDOFF_WRITE.finditer(whole)]
-    found = Reading(title=custom or ai, prompted=max([was.prompted or 0, *prompts]) or None, ended=turn_marks(whole, was.ended),
+    found = SessionState(title=custom or ai, prompted=max([was.prompted or 0, *prompts]) or None, ended=turn_marks(whole, was.ended),
                     background=background, notified=was.notified | notified, cleared_from=cleared_from(whole) or was.cleared_from,
                     handoffs=tuple(dict.fromkeys([*was.handoffs, *named])), refused=(*was.refused, *refusals(whole))[-REFUSALS_KEPT:])
     transcripts_read[path] = Read(st.st_size, st.st_mtime, held.upto + len(whole), custom, ai, agents, found)
@@ -442,7 +442,7 @@ RAN_WITH = re.compile(rb'"(?:model|effort|permissionMode)"')
 
 def ran_with(transcript: Path) -> dict[str, str]:
     """The model, effort and permission mode a session last ran with, as its transcript records them, by the names
-    FLAGS gives them: its main thread's last reply's model and effort (an assistant line's `message.model`
+    PICK_FLAGS gives them: its main thread's last reply's model and effort (an assistant line's `message.model`
     and `effort`), and the permission mode of the user's last prompt (a user line's `permissionMode`), as Claude Code
     2.1.309 writes them. One recorded nowhere, or as nothing Claude Code takes as a flag (a `<synthetic>` reply's
     model, the `default` permission mode), is left out. A reply's model names no context window, so a model whose

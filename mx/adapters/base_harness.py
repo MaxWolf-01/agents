@@ -24,8 +24,8 @@ HERE = Path(__file__).resolve().parent
 # Every adapter, by the name of its directory. The first is the default: the one for a model, a payload, a transcript
 # or a process no other adapter claims.
 NAMES = ("claude", "agy", "pi")
-# By which an adapter claims a payload or a transcript: every adapter but the default defines them.
-CLAIMS = ("owns", "owns_line", "owns_status")
+# By which an adapter claims a payload, a transcript or a home: every adapter but the default defines them.
+CLAIMS = ("owns", "owns_line", "owns_status", "owns_transcript", "is_home")
 
 
 def running(model: str) -> SimpleNamespace:
@@ -46,11 +46,7 @@ def implementing(operation: str) -> list:
 def claimed(operation: str, claims) -> object:
     """The first adapter but the default that implements `operation` and claims what `claims` asks it of; else the
     default."""
-    return claiming(implementing(operation), claims)
-
-
-def claiming(adapters: list, claims) -> object:
-    default, *others = adapters
+    default, *others = implementing(operation)
     return next((adapter for adapter in others if claims(adapter)), default)
 
 

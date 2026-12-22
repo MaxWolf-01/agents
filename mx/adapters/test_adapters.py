@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 from base_harness import ADAPTERS, CLAIMS, NAMES, OPERATIONS, for_model
-import front_end
 
 HERE = Path(__file__).resolve().parent
 MX = HERE.parent
@@ -130,18 +129,12 @@ def test_no_two_modules_of_an_adapter_give_a_name_the_interface_asks_for_to_two_
     assert clashing([name, *(f"{name}_{op}" for op in implemented)], asked) == {}
 
 
-def test_what_an_adapter_shows_defines_every_name_a_front_end_asks_for() -> None:
-    lacks = {name: [n for n in front_end.SHOWS if not hasattr(shown, n) and (shown is not front_end.default() or n not in front_end.CLAIMS)]
-             for name, shown in front_end.SHOWN.items()}
-    assert lacks == {name: [] for name in front_end.SHOWN}
-
-
 def test_no_file_outside_an_adapter_but_the_interface_imports_from_it() -> None:
     modules = {path.stem: name for name in NAMES for path in (HERE / name).rglob("*.py")}
     importers = {}
     for path in (p for p in tracked() if is_python(p)):
         foreign = {m for m in imported(path) & modules.keys() if not path.is_relative_to(own(modules[m]))}
-        if foreign and path not in (Path("adapters/base_harness.py"), Path("adapters/front_end.py")):
+        if foreign and path != Path("adapters/base_harness.py"):
             importers[str(path)] = sorted(foreign)
     assert importers == {}
 

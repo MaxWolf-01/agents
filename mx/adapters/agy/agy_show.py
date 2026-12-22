@@ -12,18 +12,18 @@ from pathlib import Path
 import agy
 import agy_sessions
 from agy_transcript import transcript_of
-from front_end import Indexed, Reading, flags
+from base_harness import Indexed, SessionState, flags
 from looks import globbed, looked, stamp
 from transcripts import loaded
 
 NAME = "Antigravity"
 COPIED = None
 HOME_VARIABLES = ()
-MODELS = ("gemini-4-neon", "gemini-4-carbon")
+OFFERED = ("gemini-4-neon", "gemini-4-carbon")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MODES = ("accept-edits", "auto", "plan")
 """As agy 1.6.2's --help lists them; `agy models` names every model an account has."""
-FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
+PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
 ACCOUNTS = False
 NAMES_ITS_SESSIONS = True
 TYPED_INTO = False
@@ -96,7 +96,7 @@ prompts: dict[Path, tuple[int, float | None]] = {}
 """How far each transcript was read, to a whole line, and its last prompt by then."""
 
 
-def reading(path: Path) -> Reading | None:
+def reading(path: Path) -> SessionState | None:
     looked(path)
     try:
         size = path.stat().st_size
@@ -114,7 +114,7 @@ def reading(path: Path) -> Reading | None:
         if line.get("type") == "USER_INPUT":
             prompted = datetime.fromisoformat(line["created_at"]).timestamp()
     prompts[path] = upto + len(whole), prompted
-    return Reading(title=kept("title").get(agy.conversation_of(path)) or "", prompted=prompted)
+    return SessionState(title=kept("title").get(agy.conversation_of(path)) or "", prompted=prompted)
 
 
 def indexed(path: Path, st: os.stat_result, held: Indexed) -> Indexed:
@@ -155,11 +155,11 @@ def bring(transcript: Path, home: Path) -> Path:
 
 def started(session: str, home: Path, picked: dict[str, str], prompt: str) -> str:
     """agy gives the conversation an id of its own, at its first prompt."""
-    return shlex.join(["agy", *flags(FLAGS, picked), "--prompt-interactive", prompt])
+    return shlex.join(["agy", *flags(PICK_FLAGS, picked), "--prompt-interactive", prompt])
 
 
 def resumed(session: str, home: Path, picked: dict[str, str]) -> str:
-    return shlex.join([*agy_sessions.resume(session).split(), *flags(FLAGS, picked)])
+    return shlex.join([*agy_sessions.resume(session).split(), *flags(PICK_FLAGS, picked)])
 
 
 def forked(session: str, source: str, home: Path, picked: dict[str, str]) -> str:

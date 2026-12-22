@@ -18,7 +18,7 @@ ADAPTER_DEFINES = (
 
 # What a running session is doing: starting up, before it takes a prompt; a turn; something it started in the background
 # with its turn over; waiting on the user in its terminal; or nothing. One whose registry cannot tell the second from the
-# third says `busy` for both, and its transcript tells them apart (`front_end.Reading.ended`).
+# third says `busy` for both, and its transcript tells them apart (`SessionState.ended`).
 State = Literal["starting", "busy", "background", "waiting", "idle"]
 
 

@@ -409,7 +409,7 @@ def test_what_agy_has_none_of_is_shown_as_none_and_never_done(home: Path) -> Non
     agy = front_end.of(transcript)
     place = agy.home_of(transcript)
     assert (agy.label(place), agy.homes_in(home), agy.ran_with(transcript), agy.branch_of(transcript), agy.turns_ended(transcript.read_bytes())) == ("agy", [], {}, "", 0)
-    assert (agy.plugin_installed(place), agy.plugin_loaded(place, FIRST)) == (None, None, None)
+    assert (agy.plugin_installed(place), agy.plugin_loaded(place, FIRST)) == (None, None)
     for undone in (lambda: agy.bring(transcript, place), lambda: agy.forked(SECOND, FIRST, place, {}), lambda: agy.drop_ended(place, lambda pid, began: False)):
         with pytest.raises(NotImplementedError):
             undone()

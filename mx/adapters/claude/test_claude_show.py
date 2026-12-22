@@ -55,7 +55,7 @@ def turn_over(minute: int, **more: object) -> dict:
     return {"type": "system", "subtype": "turn_duration", "timestamp": at(minute)} | more
 
 
-def read(path: Path) -> front_end.Reading:
+def read(path: Path) -> front_end.SessionState:
     found = front_end.of(path).reading(path)
     assert found is not None
     return found
