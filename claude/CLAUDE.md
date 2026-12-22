@@ -26,6 +26,6 @@ A subagent works in your checkout; work that edits a repo on a branch of its own
 
 Models in use (Anthropic's effort and prompting docs, 2026-11):
 - Opus 5.5, the default. Thinking is always on and effort is its dial. `low` for mechanical or trivial work, and anything with no multi-step reasoning in it; `medium`, its own default, for most work, long builds included (it matched Opus 5 at `high` on coding); `high` for work that needs hard reasoning or extra rigour; `xhigh` only when the problem is exceptionally hard or the user asks for more thinking; never `max`. Lowering effort cuts thinking more reliably than a prompt asking for less.
-- Fable 5.2, for the hypervisor, architecture review, and complex planning, grilling and orchestrating. `medium` by default, steered by effort like Opus. Turning a settled plan into code rarely needs it; Opus 5.5 is plenty there.
+- Fable 5.2, for architecture review, and complex planning, grilling and orchestrating. `medium` by default, steered by effort like Opus. Turning a settled plan into code rarely needs it; Opus 5.5 is plenty there.
 - Sonnet and Haiku: rare, low-stakes lookups.
 </subagents>
