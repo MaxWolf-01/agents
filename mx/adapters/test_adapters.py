@@ -108,18 +108,29 @@ def test_an_adapter_defines_every_function_of_each_operation_it_implements() -> 
     assert missing == {}
 
 
-@pytest.mark.parametrize("modules", [
-    [f"operation_{op}" for op in OPERATIONS],
-    *([name, *(f"{name}_{op}" for op in ADAPTERS[name].IMPLEMENTS)] for name in NAMES),
-], ids=["interface", *NAMES])
-def test_no_two_operations_give_one_name_to_two_things(modules: list[str]) -> None:
-    """The interface, and each adapter, is had as one namespace, where the second would replace the first."""
-    meant: dict[str, dict[int, str]] = {}
+def clashing(modules: list[str], names: set[str] | None = None) -> dict[str, list[str]]:
+    """Each of `names`, or of every name, that the modules give to different things, with the modules that do."""
+    meant: dict[str, list[tuple[str, object]]] = {}
     for module in modules:
         for name, value in vars(sys.modules[module]).items():
-            if not name.startswith("_") and name not in ("HOLDS", "ADAPTER_DEFINES"):
-                meant.setdefault(name, {}).setdefault(id(value), module)
-    assert {name: sorted(by.values()) for name, by in meant.items() if len(by) > 1} == {}
+            others = meant.setdefault(name, [])
+            if all(value != other for _, other in others):
+                others.append((module, value))
+    return {name: [module for module, _ in those] for name, those in meant.items()
+            if len(those) > 1 and not name.startswith("_") and name not in ("HOLDS", "ADAPTER_DEFINES") and (names is None or name in names)}
+
+
+def test_no_two_operations_give_one_name_to_two_things() -> None:
+    """Callers have every operation's names from the interface, where the second would replace the first."""
+    assert clashing([f"operation_{op}" for op in OPERATIONS]) == {}
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_no_two_modules_of_an_adapter_give_a_name_the_interface_asks_for_to_two_things(name: str) -> None:
+    """Any other name is the module's own, so tickets that build two operations may each use it."""
+    implemented = ADAPTERS[name].IMPLEMENTS
+    asked = {f for op in implemented for f in OPERATIONS[op][1]} | {"MODELS", "ELSEWHERE"}
+    assert clashing([name, *(f"{name}_{op}" for op in implemented)], asked) == {}
 
 
 def test_no_file_outside_an_adapter_but_the_interface_imports_from_it() -> None:
@@ -155,6 +166,10 @@ def test_the_hypervisors_extension_names_nothing_of_claude_codes() -> None:
 
 def test_each_name_not_yet_moved_is_still_named_where_it_stands() -> None:
     assert [key for key in NOT_YET_MOVED if not named(text_of(Path(key[0])), key[1])] == []
+
+
+def test_each_name_not_yet_moved_is_one_an_adapter_holds() -> None:
+    assert [word for _, word in NOT_YET_MOVED if not any(word in held(name) for name in NAMES)] == []
 
 
 @pytest.mark.parametrize("model, harness", [

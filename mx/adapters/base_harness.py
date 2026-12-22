@@ -6,8 +6,8 @@ ADAPTER_DEFINES which functions an adapter that implements it defines, and every
 An adapter implements an operation by an `<adapter>_<operation>.py` in its directory.
 What its operations share is in its `<adapter>.py`, with the models it runs (MODELS, as `fnmatch` patterns) and its files
 that sit where the base harness looks for them, outside its directory (ELSEWHERE).
-Any of an adapter's modules lists the names of the base harness's own that no file outside the adapter but a check may
-write (HOLDS, held by `test_adapters.py`).
+Each of these modules of an adapter lists the names of the base harness's own that it writes and no file outside the
+adapter but a check may (HOLDS, held by `test_adapters.py`).
 The operations and the adapters import from here, so import this module before any of them.
 Only the standard library, since the live hook imports this on every tool call.
 """
