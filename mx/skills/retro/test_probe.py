@@ -282,7 +282,7 @@ def test_no_group_starts_once_the_runs_of_every_call_have_spent_the_budget(tmp_p
     assert not (second / "verdicts.txt").exists()
 
 
-def test_a_probe_killed_outright_leaves_none_of_its_runs_going(run):
+def test_a_probe_killed_outright_leaves_none_of_its_runs_going(run, tmp_path):
     """The retro ends whatever its stage started; a SIGKILL leaves probe.py no cleanup of its own."""
     seconds = f"600.{random.randrange(10**9)}"
     at = group(run, "backup/sleeps", sleeps=("test_retries.sh", f'-[ "$(cat retries)" -gt 1 ]\n+sleep {seconds}'))
@@ -296,7 +296,8 @@ def test_a_probe_killed_outright_leaves_none_of_its_runs_going(run):
             time.sleep(0.05)
         return going() == state
 
-    started = subprocess.Popen([sys.executable, probe.__file__, str(run)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    started = subprocess.Popen([sys.executable, probe.__file__, str(run)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env={**os.environ, "TMPDIR": str(tmp_path)})  # a SIGKILL leaves what it was given there
     try:
         assert eventually(True), "the run never started"
     finally:
