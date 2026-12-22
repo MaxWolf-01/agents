@@ -26,7 +26,6 @@ MODES = ("accept-edits", "auto", "plan")
 PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
 ACCOUNTS = False
 NAMES_ITS_SESSIONS = True
-TYPED_INTO = False
 MOVES = False
 RELOAD = ""
 

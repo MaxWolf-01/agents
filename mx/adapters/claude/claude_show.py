@@ -28,7 +28,6 @@ PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--permission-mo
 MODEL_NAME = re.compile(r"[A-Za-z0-9._\[\]-]+")
 ACCOUNTS = True
 NAMES_ITS_SESSIONS = False
-TYPED_INTO = True
 MOVES = True
 RELOAD = "/reload-plugins"
 

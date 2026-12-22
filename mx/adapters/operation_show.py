@@ -61,7 +61,6 @@ class Shows(Protocol):
     PICK_FLAGS: Mapping[str, str]  # the option each of `picked` is given by
     ACCOUNTS: bool  # whether each home is an account a session is started on
     NAMES_ITS_SESSIONS: bool  # whether it picks a session's id, at the first prompt, which `started` then hands over
-    TYPED_INTO: bool  # whether a prompt can be typed into its terminal and seen to arrive
     MOVES: bool  # whether a session is brought from another host or account, and forked: `bring` and `forked`
     RELOAD: str  # the command that has a running session load its plugins anew; empty where it has none
 

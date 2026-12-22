@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from base_harness import NotTaken, above, began
+from base_harness import NotTaken, began, holds
 from claude import homes
 from claude_sessions import pane_of, registry_entries
 
@@ -85,27 +85,16 @@ class Terminal:
         entry names for `session`; or why there is none."""
         running = processes()
         if runs(pid, started):
-            if not (pane and self.holds(pane, pid)):
+            if not (pane and holds(pane, pid, self.tmux)):
                 listed = self.tmux("list-panes", "-a", "-F", "#{pane_id}").stdout.split()
-                pane = next((p for p in listed if self.holds(p, pid)), "")
+                pane = next((p for p in listed if holds(p, pid, self.tmux)), "")
             why = "" if pane else f"no tmux pane holds the session's process {pid}"
             return pane, next((p for p in running if int(p["pid"]) == pid), {}), why
         for p in (p for p in running if str(p["sessionId"]) == session):
-            if (named := pane_of(p)) and self.holds(named, int(p["pid"])):
+            if (named := pane_of(p)) and holds(named, int(p["pid"]), self.tmux):
                 return named, p, ""
         ended = f"process {pid} has ended, and " if pid else ""
         return "", {}, f"{ended}no tmux pane holds session {session or '(none recorded)'}"
-
-    def holds(self, pane: str, pid: int) -> bool:
-        """The pane holds the session's process: its own process is the process or one of its ancestors, and no other
-        session's process lies between them. A pane id is reused once tmux restarts, so the id the registry names is
-        not enough. A `claude` started from a session's tool call inherits that session's $TMUX_PANE and registers its
-        pane, yet what is typed there reaches the outer session."""
-        shown = self.tmux("display-message", "-p", "-t", pane, "#{pane_pid}")
-        if shown.returncode != 0 or not shown.stdout.strip().isdigit():
-            return False
-        above = lineage(pid, int(shown.stdout))
-        return above is not None and not {int(p["pid"]) for p in processes()} & set(above[1:])
 
     # ---- typing
 
@@ -242,9 +231,3 @@ def processes() -> list[dict]:
 def runs(pid: int, started: str | None) -> bool:
     now = began(pid)
     return now is not None and started in (None, now)
-
-
-def lineage(pid: int, ancestor: int) -> list[int] | None:
-    """The process and its parents up to `ancestor`, both included; None where `ancestor` is none of them."""
-    pids = [pid, *(above_it for above_it, _ in above(pid))]
-    return pids[:pids.index(ancestor) + 1] if ancestor in pids else None
