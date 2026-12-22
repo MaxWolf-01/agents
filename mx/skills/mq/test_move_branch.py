@@ -84,7 +84,7 @@ def test_a_commit_made_as_the_branch_moves_does_not_undo_the_move(repo: Path) ->
 def test_a_move_ended_as_the_branch_moves_has_brought_the_checkout_along(repo: Path, ending: str, whom: str) -> None:
     """A Ctrl-C, or a tmux session killed, signals the whole process group, the gits of the move among it."""
     old, new = tips(repo)
-    as_a_ref_moves(repo, MASTER, f"kill -{ending} -- {whom}")
+    as_a_ref_moves(repo, MASTER, f"kill -s {ending} -- {whom}")
 
     ended = mover(repo, old, new)
 
@@ -98,7 +98,7 @@ def test_a_move_signalled_as_it_takes_the_locks_leaves_none(repo: Path) -> None:
     """A checkout with no index has git write an empty one into the lock, and git runs this hook once an index is written."""
     old, new = tips(repo)
     (repo / ".git/index").unlink()
-    script(repo, "post-index-change", "kill -TERM -- -$(ps -o pgid= -p $$ | tr -d ' ')")
+    script(repo, "post-index-change", "kill -s TERM -- -$(ps -o pgid= -p $$ | tr -d ' ')")
 
     assert mover(repo, old, new).returncode == -signal.SIGTERM
 
@@ -127,9 +127,9 @@ def test_a_killed_move_leaves_no_checkout_in_which_a_commit_undoes_it(repo: Path
     """The way back at the end is the one mq --help gives."""
     old, new = tips(repo)
     if instant == "the branch has moved":
-        as_a_ref_moves(repo, MASTER, "kill -KILL -- -$mover")
+        as_a_ref_moves(repo, MASTER, "kill -s KILL -- -$mover")
     else:
-        script(repo, "post-index-change", "[ ! -e new.txt ] || kill -KILL -- -$(ps -o pgid= -p $$ | tr -d ' ')")
+        script(repo, "post-index-change", "[ ! -e new.txt ] || kill -s KILL -- -$(ps -o pgid= -p $$ | tr -d ' ')")
 
     assert mover(repo, old, new).returncode == -signal.SIGKILL
 
