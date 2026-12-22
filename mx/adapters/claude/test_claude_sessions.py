@@ -73,6 +73,13 @@ def test_a_running_session_says_what_it_is_doing(profile: Path, status: str, sta
     assert [s.state for s in base_harness.live_sessions()] == [state]
 
 
+@pytest.mark.parametrize("kind, sat_at", [("interactive", True), ("sdk-cli", False)])
+def test_a_running_session_says_where_it_runs_since_when_and_whether_someone_sits_at_it(profile: Path, kind: str, sat_at: bool) -> None:
+    register(profile, os.getpid(), RUNNING, kind=kind, tmux="agents:1.%7", cwd="/srv/ledger", startedAt=1797885000500, statusUpdatedAt=1797885870250)
+    [live] = base_harness.live_sessions()
+    assert (live.interactive, live.pane, live.cwd, live.since, live.changed) == (sat_at, "agents:1.%7", "/srv/ledger", 1797885000.5, 1797885870.25)
+
+
 def test_every_profile_that_holds_a_session_is_read_and_its_registry_watched(profile: Path, tmp_path: Path) -> None:
     work = tmp_path / ".claude-work"
     here, there = transcript(profile, "-srv-ledger", RUNNING), transcript(work, "-srv-ledger", ENDED)

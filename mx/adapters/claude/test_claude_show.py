@@ -4,6 +4,7 @@ them."""
 
 import json
 import os
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -67,6 +68,17 @@ def test_a_session_is_titled_by_its_user_over_the_title_made_up_for_it(account: 
     assert read(path).title == "Mend the lamp"
 
 
+def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> None:
+    path = wrote(account, ONE, {"type": "custom-title", "customTitle": "A"})
+    claude, line = front_end.of(path), json.dumps({"type": "custom-title", "customTitle": "B"}, separators=(",", ":")) + "\n"
+    held = front_end.Indexed()
+    for part, title in ((line[:20], "A"), (line[20:], "B")):
+        with path.open("a") as f:
+            f.write(part)
+        held = claude.indexed(path, path.stat(), held)
+        assert (read(path).title, held.title) == (title, title)
+
+
 @pytest.mark.parametrize("line, counts", [
     (said(5, "go on"), True),
     (said(5, [{"type": "text", "text": "go on"}]), True),
@@ -78,7 +90,11 @@ def test_a_session_is_titled_by_its_user_over_the_title_made_up_for_it(account: 
     ({"type": "user", "timestamp": at(5), "message": {"content": "<command-name>/reload-plugins</command-name>"}}, False),
     ({"type": "user", "origin": {"kind": "human"}, "message": {"content": "undated"}}, False),
     ('{"type":"user" cut', False),
-], ids=["typed", "in blocks", "by an older Claude Code", "a notification", "a hook's", "a tool's result", "no text", "a reload", "undated", "cut"])
+    (said(5, "what was said so far", isCompactSummary=True), False),
+    ({"type": "user", "timestamp": at(5), "message": {"content": "<task-notification>x</task-notification>"}}, False),
+    ({"type": "user", "timestamp": at(5), "message": {"content": "<local-command-stdout>x</local-command-stdout>"}}, False),
+], ids=["typed", "in blocks", "by an older Claude Code", "a notification", "a hook's", "a tool's result", "no text", "a reload", "undated", "cut",
+        "a compaction's summary", "an older Claude Code's notification", "an older one's command output"])
 def test_a_session_was_prompted_when_its_user_last_wrote(account: Path, line: dict | str, counts: bool) -> None:
     path = wrote(account, ONE, said(1, "start"), line)
     assert read(path).prompted == epoch(5 if counts else 1)
@@ -110,6 +126,7 @@ def test_what_runs_in_the_background_is_what_no_notice_named_the_end_of(account:
     assert (read(path).background, read(path).notified) == ({}, {"toolu_1", "x", "a1"})
     wrote(account, ONE, {"type": "user", "timestamp": at(4), "toolUseResult": {"resumedAgentId": "a1"}})
     assert read(path).background["a1"]["what"] == "survey"
+    assert read(wrote(account, TWO, *path.read_text().splitlines())).background == read(path).background
 
 
 def test_a_transcript_names_the_session_before_it_its_handoffs_and_the_commands_refused(account: Path) -> None:
@@ -152,14 +169,14 @@ def test_an_index_reads_a_transcript_on_from_where_it_stopped(account: Path) -> 
 def test_a_transcript_says_where_and_on_what_its_session_ran(account: Path) -> None:
     path = wrote(account, ONE, '{"cwd" cut', {"cwd": ""}, said(1, "go", cwd="/srv/ledger", entrypoint="cli", gitBranch="main", permissionMode="plan"),
                  {"type": "assistant", "message": {"model": "claude-opus-5-6"}, "effort": "high"},
-                 request(model="claude-opus-5-6", betas=["context-1m-2025"]), {"type": "assistant", "message": {"model": "<synthetic>"}},
+                 request(model="sonnet", betas=["context-1m-2025"]), {"type": "assistant", "message": {"model": "<synthetic>"}},
                  {"type": "assistant", "message": {"model": "other"}, "isSidechain": True}, '["model"]', '{"model" cut', '{"gitBranch" cut')
     claude = front_end.of(path)
     assert claude.started_in(path) == ("/srv/ledger", True)
     assert claude.branch_of(path) == "main"
     assert claude.ran_with(path) == {"model": "claude-opus-5-6", "effort": "high", "mode": "plan"}
     wrote(account, TWO, request(model="opus", betas=["context-1m-2025"]), {"type": "assistant", "message": {"model": "opus"}, "effort": "none"},
-          said(2, "go", permissionMode="default"))
+          request(model="sonnet", betas=["context-1m-2025"]), said(2, "go", permissionMode="default"))
     other = account / "projects" / "p" / f"{TWO}.jsonl"
     assert claude.ran_with(other) == {"model": "opus[1m]"}
     assert (claude.started_in(other), claude.branch_of(other), claude.started_in(other.with_name("gone.jsonl"))) == (("", False), "", ("", False))
@@ -177,7 +194,6 @@ def test_a_homes_transcripts_are_the_same_until_one_comes_or_goes(account: Path)
     other = wrote(account, TWO, "{}")
     assert claude.transcripts(account)[TWO] == [other]
     assert claude.transcripts(account.with_name(".claude-none")) == {}
-    assert front_end.newest([path, path.with_name("gone.jsonl")]) == path
 
 
 def test_a_session_is_picked_up_where_it_ran_on_its_account(account: Path) -> None:
@@ -185,13 +201,27 @@ def test_a_session_is_picked_up_where_it_ran_on_its_account(account: Path) -> No
     there.mkdir()
     wrote(work, ONE, {"cwd": str(there)})
     wrote(account, TWO, {"cwd": "/gone"})
+    older = wrote(work, ONE, {"cwd": str(account)}, project="a")
+    os.utime(older, (1, 1))
     assert front_end.resume_line(ONE) == f"cd '{there}' && CLAUDE_CONFIG_DIR={work} claude --resume {ONE}"
+    os.utime(older, (epoch(59) * 2, epoch(59) * 2))
+    assert front_end.resume_line(ONE, front_end.written(ONE)) == f"cd {account} && CLAUDE_CONFIG_DIR={work} claude --resume {ONE}"
     assert front_end.resume_line(TWO) == f"claude --resume {TWO}"
     assert front_end.resume_line("never-ran") == "claude --resume never-ran"
     assert front_end.resume_line(ONE, []) == f"claude --resume {ONE}"
     assert front_end.restore_line(ONE, account, str(there)) == f"cd '{there}' && env -u CLAUDE_CONFIG_DIR claude --resume {ONE}"
-    assert front_end.restore_line(ONE, work, "", ".gone.json") == (
-        f'test -z "$(find {work}/projects -maxdepth 2 -name {ONE}.gone.json)" && CLAUDE_CONFIG_DIR={work} claude --resume {ONE}')
+
+
+def test_a_session_released_since_it_was_listed_is_not_restored(account: Path) -> None:
+    path = wrote(account, ONE, "{}")
+    (account / "sessions").mkdir()
+    (account / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": ONE}))
+    command = [Path(front_end.__file__).parent / "live-sessions", "--released", ".gone.json"]
+    [session] = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    restored = lambda: subprocess.run(["sh", "-c", f"env() {{ echo restored; }}; {session['restore']}"], capture_output=True, text=True, check=False).stdout
+    assert restored() == "restored\n"
+    path.with_name(f"{ONE}.gone.json").touch()
+    assert restored() == ""
 
 
 def test_a_session_is_started_and_forked_under_an_id_given_to_it(account: Path) -> None:
@@ -203,12 +233,13 @@ def test_a_session_is_started_and_forked_under_an_id_given_to_it(account: Path) 
 
 def test_a_copied_registry_is_read_whether_or_not_its_processes_run_here(tmp_path: Path, account: Path) -> None:
     (copied := tmp_path / "copy" / ".claude-work" / "sessions").mkdir(parents=True)
-    (copied / "7.json").write_text(json.dumps({"sessionId": ONE, "pid": 7, "status": "waiting", "waitingFor": "input needed"}))
+    (copied / "7.json").write_text(json.dumps({"sessionId": ONE, "pid": 7, "procStart": "70", "status": "waiting", "waitingFor": "input needed"}))
     [home] = front_end.homes_in(tmp_path / "copy")
     (copied / "8.json").write_text(json.dumps({"sessionId": TWO, "pid": 8, "procStart": "80"}))
+    (copied / "6.json").write_text(json.dumps({"sessionId": "taken", "pid": 6, "procStart": "60"}))
     (copied / "9.json").write_text('{"pid":')
-    assert [(s.id, s.state, s.waiting_for) for s in front_end.registered(home)] == [(ONE, "waiting", "input needed"), (TWO, "starting", "")]
-    front_end.drop_ended(tmp_path / "copy", lambda pid, began: (pid, began) == (7, ""))
+    assert [(s.id, s.state, s.waiting_for) for s in front_end.registered(home)] == [("taken", "starting", ""), (ONE, "waiting", "input needed"), (TWO, "starting", "")]
+    front_end.drop_ended(tmp_path / "copy", lambda pid, began: (pid, began) in ((7, "70"), (6, "61")))
     assert [p.name for p in copied.iterdir()] == ["7.json"]
 
 

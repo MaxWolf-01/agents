@@ -16,6 +16,7 @@ import pytest
 
 import base_harness
 import front_end
+import looks
 import retro_collect
 
 HERE = Path(__file__).resolve().parent
@@ -301,10 +302,12 @@ def test_an_entry_cut_off_hides_no_other_session(start: Callable[..., Agy]) -> N
 
 
 def test_a_front_end_finds_every_session_but_a_subagents(home: Path) -> None:
+    agy = front_end.SHOWN["agy"]
+    assert not agy.has_run(home / "state" / "mx")
     transcript = conversation(home, FIRST)
     conversation(home, SECOND, parent=FIRST)
-    agy = front_end.of(transcript)
-    place = agy.home_of(transcript)
+    place = front_end.of(transcript).home_of(transcript)
+    assert agy.has_run(place)
     place.mkdir(parents=True)
     assert [h for h in front_end.homes() if agy is front_end.at(h)] == [place]
     assert agy.transcripts(place) == {FIRST: [transcript]}
@@ -350,11 +353,32 @@ def entitle(title: str, home: Path) -> None:
 
 
 def test_a_title_agy_gives_later_is_read(home: Path) -> None:
+    """agy keeps its database open, so what it writes stays in the write-ahead log."""
     transcript = conversation(home, FIRST)
     title = lambda: front_end.of(transcript).reading(transcript).title
-    assert title() == ""
-    entitle("Mend the lamp, and then the other one", home)
-    assert title() == "Mend the lamp, and then the other one"
+    with closing(sqlite3.connect(home / ".gemini/antigravity-cli/conversation_summaries.db")) as agy:
+        agy.execute("PRAGMA journal_mode=WAL")
+        agy.execute("SELECT * FROM conversation_summaries").fetchall()
+        assert title() == ""
+        database = (home / ".gemini/antigravity-cli/conversation_summaries.db").read_bytes()
+        entitle("Mend the lamp, and then the other one", home)
+        assert (home / ".gemini/antigravity-cli/conversation_summaries.db").read_bytes() == database
+        assert title() == "Mend the lamp, and then the other one"
+
+
+def test_whoever_listens_hears_where_a_change_to_the_sessions_would_show(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
+    transcript = conversation(home, FIRST)
+    running = start()
+    running.hook("PreInvocation")
+    heard: set[tuple[str, str | None]] = set()
+    monkeypatch.setattr(looks, "heard", lambda path, names: heard.add((str(path), names)))
+    base_harness.live_sessions()
+    agy = front_end.of(transcript)
+    agy.reading(transcript)
+    agy.transcripts(agy.home_of(transcript))
+    registry, database = home / "state/mx/agy-running", home / ".gemini/antigravity-cli/conversation_summaries.db"
+    assert {(str(registry), "*.json"), (str(registry / f"{running.process.pid}.json"), None), (str(transcript), None),
+            (str(home / ".gemini/antigravity-cli/brain"), "*/"), (str(database), None), (f"{database}-wal", None)} <= heard
 
 
 def test_a_new_title_is_read_once_agy_lets_go_of_its_database(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

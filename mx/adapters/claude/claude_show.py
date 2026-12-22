@@ -329,8 +329,6 @@ def still_running(whole: bytes, before: dict[str, dict], agents: dict[str, str])
             continue
         events.append((start, agent, {"what": agents.get(agent, "an agent"), "command": "agent", "at": epoch_of(line.get("timestamp"))}))
     for start, raw in lines_with(whole, NOTIFIED_LINE):
-        if b'"toolUseResult"' in raw:  # a command's own output can quote a notification
-            continue
         try:
             line = json.loads(raw)
         except ValueError:
