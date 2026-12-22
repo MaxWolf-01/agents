@@ -25,6 +25,7 @@ hosts' own (`hosts place`, `host-slots`, in the dotfiles), each tested there; he
 stand-ins, and what is checked is what dispatch asks of them and does with their answer.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -250,12 +251,23 @@ def project(repo: Path, awaited: Callable[..., None]) -> Iterator[Path]:
     server = subprocess.run(["tmux", "-S", str(socket), "display-message", "-p", "#{pid}"],
                             capture_output=True, text=True).stdout.strip() if socket.exists() else ""
     if server:
+        panes = subprocess.run(["tmux", "-S", str(socket), "list-panes", "-a", "-F", "#{pane_pid}"],
+                               capture_output=True, text=True).stdout.split()
         alive = os.pidfd_open(int(server))
+        # A pane's shell ends on the hangup its server's end sends it, after the server.
+        ending = [alive]
+        for pane in panes:
+            with contextlib.suppress(ProcessLookupError):
+                ending.append(os.pidfd_open(int(pane)))
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
-        if not select.select([alive], [], [], 2)[0]:
+        waiting, deadline = list(ending), time.monotonic() + 10
+        while waiting and (ended := select.select(waiting, [], [], max(0, deadline - time.monotonic()))[0]):
+            waiting = [one for one in waiting if one not in ended]
+        for one in ending:
+            os.close(one)
+        if alive in waiting:
             # The socket stays, since it is the only handle left on that server.
             pytest.fail(f"the check's tmux server outlived its kill-server: tmux -S {socket} kill-server")
-        os.close(alive)
     shutil.rmtree(tmux_dir(repo), ignore_errors=True)
 
 
