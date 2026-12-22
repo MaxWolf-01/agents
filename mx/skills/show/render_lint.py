@@ -101,8 +101,31 @@ STILL = r"""
 }
 """
 # Readings that have to agree before a page counts as at rest: three, so the quiet window is two
-# poll intervals wide and a tab the machine stopped scheduling for one cannot answer for the page.
+# settle intervals of the page's clock wide.
 AGREE = 3
+# Seconds between looks at the requests still in flight, and at what the browser has yet to render,
+# while a page waits on them.
+REQUEST_POLL = 0.05
+# What the browser renders in real time, on a rendering update the page's clock does not drive: a
+# content-visibility:auto section in view whose content is still skipped, a lazy image in view not
+# yet loaded, and fonts still loading. Its count, which is nothing once the page has drawn them.
+UNRENDERED = r"""
+() => {
+  const seen = (b) => b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth && b.width + b.height > 0
+  let n = document.fonts.status === 'loading' ? 1 : 0
+  for (const el of document.querySelectorAll('body *')) {
+    if (!seen(el.getBoundingClientRect())) continue
+    const inner = el.firstElementChild
+    if (inner && getComputedStyle(el).contentVisibility === 'auto' && inner.checkVisibility() && !inner.checkVisibility({ contentVisibilityAuto: true })) n++
+    else if (el.tagName === 'IMG' && el.loading === 'lazy' && !el.complete) n++
+  }
+  return n
+}
+"""
+# Resolves on the browser's next rendering update, where it decides what in view to render and
+# delivers intersection observers: a ResizeObserver's first delivery comes there, and the page's
+# clock, which fakes animation frames, has no hold on it.
+FRAME = "() => new Promise((done) => { const o = new ResizeObserver(() => { o.disconnect(); done() }); o.observe(document.documentElement) })"
 
 MEASURE = r"""
 (pad) => {
@@ -412,10 +435,12 @@ class Args:
     pad: float = 6.0
     """Clearance in pixels an SVG text needs from its rect's edge before it counts as tight."""
     settle: float = 0.25
-    """Seconds between readings of the page's geometry; three that agree mean it is at rest."""
+    """Seconds the page's clock runs forward between readings of its geometry; three that agree mean
+    it is at rest."""
     patience: float = 20.0
     """Seconds a page gets to load and come to rest, and again to come to rest at each later width,
-    before it is reported unmeasurable."""
+    before it is reported unmeasurable: the time waited on its requests and the time its clock was
+    run forward, together."""
     crops: Path | None = None
     """Directory for one PNG per finding, the finding's box with a margin around it."""
     cache: Path | None = None
@@ -439,6 +464,7 @@ def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, wh
         context = browser.new_context(viewport={"width": args.width, "height": 900})
         for spec in args.files:
             page = context.new_page()
+            page.clock.install()
             if args.cache:
                 from page_cache import serve
 
@@ -486,7 +512,7 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
     page.on("request", lambda r: loading.add(r))
     page.on("requestfinished", lambda r: loading.discard(r))
     page.on("requestfailed", lambda r: loading.discard(r))
-    until = clock() + args.patience
+    left = args.patience
     try:
         page.goto(url, timeout=args.patience * 1000)
     except slow:
@@ -497,19 +523,20 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
     for n, width in enumerate([args.width, *(narrower if args.narrow else [])]):
         if n:
             # The window keeps the last width's height, so a page that is as tall here costs one rest.
-            until = clock() + args.patience
+            left = args.patience
             page.set_viewport_size({"width": width, "height": page.viewport_size["height"]})
-        still = at_rest(page, loading, args, until, clock)
+        still, left = at_rest(page, loading, args, left, clock)
         tall = page.evaluate("document.documentElement.scrollHeight")
         if still and tall != page.viewport_size["height"]:
             page.set_viewport_size({"width": width, "height": tall})
-            still = at_rest(page, loading, args, until, clock)
+            still, left = at_rest(page, loading, args, left, clock)
         if still and page.evaluate("scrollX || scrollY"):
             # instant, because a page set to scroll smoothly would still be travelling on the next call
             page.evaluate("scrollTo({top: 0, left: 0, behavior: 'instant'})")
-            still = at_rest(page, loading, args, until, clock)
+            still, left = at_rest(page, loading, args, left, clock)
         if not still:
-            return [*found, unmeasurable(width, f"still {'loading' if loading else 'moving'} after {args.patience:g}s")]
+            waiting = loading or page.evaluate(UNRENDERED)
+            return [*found, unmeasurable(width, f"still {'loading' if waiting else 'moving'} after {args.patience:g}s")]
         here = page.evaluate(MEASURE, args.pad)
         for f in [f for f in here if same(f) not in made]:
             f["width"] = width
@@ -532,18 +559,31 @@ def unmeasurable(width: int, why: str) -> dict:
     return {"width": width, "kind": "unmeasurable", "where": "page", "el": "", "by": 0, "text": why, "box": {"x": 0, "y": 0, "w": 0, "h": 0}}
 
 
-def at_rest(page: Page, loading: set, args: Args, until: float, clock: Callable[[], float]) -> bool:
+def at_rest(page: Page, loading: set, args: Args, left: float, clock: Callable[[], float]) -> tuple[bool, float]:
     """Block until AGREE readings of the page's geometry in a row agree with none of its requests
-    in flight, or `until` passes. A request pending drops every reading before it, since what it
-    brings (a module, a stylesheet, a font) moves the page when it lands."""
+    in flight, or `left` seconds of patience are spent; answers whether it rested, and the patience
+    left. A request pending drops every reading before it, since what it brings (a module, a
+    stylesheet, a font) moves the page when it lands, and so does what the browser has yet to render
+    in view (UNRENDERED). Each reading follows a rendering update of the browser's own; between
+    readings the page's own clock runs `settle` forward, firing its timers and frames at once. A
+    request and an unrendered section are waited on in real time, as Playwright reports a request's
+    end only to a wait in progress."""
     seen: list[str] = []
+    started, ran = clock(), 0.0
     while True:
-        seen = [] if loading else [*seen, page.evaluate(STILL)]
+        page.evaluate(FRAME)
+        pending = loading or page.evaluate(UNRENDERED)
+        seen = [] if pending else [*seen, page.evaluate(STILL)]
+        spent = clock() - started + ran
         if seen and seen[-AGREE:].count(seen[-1]) == AGREE:
-            return True
-        if clock() > until:
-            return False
-        page.wait_for_timeout(args.settle * 1000)
+            return True, left - spent
+        if spent > left:
+            return False, 0.0
+        if pending:
+            page.wait_for_timeout(REQUEST_POLL * 1000)
+        else:
+            page.clock.run_for(args.settle * 1000)
+            ran += args.settle
 
 
 def browser_path() -> str | None:

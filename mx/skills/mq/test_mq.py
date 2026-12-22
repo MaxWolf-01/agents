@@ -121,7 +121,7 @@ def test_status_lists_each_targets_running_request_and_those_waiting_and_joins_n
     git(repo, "branch", "dev")
     for name in ("first", "second", "third", "other"):
         branch(repo, name, f"{name}.txt")
-    # One gate a check: opening a gate two checks wait at can let both through, and nobody then reads what opens it again.
+    # One each: a write lets go every reader waiting on a FIFO, and the next then waits for one for good.
     gate, dev_gate = tmp_path / "gate", tmp_path / "dev-gate"
     os.mkfifo(gate)
     os.mkfifo(dev_gate)

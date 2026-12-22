@@ -73,9 +73,10 @@ CONTROL = '''(() => {
 
 with sync_playwright() as pw:
     # the run it belongs to, as `browsers --help` defines it
-    # headless Chromium hides every scrollbar unless told not to, which would pass P7's check whatever the page does
+    # headless Chromium hides every scrollbar unless told not to, which would pass P7's check whatever the page does;
+    # a wheel scrolls at once, as reduced motion makes the page's own scrolls, so a reading after one waits on no animation
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"), ignore_default_args=["--hide-scrollbars"],
-                                 args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
+                                 args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}", "--disable-smooth-scrolling"])
 
     # reduced motion makes the page's own scrolls instant, so a reading after a key needs no wait on an animation
     def open_page(width, height, url=page_url):
@@ -87,10 +88,8 @@ with sync_playwright() as pw:
         return context, page
 
     def settle(page):
-        # a wheel scrolls smoothly; the pane is still once it has not moved for a quarter second
-        page.wait_for_function('''() => new Promise((done) => { const p = document.getElementById("turns-pane"), at = [p.scrollTop]
-            const look = setInterval(() => { at.push(p.scrollTop); if (at.length > 5) { clearInterval(look); done(at.slice(-4).every((y) => y === at.at(-1))) } }, 60) })''',
-            timeout=10000)
+        # a scroll's event fires, and the page's handlers of it run, by the frame after the next
+        page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
     def wheel(page, dy):
         box = page.eval_on_selector("#turns-pane", BOX)
@@ -255,7 +254,7 @@ with sync_playwright() as pw:
         shutil.copyfile(args["after"], args["file"])
         page.reload()
         page.evaluate("document.fonts.ready")
-        page.wait_for_timeout(300)
+        settle(page)
         out["after"] = page.evaluate(PLACE)
         out["hash_after"] = page.evaluate("location.hash")
         out["control_after"] = page.evaluate(CONTROL)
@@ -278,14 +277,14 @@ with sync_playwright() as pw:
         shutil.copyfile(args["after"], args["file"])
         page.reload()
         page.evaluate("document.fonts.ready")
-        page.wait_for_timeout(300)
+        settle(page)
         out["followed"] = {**page.evaluate(PLACE), "control": page.evaluate(CONTROL)}
         wheel(page, 2500)
         out["back"] = page.evaluate(PLACE)
         shutil.copyfile(args["chatted"], args["file"])
         page.reload()
         page.evaluate("document.fonts.ready")
-        page.wait_for_timeout(300)
+        settle(page)
         out["stayed"] = {**page.evaluate(PLACE), "control": page.evaluate(CONTROL)}
         page.keyboard.press("N")
         settle(page)
@@ -524,8 +523,11 @@ with sync_playwright() as pw:
                 out["review"] = inner.evaluate("document.querySelector('#review pre').textContent")
                 out["stays"] = inner.evaluate("[...document.querySelectorAll('#review p.left-out')].at(-1).textContent")
                 out["before"] = page.evaluate("window.sent")
+                kept = page.evaluate("window.saved.length")
                 page.keyboard.press("Enter")
                 inner.wait_for_function("!window.waitingReviewing()", timeout=10000)
+                # the hub is handed the staging the send left, which the page saves once its earlier saves are in
+                page.wait_for_function("(n) => window.saved.length > n", arg=kept, timeout=10000)
                 out["sent"] = page.evaluate("window.sent")
                 out["saved"] = page.evaluate("window.saved.at(-1)")
                 out["after"] = inner.evaluate(SHOWN)
