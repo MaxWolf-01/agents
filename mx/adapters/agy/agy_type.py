@@ -17,6 +17,8 @@ EMPTY = [">"]
 ATTACHED = re.compile(r"^\s*▸ 📎 \d+ media attached")
 """The line over the input box that says which files go with the next message. An image's path pasted alone becomes one."""
 
+LAST_IS_FILE = re.compile(r"(?<!\S)@\S*$")
+
 
 def terminal(tmux: Tmux | None = None) -> "Terminal":
     return Terminal(tmux or own_tmux)
@@ -33,22 +35,28 @@ class Terminal(Typist):
             if box != EMPTY:
                 return f"the input box in tmux pane {pane} holds a draft; send or clear it there first"
             # a file name being completed would take the Enter; the space ends it
-            if failed := self.insert(pane, f"{text} " if text.split()[-1].startswith("@") else text):
+            if failed := self.insert(pane, f"{text} " if LAST_IS_FILE.search(text) else text):
                 return failed
             if not self.until(lambda: self.box(pane) not in (None, EMPTY)):
                 return NotTaken(f"typed into tmux pane {pane}, but its input box does not show it")
-            return self.entered(pane, self.held(pane), 2)
+            return self.entered(pane, None, 2)
 
     def entered(self, pane: str, typed: str | None, presses: int) -> str:
-        """`typed` is not asked for: agy took the message once the box is empty or gone."""
-        for _ in range(presses):
+        """agy took the message once the box is empty. A box that is gone says so only of a session that was idle, as
+        for `/model`: a running turn may have opened a dialog, which then took the Enter."""
+        for pressed in range(1, presses + 1):
             if self.box(pane) is None:
                 return NotTaken(f"typed into tmux pane {pane}, but a dialog opened before Enter was pressed")
+            idle = self.idle_in(pane)
             if failed := self.press_enter(pane):
                 return failed
             if self.until(lambda: self.box(pane) in (None, EMPTY)):
-                return ""
-        return NotTaken(f"typed into tmux pane {pane}, but agy did not take it after Enter was pressed {presses} time(s); "
+                if idle or self.box(pane) is not None:
+                    return ""
+                return NotTaken(f"typed into tmux pane {pane}, but a dialog opened as Enter was pressed and may have taken it; look at the pane")
+            if not idle:
+                break
+        return NotTaken(f"typed into tmux pane {pane}, but agy did not take it after Enter was pressed {pressed} time(s); "
                         "it waits in the session's input box")
 
     def held(self, pane: str) -> str | None:
@@ -72,11 +80,14 @@ class Terminal(Typist):
     def box(self, pane: str) -> list[str] | None:
         """The input box's lines, between the rules around the cursor, after the files attached to it; None where it
         takes no input."""
-        visible, _, row = self.tmux("display-message", "-p", "-t", pane, "#{cursor_flag} #{cursor_y}").stdout.strip().partition(" ")
-        lines, at = [line.rstrip() for line in self.screen(pane).split("\n")], int(row or 0)
+        # one command to tmux, so that no line is drawn between the cursor and the screen
+        cursor, _, screen = self.tmux("display-message", "-p", "-t", pane, "#{cursor_flag} #{cursor_y}", ";",
+                                      "capture-pane", "-p", "-t", pane).stdout.partition("\n")
+        visible, _, row = cursor.partition(" ")
+        lines, at = [line.rstrip() for line in screen.split("\n")], int(row or 0)
         rules = [i for i, line in enumerate(lines) if line.startswith("─")]
         above, below = [i for i in rules if i < at], [i for i in rules if i > at]
         if visible != "1" or not above or not below:
             return None
-        attached = [line for line in lines[max(above[-1] - 1, 0):above[-1]] if ATTACHED.match(line)]
+        attached = [line for line in lines[above[-1] - 1:above[-1]] if ATTACHED.match(line)]
         return attached + lines[above[-1] + 1:below[0]]

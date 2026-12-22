@@ -160,6 +160,8 @@ def test_a_session_left_by_a_clear_stays_left_when_a_command_it_started_ends(hom
     agy.hook("PreInvocation")
     agy.hook("Stop", fullyIdle=True)
     assert states() == {SECOND: "idle"}
+    agy.hook("PreInvocation", SECOND)
+    assert states() == {SECOND: "busy"}
 
 
 def test_a_subagents_turn_is_not_the_sessions(start: Callable[..., Agy]) -> None:

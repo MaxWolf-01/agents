@@ -19,7 +19,7 @@ from operation_sessions import live_sessions
 ADAPTER_DEFINES = ("terminal",)
 
 Tmux = Callable[..., subprocess.CompletedProcess]
-LOCK = Path("/tmp") / f"mx-typing-{os.getuid()}.lock"  # one path, whatever the caller's environment
+LOCK = Path("/tmp") / f"claude-pane-{os.getuid()}.lock"  # one path, whatever the caller's environment and its version of mx
 TAKEN_WAIT = 2.0  # seconds a session has to show what was typed into it, and that it took it once Enter is pressed
 
 
@@ -125,8 +125,8 @@ class Terminal(Protocol):
         """Whether no turn runs in the pane's session, so nothing but its input box takes an Enter."""
 
     def entered(self, pane: str, typed: str | None, presses: int) -> str:
-        """Send what waits in the input box, whose first line is `typed`, in that many tries at most; with None for
-        that line, in one try, unchecked."""
+        """Send what waits in the input box, in that many tries at most. `typed` is its first line, for an adapter that
+        tells by it whether the message went; None where that is not known."""
 
     def quoted(self, command: str) -> str:
         """The shell command, worded so that pasting it attaches none of the files it names."""

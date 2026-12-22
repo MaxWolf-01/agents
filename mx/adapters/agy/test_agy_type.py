@@ -1,10 +1,11 @@
 """The user's words typed into an agy session's tmux pane: what reaches the session, and what is said where nothing may
-be typed. The pane is a stand-in that draws agy 1.6.2's screen and answers tmux's commands. Run: make test, or pytest
-on this file."""
+be typed. The pane is a stand-in that draws agy 1.6.2's screen and answers tmux's commands, as research/27
+(typing-into-agy-measured) has them. Run: make test, or pytest on this file."""
 
 import json
 import os
 import subprocess
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,7 @@ class Pane:
         self.sent: list[str] = []
         self.ran = 0  # commands an Enter approved
         self.loses = 0  # how many Enters the session loses
-        self.opens_at_paste = False  # a dialog opens as the words arrive
+        self.opens_at = ""  # the tmux command a dialog opens under
         self.copy_mode, self.refuses, self.buffer = False, "", ""
 
     def __call__(self, command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
@@ -38,26 +39,25 @@ class Pane:
         """The screen's lines, and the one its cursor shows on."""
         said = ["", SENT_RULE, "> run touch probe", "", "● Ran (touch probe)", ""]
         if self.dialog:
-            return [*said, "Command", RULE, "", *PERMISSION.split("\n"), *STATUS.split("\n")], None
+            return [*said, "Command", RULE, "", *PERMISSION.split("\n"), RULE, *STATUS.split("\n")], None
         media = [f"  ▸ 📎 {self.attached} media attached (file, 75 B, image/png)  (ctrl+o to expand)"] if self.attached else []
         box = f"> {self.box}".split("\n")
         below = (TASKS if self.tasks else "") + STATUS
         return [*said, *media, RULE, *box, RULE, *below.split("\n")], len(said) + len(media) + len(box)
 
     def display_message(self, args, given) -> str:
-        _, cursor = self.drawn()
-        return {"#{pane_in_mode}": str(int(self.copy_mode)), "#{pane_pid}": str(os.getpid()),
-                "#{cursor_flag} #{cursor_y}": "0 14" if cursor is None else f"1 {cursor}"}[args[-1]]
-
-    def capture_pane(self, args, given) -> str:
-        return "\n".join(self.drawn()[0])
+        if ";" not in args:
+            return {"#{pane_in_mode}": str(int(self.copy_mode)), "#{pane_pid}": str(os.getpid())}[args[-1]]
+        assert args[3:] == ("#{cursor_flag} #{cursor_y}", ";", "capture-pane", "-p", "-t", "%7")
+        lines, cursor = self.drawn()
+        return "\n".join(["0 14" if cursor is None else f"1 {cursor}", *lines])
 
     def load_buffer(self, args, given) -> None:
         self.buffer = given
 
     def paste_buffer(self, args, given) -> None:
         assert not self.copy_mode and "-p" in args  # without it a newline sends what is before it
-        if self.opens_at_paste:
+        if self.opens_at == "paste-buffer":
             self.dialog = True
         elif self.buffer.startswith("/") and self.buffer.endswith(".png"):
             self.attached += 1
@@ -70,7 +70,8 @@ class Pane:
     def send_keys(self, args, given) -> None:
         if args[-1] == "cancel":
             self.copy_mode = False
-        elif self.dialog:
+        elif self.dialog or self.opens_at == "send-keys":
+            self.dialog = True
             self.ran += 1
         elif self.loses:
             self.loses -= 1
@@ -91,7 +92,23 @@ def pane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
 
 
 @pytest.fixture
-def terminal(pane: Pane) -> base_harness.Terminal:
+def session(pane: Pane) -> Iterator[Callable[[str], None]]:
+    """Puts the state it is given in the registry of the pane's session, idle until then."""
+    process = subprocess.Popen(["sleep", "60"], env=os.environ | {"TMUX_PANE": "%7"})
+    [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
+    registry.mkdir(parents=True)
+
+    def does(state: str) -> None:
+        (registry / f"{process.pid}.json").write_text(json.dumps(
+            {"session": "s", "began": base_harness.began(process.pid), "state": state, "updated": 1}))
+    does("idle")
+    yield does
+    process.kill()
+    process.wait()
+
+
+@pytest.fixture
+def terminal(pane: Pane, session: Callable[[str], None]) -> base_harness.Terminal:
     return base_harness.terminal(base_harness.state(), pane)
 
 
@@ -114,13 +131,21 @@ def test_nothing_is_typed_over_a_draft_or_into_a_dialog(pane: Pane, terminal: ba
 
 
 def test_a_dialog_that_opens_under_the_words_gets_no_enter(pane: Pane, terminal: base_harness.Terminal) -> None:
-    pane.opens_at_paste = True
+    pane.opens_at = "paste-buffer"
     assert isinstance(terminal.paste("%7", "go on"), base_harness.NotTaken)
     assert isinstance(terminal.entered("%7", "> go on", 1), base_harness.NotTaken)
     assert pane.ran == 0
 
 
-def test_an_enter_agy_loses_goes_once_more_and_no_third_time(pane: Pane, terminal: base_harness.Terminal) -> None:
+def test_an_enter_a_running_turns_dialog_took_is_no_message_sent(pane: Pane, terminal: base_harness.Terminal, session: Callable[[str], None]) -> None:
+    pane.opens_at = "send-keys"
+    assert terminal.paste("%7", "/model") == ""
+    pane.box, pane.dialog = "", False
+    session("busy")
+    assert "a dialog opened as Enter was pressed" in terminal.paste("%7", "go on")
+
+
+def test_an_enter_agy_loses_goes_once_more_while_the_session_is_idle(pane: Pane, terminal: base_harness.Terminal, session: Callable[[str], None]) -> None:
     pane.loses = 1
     assert terminal.paste("%7", "go on") == ""
     pane.loses = 2
@@ -128,6 +153,9 @@ def test_an_enter_agy_loses_goes_once_more_and_no_third_time(pane: Pane, termina
     assert (pane.sent, terminal.held("%7")) == (["go on"], "> again")
     assert terminal.entered("%7", terminal.held("%7"), 1) == ""
     assert (pane.sent, terminal.held("%7")) == (["go on", "again"], None)
+    session("busy")
+    pane.loses = 1
+    assert "after Enter was pressed 1 time(s)" in terminal.paste("%7", "more")
 
 
 def test_a_last_word_agy_would_complete_is_sent_as_it_is(pane: Pane, terminal: base_harness.Terminal) -> None:
@@ -151,11 +179,6 @@ def test_a_tmux_that_refuses_is_said(pane: Pane, terminal: base_harness.Terminal
 
 
 @pytest.mark.parametrize("state, idle", [("idle", True), ("background", True), ("busy", False), ("waiting", False)])
-def test_a_pane_is_idle_where_its_session_is(terminal: base_harness.Terminal, state: str, idle: bool) -> None:
-    with subprocess.Popen(["sleep", "60"], env=os.environ | {"TMUX_PANE": "%7"}) as process:
-        [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
-        registry.mkdir(parents=True)
-        (registry / f"{process.pid}.json").write_text(json.dumps(
-            {"session": "s", "began": base_harness.began(process.pid), "state": state, "updated": 1}))
-        assert (terminal.idle_in("%7"), terminal.idle_in("%8")) == (idle, False)
-        process.kill()
+def test_a_pane_is_idle_where_its_session_is(terminal: base_harness.Terminal, session: Callable[[str], None], state: str, idle: bool) -> None:
+    session(state)
+    assert (terminal.idle_in("%7"), terminal.idle_in("%8")) == (idle, False)
