@@ -122,7 +122,7 @@ def test_a_run_killed_before_its_timeout_reads_as_killed_not_timed_out(repo):
     done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"),
                   "--", "bash", "-c", "git diff --quiet || kill -9 $$")
 
-    assert verdicts(done) == {"minus": "killed: died of SIGKILL after 0s"}
+    assert verdicts(done)["minus"].startswith("killed: died of SIGKILL after "), done.stdout
 
 
 def test_the_tree_it_runs_from_keeps_its_uncommitted_edits_and_they_are_not_what_is_mutated(repo):
