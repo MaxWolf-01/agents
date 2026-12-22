@@ -37,8 +37,7 @@ def registered(home: Path) -> Iterator[dict]:
     for path in sorted(registry(home).glob("*.json")):
         try:
             entry = json.loads(path.read_text())
-            str(entry["sessionId"])
-            now = began(int(entry["pid"]))
+            now = began(int(entry["pid"])) if entry["sessionId"] else None
         except (OSError, ValueError, KeyError, TypeError):
             continue  # half written, or gone since the glob
         if now is not None and str(entry.get("procStart") or now) == now:

@@ -68,6 +68,7 @@ def agy(tmp_path: Path) -> Iterator[Agy]:
 def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: Agy) -> None:
     session, address = agy.runs(f"{MESSAGE} address")
     assert session == FIRST
+    agy.opens(SECOND, 8)
     assert agy.send(address) == (0, FIRST)
     assert agy.received.read_text() == f"agentapi|send-message|{FIRST}|Job build ended.|"
 
@@ -76,6 +77,13 @@ def test_a_message_follows_a_clear_to_the_conversation_the_process_has_open(agy:
     _, address = agy.runs(f"{MESSAGE} address")
     agy.opens(SECOND)
     assert agy.send(address) == (0, SECOND)
+
+
+def test_a_message_takes_no_other_session_of_a_process_that_serves_several(agy: Agy) -> None:
+    agy.opens(SECOND, 8)
+    _, address = agy.runs(f"{MESSAGE} address")
+    agy.runs("exec 9>&-")
+    assert agy.send(address)[0] == 3 and not agy.received.exists()
 
 
 def test_a_message_goes_nowhere_unless_one_conversation_is_the_sessions(agy: Agy) -> None:
@@ -87,6 +95,7 @@ def test_a_message_goes_nowhere_unless_one_conversation_is_the_sessions(agy: Agy
     assert (code, why) == (3, f"agy process {agy.process.pid} no longer has session {FIRST} open, and has 2 others")
     agy.runs("exec 8>&- 9>&-")
     assert agy.send(address)[1].endswith("and has 0 others")
+    assert " has ended" in agy.send(json.dumps(json.loads(address) | {"started": "1"}))[1], "another process, given the pid"
     agy.ends()
     code, why = agy.send(address)
     assert code == 3 and why.startswith(f"agy process {agy.process.pid} has ended")

@@ -32,7 +32,7 @@ class Pane:
         self.reading = 0  # screens an image is still being read for
         self.buffer, self.pid = "", os.getpid()
         self.on_listen: Callable[[], None] = lambda: None
-        self.fifo = ""
+        self.fifo, self.piped = "", False
 
     def __call__(self, command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
         if command == self.refuses:
@@ -57,17 +57,19 @@ class Pane:
         self.buffer = given
 
     def paste_buffer(self, args, given) -> None:
-        assert not self.copy_mode
+        assert not self.copy_mode and "-p" in args  # without it a newline sends what is before it
         self.box += self.buffer.replace("\n", "\n  ")
-        self.reading = 6 if self.buffer.endswith("slow.png") else 0
+        self.reading = 20 if self.buffer.endswith("slow.png") else 0
 
     def delete_buffer(self, args, given) -> None:
         self.buffer = ""
 
     def pipe_pane(self, args, given) -> None:
         if "-O" in args:
-            self.fifo = args[-1].rpartition("> ")[2]
+            self.fifo, self.piped = args[-1].rpartition("> ")[2], True
             self.on_listen()
+        else:
+            self.piped = False
 
     def drew(self) -> None:
         """The pane's output, as tmux copies it to who listens."""
@@ -91,6 +93,7 @@ def pane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(claude_type, "TAKEN_WAIT", 0.06)
     monkeypatch.setattr(claude_type, "SETTLED", 0.06)
     monkeypatch.setattr(claude_send, "COALESCE", 0)
+    monkeypatch.setattr(claude_type, "LOCK", tmp_path / "lock")
     register(tmp_path)
     return Pane()
 
@@ -114,7 +117,7 @@ def test_a_message_goes_alone_into_an_empty_box_or_one_with_a_placeholder(pane: 
     assert pane.sent == ["Job build ended.", "Job lint ended."]
 
 
-@pytest.mark.parametrize("in_the_way", [{"box": "half typed"}, {"box": "one\n  two"}, {"dialog": True}])
+@pytest.mark.parametrize("in_the_way", [{"box": "half typed"}, {"box": "\n  two"}, {"dialog": True}])
 def test_what_the_user_has_open_holds_a_message_back_until_the_deadline(pane: Pane, in_the_way: dict) -> None:
     vars(pane).update(in_the_way)
     code, why = send(pane)
@@ -130,12 +133,13 @@ def test_a_message_goes_once_the_draft_does_and_the_pane_draws(pane: Pane) -> No
         pane.drew()
     pane.on_listen = the_user_clears_it
     assert send(pane, deadline=30) == (SENT, "%7")
-    assert pane.sent == ["Job build ended."]
+    assert pane.sent == ["Job build ended."] and not pane.piped
 
 
 def test_a_message_goes_once_the_registry_says_a_dialog_is_closed_where_another_listens_to_the_pane(pane: Pane, tmp_path: Path) -> None:
     register(tmp_path, status="waiting")
     assert send(pane)[0] == DEADLINE
+    pane.fifo = ""
 
     def piped_already(args, given) -> str:
         if args[-1] != "#{pane_pipe}":
@@ -143,13 +147,16 @@ def test_a_message_goes_once_the_registry_says_a_dialog_is_closed_where_another_
         register(tmp_path, status="idle")  # the last thing asked before the wait
         return "1"
     pane.display_message = piped_already
-    assert send(pane, deadline=30) == (SENT, "%7")
+    assert send(pane, deadline=claude_send.BACKSTOP - 2) == (SENT, "%7")  # so the registry woke it
+    assert not pane.fifo, "the pipe is another's"
 
 
 def test_a_session_is_found_by_its_process_then_by_its_id(pane: Pane, tmp_path: Path) -> None:
     register(tmp_path, sessionId="the one a /clear began")
     assert send(pane) == (SENT, "%7")
+    assert send(pane, pane="") == (SENT, "%7")
     register(tmp_path)
+    assert send(pane, started="1", session="gone")[0] == NO_WAY, "another process, given the pid of the session's"
     assert send(pane, pid=2**22 + 1, started="1", pane="") == (SENT, "%7")
     assert send(pane, pid=2**22 + 1, started="1", session="gone") == (
         NO_WAY, f"process {2**22 + 1} has ended, and no tmux pane holds session gone")
@@ -180,11 +187,15 @@ def test_an_enter_the_session_loses_goes_once_more_and_no_third_time(pane: Pane,
     assert "after Enter was pressed 1 time(s)" in send(pane)[1]
 
 
-@pytest.mark.parametrize("refuses, why", [
-    ("paste-buffer", "tmux paste-buffer into %7: no paste-buffer"), ("send-keys", "tmux send-keys into %7: no send-keys")])
-def test_a_tmux_that_refuses_is_said(pane: Pane, refuses: str, why: str) -> None:
+@pytest.mark.parametrize("refuses, code, waits", [("paste-buffer", NO_WAY, ""), ("send-keys", NOT_TAKEN, "Job build ended.")])
+def test_a_tmux_that_refuses_is_said(pane: Pane, refuses: str, code: int, waits: str) -> None:
     pane.refuses = refuses
-    assert send(pane) == (NO_WAY, why)
+    assert (*send(pane), pane.box) == (code, f"tmux {refuses} into %7: no {refuses}", waits)
+
+
+def test_a_message_that_names_an_image_attaches_none(pane: Pane) -> None:
+    assert send(pane, "Job conv ended: `convert /drops/a.png out`.")[0] == SENT
+    assert pane.sent == ["Job conv ended: `convert '/drops/a.png' out`."]
 
 
 def test_a_pane_in_copy_mode_leaves_it_for_the_words(pane: Pane) -> None:
@@ -221,3 +232,14 @@ def test_what_a_box_holds_is_read_off_the_screen() -> None:
 
 def test_a_command_is_quoted_so_that_its_images_paste_as_text() -> None:
     assert claude_type.Terminal().quoted("feh /drops/a.PNG x.png") == "feh '/drops/a.PNG' x.png"
+
+
+def test_the_address_a_command_of_the_session_prints_finds_it(tmp_path: Path) -> None:
+    message = Path(__file__).resolve().parents[2] / "bin" / "session-message"
+    env = os.environ | {"CLAUDE_CONFIG_DIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_PID": str(os.getpid()), "TMUX_PANE": "%7"}
+    run = lambda *args: subprocess.run([message, *args], capture_output=True, text=True, env=env)
+    session, printed = run("address").stdout.splitlines()
+    address = json.loads(printed)
+    assert (session, address["pid"], address["session"], address["pane"]) == (SESSION, os.getpid(), SESSION, "%7")
+    sent = run("send", "Job build ended.", "--to", json.dumps(address | {"started": "1", "session": "gone"}), "--deadline", "0")
+    assert (sent.returncode, sent.stderr) == (NO_WAY, f"process {os.getpid()} has ended, and no tmux pane holds session gone\n")

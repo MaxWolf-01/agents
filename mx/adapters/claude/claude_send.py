@@ -75,14 +75,15 @@ def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux) ->
                 return NO_WAY, why
             if str(entry.get("entrypoint", "")).startswith("sdk"):
                 return NO_WAY, f"the session in tmux pane {pane} runs without a terminal to type into"
-            wake.listen(pane)
+            with terminal.typing:  # a pane has one pipe, and a second message piping it at the same time would close it
+                wake.listen(pane)
             # A TERM that lands between the paste and its Enter would leave the text in the box for the user's next
             # Enter to send as their own: it waits until the paste is done.
             signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             try:
                 with terminal.typing:
                     if entry.get("status") != "waiting" and terminal.holds_nothing(pane):
-                        failed = terminal.paste(pane, text)
+                        failed = terminal.paste(pane, terminal.quoted(text))
                         return (failed.code if isinstance(failed, NotTaken) else NO_WAY if failed else SENT), failed or pane
             finally:
                 signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})

@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from base_harness import NotTaken, began
+from base_harness import NotTaken, above, began
 from claude import homes
 from claude_sessions import pane_of, registered
 
@@ -33,6 +33,9 @@ def terminal(tmux: Tmux | None = None) -> "Terminal":
     return Terminal(tmux or own_tmux)
 
 
+LOCK = Path("/tmp") / f"claude-pane-{os.getuid()}.lock"  # one path, whatever the caller's environment
+
+
 class Typing:
     """One paste into a pane at a time, whoever types it, in this process or another: a lock a thread takes again
     as often as it likes, over a lock on a file every process typing takes."""
@@ -45,8 +48,7 @@ class Typing:
     def __enter__(self):
         self.held.acquire()
         if self.depth == 0:
-            path = Path("/tmp") / f"claude-pane-{os.getuid()}.lock"  # one path, whatever the caller's environment
-            self.file = open(path, "a")
+            self.file = open(LOCK, "a")
             fcntl.flock(self.file, fcntl.LOCK_EX)
         self.depth += 1
         return self
@@ -158,7 +160,7 @@ class Terminal:
         taken = lambda box: box is None or box[0] != typed
         for pressed in range(1, presses + 1):
             if (run := self.tmux("send-keys", "-t", pane, "Enter")).returncode != 0:
-                return f"tmux send-keys into {pane}: {run.stderr.strip()}"
+                return NotTaken(f"tmux send-keys into {pane}: {run.stderr.strip()}")
             if typed is None or self.box_until(pane, taken) or taken(prompt_box(self.screen(pane))):
                 return ""
             if not self.idle_in(pane):
@@ -192,7 +194,7 @@ class Terminal:
 
     def box_until(self, pane: str, done: Callable[[list[str] | None], bool]) -> bool:
         """Whether `done` came to hold for the pane's input box (None where it shows none) within TAKEN_WAIT seconds.
-        A tmux pane says nothing when its screen changes, so the screen is read again every 50 ms."""
+        Read every 50 ms: the wait is short, and a pipe that would tell of each change may be another's."""
         deadline = time.monotonic() + TAKEN_WAIT
         while not done(prompt_box(self.screen(pane))):
             if time.monotonic() > deadline:
@@ -243,13 +245,5 @@ def runs(pid: int, started: str | None) -> bool:
 
 def lineage(pid: int, ancestor: int) -> list[int] | None:
     """The process and its parents up to `ancestor`, both included; None where `ancestor` is none of them."""
-    seen: list[int] = []
-    while pid > 1 and pid not in seen:
-        seen.append(pid)
-        if pid == ancestor:
-            return seen
-        try:
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-        except OSError:
-            return None
-    return None
+    pids = [pid, *(above_it for above_it, _ in above(pid))]
+    return pids[:pids.index(ancestor) + 1] if ancestor in pids else None

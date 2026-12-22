@@ -76,13 +76,15 @@ def current():
     return next((adapter for pid, argv in above() for adapter in present if adapter.is_it(pid, argv)), default)
 
 
-def above() -> Iterator[tuple[int, list[str]]]:
-    """Each process above this one, nearest first, with its command line."""
-    pid = os.getppid()
-    while pid > 1:
+def above(pid: int | None = None) -> Iterator[tuple[int, list[str]]]:
+    """Each process above this one, or above `pid`, nearest first, with its command line."""
+    pid = pid or os.getpid()
+    while True:
         try:
-            yield pid, Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
             pid = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1])
+            if pid <= 1:
+                return
+            yield pid, Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
         except OSError:  # it has ended
             return
 

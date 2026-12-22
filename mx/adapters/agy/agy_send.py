@@ -24,19 +24,21 @@ def send(session: LiveSession, text: str, sender: str) -> None:
 
 def address() -> dict:
     pid, _ = process()
-    return {"pid": pid, "started": began(pid) if pid else None, "session": session_id()}
+    session = session_id()
+    return {"pid": pid, "started": began(pid) if pid else None, "session": session,
+            "alone": bool(pid) and open_in(pid) == [session]}
 
 
 def deliver(text: str, address: dict, deadline: float) -> tuple[int, str]:
-    """To the conversation open in the process the session ran in, the session's own or the one a `/clear` put in its
-    place."""
+    """To the conversation open in the process the session ran in: the session's own, or the one a `/clear` put in its
+    place, where the process had the session's alone open: one that serves several sessions may be left with another's."""
     pid, session = address["pid"], address["session"]
     if not pid:
         return NO_WAY, f"no agy process was found that runs session {session}"
     if began(pid) != address["started"]:
         return NO_WAY, f"agy process {pid} has ended, and only a command it ran could reach session {session}"
     held = open_in(pid)
-    if session not in held and len(held) != 1:
+    if session not in held and not (address["alone"] and len(held) == 1):
         return NO_WAY, f"agy process {pid} no longer has session {session} open, and has {len(held)} others"
     to = session if session in held else held[0]
     try:

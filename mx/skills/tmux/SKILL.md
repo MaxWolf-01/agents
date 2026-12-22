@@ -13,7 +13,7 @@ How long you expect it to take is the wrong test: this exists for the command yo
 
 `job --help` is the manual: run it before your first job. Where `job` is not found, install https://raw.githubusercontent.com/MaxWolf-01/dotfiles/master/bin/job into a directory on PATH, executable. Its messages go through mx's `session-message`, which has to be on PATH too.
 
-In a main session a job you start messages you when it ends (`job --help`, Messages), and that message is the wait: a job, a shell call that came back as one or one you started with `job run`, needs no other. A `-p` session, and a Claude Code session outside a tmux pane, get none, so they wait in the foreground with a `--deadline` inside any timeout the tool has, and again until the job has ended: a wait that ends leaves the job running.
+In a main session a job you start messages you when it ends (`job --help`, Messages), and that message is the wait: a job, a shell call that came back as one or one you started with `job run`, needs no other. A session with nobody at it gets none, nor does one whose messages are typed into its terminal where that is no tmux pane, so they wait in the foreground with a `--deadline` inside any timeout the tool has, and again until the job has ended: a wait that ends leaves the job running.
 
 ## A secret only the user can type
 
