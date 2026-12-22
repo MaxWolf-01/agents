@@ -282,6 +282,7 @@ def test_a_front_end_is_told_a_sessions_title_its_last_prompt_and_where_it_ran(h
     [place] = [h for h in front_end.homes() if agy is front_end.at(h)]
     assert agy.transcripts(place) == {FIRST: [transcript]}
     assert agy.transcripts(place) is agy.transcripts(place)
+    assert agy.has_run(place)
     assert front_end.written(FIRST) == [transcript]
     asked = [json.loads(line)["created_at"] for line in transcript.read_text().splitlines() if '"USER_INPUT"' in line]
     found = agy.reading(transcript)

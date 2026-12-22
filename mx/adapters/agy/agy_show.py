@@ -5,6 +5,7 @@ import os
 import shlex
 from collections.abc import Iterator
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 
 import agy
@@ -32,7 +33,12 @@ def owns_transcript(path: Path) -> bool:
 
 
 def is_home(home: Path) -> bool:
-    return home.resolve() == agy.home().resolve()
+    return home in (own := agy.home(), resolved(own))
+
+
+@cache
+def resolved(home: Path) -> Path:
+    return home.resolve()
 
 
 def homes_in(root: Path) -> list[Path]:
@@ -49,6 +55,10 @@ def home_of(transcript: Path) -> Path:
 
 listed: dict[Path, tuple[tuple, dict[str, list[Path]]]] = {}
 """The transcripts of a home by session, with those that were there and the subagents left out when they were looked for."""
+
+
+def has_run(home: Path) -> bool:
+    return bool(transcripts(home))
 
 
 def transcripts(home: Path) -> dict[str, list[Path]]:

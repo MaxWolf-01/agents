@@ -58,6 +58,11 @@ found: dict[Path, tuple[tuple, dict[str, list[Path]]]] = {}
 when it last changed, which a transcript written or deleted changes."""
 
 
+def has_run(home: Path) -> bool:
+    """Whether a session ever ran under it; a lock directory beside ~/.claude.json is spelled as a profile is."""
+    return (home / "projects").is_dir()
+
+
 def transcripts(home: Path) -> dict[str, list[Path]]:
     projects = home / "projects"
     looked(projects, "*/")

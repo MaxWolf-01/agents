@@ -10,7 +10,7 @@ Every read reports what it looked at (`looks.py`).
 
 import importlib
 import shlex
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -21,7 +21,7 @@ from base_harness import ADAPTERS, NAMES, for_model, session_homes
 
 SHOWS = (
     "NAME", "MODELS", "EFFORTS", "MODES", "ACCOUNTS", "NAMES_ITS_SESSIONS", "TYPED_INTO", "MOVES", "RELOAD",
-    "owns_transcript", "is_home", "homes_in", "label", "home_of", "transcripts", "written", "reading", "indexed", "started_in",
+    "owns_transcript", "is_home", "homes_in", "label", "home_of", "has_run", "transcripts", "written", "reading", "indexed", "started_in",
     "ran_with", "branch_of", "turns_ended", "bring", "started", "resumed", "forked", "resume_in_a_shell", "unreleased",
     "plugin_file", "plugin_installed", "plugin_loaded",
 )
@@ -62,10 +62,13 @@ class Indexed(NamedTuple):
 SHOWN = {name: importlib.import_module(f"{name}_show") for name in NAMES if (base_harness.HERE / name / f"{name}_show.py").is_file()}
 
 
+def default():
+    return next(iter(SHOWN.values()))
+
+
 def claiming(claims):
     """The first adapter but the default that claims what `claims` asks it of; else the default."""
-    default, *others = SHOWN.values()
-    return next((adapter for adapter in others if claims(adapter)), default)
+    return next((adapter for adapter in SHOWN.values() if adapter is not default() and claims(adapter)), default())
 
 
 def of(transcript: Path):
@@ -78,7 +81,7 @@ def at(home: Path):
 
 def running(model: str):
     """The adapter a session on `model` is started with."""
-    return SHOWN.get(for_model(model)) or claiming(lambda adapter: False)
+    return SHOWN.get(for_model(model), default())
 
 
 def homes() -> list[Path]:
@@ -99,6 +102,11 @@ def homes_in(root: Path) -> list[Path]:
     return [home for adapter in SHOWN.values() for home in adapter.homes_in(root)]
 
 
+def registered(home: Path) -> Iterator[base_harness.LiveSession]:
+    """Every registry entry in a home, a copied one's included, whose processes are another host's."""
+    return ADAPTERS[next(name for name, adapter in SHOWN.items() if adapter is at(home))].registered(home)
+
+
 def written(session: str) -> list[Path]:
     """Every transcript of the session on this host, one per home and directory it ran in."""
     return [path for home in homes() for path in at(home).written(home, session)]
@@ -116,10 +124,12 @@ def newest(transcripts: list[Path]) -> Path:
 
 def resume_line(session: str, transcripts: list[Path] | None = None) -> str:
     """The command that picks the session up in the directory it ran in, for a person to paste; from anywhere where that
-    directory is gone, or no transcript of it is on this host."""
-    transcripts = written(session) if transcripts is None else transcripts
-    if not transcripts:
+    directory is gone, or no transcript of it is on this host. `transcripts` are the session's, where the caller has
+    found them already."""
+    if transcripts is None and not (transcripts := written(session)):
         return base_harness.resume_command(session)
+    if not transcripts:
+        return default().resume_in_a_shell(session, None)
     last = newest(transcripts)
     cwd, _ = of(last).started_in(last)
     command = of(last).resume_in_a_shell(session, of(last).home_of(last))

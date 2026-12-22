@@ -188,6 +188,7 @@ def test_a_session_is_picked_up_where_it_ran_on_its_account(account: Path) -> No
     assert front_end.resume_line(ONE) == f"cd '{there}' && CLAUDE_CONFIG_DIR={work} claude --resume {ONE}"
     assert front_end.resume_line(TWO) == f"claude --resume {TWO}"
     assert front_end.resume_line("never-ran") == "claude --resume never-ran"
+    assert front_end.resume_line(ONE, []) == f"claude --resume {ONE}"
     assert front_end.restore_line(ONE, account, str(there)) == f"cd '{there}' && env -u CLAUDE_CONFIG_DIR claude --resume {ONE}"
     assert front_end.restore_line(ONE, work, "", ".gone.json") == (
         f'test -z "$(find {work}/projects -maxdepth 2 -name {ONE}.gone.json)" && CLAUDE_CONFIG_DIR={work} claude --resume {ONE}')
@@ -198,6 +199,20 @@ def test_a_session_is_started_and_forked_under_an_id_given_to_it(account: Path) 
     assert claude.started(ONE, account, picked, "hi") == f"env -u CLAUDE_CONFIG_DIR claude --session-id {ONE} --model opus --permission-mode plan"
     assert claude.forked(TWO, ONE, account, {}) == f"env -u CLAUDE_CONFIG_DIR claude --session-id {TWO} --resume {ONE} --fork-session"
     assert front_end.own_home("opus") == account
+
+
+def test_a_copied_registry_is_read_whether_or_not_its_processes_run_here(tmp_path: Path, account: Path) -> None:
+    (copied := tmp_path / "copy" / ".claude-work" / "sessions").mkdir(parents=True)
+    (copied / "7.json").write_text(json.dumps({"sessionId": ONE, "pid": 7, "status": "waiting", "waitingFor": "input needed"}))
+    [home] = front_end.homes_in(tmp_path / "copy")
+    assert [(s.id, s.state, s.waiting_for) for s in front_end.registered(home)] == [(ONE, "waiting", "input needed")]
+
+
+def test_an_account_has_run_sessions_once_it_keeps_a_project(account: Path) -> None:
+    claude = front_end.at(account)
+    assert not claude.has_run(account)
+    wrote(account, ONE, "{}")
+    assert claude.has_run(account)
 
 
 def test_a_transcript_brought_to_another_account_keeps_what_is_beside_it(account: Path) -> None:
