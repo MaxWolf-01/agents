@@ -227,6 +227,8 @@ def test_notes_narrated_again_in_their_turn_replace_the_record_and_a_failure_lea
     narrate(worked_example, unrecorded)
     assert "tests pass" in record.read_text() and '<record turn="05">' not in prompts[0]
     held = record.read_text()
+    model("# Q8 is left out", "# Q8 is left out")
+    assert narrate(worked_example, unrecorded).how == "failed" and record.read_text() == held
 
     def down(system: str, prompt: str) -> str:
         raise failure
@@ -294,7 +296,7 @@ RESULT = {"type": "result", "subtype": "success", "is_error": False, "session_id
           "duration_ms": 4200, "duration_api_ms": 3900, "total_cost_usd": 0.0123,
           "usage": {"input_tokens": 22, "output_tokens": 70, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}
 SAID = {"the record": (RECORD, 0, "# The ledger has a second bank"), "a question": (ASKS, 3, "what still imports the first bank?"),
-        "nothing": (None, 1, "")}
+        "a record that does not hold": ("# Q8 is left out", 1, "The narrator's last draft:\n\n# Q8 is left out"), "nothing": (None, 1, "")}
 
 
 def command(directory: Path, transcript: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
@@ -310,7 +312,7 @@ def command(directory: Path, transcript: Path, env: dict[str, str]) -> subproces
 def test_the_command_prints_the_record_or_the_questions_and_its_status_tells_which(
     answered: str | None, status: int, said: str, notes: Path, worked_example: Path, unrecorded: Path, tmp_path: Path,
 ) -> None:
-    """Through model-runs, to a `claude` that streams the answer: one line in the run log under the narrator's site."""
+    """Through model-runs, to a `claude` that streams the answer: each call a line in the run log under the narrator's site."""
     where = tmp_path / "model"
     where.mkdir()
     (where / "answer.json").write_text(json.dumps(RESULT | {"result": answered}))
@@ -322,12 +324,18 @@ def test_the_command_prints_the_record_or_the_questions_and_its_status_tells_whi
     assert done.returncode == status, done.stderr
     assert said in done.stdout
     assert (worked_example / "turns" / "05.md").exists() == (status == 0)
-    [run] = [json.loads(line) for line in (where / "runs.jsonl").read_text().splitlines()]
-    assert run["site"] == "narrator"
-    assert (where / "stdin").read_text().rstrip().endswith(f"{NOTES.strip()}\n</notes>")
+    assert {json.loads(line)["site"] for line in (where / "runs.jsonl").read_text().splitlines()} == {"narrator"}
+    assert f"{NOTES.strip()}\n</notes>" in (where / "stdin").read_text()
     assert narrator.INSTRUCTIONS.read_text() in (where / "argv").read_text().split("\0")
     if status == 1:
-        assert "overloaded" in done.stderr and str(narrator.INSTRUCTIONS) in done.stdout, "it says how to write the record by hand"
+        assert ("overloaded" if answered is None else "Q8") in done.stderr
+        assert str(narrator.INSTRUCTIONS) in done.stdout, "it says how to write the record by hand"
+
+
+def test_the_command_says_so_where_the_session_has_no_transcript(worked_example: Path) -> None:
+    done = subprocess.run([sys.executable, session_page.__file__, "narrate"], cwd=project_of(worked_example), capture_output=True, text=True,
+                          timeout=60, env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION})
+    assert done.returncode == 1 and f"no transcript of {SESSION}" in done.stderr
 
 
 def test_the_command_names_an_earlier_record_that_does_not_parse(notes: Path, worked_example: Path, unrecorded: Path) -> None:
