@@ -7,7 +7,7 @@ from typing import Literal
 from base_harness import running
 from operation_run import Refused
 
-ADAPTER_DEFINES = ("interactive", "held_up", "held_by", "UNATTENDED", "accounts", "on_account")
+ADAPTER_DEFINES = ("interactive", "held_up", "held_by", "UNATTENDED", "accounts")
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "skills" / "model-runs" / "model-runs"
 
 # What stops a session from an action nobody wants: its base harness's own judge of each call, a list of what it may
@@ -55,4 +55,4 @@ def environment(adapter: object, account: str) -> dict[str, str | None]:
         return {}
     if account not in (known := adapter.accounts()):
         raise Refused(f"{adapter.name} has no account {account} on this host; it has {', '.join(known) or 'none to choose from'}")
-    return adapter.on_account(account)
+    return known[account]

@@ -20,14 +20,11 @@ def held_by() -> str:
     return "classifier"
 
 
-def accounts() -> list[str]:
-    return [account for home in dict.fromkeys(homes()) if (account := account_of(home))]
-
-
-def on_account(account: str) -> dict[str, str | None]:
-    """Unset for the default profile: named there, Claude Code looks for its `.claude.json` inside the profile."""
-    profile = next(home for home in homes() if account_of(home) == account)
-    return {"CLAUDE_CONFIG_DIR": None if profile == Path.home() / ".claude" else str(profile)}
+def accounts() -> dict[str, dict[str, str | None]]:
+    """Each with what starts a session in its profile: for the default one the variable unset, since where it names
+    that profile Claude Code looks for its `.claude.json` inside it."""
+    default = Path.home() / ".claude"
+    return {account: {"CLAUDE_CONFIG_DIR": None if home == default else str(home)} for home in homes() if (account := account_of(home))}
 
 
 def held_up(directory: Path, env: dict[str, str | None]) -> str:

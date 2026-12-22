@@ -18,12 +18,8 @@ def held_by() -> str:
     return "isolated host" if isolated() else "instructions"
 
 
-def accounts() -> list[str]:
-    """None: agy has one sign-in."""
-    return []
-
-
-def on_account(account: str) -> dict[str, str | None]:
+def accounts() -> dict[str, dict[str, str | None]]:
+    """None to choose from: agy has one sign-in."""
     return {}
 
 
