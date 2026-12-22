@@ -58,7 +58,7 @@ What the suite holds the code to, against the three jobs a test does in `{{skill
 
 Beside reading, it probes the suite: it writes probes, runs them with `{{probe}}`, and reads each verdict against the code.
 The heads of `{{skills}}/retro/probe.py` and `{{skills}}/retro/mutate` say how a probe is laid out, what a patch may look like and what the verdicts mean; `<repo>` is the name `git/` gives it.
-An hour of runs is what the pass has, so the probes go where the period's commits touched most and a defect would cost most, and tests that take minutes get few of them.
+The whole pass has an hour of runs, so the probes go where the period's commits touched most and a defect would cost most, and tests that take minutes get few of them.
 Every group's baseline has to pass before its other verdicts mean anything.
 
 **Mutations.** For each module picked, a group whose `tests` are the test files that reach it, and about ten patches, each one change to a behaviour a caller relies on: a condition or half of one, a boundary, a dropped step, the wrong one of two values, an error swallowed.
@@ -73,11 +73,11 @@ One that stands is written again as a plain test of that one input, in a new gro
 
 `tests.md` carries, after its candidates:
 
-- **Survivors**, by module: each survivor that counts, its path and line, the change, the caller's input it would get wrong, and the test file that would pin it.
+- **Survivors**, by module, with how many mutations each was given: each survivor that counts, its path and line, the change, the caller's input it would get wrong, and the test file that would pin it.
 A module's survivors make one candidate at most, where the behaviour matters enough to pin.
 - **Broken properties**, the surest first: the property and where the code claims it, the input, what came back, and the log of the plain test that reproduces it.
 Each is a candidate too.
-- **Not run**: each module picked or touched whose tests could not be run, with why: a repo with no `test-contained` target, a baseline that failed, checks marked for tmux, a browser or the user's systemd, which that target leaves out, by file; and what the hour did not reach.
+- **Not run**: each module picked or touched whose tests could not be run, with why: a repo with no `test-contained` target, a suite with no property-testing library to hunt with, a baseline that failed, checks marked for tmux, a browser or the user's systemd, which that target leaves out, by file; and what the hour did not reach.
 
 ### footguns
 

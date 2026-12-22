@@ -922,6 +922,8 @@ def test_a_repo_retro_reads_every_repo_its_tracker_plans_and_keeps_one_report(
     assert "THEME-TOGGLE-REPORT" in (run / "git/dotfiles.md").read_text(), "the tracker's worker reports are read"
     assert "- 1 quartz.config.ts" in (run / "touched.md").read_text().split(f"## {quartz}")[1]
     assert f"- {quartz}" in (run / "prompts/lens-pass.md").read_text().split("## Steps")[0], "the lens pass reads quartz's code"
+    assert json.loads((run / "run.json").read_text())["code"] == {
+        "dotfiles": str(code), "quartz-knowledge-base": str(quartz), "secrets": str(code / "secrets")}, "each named as in git/"
     args = (stub / "lens pass.argv").read_text().splitlines()
     denied = args[args.index("--disallowedTools") + 1:args.index("--allowedTools")]
     allowed = args[args.index("--allowedTools") + 1:args.index("--tools")]
