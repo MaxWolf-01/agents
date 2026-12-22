@@ -39,11 +39,13 @@ import signal
 import socket
 import subprocess
 import threading
+import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -556,6 +558,12 @@ def test_a_briefing_run_that_fails_says_why_and_leaves_what_the_session_was_told
     assert (session.told, session.told_statuses) == ((), None), "a run that failed counted as told"
 
 
+def between_passes(monkeypatch: pytest.MonkeyPatch, sleep: Callable[[float], None]) -> None:
+    """Has the watcher call `sleep` between two passes, and nothing else call it: `subprocess` waits
+    through `time.sleep` for a command it gave a timeout that has not ended yet."""
+    monkeypatch.setattr(board, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+
+
 def test_board_watch_re_renders_on_a_change_under_the_tracker_until_ctrl_c(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -572,7 +580,7 @@ def test_board_watch_re_renders_on_a_change_under_the_tracker_until_ctrl_c(
             ticket(tracker / "second.md", "open", parent=TREE, name="Renamed while watched")
         else:
             raise KeyboardInterrupt
-    monkeypatch.setattr(board.time, "sleep", sleep)
+    between_passes(monkeypatch, sleep)
     board.main(board.Args(tickets_root=tracker, out=out, open=False, watch=True))
     assert waits[0] == 2
     assert "Renamed while watched" in out.read_text(), "the change under the tracker was not rendered"
@@ -2692,7 +2700,7 @@ def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_with
                 then()
             if slept[0] == passes:
                 raise Stopped
-        monkeypatch.setattr(board.time, "sleep", sleep)
+        between_passes(monkeypatch, sleep)
         with pytest.raises(Stopped):
             board.watch(watching, tracker, repo, out)
 
@@ -2708,7 +2716,7 @@ def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_with
     assert capsys.readouterr().err.count("does not start") == 1
 
     monkeypatch.setattr(board, "starts", lambda: None)
-    monkeypatch.setattr(board.time, "sleep", lambda _: pytest.fail("a second pass ran on code that changed under the first"))
+    between_passes(monkeypatch, lambda _: pytest.fail("a second pass ran on code that changed under the first"))
     assert board.watch(watching, tracker, repo, out).seen.snapshot, "handed on without the pass it was in"
 
 
@@ -2728,7 +2736,7 @@ def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watc
         if len(tried) == 1:
             module.write_text("FIELDS = ('status', 'repos')\n")
     monkeypatch.setattr(board, "starts", starts)
-    monkeypatch.setattr(board.time, "sleep", lambda _: None)
+    between_passes(monkeypatch, lambda _: None)
     board.watch(watching, tracker, repo, out)
     assert tried == ["FIELDS = ('status',)\n", "FIELDS = ('status', 'repos')\n"]
 
