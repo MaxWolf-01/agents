@@ -332,6 +332,21 @@ def test_the_table_names_its_columns_and_the_worker(home: Path, tmux: dict[str, 
     assert "\x1b[" not in out.stdout, "no color into a pipe unless asked"
 
 
+def test_a_worklog_line_cut_inside_a_character_costs_its_host_no_row(home: Path, tmux: dict[str, str]):
+    d = home / ROOT / "agents-master"
+    run = spawned(d, "attach-and-peek")
+    (d / f"{run}.log").write_bytes(b"make test 45 passed \xe2\x80\n")
+    worker = running(d, run)
+    try:
+        out = dispatch(tmux, home, "ps")
+    finally:
+        worker.kill()
+        worker.wait()
+    assert out.returncode == 0, out.stderr
+    assert re.search(r"attach-and-peek +running .*make test 45 passed", out.stdout), out.stdout
+    assert "hypofuzz-default" in out.stdout
+
+
 def test_under_watch_the_table_is_cut_to_its_width_and_painted_when_asked(home: Path, tmux: dict[str, str]):
     """`watch` runs ps with no terminal and the width in COLUMNS, and shows color only with
     `watch -c` and `ps --color`. A running worker silent for a quarter hour is painted apart from
@@ -815,7 +830,7 @@ def aged(root: Path, repo: str, slug: str, seconds: int, clock: Clock) -> Path:
 @pytest.mark.full_path
 def test_following_draws_what_ps_prints(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3, across what a host's rows are read from: a worklog line, a runner
-    that dies, a new run."""
+    that dies, a new run. The worklog line ends inside a character, as one cut to a length does."""
     home = tmp_path / "home"
     aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
     d = aged(remote(home, "agent@far") / ROOT, "jarvis", "thread-registry", 9000, clock)
@@ -830,8 +845,8 @@ def test_following_draws_what_ps_prints(tmp_path: Path, follow, clock: Clock):
         assert re.search(r"dns-filter-toggle +running", drawn), drawn
         assert drawn == printed
 
-        with log.open("a") as said:
-            said.write("review round 2: make test 45 passed\n")
+        with log.open("ab") as said:
+            said.write(b"review round 2: make test 45 passed \xe2\x80\n")
         drawn, printed = f.matches_ps()
         assert "review round 2" in drawn
         assert drawn == printed
@@ -986,6 +1001,20 @@ def test_a_host_the_register_comes_to_publish_is_followed(tmp_path: Path, follow
     drawn, printed = f.matches_ps()
     assert "far-one" in drawn
     assert drawn == printed
+
+
+@pytest.mark.full_path
+def test_a_register_that_comes_to_fail_is_a_row_and_writes_nothing_over_the_table(tmp_path: Path, follow, clock: Clock):
+    """dispatch-ps P2 in a follow: the hosts it had stay, and what the register says of its failure
+    never reaches the terminal the table is drawn on."""
+    home = tmp_path / "home"
+    aged(home / ROOT, "agents", "hypofuzz-default", 7200, clock)
+    f = follow(home)
+    assert "hypofuzz-default" in f.shows(lambda t: "hypofuzz-default" in t)
+    (home / "bin" / "hosts").write_text(f"#!/usr/bin/env bash\necho {SELF}\necho 'hosts: half a register' >&2\nexit 1\n")
+    clock.advance(30)
+    assert "incomplete" in f.shows(lambda t: "incomplete" in t)
+    assert "hosts: half a register" not in f.out
 
 
 @pytest.mark.full_path

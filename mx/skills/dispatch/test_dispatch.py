@@ -1672,12 +1672,16 @@ def test_a_run_of_a_ticket_gone_from_the_tracker_with_its_work_merged_nowhere_st
 @pytest.mark.full_path
 def test_a_run_of_a_ticket_gone_from_the_tracker_whose_worker_is_running_stays(toy: Path, staged: Path) -> None:
     """A worker still at it when its ticket left the tracker, its branch no further than main: the
-    probe leaves it running in its worktree, and says why."""
+    probe leaves it running in its worktree, and says why, though its worklog's last line ends inside
+    a character."""
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
         "printf 'attempts=1", 'tmux wait-for release\nprintf \'attempts=1'))
     run(toy, "claim", "warm-preset")
     assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
     tracker_writes(toy, environment(toy), "drop", "warm-preset")
+    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
+    run_id = (state / "manifest").read_text().split("\t")[1]
+    (state / f"{run_id}.log").write_bytes(b"make test 45 passed \xe2\x80\n")
 
     probed = run(toy, "ctl", "probe")
     subprocess.run(["tmux", "wait-for", "-S", "release"], env=environment(toy), check=True)

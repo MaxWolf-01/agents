@@ -122,6 +122,8 @@ SELF = f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 # terminal of its own.
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2")
 SSH_LOST = 255  # ssh's own exit, a lost connection
+# A read that carries a worklog's last line, which holds whatever bytes the worker wrote.
+WORKLOG_TEXT = {"text": True, "errors": "replace"}
 FULL = 3  # dispatch-ctl's exit for a machine with every slot held
 
 
@@ -1048,7 +1050,7 @@ def probe_all(here: Here) -> int:
     ok = True
     for host in hosts:
         probed = on_host(host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "probe",
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **WORKLOG_TEXT)
         out = probed.stdout.rstrip("\n")
         if probed.returncode != 0:
             gap = host_gap(here, host) if probed.returncode != SSH_LOST else 0
@@ -1393,7 +1395,7 @@ def sweep(here: Here) -> None:
         there = replace(here, base=spawned)
         if (spawned, host) not in probed:
             said = on_host(host, "bash", f"{scratch_dir(there, host)}/dispatch-ctl", "probe",
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **WORKLOG_TEXT)
             if said.returncode == SSH_LOST:
                 down.add(host)
                 say(f"{host} did not answer, so its runs of tickets done or out of the tracker stay")
@@ -1499,12 +1501,13 @@ def fleet(published: str) -> list[str]:
     return sorted({host for host in hosts if host})
 
 
-def fleet_hosts() -> tuple[list[str], list[str], list[str]]:
+def fleet_hosts(stderr: int | None = None) -> tuple[list[str], list[str], list[str]]:
     """Every host the register publishes and this repo's runs name, with the rows and the unread
-    things that start a table off: the register's failure, if it failed."""
+    things that start a table off: the register's failure, if it failed. What the register says on
+    stderr goes to <stderr>, or to dispatch's own."""
     published, failed = "", ""
     if shutil.which("hosts"):
-        said = subprocess.run(["hosts", "targets"], stdout=subprocess.PIPE, text=True)
+        said = subprocess.run(["hosts", "targets"], stdout=subprocess.PIPE, stderr=stderr, text=True)
         published = said.stdout
         if said.returncode != 0:
             failed = f"`hosts targets` failed (exit {said.returncode}): the hosts listed are only the ones this repo has run on"
@@ -1535,7 +1538,7 @@ def gather() -> tuple[list[str], list[str]]:
     def ask(host: str) -> None:
         # The root travels relative, so the home it is under is the host's.
         with open(SKILL / "dispatch-ps") as script:
-            said = look(host, "bash", "-s", STATE_ROOT, stdin=script, stdout=subprocess.PIPE, text=True)
+            said = look(host, "bash", "-s", STATE_ROOT, stdin=script, stdout=subprocess.PIPE, **WORKLOG_TEXT)
         answers[host] = (said.returncode, said.stdout)
 
     asking = [threading.Thread(target=ask, args=(host,)) for host in targets]
@@ -1696,8 +1699,8 @@ def follow(color: bool, clock: Clock) -> None:
             now = clock.now()
             if now - asked >= 30:
                 # A failed read keeps the hosts there rather than ending the follow.
-                with contextlib.suppress(Died), contextlib.redirect_stderr(io.StringIO()):
-                    targets, rows, _ = fleet_hosts()
+                with contextlib.suppress(Died):
+                    targets, rows, _ = fleet_hosts(stderr=subprocess.DEVNULL)  # a line there would land in the table
                 follow_fleet(targets, rows, followers, frames, clock, arrived)
                 asked = now
             cols, lines = measure()
@@ -1769,7 +1772,7 @@ class Follower:
         while not self.stopped.is_set():
             opened = self.clock.now()
             with open(SKILL / "dispatch-ps") as script:
-                self.connection = subprocess.Popen(command, stdin=script, stdout=subprocess.PIPE, text=True, env=env)
+                self.connection = subprocess.Popen(command, stdin=script, stdout=subprocess.PIPE, env=env, **WORKLOG_TEXT)
             kept: list[str] = []
             for line in self.connection.stdout or ():
                 line = line.rstrip("\n")
