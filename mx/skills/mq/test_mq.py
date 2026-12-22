@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+import mq
+
 SCRIPT = Path(__file__).resolve().parent / "mq.py"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
@@ -434,7 +436,7 @@ def test_a_check_uses_the_queues_of_another_repo_whose_checks_cannot_use_the_fir
     assert "cannot use the queues" in (tmp_path / "said").read_text()
 
 
-def test_a_check_past_its_deadline_is_killed_and_the_next_request_runs(repo: Path, tmp_path: Path) -> None:
+def test_a_check_past_its_deadline_is_stopped_and_the_next_request_runs(repo: Path, tmp_path: Path) -> None:
     tips = [branch(repo, name, f"{name}.txt") for name in ("first", "hangs", "next")]
     gate = tmp_path / "gate"
     os.mkfifo(gate)
@@ -442,7 +444,7 @@ def test_a_check_past_its_deadline_is_killed_and_the_next_request_runs(repo: Pat
 
     first = start(repo, "merge", "first", "--into", "master", "--check", f"cat {gate}")
     until(first, "checking")
-    hangs = start(repo, "merge", "hangs", "--into", "master", "--deadline", "2", "--check", f"trap '' TERM; echo stuck here; cat {tmp_path}/never")
+    hangs = start(repo, "merge", "hangs", "--into", "master", "--deadline", "2", "--check", f"echo stuck here; cat {tmp_path}/never")
     until(hangs, "queued")
     following = start(repo, "merge", "next", "--into", "master", "--check", "true")
     until(following, "queued")
@@ -470,6 +472,15 @@ def test_a_stopped_check_takes_the_request_it_made_in_another_repo_with_it(repo:
 
     for one in (repo, tmp_path / "another"):
         assert git(one, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_a_command_that_ignores_being_stopped_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mq, "GRACE", 1)
+    os.mkfifo(tmp_path / "never")
+
+    how = mq.failure(f"trap '' TERM; cat {tmp_path}/never", tmp_path, tmp_path / "log", deadline=1)
+
+    assert how == "was still running after 1 s and was killed"
 
 
 def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> None:

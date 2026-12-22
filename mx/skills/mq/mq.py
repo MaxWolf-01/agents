@@ -72,8 +72,8 @@ from move_branch import git, must, signals_deferred
 EXIT = {"landed": 0, "refused": 1, "conflict": 3, "red": 4}
 TAIL = 30
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
-GRACE = 5
-"""Seconds a stopped check or build has to end before it is killed."""
+GRACE = 30
+"""Seconds a stopped check or build has to end before it is killed. An mq it runs in another repo ends only once `move_branch.move` is done, and killed before that leaves that repo's checkouts behind their branch."""
 RUNS_FOR = "MX_MQ_RUNS_FOR"
 """In the environment of everything a request runs: the git directory of each repo whose queue waits for it, joined as PATH is."""
 
@@ -399,20 +399,21 @@ def failure(command: str, tree: Path, log: Path, deadline: int) -> str:
     """How the command failed, empty where it exits 0. It runs in a process group of its own, which goes with this process when it is stopped."""
     alive, held = os.pipe()  # What the command starts inherits `held`, so `alive` reads to its end once all of it has ended.
     with open(log, "wb") as out, open(alive), open(held) as held_here:
+        # Held back until the `try` that ends the command, since a signal before it would leave the command running.
+        unheld = signal.pthread_sigmask(signal.SIG_BLOCK, move_branch.ENDINGS)
         process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
-                                   pass_fds=(held,))
+                                   pass_fds=(held,), preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, unheld))
         held_here.close()
-        ends = os.pidfd_open(process.pid)
         try:
-            if select.select([ends], [], [], deadline)[0]:
-                return "failed" if process.wait() else ""
+            signal.pthread_sigmask(signal.SIG_SETMASK, unheld)
+            with open(os.pidfd_open(process.pid)) as ends:
+                if select.select([ends], [], [], deadline)[0]:
+                    return "failed" if process.wait() else ""
             end(process, alive)
             return f"was still running after {deadline} s and was killed"
         except BaseException:
             end(process, alive)
             raise
-        finally:
-            os.close(ends)
 
 
 def end(process: subprocess.Popen[bytes], alive: IO[str]) -> None:
