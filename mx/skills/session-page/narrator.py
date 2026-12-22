@@ -17,7 +17,6 @@ Whatever the model wrote, a record parses, passes the checks a record gets as it
 import os
 import re
 import subprocess
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,8 +25,9 @@ from typing import Literal
 
 import session_log
 from session_page import (
-    BLIND, NOTES, STAMP, TICKET, Chat, RecordError, Session, Turn, check_written, in_order, numbered, read_frontmatter, read_session,
-    read_transcript, said, sent, turn_of, turn_starts,
+    BLIND, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_links, check_ticket_questions,
+    check_written, held_in_tickets, in_order, numbered, read_frontmatter, read_session, read_transcript, said, sent, settle, settled_in,
+    tracker, turn_of, turn_starts,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -70,22 +70,17 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     own = next((t for t in session.turns if t.path == record), None)
     if own and own.written and session.began and own.written < session.began:
         raise Refused(f"{record} is an earlier turn's record. This turn's notes go in a file of their own, which `session-page` names")
-    front = settled_by(notes)
-    check_notes(notes)
-    record.parent.mkdir(exist_ok=True)
-    try:  # a tag or path the frontmatter gets wrong is the notes' error, found before a model is paid to write
-        record.write_text(framed(front, "# Being narrated"))
-        read_session(directory, transcript)
+    try:  # what only the agent can put right, found before a model is paid to write
+        front = settled_by(notes)
+        check_notes(session, notes)
     except RecordError as e:
-        raise Refused(f"{notes}: {str(e).split(': ', 1)[-1]}") from None
-    finally:
-        restore(record, before)
+        raise Refused(str(e)) from None
+    record.parent.mkdir(exist_ok=True)
 
     prompt = page_so_far(session, notes, transcript)
     asked_before = ASKED in notes.read_text()
-    t0 = time.monotonic()
-    draft, why, calls = "", "", 0
-    for calls in range(1, ATTEMPTS + 1):
+    draft = why = ""
+    for _ in range(ATTEMPTS):
         try:
             text = unfenced(answer(INSTRUCTIONS.read_text(), prompt + (again(draft, why) if why else "")))
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
@@ -94,7 +89,7 @@ def narrate(directory: Path, transcript: Path) -> Narration:
         questions = asks(text)
         if questions and not asked_before:
             notes.write_text(f"{notes.read_text().rstrip()}\n\n{ASKED}\n\n{questions}\n")
-            return logged(session, Narration("asked", notes, record, questions), calls, t0)
+            return logged(session, Narration("asked", notes, record, questions))
         draft = text
         try:
             if questions:
@@ -103,11 +98,11 @@ def narrate(directory: Path, transcript: Path) -> Narration:
             record.write_text(framed(front, text))
             now = read_session(directory, transcript)
             check_written(now, {record.resolve()}, next(t for t in now.turns if t.path == record))
-            return logged(session, Narration("written", notes, record, text), calls, t0)
+            return logged(session, Narration("written", notes, record, text))
         except RecordError as e:
             why = str(e)
             restore(record, before)
-    return logged(session, Narration("failed", notes, record, draft, why), calls, t0)
+    return logged(session, Narration("failed", notes, record, draft, why))
 
 
 def answer(system: str, prompt: str) -> str:
@@ -135,8 +130,6 @@ def page_so_far(session: Session, notes: Path, transcript: Path) -> str:
     notes."""
     number = int(notes.stem)
     earlier = in_order([t for t in session.turns if t.number < number], list(session.chats))
-    if own := next((t for t in session.turns if t.number == number), None):
-        earlier = [t for t in earlier if own.written is None or t.written is None or t.written < own.written]
     parts = [f"<title>{session.title}</title>"]
     for t in earlier:
         parts += messages(t.messages, [(s.name, s.text) for s in t.sent])
@@ -200,10 +193,7 @@ def settled_by(notes: Path) -> str:
     text = notes.read_text()
     if not text.startswith("---\n"):
         return ""
-    try:
-        read_frontmatter(notes, required=set(), allowed={"answered", "superseded"})
-    except RecordError as e:
-        raise Refused(str(e)) from None
+    read_frontmatter(notes, required=set(), allowed={"answered", "superseded"})
     return text[4:text.index("---\n", 4)]
 
 
@@ -250,21 +240,41 @@ def cards_of(text: str) -> dict[str, Card]:
             for tag, under in lines.items()}
 
 
-def links_in(notes: str) -> list[str]:
-    """The path or URL of each item under the notes' `## Links`: a markdown link's, or the item's first word."""
-    section = re.search(r"^## Links\s*\n(.*?)(?=^## |\Z)", notes, re.S | re.M)
+def links_in(text: str) -> list[str]:
+    """The path or URL of each item under the `## Links` of notes or a record: a markdown link's, or the item's first word."""
+    section = re.search(r"^## Links\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     items = [line[2:] for line in section.group(1).split("\n") if line.startswith("- ")] if section else []
     return [m.group(1) if (m := LINK_TARGET.search(i)) else i.split()[0].strip("`").rstrip(":").strip("`") for i in items if i.strip()]
 
 
-def check_notes(notes: Path) -> None:
+def check_notes(session: Session, notes: Path) -> None:
+    """What a record takes from its notes as they stand holds: its tags, what they settle, its tickets and its artefacts."""
+    turn = turn_from(notes, session.root)
     for tag, card in cards_of(notes.read_text()).items():
         if tag.startswith("Q") and not card.blind and len(card.options) < 2:
-            raise Refused(f"{notes}: {tag} needs at least two options, each a `  - (a) …` line under it, or a `  - Blind: <path>` line")
+            raise RecordError(notes, None, f"{tag} needs at least two options, each a `  - (a) …` line under it, or a `  - Blind: <path>` line")
+    settle([*(t for t in session.turns if t.number < turn.number), turn])
+    check_ticket_questions(session.root, turn)
+    check_links(session.root, session.directory, turn)
+
+
+def turn_from(notes: Path, root: Path) -> Turn:
+    """The turn its notes describe, as far as they fix it: every word of it is still to be written."""
+    text = notes.read_text()
+    front = read_frontmatter(notes, set(), {"answered", "superseded"})[0] if text.startswith("---\n") else {}
+    cards = cards_of(text)
+    turn = Turn(
+        number=int(notes.stem), path=notes, date="", headline="",
+        questions=tuple(Question(tag, "", "", blind=card.blind, ticket=card.ticket) for tag, card in cards.items() if tag.startswith("Q")),
+        todos=tuple(ToDo(tag, "") for tag in cards if tag.startswith("A")),
+        links=tuple(Link("", path, "") for path in links_in(text)),
+        **settled_in(notes, front),
+    )
+    return held_in_tickets([turn], root / tracker.TICKETS)[0]
 
 
 def check_against_notes(record: Path, text: str, notes: str, shown: str) -> None:
-    """The record puts to the user exactly what the notes do, links every artefact they list, and links nothing the
+    """The record puts to the user exactly what the notes do, lists every artefact they list, and links nothing the
     narrator was not shown."""
     wanted, written = cards_of(notes), cards_of(text)
     if left := [tag for tag in wanted if tag not in written]:
@@ -274,14 +284,13 @@ def check_against_notes(record: Path, text: str, notes: str, shown: str) -> None
     for tag, card in wanted.items():
         if written[tag] != card:
             raise RecordError(record, None, f"{tag} has {written[tag]} in the record and {card} in the notes; the user's answer is read by these")
+    if unlinked := [path for path in links_in(notes) if path not in links_in(text)]:
+        raise RecordError(record, None, f"the notes list {unlinked[0]} under ## Links and the record does not list it there")
     linked = set(LINK_TARGET.findall(text))
-    if unlinked := [path for path in links_in(notes) if path not in linked]:
-        raise RecordError(record, None, f"the notes list {unlinked[0]} under ## Links and the record links it nowhere")
     if invented := sorted(path for path in linked if not path.startswith("#") and path not in shown):
         raise RecordError(record, None, f"{invented[0]} is a path neither the notes nor the page holds")
 
 
-def logged(session: Session, n: Narration, calls: int, t0: float) -> Narration:
-    session_log.log(session.id, narrated=n.how, calls=calls, ms=int((time.monotonic() - t0) * 1000), notes=str(n.notes),
-                    record=str(n.record), text=n.text, **({"why": n.why} if n.why else {}))
+def logged(session: Session, n: Narration) -> Narration:
+    session_log.log(session.id, narrated=n.how, notes=str(n.notes), record=str(n.record), text=n.text, **({"why": n.why} if n.why else {}))
     return n

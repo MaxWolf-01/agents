@@ -323,13 +323,7 @@ def test_a_session_nobody_reads_the_page_of_is_left_alone(
     assert run(wrote(record, writing, "Edit")) == ""
 
 
-# ---- the log ----------------------------------------------------------------
-
-
 # ---- how it runs ------------------------------------------------------------
-
-
-# What claude's stream ends with, as ../model-runs/test_model_runs.py has it.
 
 
 def test_the_plugin_runs_the_hook_after_every_tool_that_writes_a_file() -> None:

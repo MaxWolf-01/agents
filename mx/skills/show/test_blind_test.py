@@ -52,6 +52,12 @@ def test_a_pairs_file_renders_beside_itself_under_its_own_name(tmp_path: Path) -
     assert (tmp_path / "index.html").read_text() == "the ticket's own page"
 
 
+def test_markdown_samples_are_rendered_and_html_typed_in_them_is_text(tmp_path: Path) -> None:
+    assert render(tmp_path, PAIRS | {"markdown": True, "pairs": [{"a": "## Heading\n\n<b>typed</b>", "b": "plain"}]}).returncode == 0
+    page = (tmp_path / "blind-q4.html").read_text()
+    assert "<h2>Heading<" in page and "<b>typed" not in page
+
+
 # Each defect the docstring names, and the words the refusal names it by: the broken field's own
 # name where there is one, and the file's where it is no JSON to read fields from.
 MALFORMED = {

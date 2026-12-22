@@ -1011,14 +1011,8 @@ def test_what_the_turns_end_finds_goes_back_in_one_send_back(
     (worked_example / "turns" / "05.md").write_text(RECORD_05.replace("---\n\n#", "answered:\n  Q8: a\n---\n\n#", 1))
     run(payload(worked_example, unrecorded))
     said = said_back(capsys)
-    assert "Q8 (two-main-checkouts D5)" in said and str(worked_example / "notes" / "06.md") in said
+    assert "Q8 (two-main-checkouts D5)" in said and "session-page narrate" in said and str(worked_example / "notes" / "06.md") in said
     assert logged(attended, "verb")[-1]["why"] == "ticket question answered, unrecorded and notes with no record"
-
-
-# Replies to SPOKEN_AFTER, as a turn that wrote no record ends on them.
-
-
-"""The Claude config dir this run started under, read before any fixture replaces it."""
 
 
 # ---- which turn a record belongs to ------------------------------------------

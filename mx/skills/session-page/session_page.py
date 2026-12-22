@@ -359,7 +359,6 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         settled=settled,
         began=turn_start(entries),
         spoke=spoke_in(entries),
-        described=max((at for at, path in writes(entries) if path.parts[-2:] == (directory.name, "session.md")), default=None),
         root=root,
         directory=directory,
         previous=previous if previous in others else "",
@@ -713,7 +712,6 @@ class Session:
     settled: dict[str, Settled] = field(default_factory=dict)  # by question or to-do tag; the rest are open
     began: datetime | None = None  # when the newest turn began, as the transcript has it (turn_start)
     spoke: datetime | None = None  # when the turn holding the user's last message began (spoke_in)
-    described: datetime | None = None  # when the transcript last shows session.md written
     previous: str = ""  # the session whose continuation handoff this one picked up, where that one has a page
     following: tuple[str, ...] = ()  # the sessions that picked up a continuation handoff of this one
     forked: Fork | None = None  # the session pulled from another host that this one forks
@@ -749,25 +747,6 @@ def numbered(turns: Path) -> list[Path]:
 def read_turn(path: Path) -> Turn:
     front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded", STAMP})
     headline, sections = split_sections(path, body, offset, {"Questions", "To do", "Links", "Details"})
-    tables = {}
-    for name in ("answered", "superseded"):
-        table = front.get(name) or {}
-        if not isinstance(table, dict):
-            raise RecordError(path, line_of(path, name), f"{name}: a mapping of question tags, like `Q1: a`")
-        tables[name] = {str(tag): str(value) for tag, value in table.items()}
-        if name == "superseded":
-            # an artefact a later turn made moot, by its path as a turn linked it, to why or to what replaced it
-            retired = {key: value for key, value in tables[name].items() if not TAG.fullmatch(key) and not TICKET_QUESTION.fullmatch(key)}
-            tables[name] = {key: value for key, value in tables[name].items() if key not in retired}
-        for tag in tables[name]:
-            if TICKET_QUESTION.fullmatch(tag):
-                raise RecordError(path, line_of(path, tag), f"{name}: {tag} is a ticket's question, which clears once its ticket "
-                                                            "records the ruling (`tracker rule`), never here")
-            if not TAG.fullmatch(tag):
-                raise RecordError(path, line_of(path, tag), f"{name}: {tag!r} is not {' nor '.join(map(tag_example, TAG_KINDS))}")
-    for old, new in tables["superseded"].items():
-        if not TAG.fullmatch(new) or new[0] != old[0]:
-            raise RecordError(path, line_of(path, old), f"superseded: {old} names {new!r}, not {tag_example(old[0])}")
     return Turn(
         number=int(path.stem),
         path=path,
@@ -777,10 +756,33 @@ def read_turn(path: Path) -> Turn:
         todos=read_todos(path, *sections["To do"]) if "To do" in sections else (),
         links=read_links(path, *sections["Links"]) if "Links" in sections else (),
         details=sections.get("Details", (0, ""))[1],
-        retired=retired,
         written=read_time(path, front, STAMP) if STAMP in front else None,
-        **tables,
+        **settled_in(path, front),
     )
+
+
+def settled_in(path: Path, front: dict) -> dict[str, dict[str, str]]:
+    """What a turn's frontmatter `answered`, `superseded` and `retired`, under a Turn's own names for them."""
+    tables = {}
+    for name in ("answered", "superseded"):
+        table = front.get(name) or {}
+        if not isinstance(table, dict):
+            raise RecordError(path, line_of(path, name), f"{name}: a mapping of question tags, like `Q1: a`")
+        tables[name] = {str(tag): str(value) for tag, value in table.items()}
+        if name == "superseded":
+            # an artefact a later turn made moot, by its path as a turn linked it, to why or to what replaced it
+            tables["retired"] = {key: value for key, value in tables[name].items() if not TAG.fullmatch(key) and not TICKET_QUESTION.fullmatch(key)}
+            tables[name] = {key: value for key, value in tables[name].items() if key not in tables["retired"]}
+        for tag in tables[name]:
+            if TICKET_QUESTION.fullmatch(tag):
+                raise RecordError(path, line_of(path, tag), f"{name}: {tag} is a ticket's question, which clears once its ticket "
+                                                            "records the ruling (`tracker rule`), never here")
+            if not TAG.fullmatch(tag):
+                raise RecordError(path, line_of(path, tag), f"{name}: {tag!r} is not {' nor '.join(map(tag_example, TAG_KINDS))}")
+    for old, new in tables["superseded"].items():
+        if not TAG.fullmatch(new) or new[0] != old[0]:
+            raise RecordError(path, line_of(path, old), f"superseded: {old} names {new!r}, not {tag_example(old[0])}")
+    return tables
 
 
 # A turn record no Write call covers carries its write time in its own frontmatter, `written`,

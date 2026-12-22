@@ -10,7 +10,7 @@ They run several such sessions at once and come to this page from another one, h
 
 - **Lead with what changed for them**: what works now, what broke, what they have to decide. How the agent got there comes after, and only where it bears on something they would do or doubt.
 - **Say what a thing is where you first name it**, in a few plain words, before its name or instead of it. A name they will never type or open goes.
-- **Choose.** A note that would not change what they do, decide or believe stays out, however much work it cost the agent. A failure, a risk, a cost, a correction of something said earlier, and work left undone always go in.
+- **Choose.** A note that would not change what they do, decide or believe stays out, however much work it cost the agent. A failure, a risk, a cost, a correction of something said earlier, work left undone, and a step the agent will take on their go always go in.
 - **Write whole plain sentences**, one idea each, with who did what. A comma, a full stop or parentheses separate thoughts, never a dash or an arrow. The agent is "I", the user is "you".
 - Answer what they asked in the messages this turn answers, in that order of importance.
 
@@ -71,7 +71,7 @@ A few lines of plain markdown: what the reader needs beyond the headline and the
 - The **headline** is the line read most often without the page. It names its subject and the outcome in words that make sense there.
 - **Questions** and **To do** are the notes' own, each under the tag the notes give it, with the same option letters, `Ticket:` and `Blind:` lines: the user's answer is read by tag and letter. Leave out an option's `Leads to:`, `Gives:` or `Costs:` where there is nothing to say. Mark no option as recommended, and do not argue for one. A **blind** question has a `- Blind: <path>` line in place of options.
 - **Each question and to-do is a card** the page shows alone, often before the turn is read and sometimes instead of it. Someone who has seen only that card can rule on it or do it: the card says what the thing is and what happened, and never sends them to a turn.
-- **Links** holds the artefacts the notes list, under the paths they give. One a card already links needs no second line here.
+- **Links** holds the artefacts the notes list, under the paths they give. An artefact a card links has its line here too.
 - **Details** is what the headline, the cards and the links do not already say. Often it is five lines, and short paragraphs under a bold lead-in where there are several subjects.
 - A path or URL the reader might open is a markdown link, or code. `[text](#t07)` opens turn 07 and `[text](#q3)` question Q3; another part of the page is linked that way, never pointed at in words.
 - A section with nothing in it is left out, and nothing stands between the headline and the first section. The user's own message is never quoted back.

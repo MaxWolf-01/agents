@@ -9,7 +9,7 @@ A turn that delivers something, in order:
 1. **Its artifacts** (`/mx:show`). A turn that changes or explains something has one wherever a render shows it better than its prose.
 2. **The session record**, with the first turn record: `session.md`, its H1 alone, naming the session's subject as an email subject line does (the area of the project and the things worked on, by name). Rewrite the H1 when the session's scope moves.
 3. **The notes**, below.
-4. **`session-page narrate`**, which prints the record it wrote. Where the narrator asks instead, answer each question in the notes, indented under it, and run it again.
+4. **`session-page narrate`**, under a timeout of 4 minutes, which prints the record it wrote. Where the narrator asks instead, answer each question in the notes, indented under it, and run it again.
 5. **The record, read against what you know.** Edit a wrong fact in `turns/NN.md` where it stands; where the record misses the point, put what it lacked in the notes and narrate again. The wording is the narrator's. End the turn once the facts hold, with nothing after it in the chat.
 
 Where `narrate` fails, as with no network, it says how to write the record yourself.

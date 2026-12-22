@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
-"""The narrator's properties. Run: uv run test_narrator.py
+"""The narrator's properties. Run: uv run test_narrator.py (`-m full_path` for the one that spends a model call)
 
 The seam is `narrate`, over the worked example in `fixtures/` with notes for its next turn: the session directory and
 its transcript in, the record or the narrator's questions out. The model stands in at `narrator.answer`, the one call
@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,7 @@ answered:
 - [Q8] whether the first bank goes
   - (a) delete it: 40 lines less
   - (b) keep it: the import still reads it
+  - Ticket: ledger-banks D5
 
 ## Links
 
@@ -52,6 +54,7 @@ RECORD = """# The ledger has a second bank, and its tests have not run yet
     - Gives: 40 lines less
   - (b) Keep it
     - Gives: the import goes on reading it
+  - Ticket: ledger-banks D5
 
 ## Links
 
@@ -59,12 +62,16 @@ RECORD = """# The ledger has a second bank, and its tests have not run yet
 
 ## Details
 
-The second bank is `Bank` at `ledger.py:12`."""
+The second bank is `Bank` at `ledger.py:12`. [Turn 04](#t04) had [the spec](agent/show/session-page/round-3/spec.html)."""
+SUPERSEDING = NOTES.replace("answered:\n  Q7: a", "superseded:\n  Q7: Q8\n  agent/show/session-page/round-3/spec.html: built")
 
 
 @pytest.fixture
 def notes(worked_example: Path, unrecorded: Path) -> Path:
     """The worked example with the user's next message in its transcript and this turn's notes, no record yet."""
+    ticket = project_of(worked_example) / "agent" / "tickets" / "ledger-banks.md"
+    ticket.parent.mkdir(parents=True, exist_ok=True)
+    ticket.write_text("---\nstatus: review\n---\n\n# Ledger banks\n\n## Questions\n\n- [D5] **Does the first bank go?** It is read.\n")
     (worked_example / "show").mkdir()
     (worked_example / "show" / "banks.html").touch()
     path = worked_example / "notes" / "05.md"
@@ -110,17 +117,38 @@ def test_the_narrator_reads_the_page_and_the_notes_and_no_tool_call(
     """max: "the entire session page … all the accumulated notes … my answers and what it got from the orchestrator".
     The transcript's calls and task notifications carry ids starting `toolu_`."""
     (notes.parent / "04.md").write_text("- an earlier turn's notes\n")
+    at = datetime(2026, 9, 23, 1, 0, tzinfo=UTC)
+    session_page.chat_path(worked_example / "turns", at).write_text(session_page.chat_record("Yes, keep the grid.", at))
     prompts = model(RECORD)
     narrate(worked_example, appended(unrecorded, tmp_path / "t.jsonl", PEER_SENT))
     [prompt] = prompts
     for n in ("01", "02", "03", "04"):
         assert (worked_example / "turns" / f"{n}.md").read_text().strip() in prompt
-    assert "an earlier turn's notes" in prompt and "i feel like we need like a leading word" in prompt
+    assert "an earlier turn's notes" in prompt and prompt.count("i feel like we need like a leading word") == 1
+    assert "<reply>\nYes, keep the grid.\n</reply>" in prompt
     assert '<session name="agents-d2">' in prompt
     assert (worked_example / "plan").read_text().strip() in prompt
     assert prompt.index("And the ledger's second bank?") > prompt.rindex("</record>"), "what this turn answers comes after the records"
     assert prompt.endswith(f'<notes turn="05" now="yes">\n{NOTES.strip()}\n</notes>')
     assert "toolu_" not in prompt
+
+
+def test_a_turns_new_question_supersedes_an_earlier_one(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]],
+) -> None:
+    notes.write_text(SUPERSEDING)
+    model(RECORD)
+    turn = session_page.read_turn(narrate(worked_example, unrecorded).record)
+    assert turn.superseded == {"Q7": "Q8"} and list(turn.retired) == ["agent/show/session-page/round-3/spec.html"]
+
+
+def test_a_turn_that_settles_nothing_puts_a_blind_question_in_a_session_with_no_plan(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]],
+) -> None:
+    (worked_example / "plan").unlink()
+    notes.write_text("- both banks are drawn\n\n## Questions\n\n- [Q8] which bank reads better\n  - Blind: show/banks.html\n")
+    model("# Which bank reads better?\n\n## Questions\n\n- [Q8] **Which bank reads better?** the ledger's look\n  - Blind: show/banks.html\n")
+    assert narrate(worked_example, unrecorded).how == "written"
 
 
 # ---- asking back ------------------------------------------------------------
@@ -160,7 +188,9 @@ BROKEN = {
     "a question of the notes left out": (RECORD.replace(RECORD[RECORD.index("## Questions"):RECORD.index("## Links")], ""), "Q8"),
     "a to-do the notes do not have": (RECORD.replace("## Links", "## To do\n\n- [A9] **Run the suite** it has not run\n\n## Links"), "A9"),
     "the options in another order": (RECORD.replace("(a) Delete it", "(b) Delete it").replace("(b) Keep it", "(a) Keep it"), "Q8"),
-    "an artefact of the notes linked nowhere": (RECORD.replace("- [Both banks](show/banks.html): side by side", ""), "show/banks.html"),
+    "a question cut off from its ticket": (RECORD.replace("  - Ticket: ledger-banks D5\n", ""), "ledger-banks D5"),
+    "an artefact of the notes linked in its card alone": (RECORD.replace("- [Both banks](show/banks.html): side by side", "").replace(
+        "  - Ticket", "  - [Both banks](show/banks.html): side by side\n  - Ticket"), "show/banks.html"),
     "a path the narrator made up": (RECORD.replace("`Bank` at", "[`Bank`](src/bank.py) at"), "src/bank.py"),
     "a pointer in words": (RECORD.replace("what the import reads", "see Details"), "see Details"),
 }
@@ -182,8 +212,13 @@ def test_a_record_that_does_not_hold_goes_back_to_the_narrator_and_never_reaches
     assert not n.record.exists()
 
 
+DOWN = {"exits": RuntimeError("the narrator's model exited 1: overloaded"), "hangs": subprocess.TimeoutExpired("model-runs", 100)}
+
+
+@pytest.mark.parametrize("failure", DOWN.values(), ids=DOWN)
 def test_notes_narrated_again_in_their_turn_replace_the_record_and_a_failure_leaves_it(
-    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch,
+    failure: Exception, notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch,
+    attended: Path,
 ) -> None:
     """How the agent corrects a record that misses the point."""
     model(RECORD)
@@ -194,11 +229,12 @@ def test_notes_narrated_again_in_their_turn_replace_the_record_and_a_failure_lea
     held = record.read_text()
 
     def down(system: str, prompt: str) -> str:
-        raise RuntimeError("the narrator's model exited 1: overloaded")
+        raise failure
 
     monkeypatch.setattr(narrator, "answer", down)
     n = narrate(worked_example, unrecorded)
-    assert (n.how, n.why) == ("failed", "the narrator's model exited 1: overloaded") and record.read_text() == held
+    assert (n.how, n.why) == ("failed", str(failure)) and record.read_text() == held
+    assert logged(attended, "narrated")[-1]["why"] == str(failure)
 
 
 REFUSED = {
@@ -206,6 +242,9 @@ REFUSED = {
     "notes of an earlier turn, whose record stands": (lambda n: n.rename(n.with_name("04.md")), "an earlier turn's record"),
     "a question with one option": (lambda n: n.write_text(NOTES.replace("  - (b) keep it: the import still reads it\n", "")), "Q8 needs at least two"),
     "an answer to a question nobody asked": (lambda n: n.write_text(NOTES.replace("Q7: a", "Q9: a")), "Q9 is not a question"),
+    "a tag an earlier turn used": (lambda n: n.write_text(NOTES.replace("[Q8]", "[Q1]")), "Q1 was already asked"),
+    "a file that does not exist": (lambda n: (n.parent.parent / "show" / "banks.html").unlink(), "does not exist"),
+    "a question its ticket does not ask": (lambda n: n.write_text(NOTES.replace("banks D5", "banks D6")), "asks no question D6"),
     "a field the record sets itself": (lambda n: n.write_text(NOTES.replace("answered:", "date: 2026-09-23\nanswered:")), "'date'"),
 }
 
@@ -240,14 +279,13 @@ def test_the_examples_in_the_rules_are_ones_the_readers_take(tmp_path: Path) -> 
     assert question.recap and question.links and turn.todos[0].recap and turn.todos[0].links
     assert cited.ticket and not question.ticket
     session_page.check_current_forms(record)
-    assert narrator.cards_of(record.read_text())["Q8"] == narrator.Card(("a", "b"), "two-main-checkouts-synced-by-git D5")
 
     notes = tmp_path / "08.md"
     notes.write_text(example(narrator.HERE / "RULES.md"))
-    narrator.check_notes(notes)
-    assert "answered:" in narrator.settled_by(notes)
-    assert narrator.cards_of(notes.read_text()) == {"Q7": narrator.Card(("a", "b"), "upload-retries D5"), "A3": narrator.Card()}
-    assert narrator.links_in(notes.read_text()) == ["agent/show/upload-retries/before-after.html"]
+    turn = narrator.turn_from(notes, tmp_path)
+    assert [(q.tag, q.ticket) for q in turn.questions] == [("Q7", "upload-retries D5")] and [t.tag for t in turn.todos] == ["A3"]
+    assert set(turn.answered) == {"Q3", "Q4", "A2"} and turn.superseded == {"Q5": "Q7"} and len(turn.retired) == 1
+    assert [link.path for link in turn.links] == ["agent/show/upload-retries/before-after.html"]
 
 
 # ---- the command, and the model behind it -------------------------------------
@@ -276,7 +314,7 @@ def test_the_command_prints_the_record_or_the_questions_and_its_status_tells_whi
     where = tmp_path / "model"
     where.mkdir()
     (where / "answer.json").write_text(json.dumps(RESULT | {"result": answered}))
-    (where / "claude").write_text(f"#!/usr/bin/env bash\ncat > /dev/null\n{'cat ' + str(where / 'answer.json') if answered else 'echo overloaded; exit 1'}\n")
+    (where / "claude").write_text(f"#!/usr/bin/env bash\nprintf '%s\\0' \"$@\" > {where}/argv\ncat > {where}/stdin\n{'cat ' + str(where / 'answer.json') if answered else 'echo overloaded; exit 1'}\n")
     (where / "claude").chmod(0o755)
     done = command(worked_example, unrecorded, {
         "PATH": f"{where}{os.pathsep}{os.environ['PATH']}", "MODEL_RUNS_LOG": str(where / "runs.jsonl"), "HOME": str(tmp_path),
@@ -286,8 +324,17 @@ def test_the_command_prints_the_record_or_the_questions_and_its_status_tells_whi
     assert (worked_example / "turns" / "05.md").exists() == (status == 0)
     [run] = [json.loads(line) for line in (where / "runs.jsonl").read_text().splitlines()]
     assert run["site"] == "narrator"
+    assert (where / "stdin").read_text().rstrip().endswith(f"{NOTES.strip()}\n</notes>")
+    assert narrator.INSTRUCTIONS.read_text() in (where / "argv").read_text().split("\0")
     if status == 1:
         assert "overloaded" in done.stderr and str(narrator.INSTRUCTIONS) in done.stdout, "it says how to write the record by hand"
+
+
+def test_the_command_names_an_earlier_record_that_does_not_parse(notes: Path, worked_example: Path, unrecorded: Path) -> None:
+    broken = worked_example / "turns" / "02.md"
+    broken.write_text("no frontmatter\n")
+    done = command(worked_example, unrecorded, {})
+    assert done.returncode == 1 and str(broken) in done.stderr and "Traceback" not in done.stderr
 
 
 LOGIN_CONFIG = os.environ.get("CLAUDE_CONFIG_DIR")
@@ -311,4 +358,4 @@ def test_the_real_narrator_writes_a_record_that_holds(
 
 
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", "-m", "not full_path", *sys.argv[1:]]))
