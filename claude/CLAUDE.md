@@ -99,9 +99,9 @@ Commit, merge, and push -- when and how:
     - changes a path the repo marks `land=ask` (`/mx:tracker`, Landing without the user);
     - carries an open call of mine;
     - goes into a trunk that other people work on;
-    - brings in work done without a ticket, other than a mechanical change or a fix to tests alone.
+    - brings in work done without a ticket, other than a mechanical change or a reviewed fix to tests alone.
   - **Show** is every other ticket's build, once its review passed and its checks are green: it lands without me, marked unseen, and I look at it afterwards (`/mx:tracker`, Landing without the user).
-  - **Ship** is a mechanical change, which needs no review, or a reviewed fix to tests alone: it lands, and asks nothing of me before or after; the session page's "landed" list records it.
+  - **Ship** is a mechanical change, which needs no review, or a reviewed fix to tests alone: it lands, and asks nothing of me before or after.
   - My word on a build still holds once you have applied the comments I gave with it, or rebased it onto a trunk that moved.
 - Releases: Almost always automated via a Makefile/just; look for it and use it rather than taking manual steps.
 
