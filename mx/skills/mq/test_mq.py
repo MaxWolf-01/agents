@@ -235,6 +235,19 @@ def test_a_checkout_with_a_change_in_the_merges_way_stays_on_the_old_tip_untouch
     assert str(repo) in run.stderr and "base.txt" in run.stderr
 
 
+def test_a_target_that_cannot_move_with_its_checkouts_refuses_the_request(repo: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    before = git(repo, "rev-parse", "master")
+    (repo / ".git/index").write_text("no index")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    assert (run.returncode, git(repo, "rev-parse", "master")) == (1, before)
+    result = json.loads(run.stdout)
+    assert result["outcome"] == "refused" and str(repo) in result["reason"]
+    assert "so master is unchanged" in run.stderr
+
+
 def test_another_sessions_merge_in_progress_in_the_shared_checkout_is_still_there_afterwards(repo: Path) -> None:
     theirs = branch(repo, "theirs", "theirs.txt")
     ours = branch(repo, "ours", "ours.txt")
