@@ -25,17 +25,24 @@ def registry(home: Path) -> Path:
 
 
 def live(home: Path) -> Iterator[LiveSession]:
+    for entry in registered(home):
+        session = str(entry["sessionId"])
+        yield LiveSession(session, home, resume(session), pid=int(entry["pid"]), name=str(entry.get("name") or ""),
+                          state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0,
+                          cwd=Path(entry["cwd"]) if entry.get("cwd") else None, pane=pane_of(entry))
+
+
+def registered(home: Path) -> Iterator[dict]:
+    """The registry's entry of each process that runs."""
     for path in sorted(registry(home).glob("*.json")):
         try:
             entry = json.loads(path.read_text())
-            session, pid = str(entry["sessionId"]), int(entry["pid"])
+            str(entry["sessionId"])
+            now = began(int(entry["pid"]))
         except (OSError, ValueError, KeyError, TypeError):
             continue  # half written, or gone since the glob
-        now = began(pid)
         if now is not None and str(entry.get("procStart") or now) == now:
-            yield LiveSession(session, home, resume(session), pid=pid, name=str(entry.get("name") or ""),
-                              state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0,
-                              cwd=Path(entry["cwd"]) if entry.get("cwd") else None, pane=pane_of(entry))
+            yield entry
 
 
 def pane_of(entry: dict) -> str:

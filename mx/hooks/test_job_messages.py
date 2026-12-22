@@ -1,6 +1,6 @@
 """A job an agent starts messages it by typing into its tmux pane (`job --help`, Messages): checked against a real,
 interactive Claude Code session running this checkout's mx plugin in a tmux server of the test's own. They need a
-`job` that has `call --as` and `claude-pane` on PATH, a logged-in claude, and several minutes each."""
+`job` that has `call --as` on PATH, a logged-in claude, and several minutes each."""
 
 import json
 import os
@@ -102,9 +102,9 @@ def test_a_draft_in_the_box_or_an_open_dialog_holds_the_notice_back_until_it_cle
         s.type("half typed", enter=False)
         (tmp_path / "go").touch()
         s.ended("drafted-check")
-        time.sleep(8)  # an absence: claude-pane, which types it, starts in well under a second
+        time.sleep(8)  # an absence: session-message, which types it, starts in well under a second
         assert notice_in(s.lines(), "drafted-check") is None, "nothing is typed while the box holds a draft"
-        assert s.panes.prompt_box(s.screen())[0].replace("\xa0", " ") == "❯ half typed"
+        assert s.panes.held(s.pane).replace("\xa0", " ") == "❯ half typed"
         for _ in "half typed":
             s.tmux("send-keys", "-t", s.pane, "BSpace")
         at = s.until(lambda: notice_in(s.lines(), "drafted-check"), 120, "end notice once the box is empty", "drafted-check")
