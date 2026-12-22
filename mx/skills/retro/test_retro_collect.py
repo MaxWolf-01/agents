@@ -593,15 +593,13 @@ def test_a_repo_retro_reads_a_path_field_whole_and_a_command_word_by_word(
         git(r, "init", "-q", "-b", "main")
     monkeypatch.chdir(notes)
 
-    def calls(tool: str, inputs: dict) -> str:
-        return Transcript(projects, str(tmp_path), SINCE + timedelta(days=1)).says("go on").calls(tool, inputs, "ok").sid
+    def calls(tool: str, inputs: dict) -> Transcript:
+        return Transcript(projects, str(tmp_path), SINCE + timedelta(days=1)).says("go on").calls(tool, inputs, "ok")
 
     edits_notes = calls("Edit", {"file_path": f"{notes}/a.md", "old_string": "a", "new_string": "b"})
-    searches_notes = calls("Grep", {"pattern": "a", "path": "~/api notes"})
-    lists_notes = calls("mcp__files__read", {"paths": [f"{notes}/a.md"]})
+    lists_notes = calls("mcp__files__read", {"paths": ["~/api notes/a.md"]})
     runs_in_notes = calls("mcp__shell__run", {"command": "ls", "cwd": str(notes)})
-    calls("Grep", {"pattern": "a", "path": "a.md"})
-    runs_on_api = calls("Bash", {"command": f"/bin/ls {api}"})
+    works_on_api = calls("Bash", {"command": f"/bin/ls {api}"}).calls("Grep", {"pattern": "a", "path": "a.md", "head_limit": 5}, "ok")
 
     def read(repo: Path) -> set[str]:
         run = tmp_path / "runs" / repo.name
@@ -609,8 +607,8 @@ def test_a_repo_retro_reads_a_path_field_whole_and_a_command_word_by_word(
                                        worked=retro_collect.Worked.of([repo]))
         return {p.stem for p in (run / "sessions").glob("*.md")}
 
-    assert read(notes) == {edits_notes, searches_notes, lists_notes, runs_in_notes}
-    assert read(api) == {runs_on_api}
+    assert read(notes) == {edits_notes.sid, lists_notes.sid, runs_in_notes.sid}
+    assert read(api) == {works_on_api.sid}
 
 
 @given(st.lists(st.sampled_from(["a", ".a", "a-2", "a-2-2", "a-3", "b"]), max_size=8))
