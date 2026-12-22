@@ -90,11 +90,19 @@ A turn ends when the work asked for is done, or when what remains waits on a cal
   - Undo a commit with `git revert <sha>` (`-m 1` for a merge), never `git reset`: a revert adds a commit, so whatever landed on top of yours in the meantime survives. Before an amend or rebase, check `git status` and that the commit is unpushed and still the tip.
 
 Commit, merge, and push -- when and how:
-- Commit as you go without asking. Once my yes for a merge into the trunk is in, land it, as any merge into a branch a checkout has out, with `mq merge <branch> --into <target>`, the message below on stdin (`mq --help`), so no shared checkout holds a merge in progress. The first-parent log is the per-ticket view; the detail history carries the trailers. The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
+- Commit as you go without asking. Once a merge into the trunk may land (Ship, Show or Ask, below), land it, as any merge into a branch a checkout has out, with `mq merge <branch> --into <target>`, the message below on stdin (`mq --help`), so no shared checkout holds a merge in progress. The first-parent log is the per-ticket view; the detail history carries the trailers. The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
 - Push/merge freely, any branch, once the work passed its review gate or is mechanical, and the push itself triggers nothing ship-shaped (CI that deploys or releases, pre-push hooks with side effects).
 - Ship-shaped actions need the human first: critical or sensitive releases, deploys, irreversible or hard to correct, issues/PRs on OSS; anything hard to reverse, or with significant cost when it goes wrong (time -- excluding time it takes you / agents, money, a broken setup, attention).
-    - Merging worktrees into the trunk counts as a ship-shaped action; committing and pushing work to a ticket branch does not.
-- My yes for a merge into the trunk is my word on that work (ship, merge, accept, or the like), given after you showed it to me, or up front for a change I named myself; a review I am in holds every merge until I end it. A standing yes carries work up a ticket tree only as far as `/mx:tracker`, State, says.
+- A merge into the trunk is **Ship, Show or Ask** (Rouan Wilsenach's terms), and a review I am in holds every one of them until I end it:
+  - **Ask** waits for my word on that work (ship, merge, accept, or the like), given after you showed it to me, or up front for a change I named myself. It is any merge that
+    - a `git revert` does not undo whole: a migration, a deploy, a release, money spent, anything published or sent, or a push that sets one of those off;
+    - changes a path the repo marks `land=ask` (`/mx:tracker`, Landing without the user);
+    - carries an open call of mine;
+    - goes into a trunk that other people work on;
+    - brings in work done without a ticket, unless it is Ship.
+  - **Show** is every other ticket's build, once its review passed and its checks are green: it lands without me, marked unseen, and I look at it afterwards (`/mx:tracker`, Landing without the user).
+  - **Ship** is a change that needs no review, being mechanical: it lands, and nothing is listed for me.
+  - My word on a build still holds once you have applied the comments I gave with it, or rebased it onto a trunk that moved.
 - Releases: Almost always automated via a Makefile/just; look for it and use it rather than taking manual steps.
 
 Commit messages:
