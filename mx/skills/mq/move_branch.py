@@ -1,4 +1,4 @@
-"""Moves a branch together with every checkout that has it out. `move` is the interface.
+"""Moves a branch together with every checkout that has it out. `move` is the interface; `git`, `must` and `signals_deferred` are what mq.py runs git with too.
 
 A branch moved from outside a checkout leaves that checkout's index on the old tip, where a commit undoes what the branch just gained.
 Git writes an index, and commits from one, only after creating `index.lock` beside it, and fails where that file exists (https://git-scm.com/docs/api-lockfile).
@@ -14,6 +14,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+PATIENCE = 10
+"""Seconds another git may hold a checkout's index lock before the move is refused."""
 
 ENDINGS = {signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM}
 
@@ -35,28 +38,29 @@ class Held(Refused):
     """Another git holds a checkout's index lock."""
 
 
-def move(ref: str, old: str, new: str, note: str, wait: float = 10) -> Moved | None:
+def move(ref: str, old: str, new: str, note: str) -> Moved | None:
     """Moves the full ref from old to new in the repo of the current directory, or returns None where it is no longer at old.
 
-    The note goes into the reflogs. Another git's hold on a checkout's index is waited out for `wait` seconds, and refuses the move after that.
+    The note goes into the reflogs. Another git's hold on a checkout's index is waited out for PATIENCE, and refuses the move after that.
     SIGHUP, SIGINT, SIGQUIT and SIGTERM take effect before anything has changed or after everything has.
     SIGKILL can leave an `index.lock` behind, which keeps every commit out of that checkout.
+    A `git switch` to the branch that began before the move and ends after it goes unseen, and leaves its checkout on the old tip's index: git points HEAD at the branch only once that index is written.
     """
-    deadline = time.monotonic() + wait
+    deadline = time.monotonic() + PATIENCE
     while True:
         try:
             with signals_deferred(), locked(checkouts(ref)) as locks:
                 in_the_way = {checkout: why for checkout, lock in locks.items() if (why := obstacle(checkout, lock, old, new))}
                 # `git switch` writes the index first and HEAD after it, so a checkout can change branch while its index is locked here.
                 if checkouts(ref) == list(locks):
-                    return moved(ref, old, new, note, locks, in_the_way)
+                    return move_locked(ref, old, new, note, locks, in_the_way)
         except Held:
             if time.monotonic() >= deadline:
                 raise
         time.sleep(0.1)
 
 
-def moved(ref: str, old: str, new: str, note: str, locks: dict[str, Path], in_the_way: dict[str, str]) -> Moved | None:
+def move_locked(ref: str, old: str, new: str, note: str, locks: dict[str, Path], in_the_way: dict[str, str]) -> Moved | None:
     detached = []
     try:
         for checkout, why in in_the_way.items():
@@ -93,7 +97,7 @@ def obstacle(checkout: str, lock: Path, old: str, new: str) -> str:
     # read-tree trusts the index's timestamps, so a file rewritten with the content it had would count as a change.
     refreshed = git("-C", checkout, "update-index", "--refresh", index=lock)
     if refreshed.returncode > 1:  # 1 is a changed file
-        raise Refused(f"git cannot read the index of {checkout}: {one_line(refreshed.stderr)}")
+        raise Refused(f"git cannot work on the index of {checkout}: {one_line(refreshed.stderr)}")
     tried = git("-C", checkout, "read-tree", "-n", "-m", "-u", old, new, index=lock)
     return one_line(tried.stderr) if tried.returncode else ""
 

@@ -24,7 +24,7 @@ print(move_branch.move(*sys.argv[1:], 'a move'))"""
 
 
 class Clock:
-    """Time that passes only while the module sleeps, and what another git does during the first sleep."""
+    """Time that passes only while the module sleeps, a second each time, and what another git does during the first sleep."""
 
     def __init__(self) -> None:
         self.now = 0.0
@@ -33,8 +33,8 @@ class Clock:
     def monotonic(self) -> float:
         return self.now
 
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
+    def sleep(self, _: float) -> None:
+        self.now += 1
         meanwhile, self.meanwhile = self.meanwhile, lambda: None
         meanwhile()
 
@@ -94,35 +94,53 @@ def test_a_move_ended_as_the_branch_moves_has_brought_the_checkout_along(repo: P
     assert locks(repo) == []
 
 
-def test_a_move_ended_before_the_branch_moves_leaves_everything_as_it_was(repo: Path) -> None:
+def test_a_move_signalled_while_it_holds_the_locks_leaves_none_and_brings_the_checkout_along(repo: Path) -> None:
+    old, new = tips(repo)
+    as_the_locked_index_is_refreshed(repo, "kill -TERM -- -$(ps -o pgid= -p $$ | tr -d ' ')")
+
+    assert mover(repo, old, new).returncode == -signal.SIGTERM
+
+    assert git(repo, "rev-parse", "master") == new
+    assert git(repo, "status", "--porcelain", "--branch") == "## master"
+    assert locks(repo) == []
+
+
+def test_a_move_ended_during_the_wait_leaves_everything_as_it_was(repo: Path) -> None:
     old, new = tips(repo)
     held = repo / ".git/index.lock"
     held.touch()
-    run = [sys.executable, "-c", "import os, signal, time\ntime.sleep = lambda _: os.kill(os.getpid(), signal.SIGTERM)\n" + MOVES, MASTER, old, new]
+    signalled = "import os, signal, time\ntime.sleep = lambda _: (os.kill(os.getpid(), signal.SIGTERM), print('still waiting'))\n"
+    run = [sys.executable, "-c", signalled + MOVES, MASTER, old, new]
 
     ended = subprocess.run(run, env=importing(), capture_output=True, text=True)
 
-    assert ended.returncode == -signal.SIGTERM
+    assert (ended.returncode, ended.stdout) == (-signal.SIGTERM, "")
     assert git(repo, "rev-parse", "master") == old
     assert locks(repo) == [held], "the other git's"
     held.unlink()
     assert git(repo, "status", "--porcelain", "--branch") == "## master"
 
 
-def test_a_move_killed_as_the_branch_moves_leaves_no_checkout_in_which_a_commit_undoes_it(repo: Path) -> None:
+@pytest.mark.parametrize("instant", ["the branch has moved", "the files have too"])
+def test_a_killed_move_leaves_no_checkout_in_which_a_commit_undoes_it(repo: Path, instant: str) -> None:
     """The way back at the end is the one mq --help gives."""
     old, new = tips(repo)
-    as_a_ref_moves(repo, MASTER, "kill -KILL -- -$mover")
+    if instant == "the branch has moved":
+        as_a_ref_moves(repo, MASTER, "kill -KILL -- -$mover")
+    else:
+        script(repo, "post-index-change", "[ ! -e new.txt ] || kill -KILL -- -$(ps -o pgid= -p $$ | tr -d ' ')")
 
-    killed = mover(repo, old, new)
+    assert mover(repo, old, new).returncode == -signal.SIGKILL
 
-    assert killed.returncode == -signal.SIGKILL
+    (repo / ".git/hooks/post-index-change").unlink(missing_ok=True)
     assert git(repo, "rev-parse", "master") == new
-    refused = subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "theirs"], capture_output=True, text=True)
-    assert refused.returncode and "index.lock" in refused.stderr
-    assert git(repo, "rev-parse", "master") == new
-    (repo / ".git/index.lock").unlink()
-    git(repo, "read-tree", "-m", "-u", "master@{1}", "master")
+    assert "index.lock" in refused_commit(repo)
+    for lock in locks(repo):
+        lock.unlink()
+    git(repo, "reset", "-q")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "theirs")
+    assert git(repo, "diff", "--name-only", "new", "master") == ""
+    git(repo, "checkout", "-q", "master", "--", ".")
     assert git(repo, "status", "--porcelain", "--branch") == "## master"
 
 
@@ -152,6 +170,36 @@ def test_a_change_saved_as_the_branch_moves_is_kept_and_its_checkout_left_on_the
     assert git(repo, "rev-parse", "HEAD", "master").split() == [old, new]
     assert git(repo, "status", "--porcelain", "--branch") == "## HEAD (no branch)\n M base.txt"
     assert (repo / "base.txt").read_text() == "uncommitted\n"
+
+
+def test_a_change_git_can_tell_only_by_the_indexs_own_timestamp_is_kept(repo: Path) -> None:
+    """A file rewritten at the same size, in the instant the index was written: https://git-scm.com/docs/racy-git."""
+    old, new = tips(repo)
+    git(repo, "config", "core.trustctime", "false")
+    saved = (repo / "base.txt").stat().st_mtime_ns
+    (repo / "base.txt").write_text("BASE\n")
+    for path in ("base.txt", ".git/index"):
+        os.utime(repo / path, ns=(saved, saved))
+
+    moved = move_branch.move(MASTER, old, new, "a move")
+
+    assert list(moved.left) == [str(repo)]
+    assert (repo / "base.txt").read_text() == "BASE\n"
+
+
+def test_a_checkout_that_can_neither_follow_nor_be_detached_stays_locked(repo: Path) -> None:
+    old, new = tips(repo)
+    hook(repo, f"""refs=$(cat)
+case "$1 $refs" in
+"committed "*{MASTER}) echo uncommitted > {repo}/base.txt ;;
+"prepared "*" HEAD") [ "$(cat {repo}/base.txt)" != uncommitted ] ;;
+esac""")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        move_branch.move(MASTER, old, new, "a move")
+
+    assert git(repo, "rev-parse", "master") == new
+    assert "index.lock" in refused_commit(repo)
 
 
 def test_a_branch_that_moved_first_stays_there_and_every_checkout_as_it_was(repo: Path) -> None:
@@ -197,10 +245,10 @@ def test_a_lock_nobody_lets_go_of_refuses_the_move_and_stays(repo: Path, tmp_pat
     held.write_text("another git's")
 
     with pytest.raises(move_branch.Refused) as refused:
-        move_branch.move(MASTER, old, new, "a move", wait=1)
+        move_branch.move(MASTER, old, new, "a move")
 
     assert str(held) in str(refused.value) and str(second) in str(refused.value)
-    assert 1 <= clock.now < 1.2
+    assert clock.now == 10
     assert git(repo, "rev-parse", "master") == old
     assert locks(repo) == [held] and held.read_text() == "another git's"
     held.unlink()
@@ -211,9 +259,7 @@ def test_a_checkout_that_changes_branch_as_its_index_is_locked_is_left_alone(rep
     """`git switch` writes the index before HEAD, so its lock is free while the branch it leaves still reads as out."""
     old, new = tips(repo)
     git(repo, "branch", "other")
-    # Refreshing the locked index is the move's first write, and git runs this hook after an index is written.
-    os.utime(repo / "other.txt", (1, 1))
-    script(repo, "post-index-change", "git symbolic-ref HEAD refs/heads/other")
+    as_the_locked_index_is_refreshed(repo, "git symbolic-ref HEAD refs/heads/other")
 
     assert move_branch.move(MASTER, old, new, "a move") == move_branch.Moved([], {})
 
@@ -225,7 +271,7 @@ def test_an_index_git_cannot_read_refuses_the_move(repo: Path) -> None:
     old, new = tips(repo)
     (repo / ".git/index").write_text("no index")
 
-    with pytest.raises(move_branch.Refused, match="cannot read the index"):
+    with pytest.raises(move_branch.Refused, match="cannot work on the index"):
         move_branch.move(MASTER, old, new, "a move")
 
     assert git(repo, "rev-parse", "master") == old
@@ -282,6 +328,18 @@ unset $(git rev-parse --local-env-vars)
 cd {repo}
 {command}
 exit 0""")
+
+
+def as_the_locked_index_is_refreshed(repo: Path, command: str) -> None:
+    """Runs the command after the move's first write, which a file with a new timestamp makes it do: git runs this hook once an index is written."""
+    os.utime(repo / "other.txt", (1, 1))
+    script(repo, "post-index-change", f"mkdir {repo}/.git/refreshed 2>/dev/null || exit 0\n{command}")
+
+
+def refused_commit(repo: Path) -> str:
+    refused = subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "theirs"], cwd=repo, capture_output=True, text=True)
+    assert refused.returncode
+    return refused.stderr
 
 
 def hook(repo: Path, body: str) -> None:

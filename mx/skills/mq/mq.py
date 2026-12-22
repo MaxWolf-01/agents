@@ -13,7 +13,7 @@ Every checkout that has the target out follows it to the new commit and keeps it
 
 The target moves with git's own lock on the index of each of those checkouts held, so a `git commit` there at that moment fails on `index.lock` rather than undo what landed, and works a moment later. Where another git holds that lock, mq waits for it, and after ten seconds refuses the request.
 
-A call ended by a signal has either landed the request, every checkout brought along, or left the target and every checkout as they were; `git reflog <target>` says which. One ended by SIGKILL can leave an `index.lock` in a checkout, which keeps every commit out of it. Where `git status` there shows what landed as staged for reversal, remove that lock and run `git read-tree -m -u <target>@{1} <target>` there before anything else.
+A call ended by a signal has either landed the request, every checkout brought along, or left the target and every checkout as they were; `git reflog <target>` says which. One ended by SIGKILL can leave an `index.lock` in a checkout, which keeps every commit out of it. Where `git status` there shows what landed as staged for reversal, remove `index.lock` and any `index.lock.lock` and run `git reset` there at once: no plain commit then undoes what landed, and `git diff` shows each file still to be brought along with `git checkout <target> -- <file>`, beside your own changes.
 
 The landed commit's id goes to stdout, progress and refusals to stderr.
 
@@ -66,10 +66,11 @@ from urllib.parse import quote, unquote
 import tyro
 
 import move_branch
-from move_branch import git, must
+from move_branch import git, must, signals_deferred
 
 EXIT = {"landed": 0, "refused": 1, "conflict": 3, "red": 4}
 TAIL = 30
+STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
 @dataclass
@@ -134,9 +135,9 @@ def main(args: "Merge | Commit | Status") -> int:
             os.environ.pop(name, None)
     if isinstance(args, Status):
         return status(args)
-    for ending in (signal.SIGTERM, signal.SIGHUP):
+    for ending in STOPS:
         if signal.getsignal(ending) != signal.SIG_IGN:
-            signal.signal(ending, lambda number, _: sys.exit(128 + number))
+            signal.signal(ending, stop)
     try:
         if isinstance(args, Merge):
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
@@ -151,6 +152,13 @@ def main(args: "Merge | Commit | Status") -> int:
     elif result.commit:
         print(result.commit)
     return EXIT[result.outcome]
+
+
+def stop(number: int, _: object) -> None:
+    """Ends the call. What it started is then cleaned up, which a second signal, or the same one through `uv run`, leaves to finish."""
+    for ending in STOPS:
+        signal.signal(ending, signal.SIG_IGN)
+    sys.exit(128 + number)
 
 
 def report(result: Outcome) -> None:
@@ -188,7 +196,7 @@ def merging(branch: str, target: str, message: str) -> Candidate:
     def merge(tree: Path, scratch: Path, tip: str) -> None:
         (scratch / "message").write_text(message)
         merged = git("merge", "--no-ff", "-F", str(scratch / "message"), commit, cwd=tree)
-        conflicts = git("diff", "--name-only", "--diff-filter=U", cwd=tree).stdout.split()
+        conflicts = git("diff", "--name-only", "-z", "--diff-filter=U", cwd=tree).stdout.split("\0")[:-1]
         if conflicts:
             raise Outcome("conflict", target, reason=f"{branch} does not merge into {target} at {tip}", conflicts=conflicts)
         if merged.returncode:
@@ -219,7 +227,8 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
         scratch = Path(tempfile.mkdtemp(prefix="mq-"))
         tree = scratch / "tree"
         try:
-            must("worktree", "add", "-q", "--detach", str(tree), ref)
+            with signals_deferred():
+                must("worktree", "add", "-q", "--detach", str(tree), ref)
             while True:
                 tip = must("rev-parse", ref)
                 must("reset", "-q", "--hard", tip, cwd=tree)
@@ -244,8 +253,7 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
                     break
                 say(f"{target} moved off {tip} during the check, so the request goes round again on its new tip")
         finally:
-            # Twice: an add that was stopped leaves its worktree locked.
-            git("worktree", "remove", "--force", "--force", str(tree))
+            git("worktree", "remove", "--force", str(tree))
             shutil.rmtree(scratch)
         left = [{"checkout": checkout, "at": tip, "why": why} for checkout, why in moved.left.items()]
         return Outcome("landed", target, commit=new, followed=moved.followed, left=left)
@@ -283,7 +291,7 @@ def turn(queue: Path, what: str, target: str) -> Iterator[Callable[..., None]]:
 
     def note(**fields: str) -> None:
         request.update(fields)
-        with open(queue / "lock") as lock:
+        with signals_deferred(), open(queue / "lock") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             own.seek(0)
             own.truncate()
