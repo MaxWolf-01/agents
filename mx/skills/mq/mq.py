@@ -73,7 +73,7 @@ EXIT = {"landed": 0, "refused": 1, "conflict": 3, "red": 4}
 TAIL = 30
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 RUNS_FOR = "MX_MQ_RUNS_FOR"
-"""Set in the environment of each check and build: the git directory of the repo whose queue runs it."""
+"""In the environment of each check and build: the git directory of the repo whose queue runs it."""
 
 
 @dataclass
@@ -234,6 +234,7 @@ def land(target: str, what: str, candidate: Candidate, check: str, deadline: int
         raise Outcome("refused", target, reason=f"{Path.cwd()} is in no git repo with a branch {target}")
     if refusal := inside(common.stdout.strip()):
         raise Outcome("refused", target, reason=refusal)
+    os.environ[RUNS_FOR] = common.stdout.strip()
     with turn(Path(common.stdout.strip()) / "mq" / quote(target, safe=""), what, target) as note:
         scratch = Path(tempfile.mkdtemp(prefix="mq-"))
         tree = scratch / "tree"
@@ -389,9 +390,8 @@ def inside(common: str) -> str:
 
 def failure(command: str, tree: Path, log: Path, deadline: int) -> str:
     """How the command failed, empty where it exits 0. It runs in a process group of its own, which goes with this process when it is stopped."""
-    env = {**os.environ, RUNS_FOR: must("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=tree)}
     with open(log, "wb") as out:
-        process = subprocess.Popen(command, shell=True, cwd=tree, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         ends = os.pidfd_open(process.pid)
         try:
             if select.select([ends], [], [], deadline)[0]:
