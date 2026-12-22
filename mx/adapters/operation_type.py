@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import Protocol
 
 from base_harness import holding
+from operation_hook import above
 from operation_send import NOT_TAKEN
+from operation_sessions import live_sessions
 
 ADAPTER_DEFINES = ("terminal",)
 
@@ -22,9 +24,6 @@ class Terminal(Protocol):
     it did not."""
 
     typing: AbstractContextManager  # held while one thing is typed; taken around a look at the screen and what is typed on its word
-
-    def holds(self, pane: str, pid: int) -> bool:
-        """Whether what is typed into the pane reaches the session of the process."""
 
     def paste(self, pane: str, text: str) -> str:
         """Type the words and send them; a NotTaken where they were typed alone."""
@@ -54,3 +53,15 @@ def terminal(home: Path, tmux: Callable | None = None) -> Terminal | None:
     with a tmux command's words, and `given` for its stdin); None where its base harness has none."""
     adapter = holding("sessions", home)
     return adapter.terminal(tmux) if "type" in adapter.IMPLEMENTS else None
+
+
+def holds(pane: str, pid: int, tmux: Callable) -> bool:
+    """Whether what is typed into the pane reaches the session of the process: the pane's own process is the process or
+    one above it, and no other session's process lies between them. A pane id is reused once tmux restarts, so the id
+    a registry names is not enough. A session started from another's tool call inherits its $TMUX_PANE and registers
+    its pane, yet what is typed there reaches the outer session."""
+    shown = tmux("display-message", "-p", "-t", pane, "#{pane_pid}")
+    if shown.returncode != 0 or not shown.stdout.strip().isdigit():
+        return False
+    line, own = [pid, *(over for over, _ in above(pid))], int(shown.stdout)
+    return own in line and not {s.pid for s in live_sessions()} & set(line[1:line.index(own) + 1])

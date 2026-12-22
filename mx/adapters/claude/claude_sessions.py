@@ -6,13 +6,15 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
-from base_harness import BackgroundSession, LiveSession, Session, State, began
+from base_harness import BackgroundSession, LiveSession, Session, State
+from looks import globbed, looked
 
-HOLDS = ("custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart", "claude --resume", "claude agents")
+HOLDS = ("custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart", "statusUpdatedAt", "waitingFor", "claude --resume", "claude agents")
 
 # What Claude Code's registry says of a session, as 2.1.354 writes it: `shell` is a turn that is over with a shell of
-# its own still running.
-STATES: dict[str, State] = {"busy": "busy", "waiting": "waiting", "shell": "background"}
+# its own still running, and an entry has no status while Claude Code starts, when it loses the Enter of a prompt pasted
+# into it (2.1.316).
+STATES: dict[str | None, State] = {None: "starting", "busy": "busy", "waiting": "waiting", "shell": "background"}
 
 
 def recorded(home: Path) -> Iterator[Session]:
@@ -24,24 +26,32 @@ def registry(home: Path) -> Path:
     return home / "sessions"
 
 
-def live(home: Path) -> Iterator[LiveSession]:
-    for entry in registered(home):
+def registered(home: Path) -> Iterator[LiveSession]:
+    """Every entry of the registry, of a process that has ended too: one that was killed leaves its file."""
+    for entry in registry_entries(home):
         session = str(entry["sessionId"])
         yield LiveSession(session, home, resume(session), pid=int(entry["pid"]), name=str(entry.get("name") or ""),
                           state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0,
-                          cwd=Path(entry["cwd"]) if entry.get("cwd") else None, pane=pane_of(entry))
+                          cwd=Path(entry["cwd"]) if entry.get("cwd") else None, pane=pane_of(entry),
+                          changed=seconds(entry.get("statusUpdatedAt")), began=str(entry.get("procStart") or ""),
+                          since=seconds(entry.get("startedAt")), interactive=entry.get("kind", "interactive") == "interactive",
+                          window=str(entry.get("tmux") or "").rpartition(".")[0], waiting_for=str(entry.get("waitingFor") or ""))
 
 
-def registered(home: Path) -> Iterator[dict]:
-    """The registry's entry of each process that runs."""
-    for path in sorted(registry(home).glob("*.json")):
+def registry_entries(home: Path) -> Iterator[dict]:
+    """The registry's entries as Claude Code writes them."""
+    for path in sorted(globbed(registry(home), "*.json")):
+        looked(path)
         try:
             entry = json.loads(path.read_text())
-            now = began(int(entry["pid"])) if entry["sessionId"] else None
+            _ = entry["sessionId"], int(entry["pid"])
         except (OSError, ValueError, KeyError, TypeError):
             continue  # half written, or gone since the glob
-        if now is not None and str(entry.get("procStart") or now) == now:
-            yield entry
+        yield entry
+
+
+def seconds(milliseconds: object) -> float | None:
+    return milliseconds / 1000 if isinstance(milliseconds, (int, float)) else None
 
 
 def pane_of(entry: dict) -> str:

@@ -35,22 +35,25 @@ def main() -> None:
         return
     if "agent_state" in given:
         if session := given["conversation_id"]:  # none until the first prompt
-            runs(pid, session, AT_WORK.get(given["agent_state"]) or resting(bool(given.get("task_count"))))
+            runs(pid, argv, session, AT_WORK.get(given["agent_state"]) or resting(bool(given.get("task_count"))))
         return
     event = agy.Event(given)
     if event.subagent:
         return
-    runs(pid, event.session, resting(not given["fullyIdle"]) if event.name == "Stop" else "busy")
+    runs(pid, argv, event.session, resting(not given["fullyIdle"]) if event.name == "Stop" else "busy")
     known, interactive = agy.about(agy.home(), event.session), not agy.prints(argv)
     if interactive or not known.exists():
         write_whole(known, {"cwd": str(event.cwd), "interactive": interactive})
 
 
-def runs(pid: int, session: str, state: State) -> None:
+def runs(pid: int, argv: list[str], session: str, state: State) -> None:
     running = agy.registry(agy.home()) / f"{pid}.json"
     if not running.exists():
         forget_the_ended(running.parent)
-    write_whole(running, {"session": session, "began": began(pid), "state": state, "updated": time.time()})
+    now, same = time.time(), {"session": session, "began": began(pid), "state": state}
+    before = agy.loaded_json(running)
+    changed = before.get("changed", now) if same.items() <= before.items() else now
+    write_whole(running, {**same, "interactive": not agy.prints(argv), "changed": changed, "updated": now})
 
 
 def resting(tasks: bool) -> State:

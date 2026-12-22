@@ -24,8 +24,8 @@ HERE = Path(__file__).resolve().parent
 # Every adapter, by the name of its directory. The first is the default: the one for a model, a payload, a transcript
 # or a process no other adapter claims.
 NAMES = ("claude", "agy", "pi")
-# By which an adapter claims a payload or a transcript: every adapter but the default defines them.
-CLAIMS = ("owns", "owns_line", "owns_status")
+# By which an adapter claims a payload, a transcript or a home: every adapter but the default defines them.
+CLAIMS = ("owns", "owns_line", "owns_status", "owns_transcript", "is_home")
 
 
 def running(model: str) -> SimpleNamespace:

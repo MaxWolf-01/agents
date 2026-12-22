@@ -73,6 +73,13 @@ def test_a_running_session_says_what_it_is_doing(profile: Path, status: str, sta
     assert [s.state for s in base_harness.live_sessions()] == [state]
 
 
+@pytest.mark.parametrize("kind, sat_at", [("interactive", True), ("sdk-cli", False)])
+def test_a_running_session_says_where_it_runs_since_when_and_whether_someone_sits_at_it(profile: Path, kind: str, sat_at: bool) -> None:
+    register(profile, os.getpid(), RUNNING, kind=kind, tmux="agents:1.%7", cwd="/srv/ledger", startedAt=1797885000500, statusUpdatedAt=1797885870250)
+    [live] = base_harness.live_sessions()
+    assert (live.interactive, live.window, live.pane, live.cwd, live.since, live.changed) == (sat_at, "agents:1", "%7", Path("/srv/ledger"), 1797885000.5, 1797885870.25)
+
+
 def test_every_profile_that_holds_a_session_is_read_and_its_registry_watched(profile: Path, tmp_path: Path) -> None:
     work = tmp_path / ".claude-work"
     here, there = transcript(profile, "-srv-ledger", RUNNING), transcript(work, "-srv-ledger", ENDED)
@@ -87,6 +94,11 @@ def test_every_profile_that_holds_a_session_is_read_and_its_registry_watched(pro
         (RUNNING, profile, here), (ENDED, work, there)}
     assert base_harness.own_homes() == [profile, tmp_path / "state" / "mx"]
     assert {profile / "sessions", work / "sessions"} <= set(base_harness.registries())
+
+
+def test_a_profile_whose_directory_is_not_there_yet_is_still_this_sessions(profile: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile / "none" / ".claude-new"))
+    assert (profile / "none" / ".claude-new" / "sessions") in base_harness.registries()
 
 
 def test_a_session_resumed_in_another_directory_is_read_from_its_newest_transcript(profile: Path) -> None:

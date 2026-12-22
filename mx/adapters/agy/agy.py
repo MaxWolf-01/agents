@@ -36,8 +36,8 @@ def about(home: Path, session: str) -> Path:
 
 
 def loaded_json(path: Path) -> dict:
-    """Empty where there is no such file."""
+    """Empty where there is no such file, or one a power loss left cut off."""
     try:
         return json.loads(path.read_text())
-    except FileNotFoundError:
+    except (FileNotFoundError, json.JSONDecodeError):
         return {}

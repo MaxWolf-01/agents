@@ -90,7 +90,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: Path, attend
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", SESSION)
     monkeypatch.setattr(stop_hook, "open_in_browser", lambda target: f"would open {target}")
-    monkeypatch.setattr(stop_hook, "hub_unit", lambda session: pytest.fail("the hub has no tab for an agy session"))
+    monkeypatch.setenv("CONTAINER_HUB_SOCKET", str(tmp_path / "no-hub.sock"))
     return tmp_path
 
 
@@ -128,6 +128,14 @@ def test_a_turn_that_ends_on_a_reply_is_on_the_page_with_its_message_steps_and_t
     assert "cached input: 18,000 tokens\nuncached input: 4,000 tokens" in page and "output: 100 tokens" in page
     assert all(text in (agy.directory / session_page.LOG).read_text() for text in ("Load the bank", "make load", "2 banks"))
     assert logged(attended, "opened")[-1]["opened"] == f"would open {agy.directory / 'index.html'}"
+
+
+def test_a_turn_that_ends_links_the_sessions_tab_where_the_hub_answers(agy: Agy, attended: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stop_hook, "hub_unit", lambda session: f"http://hub/u/{session}")
+    agy.prompted("load the second bank")
+    agy.replied("Both banks load.")
+    agy.turn_ended()
+    assert logged(attended, "opened")[-1]["opened"] == "not opened: the hub shows it"
 
 
 def test_a_record_with_an_error_comes_back_with_the_writes_result(agy: Agy) -> None:

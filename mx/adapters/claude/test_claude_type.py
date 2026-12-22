@@ -160,7 +160,7 @@ def test_a_session_is_found_by_its_process_then_by_its_id(pane: Pane, tmp_path: 
     pane.pid = 1
     assert send(pane) == (NO_WAY, f"no tmux pane holds the session's process {os.getpid()}")
     assert send(pane, pid=2**22 + 1, started="1")[0] == NO_WAY
-    assert not claude_type.Terminal(pane).holds("%7", 2**22 + 1)
+    assert not base_harness.holds("%7", 2**22 + 1, pane)
     pane.refuses = "display-message"
     assert send(pane)[0] == NO_WAY
 
