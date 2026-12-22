@@ -11,6 +11,7 @@ The seam is the script itself, run with a stand-in `claude` on PATH that prints 
 whether or not claude reported, carrying what the ticket lists; a host's lines come back once.
 """
 
+import itertools
 import json
 import os
 import re
@@ -286,6 +287,26 @@ def test_a_base_harness_that_is_not_on_path_is_named_and_leaves_no_line(tmp_path
     done = model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE, env={"PATH": str(tmp_path / "bin")})
     assert (done.returncode, done.stdout) == (127, "") and "claude is not on PATH" in done.stderr
     assert not (tmp_path / "runs.jsonl").exists()
+
+
+@pytest.mark.parametrize("held", [("--reads", "."), ("--writes", "."), ()])
+def test_a_run_reaches_the_web_only_where_it_was_asked_for(tmp_path: Path, held: tuple) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+
+    def argv(*needs: str) -> list[str]:
+        done = model_runs(tmp_path, "run", "--site", "update-review", *ON_CLAUDE, *held, *needs)
+        assert done.returncode == 0, done.stderr
+        return (tmp_path / "argv").read_text().splitlines()
+
+    def named_after(flag: str, words: list[str]) -> set[str]:
+        after = words[words.index(flag) + 1:]
+        return set(",".join(itertools.takewhile(lambda word: not word.startswith("--"), after)).split(","))
+
+    web = {"WebSearch", "WebFetch"}
+    asked, other = argv("--web"), argv("--command", "date")
+    assert web <= named_after("--allowedTools", asked)
+    assert "--tools" not in asked or web <= named_after("--tools", asked), "a list of the run's tools has them too"
+    assert not any("Web" in word for word in other)
 
 
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path) -> None:
@@ -664,6 +685,7 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     (("--inherit", "nothing", "--writes", "none", "--command", "date"), "a directory that is there"),
     (("--inherit", "nothing", "--writes", ".", "--writes", "bin", "--command", "date"), "one directory"),
     (("--inherit", "nothing", "--writes", ".", "--command", "date", "--reads", "."), "nothing for --reads"),
+    (("--inherit", "nothing", "--writes", ".", "--command", "date", "--web"), "nothing for --web"),
     (("--inherit", "nothing", "--writes", ".", "--command", "date", "--system-prompt", "x"), "goes with --bare"),
     (("--bare",), "--system-prompt"),
     (("--bare", "--system-prompt", "x", "--prompt", "y"), "nothing for --prompt"),
