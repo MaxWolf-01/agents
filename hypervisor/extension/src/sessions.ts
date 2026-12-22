@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { append, lines } from "./journal.ts";
 import { absolute, shown } from "./paths.ts";
+import { left, place, type Work } from "./place.ts";
 import { run } from "./run.ts";
 
 /** Where the session tools find things: max's home, under which the base harnesses list the live sessions, and the store. */
@@ -52,17 +53,24 @@ const SESSIONS = fileURLToPath(new URL("../../../mx/adapters/sessions", import.m
 const SPAWNED = "spawned.jsonl";
 /** How long a delegated task runs before it is stopped. */
 export const DELEGATE_MINUTES = 45;
-/** The model a delegated task runs on. */
-const DELEGATE_MODEL = "opus";
 /** How many lines of a pane `look` shows. */
 const PANE_LINES = 50;
 const BRIEFLY = "Your answer goes back to the hypervisor, an agent that coordinates max's sessions and pays for every word it reads: answer with what it asked for and nothing else, as briefly as the answer allows.";
 
+/** How to start a session, as mx's `sessions` answers it. */
+interface Opening {
+	argv: string[];
+	/** What differs from the environment it is started in; null for a variable to unset. */
+	env: Record<string, string | null>;
+	warning: string;
+}
+
 /**
  * Opens a tmux window named `name` in the tmux session of the repo `dir` lies in, running an interactive session
- * in `dir` with `prompt` as its first message. The repo's tmux session is started if it does not run yet.
+ * in `dir` with `prompt` as its first message, on the model `pick-model` gives `work`. The repo's tmux session is
+ * started if it does not run yet.
  */
-export async function spawn(config: SessionConfig, { dir, name, prompt }: { dir: string; name: string; prompt: string }): Promise<string> {
+export async function spawn(config: SessionConfig, { dir, name, prompt, ...work }: { dir: string; name: string; prompt: string } & Work): Promise<string> {
 	const where = await directory(config.home, dir);
 	const window = slug(name);
 	const group = slug(path.basename(await repo(where)));
@@ -74,15 +82,19 @@ export async function spawn(config: SessionConfig, { dir, name, prompt }: { dir:
 	);
 	if (running && (await run("tmux", ["list-windows", "-t", `=${group}`, "-F", "#{window_name}"])).split("\n").includes(window))
 		throw new Error(`${group}:${window} exists already; look at it, or give the new one another name`);
-	const { argv, warning } = JSON.parse(await adapters(config.home, ["open", "--name", window, "--dir", where], `${prompt.trim()}\n\n${reportBack(config.store)}`)) as { argv: string[]; warning: string };
-	// The window runs the session itself, not a shell that starts it, so the pane's process is the session's.
+	const { args, says } = await place(config.home, work, "window");
+	const { argv, env, warning } = JSON.parse(await adapters(config.home, ["open", "--name", window, "--dir", where, ...args], `${prompt.trim()}\n\n${reportBack(config.store)}`)) as Opening;
+	// tmux starts a window in an environment of its own, and its -e cannot unset a variable of that one.
+	const unset = Object.keys(env).filter((name) => env[name] === null);
+	const set = Object.entries(env).filter(([, value]) => value !== null);
+	const command = ["env", ...unset.flatMap((name) => ["-u", name]), ...set.map(([name, value]) => `${name}=${value}`), ...argv];
+	// The window runs the session itself, not a shell that starts it, so the pane's process is the session's: env execs it.
 	const at = ["-n", window, "-c", where, "-P", "-F", "#{pane_id} #{pane_pid}"];
 	const opened = running ? ["new-window", "-d", "-t", `=${group}:`, ...at] : ["new-session", "-d", "-s", group, ...at];
-	const [pane, pid] = (await run("tmux", [...opened, ...argv])).trim().split(" ");
+	const [pane, pid] = (await run("tmux", [...opened, ...command])).trim().split(" ");
 	const spawned: Spawned = { at: new Date().toISOString(), pane, pid: Number(pid), window: `${group}:${window}`, dir: where };
 	await append(config.store, SPAWNED, spawned);
-	const started = `Started ${spawned.window} in ${where}. max steps in with: tmux switch-client -t ${pane || `=${group}:${window}`}`;
-	return warning ? `${started}\n${warning}` : started;
+	return [`Started ${spawned.window} in ${where}. max steps in with: tmux switch-client -t ${pane || `=${group}:${window}`}`, says, ...(warning ? [warning] : [])].join("\n");
 }
 
 /** Sends `message` to a session, as a message from the hypervisor. */
@@ -94,16 +106,17 @@ export async function tell(config: SessionConfig, { session, message }: { sessio
 }
 
 /**
- * Without a session, a line for each session of every base harness, those in the background last. With one, its state
- * and the tail of its pane.
+ * Without a session, a line for each session of every base harness, those in the background last, then what each
+ * subscription has left. With one, its state and the tail of its pane.
  */
 export async function look(config: SessionConfig, { session }: { session?: string }): Promise<string> {
-	const live = await sessions(config.home, { background: session === undefined });
 	if (session === undefined) {
+		const [live, subscriptions] = await Promise.all([sessions(config.home, { background: true }), left(config.home)]);
 		const spawned = new Set((await spawnedWindows(config.store)).map((s) => s.pid));
-		return live.map((s) => `${s.name || s.id} · ${standing(config.home, s)} · ${s.window ?? (s.background ? "background" : "no tmux")}${s.pid !== null && spawned.has(s.pid) ? " · spawned by you" : ""}`).join("\n");
+		const listed = live.map((s) => `${s.name || s.id} · ${standing(config.home, s)} · ${s.window ?? (s.background ? "background" : "no tmux")}${s.pid !== null && spawned.has(s.pid) ? " · spawned by you" : ""}`);
+		return [...listed, "", "Left on each subscription:", subscriptions].join("\n");
 	}
-	const target = find(live, session);
+	const target = find(await sessions(config.home), session);
 	const head = `${label(target)} · ${standing(config.home, target)}`;
 	if (!target.pane) return `${head}\n(no tmux pane)`;
 	const pane = await run("tmux", ["capture-pane", "-p", "-J", "-t", target.pane, "-S", `-${PANE_LINES}`]);
@@ -111,18 +124,26 @@ export async function look(config: SessionConfig, { session }: { session?: strin
 }
 
 /**
- * `task` checked, and where it runs resolved: refused now, not once it runs. What it returns runs the task in a one-shot
- * session, in `dir` or max's home, and answers with what the session answered.
+ * `task` checked, and where it runs resolved: refused now, not once it runs. `says` is where it goes and why, and `run`
+ * runs it in a one-shot session, in `dir` or max's home, and answers with what the session answered.
  */
-export async function delegation(config: SessionConfig, { task, dir }: { task: string; dir?: string }): Promise<(signal?: AbortSignal) => Promise<string>> {
+export async function delegation(config: SessionConfig, { task, dir, ...work }: { task: string; dir?: string } & Work): Promise<{ says: string; run: (signal?: AbortSignal) => Promise<string> }> {
 	if (!task.trim()) throw new Error("the task is empty");
 	const cwd = dir === undefined ? config.home : await directory(config.home, dir);
-	return async (signal) => {
-		const stop = AbortSignal.any([AbortSignal.timeout(DELEGATE_MINUTES * 60_000), ...(signal ? [signal] : [])]);
-		const { argv } = JSON.parse(await adapters(config.home, ["one-shot", "--model", DELEGATE_MODEL])) as { argv: string[] };
-		// Marked as spawned, so its long shell calls block: its run ends with its turn.
-		const env = { ...process.env, MX_SPAWNED: "1" };
-		return run(argv[0], argv.slice(1), { cwd, env, signal: stop, input: `${task.trim()}\n\n${BRIEFLY}` });
+	const { args, says } = await place(config.home, work, "task");
+	const { argv, env: differs } = JSON.parse(await adapters(config.home, ["one-shot", ...args])) as Opening;
+	// Marked as spawned, so its long shell calls block: its run ends with its turn.
+	const env: NodeJS.ProcessEnv = { ...process.env, MX_SPAWNED: "1" };
+	for (const [name, value] of Object.entries(differs)) {
+		if (value === null) delete env[name];
+		else env[name] = value;
+	}
+	return {
+		says,
+		run: (signal) => {
+			const stop = AbortSignal.any([AbortSignal.timeout(DELEGATE_MINUTES * 60_000), ...(signal ? [signal] : [])]);
+			return run(argv[0], argv.slice(1), { cwd, env, signal: stop, input: `${task.trim()}\n\n${BRIEFLY}` });
+		},
 	};
 }
 

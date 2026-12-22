@@ -13,6 +13,7 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-test-home-")));
 process.env.HOME = home;
 process.env.HV_STORE = path.join(home, ".local", "share", "hypervisor");
 delete process.env.HV_HOME;
-delete process.env.CLAUDE_CONFIG_DIR;
+// Which account and base harness the tests' work is placed from.
+for (const name of ["CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT", "CLAUDE_CODE_OAUTH_TOKEN", "DISPATCH_ACCOUNT", "ANTIGRAVITY_CONVERSATION_ID"]) delete process.env[name];
 delete process.env.XDG_STATE_HOME;
 process.on("exit", () => rmSync(home, { recursive: true, force: true }));
