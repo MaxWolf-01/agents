@@ -170,8 +170,8 @@ def test_a_ping_the_session_answers_unchanged_keeps_the_briefing_and_spends_a_pi
     assert (said.session, said.last_activity, said.pings) == ("def-456", now, 4)
     run = claude.read_text()
     assert f"--resume {cached.session}" in run, "the ping started a session of its own instead of resuming"
-    assert ("--tools Read,Grep,Glob,Bash "
-            "--allowedTools Read Grep Glob Bash(git log:*) Bash(git show:*) Bash(git diff:*) ") in run, "the unattended run could write"
+    assert ("--tools Read,Grep,Glob,Bash --permission-mode manual "
+            "--allowedTools Read Grep Glob Bash(git log:*) Bash(git show:*) Bash(git diff:*) --verbose") in run, "the unattended run could write"
     # `unattended-launch`: the ruling of 2026-09-26, that the briefing gets none of the machine's
     # settings, CLAUDE.md, output style, hooks, MCP servers, skills or memory. The stub records its
     # arguments joined by spaces, so the empty value of --setting-sources is the doubled space.

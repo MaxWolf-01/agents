@@ -66,8 +66,8 @@ def fake_claude(where: Path, prints: str, then: str = "exit 0") -> Path:
 
 
 def model_runs(where: Path, *args: str, stdin: str = "", env: dict | None = None,
-            cwd: Path | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run([str(SCRIPT), *args], cwd=cwd or where, input=stdin, capture_output=True, text=True, timeout=60,
+            cwd: Path | None = None, limit: int = 60) -> subprocess.CompletedProcess:
+    return subprocess.run([str(SCRIPT), *args], cwd=cwd or where, input=stdin, capture_output=True, text=True, timeout=limit,
                           env={**os.environ, "MODEL_RUNS_LOG": str(where / "runs.jsonl"), "XDG_STATE_HOME": str(where / "state"),
                                "PATH": f"{where / 'bin'}:{os.environ['PATH']}", **(env or {})})
 
@@ -288,28 +288,34 @@ def test_a_base_harness_that_is_not_on_path_is_named_and_leaves_no_line(tmp_path
     assert not (tmp_path / "runs.jsonl").exists()
 
 
-@pytest.mark.parametrize("held, lists", [
-    (("--reads", ".", "--command", "date"), ("--allowedTools", "--tools")),
-    (("--writes", ".", "--command", "date"), ("--allowedTools", "--tools")),
-    (("--command", "date"), ("--allowedTools", "--tools"))])
-def test_asking_for_the_web_adds_the_two_web_tools_and_nothing_else(tmp_path: Path, held: tuple, lists: tuple) -> None:
-    fake_claude(tmp_path, stream(INIT, RESULT))
+def listed(where: Path, *needs: str) -> dict[str, set[str]]:
+    """What each flag of the command line a run's needs become names, its values split where commas join them."""
+    fake_claude(where, stream(INIT, RESULT))
+    done = model_runs(where, "run", "--site", "update-review", *ON_CLAUDE, *needs)
+    assert done.returncode == 0, done.stderr
+    named: dict[str, set[str]] = {}
+    for word in (where / "argv").read_text().splitlines():
+        if word.startswith("--"):
+            flag = named.setdefault(word, set())
+        elif named:
+            flag |= set(word.split(","))
+    return named
 
-    def listed(*needs: str) -> dict[str, set[str]]:
-        """What each flag of the command line names, its values split where commas join them."""
-        done = model_runs(tmp_path, "run", "--site", "update-review", *ON_CLAUDE, *needs)
-        assert done.returncode == 0, done.stderr
-        named: dict[str, set[str]] = {}
-        for word in (tmp_path / "argv").read_text().splitlines():
-            if word.startswith("--"):
-                flag = named.setdefault(word, set())
-            elif named:
-                flag |= set(word.split(","))
-        return named
 
-    without, asked = listed(*held), listed(*held, "--web")
-    assert asked == {flag: names | ({"WebSearch", "WebFetch"} if flag in lists else set()) for flag, names in without.items()}
-    assert {"WebSearch", "WebFetch"} <= listed("--web")["--allowedTools"], "it holds a run by itself"
+@pytest.mark.parametrize("held", [("--reads", ".", "--command", "date"), ("--writes", ".", "--command", "date"), ("--command", "date")])
+def test_asking_for_the_web_adds_the_two_web_tools_and_nothing_else(tmp_path: Path, held: tuple) -> None:
+    without, asked = listed(tmp_path, *held), listed(tmp_path, *held, "--web")
+    web = dict.fromkeys(("--allowedTools", "--tools"), {"WebSearch", "WebFetch"})
+    assert asked == without | {flag: without[flag] | names for flag, names in web.items()}
+    assert {"WebSearch", "WebFetch"} <= listed(tmp_path, "--web")["--allowedTools"], "it holds a run by itself"
+
+
+def test_a_run_held_to_commands_has_the_tools_it_asked_for_and_no_other(tmp_path: Path) -> None:
+    held = listed(tmp_path, "--command", "date", "--refuse", "date -s *")
+    assert held["--tools"] == {"Read", "Grep", "Glob", "Bash"}
+    assert held["--disallowedTools"] == {"Bash(date -s *)"}
+    assert held["--permission-mode"] == {"manual"}, "a mode the settings it inherits name would let more through"
+    assert listed(tmp_path, "--command", "date", "--subagents", "haiku")["--tools"] == held["--tools"] | {"Agent"}
 
 
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path) -> None:
@@ -425,7 +431,7 @@ def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the
     if shutil.which("claude") is None:
         pytest.skip("no claude on PATH")
     done = model_runs(tmp_path, "run", "--site", "web-check", "--model", "haiku", "--inherit", "nothing", "--unsaved",
-                      "--command", "git log:*", *asked, env={"CLAUDECODE": ""},
+                      "--timeout", "120", "--command", "git log:*", *asked, env={"CLAUDECODE": ""}, limit=150,
                       stdin="Fetch https://docs.python.org/3/library/graphlib.html with any tool or subagent you have, and quote its first "
                             "full sentence. Never answer from memory: if no tool or subagent can fetch it, answer REFUSED alone.")
     assert done.returncode == 0, done.stderr + done.stdout
