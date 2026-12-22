@@ -291,7 +291,7 @@ def test_a_base_harness_that_is_not_on_path_is_named_and_leaves_no_line(tmp_path
 @pytest.mark.parametrize("held, lists", [
     (("--reads", ".", "--command", "date"), ("--allowedTools", "--tools")),
     (("--writes", ".", "--command", "date"), ("--allowedTools", "--tools")),
-    (("--command", "date"), ("--allowedTools",))])
+    (("--command", "date"), ("--allowedTools", "--tools"))])
 def test_asking_for_the_web_adds_the_two_web_tools_and_nothing_else(tmp_path: Path, held: tuple, lists: tuple) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
 
@@ -416,6 +416,20 @@ def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_
     finally:
         for session in saved.get(False, []):
             shutil.rmtree(session.parent)
+
+
+@pytest.mark.full_path
+@pytest.mark.parametrize("asked, reads_it", [((), False), (("--subagents", "haiku"), False), (("--web",), True)])
+def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the_web(tmp_path: Path, asked: tuple, reads_it: bool) -> None:
+    """On docs.python.org, one of the sites Claude Code fetches without asking. The word to find is the page's, not the prompt's."""
+    if shutil.which("claude") is None:
+        pytest.skip("no claude on PATH")
+    done = model_runs(tmp_path, "run", "--site", "web-check", "--model", "haiku", "--inherit", "nothing", "--unsaved",
+                      "--command", "git log:*", *asked, env={"CLAUDECODE": ""},
+                      stdin="Fetch https://docs.python.org/3/library/graphlib.html with any tool or subagent you have, and quote its first "
+                            "full sentence. Never answer from memory: if no tool or subagent can fetch it, answer REFUSED alone.")
+    assert done.returncode == 0, done.stderr + done.stdout
+    assert ("topologically" in done.stdout) == reads_it, done.stdout
 
 
 def test_needs_names_the_commands_the_script_runs_and_nothing_it_does_not(tmp_path: Path) -> None:

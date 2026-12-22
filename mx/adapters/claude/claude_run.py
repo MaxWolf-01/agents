@@ -96,8 +96,9 @@ def held(ask: Ask) -> list[str]:
     if "writes" in ask:
         return ["--tools", ",".join(["Read", "Grep", "Glob", "Bash", "Edit", "Write", *web, *agent]),
                 "--permission-mode", "manual", *denied, "--allowedTools", "Read", "Grep", "Glob", *allowed]
-    return ["--allowedTools", ",".join(["Read", "Glob", "Grep", *allowed]),
-            "--disallowedTools", ",".join(["Write", "Edit", "NotebookEdit", *refused])]
+    # A tool left off --tools is one no subagent has either. Claude Code's web-fetch subagent otherwise fetches some sites unasked.
+    return ["--tools", ",".join(["Read", "Grep", "Glob", *(["Bash"] if "command" in ask else []), *web, *agent]),
+            *denied, "--allowedTools", "Read", "Grep", "Glob", *allowed]
 
 
 def environment(ask: Ask) -> dict[str, str | None]:
