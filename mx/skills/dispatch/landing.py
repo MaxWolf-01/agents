@@ -1,7 +1,8 @@
 """What a ticket's round landed as, what an accept merges, what a fetch moves, and what the review
 page shows, decided over the tickets as `tracker data` gives them and a reading of the repos'
-history: `dispatch` runs the commands around each decision, and this module makes none of them
-itself. A refused decision raises `Refused`, said as `dispatch` says it.
+history. The decisions run no command: each takes what it reads as an argument, and `Git`, `Gh` and
+`sources_of`, at the end, read it off git, GitHub and diffview for `dispatch`. A refused decision
+raises `Refused`, said as `dispatch` says it.
 """
 
 from __future__ import annotations
