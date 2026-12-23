@@ -223,37 +223,34 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
 # Full-path checks: a real `claude` and the `job` on PATH, which has to be one that messages its agent (`job --help`,
 # Messages), from a dotfiles bin/ that holds Claude Code's shell beside it.
 
-from plugin_session import Session, claude_shell, notice_in  # noqa: E402
+from plugin_session import Session, claude_shell, job_directory, notice_in  # noqa: E402
 
 needs_job = pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")
 
 
-def real(tmp_path: Path, jobs: Path, **env: str) -> dict:
+def real(tmp_path: Path, **env: str) -> dict:
     return {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "MX_SPAWNED", "MX_ORIGIN_SESSION"}
             and not (k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN")} | {
-        "JOB_STATE_DIR": str(jobs), "SPAWN_STATE_DIR": str(tmp_path / "state"),
+        "SPAWN_STATE_DIR": str(tmp_path / "state"),
         "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "CLAUDE_CODE_SHELL": str(claude_shell())} | env
 
 
 @pytest.fixture
-def jobs(tmp_path: Path):
-    state = tmp_path / "jobs"
-    state.mkdir()
-    yield state
-    for job in state.glob("*"):
-        subprocess.run(["job", "rm", job.name], env=os.environ | {"JOB_STATE_DIR": str(state)}, capture_output=True)
+def jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited):
+    yield from job_directory(tmp_path, monkeypatch, awaited)
 
 
 def logged_in(tmp_path: Path) -> Path:
     """A directory whose `claude` is the real one, given the login token of this process where it has one: an
     interactive Claude Code session keeps the token out of its shells, and a host logged in by it alone would leave
-    the subagent that session spawns logged out."""
+    the subagent that session spawns logged out. The dotfiles' `claude` runs the next `claude` on PATH that does not
+    name claude-token.sh, as this one does: it would find this one, and the two would run each other forever."""
     shim = tmp_path / "logged-in"
     shim.mkdir()
     token = shim / "token"
     token.write_text(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""))
     token.chmod(0o600)
-    (shim / "claude").write_text(f'#!/bin/sh\n[ -s {token} ] && CLAUDE_CODE_OAUTH_TOKEN=$(cat {token}) && '
+    (shim / "claude").write_text(f'#!/bin/sh\n# claude-token.sh\n[ -s {token} ] && CLAUDE_CODE_OAUTH_TOKEN=$(cat {token}) && '
                                  f'export CLAUDE_CODE_OAUTH_TOKEN\nexec {shutil.which("claude")} "$@"\n')
     (shim / "claude").chmod(0o755)
     return shim
@@ -274,7 +271,7 @@ def spawned(env: dict, cwd: Path, *args: str) -> dict:
 @needs_job
 def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_and_remembers_when_continued(
         tmp_path: Path, jobs: Path) -> None:
-    env = real(tmp_path, jobs, CLAUDE_CODE_SESSION_ID=CALLER)
+    env = real(tmp_path, CLAUDE_CODE_SESSION_ID=CALLER)
     told = spawned(env, tmp_path, "real-first", "Run `sleep 35; echo slept-$MX_SPAWNED` with Bash, then "
                    "`echo origin-$MX_ORIGIN_SESSION`. Your report holds the codeword apricot and what each printed.")
     report = Path(told["report"]).read_text()
@@ -293,7 +290,7 @@ def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_a
 @pytest.mark.full_path
 @needs_job
 def test_a_real_fork_answers_from_its_callers_conversation(tmp_path: Path, jobs: Path) -> None:
-    env = real(tmp_path, jobs)
+    env = real(tmp_path)
     caller = "a1b2c3d4-0000-4000-8000-0123456789ab"
     said = subprocess.run(["claude", "-p", "--setting-sources", "", "--strict-mcp-config", "--model", "sonnet",
                            "--session-id", caller, "Remember the codeword quince. Reply with one word: ok."],

@@ -3,14 +3,12 @@ interactive Claude Code session running this checkout's mx plugin in a tmux serv
 `job` that has `call --as` on PATH, a logged-in claude, and several minutes each."""
 
 import json
-import os
 import re
-import subprocess
 import time
 from pathlib import Path
 
 import pytest
-from plugin_session import Session, claude_shell, logged_job, notice_in
+from plugin_session import Session, claude_shell, job_directory, logged_job, notice_in
 
 
 pytestmark = [pytest.mark.full_path,
@@ -31,45 +29,49 @@ def said(lines: list[str], at: int) -> str:
 
 
 @pytest.fixture
-def jobs(tmp_path: Path):
-    state = tmp_path / "jobs"
-    state.mkdir()
-    yield state
-    for job in state.glob("*"):
-        subprocess.run(["job", "rm", job.name], env=os.environ | {"JOB_STATE_DIR": str(state)}, capture_output=True)
+def jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited):
+    yield from job_directory(tmp_path, monkeypatch, awaited)
 
 
 def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_and_resumed_in_another_pane(
         tmp_path: Path, jobs: Path) -> None:
     s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash")
     try:
-        s.turn("Run exactly these Bash commands, each as its own call, and no other command: "
-               "`sleep 40; echo $((123456*1000))`, then `sleep 20; echo a`, then `sleep 20; echo b`. The first comes "
-               "back as a job while it still runs: go straight on to the next command, without waiting for it or "
-               "reading its log. Then reply with one line.")
+        # Each job here ends on the test's word, a file it waits for, once the session is where the test wants it.
+        first = "until [ -e mid ]; do sleep 1; done; echo $((123456*1000))"
+        s.turn(f"Run exactly these Bash commands, one per response, each after the one before has returned, and no "
+               f"other command: `{first}`, then `touch mid; sleep 20; echo a`, then `sleep 20; echo b`. The first "
+               "comes back as a job while it still runs: go straight on to the next command, without waiting for it "
+               "or reading its log. Then reply with one line.")
         lines = s.lines()
-        name = re.search(r"job (sleep-\w+) is still running", "\n".join(lines))[1]
+        name = re.search(r"job (until-\w+) is still running", "\n".join(lines))[1]
         assert {'"a"', '"b"'} <= set(results(lines)), "a 20 s call returns its output in place"
         last_result = max(at for at, line in enumerate(lines) if '"tool_result"' in line)
         at = notice_in(lines, name)
         assert at is not None and at < last_result, "the end notice reached the session while its turn ran"
-        assert "`sleep 40; echo $((123456*1000))`" in lines[at], "the notice names the command as the agent wrote it"
+        assert f"`{first}`" in lines[at], "the notice names the command as the agent wrote it"
         assert "123456000" not in lines[at], "and holds nothing of its log"
 
-        s.turn("Run `job run idle-check -- sleep 15` with Bash, then reply with one word, and stop.")
+        s.turn("Run `job run idle-check -- sh -c 'until [ -e idle ]; do sleep 1; done'` with Bash, then reply with one "
+               "word, and stop.")
+        (tmp_path / "idle").touch()
         at = s.until(lambda: notice_in(s.lines(), "idle-check"), 120, "end notice for an idle session", "idle-check")
         s.until(lambda: s.idle() and any('"assistant"' in line for line in s.lines()[at:]), 300, "the turn it woke")
 
-        s.turn("Run `job run cleared-check -- sleep 30` with Bash, then reply with one word, and stop.")
+        s.turn("Run `job run cleared-check -- sh -c 'until [ -e cleared ]; do sleep 1; done'` with Bash, then reply "
+               "with one word, and stop.")
         s.type("/clear")
         cleared = s.until(lambda: (e := s.entry()) and e["sessionId"] != s.session and e["sessionId"], 60, "a new session")
+        (tmp_path / "cleared").touch()
         s.ended("cleared-check")
         s.until(lambda: notice_in(s.lines(cleared), "cleared-check") is not None, 120, "end notice after a /clear", "cleared-check")
         s.session = cleared
 
-        s.turn("Run `job run resumed-check -- sleep 40` with Bash, then reply with one word, and stop.")
+        s.turn("Run `job run resumed-check -- sh -c 'until [ -e resumed ]; do sleep 1; done'` with Bash, then reply "
+               "with one word, and stop.")
         s.tmux("kill-pane", "-t", s.pane)
         s.start("--resume", s.session)
+        (tmp_path / "resumed").touch()
         s.ended("resumed-check")
         s.until(lambda: notice_in(s.lines(), "resumed-check") is not None, 120, "end notice in the resumed pane", "resumed-check")
     finally:
