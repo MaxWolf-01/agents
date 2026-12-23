@@ -7,8 +7,8 @@
 the coin gave a critic and for those it did not, from this machine's session-page log, records and transcripts.
 
 A question counts on the side the coin put it, a critic that failed included, and once: one that replaces a question
-already counted does not. An answer that opens on an option's letter
-took that option; a model reads every other one, a call of about a cent each.
+already counted does not. An answer that is an option's letter,
+or opens on one and a punctuation mark, took that option; a model reads every other one.
 
 JSON schema (--json):
 
@@ -54,7 +54,8 @@ undo: true where a wrong choice could be undone with one commit and nobody but h
 picked, from his answer: the letter of the option he took (also where he took it with changes or in other words), or "other" where he took none: a counter-question, "I don't understand", a different idea, a mix that is no option.
 adds, from his answer, a list of every one that applies, empty for a bare pick: "condition" (changes or limits what he picked), "reason", "new_idea" (a wish or design thought the question did not hold), "complaint" (the question, page or work was bad), "asks" (he asks something back), "fact" (information the session did not have).
 Answer with one JSON object: {"kind":…,"undo":…,"picked":…,"adds":[…]}"""
-LETTER = re.compile(r"\(?([a-z])\)?(?=$|[\s,.;:!\-–(])")
+# The study's also took a letter before a space, and so read "a better way" as option (a).
+LETTER = re.compile(r"\(?([a-z])(?:\)|(?=$|[,.;:!\-–(]))")
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,7 @@ def main() -> None:
 
 def compared() -> dict:
     """The report, as the JSON schema has it."""
-    lines = [json.loads(line) for line in session_log.LOG.read_text().splitlines()] if session_log.LOG.exists() else []
+    lines = session_log.entries()
     tosses = {(e["session_id"], e["question"]): e for e in lines if e.get("critic") in ("ran", "failed") or e.get("why") == "coin"}
     now = {(e["session_id"], e["question"]): e["now"] for e in lines if e.get("critic") == "weighed"}
     left = dict.fromkeys(("withdrawn", "asked_again", "unanswered", "unread"), 0)

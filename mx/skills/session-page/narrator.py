@@ -6,7 +6,7 @@ every turn beside their records, and never a tool call. NARRATOR.md is its syste
 
 The model's text is the record or, after a line `ASK`, questions for the agent. Questions are added to the notes under
 ASKED, where the agent answers them, so the notes hold the whole exchange, and a turn gets one round of it.
-A critic (critic.py) reads the turn's design questions while the model writes that first answer, and what it finds
+Critics (critic.py) read the turn's design questions while the model writes that first answer, and what they find
 missing comes back to the agent in the same round.
 Whatever the model wrote, a record parses, passes the checks a record gets as it is written
 (`session_page.check_written`), asks what the notes ask and links only what the narrator was shown
@@ -16,7 +16,7 @@ Whatever the model wrote, a record parses, passes the checks a record gets as it
 import os
 import re
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -81,19 +81,17 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     prompt = page_so_far(session, notes, transcript)
     log_weighed(session, notes)
     asked_before = any(heading in notes.read_text() for heading in (ASKED, critic.HEADING))
-    with ThreadPoolExecutor() as pool:
-        first = pool.submit(drafted, prompt)
-        found = {} if asked_before else criticised(session, notes, before or "", pool)
+    found, early, why_none = beside_critics(session, notes, prompt, asked_before)
     if found:
-        questions = "" if first.exception() else asks(first.result())
-        return asked(session, notes, record, critic.section(found), questions)
+        return asked(session, notes, record, critic.section(found), asks(early), why_none)
     draft = why = ""
-    for attempt in range(ATTEMPTS):
+    for _ in range(ATTEMPTS):
         try:
-            text = drafted(prompt + again(draft, why)) if attempt else first.result()
+            text = early or drafted(prompt + (again(draft, why) if why else ""), TIMEOUT_S)
         except model_call.FAILED as e:
             why = str(e)
             break
+        early = ""
         questions = asks(text)
         if questions and not asked_before:
             return asked(session, notes, record, "", questions)
@@ -112,53 +110,62 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     return logged(session, Narration("failed", notes, record, draft, why))
 
 
-def drafted(prompt: str) -> str:
+def drafted(prompt: str, timeout_s: int) -> str:
     """What the narrating model answers to `prompt`."""
-    return unfenced(model_call.answer(INSTRUCTIONS.read_text(), prompt, site="narrator", effort=EFFORT, timeout_s=TIMEOUT_S))
+    return unfenced(model_call.answer(INSTRUCTIONS.read_text(), prompt, site="narrator", effort=EFFORT, timeout_s=timeout_s))
 
 
-def asked(session: Session, notes: Path, record: Path, missing: str, questions: str) -> Narration:
-    """Put to the agent, in its notes, the critic's section and the narrator's questions, whichever there are."""
+def asked(session: Session, notes: Path, record: Path, missing: str, questions: str, why: str = "") -> Narration:
+    """Put to the agent, in its notes, the critic's section and the narrator's questions, whichever there are; `why` is
+    why the narrator had no say."""
     text = "\n\n".join(part for part in (missing, questions and f"{ASKED}\n\n{questions}") if part)
     notes.write_text(f"{notes.read_text().rstrip()}\n\n{text}\n")
-    return logged(session, Narration("asked", notes, record, text))
+    return logged(session, Narration("asked", notes, record, text, why))
 
 
 # ---- the critic's part ------------------------------------------------------
 
 
-def criticised(session: Session, notes: Path, before: str, pool: ThreadPoolExecutor) -> dict[str, tuple[tuple[str, ...], list[str]]]:
-    """What a critic finds missing from each question the notes ask anew, `before` being the turn's record so far: the
-    letters it was asked with and the answers, by tag. Every such question gets a line of the log, whatever kept a critic
-    from it."""
-    text = notes.read_text()
+def beside_critics(session: Session, notes: Path, prompt: str, asked_before: bool) -> tuple[dict[str, critic.Found], str, str]:
+    """What critics find missing from the questions the notes ask anew, by tag, and the narrator's answer to `prompt`
+    given meanwhile, or why there is none. The narrator gets the critics' time and no more, so that the turn never waits
+    longer for the two than for one critic; where there is no critic it is not asked here.
+    Each question gets one line of the log, whatever kept a critic from it."""
+    past = {e["question"]: e["critic"] for e in session_log.entries() if e["session_id"] == session.id and e.get("critic") not in (None, "weighed")}
     replaced = {new: old for turn in (*session.turns, turn_from(notes, session.root)) for old, new in turn.superseded.items()}
-    already = {tag for path in numbered(notes.parent) for tag in critic.weighed_in(path.read_text())}
-    calls: dict[str, Future[list[str]]] = {}
-    skipped: dict[str, str] = {}
-    cards = {tag: card for tag, card in cards_of(text).items() if tag.startswith("Q") and tag not in cards_of(before)}
-    for tag, card in cards.items():
+
+    def kept_from(tag: str, card: Card) -> str:
         line = asked_as(tag, replaced)
         if card.blind or card.kind != "design":
-            skipped[tag] = "blind" if card.blind else card.kind
-        elif already.intersection(line):
-            skipped[tag] = "criticised before"
-        elif not critic.tossed(session.id, line[-1]):
-            skipped[tag] = "coin"
-        else:
-            calls[tag] = pool.submit(critic.missing, card.text, artefacts_of(card.text, session))
-    found = {}
+            return "blind" if card.blind else card.kind
+        if any(past.get(earlier) == "ran" for earlier in line):
+            return "criticised before"
+        if asked_before:
+            return "added after the round"
+        return "" if critic.tossed(session.id, line[-1]) else "coin"
+
+    cards = {tag: card for tag, card in cards_of(notes.read_text()).items() if tag.startswith("Q") and tag not in past}
+    why = {tag: kept_from(tag, card) for tag, card in cards.items()}
+    found: dict[str, critic.Found] = {}
+    early = why_none = ""
+    with ThreadPoolExecutor(len(cards) + 1) as pool:
+        calls = {tag: pool.submit(critic.missing, card.text, artefacts_of(card.text, session)) for tag, card in cards.items() if not why[tag]}
+        narrating = pool.submit(drafted, prompt, critic.TIMEOUT_S) if calls else None
     for tag, card in cards.items():
-        entry = {"critic": "not run", "why": skipped.get(tag)}
+        entry = {"critic": "not run", "why": why[tag]}
         if tag in calls:
             try:
-                answers = calls[tag].result()
-                found[tag] = (card.options, answers)
-                entry = {"critic": "ran", "said": answers}
+                found[tag] = critic.Found(card.options, calls[tag].result())
+                entry = {"critic": "ran", "said": found[tag].answers}
             except model_call.FAILED as e:
                 entry = {"critic": "failed", "why": str(e)}
         session_log.log(session.id, **entry, question=tag, notes=str(notes), asked=card.text)
-    return found
+    if narrating:
+        try:
+            early = narrating.result()
+        except model_call.FAILED as e:
+            why_none = str(e)
+    return found, early, why_none
 
 
 def asked_as(tag: str, replaced: dict[str, str]) -> list[str]:

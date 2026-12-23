@@ -17,7 +17,7 @@ from session_page import strip_tags
 
 INSTRUCTIONS = Path(__file__).resolve().parent / "CRITIC.md"
 EFFORT = "medium"  # what the study ran at: agent/prototypes/which-of-maxs-answers-are-predictable/ANSWER.md, in the agent repo
-TIMEOUT_S = 15  # with model_call.GRACE_S, the 20 seconds a turn may wait for it
+TIMEOUT_S = 15  # with model_call.GRACE_S, the 20 seconds more a turn may take for it
 ANSWERS = 5
 ARTEFACT_CHARS = 20_000  # of one artefact
 
@@ -31,6 +31,14 @@ TO_WEIGH = (
     f"it stand. The question ends with no more options than it had. After `{WEIGHED[2:]}` say what you took, which options went, in "
     "their words, and why."
 )
+
+
+@dataclass(frozen=True)
+class Found:
+    """What a critic answered to one question."""
+
+    letters: tuple[str, ...]  # of the options it was asked with
+    answers: list[str]
 
 
 @dataclass(frozen=True)
@@ -71,10 +79,10 @@ def text_of(path: Path) -> str:
 # ---- in the notes -----------------------------------------------------------
 
 
-def section(found: dict[str, tuple[tuple[str, ...], list[str]]]) -> str:
-    """The notes' section for the questions the critic answered, by tag: the letters each was asked with, and its answers."""
-    items = ["\n".join([f"- {tag}, asked with {' '.join(f'({letter})' for letter in letters)}", *(f"  - {a}" for a in answers), f"  {WEIGHED}"])
-             for tag, (letters, answers) in found.items()]
+def section(found: dict[str, Found]) -> str:
+    """The notes' section for the questions the critic answered, by tag."""
+    items = ["\n".join([f"- {tag}, asked with {' '.join(f'({letter})' for letter in f.letters)}", *(f"  - {a}" for a in f.answers), f"  {WEIGHED}"])
+             for tag, f in found.items()]
     return "\n\n".join([HEADING, *items])
 
 

@@ -39,14 +39,14 @@ def session(registry: Path) -> Path:
     for number, turn in turns.items():
         text = record(number, turn).replace("---\n", f"---\nwritten: {ASKED_AT}\n", 1)
         (directory / "turns" / f"{number:02d}.md").write_text(text)
-    answers = "Q1: a\nQ2: there has to be a better way\nQ3: b, but smaller\nQ4: the first, yes\nQ5: wait what\nQ9: a"
+    answers = "Q1: a\nQ2: a better way has to exist\nQ3: b, but smaller\nQ4: neither, yes\nQ5: wait what\nQ9: a"
     transcript = registry.parent / "projects" / "-x" / f"{DRAWN}.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text(json.dumps({"type": "user", "timestamp": ANSWERED_AT, "message": {"role": "user", "content": answers}}) + "\n")
     return directory
 
 
-READS = {"there has to be a better way": "other", "the first, yes": "a", "wait what": "other"}
+READS = {"a better way has to exist": "other", "neither, yes": "other", "wait what": "other"}
 
 
 @pytest.fixture(autouse=True)
@@ -75,11 +75,12 @@ def test_answers_are_counted_on_the_side_the_coin_put_their_question(session: Pa
     tossed("Q1", "weighed", session, account="it stands", now="- [Q1] …")
     report = compared()
     assert report["with"] == {"answered": 3, "none_taken": 1, "share": pytest.approx(1 / 3)}
-    assert report["without"] == {"answered": 3, "none_taken": 1, "share": pytest.approx(1 / 3)}
-    assert report["difference"] == pytest.approx(0) and report["interval"][0] == pytest.approx(-0.754, abs=0.001)
-    assert {q["question"]: q["picked"] for q in report["questions"]} == {"Q1": "a", "Q2": "other", "Q3": "b", "Q4": "a", "Q5": "other", "Q7": "b"}
+    assert report["without"] == {"answered": 3, "none_taken": 2, "share": pytest.approx(2 / 3)}
+    assert report["difference"] == pytest.approx(-1 / 3) and report["interval"] == pytest.approx((-1.088, 0.421), abs=0.001)
+    assert {q["question"]: (q["critic"], q["picked"]) for q in report["questions"]} == {
+        "Q1": (True, "a"), "Q2": (True, "other"), "Q3": (True, "b"), "Q4": (False, "other"), "Q5": (False, "other"), "Q7": (False, "b")}
     assert [report[k] for k in ("critic_failed", "withdrawn", "asked_again", "unanswered", "unread")] == [1, 1, 1, 1, 0]
-    assert sorted(reader) == ["the first, yes", "there has to be a better way", "wait what"], "an answer that names its option needs no model"
+    assert sorted(reader) == ["a better way has to exist", "neither, yes", "wait what"], "an answer that names its option needs no model"
 
 
 def test_what_this_machine_cannot_read_is_counted_and_left_out(session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -88,6 +89,8 @@ def test_what_this_machine_cannot_read_is_counted_and_left_out(session: Path, mo
     for reply in ("no JSON", '{"picked": "z"}'):
         monkeypatch.setattr(model_call, "answer", lambda system, prompt, reply=reply, **call: reply)
         assert (compared()["unread"], compared()["with"]["answered"]) == (2, 0)
+    monkeypatch.setattr(model_call, "answer", lambda system, prompt, **call: '{"picked": "other"}')
+    assert compared()["unread"] == 1
     (session / "turns" / "01.md").write_text("no frontmatter\n")
     assert compared()["unread"] == 2
 
@@ -102,10 +105,12 @@ def test_the_command_prints_the_two_shares_for_a_person_and_the_whole_report_as_
 
     assert "0 unanswered" in printed(), "an empty log is a report too"
     tossed("Q2", "ran", session, said=["x"])
-    tossed("Q4", "not run", session, why="coin")
+    tossed("Q1", "not run", session, why="coin")
     out = printed()
     assert "with a critic" in out and "100%" in out and "difference +100 points" in out
-    assert json.loads(printed("--json")) == json.loads(json.dumps(compared()))
+    report = json.loads(printed("--json"))
+    assert report["with"] == {"answered": 1, "none_taken": 1, "share": 1.0} and report["without"]["share"] == 0.0
+    assert report["questions"][0] == {"session": DRAWN, "question": "Q2", "critic": True, "typed": "a better way has to exist", "picked": "other"}
 
 
 def test_the_command_is_on_path() -> None:

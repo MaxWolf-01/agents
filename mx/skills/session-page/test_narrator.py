@@ -4,7 +4,7 @@
 # ///
 """The narrator's properties. Run: uv run test_narrator.py (`-m full_path` for the one that spends a model call)
 
-The seam is `narrate`, over the worked example in `fixtures/` with notes for its next turn: the session directory and
+The seams are `narrate` and the coin, `critic.tossed`. `narrate` is entered over the worked example in `fixtures/` with notes for its next turn: the session directory and
 its transcript in, the record or the narrator's questions out. The model stands in at `model_call.answer`, the one call
 that reaches it; the last checks run that call against a `claude` on PATH. The oracle is
 agent/tickets/a-narrator-writes-the-page-record.md, and the reader of the page (`session_page.read_turn`).
@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +26,7 @@ import pytest
 import critic
 import model_call
 import narrator
+import session_log
 import session_page
 from narrator import Refused, narrate
 from session_checks import PEER_SENT, SESSION, SPOKEN_AFTER, appended, logged, project_of
@@ -156,7 +158,7 @@ def test_a_turn_that_settles_nothing_puts_a_blind_question_in_a_session_with_no_
 
 # ---- asking back ------------------------------------------------------------
 
-DOWN = {"exits": RuntimeError("the narrator's model exited 1: overloaded"), "hangs": subprocess.TimeoutExpired("model-runs", 100)}
+DOWN = {"exits": RuntimeError("the narrator's model exited 1: overloaded"), "is gone": OSError("no model-runs")}
 ASKS = "ASK\n- Q8: what still imports the first bank?\n"
 
 
@@ -188,17 +190,17 @@ def test_a_narrator_that_asks_a_second_time_is_told_to_write(
 # ---- the critic ---------------------------------------------------------------
 
 DESIGN = NOTES.replace("Kind: permission", "Kind: design").replace(
-    "  - Ticket", "  - show/banks.html: both, drawn\n  - Ticket")
-MISSING = "- Merge the banks into one\n  file.\n- Do not ask: nothing imports it."
+    "  - Ticket", "  - show/banks.html: both, drawn\n  - show/banks.png: the first, as a picture\n  - Ticket")
+MISSING = "- Merge the banks into one\n  file.\n- Do not ask: nothing imports it.\n- Three.\n- Four.\n- Five.\n- Six."
 WEIGHED = "took the merge as (a); (b) keep it went, since nothing imports it"
 
 
 @pytest.fixture
 def models(monkeypatch: pytest.MonkeyPatch) -> Callable[..., dict[str, list[str]]]:
     """Have the narrator and the critic each give one answer to every call, an exception raised, and hand back the
-    prompts each is given. The coin gives every question a critic unless `tossed` says otherwise."""
+    prompts each is given. The coin gives every question a critic, none, or the one tagged `tossed`."""
 
-    def answers(narrates: str | Exception = RECORD, criticises: str | Exception = MISSING, tossed: bool = True) -> dict[str, list[str]]:
+    def answers(narrates: str | Exception = RECORD, criticises: str | Exception = MISSING, tossed: bool | str = True) -> dict[str, list[str]]:
         prompts: dict[str, list[str]] = {"narrator": [], "critic": []}
 
         def answer(system: str, prompt: str, *, site: str, **call: object) -> str:
@@ -209,7 +211,7 @@ def models(monkeypatch: pytest.MonkeyPatch) -> Callable[..., dict[str, list[str]
             return said
 
         monkeypatch.setattr(model_call, "answer", answer)
-        monkeypatch.setattr(critic, "tossed", lambda session, tag: tossed)
+        monkeypatch.setattr(critic, "tossed", lambda session, tag: tossed in (True, tag))
         return prompts
 
     return answers
@@ -223,23 +225,24 @@ def test_a_critic_reads_the_question_and_its_artefacts_alone_and_the_session_wei
     notes: Path, worked_example: Path, unrecorded: Path, models: Callable[..., dict[str, list[str]]], attended: Path,
 ) -> None:
     notes.write_text(DESIGN)
+    (worked_example / "show" / "banks.png").write_bytes(b"\x89PNG\xff")
     (worked_example / "show" / "banks.html").write_text("<style>p {}</style><p>Two banks, one ledger</p>")
     prompts = models()
     n = narrate(worked_example, unrecorded)
     [seen] = prompts["critic"]
     assert "whether the first bank goes" in seen and "(b) keep it: the import still reads it" in seen
-    assert "Two banks, one ledger" in seen and "p {}" not in seen
+    assert "Two banks, one ledger" in seen and "p {}" not in seen and "PNG" not in seen
     assert "suite not run" not in seen and "ledger's second bank" not in seen, "nothing else of the notes or the session"
     assert n.how == "asked" and not n.record.exists()
     held = notes.read_text()
     assert held.startswith(DESIGN) and "  - Merge the banks into one file.\n  - Do not ask: nothing imports it.\n" in held
     [ran] = criticism(attended)
-    assert (ran["critic"], ran["question"], len(ran["said"])) == ("ran", "Q8", 2) and "(b) keep it" in ran["asked"]
+    assert (ran["critic"], ran["question"], len(ran["said"])) == ("ran", "Q8", 5) and "(b) keep it" in ran["asked"]
 
     with pytest.raises(Refused, match="Q8 has nothing after `Weighed:`"):
         narrate(worked_example, unrecorded)
     weighed = held.replace("- Weighed:", f"- Weighed: {WEIGHED}")
-    notes.write_text(weighed.replace("  - show/banks", "  - (c) merge them: one file\n  - show/banks"))
+    notes.write_text(weighed.replace("  - show/banks.html", "  - (c) merge them: one file\n  - show/banks.html"))
     with pytest.raises(Refused, match="Q8 has 3 options and had 2"):
         narrate(worked_example, unrecorded)
     notes.write_text(weighed.replace("(a) delete it: 40 lines less", "(a) merge them: one file"))
@@ -261,27 +264,30 @@ def test_a_question_the_session_then_decides_itself_leaves_the_card_and_stays_in
     assert criticism(attended)[-1]["now"] == ""
 
 
+REPLACING = DESIGN.replace("answered:\n  Q7: a", "superseded:\n  Q7: Q8")
 UNCRITICISED = {
     "a permission": (NOTES, True, "permission"),
     "a fact only the user has": (NOTES.replace("Kind: permission", "Kind: fact"), True, "fact"),
     "a blind question": (NOTES.replace("  - Kind: permission\n  - (a) delete it: 40 lines less\n  - (b) keep it: the import still reads it\n",
                                        "  - Blind: show/banks.html\n"), True, "blind"),
     "a design question the coin leaves out": (DESIGN, False, "coin"),
-    "one that supersedes a question a critic read": (DESIGN.replace("answered:\n  Q7: a", "superseded:\n  Q7: Q8"), True, "criticised before"),
+    "one that supersedes a question a critic read": (REPLACING, True, "criticised before"),
+    "one that supersedes a question the coin left out": (REPLACING, "Q8", "coin"),
 }
 
 
 @pytest.mark.parametrize("asks, tossed, why", UNCRITICISED.values(), ids=UNCRITICISED)
 def test_a_question_that_gets_no_critic_is_narrated_at_once_and_the_log_says_why(
-    asks: str, tossed: bool, why: str, notes: Path, worked_example: Path, unrecorded: Path,
+    asks: str, tossed: bool | str, why: str, notes: Path, worked_example: Path, unrecorded: Path,
     models: Callable[..., dict[str, list[str]]], attended: Path,
 ) -> None:
-    (notes.parent / "04.md").write_text(f"- earlier\n\n{critic.section({'Q7': (('a', 'b'), ['Neither.'])})} it stands\n")
+    if why == "criticised before":
+        session_log.log(SESSION, critic="ran", question="Q7", said=["Neither."])
     notes.write_text(asks)
     blind = RECORD[:RECORD.index("  - (a)")] + "  - Blind: show/banks.html\n" + RECORD[RECORD.index("  - Ticket"):]
     prompts = models(blind if why == "blind" else RECORD, tossed=tossed)
     assert narrate(worked_example, unrecorded).how == "written" and prompts["critic"] == []
-    assert [(e["critic"], e["question"], e["why"]) for e in criticism(attended)] == [("not run", "Q8", why)]
+    assert [(e["critic"], e["question"], e["why"]) for e in criticism(attended)[-1:]] == [("not run", "Q8", why)]
 
 
 @pytest.mark.parametrize("failure", [*DOWN.values(), "I have no answers."], ids=[*DOWN, "names none"])
@@ -310,13 +316,45 @@ def test_the_critic_and_the_narrator_come_back_in_one_round(
     assert narrate(worked_example, unrecorded).how == "written" and prompts["critic"] == []
 
 
+def test_a_design_question_added_in_the_second_round_gets_no_critic_and_its_line_in_the_log(
+    notes: Path, worked_example: Path, unrecorded: Path, models: Callable[..., dict[str, list[str]]], attended: Path,
+) -> None:
+    notes.write_text(DESIGN)
+    models(ASKS, tossed=False)
+    assert narrate(worked_example, unrecorded).how == "asked"
+    notes.write_text(notes.read_text().replace("## Links", "- [Q9] where the bank lives\n  - Kind: design\n  - (a) a file\n  - (b) a table\n\n## Links", 1))
+    prompts = models()
+    narrate(worked_example, unrecorded)
+    assert prompts["critic"] == []
+    assert [(e["question"], e["why"]) for e in criticism(attended)] == [("Q8", "coin"), ("Q9", "added after the round")]
+
+
+def test_a_turn_takes_at_most_20_seconds_more_for_its_critic(
+    notes: Path, worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The critic and the narrator's first call run at once, each ended within 20 seconds, so a narrator cut off there
+    writes the record in the time it would have taken alone."""
+    notes.write_text(DESIGN)
+    monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
+    together = threading.Barrier(2, timeout=30)
+    limits: list[tuple[str, int]] = []
+
+    def answer(system: str, prompt: str, *, site: str, timeout_s: int, **call: object) -> str:
+        limits.append((site, timeout_s + model_call.GRACE_S))
+        if len(limits) <= 2:
+            together.wait()
+            raise RuntimeError(f"ran past {timeout_s}s")
+        return RECORD
+
+    monkeypatch.setattr(model_call, "answer", answer)
+    assert narrate(worked_example, unrecorded).how == "written"
+    assert sorted(limits[:2]) == [("critic", 20), ("narrator", 20)]
+    [(site, limit)] = limits[2:]
+    assert site == "narrator" and limit > 20
+
+
 def test_the_coin_is_fair() -> None:
     assert 440 < sum(critic.tossed(f"session-{s}", f"Q{q}") for s in range(50) for q in range(1, 21)) < 560
-
-
-def test_an_artefact_that_is_no_text_is_left_out(tmp_path: Path) -> None:
-    (tmp_path / "render.png").write_bytes(b"\x89PNG\xff")
-    assert critic.text_of(tmp_path / "render.png") == ""
 
 
 # ---- what a record holds whatever the model wrote ----------------------------
