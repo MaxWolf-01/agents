@@ -80,14 +80,14 @@ class Args:
     cwd: Path = Path(".")
     """The directory the subagent runs in."""
     base: Literal["claude", "pi"] = "claude"
-    """The base harness. pi has no adapter yet."""
+    """The base harness. pi's adapter starts no sessions yet."""
     json: bool = False
     """Print what started as JSON."""
 
 
 def main(args: Args) -> int:
     if args.base == "pi":
-        return refuse("--base pi has no adapter yet; it waits on the agents ticket pi-moves-long-calls-to-job")
+        return refuse("--base pi starts nothing yet; it waits on the agents ticket pi-moves-long-calls-to-job")
     if not NAME.fullmatch(args.name):
         return refuse(f"bad name '{args.name}': letters, digits, dot, dash and underscore only")
     if args.fork and args.continue_:
