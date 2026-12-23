@@ -33,27 +33,6 @@ class Image:
         """Its file, from the session's directory, named by what it holds: an image read twice is one file."""
         return f"{IMAGES}/{hashlib.sha256(self.data.encode()).hexdigest()[:32]}{IMAGE_TYPES[self.media_type]}"
 
-# The words a step's line opens with, by its tool, and the input field it names what it acted on by.
-SUMMARIES = {
-    "Bash": ("ran", ("description", "command")),
-    "Read": ("read", ("file_path",)),
-    "Write": ("wrote", ("file_path",)),
-    "Edit": ("edited", ("file_path",)),
-    "MultiEdit": ("edited", ("file_path",)),
-    "NotebookEdit": ("edited", ("notebook_path",)),
-    "Agent": ("subagent", ("description", "prompt")),
-    "Task": ("subagent", ("description", "prompt")),
-    "Skill": ("skill", ("skill",)),
-    "Grep": ("searched", ("pattern",)),
-    "Glob": ("listed", ("pattern",)),
-    "WebSearch": ("searched the web", ("query",)),
-    "WebFetch": ("fetched", ("url",)),
-    "ToolSearch": ("tools", ("query",)),
-}
-# What kind of step a tool's call is, which picks the icon its line shows.
-KINDS = {"Bash": "command", "Read": "read", "Grep": "read", "Glob": "read", "Write": "write", "Edit": "write",
-         "MultiEdit": "write", "NotebookEdit": "write", "Agent": "subagent", "Task": "subagent", "WebSearch": "web", "WebFetch": "web"}
-
 
 @dataclass(frozen=True)
 class Step:
@@ -177,6 +156,28 @@ def keep_images(images: Iterable[Image], directory: Path) -> None:
         part = path.with_suffix(f".{os.getpid()}.part")
         part.write_bytes(base64.b64decode(image.data))
         part.replace(path)
+
+
+# The words a step's line opens with, by its tool, and the input field it names what it acted on by.
+SUMMARIES = {
+    "Bash": ("ran", ("description", "command")),
+    "Read": ("read", ("file_path",)),
+    "Write": ("wrote", ("file_path",)),
+    "Edit": ("edited", ("file_path",)),
+    "MultiEdit": ("edited", ("file_path",)),
+    "NotebookEdit": ("edited", ("notebook_path",)),
+    "Agent": ("subagent", ("description", "prompt")),
+    "Task": ("subagent", ("description", "prompt")),
+    "Skill": ("skill", ("skill",)),
+    "Grep": ("searched", ("pattern",)),
+    "Glob": ("listed", ("pattern",)),
+    "WebSearch": ("searched the web", ("query",)),
+    "WebFetch": ("fetched", ("url",)),
+    "ToolSearch": ("tools", ("query",)),
+}
+# What kind of step a tool's call is, which picks the icon its line shows.
+KINDS = {"Bash": "command", "Read": "read", "Grep": "read", "Glob": "read", "Write": "write", "Edit": "write",
+         "MultiEdit": "write", "NotebookEdit": "write", "Agent": "subagent", "Task": "subagent", "WebSearch": "web", "WebFetch": "web"}
 
 
 def summary(step: Step) -> tuple[str, str]:
