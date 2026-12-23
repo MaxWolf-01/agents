@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from agy import agy_directory, loaded_json
-from base_harness import isolated
+from agy import agy_directory
+from base_harness import isolated, loaded_json
 
 HOLDS = ("trustedWorkspaces", "--prompt-interactive")
 UNATTENDED = "skip"

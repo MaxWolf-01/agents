@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from base_harness import ADAPTERS, State, began, write_whole  # noqa: E402
+from base_harness import ADAPTERS, State, began, loaded_json, write_whole  # noqa: E402
 
 agy = ADAPTERS["agy"]
 
@@ -51,7 +51,7 @@ def runs(pid: int, argv: list[str], session: str, state: State) -> None:
     if not running.exists():
         forget_the_ended(running.parent)
     now, same = time.time(), {"session": session, "began": began(pid), "state": state}
-    before = agy.loaded_json(running)
+    before = loaded_json(running)
     changed = before.get("changed", now) if same.items() <= before.items() else now
     write_whole(running, {**same, "interactive": not agy.prints(argv), "changed": changed, "updated": now})
 

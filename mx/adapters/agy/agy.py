@@ -1,6 +1,5 @@
 """Antigravity's adapter: what its operations, each an `agy_<operation>.py` beside this file, share."""
 
-import json
 from pathlib import Path
 
 from base_harness import state
@@ -33,11 +32,3 @@ def about(home: Path, session: str) -> Path:
     """What `agy_registry.py` keeps of a session once its process has ended: whether someone ever sat at it
     (`interactive`), and its `cwd`, which agy leaves as it was when the session is resumed from another directory."""
     return home / "agy-sessions" / f"{session}.json"
-
-
-def loaded_json(path: Path) -> dict:
-    """Empty where there is no such file, or one a power loss left cut off."""
-    try:
-        return json.loads(path.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}

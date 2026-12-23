@@ -19,4 +19,4 @@ def status(payload: dict) -> Status:
         context_used=window.get("used_percentage") or 0, context_tokens=window.get("total_input_tokens") or 0,
         limits=(Limit("seven_day", "week", WEEK, week["used_percentage"], week.get("resets_at")),)
         if week.get("used_percentage") is not None else (),
-        answered=(payload.get("cost") or {}).get("total_api_duration_ms") or 0)
+        answer_mark=(payload.get("cost") or {}).get("total_api_duration_ms") or 0)
