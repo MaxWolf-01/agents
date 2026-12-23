@@ -333,6 +333,7 @@ UNPARSEABLE = {
     "frontmatter with no date": ("04.md", "---\nanswered: {}\n---\n\n# Round 3\n\n## Details\n\nThe round.\n", 2),
     "a second headline": ("04.md", f"{ROUND_3}# Round 3, again\n\n## Details\n\nThe round.\n", 7),
     "a section twice": ("04.md", f"{ROUND_3}## Details\n\nThe round.\n\n## Details\n\nAgain.\n", 11),
+    "text before the headline": ("04.md", "---\ndate: 2026-09-23\n---\n\nThe round.\n\n# Round 3\n", 5),
     "frontmatter and nothing else": ("04.md", "---\ndate: 2026-09-23\n---\n\n", None),
     "a second Recap": (
         "04.md", f"{ROUND_3}## Questions\n\n- [Q7] **What reviews the prose?**\n  - Recap: the hook.\n  - Recap: the hook again.\n"
