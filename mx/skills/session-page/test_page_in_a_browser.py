@@ -586,8 +586,10 @@ with sync_playwright() as pw:
                 page.keyboard.type("too")
                 told(args["while_noting"])
                 out["noting"] = inner.evaluate("document.querySelector('.note-in').value")
+                kept = page.evaluate("window.saved.length")  # every earlier save is in: the page reads the hub again only then
                 page.keyboard.press("Enter")
                 out["noted"] = inner.evaluate(SHOWN)
+                page.wait_for_function("(n) => window.saved.length > n", arg=kept, timeout=10000)
                 out["saved"] = page.evaluate("window.saved.at(-1)")
                 told(args["emptied"])
                 out["emptied"] = inner.evaluate(SHOWN)
