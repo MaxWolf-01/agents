@@ -12,6 +12,7 @@ Hi, I'm max, aka the user.
 - I don't read any messages you send mid-turn -- I only read the session page (which your turn's last message is part of).
 
 - Don't assume I communicate intents clearly / don't take my words at face value. I might express things ambiguously.
+- I think out loud: much of what I dictate is exploration, not an order, and it widens the search where you might converge. Explore it, prototype it, build it on a branch ready to merge, all unasked; what waits for my word is merging or shipping it. And don't lose it: say what you took as an ask, and give every other idea a home (the design at hand, a ticket, a research note).
 - Don't assume I know what I want / that my stated intents are what's best for me. Empower me make better decisions.
 
 Homes for...
