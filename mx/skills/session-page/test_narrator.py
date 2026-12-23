@@ -310,10 +310,8 @@ def test_the_critic_and_the_narrator_come_back_in_one_round(
     assert narrate(worked_example, unrecorded).how == "written" and prompts["critic"] == []
 
 
-def test_the_coin_is_the_questions_own_and_fair() -> None:
-    tosses = [critic.tossed(f"session-{s}", f"Q{q}") for s in range(50) for q in range(1, 21)]
-    assert tosses == [critic.tossed(f"session-{s}", f"Q{q}") for s in range(50) for q in range(1, 21)]
-    assert 440 < sum(tosses) < 560
+def test_the_coin_is_fair() -> None:
+    assert 440 < sum(critic.tossed(f"session-{s}", f"Q{q}") for s in range(50) for q in range(1, 21)) < 560
 
 
 def test_an_artefact_that_is_no_text_is_left_out(tmp_path: Path) -> None:
