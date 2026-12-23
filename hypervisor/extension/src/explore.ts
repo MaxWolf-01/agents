@@ -33,9 +33,11 @@ const DENIED = [
 	".docker",
 	".pi/agent/auth.json",
 	".codex/auth.json",
+	".gemini/antigravity-cli/antigravity-oauth-token",
 	".dotfiles/secrets/creds",
 ];
 const DENIED_ANYWHERE = ["/proc"];
+
 /** The Claude Code config directories in `home`, by name: `.claude`, and any `.claude-<profile>` beside it. */
 async function claudeConfigs(home: string): Promise<string[]> {
 	return (await readdir(home).catch(() => [] as string[])).filter((name) => name === ".claude" || name.startsWith(".claude-"));
