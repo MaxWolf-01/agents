@@ -13,7 +13,7 @@ import agy
 import agy_sessions
 from agy_sessions import EFFORTS, PICK_FLAGS
 from agy_transcript import transcript_of
-from base_harness import Indexed, SessionState, flags
+from base_harness import Indexed, SessionState, flags, loaded_json
 from looks import globbed, looked, stamp
 from transcripts import loaded
 
@@ -127,7 +127,7 @@ def beside(path: Path) -> str:
 
 def started_in(transcript: Path) -> tuple[str, bool]:
     looked(known := agy.about(agy.home(), agy.conversation_of(transcript)))
-    said = agy.loaded_json(known)
+    said = loaded_json(known)
     return said.get("cwd", ""), bool(said.get("interactive"))
 
 

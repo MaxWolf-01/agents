@@ -5,7 +5,8 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from agy import LOG, about, agy_directory, conversation_of, home, loaded_json
+from agy import LOG, about, agy_directory, conversation_of, home
+from base_harness import loaded_json
 from transcripts import call_entry, user_entry
 
 HOLDS = ("PLANNER_RESPONSE", "USER_INPUT", "step_index")

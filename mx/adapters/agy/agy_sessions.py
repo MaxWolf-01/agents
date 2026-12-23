@@ -7,9 +7,9 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
-from agy import LOG, about, agy_directory, conversation_of, home, loaded_json
+from agy import LOG, about, agy_directory, conversation_of, home
 from agy_transcript import transcript_of
-from base_harness import BackgroundSession, LiveSession, Session, flags, statuses
+from base_harness import BackgroundSession, LiveSession, Session, flags, loaded_json, statuses
 from looks import globbed, looked
 from transcripts import from_the_end
 

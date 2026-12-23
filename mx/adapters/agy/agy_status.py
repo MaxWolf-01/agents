@@ -30,7 +30,8 @@ def status(payload: dict) -> Status:
         lasted=lasted(log, "created_at") if log else None, context_used=window.get("used_percentage") or 0,
         context_tokens=sum(prompt.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
         or window.get("total_input_tokens") or 0,
-        limits=limits([bucket | {"id": key} for key, bucket in (payload.get("quota") or {}).items()]))
+        limits=limits([bucket | {"id": key} for key, bucket in (payload.get("quota") or {}).items()]),
+        answer_mark=None)  # agy refreshes the limits on its own while it works, and keeps the old ones where that fails
 
 
 def limits(buckets: list[dict]) -> tuple[Limit, ...]:
