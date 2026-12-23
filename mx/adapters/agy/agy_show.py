@@ -11,6 +11,7 @@ from pathlib import Path
 
 import agy
 import agy_sessions
+from agy_sessions import EFFORTS, PICK_FLAGS
 from agy_transcript import transcript_of
 from base_harness import Indexed, SessionState, flags
 from looks import globbed, looked, stamp
@@ -20,10 +21,8 @@ NAME = "Antigravity"
 COPIED = None
 HOME_VARIABLES = ()
 OFFERED = ("gemini-4-neon", "gemini-4-carbon")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MODES = ("accept-edits", "auto", "plan")
 """As agy 1.6.2's --help lists them; `agy models` names every model an account has."""
-PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
 ACCOUNTS = False
 NAMES_ITS_SESSIONS = True
 MOVES = False
@@ -133,8 +132,7 @@ def started_in(transcript: Path) -> tuple[str, bool]:
 
 
 def ran_with(transcript: Path) -> dict[str, str]:
-    """Nothing: agy records neither, and resumes a conversation on what its own settings say."""
-    return {}
+    return agy_sessions.ran_on(agy.conversation_of(transcript))
 
 
 def branch_of(transcript: Path) -> str:
@@ -159,7 +157,7 @@ def started(session: str, home: Path, picked: dict[str, str], prompt: str) -> st
 
 
 def resumed(session: str, home: Path, picked: dict[str, str]) -> str:
-    return shlex.join([*agy_sessions.resume(session).split(), *flags(PICK_FLAGS, picked)])
+    return agy_sessions.resume(session, picked)
 
 
 def forked(session: str, source: str, home: Path, picked: dict[str, str]) -> str:

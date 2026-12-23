@@ -1,14 +1,21 @@
 """The Antigravity sessions on this host."""
 
 import contextlib
+import re
+import shlex
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 
-from agy import LOG, about, agy_directory, conversation_of, loaded_json
-from base_harness import BackgroundSession, LiveSession, Session
+from agy import LOG, about, agy_directory, conversation_of, home, loaded_json
+from agy_transcript import transcript_of
+from base_harness import BackgroundSession, LiveSession, Session, flags, statuses
 from looks import globbed, looked
+from transcripts import from_the_end
 
 HOLDS = ("conversation_summaries", "--conversation", "agent_state", "fullyIdle")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
 
 
 def registry(home: Path) -> Path:
@@ -62,5 +69,26 @@ def summaries_read(column: str) -> list[tuple[str, str]] | None:
         return None
 
 
-def resume(session: str) -> str:
-    return f"agy --conversation {session}"
+def resume(session: str, picked: dict[str, str] = {}) -> str:
+    """On what is picked, else on the model and effort the session last ran on: agy resumes one on those of its own settings.
+    agy 1.6.2 refuses an effort beside a model whose name says one."""
+    on = picked if picked.get("model") or picked.get("effort") else picked | ran_on(session)
+    if effort_in(on.get("model", "")):
+        on = on | {"effort": ""}
+    return " ".join([f"agy --conversation {session}", *map(shlex.quote, flags(PICK_FLAGS, on))])
+
+
+def ran_on(session: str) -> dict[str, str]:
+    """The later of the last reply's word and the status line's, which hears of a `/model` before any reply runs on it and never of a run in print mode."""
+    looked(kept := statuses() / f"{session}.json")
+    status, transcript = loaded_json(kept), transcript_of(home(), session)
+    reply = next((line for line in from_the_end(transcript) if line.get("model")), None) if transcript else None
+    last = reply if reply and datetime.fromisoformat(reply["created_at"]).timestamp() > status.get("at", 0) else status
+    model = last.get("model", "")
+    return {k: v for k, v in {"model": model, "effort": last.get("effort") or effort_in(model)}.items() if v}
+
+
+def effort_in(model: str) -> str:
+    """The effort a model's name says, as `Gemini Neon (Low)` and `gemini-4-neon-low` do; empty where it says none."""
+    last = re.split(r"[-(]", model.lower().rstrip(")"))[-1]
+    return last if last in EFFORTS else ""

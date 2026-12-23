@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -193,7 +193,7 @@ def test_every_conversation_but_a_subagents_is_recorded_with_its_title(home: Pat
     conversation(home, SECOND, parent=FIRST)
     [place] = base_harness.recording_homes()
     [session] = base_harness.recorded_sessions(place)
-    assert (session.id, session.home, session.transcript, session.resume) == (FIRST, home / "state" / "mx", transcript, f"agy --conversation {FIRST}")
+    assert (session.id, session.home, session.transcript, session.resume) == (FIRST, home / "state" / "mx", transcript, f"agy --conversation {FIRST} --model gemini-4-neon-low")
     assert base_harness.title(transcript, base_harness.read_transcript(transcript)) == "Mend the lamp"
     assert base_harness.resume_command(FIRST) == session.resume
 
@@ -371,7 +371,7 @@ def test_an_index_holds_a_sessions_title_and_where_it_ran(home: Path, start: Cal
 def test_the_line_a_person_pastes_resumes_the_session_where_it_ran(home: Path, start: Callable[..., Agy]) -> None:
     conversation(home, FIRST)
     start().hook("PreInvocation")
-    assert front_end.resume_line(FIRST) == f"cd {home / 'lamp'} && agy --conversation {FIRST}"
+    assert front_end.resume_line(FIRST) == f"cd {home / 'lamp'} && agy --conversation {FIRST} --model gemini-4-neon-low"
 
 
 def entitle(title: str, home: Path) -> None:
@@ -431,11 +431,47 @@ def test_a_session_is_started_with_its_first_prompt_and_resumed_on_what_is_picke
     assert front_end.restore_line(FIRST, place, "/srv", ".gone.json") == f"cd /srv && agy --conversation {FIRST}"
 
 
+def replied(transcript: Path, model: str, at: datetime) -> None:
+    with transcript.open("a") as lines:
+        lines.write(json.dumps({"step_index": 99, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                                "created_at": at.isoformat(), "model": model, "content": "fig"}) + "\n")
+
+
+def test_a_session_resumes_on_the_model_of_its_last_reply(home: Path) -> None:
+    transcript = conversation(home, FIRST)
+    replied(transcript, "gemini-4-carbon-high", datetime(2026, 12, 19, tzinfo=UTC))
+    agy = front_end.of(transcript)
+    assert agy.ran_with(transcript) == {"model": "gemini-4-carbon-high", "effort": "high"}
+    [recorded] = base_harness.recorded_sessions(base_harness.recording_homes()[0])
+    assert {recorded.resume, base_harness.resume_command(FIRST), front_end.resume_line(FIRST), front_end.restore_line(FIRST, recorded.home, ""),
+            agy.resumed(FIRST, recorded.home, agy.ran_with(transcript))} == {f"agy --conversation {FIRST} --model gemini-4-carbon-high"}
+
+
+def test_a_session_resumes_on_the_model_chosen_in_it_since_its_last_reply(home: Path, start: Callable[..., Agy]) -> None:
+    transcript = conversation(home, FIRST)
+    running = start()
+    running.hook("PreInvocation")
+    resumes = lambda: [s.resume for s in base_harness.live_sessions()]
+    running.status("idle", model={"display_name": "Gemini Neon", "effort": "medium"})
+    assert resumes() == [f"agy --conversation {FIRST} --model 'Gemini Neon' --effort medium"]
+    running.status("idle", model={"display_name": "Gemini Carbon (High)", "effort": "high"})
+    on_carbon = f"agy --conversation {FIRST} --model 'Gemini Carbon (High)'"
+    assert resumes() == [on_carbon]
+    running.killed()
+    agy, place = front_end.of(transcript), home / "state" / "mx"
+    assert agy.ran_with(transcript) == {"model": "Gemini Carbon (High)", "effort": "high"}
+    assert front_end.resume_line(FIRST) == front_end.restore_line(FIRST, place, str(home / "lamp")) == f"cd {home / 'lamp'} && {on_carbon}"
+    assert agy.resumed(FIRST, place, {"mode": "plan"}) == f"{on_carbon} --mode plan"
+    assert agy.resumed(FIRST, place, {"model": "gemini-4-neon", "effort": "low"}) == f"agy --conversation {FIRST} --model gemini-4-neon --effort low"
+    replied(transcript, "gemini-4-neon-medium", datetime.now(UTC) + timedelta(hours=1))  # in print mode, which has no status line
+    assert front_end.restore_line(FIRST, place, "") == f"agy --conversation {FIRST} --model gemini-4-neon-medium"
+
+
 def test_what_agy_has_none_of_is_shown_as_none_and_never_done(home: Path) -> None:
     transcript = conversation(home, FIRST)
     agy = front_end.of(transcript)
     place = agy.home_of(transcript)
-    assert (agy.label(place), agy.homes_in(home), agy.ran_with(transcript), agy.branch_of(transcript), agy.turns_ended(transcript.read_bytes())) == ("agy", [], {}, "", 0)
+    assert (agy.label(place), agy.homes_in(home), agy.branch_of(transcript), agy.turns_ended(transcript.read_bytes())) == ("agy", [], "", 0)
     assert (agy.plugin_installed(place), agy.plugin_loaded(place, FIRST)) == (None, None)
     for undone in (lambda: agy.bring(transcript, place), lambda: agy.forked(SECOND, FIRST, place, {}), lambda: agy.drop_ended(place, lambda pid, began: False)):
         with pytest.raises(NotImplementedError):
