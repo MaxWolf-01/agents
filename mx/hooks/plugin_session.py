@@ -4,8 +4,10 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,27 @@ import base_harness
 
 MX = Path(__file__).resolve().parent.parent
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+
+
+def job_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> Iterator[Path]:
+    """The state directory of the jobs a test starts, on a tmux server of the test's own: a server several tests share
+    belongs to the one that started it, and ends with it. Afterwards every job is removed, and what the test started
+    is waited for: a session whose pane closed still runs its SessionEnd hooks."""
+    state = tmp_path / "jobs"
+    state.mkdir()
+    sockets = tempfile.mkdtemp(prefix="jobs-")  # tmp_path is too long for a socket's path
+    for name in ("TMUX", "TMUX_PANE", "JOB_TMUX_SOCKET"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TMUX_TMPDIR", sockets)
+    monkeypatch.setenv("JOB_STATE_DIR", str(state))
+    # `job` finds `session-message` on the PATH the session was started with, where the dotfiles' zsh/exports puts mx's
+    # bin/; the plugin's own reaches only the inside of a call.
+    monkeypatch.setenv("PATH", f"{MX / 'bin'}:{os.environ['PATH']}")
+    yield state
+    for job in state.glob("*"):
+        subprocess.run(["job", "rm", job.name], capture_output=True)
+    awaited()
+    shutil.rmtree(sockets)
 
 
 def claude_p(prompt: str, env: dict, cwd: Path,
@@ -91,6 +114,9 @@ class Session:
         # stays out: the session started here is a terminal's.
         self.env = {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "CLAUDE_PID", "MX_SPAWNED", "TMUX",
                     "TMUX_PANE", "AI_AGENT"} and not (k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN")}
+        # Claude Code keeps its state, the finished onboarding in it, in another file where this names the default.
+        if CONFIG == Path.home() / ".claude":
+            self.env.pop("CLAUDE_CONFIG_DIR", None)
         self.env |= {"JOB_STATE_DIR": str(jobs)} | (env or {})
         try:
             self.start("--session-id", self.session)
