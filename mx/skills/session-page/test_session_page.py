@@ -20,6 +20,7 @@ writes as the user reaches none, never which turn a given prompt belongs to, whi
 test_reading.py checks.
 """
 
+import base64
 import html
 import json
 import os
@@ -976,6 +977,30 @@ def test_the_page_carries_no_tool_call_and_its_log_beside_it_carries_each(worked
     bash = [s for s in log["t04"] if s["tool"] == "Bash"]
     assert [(s["subject"], s["input"]["command"], s["output"]) for s in bash] == [("Read the distinct doc", "cat docs/very-distinct-name.md", output)]
     assert set(log) == {"t01", "t02", "t03", "t04"}
+
+
+def test_an_image_a_call_brought_back_is_one_file_beside_the_page(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
+    """Neither the page nor its log grows by an image a tool result holds: the log names its file, one however often it was
+    read."""
+    def image(data: bytes) -> dict:
+        return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(data).decode()}}
+
+    results = [[{"type": "text", "text": "the shot"}, image(b"a picture" * 99)], [image(b"a picture" * 99)]]
+    worked = tmp_path / "t.jsonl"
+    worked.write_text(transcript.read_text() + "".join(
+        json.dumps({"type": "assistant", "timestamp": f"2026-09-23T01:25:0{n}Z", "message": {"content": [
+            {"type": "tool_use", "id": f"r{n}", "name": "Read", "input": {"file_path": "/repo/shot.png"}}]}}) + "\n"
+        + json.dumps({"type": "user", "timestamp": f"2026-09-23T01:25:0{n}Z", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": f"r{n}", "content": content}]}}) + "\n" for n, content in enumerate(results)))
+    for _ in range(2):  # a later turn's render finds the file there
+        write_page(read_session(worked_example, worked), NOW)
+    script = (worked_example / LOG).read_text()
+    reads = [s for s in json.loads(script.removeprefix("window.toolCalls = "))["t04"] if s["tool"] == "Read"]
+    [name] = reads[0]["images"]
+    assert [(s["output"], s["images"]) for s in reads] == [("the shot\n[image]", [name]), ("[image]", [name])]
+    assert [path.read_bytes() for path in (worked_example / name).parent.iterdir()] == [b"a picture" * 99]
+    data = results[1][0]["source"]["data"]
+    assert data not in script and data not in (worked_example / PAGE).read_text()
 
 
 # ---- what waits on the user beside the questions: to-dos and artefacts to look at -------------

@@ -73,6 +73,9 @@
   white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 0.72rem; line-height: 1.5; border-left: 2px solid transparent; }
 .log .detail pre.del { background: light-dark(rgb(160 60 40 / 0.09), rgb(217 138 108 / 0.10)); border-left-color: light-dark(#a4523a, #c97a5c); }
 .log .detail pre.add { background: light-dark(rgb(66 103 36 / 0.09), rgb(117 162 82 / 0.11)); border-left-color: var(--accent); }
+/* an image a result held: its height is set before it loads, so the steps under it stay where they are as the log is drawn again */
+.log .detail .image { display: block; width: fit-content; max-width: 100%; margin: 0.4rem 0 0.25rem; }
+.log .detail .image img { display: block; height: 11rem; max-width: 100%; object-fit: scale-down; object-position: left top; }
 .log .detail .more { margin: 0 0 0.3rem; border: none; background: none; color: var(--accent); font: inherit; font-size: 0.72rem; cursor: pointer; padding: 0; }
 
 /* highlight.js tokens in the house palette: brown ink on parchment by day, sand on charcoal by night */

@@ -65,7 +65,7 @@ from base_harness import (  # noqa: E402  where the session's directory sits, wh
     title as kept_title, transcript_of,
 )
 from transcripts import WRITES, flat  # noqa: E402
-from steps import Spent, Step, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
+from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
@@ -299,8 +299,9 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
 
 
 def write_page(session: "Session", now: datetime) -> None:
-    """Write the session's page and its tool-call log (`LOG`) into its directory, the log first, so
-    a page the hub reloads as it is written finds the log rendered with it."""
+    """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
+    directory, the page last, so a page the hub reloads as it is written finds the log rendered with it."""
+    keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
     (session.directory / LOG).write_text(log_script(session))
     (session.directory / PAGE).write_text(page(session, now))
 
