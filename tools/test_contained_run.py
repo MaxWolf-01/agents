@@ -1,7 +1,8 @@
 """A test run the Makefile starts is contained: every process it started is gone once it has ended, however
 it ended and whatever session the process moved to, no file it writes grows past FILE_LIMIT,
-and it has no user bus but one that reaches the keyring alone."""
+it has no user bus but one that reaches the keyring alone, and it is handed no path to what it cannot reach."""
 
+import json
 import os
 import random
 import select
@@ -65,6 +66,16 @@ import pytest
 def test_calls_services_of_the_users_session():
     for name in ("org.freedesktop.systemd1", "org.freedesktop.secrets"):
         subprocess.run(["dbus-send", "--bus=" + os.environ["KEYRING_BUS"], "--print-reply", "--dest=" + name, "/", "org.freedesktop.DBus.Peer.Ping"])
+"""
+
+ENVIRONMENT = """
+import json
+import os
+import pytest
+
+@pytest.mark.full_path
+def test_says_what_it_was_handed():
+    json.dump(dict(os.environ), open("{seen}", "w"))
 """
 
 
@@ -220,3 +231,20 @@ def test_the_suite_held_to_named_files_runs_their_fast_checks_and_installs_node_
     assert (tmp_path / "npm-asked").exists() == installs, run.stderr
     assert (run.returncode == 0) != installs, run.stdout + run.stderr
     assert installs or run.stdout.startswith("pytest: 1 passed, 1 deselected"), run.stdout
+
+
+def test_a_run_is_handed_no_path_into_the_hidden_runtime_directory_nor_to_the_callers_tmux(tmp_path: Path) -> None:
+    seen, runtime = tmp_path / "seen", tmp_path / "runtime"
+    runtime.mkdir()
+    (tmp_path / "test_environment.py").write_text(ENVIRONMENT.format(seen=seen))
+    dropped = {"DOCKER_HOST": f"unix://{runtime}/docker.sock", "TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%1",
+               "TMUX_TMPDIR": "/tmp/callers", "JOB_TMUX_SOCKET": "/tmp/tmux-1/default"}
+    kept = {"XDG_RUNTIME_DIR": str(runtime), "ELSEWHERE": "/srv/socket"}
+
+    subprocess.run(full_path_run(tmp_path, tmp_path / "test_environment.py", f"RUNTIME_DIR={runtime}"), cwd=ROOT,
+                   capture_output=True, timeout=300,
+                   env={**os.environ, **dropped, **kept, "PATH": f"{os.environ['PATH']}:{runtime}/bin"})
+
+    handed = json.loads(seen.read_text())
+    assert not dropped.keys() & handed.keys()
+    assert kept.items() <= handed.items()
