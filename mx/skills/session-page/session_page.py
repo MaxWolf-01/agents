@@ -44,6 +44,7 @@ import sys
 import textwrap
 import urllib.parse
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -134,6 +135,7 @@ Where a note is unclear it writes no record: its questions are added to the note
 the next `narrate` writes the record from the notes as they then stand. The same goes for what a
 critic, a model that reads one design question and its artefacts, finds missing from it; which
 design questions get one is a coin toss (`critic-report` compares the two halves).
+Where another session asked the user for a permission the notes ask for, that is printed last.
 
 Exits 1, saying why, outside a Claude Code session, where the session has no directory yet and
 the working directory is in no project with an agent repo, or where `narrate` wrote no record; 3
@@ -160,7 +162,14 @@ def main() -> None:
     if (directory := make_session_directory(Path.cwd(), session)) is None:
         sys.exit(f"{Path.cwd()} is in no project with an agent repo")
     if do == "narrate":
-        sys.exit(narrate(directory, session))
+        import earlier  # which imports this module
+
+        with ThreadPoolExecutor(1) as beside:  # the look for the turn's permissions runs beside the narrator
+            asked = beside.submit(earlier.permissions, directory)
+            status = narrate(directory, session)
+            if notice := asked.result():
+                print(f"\n{notice}")
+        sys.exit(status)
     print(f"{directory}\n{where_next(directory)}")
 
 

@@ -1,18 +1,20 @@
 """The look for who already holds a matter: the sessions and tickets a new session's first message takes up again
-(`first_message_hook.py` runs it).
+(`first_message_hook.py` runs it), and the other sessions' questions that ask for a permission this session is about
+to ask for (`session-page narrate` does).
 
 A look is two model calls over one shelf of things: PICKER picks up to three from a line each, READER reads those as
 they stand now and says how likely each is the same matter. That probability sets the wording: a finding from FOUND
 up, "the same area" from NEAR up, and nothing under it. The prompts for sessions, the split and the window are those
-measured in agent/prototypes/earlier-sessions-on-a-subject-found-in-a-replay/ANSWER.md; the shelf of tickets
-runs the same way and was not measured.
+measured in agent/prototypes/earlier-sessions-on-a-subject-found-in-a-replay/ANSWER.md; the shelves of tickets and of
+questions run the same way and were not measured.
 
 What was found goes to the session, with the rule for what it does with it. A look that fails says nothing to anyone
 but its log. MX_EARLIER_SESSIONS=off turns every look off.
 
-Each look is one JSON line in `first-messages.jsonl` under LOGS: `key` (the session), `picks` as [id, probability, same|near|no], the likeliest first, `cost` in USD and `secs`,
+Each look is one JSON line under LOGS, `first-messages.jsonl` or `permissions.jsonl`: `key` (the session, or the
+session and its question), `picks` as [id, probability, same|near|no], the likeliest first, `cost` in USD and `secs`,
 with `tickets` in the same shape for a first message, `named` with the sessions where the message names some itself and
-nothing was looked for, and `failed` with the reason where the look did not finish. It holds no text of the user's. The prototype's `bands.py` scores a month of them.
+nothing was looked for, and `failed` with the reason where the look did not finish. It holds no text of the user's. The prototype's `bands.py` scores a month of the first.
 """
 
 import functools
@@ -22,16 +24,18 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from session_page import (  # noqa: E402
-    PAGE, account, claude_title, message_text, numbered, pages_directory, read_transcript, registered_names, said, title_of, tracker,
+    NOTES, PAGE, Question, RecordError, Session, account, claude_title, left_alone, message_text, numbered, pages_directory,
+    predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, tracker,
 )
 from session_plan import read_plan  # noqa: E402
 from stop_hook import hub_unit  # noqa: E402
@@ -81,6 +85,17 @@ Say for each what it is to this message:
 - "same": it is for the very thing the message takes up: the same problem, task or question.
 {OTHERWISE}Give with it the probability from 0 to 100 that it is "same".
 Answer with one JSON object and nothing else: {{"tickets": {{"1": {{"is": "near", "p": 20}}}}}}"""
+PICK_QUESTIONS = """A coding-agent session is about to put the question below to its user. Then come questions other sessions of his put to him.
+Only a permission counts: a go for a step already made or fully described, such as a merge, a release, a deploy, a reboot, or sending, deleting or spending something. Where the question asks for none, the list is empty.
+Where it does, name the other sessions' questions, at most 3, that ask his go for the same step on the same thing, so that one answer would settle both. The same kind of step on another thing does not count. Most have none.
+Give each a probability from 0 to 100 that it is such a question.
+Answer with one JSON object and nothing else: {"picks": [{"n": 12, "p": 80}]}"""
+READ_QUESTIONS = f"""A coding-agent session is about to ask its user for a permission, in the question below. Then come questions other sessions of his put to him, each with what became of it.
+Say for each what it is to this question:
+- "same": it asks his go for the same step on the same thing, and nothing said here is a reason to ask again: his answer to it settles, or would settle, this one.
+{OTHERWISE}A step to be taken anew after it was done once is "near", and so is one he answered "not now".
+Give with it the probability from 0 to 100 that it is "same".
+Answer with one JSON object and nothing else: {{"questions": {{"1": {{"is": "near", "p": 20}}}}}}"""
 
 
 # ---- a look ------------------------------------------------------------------
@@ -100,6 +115,8 @@ class Shelf:
 SESSIONS = Shelf("sessions", PICK_SESSIONS, "Earlier sessions, the latest first: last active, directory, title, newest headline",
                  READ_SESSIONS, "Earlier sessions, as they stand now")
 TICKETS = Shelf("tickets", PICK_TICKETS, "Tickets: name, status, title", READ_TICKETS, "Tickets, as they stand now")
+QUESTIONS = Shelf("questions", PICK_QUESTIONS, "Other sessions' questions: date, the session's title, question, options",
+                  READ_QUESTIONS, "Other sessions' questions, as they stand now")
 
 
 @dataclass(frozen=True)
@@ -364,6 +381,117 @@ def project_tickets(cwd: Path, message: str) -> list[Thing]:
         return Thing(t.slug, f"{t.slug} ({t.status}) | {line(t.title or '', 130)}", lambda: whole, lambda: f'The ticket "{t.title}", {t.status}: {t.path}')
 
     return [thing(t) for t in read.tickets.values() if t.status != "done" and t.slug not in message]
+
+
+# ---- a permission ----------------------------------------------------------------
+
+
+def permissions(directory: Path) -> str:
+    """What the session whose notes in `directory` put questions to the user is told: which other session's question
+    asks for the same permission. A question already looked for in these words is not looked for again."""
+    if switched_off() or left_alone() or not (written := numbered(directory / NOTES)):
+        return ""
+    before = looked_for()
+    new = {tag: text for tag, text in questions_in(written[-1].read_text()).items() if (f"{directory.name} {tag}", digest(text)) not in before}
+    if not new:
+        return ""
+
+    def one(tag: str, text: str) -> str:
+        def search() -> tuple[str, dict]:
+            seen = look(QUESTIONS, f"# The question\n\n{text}", elsewhere.result())
+            parts = banded(seen.found, f"{tag} asks for a permission another session asked for already:", f"{tag} may ask for a permission another session asked for:")
+            return "\n\n".join(parts), {"picks": seen.picks, "cost": seen.cost}
+
+        return logged("permissions.jsonl", f"{directory.name} {tag}", search, asked=digest(text))
+
+    with ThreadPoolExecutor(4) as beside:
+        elsewhere = beside.submit(asked_elsewhere, directory)
+        found = [notice for notice in beside.map(one, new, new.values()) if notice]
+    if not found:
+        return ""
+    return "\n\n".join([
+        "mx looked for the permissions this turn asks for among other sessions' questions. The user has not seen this.",
+        *found,
+        "Before the turn ends, read each one named here and see whether it asks for the same step.\n"
+        "- It does, and he answered: read his own line where he typed it. Where it covers this step as it stands now, act on it.\n"
+        "- It does, and it is open: one question is enough, so leave it where it is and say in the notes which question this waits on.\n"
+        "- In both, take the question out of the notes and run `session-page narrate` again. Otherwise let it stand.",
+    ])
+
+
+def questions_in(notes: str) -> dict[str, str]:
+    """Each question of a turn's notes, whole, by its tag."""
+    section = re.search(r"^## Questions\s*\n(.*?)(?=^## |\Z)", notes, re.S | re.M)
+    items = re.findall(r"^- \[(Q\d+)\](.*?)(?=^- |\Z)", section[1], re.S | re.M) if section else []
+    return {tag: text.strip() for tag, text in items}
+
+
+def digest(text: str) -> str:
+    return sha256(text.encode()).hexdigest()[:12]
+
+
+def looked_for() -> set[tuple[str, str]]:
+    log = LOGS / "permissions.jsonl"
+    return {(e["key"], e["asked"]) for text in log.read_text().splitlines() if (e := entry(text))} if log.is_file() else set()
+
+
+def asked_elsewhere(directory: Path) -> list[Thing]:
+    """The questions other sessions put to the user within WINDOW, the latest session's first. Those of the sessions
+    this one continues are its own to ask again."""
+    own, before = {directory.name}, directory
+    while (named := predecessor(before)) and named not in own:
+        own.add(named)
+        before = before.parent / named
+    return [thing for s in recent_sessions(directory.name) if s.id not in own for thing in questions_of(s)]
+
+
+def questions_of(s: Earlier) -> Iterator[Thing]:
+    for record in numbered(s.directory / "turns"):
+        if "\n## Questions" not in record.read_text():
+            continue
+        try:
+            turn = read_turn(record)
+        except RecordError:
+            continue  # the session it belongs to is sent back for it
+        for q in turn.questions:
+            if isinstance(q, Question):
+                options = " / ".join(line(o.text, 45) for o in q.options)
+                yield Thing(f"{s.id} {q.tag}", f"{turn.date} {line(s.title, 60)} | {line(q.headline, 170)} | {options}",
+                            functools.partial(question_whole, s, q, turn.date), functools.partial(question_told, s, q, turn.date))
+
+
+def question_whole(s: Earlier, q: Question, date: str) -> str:
+    if not (became := became_of(s, q)):
+        return ""
+    options = [f"  ({o.letter}) {line(o.text, 250)}" for o in q.options]
+    return "\n".join([f"asked {date} by the session {line(s.title, 120)!r}, in {place(s.cwd)}", f"question: {line(f'{q.headline} {q.detail}', 900)}",
+                      *options, *([f"recap: {line(q.recap, 700)}"] if q.recap else []), became])
+
+
+def question_told(s: Earlier, q: Question, date: str) -> str:
+    return f'{q.tag} of "{s.title}", {s.state}, asked {date}: {q.headline} {became_of(s, q).capitalize()}. {s.way}. What he typed is in {s.transcript}'
+
+
+def became_of(s: Earlier, q: Question) -> str:
+    """Whether the question waits or what the user answered; empty where neither holds: another question replaced it,
+    or it was settled without his answer."""
+    try:
+        session = read_whole(s.directory, s.transcript)
+    except RecordError:
+        return ""
+    how = session.settled.get(q.tag)
+    named = next((a.named for t in session.turns for a in t.questions if a.handle == q.tag), None)
+    if how is None and named and not named.open:
+        return f"he answered on its ticket: {line(named.answer, 900)}" if named.ruled else ""
+    if how is None:
+        return "it still waits for his answer"
+    picked = next((f" ({line(o.text, 250)})" for o in q.options if o.letter == how.value.partition(",")[0].strip()), "")
+    return f"he answered: {line(how.value, 900)}{picked}" if how.how == "answered" else ""
+
+
+@functools.cache
+def read_whole(directory: Path, transcript: Path) -> Session:
+    return read_session(directory, transcript)
 
 
 # ---- text ------------------------------------------------------------------------

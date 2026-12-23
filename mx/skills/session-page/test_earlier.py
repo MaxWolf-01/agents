@@ -4,7 +4,8 @@
 # ///
 """The look for who holds a matter already. Run: uv run test_earlier.py
 
-The seam is the first-message hook at its input, the UserPromptSubmit JSON on stdin, over an account whose sessions each check writes. The models stand in at `earlier.ask`; the last checks run that call
+The seams are the first-message hook at its input, the UserPromptSubmit JSON on stdin, and `session-page narrate`,
+over an account whose sessions each check writes. The models stand in at `earlier.ask`; the last checks run that call
 against a `claude` on PATH. The oracle is agent/tickets/a-new-session-hears-who-holds-its-subject.md.
 """
 
@@ -22,6 +23,7 @@ import pytest
 
 import earlier
 import first_message_hook
+import narrator
 import session_log
 import session_page
 
@@ -280,6 +282,116 @@ def test_the_hook_runs_beside_the_turn_and_as_claude_code_starts_it(project: Pat
                           timeout=60, env={**os.environ, "HOME": str(tmp_path)})
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
     assert "it names no subject" in (tmp_path / "logs" / "session-page" / "log.jsonl").read_text()
+
+
+# ---- a permission ----------------------------------------------------------------
+
+ASKED = """
+## Questions
+
+- [Q1] **Reboot the pump's controller?** It has run for a year.
+  - (a) Reboot it now
+  - (b) Leave it
+  - Recap: a new kernel waits
+"""
+NOTES = "- the kernel is old\n\n## Questions\n\n- [Q4] may I reboot the pump's controller\n  - (a) now\n  - (b) never\n"
+
+
+@pytest.fixture
+def narrated(held, project: Path, registry: Path, monkeypatch, capsys) -> Callable[..., str]:
+    """What `session-page narrate` prints below the record for notes, the narrator standing in."""
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", NEW)
+    monkeypatch.chdir(project)
+    own = held(NEW, "look after the garden", title="Garden", ago=timedelta())
+    monkeypatch.setattr(sys, "argv", ["session-page", "narrate"])
+
+    def narrate(notes: str = NOTES) -> str:
+        path = own / "notes" / "01.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(notes)
+        monkeypatch.setattr(narrator, "narrate", lambda *_: narrator.Narration("written", path, own / "turns" / "01.md", "THE RECORD"))
+        with pytest.raises(SystemExit) as ended:
+            session_page.main()
+        assert not ended.value.code
+        return capsys.readouterr().out.partition("THE RECORD")[2].strip()
+
+    return narrate
+
+
+def answered(value: str) -> str:
+    return record("Later", front=f"answered:\n  Q1: {value}\n")
+
+
+@pytest.mark.parametrize(("later", "became"), [
+    ((), "It still waits for his answer"), ((answered("a"),), "He answered: a (reboot it now)"), ((answered("only at night"),), "He answered: only at night"),
+])
+def test_a_permission_another_session_asked_for_is_named_before_it_is_asked(later: tuple[str, ...], became: str, held, models, narrated, registry: Path) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED), *later))
+    prompts = models(reboot=75)
+    told = narrated()
+    assert "Q4 asks for a permission another session asked for already" in told
+    for part in ('Q1 of "Quiet pump"', "ended", "Reboot the pump's controller?", str(transcript_of(registry.parent, PUMP))):
+        assert part in told
+    assert became.lower() in told.lower()
+    assert "recap: a new kernel waits" in prompts[1][1]
+    assert [(look["key"], look["picks"]) for look in looks("permissions")] == [(f"{NEW} Q4", [[f"{PUMP} Q1", 75, "same"]])]
+
+
+def test_a_ticket_question_an_older_record_cites_is_left_to_its_ticket(held, models, narrated) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", "\n## Questions\n\n- [lamp-dims D1]\n"),))
+    models(reboot=75, lamp=75)
+    assert narrated() == "" and looks("permissions")[0]["picks"] == []
+
+
+def test_a_question_is_looked_for_once_in_the_same_words(held, models, narrated) -> None:
+    """The notes are narrated again once a wrong fact is put right, or the question is kept after its look."""
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),))
+    models(reboot=75)
+    assert narrated() and narrated() == ""
+    assert narrated(NOTES.replace("may I", "tonight, may I"))
+
+
+@pytest.mark.parametrize("became", ["replaced", "done", "does not parse", "unreadable session"])
+def test_a_question_that_stands_no_more_is_not_named(became: str, held, models, narrated) -> None:
+    later = {"replaced": record("Later", "\n## Questions\n\n- [Q2] **Paint it?** Now.\n  - (a) Yes\n  - (b) No\n", "superseded:\n  Q1: Q2\n"),
+             "unreadable session": record("Later", front="answered:\n  Q9: a\n")}.get(became)
+    first = record("A new kernel", ASKED.replace("- [Q1]", "- [Q1") if became == "does not parse" else ASKED)
+    directory = held(PUMP, "the pump rattles", title="Quiet pump", records=(first, later) if later else (first,))
+    if became == "done":
+        (directory / "plan").write_text("done Reboot it | settles Q1\n")
+    models(reboot=75)
+    assert narrated() == "" and looks("permissions")[0]["picks"] == []
+
+
+@pytest.mark.parametrize(("ruled", "became"), [("  - Ruled 2026-12-21: a, at night\n", "he answered on its ticket"), ("", "it still waits")])
+def test_a_ticket_question_is_answered_where_its_ticket_says(ruled: str, became: str, held, models, narrated, project: Path) -> None:
+    ticket = project / "agent" / "tickets" / "lamp-dims.md"
+    ticket.write_text(ticket.read_text() + f"\n## Questions\n\n- [D1] **Reboot?** The controller.\n{ruled}")
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED + "  - Ticket: lamp-dims D1\n"),))
+    models(reboot=75)
+    assert became in narrated().lower()
+
+
+def test_a_question_whose_ticket_holds_it_no_more_is_not_named(held, models, narrated, project: Path) -> None:
+    ticket = project / "agent" / "tickets" / "lamp-dims.md"
+    ticket.write_text(ticket.read_text().replace("status: open", "status: done") + "\n## Questions\n\n- [D1] **Reboot?** The controller.\n")
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED + "  - Ticket: lamp-dims D1\n"),))
+    models(reboot=75)
+    assert narrated() == ""
+
+
+def test_what_the_session_this_one_continues_had_asked_is_its_own(held, models, narrated, registry: Path) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),))
+    (session_page.pages_directory(registry.parent, NEW) / "previous").write_text(PUMP)
+    models(reboot=75)
+    assert narrated() == ""
+
+
+def test_notes_that_ask_nothing_and_a_switched_off_look_reach_no_model(held, narrated, monkeypatch) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),))
+    assert narrated("- the kernel is old\n") == ""
+    monkeypatch.setenv(earlier.OFF, "off")
+    assert narrated() == "" and looks("permissions") == []
 
 
 # ---- the call that reaches a model ----------------------------------------------
