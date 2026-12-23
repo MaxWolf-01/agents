@@ -50,7 +50,7 @@ BASE ?= master
 # It has no user bus: a tmux asks systemd over it to move its pane, by pid, into a scope, and systemd takes the
 # namespace's pid for the host's process of that number, which then dies with the test run's scope. The
 # runtime directory is empty there too: a process without the bus's address in its environment looks for the socket in it.
-# The full-path checks are offered KEYRING_BUS, for one that drives a program signed in through the keyring.
+# pytest's full-path checks are offered KEYRING_BUS, for one that drives a program signed in through the keyring.
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
 # marked user_systemd run outside it, in a stage of their own, and under FILE_LIMIT all the same.
 FILE_LIMIT ?= 2147483648

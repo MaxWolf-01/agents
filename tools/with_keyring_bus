@@ -6,10 +6,7 @@
 # included. The bus ends with <command>, whose exit status this exits with. Where the bus cannot be started,
 # <command> runs without KEYRING_BUS and stderr says so.
 set -u
-case "${1:-}" in
-    --help) sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; exit 0 ;;
-    "") sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d' >&2; exit 2 ;;
-esac
+case "${1:---}" in --*) sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; [ "${1:-}" = --help ] && exit 0; exit 2 ;; esac
 unset KEYRING_BUS
 dir=$(mktemp -d) || exit 1
 user_bus=${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR:-/run/user/$UID}/bus}

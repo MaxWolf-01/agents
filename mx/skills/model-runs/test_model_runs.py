@@ -819,7 +819,7 @@ def signed_in() -> dict[str, str]:
         env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
     status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     if status.returncode:
-        pytest.skip(f"agy is not signed in: {status.stderr.strip()}")
+        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
     return env
 
 

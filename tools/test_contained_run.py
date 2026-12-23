@@ -113,6 +113,7 @@ def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., 
         elif ending == "pytest killed":
             os.kill(pytest_under(run.pid), signal.SIGKILL)
         run.wait(timeout=120)
+        assert (run.returncode == 0) == (ending == "exited")
 
         awaited(f"sleep 600.{tag}", within=30)
     finally:
