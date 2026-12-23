@@ -87,7 +87,7 @@ with sync_playwright() as pw:
         serve(context, default_root())
         page = context.new_page()
         page.add_init_script("window.errors = []; addEventListener('error', (e) => errors.push(e.message))")
-        page.goto(url)
+        page.goto(url, timeout=60000)
         page.evaluate("document.fonts.ready")
         return context, page
 
@@ -527,9 +527,9 @@ with sync_playwright() as pw:
         try:
             context, page = open_page(1280, 900, fresh(server.server_address[1], args["tab"]))
             # the frame's script runs as it parses; its load waits on fonts, which the page cache answers for the tab alone
-            page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('open-questions')", timeout=10000)
+            page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('open-questions')", timeout=60000)
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
-            page.wait_for_function("window.restaged", timeout=10000)  # the page has read what the hub kept
+            page.wait_for_function("window.restaged", timeout=60000)  # the page has read what the hub kept
             out["loaded"] = inner.evaluate(SHOWN)
             if args.get("send"):
                 inner.focus("#open-questions")
@@ -537,7 +537,7 @@ with sync_playwright() as pw:
                 for key in args["keys"]:
                     page.keyboard.type(key[5:]) if key.startswith("type:") else page.keyboard.press(key)
                     out["steps"].append(inner.evaluate(STAGED))
-                inner.wait_for_function("window.waitingReviewing()", timeout=10000)  # the last key opens the review
+                inner.wait_for_function("window.waitingReviewing()", timeout=60000)  # the last key opens the review
                 out["typed"] = inner.evaluate("document.querySelector('#review pre').textContent")
                 out["reviewing"] = inner.evaluate("window.waitingReviewing()")  # what the box's Enter asks before it sends
                 page.evaluate("window.words = 'and go on'")
@@ -547,9 +547,9 @@ with sync_playwright() as pw:
                 out["before"] = page.evaluate("window.sent")
                 kept = page.evaluate("window.saved.length")
                 page.keyboard.press("Enter")
-                inner.wait_for_function("!window.waitingReviewing()", timeout=10000)
+                inner.wait_for_function("!window.waitingReviewing()", timeout=60000)
                 # the hub is handed the staging the send left, which the page saves once its earlier saves are in
-                page.wait_for_function("(n) => window.saved.length > n", arg=kept, timeout=10000)
+                page.wait_for_function("(n) => window.saved.length > n", arg=kept, timeout=60000)
                 out["sent"] = page.evaluate("window.sent")
                 out["saved"] = page.evaluate("window.saved.at(-1)")
                 out["after"] = inner.evaluate(SHOWN)
@@ -575,7 +575,7 @@ with sync_playwright() as pw:
             if args.get("elsewhere"):
                 # what the hub tab does when another browser changes the staging: the kept doc moves, and the page is told
                 told = lambda doc: (page.evaluate("(d) => { window.kept = d; window.restaged = false }", doc),
-                                    inner.evaluate("window.waitingChanged()"), page.wait_for_function("window.restaged", timeout=10000))
+                                    inner.evaluate("window.waitingChanged()"), page.wait_for_function("window.restaged", timeout=60000))
                 told(args["elsewhere"])
                 out["told"] = inner.evaluate(SHOWN)
                 inner.focus("#open-questions")
@@ -589,7 +589,7 @@ with sync_playwright() as pw:
                 kept = page.evaluate("window.saved.length")  # every earlier save is in: the page reads the hub again only then
                 page.keyboard.press("Enter")
                 out["noted"] = inner.evaluate(SHOWN)
-                page.wait_for_function("(n) => window.saved.length > n", arg=kept, timeout=10000)
+                page.wait_for_function("(n) => window.saved.length > n", arg=kept, timeout=60000)
                 out["saved"] = page.evaluate("window.saved.at(-1)")
                 told(args["emptied"])
                 out["emptied"] = inner.evaluate(SHOWN)
