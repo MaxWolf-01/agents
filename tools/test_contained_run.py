@@ -1,10 +1,11 @@
 """A test run the Makefile starts is contained: every process it started is gone once it has ended, however
 it ended and whatever session the process moved to, no file it writes grows past FILE_LIMIT,
-and it has no user bus."""
+and it has no user bus but one that reaches the keyring alone."""
 
 import os
 import random
 import select
+import shutil
 import signal
 import subprocess
 from collections.abc import Callable
@@ -55,6 +56,17 @@ def test_says_which_bus_it_has():
     open("{seen}", "w").write(f"{{os.environ['DBUS_SESSION_BUS_ADDRESS']}} {{held}} signs={{signs}}")
 """
 
+CALLING = """
+import os
+import subprocess
+import pytest
+
+@pytest.mark.full_path
+def test_calls_services_of_the_users_session():
+    for name in ("org.freedesktop.systemd1", "org.freedesktop.secrets"):
+        subprocess.run(["dbus-send", "--bus=" + os.environ["KEYRING_BUS"], "--print-reply", "--dest=" + name, "/", "org.freedesktop.DBus.Peer.Ping"])
+"""
+
 
 def full_path_run(tmp_path: Path, tests: Path, *args: str) -> list[str]:
     """`make test-full-path` over the stand-in file `tests` alone, with no install of the extension's
@@ -101,6 +113,7 @@ def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., 
         elif ending == "pytest killed":
             os.kill(pytest_under(run.pid), signal.SIGKILL)
         run.wait(timeout=120)
+        assert (run.returncode == 0) == (ending == "exited")
 
         awaited(f"sleep 600.{tag}", within=30)
     finally:
@@ -135,3 +148,25 @@ def test_a_run_is_given_no_user_bus_and_signs_no_commit(tmp_path: Path) -> None:
                         "DBUS_SESSION_BUS_ADDRESS": "unix:path=/the/callers/bus", "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig")})
 
     assert seen.read_text() == "unix:path=/dev/null [] signs=false"
+
+
+@pytest.mark.skipif(not all(map(shutil.which, ("dbus-daemon", "dbus-send", "xdg-dbus-proxy"))), reason="no dbus-daemon, dbus-send or xdg-dbus-proxy on PATH")
+def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(tmp_path: Path) -> None:
+    """The user's bus is a dbus-daemon of the test's own, which starts a stand-in for whichever service is called."""
+    services, called = tmp_path / "services", tmp_path / "called"
+    services.mkdir()
+    called.mkdir()
+    for name in ("org.freedesktop.systemd1", "org.freedesktop.secrets"):
+        (services / f"{name}.service").write_text(f"[D-BUS Service]\nName={name}\nExec={shutil.which('touch')} {called / name}\n")
+    (tmp_path / "bus.conf").write_text(f"""<busconfig><type>session</type><listen>unix:path={tmp_path}/user-bus</listen>
+        <servicedir>{services}</servicedir><policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>""")
+    (tmp_path / "test_calling.py").write_text(CALLING)
+    with subprocess.Popen(["dbus-daemon", f"--config-file={tmp_path}/bus.conf", "--nofork", "--print-address"], stdout=subprocess.PIPE, text=True) as daemon:
+        try:
+            address = daemon.stdout.readline().strip()
+            done = subprocess.run(full_path_run(tmp_path, tmp_path / "test_calling.py"), cwd=ROOT, capture_output=True, text=True, timeout=300,
+                                  env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": address})
+        finally:
+            daemon.terminate()
+    assert done.returncode == 0, (tmp_path / "test.log").read_text()
+    assert [path.name for path in called.iterdir()] == ["org.freedesktop.secrets"]

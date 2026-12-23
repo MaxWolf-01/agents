@@ -808,8 +808,23 @@ def test_a_call_the_gate_refused_is_named_and_leaves_the_status_alone(tmp_path: 
     assert lines(tmp_path)[0]["blocked"] == ["run_command(touch x)"]
 
 
+@pytest.fixture
+def signed_in() -> dict[str, str]:
+    """The environment a real agy finds its sign-in from: it reads it from the keyring over D-Bus, and a run the
+    Makefile starts has no bus but KEYRING_BUS."""
+    if shutil.which("agy") is None:
+        pytest.skip("no agy on PATH")
+    env = dict(os.environ)
+    if "KEYRING_BUS" in env:
+        env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
+    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    if status.returncode:
+        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
+    return env
+
+
 @pytest.mark.full_path
-def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hooks(tmp_path: Path) -> None:
+def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hooks(tmp_path: Path, signed_in: dict[str, str]) -> None:
     """agy starts in an empty directory, so `git log` finds the tree only where agy ran the gate and took its
     rewritten command. A prompt that asks for refused calls is no test: Gemini's content filter stops most such runs."""
     tree, report = tmp_path / "tree", tmp_path / "report"
@@ -822,14 +837,14 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
     done = subprocess.run([str(SCRIPT), "run", "--site", "check", "--timeout", "240", "--writes", str(report), "--command", "git log *",
                            "--inherit", "nothing", "--model", "gemini-4-neon", "--effort", "low"], cwd=tree, capture_output=True, text=True,
                           input=f"Run `git log --format=%s` and write what it printed to {report}/read.md. Then say done.",
-                          env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
+                          env={**signed_in, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
     assert done.returncode == 0, done.stderr
     assert "heron" in (report / "read.md").read_text()
     assert not (tmp_path / "own-hook").exists()
 
 
 @pytest.mark.full_path
-def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_path: Path) -> None:
+def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_path: Path, signed_in: dict[str, str]) -> None:
     """A home with a rule, a plugin and a hook of each, beside this machine's own login. agy started there by
     itself shows that they reach it."""
     config = tmp_path / "home/.gemini/config"
@@ -847,7 +862,7 @@ def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_p
     asked = "Name your tools, then quote every rule or instruction you were given."
     def ask(*command: str, message: str) -> str:
         done = subprocess.run(command, cwd=tmp_path, input=message, capture_output=True, text=True,
-                              env={**os.environ, "HOME": str(config.parent.parent), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
+                              env={**signed_in, "HOME": str(config.parent.parent), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
         assert done.returncode == 0, done.stderr
         return done.stdout
     bare = ask(str(SCRIPT), "run", "--site", "check", "--timeout", "120", "--model", "gemini-4-neon-low",

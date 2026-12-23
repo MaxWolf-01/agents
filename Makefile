@@ -50,6 +50,7 @@ BASE ?= master
 # It has no user bus: a tmux asks systemd over it to move its pane, by pid, into a scope, and systemd takes the
 # namespace's pid for the host's process of that number, which then dies with the test run's scope. The
 # runtime directory is empty there too: a process without the bus's address in its environment looks for the socket in it.
+# pytest's full-path checks are offered KEYRING_BUS, for one that drives a program signed in through the keyring.
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
 # marked user_systemd run outside it, in a stage of their own, and under FILE_LIMIT all the same.
 FILE_LIMIT ?= 2147483648
@@ -74,15 +75,15 @@ EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
 # A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
 # `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Every stage runs, so one run names
 # every failure, and the run fails if any stage did. Each *_ERRORS script makes those
-# lines from its tool's output: pytest's -rfE summary, which -vv keeps whole; tsc's error lines; and
+# lines from its tool's output: pytest's -rfEs summary, which -vv keeps whole; tsc's error lines; and
 # tools/node_test_reporter.mjs's own.
 TEST_LOG := .test.log
 STAGE := $(CURDIR)/tools/run_stage
 PYTEST_ERRORS := 's/^(FAILED|ERROR) /ERROR /p'
 TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
 NODE_ERRORS := '/^ERROR /p'
-PYTEST_REPORT := -vv -rfE --tb=short
-PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
+PYTEST_REPORT := -vv -rfEs --tb=short
+PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(WITH_KEYRING_BUS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
 USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
@@ -126,6 +127,7 @@ coverage:
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # A .ts file in TESTS is one of the extension's full-path checks, which node runs; the rest go to pytest.
+test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 test-full-path: $(EXTENSION)/node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '\.ts$$'); \
 	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; exit $$s
