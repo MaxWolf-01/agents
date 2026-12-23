@@ -5,7 +5,7 @@ from pathlib import Path
 
 from looks import looked
 
-HOLDS = ("CLAUDE_CONFIG_DIR", '.claude"', "~/.claude")
+HOLDS = ("CLAUDE_CONFIG_DIR", '.claude"', "~/.claude", "claude -p", "allow_large", "bypassPermissions")
 MODELS: tuple[str, ...] = ()  # none of its own: it is the default for every model no other adapter claims
 # Files of Claude Code's outside this directory, where Claude Code looks for them.
 ELSEWHERE = ("hooks/hooks.json", ".claude-plugin/plugin.json")

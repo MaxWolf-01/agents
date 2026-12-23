@@ -242,7 +242,7 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
         values = dict(run=str(run), repo=str(repo), skills=str(HERE.parent), since=stamp(since), until=stamp(until),
                       kind=kind.name, agent=str(agent), repos="\n".join(f"- {r}" for r in repos),
                       code="\n".join(f"- {r}" for r in code),
-                      sessions="every interactive session of max's, from every Claude Code profile" if kind is WORKFLOW
+                      sessions="every interactive session of max's, from every profile on this host" if kind is WORKFLOW
                                else "max's interactive sessions that worked in its repos, listed below",
                       sample=f"about {retro_collect.SAMPLE_SIZE} older sessions that started "
                              f"{retro_collect.SAMPLE_WINDOW[0].days // 7} to {retro_collect.SAMPLE_WINDOW[1].days // 7} "

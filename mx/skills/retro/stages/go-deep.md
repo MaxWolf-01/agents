@@ -1,6 +1,6 @@
 # A workflow retro: go deep
 
-You run the go-deep stage of a workflow retro over max's Claude Code sessions from {{since}} to {{until}}, for the repo `{{repo}}`. Its job is depth: a few patterns traced to the lines that produce them, with a fix at the cause for each; a search of the whole period for the retro's leading words; and a reading of what agents asked max needlessly, and did unasked that he did not want. max found the first retro's broad, ranked list of findings mostly noise, and used only its two deep-dives.
+You run the go-deep stage of a workflow retro over max's sessions from {{since}} to {{until}}, for the repo `{{repo}}`. Its job is depth: a few patterns traced to the lines that produce them, with a fix at the cause for each; a search of the whole period for the retro's leading words; and a reading of what agents asked max needlessly, and did unasked that he did not want. max found the first retro's broad, ranked list of findings mostly noise, and used only its two deep-dives.
 
 {{focus}}
 
