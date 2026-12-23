@@ -395,12 +395,12 @@ button.id:hover { color: var(--accent); }
 .chip a { color: var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 .chip:hover a { color: var(--accent); }
 .turn-body { padding: 0.1rem 0 2rem var(--rail); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
-/* A table squeezed to the text's width wraps its cells; where it needs more, it spreads past the text: to the right,
-   and, below its turn's rail (page.js marks it .clear), to the left too, over the rail's column, then centred on the text
-   as far as the room either side allows, the left's ending at the turn's edge, where the current turn's mark runs. A narrow
-   one stays at the text's start. The shift left is half of what the table outgrows the text by, or more where the right
-   lacks the room, never past --left; a translate's percentage is of the table's own width. */
-.turn-body .prose > table, .reply > table { --left: 0px; width: max-content; max-width: calc(var(--text) + var(--left) + var(--gutter) - var(--pad));
+/* A table squeezed to the text's width wraps its cells; where it needs more, it spreads past the text to the right.
+   One that starts below its turn's rail, which page.js marks .clear, spreads left too, over the rail's column: it is
+   centred on the text as far as the room either side allows, and stops at the turn's edge, where the current turn's
+   mark runs. A narrow one stays at the text's start. The shift left is half of what the table outgrows the text by, or
+   more where the right lacks the room, never past --left; a translate's percentage is of the table's own width. */
+.turn .prose > table { --left: 0px; width: max-content; max-width: calc(var(--text) + var(--left) + var(--gutter) - var(--pad));
   translate: calc(-1 * clamp(0px, max((100% - var(--text)) / 2, 100% - var(--text) - var(--gutter) + var(--pad)), var(--left))); }
 .turn .prose > table.clear { --left: var(--rail); }
 /* a chat turn: the reply the turn ended on in the chat, with nothing to open; the reply takes the column a record's

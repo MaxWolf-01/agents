@@ -86,6 +86,7 @@ with sync_playwright() as pw:
         context = browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce")
         serve(context, default_root())
         page = context.new_page()
+        page.add_init_script("window.errors = []; addEventListener('error', (e) => errors.push(e.message))")
         page.goto(url)
         page.evaluate("document.fonts.ready")
         return context, page
@@ -586,7 +587,7 @@ with sync_playwright() as pw:
           [args["turn"], args["text"]]))
     elif scenario == "rail":
         # every turn whose rail meets a block of its text, or stands past its turn's end, at each width, by day and by night
-        out["met"], out["tallest"] = [], []
+        out["met"], out["views"] = [], []
         for width in args["widths"]:
             for theme in ("day", "night"):
                 context, page = open_page(width, 900, f"{page_url}?theme={theme}")
@@ -594,19 +595,23 @@ with sync_playwright() as pw:
                     page.click("#view-toggle")
                 page.evaluate("document.querySelectorAll('details.turn').forEach((t) => (t.open = true))")
                 settle(page)
-                met, tallest, turns = page.evaluate('''() => {
-                  const turns = [...document.querySelectorAll(".turn")], tall = []
+                met, view = page.evaluate('''() => {
+                  // the turns the test wrote, each with one block after its text
+                  const BLOCK = ".prose table, .prose pre, .prose img"
+                  const turns = [...document.querySelectorAll(".turn")].filter((t) => t.querySelector(BLOCK)), tall = [], spread = []
                   const met = turns.flatMap((t) => {
                     const r = t.querySelector(".rail").getBoundingClientRect(), end = t.getBoundingClientRect().bottom
                     tall.push(r.height)
-                    const over = [...t.querySelectorAll(".prose table, .prose pre, .prose img")].filter((el) => {
+                    const table = t.querySelector(".prose table")?.getBoundingClientRect(), text = t.querySelector(".prose").getBoundingClientRect()
+                    if (table && table.top < r.bottom) spread.push(table.right > text.right + 1)
+                    const over = [...t.querySelectorAll(BLOCK)].filter((el) => {
                       const b = el.getBoundingClientRect()
                       return b.top < r.bottom - 0.5 && b.bottom > r.top + 0.5 && b.left < r.right - 0.5 && b.right > r.left + 0.5 })
                     return [...over.map((el) => `${t.id} ${el.tagName}`), ...(r.bottom > end + 0.5 ? [`${t.id} end`] : [])] })
-                  return [met, Math.max(...tall), turns.length] }''')
+                  return [met, {blocks: turns.length, shortest: Math.min(...tall), spread, errors,
+                                figures: [...document.querySelectorAll(".prose img")].filter((i) => i.naturalWidth).length}] }''')
                 out["met"] += [f"{width} {theme}: {m}" for m in met]
-                out["tallest"].append(tallest)
-                out["turns"] = turns
+                out["views"].append({"width": width, **view})
                 context.close()
     elif scenario == "log":
         # the drawer as the reader sees it: open or not, the turn it names, each step's line
@@ -652,6 +657,7 @@ with sync_playwright() as pw:
         context, page = open_page(args["width"], 800)
         asked = []
         page.on("request", lambda r: asked.append(r.url))
+        page.reload()  # so what the page loads of its own accord is asked for in front of the listener
         if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
             page.click("#view-toggle")
         page.evaluate("document.getElementById('log-toggle').click()")
@@ -664,6 +670,7 @@ with sync_playwright() as pw:
                   text: [...document.querySelectorAll("#log .detail pre")].map((p) => p.textContent)} }''')
         with context.expect_page(timeout=5000) as tab:
             page.click("#log .detail img")
+        out["loaded_open"] = len([url for url in asked if url.endswith(".png")])
         tab.value.wait_for_load_state()
         out["opened"] = tab.value.evaluate("(() => { const img = document.querySelector('img'); return [img.naturalWidth, img.naturalHeight] })()")
     elif scenario == "log_keys":
@@ -1243,8 +1250,12 @@ def test_no_table_code_block_or_figure_meets_its_turns_rail(rendered: tuple[Path
     spoken = tmp_path / "spoken.jsonl"
     spoken.write_text(transcript.read_text() + "".join(json.dumps(e) + "\n" for e in entries))
     page.write_text(render_session(page.parent, spoken))
-    seen = probe(page, "rail", widths=(2400, 1400, 700, 530))
-    assert seen["turns"] == len(cases) + 4 and min(seen["tallest"]) > 100, f"not the turns or the rails meant: {seen}"
+    seen = probe(page, "rail", widths=(WIDTHS[0], 1400, 700, 530))
+    for view in seen["views"]:
+        assert view["blocks"] == len(cases) and view["figures"] == len(cases) / 3 and view["shortest"] > 100, f"not the turns or the rails meant: {view}"
+        assert view["errors"] == []
+        if view["width"] == WIDTHS[0]:
+            assert view["spread"] and all(view["spread"]), f"a table beside its rail did not spread to the right: {view}"
     assert seen["met"] == []
 
 
@@ -1305,6 +1316,7 @@ def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple
     assert seen["read_whole"] == len("".join(READ_LINES))
     assert (seen["escaped"], seen["clicked"], seen["closed_again"]) == (False, True, False)
 
+
 def png(width: int, height: int) -> bytes:
     """A PNG of one colour."""
     def chunk(kind: bytes, data: bytes) -> bytes:
@@ -1328,7 +1340,7 @@ def test_an_image_the_model_saw_shows_small_in_the_log_and_opens_whole(
         ("assistant", read), ("user", {"type": "tool_result", "tool_use_id": "i", "content": [{"type": "text", "text": "the page"}, image]}))))
     write_page(read_session(page.parent, spoken), datetime.now())
     seen = probe(page, "log_image", width=width)
-    assert seen["loaded_closed"] == []
+    assert (seen["loaded_closed"], seen["loaded_open"]) == ([], 1)
     assert seen["shown"]["whole"] == [1600, 1000] and seen["shown"]["height"] < 250 and seen["shown"]["inside"], seen
     assert seen["shown"]["text"] == ["the page"]
     assert seen["opened"] == [1600, 1000]

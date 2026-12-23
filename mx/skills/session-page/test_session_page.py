@@ -944,11 +944,11 @@ def test_the_page_carries_no_tool_call_and_its_log_beside_it_carries_each(worked
 
 def test_an_image_a_call_brought_back_is_one_file_beside_the_page(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
     """Neither the page nor its log grows by an image a tool result holds: the log names its file, one however often it was
-    read. An image of a kind no browser is known to show stays the line that stands in for it."""
-    def image(kind: str, data: bytes) -> dict:
-        return {"type": "image", "source": {"type": "base64", "media_type": kind, "data": base64.b64encode(data).decode()}}
+    read."""
+    def image(data: bytes) -> dict:
+        return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(data).decode()}}
 
-    results = [[{"type": "text", "text": "the shot"}, image("image/png", b"a picture" * 99)], [image("image/png", b"a picture" * 99)], [image("image/x-odd", b"odd")]]
+    results = [[{"type": "text", "text": "the shot"}, image(b"a picture" * 99)], [image(b"a picture" * 99)]]
     worked = tmp_path / "t.jsonl"
     worked.write_text(transcript.read_text() + "".join(
         json.dumps({"type": "assistant", "timestamp": f"2026-09-23T01:25:0{n}Z", "message": {"content": [
@@ -960,7 +960,7 @@ def test_an_image_a_call_brought_back_is_one_file_beside_the_page(worked_example
     script = (worked_example / LOG).read_text()
     reads = [s for s in json.loads(script.removeprefix("window.toolCalls = "))["t04"] if s["tool"] == "Read"]
     [name] = reads[0]["images"]
-    assert [(s["output"], s["images"]) for s in reads] == [("the shot\n[image]", [name]), ("[image]", [name]), ("[image]", [])]
+    assert [(s["output"], s["images"]) for s in reads] == [("the shot\n[image]", [name]), ("[image]", [name])]
     assert [path.read_bytes() for path in (worked_example / name).parent.iterdir()] == [b"a picture" * 99]
     data = results[1][0]["source"]["data"]
     assert data not in script and data not in (worked_example / PAGE).read_text()

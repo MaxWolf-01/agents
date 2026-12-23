@@ -51,14 +51,15 @@ class Step:
 def steps_of(entries: list[dict]) -> list[Step]:
     """Every tool call and every thinking block with text, oldest first, each call with its result.
     A subagent's own steps are its transcript's, not this one's."""
-    results: dict[str, tuple[str, bool, datetime, tuple[Image, ...]]] = {}
+    results: dict[str, dict] = {}  # what a call's result fills in of its Step
     for entry in entries:
         content = (entry.get("message") or {}).get("content")
         if entry.get("type") == "user" and isinstance(content, list) and "timestamp" in entry:
             for b in content:
                 if isinstance(b, dict) and b.get("type") == "tool_result":
-                    results[str(b.get("tool_use_id"))] = (
-                        result_text(b.get("content")), bool(b.get("is_error")), datetime.fromisoformat(entry["timestamp"]), images_of(b.get("content")))
+                    results[str(b.get("tool_use_id"))] = {
+                        "output": result_text(b.get("content")), "failed": bool(b.get("is_error")),
+                        "done": datetime.fromisoformat(entry["timestamp"]), "images": images_of(b.get("content"))}
     steps = []
     for entry in entries:
         content = (entry.get("message") or {}).get("content")
@@ -70,7 +71,7 @@ def steps_of(entries: list[dict]) -> list[Step]:
                 steps.append(Step(at, "", output=b["thinking"]))
             elif b.get("type") == "tool_use":
                 steps.append(Step(at, str(b.get("name", "")), b.get("input") if isinstance(b.get("input"), dict) else {},
-                                  *results.get(str(b.get("id")), ())))
+                                  **results.get(str(b.get("id")), {})))
     return sorted(steps, key=lambda s: s.at)
 
 

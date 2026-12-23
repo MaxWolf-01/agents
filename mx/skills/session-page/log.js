@@ -119,10 +119,10 @@
     return `<p class="path">${i.offset ? `from line ${i.offset}` : "from the top"}${i.limit ? ` · ${i.limit} lines` : ""}</p>`
   }
   const detail = (s, n) => where(s) + pieces(s).map(([label, code, lang, cls], k) =>
-    (label === "result" ? `<p class="label">${s.failed ? "error" : "result"}</p>` : "") + block(code, lang, cls, `${n}.${k}`)).join("") + seen(s)
+    (label === "result" ? `<p class="label">${s.failed ? "error" : "result"}</p>` : "") + block(code, lang, cls, `${n}.${k}`)).join("") + images(s)
   // the images a result holds, small, each a link to the whole one
-  const seen = (s) => (s.images || []).map((src) =>
-    `<a class="seen" href="${esc(src)}" target="_blank" rel="noopener" data-tip="open the whole image"><img src="${esc(src)}" alt="an image the model saw"></a>`).join("")
+  const images = (s) => (s.images || []).map((src) =>
+    `<a class="image" href="${esc(src)}" target="_blank" rel="noopener" data-tip="open the whole image"><img src="${esc(src)}" alt="an image the model saw"></a>`).join("")
 
   // ---- the drawer
 
