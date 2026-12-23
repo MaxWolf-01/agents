@@ -6,9 +6,32 @@ them from hook events while the turn runs (`live_hook.py`). Only the standard li
 live hook imports this on every tool call.
 """
 
+import base64
+import hashlib
 import json
+import os
+from collections.abc import Iterable
 from dataclasses import dataclass, field, fields
 from datetime import datetime
+from pathlib import Path
+
+# In a session's directory, beside its page: the images its tool results held, one file each, so that neither the page
+# nor the scripts its log loads carry them, and the browser loads one only as the step that holds it is opened.
+IMAGES = "log-images"
+IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
+
+
+@dataclass(frozen=True)
+class Image:
+    """An image in a tool result, as the model saw it."""
+
+    media_type: str  # one of IMAGE_TYPES
+    data: str  # base64
+
+    @property
+    def path(self) -> str:
+        """Its file, from the session's directory, named by what it holds: an image read twice is one file."""
+        return f"{IMAGES}/{hashlib.sha256(self.data.encode()).hexdigest()[:32]}{IMAGE_TYPES[self.media_type]}"
 
 
 @dataclass(frozen=True)
@@ -22,18 +45,21 @@ class Step:
     output: str = ""  # the call's result as text, or the thinking's text
     failed: bool = False  # the result is an error
     done: datetime | None = None  # when the result came back; None for thinking, or a call with no result yet
+    images: tuple[Image, ...] = ()  # the images in the call's result
 
 
 def steps_of(entries: list[dict]) -> list[Step]:
     """Every tool call and every thinking block with text, oldest first, each call with its result.
     A subagent's own steps are its transcript's, not this one's."""
-    results: dict[str, tuple[datetime, str, bool]] = {}
+    results: dict[str, dict] = {}  # what a call's result fills in of its Step
     for entry in entries:
         content = (entry.get("message") or {}).get("content")
         if entry.get("type") == "user" and isinstance(content, list) and "timestamp" in entry:
             for b in content:
                 if isinstance(b, dict) and b.get("type") == "tool_result":
-                    results[str(b.get("tool_use_id"))] = (datetime.fromisoformat(entry["timestamp"]), result_text(b.get("content")), bool(b.get("is_error")))
+                    results[str(b.get("tool_use_id"))] = {
+                        "output": result_text(b.get("content")), "failed": bool(b.get("is_error")),
+                        "done": datetime.fromisoformat(entry["timestamp"]), "images": images_of(b.get("content"))}
     steps = []
     for entry in entries:
         content = (entry.get("message") or {}).get("content")
@@ -44,8 +70,8 @@ def steps_of(entries: list[dict]) -> list[Step]:
             if b.get("type") == "thinking" and str(b.get("thinking") or "").strip():
                 steps.append(Step(at, "", output=b["thinking"]))
             elif b.get("type") == "tool_use":
-                done, output, failed = results.get(str(b.get("id")), (None, "", False))
-                steps.append(Step(at, str(b.get("name", "")), b.get("input") if isinstance(b.get("input"), dict) else {}, output, failed, done))
+                steps.append(Step(at, str(b.get("name", "")), b.get("input") if isinstance(b.get("input"), dict) else {},
+                                  **results.get(str(b.get("id")), {})))
     return sorted(steps, key=lambda s: s.at)
 
 
@@ -113,6 +139,25 @@ def result_text(content: object) -> str:
     return "\n".join(b.get("text", "") if b.get("type") == "text" else f"[{b.get('type')}]" for b in content if isinstance(b, dict))
 
 
+def images_of(content: object) -> tuple[Image, ...]:
+    """The images a tool result holds, in order."""
+    sources = [b.get("source") or {} for b in content if isinstance(b, dict) and b.get("type") == "image"] if isinstance(content, list) else []
+    return tuple(Image(s["media_type"], s["data"]) for s in sources if s.get("type") == "base64" and s.get("media_type") in IMAGE_TYPES)
+
+
+def keep_images(images: Iterable[Image], directory: Path) -> None:
+    """Write each image's file under the session's `directory`, where it is not there yet. Each lands whole, since the
+    live hook and the Stop hook can write the same one at once."""
+    for image in images:
+        path = directory / image.path
+        if path.exists():
+            continue
+        path.parent.mkdir(exist_ok=True)
+        part = path.with_suffix(f".{os.getpid()}.part")
+        part.write_bytes(base64.b64decode(image.data))
+        part.replace(path)
+
+
 # The words a step's line opens with, by its tool, and the input field it names what it acted on by.
 SUMMARIES = {
     "Bash": ("ran", ("description", "command")),
@@ -148,4 +193,5 @@ def shown(step: Step) -> dict:
     verb, subject = summary(step)
     return {"kind": KINDS.get(step.tool, "other") if step.tool else "thinking", "tool": step.tool, "verb": verb,
             "subject": subject, "input": step.input, "output": step.output, "failed": step.failed,
+            "images": [image.path for image in step.images],
             "at": step.at.isoformat(), "done": step.done.isoformat() if step.done else None}

@@ -17,12 +17,15 @@ checks what the reader sees of them and what the keys do. The page's remote font
 from copies kept on this machine (show/page_cache.py), so a run after the first touches no network.
 """
 
+import base64
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
-from datetime import UTC, datetime
+import zlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -83,6 +86,7 @@ with sync_playwright() as pw:
         context = browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce")
         serve(context, default_root())
         page = context.new_page()
+        page.add_init_script("window.errors = []; addEventListener('error', (e) => errors.push(e.message))")
         page.goto(url)
         page.evaluate("document.fonts.ready")
         return context, page
@@ -592,6 +596,34 @@ with sync_playwright() as pw:
           return {turn: box(turn), text: box(prose.querySelector("p")), pane: box(document.getElementById("turns-pane")),
                   tables: [...prose.querySelectorAll(":scope > table")].map((t) => ({...box(t), wraps: [...t.querySelectorAll("th, td")].some(wraps)}))} })''',
           [args["turn"], args["text"]]))
+    elif scenario == "rail":
+        # every turn whose rail meets a block of its text, or stands past its turn's end, at each width, by day and by night
+        out["met"], out["views"] = [], []
+        for width in args["widths"]:
+            for theme in ("day", "night"):
+                context, page = open_page(width, 900, f"{page_url}?theme={theme}")
+                if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
+                    page.click("#view-toggle")
+                page.evaluate("document.querySelectorAll('details.turn').forEach((t) => (t.open = true))")
+                settle(page)
+                met, view = page.evaluate('''() => {
+                  // the turns the test wrote, each with one block after its text
+                  const BLOCK = ".prose table, .prose pre, .prose img"
+                  const turns = [...document.querySelectorAll(".turn")].filter((t) => t.querySelector(BLOCK)), tall = [], spread = []
+                  const met = turns.flatMap((t) => {
+                    const r = t.querySelector(".rail").getBoundingClientRect(), end = t.getBoundingClientRect().bottom
+                    tall.push(r.height)
+                    const table = t.querySelector(".prose table")?.getBoundingClientRect(), text = t.querySelector(".prose").getBoundingClientRect()
+                    if (table && table.top < r.bottom) spread.push(table.right > text.right + 1)
+                    const over = [...t.querySelectorAll(BLOCK)].filter((el) => {
+                      const b = el.getBoundingClientRect()
+                      return b.top < r.bottom - 0.5 && b.bottom > r.top + 0.5 && b.left < r.right - 0.5 && b.right > r.left + 0.5 })
+                    return [...over.map((el) => `${t.id} ${el.tagName}`), ...(r.bottom > end + 0.5 ? [`${t.id} end`] : [])] })
+                  return [met, {blocks: turns.length, shortest: Math.min(...tall), spread, errors,
+                                figures: [...document.querySelectorAll(".prose img")].filter((i) => i.naturalWidth).length}] }''')
+                out["met"] += [f"{width} {theme}: {m}" for m in met]
+                out["views"].append({"width": width, **view})
+                context.close()
     elif scenario == "log":
         # the drawer as the reader sees it: open or not, the turn it names, each step's line
         context, page = open_page(1280, 800)
@@ -631,6 +663,27 @@ with sync_playwright() as pw:
         out["clicked"] = page.evaluate(SHOWN)["open"]
         page.keyboard.press("l")
         out["closed_again"] = page.evaluate(SHOWN)["open"]
+    elif scenario == "log_image":
+        # an image a step's result held: what is loaded of it before its step opens, how it shows, and what a click on it opens
+        context, page = open_page(args["width"], 800)
+        asked = []
+        page.on("request", lambda r: asked.append(r.url))
+        page.reload()  # so what the page loads of its own accord is asked for in front of the listener
+        if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
+            page.click("#view-toggle")
+        page.evaluate("document.getElementById('log-toggle').click()")
+        page.wait_for_function("document.querySelector('#log .log-steps')", timeout=10000)
+        out["loaded_closed"] = [url for url in asked if url.endswith(".png")]
+        page.click("#log .step:has([data-tip=read]) > button")
+        page.wait_for_function("document.querySelector('#log .detail img')?.naturalWidth", timeout=5000)
+        out["shown"] = page.evaluate('''() => { const img = document.querySelector("#log .detail img"), r = img.getBoundingClientRect(), log = document.getElementById("log").getBoundingClientRect()
+          return {whole: [img.naturalWidth, img.naturalHeight], height: r.height, inside: r.left >= log.left && r.right <= log.right,
+                  text: [...document.querySelectorAll("#log .detail pre")].map((p) => p.textContent)} }''')
+        with context.expect_page(timeout=5000) as tab:
+            page.click("#log .detail img")
+        out["loaded_open"] = len([url for url in asked if url.endswith(".png")])
+        tab.value.wait_for_load_state()
+        out["opened"] = tab.value.evaluate("(() => { const img = document.querySelector('img'); return [img.naturalWidth, img.naturalHeight] })()")
     elif scenario == "log_keys":
         # Tab hands the keys to the open log and back: the step they are on, which steps are open, the turn shown
         context, page = open_page(1280, 800)
@@ -887,6 +940,7 @@ WIDE_TABLE = """| What runs | Where its key comes from | What it is billed as |
 | a script run by hand from a shell on the laptop, now and then | the environment the shell exports | usage of the account the key belongs to |
 | a scheduled job on the server, once an hour | a file only the job's user can read | the same account's usage, every hour |
 """
+BEFORE_TABLES = "A paragraph before the tables.\n\n" * 6  # tall enough that the tables start below their turn's rail
 NARROW_TABLE = "| Key | Does |\n| --- | --- |\n| j | the next turn |\n"
 
 
@@ -895,7 +949,7 @@ def tabled(rendered: tuple[Path, Path], transcript: Path) -> Path:
     """The worked example with a fifth turn whose Details hold a table too wide for the text's
     measure and a narrow one."""
     page, _ = rendered
-    record = filler(5).replace("## Details\n\n", f"## Details\n\nA paragraph before the tables.\n\n{WIDE_TABLE}\n{NARROW_TABLE}\n", 1)
+    record = filler(5).replace("## Details\n\n", f"## Details\n\n{BEFORE_TABLES}{WIDE_TABLE}\n{NARROW_TABLE}\n", 1)
     (page.parent / "turns" / "05.md").write_text(record)
     page.write_text(render_session(page.parent, transcript))
     return page
@@ -907,7 +961,7 @@ def chat_tabled(rendered: tuple[Path, Path], transcript: Path) -> Path:
     page, _ = rendered
     now = datetime.now(UTC)
     chat_path(page.parent / "turns", now).write_text(
-        chat_record(f"A paragraph before the tables.\n\n{WIDE_TABLE}\n{NARROW_TABLE}", now))
+        chat_record(f"{BEFORE_TABLES}{WIDE_TABLE}\n{NARROW_TABLE}", now))
     page.write_text(render_session(page.parent, transcript))
     return page
 
@@ -1173,7 +1227,7 @@ def test_a_wide_table_spreads_past_the_text_and_stays_in_its_turn(
     """A table too wide for the text's measure spreads past the text rather than wrap its cells, as
     far as the room the turn has: never left of the turn's edge, where the current turn's mark runs,
     nor past the pane's. At a wide window it fits on one line a row, having spread left of the text
-    too. A narrow table stays at the text's start. A chat turn's reply lays its tables out the same
+    too, below its turn's rail. A narrow table stays at the text's start. A chat turn's reply lays its tables out the same
     as a turn record's Details."""
     if kind == "record":
         seen = probe(request.getfixturevalue("tabled"), "tables", width=width, turn="#t05", text=".turn-body .prose")
@@ -1185,6 +1239,44 @@ def test_a_wide_table_spreads_past_the_text_and_stays_in_its_turn(
     if width == WIDTHS[0]:
         assert not wide["wraps"] and wide["left"] < text["left"] - 1, f"the table did not spread past the text: {seen}"
     assert abs(narrow["left"] - text["left"]) <= 1, f"the narrow table left the text's start: {seen}"
+
+
+FIGURE = "![a figure](figure.svg)\n"
+BLOCKS = {"table": WIDE_TABLE, "code": "```\n" + "a line of code as wide as the pane, and wider " * 8 + "\n```\n", "figure": FIGURE}
+
+
+def test_no_table_code_block_or_figure_meets_its_turns_rail(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
+    """Whatever a turn's text is, none of a table, a code block and a figure after it overlaps the turn's
+    rail, nor does the rail stand past its turn's end. Turn records and chat turns, each block after no text
+    and after one to eight lines, on rails as tall as they get: two messages, their size and three token counts."""
+    page, _ = rendered
+    turns = page.parent / "turns"
+    (page.parent / "figure.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="300"><rect width="1600" height="300"/></svg>')
+    start, entries = datetime(2026, 9, 24, tzinfo=UTC), []
+    usage = {"input_tokens": 5, "cache_read_input_tokens": 123456, "cache_creation_input_tokens": 45678, "output_tokens": 12345}
+    cases = [(kind, lines, block) for kind in ("record", "chat") for lines in (0, 1, 2, 4, 8) for block in BLOCKS.values()]
+    for n, (kind, lines, block) in enumerate(cases):
+        at = start + timedelta(minutes=10 * n)
+        asked = [{"type": "user", "timestamp": (at + timedelta(minutes=m)).isoformat(), "message": {"role": "user", "content": f"message {n}.{m}"}} for m in (0, 1)]
+        spent = {"type": "assistant", "timestamp": (at + timedelta(minutes=2)).isoformat(),
+                 "message": {"id": f"m{n}", "role": "assistant", "content": [{"type": "text", "text": "done"}], "usage": usage}}
+        entries += [*asked, spent]
+        written = at + timedelta(minutes=3)
+        text = "a line  \n" * lines + "\n" + block
+        if kind == "chat":
+            chat_path(turns, written).write_text(chat_record(text, written))
+        else:
+            (turns / f"{n + 5:02d}.md").write_text(f"---\ndate: 2026-09-24\nwritten: {written.isoformat()}\n---\n\n# A turn\n\n## Details\n\n{text}")
+    spoken = tmp_path / "spoken.jsonl"
+    spoken.write_text(transcript.read_text() + "".join(json.dumps(e) + "\n" for e in entries))
+    page.write_text(render_session(page.parent, spoken))
+    seen = probe(page, "rail", widths=(WIDTHS[0], 1400, 700, 530))
+    for view in seen["views"]:
+        assert view["blocks"] == len(cases) and view["figures"] == len(cases) / 3 and view["shortest"] > 100, f"not the turns or the rails meant: {view}"
+        assert view["errors"] == []
+        if view["width"] == WIDTHS[0]:
+            assert view["spread"] and all(view["spread"]), f"a table beside its rail did not spread to the right: {view}"
+    assert seen["met"] == []
 
 
 READ_LINES = [f"def line_{n}(): return {n}\n" for n in range(1, 400)]  # far more than a step shows before "show all"
@@ -1243,6 +1335,36 @@ def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple
     assert len(read["text"]) < len("".join(READ_LINES)) / 2
     assert seen["read_whole"] == len("".join(READ_LINES))
     assert (seen["escaped"], seen["clicked"], seen["closed_again"]) == (False, True, False)
+
+
+def png(width: int, height: int) -> bytes:
+    """A PNG of one colour."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = (b"\0" + bytes([170, 90, 60]) * width) * height
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+@pytest.mark.parametrize("width", (1400, 530))
+def test_an_image_the_model_saw_shows_small_in_the_log_and_opens_whole(
+    rendered: tuple[Path, Path], transcript: Path, tmp_path: Path, width: int
+) -> None:
+    """An image a tool result holds shows in its step, small and inside the log, in place of the line that stands in for it, and a
+    click opens it whole. Until its step is opened, none of it is loaded."""
+    page, _ = rendered
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(png(1600, 1000)).decode()}}
+    read = {"type": "tool_use", "id": "i", "name": "Read", "input": {"file_path": "/repo/shot.png"}}
+    spoken = tmp_path / "t.jsonl"
+    spoken.write_text(transcript.read_text() + "".join(json.dumps({"type": kind, "timestamp": "2026-09-23T01:21:00Z", "message": {"content": [block]}}) + "\n" for kind, block in (
+        ("assistant", read), ("user", {"type": "tool_result", "tool_use_id": "i", "content": [{"type": "text", "text": "the page"}, image]}))))
+    write_page(read_session(page.parent, spoken), datetime.now())
+    seen = probe(page, "log_image", width=width)
+    assert (seen["loaded_closed"], seen["loaded_open"]) == ([], 1)
+    assert seen["shown"]["whole"] == [1600, 1000] and seen["shown"]["height"] < 250 and seen["shown"]["inside"], seen
+    assert seen["shown"]["text"] == ["the page"]
+    assert seen["opened"] == [1600, 1000]
+
 
 def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """With no turn picked, the open log shows the turn under way's calls, a running one's time
