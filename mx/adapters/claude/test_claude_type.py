@@ -12,6 +12,7 @@ import pytest
 import base_harness
 import claude_send
 import claude_type
+import operation_type
 from base_harness import DEADLINE, NO_WAY, NOT_TAKEN, SENT
 
 SESSION = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f"
@@ -87,10 +88,10 @@ class Pane:
 def pane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    monkeypatch.setattr(claude_type, "TAKEN_WAIT", 0.06)
+    monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
     monkeypatch.setattr(claude_type, "SETTLED", 0.06)
     monkeypatch.setattr(claude_send, "COALESCE", 0)
-    monkeypatch.setattr(claude_type, "LOCK", tmp_path / "lock")
+    monkeypatch.setattr(operation_type, "LOCK", tmp_path / "lock")
     register(tmp_path)
     return Pane()
 

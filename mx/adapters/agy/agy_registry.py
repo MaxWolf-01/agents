@@ -38,8 +38,8 @@ def main() -> None:
             runs(pid, argv, session, AT_WORK.get(given["agent_state"]) or resting(bool(given.get("task_count"))))
         return
     event = agy.Event(given)
-    if event.subagent:
-        return
+    if event.subagent or (shown := agy.open_in(pid)) and event.session not in shown:
+        return  # a conversation left by `/clear` still takes a turn when a command it left running ends
     runs(pid, argv, event.session, resting(not given["fullyIdle"]) if event.name == "Stop" else "busy")
     known, interactive = agy.about(agy.home(), event.session), not agy.prints(argv)
     if interactive or not known.exists():

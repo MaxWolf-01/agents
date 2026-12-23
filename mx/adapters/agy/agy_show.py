@@ -27,6 +27,7 @@ PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
 ACCOUNTS = False
 NAMES_ITS_SESSIONS = True
 MOVES = False
+CLEAR_CARRIES = False
 RELOAD = ""
 
 

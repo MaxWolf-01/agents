@@ -62,6 +62,7 @@ class Shows(Protocol):
     ACCOUNTS: bool  # whether each home is an account a session is started on
     NAMES_ITS_SESSIONS: bool  # whether it picks a session's id, at the first prompt, which `started` then hands over
     MOVES: bool  # whether a session is brought from another host or account, and forked: `bring` and `forked`
+    CLEAR_CARRIES: bool  # whether the session a clear starts is told how what the one before it left running ended
     RELOAD: str  # the command that has a running session load its plugins anew; empty where it has none
 
     # The claims, which the default adapter is never asked for.

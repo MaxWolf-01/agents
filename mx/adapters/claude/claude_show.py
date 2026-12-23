@@ -29,6 +29,7 @@ MODEL_NAME = re.compile(r"[A-Za-z0-9._\[\]-]+")
 ACCOUNTS = True
 NAMES_ITS_SESSIONS = False
 MOVES = True
+CLEAR_CARRIES = True
 RELOAD = "/reload-plugins"
 
 # ---- where it keeps them ------------------------------------------------------
