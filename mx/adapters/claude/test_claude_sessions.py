@@ -25,12 +25,8 @@ ENDED = "a1f3c9e2-4b7d-4e21-9c35-7d2e8f1b6a04"
 
 
 @pytest.fixture
-def profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def profile(own_home: Path, tmp_path: Path) -> Path:
     """The profile this process runs under, one of the check's own home."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    for variable in ("CLAUDE_CONFIG_DIR", "ANTIGRAVITY_CONVERSATION_ID"):
-        monkeypatch.delenv(variable, raising=False)
     (tmp_path / ".claude" / "sessions").mkdir(parents=True)
     return tmp_path / ".claude"
 

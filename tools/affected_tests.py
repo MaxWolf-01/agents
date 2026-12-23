@@ -83,7 +83,8 @@ def reach(test: Path, by_name: dict[str, list[Path]]) -> set[Path]:
 
 def reaches_every_test(path: Path) -> bool:
     """What runs the tests or wraps what they test: the Makefile, pytest.ini, this script, and mx/
-    outside its skills (the bin wrappers, the hooks, the plugin manifest)."""
+    outside its skills: the bin wrappers, the hooks, the plugin manifest, and the adapters, which the interface
+    loads by a name no file spells out."""
     return (path in (ROOT / "Makefile", ROOT / "pytest.ini") or path.is_relative_to(ROOT / "tools")
             or (path.is_relative_to(MX) and not path.is_relative_to(MX / "skills")))
 

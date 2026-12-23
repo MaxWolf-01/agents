@@ -55,11 +55,10 @@ class Agy:
 
 
 @pytest.fixture
-def agy(tmp_path: Path) -> Iterator[Agy]:
-    # uv keeps its cache and its Pythons, or it installs session-message anew for the moved home
+def agy(tmp_path: Path, uv_directories: dict[str, str]) -> Iterator[Agy]:
     with pytest.MonkeyPatch.context() as patch:
-        for variable, where in (("UV_CACHE_DIR", ["cache", "dir"]), ("UV_PYTHON_INSTALL_DIR", ["python", "dir"])):
-            patch.setenv(variable, subprocess.run(["uv", *where], capture_output=True, text=True, check=True).stdout.strip())
+        for variable, directory in uv_directories.items():
+            patch.setenv(variable, directory)
         started = Agy(tmp_path)
         yield started
         started.ends()

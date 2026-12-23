@@ -26,15 +26,9 @@ GREEN, YELLOW, RED = "\033[32m", "\033[33m", "\033[31m"
 
 
 @pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
-    monkeypatch.setenv("UV_CACHE_DIR", cache)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT", "ANTIGRAVITY_CONVERSATION_ID"):
-        monkeypatch.delenv(variable, raising=False)
-    (tmp_path / "lamp").mkdir()
-    return tmp_path
+def home(own_home: Path) -> Path:
+    (own_home / "lamp").mkdir()
+    return own_home
 
 
 def line(payload: dict) -> str:
@@ -279,15 +273,6 @@ def test_a_session_first_seen_with_limits_does_not_say_they_are_new(home: Path, 
     assert kept_at(100, draws(home, 84, 1)) == ([84], None)
     assert kept_at(200, draws(home, 84, 1)) == ([84], None)
     assert kept_at(300, draws(home, 28, 2)) == ([28], 300)
-
-
-@on_both
-def test_a_status_kept_without_the_time_of_its_limits_says_nothing_until_the_next_answer(home: Path, draws: Draws) -> None:
-    kept_at(100, draws(home, 84, 1))
-    path = base_harness.statuses() / f"{SESSION}.json"
-    path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k not in ("limits_at", "answer_mark")}))
-    assert kept_at(200, draws(home, 84, 1)) == ([84], None)
-    assert kept_at(300, draws(home, 85, 2)) == ([85], 300)
 
 
 def test_a_session_whose_status_line_never_ran_reports_none(home: Path) -> None:

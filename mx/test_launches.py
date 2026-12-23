@@ -205,7 +205,7 @@ def markdown_launches(path: Path, text: str) -> list[Launch]:
 
 def mx_launches() -> list[Launch]:
     files = sorted(p for p in MX.rglob("*") if p.is_file() and "__pycache__" not in p.parts
-                   and not p.name.startswith("test_") and p.name != "conftest.py")
+                   and not p.name.startswith("test_") and p.name != "conftest.py" and not p.name.endswith("_checks.py"))
     return [launch for path in files for launch in launches(path)]
 
 
@@ -224,10 +224,8 @@ def test_every_agy_launch_in_mx_is_held_by_rules_or_by_its_host() -> None:
 
 
 def test_nothing_in_mx_but_the_adapters_starts_a_model_unattended() -> None:
-    """A reading that finds none would pass the checks above by finding nothing. `plugin_session.py` is what the
-    hooks' full-path checks share."""
-    assert {launch.path.relative_to(MX).as_posix() for launch in mx_launches()} == {
-        *LAUNCHERS.values(), "hooks/plugin_session.py"}
+    """A reading that finds none would pass the checks above by finding nothing."""
+    assert {launch.path.relative_to(MX).as_posix() for launch in mx_launches()} == set(LAUNCHERS.values())
 
 
 @pytest.mark.parametrize("asked", [

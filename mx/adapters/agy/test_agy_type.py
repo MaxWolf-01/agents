@@ -83,9 +83,7 @@ class Pane:
 
 
 @pytest.fixture
-def pane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+def pane(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
     monkeypatch.setattr(operation_type, "LOCK", tmp_path / "lock")
     return Pane()
@@ -100,7 +98,7 @@ def session(pane: Pane) -> Iterator[Callable[[str], None]]:
 
     def does(state: str) -> None:
         (registry / f"{process.pid}.json").write_text(json.dumps(
-            {"session": "s", "began": base_harness.began(process.pid), "state": state, "updated": 1}))
+            {"session": "s", "began": base_harness.began(process.pid), "state": state, "interactive": True, "changed": 1, "updated": 1}))
     does("idle")
     yield does
     process.kill()

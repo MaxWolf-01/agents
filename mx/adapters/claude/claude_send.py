@@ -104,7 +104,7 @@ class Wake:
     def __enter__(self):
         import ctypes
         import tempfile
-        self.dir = Path(tempfile.mkdtemp(prefix="claude-pane-"))
+        self.dir = Path(tempfile.mkdtemp(prefix="mx-send-"))
         self.fifo = self.dir / "output"
         os.mkfifo(self.fifo)
         self.output = os.open(self.fifo, os.O_RDONLY | os.O_NONBLOCK)

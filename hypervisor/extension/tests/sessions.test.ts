@@ -231,7 +231,7 @@ function runningAgy(at: string) {
 	const running = path.join(at, ".local", "state", "mx", "agy-running");
 	mkdirSync(running, { recursive: true });
 	const began = readFileSync(`/proc/${process.ppid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
-	writeFileSync(path.join(running, `${process.ppid}.json`), JSON.stringify({ session: "0ca5144a", began, state: "busy", updated: 1 }));
+	writeFileSync(path.join(running, `${process.ppid}.json`), JSON.stringify({ session: "0ca5144a", began, state: "busy", interactive: true, changed: 1, updated: 1 }));
 }
 
 test("look lists an agy session beside a Claude Code one, those in the background last, marks the ones spawn opened, and lists what each subscription has left", async () => {

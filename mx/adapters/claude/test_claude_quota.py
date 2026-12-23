@@ -17,9 +17,7 @@ WEEK_END = 1792126800  # 2026-10-16T05:00:00Z
 
 
 @pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+def home(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     replies = tmp_path / "api" / "oauth"
     replies.mkdir(parents=True)
     (replies / "profile").write_text(json.dumps({"organization": {"uuid": "org-1"}}))

@@ -14,8 +14,7 @@ RECORDED = (Path(__file__).resolve().parent / "fixtures" / "usage.json").read_te
 
 
 @pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("HOME", str(tmp_path))
+def home(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     (tmp_path / "bin").mkdir()
     (tmp_path / ".gemini" / "antigravity-cli" / "brain").mkdir(parents=True)
