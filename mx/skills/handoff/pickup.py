@@ -36,7 +36,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "session-page"))
 from session_page import (  # noqa: E402
-    PAGE, PAGES, PREVIOUS, RecordError, account, left_alone, located, make_session_directory, read_session, write_page,
+    PAGE, PAGES, PREVIOUS, RecordError, account, left_alone, located, make_session_directory, read_session, transcript_of, write_page,
 )
 
 
@@ -106,9 +106,9 @@ def render(directory: Path | None) -> str:
     this session's, and say what came of that."""
     if directory is None:
         return "no session directory with a page, so no page to link forward"
-    projects = (directory.parents[1] if directory.parent.name == PAGES else account()) / "projects"
-    if (theirs := next(projects.glob(f"*/{directory.name}.jsonl"), None)) is None:
-        return f"no transcript under {projects}: it links forward from its next render"
+    profile = directory.parents[1] if directory.parent.name == PAGES else account()
+    if (theirs := transcript_of(profile, directory.name)) is None:
+        return f"no transcript under {profile / 'projects'}: it links forward from its next render"
     try:
         write_page(read_session(directory, theirs), datetime.now())
     except (RecordError, OSError) as e:

@@ -239,6 +239,29 @@ def ticket_session(root: Path, questions: str, details: str = "The round.") -> t
     return directory, transcript
 
 
+def test_a_turn_shows_its_lines_and_keeps_its_details_and_notes_behind_one_click(tmp_path: Path) -> None:
+    """a-narrator-writes-the-page-record, max: "i just dont wanna read that much most of the time". What the record leaves
+    out of the notes is still on the page, and a record with no lines, as every older one, shows its Details."""
+    directory, transcript = write_session(tmp_path / SESSIONS / DRAWN, [{"asks": [], "answered": {}, "superseded": {}}])
+    record, notes = directory / "turns" / "01.md", directory / "notes" / "01.md"
+    record.write_text("---\ndate: 2026-10-23\n---\n\n# It broke\n\n- The disk is full.\n\n## Details\n\nHow a disk fills.\n")
+    notes.parent.mkdir()
+    notes.write_text("---\nanswered: {}\n---\n\n- df says 100 %\n")
+
+    def shown() -> tuple[str, str]:
+        head, _, rest = sections_of(render_session(directory, transcript, now=NOW))["01"].partition('<details class="said more"')
+        return text_of(head), text_of(rest)
+
+    head, folded = shown()
+    assert "The disk is full." in head and "How a disk fills." not in head
+    assert "How a disk fills." in folded and "df says 100 %" in folded and "answered" not in folded
+    record.write_text(record.read_text().replace("- The disk is full.\n\n", ""))
+    head, folded = shown()
+    assert "How a disk fills." in head and "df says 100 %" in folded
+    notes.unlink()
+    assert shown()[1] == ""
+
+
 def test_a_ticket_question_put_to_the_user_waits_at_the_top_until_its_ticket_records_the_ruling(tmp_path: Path) -> None:
     """ticket-questions-at-the-top-of-the-session-page, its criterion: the question waits among the
     session's own, by the handle `<ticket> D5`, a link to its ticket with the question as its hover

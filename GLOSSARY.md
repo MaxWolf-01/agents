@@ -205,6 +205,14 @@ _Avoid_: context budget, token budget
 The one page a session's answers live on, and where the user sees what waits on them and where the work stands.
 _Avoid_: session artifact, transcript, notebook, log
 
+**Turn notes**:
+What a session hands over of one turn for its page: the facts, the user's calls with their options, the to-dos and the artefacts, in no reader's words yet.
+_Avoid_: draft, summary, report
+
+**Narrator**:
+The one that writes a turn of the session page from its turn notes, having read the page as the user has and nothing of the session's own work.
+_Avoid_: writer, summarizer, reviewer
+
 **Session plan**:
 The steps a session keeps of its own work: where it stands, and what waits on what.
 _Avoid_: todo list, backlog, plan (bare, where a ticket's plan could be meant)

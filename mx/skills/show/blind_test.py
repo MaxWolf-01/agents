@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro"]
+# dependencies = ["tyro", "markdown-it-py"]
 # ///
 """Render a blind test from a pairs file: an HTML page beside it under the same name (`blind-q7.json`
 makes `blind-q7.html`), its path printed.
@@ -17,7 +17,8 @@ pick by its ref:
 
 The pairs file is JSON. `options` are short names for the two sides; `pick` and `why` are the
 agent's, both left out where it has no pick; `ref` names a pair in the answer line (its row number
-where it has none), and every pair holds both sides:
+where it has none), and every pair holds both sides. Samples show as the text they are, or, under
+`"markdown": true`, rendered:
 
     {"question": "Q7", "title": "Commit subject style",
      "options": {"a": "outcome-phrased", "b": "conventional commits"},
@@ -40,10 +41,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import tyro
+from markdown_it import MarkdownIt
 
 HERE = Path(__file__).resolve().parent
 TOKENS = HERE / "house-style" / "tokens.css"
 FIELDS = ("question", "title", "options", "pairs")
+MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
 
 
 @dataclass
@@ -92,6 +95,8 @@ def page(data: dict, session: str) -> str:
     title = html.escape(f"{data['question']}: {data['title']}")
     meta = (f'&emsp;session <button class="session" id="session" data-copy="claude --resume {html.escape(session)}" '
             f'title="copy the resume command">{html.escape(session[:8])}</button>') if session else ""
+    if data.get("markdown"):
+        data = data | {"pairs": [p | {side: MARKDOWN.render(p[side]) for side in ("a", "b")} for p in data["pairs"]]}
     # JSON inside a <script>: a `</` in a sample would otherwise close the element early.
     embedded = json.dumps(data).replace("</", "<\\/")
     return (TEMPLATE.replace("{{TOKENS}}", TOKENS.read_text()).replace("{{TITLE}}", title)
@@ -131,10 +136,21 @@ TEMPLATE = r"""<!doctype html>
   .row { display: grid; grid-template-columns: 5.5rem 1fr 1fr; gap: 1rem; align-items: stretch; padding: 0.6rem 0; }
   .row + .row { border-top: 1px solid var(--edge); }
   .ref { padding-top: 0.85rem; overflow-wrap: anywhere; }
-  .cell { font: inherit; color: inherit; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.7rem 0.9rem; cursor: pointer; white-space: pre-wrap; transition: color 150ms, border-color 150ms, background-color 150ms, opacity 150ms; }
+  .cell { display: flex; flex-direction: column; justify-content: flex-start; font: inherit; color: inherit; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.7rem 0.9rem; cursor: pointer; white-space: pre-wrap; transition: color 150ms, border-color 150ms, background-color 150ms, opacity 150ms; }
   .cell:hover { border-color: var(--edge); }
   .cell.chosen { border-color: var(--accent); background: var(--wash); color: var(--strong); }
   .cell.passed { opacity: 0.42; }
+  .rendered { white-space: normal; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .rendered > :first-child { margin-top: 0; }
+  .rendered :is(h1, h2, h3) { margin: 1.4rem 0 0.4rem; line-height: 1.25; color: var(--strong); font-weight: 600; }
+  .rendered h1 { font-size: 1.35em; }
+  .rendered h2 { font-size: 1.12em; }
+  .rendered h3 { font-size: 1em; }
+  .rendered :is(p, ul, ol, table, pre) { margin: 0.5rem 0; }
+  .rendered :is(ul, ol) { padding-left: 1.2rem; }
+  .rendered :is(code, pre) { font-size: 0.85em; white-space: pre-wrap; }
+  .rendered a { pointer-events: none; }
+  .rendered :is(th, td) { padding: 0.2rem 0.6rem 0.2rem 0; vertical-align: top; }
   .cell .label { display: block; margin-top: 0.35rem; white-space: normal; }
   .cell .label.mine { color: var(--accent); }
   .revealed .cell { cursor: default; }
@@ -230,8 +246,9 @@ rows.forEach((r) => {
     cell.className = "cell"
     cell.type = "button"
     cell.dataset.side = side
-    const text = document.createElement("span")
-    text.textContent = r[side]
+    const text = document.createElement("div")
+    if (DATA.markdown) { text.className = "rendered"; text.innerHTML = r[side] }
+    else text.textContent = r[side]
     const label = document.createElement("span")
     label.className = "v-meta label"
     label.hidden = true

@@ -87,15 +87,17 @@ def in_status(repo: Path) -> list[str]:
 def test_a_session_that_ends_commits_its_records_and_nothing_else(
     agent: Path, worked_example: Path, end: Callable[[], list[dict]],
 ) -> None:
-    """P1, through the hook as Claude Code runs it: the commit holds the session's `session.md` and
-    `turns/`, copied into the agent repo as they were, not its derived page, not a stray file
+    """P1, through the hook as Claude Code runs it: the commit holds the session's `session.md`,
+    `notes/` and `turns/`, copied into the agent repo as they were, not its derived page, not a stray file
     lying in the agent repo's copy of its turns and not what another session staged, which stays
     staged; it names the session in a `Session:` trailer."""
     stray = agent / "sessions" / worked_example.name / "turns" / "draft.md"
     stray.parent.mkdir(parents=True)
     stray.write_text("a draft written where the records went before\n")
+    (worked_example / "notes").mkdir()
+    (worked_example / "notes" / "04.md").write_text("- what the turn's record was written from\n")
     end()
-    assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in RECORDS]
+    assert committed(agent) == sorted(f"sessions/{worked_example.name}/{path}" for path in [*RECORDS, "notes/04.md"])
     kept = agent / "sessions" / worked_example.name
     assert all((kept / path).read_text() == (worked_example / path).read_text() for path in RECORDS)
     assert not (kept / PAGE).exists()
