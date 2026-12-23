@@ -268,6 +268,15 @@ button.id:hover { color: var(--accent); }
 .seen-btn .ico { width: 14px; height: 14px; }
 /* a row's note field, under the row and as wide as the column's content, lined up with the row's left edge */
 .note-in.t-note { margin: 0.2rem 0 0.4rem; width: 100%; }
+/* what was answered: folded to its count under what waits, a row its tag, its words and its answer */
+.past-list { margin-top: 0.9rem; }
+.past-list[hidden] { display: none; }
+.past-list > summary { padding: 0.2rem 0 0.15rem; cursor: pointer; }
+.past-list > summary:hover { color: var(--accent); }
+.t-row.past { grid-template-columns: 2.9rem minmax(0, 1fr); row-gap: 0.1rem; }
+.t-row.past .t-h { grid-column: 2; -webkit-line-clamp: 2; }
+.t-row.past .t-said { grid-column: 2; min-width: 0; color: var(--muted); font-size: 0.86rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.t-row.past .t-said a { color: var(--accent); }
 .tasks.quiet .t-gap:first-child { display: none; }
 /* a question's or a to-do's card, over the page: one at a time, with the review of the batch in its place */
 .card-dialog { position: fixed; inset: 0; z-index: 8; display: grid; grid-template-columns: minmax(0, 1fr); place-items: start center; padding: 6vh 1rem 1rem; background: color-mix(in srgb, var(--strong) 35%, transparent); overflow-y: auto; }
@@ -310,6 +319,14 @@ button.id:hover { color: var(--accent); }
 .opttab td.k { width: 2rem; font-family: var(--font-mono); color: var(--muted); }
 .opttab tr.chosen td { background: var(--wash); }
 .opttab tr.chosen td.k { color: var(--accent); }
+/* a card that waits no longer: its answer over its options, the option picked marked, no key that answers */
+.card .past-keys, .card.past .keys-row:not(.past-keys), .card.past .staged { display: none; }
+.card.past .past-keys { display: flex; }
+.card .outcome:empty { display: none; }
+.card .outcome { margin-top: 0.6rem; max-width: var(--measure); color: var(--strong); overflow-wrap: anywhere; }
+.card .outcome a { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.card.past .opttab tr[data-option] { cursor: default; }
+.card.past .opttab tr.chosen td:nth-child(2)::after { content: "your answer"; margin-left: 0.5rem; font: 400 0.72rem/1.5 var(--font-mono); color: var(--accent); white-space: nowrap; }
 .opttab td.l, .opttab td.g, .opttab td.c { color: var(--muted); width: 22%; font-size: 0.93em; }
 /* A card narrower than about three readable columns, as on a phone, stacks each option's leads to,
    gives and costs under its words, each named, rather than squeeze them beside it. A card that narrow

@@ -492,7 +492,7 @@ with sync_playwright() as pw:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         SHOWN = '''(() => { const t = document.getElementById("open-questions"), r = t.querySelector(".t-row.at")
-          const shown = [...t.querySelectorAll(".t-row")].filter((x) => !x.hidden)
+          const shown = [...t.querySelectorAll(".t-row:not(.past)")].filter((x) => !x.hidden)
           return {row: r ? r.dataset.handle : null, picked: shown[0] ? [...shown[0].querySelectorAll(".pill.on")].map((p) => p.dataset.pick) : [],
                   note: shown[0] ? shown[0].querySelector("[data-act=note]").dataset.tip : null,
                   shown: shown.map((x) => x.dataset.handle), staged: [...t.querySelectorAll(".t-row.st")].map((x) => x.dataset.handle),
@@ -532,6 +532,19 @@ with sync_playwright() as pw:
                 out["saved"] = page.evaluate("window.saved.at(-1)")
                 out["after"] = inner.evaluate(SHOWN)
                 out["reviewing_after"] = inner.evaluate("window.waitingReviewing()")
+                # the answered items under what waits, and the card open on one
+                PAST = '''(() => { const l = document.querySelector(".past-list"), r = document.querySelector("#open-questions .t-row.at")
+                  const c = document.querySelector("#card-dialog:not([hidden]) .card:not([hidden])")
+                  return {count: l?.querySelector("summary b").textContent, open: l?.open, at: r?.dataset.handle ?? null, atPast: !!r?.matches(".past") && r.checkVisibility(),
+                          listed: [...(l?.querySelectorAll(".t-row") ?? [])].filter((x) => !x.hidden).map((x) => [x.dataset.handle, x.querySelector(".t-said").textContent]),
+                          card: c?.id ?? null, readOnly: !!c?.matches(".past"), outcome: c?.querySelector(".outcome").innerText ?? null,
+                          chosen: c ? [...c.querySelectorAll("tr.chosen")].map((x) => x.dataset.option) : [],
+                          keys: c ? [...c.querySelectorAll(".keys-row")].filter((x) => x.checkVisibility()).map((x) => x.innerText.replace(/\\s+/g, " ").trim()) : []} })()'''
+                out["past"] = [inner.evaluate(PAST)]
+                for key in args.get("then", []):
+                    inner.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
+                    out["past"].append(inner.evaluate(PAST))
+                out["batch"] = inner.evaluate("window.waitingBatch()")
             if args.get("elsewhere"):
                 # what the hub tab does when another browser changes the staging: the kept doc moves, and the page is told
                 told = lambda doc: (page.evaluate("(d) => { window.kept = d; window.restaged = false }", doc),
@@ -1324,6 +1337,28 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     assert (after["shown"], after["staged"], after["row"], after["badge"]) == (
         ["A1", "agent/show/lint/texts.html", "agent/show/lint/diff.html"], ["A1"], "A1", "1"), after
     assert after["inBand"] and after["scroll"] == 0, after
+
+
+def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_to_them(waiting_page: Path, tmp_path: Path) -> None:
+    """answered-questions-stay-browsable: the send moves Q1 to the answered items, with what was sent, before any
+    render; ] past the last item that waits unfolds them and goes on; Enter opens the whole card, the pick marked,
+    read-only: a letter, a click on an option and the note key stage nothing. In the dialog [ and ] step across both.
+    A1, replaced by A2, says so, and the link in its card opens A2's."""
+    directory = waiting_page.parent
+    (directory / "turns" / "02.md").write_text("---\ndate: 2026-10-30\nsuperseded:\n  A1: A2\n---\n\n# Again\n\n## To do\n\n- [A2] **Review devops #4**\n")
+    waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
+    seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, {"staged": {}, "seen": [], "sent": {}}), send=True,
+                 keys=["]", "a", "n", "type:on Monday", "Enter", "r"],
+                 then=["]", "]", "]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "]", "]", "click:#a1 .outcome a"])
+    sent, _, _, onto, card, letter, click, note, replaced, back, waits, _, _, led = seen["past"]
+    listed = [["Q1", "a · Push now, on Monday"], ["A1", "replaced by A2"]]
+    assert (sent["listed"], sent["count"], sent["open"], sent["at"]) == (listed, "2", False, "A2"), sent
+    assert onto["at"] == "Q1" and onto["atPast"] and onto["open"], onto
+    assert (card["card"], card["readOnly"], card["chosen"], card["outcome"]) == ("q1", True, ["a"], "sent: a · Push now, on Monday"), card
+    assert card["keys"] == ["[ ] items Esc back"], card
+    assert letter == click == note == back == card and seen["batch"] == "", (letter, click, note, back)
+    assert (replaced["card"], replaced["readOnly"], replaced["outcome"]) == ("a1", True, "to do · replaced by A2 in turn 02"), replaced
+    assert (waits["card"], waits["readOnly"]) == (led["card"], led["readOnly"]) == ("a2", False), (waits, led)
 
 
 def test_w_sends_wait_what_for_a_question_a_to_do_and_an_artefact(waiting_page: Path) -> None:

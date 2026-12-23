@@ -309,7 +309,7 @@ def test_a_question_put_for_a_ticket_is_a_session_question_until_its_ticket_reco
     ticket.write_text(TICKET.replace("immediate.\n", "immediate.\n  - Ruled 2026-10-24: on every commit.\n"))
     assert waiting(view_of(directory, transcript)) == []
     turn = sections_of(render_session(directory, transcript, now=NOW))["01"]
-    assert 'id="q2"' in turn and "ruled 2026-10-24" in text_of(turn)
+    assert 'href="#q2"' in turn and "ruled 2026-10-24" in text_of(turn)
 
     ticket.write_text(TICKET)
     write_transcript(transcript, ["Sync the checkouts", "Q2: b"])
@@ -983,13 +983,13 @@ def test_a_prompt_with_no_time_is_none_the_page_can_place() -> None:
 
 
 def test_a_to_do_waits_at_the_top_until_a_later_record_clears_it(tmp_path: Path) -> None:
-    """P1: A1, answered done, and A2, superseded by A3, leave the top; A3 waits there, with the
+    """P1: A1, answered done, and A2, superseded by A3, leave what waits; A3 waits there, with the
     question beside it, and the turn that listed the two shows how each left."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     v = view_of(directory, transcript)
     assert [d.handle for _, d in v.todos] == ["A3"] and waiting(v) == ["Q1"]
     page = render_session(directory, transcript, now=NOW)
-    top = text_of(elements(page, QUESTIONS)[QUESTIONS])
+    top = text_of(elements(page, QUESTIONS)[QUESTIONS].split('<details class="past-list"')[0])
     assert "Q1 Force-push devops #4 and #5 now?" in top and "A3 Post one #coding message" in top
     card = elements(page, "a3")["a3"]
     assert "<li>the rule</li>" in card and "<p>Both PRs linked.</p>" in card, "a to-do's recap is markdown, its paragraphs kept"
@@ -997,6 +997,34 @@ def test_a_to_do_waits_at_the_top_until_a_later_record_clears_it(tmp_path: Path)
     assert "Review devops #3" not in top and "Post the first #coding message" not in top
     listed = text_of(sections_of(page)["01"])
     assert "Review devops #3 to do · done · cleared in turn 02" in listed and "replaced by A3 in turn 02" in listed
+
+
+def test_what_was_answered_is_listed_newest_first_with_its_answer_and_its_whole_card(tmp_path: Path) -> None:
+    """answered-questions-stay-browsable: each item that waits no longer has a row under what waits, folded with
+    their count, the one asked last first, with its tag, its headline and its answer: an option's words and the note,
+    the user's own words, or the item that replaced it, a link there. Its card is the one it was asked with, every
+    option, its recap and its links, the option picked marked. One still waiting shows no row among them."""
+    ask = lambda tag, more="": (f"- [{tag}] **What about {tag}?** its detail\n  - (a) One way\n    - Gives: speed\n    - Costs: care\n"
+                                f"  - (b) Another way\n{more}")
+    directory, transcript = write_session(tmp_path / SESSIONS / DRAWN, [{"asks": [], "answered": {}, "superseded": {}}] * 2)
+    leans = "  - Recap: what it leans on\n  - [The drawing](agent/show/q1.html): both ways\n"
+    (directory / "turns" / "01.md").write_text("---\ndate: 2026-10-23\n---\n\n# Asked\n\n## Questions\n\n" + ask("Q1", leans) + ask("Q2") + ask("Q3")
+                                               + "\n## To do\n\n- [A1] **Send it** to them\n")
+    (directory / "turns" / "02.md").write_text(
+        "---\ndate: 2026-10-23\nanswered:\n  Q1: b, but later\n  A1: sent on Monday\nsuperseded:\n  Q2: Q4\n---\n\n# Again\n\n## Questions\n\n" + ask("Q4"))
+    write_transcript(transcript, ["Go", "And on", "Q3: neither, wait"])
+    page = render_session(directory, transcript, now=NOW)
+    tasks = elements(page, QUESTIONS)[QUESTIONS]
+    listed = tasks[tasks.index('<details class="past-list"'):]
+    assert "<details class=\"past-list\"><summary" in listed and text_of(listed[:listed.index("</summary>")]) == "answered 4"
+    rows = [r for r in re.findall(r'<div class="t-row past".*?</div>', listed, re.S) if " hidden>" not in r]
+    assert [text_of(r) for r in rows] == ["Q3 What about Q3? neither, wait", "Q2 What about Q2? replaced by Q4",
+                                          "Q1 What about Q1? b · Another way, but later", "A1 Send it sent on Monday"]
+    assert 'href="#q4"' in rows[1]
+    card = elements(page, "q1")["q1"]
+    assert all(words in text_of(card) for words in ("One way speed care", "Another way", "what it leans on", "The drawing", "b, but later"))
+    assert re.findall(r'<tr data-option="(\w)" class="chosen">', card) == ["b"] and 'class="card question past"' in card
+    assert "past" not in elements(page, "q4")["q4"].split(">")[0], "a card still waiting takes an answer"
 
 
 def test_a_line_of_the_users_message_in_the_pages_form_settles_its_item(tmp_path: Path) -> None:
