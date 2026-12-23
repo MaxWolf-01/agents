@@ -480,6 +480,7 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
         environ["DISPATCH_PERMISSION_MODE"] = "skip"
         (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
     environ.pop("TMUX", None)  # the server of the pane pytest runs in, where the runner would signal its start
+    environ["TMUX_TMPDIR"] = str(tmp_path)  # a worker's own may be one the namespace the checks run in lacks
     if "DISPATCH_PLUGIN_DIR" not in env:
         environ["DISPATCH_PLUGIN_DIR"] = str(mx(tmp_path))
     for key, value in env.items():
@@ -1526,6 +1527,7 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     (config / "AGENTS.md").write_text("max's own rules\n")
     (config / "rules" / "10-max.md").write_text("max's own rule\n")
     (config / "plugins" / "decoy").mkdir(parents=True)
+    (config / "hooks.json").write_text('{"own": "max\'s own hook"}')
     (home / ".gemini" / "GEMINI.md").write_text("max's own rules\n")
     (home / ".gemini" / "AGENTS.md").write_text("max's own rules\n")
     (home / ".gemini" / "antigravity-cli").mkdir()
@@ -1543,7 +1545,7 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
            'echo "skills: $(cd "$HOME/.gemini/config/plugins/mx/skills" && ls */SKILL.md | paste -sd" ")"\n'
            'echo "host: $(sed -n 2p "$HOME/HOST.md")"\n'
            'echo "login: $(cat "$HOME/.gemini/antigravity-cli/login")"\n'
-           'cat "$HOME/.gemini/config/agents/dispatch-worker.md"\n')
+           'cat "$HOME/.gemini/config/agents/dispatch-worker.md" "$HOME/.gemini/config/hooks.json"\n')
 
     run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(plugin))
 
@@ -1551,7 +1553,7 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     lines = dict(line.split(": ", 1) for line in said.splitlines()[:7])
     assert "--dangerously-skip-permissions" in lines["args"] and "--agent dispatch-worker" in lines["args"], lines
     assert lines["gemini"] == "antigravity-cli config", lines
-    assert lines["config"] == "agents plugins" and lines["plugins"] == "mx", lines
+    assert lines["config"] == "agents hooks.json plugins" and lines["plugins"] == "mx", lines
     assert lines["skills"] == "testing/SKILL.md", lines
     assert (lines["host"], lines["login"]) == ("isolated: true", "the account"), lines
     rules = (SKILL.parent / "session-page" / "RULES.md").read_text()

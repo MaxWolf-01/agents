@@ -229,7 +229,9 @@ def test_a_session_that_takes_no_message_says_why(profile: Path, tmp_path: Path)
 @settings(deadline=None)  # an example reads the trust Claude Code recorded
 @given(prompt=st.text())
 def test_a_session_starts_with_permissions_bypassed_whatever_its_prompt_says(prompt: str) -> None:
-    opening = base_harness.interactive("board-fix", Path("/srv/ledger"), prompt, "claude-opus-5-6", "high")
+    with pytest.MonkeyPatch.context() as host:
+        host.setenv("HOME", "/nowhere")  # no HOST.md there says the host is isolated
+        opening = base_harness.interactive("board-fix", Path("/srv/ledger"), prompt, "claude-opus-5-6", "high")
     assert opening.argv == ["claude", "--permission-mode", "bypassPermissions", "--name", "board-fix",
                             "--model", "claude-opus-5-6", "--effort", "high", "--", prompt]
     assert opening.held == "instructions"

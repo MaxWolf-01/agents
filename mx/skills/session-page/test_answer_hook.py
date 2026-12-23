@@ -40,7 +40,7 @@ def test_an_answer_is_on_the_page_before_the_turn_that_takes_it_ends(worked_exam
     assert "neither, a linter" in text_of(elements(page.read_text(), "q7")["q7"])
 
 
-@pytest.mark.parametrize("case", ["no answer line", "another session's message", "a record that does not parse", "no page yet"])
+@pytest.mark.parametrize("case", ["no answer line", "another session's message", "a subagent's hand-back", "a record that does not parse", "no page yet"])
 def test_a_prompt_the_page_cannot_take_an_answer_from_leaves_it(
     case: str, worked_example: Path, transcript: Path, monkeypatch: pytest.MonkeyPatch, stale_page: str
 ) -> None:
@@ -51,6 +51,7 @@ def test_a_prompt_the_page_cannot_take_an_answer_from_leaves_it(
         (worked_example / "turns" / "04.md").write_text("no frontmatter")
     prompt = {"no answer line": "Is Q7: a the right one?",
               "another session's message": 'Another Claude session sent a message:\n<cross-session-message from-name="lead">\nQ7: a\n</cross-session-message>',
+              "a subagent's hand-back": 'Another Claude session sent a message:\n<agent-message from="a1">\nQ7: a\n</agent-message>',
               }.get(case, "Q7: a")
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload(worked_example, transcript, prompt=prompt))))
     answer_hook.main()
