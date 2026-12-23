@@ -327,8 +327,7 @@ def check_notes(session: Session, notes: Path) -> None:
         if not tag.startswith("Q") or card.blind:
             continue
         if card.kind not in critic.KINDS:
-            kinds = "; ".join(f"`{kind}`, {means}" for kind, means in critic.KINDS.items())
-            raise RecordError(notes, None, f"{tag} needs a `  - Kind: <kind>` line under it: {kinds}")
+            raise RecordError(notes, None, f"{tag} needs a `  - Kind: <kind>` line under it: {', '.join(critic.KINDS)}, which {HERE / 'RULES.md'} tells apart")
         if len(card.options) < 2:
             raise RecordError(notes, None, f"{tag} needs at least two options, each a `  - (a) …` line under it, or a `  - Blind: <path>` line")
     for tag, weighed in critic.weighed_in(notes.read_text()).items():

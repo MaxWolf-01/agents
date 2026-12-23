@@ -21,11 +21,7 @@ TIMEOUT_S = 15  # with model_call.GRACE_S, the 20 seconds a turn may wait for it
 ANSWERS = 5
 ARTEFACT_CHARS = 20_000  # of one artefact
 
-KINDS = {
-    "design": "how something is built, how far it goes or how it looks",
-    "permission": "a step already made or fully described",
-    "fact": "what only the user knows or has",
-}
+KINDS = ("design", "permission", "fact")  # of a question, which RULES.md tells apart
 HEADING = "## Answers a critic found missing"
 ITEM = re.compile(r"- (Q\d+), asked with ((?:\([a-z]\) ?)+)$")
 WEIGHED = "- Weighed:"
