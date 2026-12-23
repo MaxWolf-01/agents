@@ -175,7 +175,9 @@ let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, 
 const handles = new Set(rows.map((r) => r.dataset.handle))
 
 const items = () => rows.filter((r) => !state.sent[r.dataset.handle])
-const past = () => pastRows.filter((r) => !handles.has(r.dataset.handle) || state.sent[r.dataset.handle])
+// an item sent as "wait what" was answered nowhere: it stays off the page until a turn says it again
+const answeredSince = (h) => !!state.sent[h] && (state.said[h] || {}).act !== WAIT
+const past = () => pastRows.filter((r) => !handles.has(r.dataset.handle) || answeredSince(r.dataset.handle))
 // what the keys step through: what waits, then what was answered; `at` counts in it
 const stops = () => [...items(), ...past()]
 const stopOf = (card) => stops().findIndex((r) => r.dataset.card === card)
@@ -258,8 +260,8 @@ window.waitingChanged = () => {
     if (!r.ok || asked !== changes) return
     const typed = noting !== null ? st(noting).note : null, row = current()
     adopt(r.staged || { staged: {}, seen: [], sent: {} })
-    // an open card stays open where the other browser sent its item, read-only from then on
-    if (row) at = open && row.dataset.card ? stopOf(row.dataset.card) : Math.min(at, items().length - 1)
+    // an open card stays open where the other browser sent its item, read-only from then on, and an answered row keeps the keys
+    if (row) at = isPast(row) || (open && row.dataset.card) ? stopOf(row.dataset.card) : Math.min(at, items().length - 1)
     if (noting !== null) {
       const { note: _, ...kept } = st(noting)
       const s = typed ? { ...kept, note: typed } : kept
@@ -333,13 +335,13 @@ const drawRow = (row, n) => {
 }
 // an answered item's row; one sent since the render shows what was sent, on its row and its card
 const drawPast = (row, n) => {
-  const h = row.dataset.handle, sent = state.sent[h]
+  const h = row.dataset.handle, sent = answeredSince(h)
   row.hidden = handles.has(h) && !sent
   row.classList.toggle("at", n >= 0 && n === at)
   if (!handles.has(h)) return
   const s = state.said[h] || {}, c = cardOf(row), said = [picked(row, s) || s.act, s.note].filter(Boolean).join(", ")
   row.querySelector(".t-said").textContent = said
-  c.classList.toggle("past", !!sent)
+  c.classList.toggle("past", sent)
   c.querySelector(".outcome").textContent = sent ? `sent${said && `: ${said}`}` : ""
   if (sent) c.querySelectorAll("tr[data-option]").forEach((tr) => tr.classList.toggle("chosen", tr.dataset.option === s.pick))
 }

@@ -33,7 +33,7 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from session_checks import (
-    DRAWN, SESSION, TURN_ANCHOR, anchors, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
+    DRAWN, SESSION, TURN_ANCHOR, anchors, answered_rows, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
     ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, STEPS_VARIABLE, Turn, View, account, account_name, block,
@@ -250,7 +250,8 @@ def test_a_ticket_question_put_to_the_user_waits_at_the_top_until_its_ticket_rec
     top = waiting_and_cards(render_session(directory, transcript, now=NOW))
     assert "Sync on every commit, or on a timer?" in text_of(top) and "A timer batches" in text_of(top)
     links = [attrs for attrs, text in anchors(top) if text == f"{TWO_MAIN} D5"]
-    assert len(links) == 2, "the handle links from its row and from its card"
+    assert len(links) == 3, "the handle links from its row, from the hidden one it takes once answered and from its card"
+    assert answered_rows(top) == []
     for link in links:
         assert link["href"] == (tmp_path / "agent" / "tickets" / f"{TWO_MAIN}.md").as_uri()
         assert link["title"].startswith(f"{TWO_MAIN} D5 · Sync on every commit, or on a timer?")
@@ -260,13 +261,17 @@ def test_a_ticket_question_put_to_the_user_waits_at_the_top_until_its_ticket_rec
     assert waiting(view_of(directory, transcript)) == ["Q1"]
     turn = text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
     assert "on every commit." in turn and "ruled 2026-10-24" in turn
+    row = lambda: [text_of(r) for r in answered_rows(render_session(directory, transcript, now=NOW))]
+    assert row() == [f"D5 {TWO_MAIN} D5 Sync on every commit, or on a timer? on every commit."]
 
     ticket.write_text(TICKET.replace("status: review", "status: done"))
     assert waiting(view_of(directory, transcript)) == ["Q1"]
+    assert row() == [f"D5 {TWO_MAIN} D5 Sync on every commit, or on a timer? its ticket is done with it unruled"]
     assert "is done with it unruled" in text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
 
     ticket.unlink()
     assert waiting(view_of(directory, transcript)) == ["Q1"]
+    assert row() == [f"D5 {TWO_MAIN} D5 no longer a question of its ticket"]
     assert "no longer a question of its ticket" in text_of(sections_of(render_session(directory, transcript, now=NOW))["01"])
 
 
@@ -1011,19 +1016,19 @@ def test_what_was_answered_is_listed_newest_first_with_its_answer_and_its_whole_
     (directory / "turns" / "01.md").write_text("---\ndate: 2026-10-23\n---\n\n# Asked\n\n## Questions\n\n" + ask("Q1", leans) + ask("Q2") + ask("Q3")
                                                + "\n## To do\n\n- [A1] **Send it** to them\n")
     (directory / "turns" / "02.md").write_text(
-        "---\ndate: 2026-10-23\nanswered:\n  Q1: b, but later\n  A1: sent on Monday\nsuperseded:\n  Q2: Q4\n---\n\n# Again\n\n## Questions\n\n" + ask("Q4"))
-    write_transcript(transcript, ["Go", "And on", "Q3: neither, wait"])
+        "---\ndate: 2026-10-23\nanswered:\n  Q1: b, but later\n  A1: sent on Monday\nsuperseded:\n  Q2: Q4\n---\n\n# Again\n\n## Questions\n\n" + ask("Q4") + ask("Q5"))
+    write_transcript(transcript, ["Go", "And on", "Q3: neither, wait\nQ5: a"])
     page = render_session(directory, transcript, now=NOW)
     tasks = elements(page, QUESTIONS)[QUESTIONS]
     listed = tasks[tasks.index('<details class="past-list"'):]
-    assert "<details class=\"past-list\"><summary" in listed and text_of(listed[:listed.index("</summary>")]) == "answered 4"
-    rows = [r for r in re.findall(r'<div class="t-row past".*?</div>', listed, re.S) if " hidden>" not in r]
-    assert [text_of(r) for r in rows] == ["Q3 What about Q3? neither, wait", "Q2 What about Q2? replaced by Q4",
+    assert not re.search(r"\sopen\b", listed[:listed.index(">")]) and text_of(listed[:listed.index("</summary>")]) == "answered 5"
+    rows = answered_rows(page)
+    assert [text_of(r) for r in rows] == ["Q5 What about Q5? a · One way", "Q3 What about Q3? neither, wait", "Q2 What about Q2? replaced by Q4",
                                           "Q1 What about Q1? b · Another way, but later", "A1 Send it sent on Monday"]
-    assert 'href="#q4"' in rows[1]
+    assert 'href="#q4"' in rows[2]
     card = elements(page, "q1")["q1"]
     assert all(words in text_of(card) for words in ("One way speed care", "Another way", "what it leans on", "The drawing", "b, but later"))
-    assert re.findall(r'<tr data-option="(\w)" class="chosen">', card) == ["b"] and 'class="card question past"' in card
+    assert re.findall(r'<tr data-option="(\w)" class="chosen">', card) == ["b"]
     assert "past" not in elements(page, "q4")["q4"].split(">")[0], "a card still waiting takes an answer"
 
 
@@ -1075,6 +1080,7 @@ def test_a_question_leaves_the_top_once_the_plan_step_naming_it_is_done(tmp_path
     page = render_session(directory, transcript, now=NOW)
     assert "settled by the plan: Force-pushed #4 and #5" in text_of(sections_of(page)["01"])
     assert "settled by the plan: Posted it" in text_of(sections_of(page)["02"])
+    assert "Q1 Force-push devops #4 and #5 now? settled by the plan: Force-pushed #4 and #5" in [text_of(r) for r in answered_rows(page)]
 
 
 def test_a_bare_tag_of_the_sessions_own_links_its_item_with_a_preview(tmp_path: Path) -> None:

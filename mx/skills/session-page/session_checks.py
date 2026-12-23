@@ -212,6 +212,11 @@ def turns_on(page: str) -> dict[str, str]:
     return {anchor: text_of(turn) for anchor, turn in elements(page, TURN_ANCHOR).items()}
 
 
+def answered_rows(page: str) -> list[str]:
+    """The rows the page lists as answered, the ones an item still waiting keeps hidden left out."""
+    return [row for tag, row in re.findall(r'<div ([^>]*\bclass="t-row past"[^>]*)>(.*?)</div>', page, re.S) if not re.search(r"\shidden\b", tag)]
+
+
 def view_of(directory: Path, transcript: Path) -> View:
     """The page `render_session` renders for the session, as the values it formats."""
     return view(read_session(directory, transcript))

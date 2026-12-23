@@ -545,6 +545,11 @@ with sync_playwright() as pw:
                     inner.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
                     out["past"].append(inner.evaluate(PAST))
                 out["batch"] = inner.evaluate("window.waitingBatch()")
+                if args.get("elsewhere_after"):
+                    page.evaluate("(d) => { window.kept = {...window.saved.at(-1), ...d}; window.restaged = false }", args["elsewhere_after"])
+                    inner.evaluate("window.waitingChanged()")
+                    page.wait_for_function("window.restaged", timeout=10000)
+                    out["told_after"] = inner.evaluate(PAST)
             if args.get("elsewhere"):
                 # what the hub tab does when another browser changes the staging: the kept doc moves, and the page is told
                 told = lambda doc: (page.evaluate("(d) => { window.kept = d; window.restaged = false }", doc),
@@ -1361,6 +1366,14 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
     assert (waits["card"], waits["readOnly"]) == (led["card"], led["readOnly"]) == ("a2", False), (waits, led)
 
 
+def test_a_change_in_another_browser_leaves_the_keys_on_the_answered_row_they_were_on(waiting_page: Path) -> None:
+    """The next letter would otherwise stage an answer on an item that waits, which the reader was not on."""
+    seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "seen": [], "sent": {}}), send=True,
+                 keys=["]", "a", "r"], then=["]", "]", "]"], elsewhere_after={"staged": {"A1": {"act": "done"}}})
+    assert seen["past"][-1]["at"] == "Q1" and seen["past"][-1]["atPast"], seen["past"]
+    assert seen["told_after"]["at"] == "Q1" and seen["told_after"]["atPast"], seen["told_after"]
+
+
 def test_w_sends_wait_what_for_a_question_a_to_do_and_an_artefact(waiting_page: Path) -> None:
     """session-page-wait-what-key#P1 at the page's seam with the hub tab: w stages `wait what` on the item in focus, in
     place of a pick or a seen mark, which in turn take it back; a second w takes it back too, and so does u. The open
@@ -1379,6 +1392,7 @@ def test_w_sends_wait_what_for_a_question_a_to_do_and_an_artefact(waiting_page: 
     assert texts == [("agent/show/lint/texts.html", *s) for s in ((True, False), (False, True), (True, False))], texts
     assert seen["typed"] == "Q1: wait what, the options read the same\nA1: wait what\nagent/show/lint/texts.html: wait what\n\nand go"
     assert seen["sent"] == "Q1: wait what, the options read the same\nagent/show/lint/texts.html: wait what\n\nand go on", seen["sent"]
+    assert seen["past"][0]["listed"] == [], "an item the user wants said again was answered nowhere"
 
 
 def test_a_change_staged_in_another_browser_shows_without_a_reload_and_leaves_a_note_being_typed(waiting_page: Path) -> None:

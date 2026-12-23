@@ -1257,7 +1257,7 @@ def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: t
 # ---- reading the transcript -------------------------------------------------
 
 # What Claude Code writes as a user entry or a queued command that the user never typed.
-NOT_SAID = re.compile(r"\s*(<(task-notification|agent-message|cross-session-message|local-command-\w+|system-reminder|bash-input|bash-stdout|bash-stderr)\b|\[Request interrupted by user)")
+NOT_SAID = re.compile(r"\s*(?:Another Claude session sent a message:\s*)?(<(task-notification|agent-message|cross-session-message|local-command-\w+|system-reminder|bash-input|bash-stdout|bash-stderr)\b|\[Request interrupted by user)")
 
 
 # How a prompt another session sent opens: the line Claude Code heads one with where it starts a
@@ -2161,7 +2161,7 @@ def past_row(item: Question | TicketQuestion | ToDo, out: Outcome | None) -> str
     anchor = card_anchor(item)
     options = f' data-options="{"".join(o.letter for o in item.options)}"' if isinstance(item, Question) else ""
     return (f'<div class="t-row past" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options}{"" if out else " hidden"}>'
-            f'<a class="qt v-num" href="#{anchor}">{item.tag}</a><span class="t-h">{strip_links(inline(item.headline))}</span>'
+            f'<a class="qt v-num" href="#{anchor}">{item.tag}</a><span class="t-h">{row_headline(item)}</span>'
             f'<span class="t-said">{out.glance if out else ""}</span></div>')
 
 
@@ -2196,13 +2196,20 @@ def item_row(handle: str, kind: str, card: str, tag: str, headline: str, picks: 
 
 def decide_row(turn: Turn, q: Question | TicketQuestion) -> str:
     if isinstance(q, TicketQuestion):
-        return item_row(q.handle, "decide", ticket_question_anchor(q), esc(q.tag), f"{ticket_link(q)} {strip_links(inline(q.headline))}", "")
+        return item_row(q.handle, "decide", ticket_question_anchor(q), esc(q.tag), row_headline(q), "")
     pills = "".join(f'<button type="button" class="pill" data-pick="{o.letter}" aria-keyshortcuts="{o.letter}"'
                     f'{tip(chr(10).join([strip_tags(inline(o.text))] + [f"{name}: {strip_tags(inline(getattr(o, key)))}" for key, name in (("leads", "Leads to"), ("gives", "Gives"), ("costs", "Costs")) if getattr(o, key)]))}>'
                     f'{o.letter}</button>' for o in q.options)
-    ticket = f" {for_ticket(q)}" if q.ticket else ""
-    return item_row(q.handle, "decide", q.tag.lower(), q.tag, strip_links(inline(q.headline)) + ticket, pills,
+    return item_row(q.handle, "decide", q.tag.lower(), q.tag, row_headline(q), pills,
                     f' data-options="{"".join(o.letter for o in q.options)}"')
+
+
+def row_headline(item: Question | TicketQuestion | ToDo) -> str:
+    """An item's headline on its row, with the ticket it was put to the user for."""
+    words = strip_links(inline(item.headline))
+    if isinstance(item, TicketQuestion):
+        return f"{ticket_link(item)} {words}" if item.named else words
+    return f"{words} {for_ticket(item)}" if isinstance(item, Question) and item.ticket else words
 
 
 def todo_row(turn: Turn, d: ToDo) -> str:
