@@ -7,7 +7,7 @@
 
 Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, says on stderr at once whether it is running or at which position it waits and behind what, says so again when its turn comes, and returns when the request has landed or been refused. A call that is killed gives up its place. `status` lists the queues without joining one.
 
-In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The check then runs in that worktree, on the exact tree the target would point at. A green check moves the target from that tip to the new commit. A check or build still running at --deadline is stopped, and killed where that does not end it, and its request is refused. Nothing a request runs can use the queues of its repo: any mq call made there, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
+In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The check then runs in that worktree, on the exact tree the target would point at. A green check moves the target from that tip to the new commit. A check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs can use the queues of its repo: any mq call made there, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
 
 Every checkout that has the target out follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
 
@@ -56,12 +56,13 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import IO, Annotated
+from typing import Annotated
 from urllib.parse import quote, unquote
 
 import tyro
@@ -73,9 +74,9 @@ EXIT = {"landed": 0, "refused": 1, "conflict": 3, "red": 4}
 TAIL = 30
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 GRACE = 30
-"""Seconds a stopped check or build has to end before it is killed. An mq it runs in another repo ends only once `move_branch.move` is done, and killed before that leaves that repo's checkouts behind their branch."""
+"""Seconds a stopped check or build has to end before it is killed. An mq it runs in another repo gets a part of them for its own check, and ends only once `move_branch.move` is done: killed before that, it leaves that repo's checkouts behind their branch."""
 RUNS_FOR = "MX_MQ_RUNS_FOR"
-"""In the environment of everything a request runs: the git directory of each repo whose queue waits for it, joined as PATH is."""
+"""In the environment of everything a request runs: the git directory of each repo whose queue waits for it, one a line."""
 
 
 @dataclass
@@ -237,7 +238,7 @@ def land(target: str, what: str, candidate: Candidate, check: str, deadline: int
     common = found.stdout.strip()
     if refusal := inside(common):
         raise Outcome("refused", target, reason=refusal)
-    os.environ[RUNS_FOR] = os.pathsep.join([common, *running_for()])
+    os.environ[RUNS_FOR] = "\n".join([common, *running_for()])
     with turn(Path(common) / "mq" / quote(target, safe=""), what, target) as note:
         scratch = Path(tempfile.mkdtemp(prefix="mq-"))
         tree = scratch / "tree"
@@ -388,39 +389,68 @@ def inside(common: str) -> str:
     """Why this call is refused, where a request in the same repo's queues runs it."""
     if common not in running_for():
         return ""
-    return f"what a request in {common} runs cannot use the queues there, one of which waits for it to end"
+    return f"what a request in {common} runs cannot use the queues there, one of which waits for it to end; {RUNS_FOR} in the environment says so, and what outlived that request may unset it"
 
 
 def running_for() -> list[str]:
-    return list(filter(None, os.environ.get(RUNS_FOR, "").split(os.pathsep)))
+    return list(filter(None, os.environ.get(RUNS_FOR, "").split("\n")))
 
 
 def failure(command: str, tree: Path, log: Path, deadline: int) -> str:
     """How the command failed, empty where it exits 0. It runs in a process group of its own, which goes with this process when it is stopped."""
-    alive, held = os.pipe()  # What the command starts inherits `held`, so `alive` reads to its end once all of it has ended.
-    with open(log, "wb") as out, open(alive), open(held) as held_here:
+    with open(log, "wb") as out:
         # Held back until the `try` that ends the command, since a signal before it would leave the command running.
         unheld = signal.pthread_sigmask(signal.SIG_BLOCK, move_branch.ENDINGS)
         process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
-                                   pass_fds=(held,), preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, unheld))
-        held_here.close()
+                                   preexec_fn=lambda: let_through(unheld))
         try:
             signal.pthread_sigmask(signal.SIG_SETMASK, unheld)
-            with open(os.pidfd_open(process.pid)) as ends:
-                if select.select([ends], [], [], deadline)[0]:
-                    return "failed" if process.wait() else ""
-            end(process, alive)
+            if ended(process.pid, deadline):
+                return "failed" if process.wait() else ""
+            end(process)
             return f"was still running after {deadline} s and was killed"
         except BaseException:
-            end(process, alive)
+            end(process)
             raise
 
 
-def end(process: subprocess.Popen[bytes], alive: IO[str]) -> None:
-    os.killpg(process.pid, signal.SIGTERM)
-    if not select.select([alive], [], [], GRACE)[0]:
+def let_through(mask: set[signal.Signals]) -> None:
+    """In the forked child: a signal that reached it too ends it, where this process's handler would raise in Popen."""
+    for ending in STOPS:
+        if signal.getsignal(ending) != signal.SIG_IGN:
+            signal.signal(ending, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+def end(process: subprocess.Popen[bytes]) -> None:
+    """Stops the command's process group, and kills what is left of it once the grace is over. Each mq further in has a smaller one, so it is done before the mq that runs it kills it."""
+    with suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+        until = time.monotonic() + GRACE / len(running_for())
+        while (left := until - time.monotonic()) > 0 and (pids := running(process.pid)):
+            ended(pids[0], left)
         os.killpg(process.pid, signal.SIGKILL)
     process.wait()
+
+
+def running(group: int) -> list[int]:
+    """The processes of the group that have not ended."""
+    pids = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with suppress(FileNotFoundError, ProcessLookupError):
+            # The command name sits in parentheses and may hold any byte; the state, the parent and the group follow it.
+            state, _, of = stat.read_bytes().rsplit(b")", 1)[1].split()[:3]
+            if int(of) == group and state != b"Z":
+                pids.append(int(stat.parent.name))
+    return pids
+
+
+def ended(pid: int, within: float) -> bool:
+    """Whether the process has ended, waiting up to that many seconds for it."""
+    ready = [pid]
+    with suppress(ProcessLookupError), open(os.pidfd_open(pid)) as process:
+        ready = select.select([process], [], [], max(0, within))[0]
+    return bool(ready)
 
 
 def tail(log: Path) -> str:

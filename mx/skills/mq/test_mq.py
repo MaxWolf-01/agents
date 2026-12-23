@@ -5,7 +5,9 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -33,7 +35,7 @@ def no_call_outlives_its_test():
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """A repo with master out, one commit on it, and its scratch worktrees made under the test's own directory."""
-    repo = tmp_path / "repo"
+    repo = tmp_path / "a:repo"  # a colon, which would split its path in a list joined as PATH is
     repo.mkdir()
     (tmp_path / "scratch").mkdir()
     git(repo, "init", "-q", "-b", "master")
@@ -474,13 +476,75 @@ def test_a_stopped_check_takes_the_request_it_made_in_another_repo_with_it(repo:
         assert git(one, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
-def test_a_command_that_ignores_being_stopped_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mq, "GRACE", 1)
+FINISHES = "import signal, sys; signal.signal(signal.SIGTERM, lambda *_: sys.exit((open('gate').close(), open('finished', 'w').close())[1])); open('ready', 'w').close(); signal.pause()"
+IGNORES = "import os, signal; os.closerange(3, 256); signal.signal(signal.SIGTERM, signal.SIG_IGN); open('ready', 'w').close(); open('never')"
+
+
+@pytest.mark.parametrize("command", [
+    "trap '' TERM; echo > ready; cat never",
+    f'exec {sys.executable} -c "{IGNORES}"',
+    f"""{sys.executable} -c 'import subprocess, sys; subprocess.run([sys.executable, "-c", sys.argv[1]])' "{IGNORES}\"""",
+], ids=["a shell", "a program that closed its descriptors", "a child of a program that ends"])
+def test_a_command_that_ignores_being_stopped_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    """The leak check fails this where any of it is left."""
+    monkeypatch.setenv(mq.RUNS_FOR, "a repo")
+    time_stands_in(tmp_path, monkeypatch, takes=1000)
+
+    assert mq.failure(command, tmp_path, tmp_path / "log", deadline=60) == "was still running after 60 s and was killed"
+
+
+@pytest.mark.parametrize(("queues", "finishes"), [("a repo", True), ("another\na repo", False)], ids=["the outer mq's", "an inner mq's"])
+def test_a_stopped_command_has_time_to_finish_and_one_an_inner_mq_runs_has_less(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queues: str, finishes: bool) -> None:
+    """What a stopped check may be finishing is another repo's move, or an inner mq that is ending its own check."""
+    monkeypatch.setenv(mq.RUNS_FOR, queues)
+    time_stands_in(tmp_path, monkeypatch, takes=20)
+
+    mq.failure(f'exec {sys.executable} -c "{FINISHES}"', tmp_path, tmp_path / "log", deadline=60)
+
+    assert (tmp_path / "finished").exists() == finishes
+
+
+SIGNALLED = """import os, signal, subprocess, sys, mq
+when, check = sys.argv[1:]
+hit = lambda: os.kill(os.getpid(), signal.SIGTERM)
+class Popen(subprocess.Popen):
+    def __init__(self, *args, preexec_fn=lambda: None, **rest):
+        self.check = "shell" in rest
+        hits = self.check and when == "as it is forked"
+        super().__init__(*args, preexec_fn=(lambda: (hit(), preexec_fn())) if hits else preexec_fn, **rest)
+        if hits or self.check and when == "as it has started":
+            hit()
+    def wait(self, timeout=None):
+        code = super().wait(timeout)
+        if self.check and when == "as it has ended":
+            hit()
+        return code
+subprocess.Popen = Popen
+sys.exit(mq.main(mq.Merge("feature", "master", check=check)))"""
+
+
+@pytest.mark.parametrize(("when", "check"), [("as it is forked", "exec cat {}"), ("as it has started", "exec cat {}"), ("as it has ended", "true")])
+def test_a_call_signalled_at_an_edge_of_its_check_ends_with_it(repo: Path, tmp_path: Path, when: str, check: str) -> None:
+    """The leak check fails this where the check is left running."""
+    branch(repo, "feature", "feature.txt")
+    before = git(repo, "rev-parse", "master")
     os.mkfifo(tmp_path / "never")
 
-    how = mq.failure(f"trap '' TERM; cat {tmp_path}/never", tmp_path, tmp_path / "log", deadline=1)
+    run = subprocess.run([sys.executable, "-c", SIGNALLED, when, check.format(tmp_path / "never")], cwd=repo,
+                         env={**env(repo), "PYTHONPATH": os.pathsep.join(filter(None, [str(SCRIPT.parent), os.environ.get("PYTHONPATH")]))},
+                         input="a merge\n", capture_output=True, text=True)
 
-    assert how == "was still running after 1 s and was killed"
+    assert run.returncode == 143, run.stderr
+    assert git(repo, "rev-parse", "master") == before
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_a_check_starts_with_no_signal_held_back(repo: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "grep SigBlk /proc/self/status; grep -q 'SigBlk:[[:space:]]*0*$' /proc/self/status")
+
+    assert run.returncode == 0, run.stderr
 
 
 def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> None:
@@ -491,6 +555,28 @@ def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> Non
 
     assert (run.returncode, git(repo, "rev-parse", "master")) == (1, before)
     assert "was still running after 1 s and was killed" in run.stderr
+
+
+def time_stands_in(where: Path, monkeypatch: pytest.MonkeyPatch, takes: float) -> None:
+    """The deadline is reached once the command says it is `ready`, and stopped, it is done after `takes` seconds, by which its `gate` opens. No time passes in between."""
+    for name in ("ready", "gate", "never"):
+        os.mkfifo(where / name)
+    now, waits, really_ended = [0.0], [], mq.ended
+
+    def ended(pid: int, within: float) -> bool:
+        waits.append(within)
+        if len(waits) == 1:
+            (where / "ready").read_text()
+            return False
+        if now[0] < takes:
+            now[0] += min(within, takes)
+            if now[0] < takes:
+                return False
+            (where / "gate").write_text("")
+        return really_ended(pid, 60)
+
+    monkeypatch.setattr(mq, "ended", ended)
+    monkeypatch.setattr(mq, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
 
 def queue(repo: Path, *args: str, message: str = "a merge\n") -> subprocess.CompletedProcess[str]:
