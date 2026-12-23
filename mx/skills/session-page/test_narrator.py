@@ -6,7 +6,7 @@
 
 The seam is `narrate`, over the worked example in `fixtures/` with notes for its next turn: the session directory and
 its transcript in, the record or the narrator's questions out. The model stands in at `narrator.answer`, the one call
-that reaches it; the last checks run that call against a `claude` on PATH. The oracle is
+that reaches it; the last checks run that call against a `claude` or an `agy` on PATH. The oracle is
 agent/tickets/a-narrator-writes-the-page-record.md, and the reader of the page (`session_page.read_turn`).
 """
 
@@ -347,7 +347,7 @@ def test_the_narrators_model_is_the_one_line_that_names_it(
     where = tmp_path / "model"
     where.mkdir()
     (where / "events").write_text("".join(json.dumps(e) + "\n" for e in events))
-    (where / program).write_text(f"#!/usr/bin/env bash\nprintf '%s\\0' \"$@\" > {where}/argv\ncat > {where}/stdin\ncat {where}/events\n")
+    (where / program).write_text(f"#!/usr/bin/env bash\nprintf '%s\\0' \"$@\" > {where}/argv\nprintf %s \"${{FORCE_PROMPT_CACHING_5M:-}}\" > {where}/cache\ncat > {where}/stdin\ncat {where}/events\n")
     (where / program).chmod(0o755)
     for name, value in {"PATH": f"{where}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path), "MODEL_RUNS_LOG": str(where / "runs.jsonl"),
                         "XDG_STATE_HOME": str(where / "state")}.items():
@@ -357,6 +357,7 @@ def test_the_narrators_model_is_the_one_line_that_names_it(
     argv = (where / "argv").read_text().split("\0")
     assert argv[argv.index("--model") + 1] == model_named and argv[argv.index("--effort") + 1] == narrator.EFFORT
     assert "the page" in (where / "stdin").read_text()
+    assert program != "claude" or (where / "cache").read_text() == "1", "the cache is written at the five-minute rate"
 
 
 def test_the_command_says_so_where_the_session_has_no_transcript(worked_example: Path) -> None:

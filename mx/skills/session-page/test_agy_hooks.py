@@ -197,6 +197,7 @@ def test_notes_nobody_narrated_send_a_turn_back_once(agy: Agy) -> None:
     agy.write(agy.directory / "notes" / "01.md", NOTES)
     agy.replied(".")
     said = agy.turn_ended()
+    assert said["terminationBehavior"] == "force_continue"
     agy.wrote("SYSTEM_MESSAGE", "SYSTEM_SDK", content=f"The following system message was injected by a PostInvocation hook:\n{told(said)}")
     agy.replied("The narrator is out of reach.")
     assert agy.turn_ended() == {}
