@@ -35,17 +35,6 @@ def about(home: Path, session: str) -> Path:
     return home / "agy-sessions" / f"{session}.json"
 
 
-def chosen(home: Path, session: str) -> Path:
-    """The `model` and `effort` of a session as its status line last gave them, which hears of a `/model` before any reply
-    runs on it."""
-    return home / "agy-models" / f"{session}.json"
-
-
-def names_effort(model: str, effort: str) -> bool:
-    """Whether a model's name says its effort, as in `Gemini Neon (Low)` and `gemini-4-neon-low`."""
-    return model.lower().endswith((f"({effort})", f"-{effort}"))
-
-
 def loaded_json(path: Path) -> dict:
     """Empty where there is no such file, or one a power loss left cut off."""
     try:

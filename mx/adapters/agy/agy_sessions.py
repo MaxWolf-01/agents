@@ -1,13 +1,15 @@
 """The Antigravity sessions on this host."""
 
 import contextlib
+import re
 import shlex
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 
-from agy import LOG, about, agy_directory, chosen, conversation_of, home, loaded_json, names_effort
+from agy import LOG, about, agy_directory, conversation_of, home, loaded_json
 from agy_transcript import transcript_of
-from base_harness import BackgroundSession, LiveSession, Session, flags
+from base_harness import BackgroundSession, LiveSession, Session, flags, statuses
 from looks import globbed, looked
 from transcripts import from_the_end
 
@@ -68,20 +70,25 @@ def summaries_read(column: str) -> list[tuple[str, str]] | None:
 
 
 def resume(session: str, picked: dict[str, str] = {}) -> str:
-    """On what is picked, else on the model and effort the session last ran on: agy resumes one on those of its own
-    settings. agy 1.6.2 refuses an effort beside a model whose name says one."""
+    """On what is picked, else on the model and effort the session last ran on: agy resumes one on those of its own settings.
+    agy 1.6.2 refuses an effort beside a model whose name says one."""
     on = picked if picked.get("model") or picked.get("effort") else picked | ran_on(session)
-    if names_effort(on.get("model", ""), on.get("effort", "")):
+    if effort_in(on.get("model", "")):
         on = on | {"effort": ""}
     return " ".join([f"agy --conversation {session}", *map(shlex.quote, flags(PICK_FLAGS, on))])
 
 
 def ran_on(session: str) -> dict[str, str]:
-    """The status line's word, else the last reply's: a session with no terminal has no status line. What is known of
-    neither is left out."""
-    looked(kept := chosen(home(), session))
-    if not (on := loaded_json(kept)) and (transcript := transcript_of(home(), session)):
-        model = next((line["model"] for line in from_the_end(transcript) if line.get("model")), "")
-        effort = model.rpartition("-")[2]
-        on = {"model": model, "effort": effort if effort in EFFORTS else ""}
-    return {k: v for k, v in on.items() if v}
+    """The later of the last reply's word and the status line's, which hears of a `/model` before any reply runs on it and never of a run in print mode."""
+    looked(kept := statuses() / f"{session}.json")
+    status, transcript = loaded_json(kept), transcript_of(home(), session)
+    reply = next((line for line in from_the_end(transcript) if line.get("model")), None) if transcript else None
+    last = reply if reply and datetime.fromisoformat(reply["created_at"]).timestamp() > status.get("at", 0) else status
+    model = last.get("model", "")
+    return {k: v for k, v in {"model": model, "effort": last.get("effort") or effort_in(model)}.items() if v}
+
+
+def effort_in(model: str) -> str:
+    """The effort a model's name says, as `Gemini Neon (Low)` and `gemini-4-neon-low` do; empty where it says none."""
+    last = re.split(r"[-(]", model.lower().rstrip(")"))[-1]
+    return last if last in EFFORTS else ""

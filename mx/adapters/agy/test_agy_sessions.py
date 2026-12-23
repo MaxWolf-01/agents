@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -431,31 +431,40 @@ def test_a_session_is_started_with_its_first_prompt_and_resumed_on_what_is_picke
     assert front_end.restore_line(FIRST, place, "/srv", ".gone.json") == f"cd /srv && agy --conversation {FIRST}"
 
 
-def test_a_session_resumes_on_the_model_its_replies_name(home: Path) -> None:
+def replied(transcript: Path, model: str, at: datetime) -> None:
+    with transcript.open("a") as lines:
+        lines.write(json.dumps({"step_index": 99, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                                "created_at": at.isoformat(), "model": model, "content": "fig"}) + "\n")
+
+
+def test_a_session_resumes_on_the_model_of_its_last_reply(home: Path) -> None:
     transcript = conversation(home, FIRST)
+    replied(transcript, "gemini-4-carbon-high", datetime(2026, 12, 19, tzinfo=UTC))
     agy = front_end.of(transcript)
-    assert agy.ran_with(transcript) == {"model": "gemini-4-neon-low", "effort": "low"}
-    on_low = f"agy --conversation {FIRST} --model gemini-4-neon-low"
+    assert agy.ran_with(transcript) == {"model": "gemini-4-carbon-high", "effort": "high"}
     [recorded] = base_harness.recorded_sessions(base_harness.recording_homes()[0])
     assert {recorded.resume, base_harness.resume_command(FIRST), front_end.resume_line(FIRST), front_end.restore_line(FIRST, recorded.home, ""),
-            agy.resumed(FIRST, recorded.home, agy.ran_with(transcript))} == {on_low}
+            agy.resumed(FIRST, recorded.home, agy.ran_with(transcript))} == {f"agy --conversation {FIRST} --model gemini-4-carbon-high"}
 
 
 def test_a_session_resumes_on_the_model_chosen_in_it_since_its_last_reply(home: Path, start: Callable[..., Agy]) -> None:
     transcript = conversation(home, FIRST)
     running = start()
     running.hook("PreInvocation")
-    running.status("idle", model=dict.fromkeys(("id", "display_name"), "Gemini Neon (Medium)") | {"effort": "medium"})
-    running.status("idle", model=dict.fromkeys(("id", "display_name"), "Gemini Carbon (High)") | {"effort": "high"})
-    running.hook("Stop", fullyIdle=True)
+    resumes = lambda: [s.resume for s in base_harness.live_sessions()]
+    running.status("idle", model={"display_name": "Gemini Neon", "effort": "medium"})
+    assert resumes() == [f"agy --conversation {FIRST} --model 'Gemini Neon' --effort medium"]
+    running.status("idle", model={"display_name": "Gemini Carbon (High)", "effort": "high"})
     on_carbon = f"agy --conversation {FIRST} --model 'Gemini Carbon (High)'"
-    assert [s.resume for s in base_harness.live_sessions()] == [on_carbon]
+    assert resumes() == [on_carbon]
     running.killed()
     agy, place = front_end.of(transcript), home / "state" / "mx"
     assert agy.ran_with(transcript) == {"model": "Gemini Carbon (High)", "effort": "high"}
     assert front_end.resume_line(FIRST) == front_end.restore_line(FIRST, place, str(home / "lamp")) == f"cd {home / 'lamp'} && {on_carbon}"
     assert agy.resumed(FIRST, place, {"mode": "plan"}) == f"{on_carbon} --mode plan"
     assert agy.resumed(FIRST, place, {"model": "gemini-4-neon", "effort": "low"}) == f"agy --conversation {FIRST} --model gemini-4-neon --effort low"
+    replied(transcript, "gemini-4-neon-medium", datetime.now(UTC) + timedelta(hours=1))  # in print mode, which has no status line
+    assert front_end.restore_line(FIRST, place, "") == f"agy --conversation {FIRST} --model gemini-4-neon-medium"
 
 
 def test_what_agy_has_none_of_is_shown_as_none_and_never_done(home: Path) -> None:

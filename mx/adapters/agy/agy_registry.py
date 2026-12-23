@@ -4,7 +4,7 @@
 # dependencies = []
 # ///
 """Keep the registry of running agy sessions (`agy.registry`), and what is known of each session once its process has
-ended (`agy.about`, `agy.chosen`), from what agy hands a hook or the status line on stdin.
+ended (`agy.about`), from what agy hands a hook or the status line on stdin.
 
 agy runs no hook when a turn is cancelled, when it asks for a permission, or when a session is resumed or left by
 `/clear`. The status line runs on each of those, so where it is set up it corrects what the last hook wrote.
@@ -36,7 +36,6 @@ def main() -> None:
     if "agent_state" in given:
         if session := given["conversation_id"]:  # none until the first prompt
             runs(pid, argv, session, AT_WORK.get(given["agent_state"]) or resting(bool(given.get("task_count"))))
-            keeps_model(session, given.get("model") or {})
         return
     event = agy.Event(given)
     if event.subagent or (shown := agy.open_in(pid)) and event.session not in shown:
@@ -55,12 +54,6 @@ def runs(pid: int, argv: list[str], session: str, state: State) -> None:
     before = agy.loaded_json(running)
     changed = before.get("changed", now) if same.items() <= before.items() else now
     write_whole(running, {**same, "interactive": not agy.prints(argv), "changed": changed, "updated": now})
-
-
-def keeps_model(session: str, model: dict) -> None:
-    on = {"model": model.get("display_name"), "effort": model.get("effort") or ""}
-    if on["model"] and agy.loaded_json(kept := agy.chosen(agy.home(), session)) != on:
-        write_whole(kept, on)
 
 
 def resting(tasks: bool) -> State:
