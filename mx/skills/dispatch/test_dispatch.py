@@ -3792,15 +3792,16 @@ def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path
     """A worker's `tmux kill-server` once took down its host's default server and every worker on it.
     The one here names no socket, and runs from the real runner's attempt; its own session, another
     worker's and the job it started where `job` is told to stay up, on the server the user attaches to.
+    Where a guard keeps the server up, the run's next attempt meets the sessions of the one before, hence `$$` in their names.
     Each server is killed once its pane runs: a pane still being forked has no terminal yet to be hung up with."""
     run(toy, "claim", "warm-preset")
     killed = toy.parent / "killed"
     env = really_run(
         toy, staged, harness,
         'tmux -S "$JOB_TMUX_SOCKET" new-session -d -s job-build "exec sleep 600"\n'
-        f'tmux new-session -d -s its-own "tmux wait-for -S up; exec sleep 600"; tmux wait-for up; server=$(tmux display-message -p "#{{pid}}")\n'
+        f'tmux new-session -d -s its-own-$$ "tmux wait-for -S up; exec sleep 600"; tmux wait-for up; server=$(tmux display-message -p "#{{pid}}")\n'
         f'tmux kill-server > "{killed}" 2>&1; echo $? >> "{killed}"; grep -qx 0 "{killed}" && tail -s 0.1 --pid="$server" -f /dev/null\n'
-        'tmux new-session -d -s left-behind "tmux wait-for -S up; exec sleep 600"; tmux wait-for up\n')
+        'tmux new-session -d -s left-behind-$$ "tmux wait-for -S up; exec sleep 600"; tmux wait-for up\n')
     subprocess.run(["tmux", "new-session", "-d", "-s", "another-worker", "exec sleep 600"], env=env, check=True)
     spawned = spawn(toy, staged, "warm-preset", "Work it.\n", env=env, model=MODELS[harness])
     assert spawned.returncode == 0, spawned.stderr
