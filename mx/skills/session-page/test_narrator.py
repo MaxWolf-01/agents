@@ -190,7 +190,7 @@ def test_a_narrator_that_asks_a_second_time_is_told_to_write(
 # ---- the critic ---------------------------------------------------------------
 
 DESIGN = NOTES.replace("Kind: permission", "Kind: design").replace(
-    "  - Ticket", "  - show/banks.html: both, drawn\n  - show/banks.png: the first, as a picture\n  - Ticket")
+    "  - Ticket", "  - show/banks.html: both, drawn\n  - show/banks.png: the first, as a picture\n  - show/ledger.md: what the ledger holds\n  - Ticket")
 MISSING = "- Merge the banks into one\n  file.\n- Do not ask: nothing imports it.\n- Three.\n- Four.\n- Five.\n- Six."
 WEIGHED = "took the merge as (a); (b) keep it went, since nothing imports it"
 
@@ -225,13 +225,14 @@ def test_a_critic_reads_the_question_and_its_artefacts_alone_and_the_session_wei
     notes: Path, worked_example: Path, unrecorded: Path, models: Callable[..., dict[str, list[str]]], attended: Path,
 ) -> None:
     notes.write_text(DESIGN)
+    (worked_example / "show" / "ledger.md").write_text("Every entry since <2024>.\n")
     (worked_example / "show" / "banks.png").write_bytes(b"\x89PNG\xff")
     (worked_example / "show" / "banks.html").write_text("<style>p {}</style><p>Two banks, one ledger</p>")
     prompts = models()
     n = narrate(worked_example, unrecorded)
     [seen] = prompts["critic"]
     assert "whether the first bank goes" in seen and "(b) keep it: the import still reads it" in seen
-    assert "Two banks, one ledger" in seen and "p {}" not in seen and "PNG" not in seen
+    assert "Two banks, one ledger" in seen and "since <2024>" in seen and "p {}" not in seen and "PNG" not in seen
     assert "suite not run" not in seen and "ledger's second bank" not in seen, "nothing else of the notes or the session"
     assert n.how == "asked" and not n.record.exists()
     held = notes.read_text()
@@ -520,6 +521,18 @@ def test_the_command_says_what_to_do_with_a_critics_answers(
     assert done.returncode == 3, done.stderr
     assert "- Merge them." in done.stdout and critic.TO_WEIGH in done.stdout
     assert {json.loads(line)["site"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()} == {"narrator", "critic"}
+
+
+def test_a_model_run_that_never_ends_is_cut_off_and_its_reason_leaves_the_prompt_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reason reaches the session and its log."""
+    monkeypatch.undo()  # the stand-in for the model
+    hangs = tmp_path / "model-runs"
+    hangs.write_text("#!/usr/bin/env bash\nexec sleep 60\n")
+    hangs.chmod(0o755)
+    monkeypatch.setattr(model_call, "MODEL_RUNS", hangs)
+    monkeypatch.setattr(model_call, "GRACE_S", 0)
+    with pytest.raises(model_call.FAILED, match="^the critic's model was not ended within 0s$"):
+        model_call.answer("You are the critic.", "Which bank?", site="critic", effort="low", timeout_s=0)
 
 
 def test_the_command_says_so_where_the_session_has_no_transcript(worked_example: Path) -> None:
