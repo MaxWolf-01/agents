@@ -2,6 +2,7 @@
 hook as Claude Code calls it, a payload on stdin, and the oracle the file it leaves beside the page,
 read as the page reads it. Run: pytest test_live_hook.py"""
 
+import base64
 import io
 import json
 import subprocess
@@ -67,6 +68,17 @@ def test_a_turns_calls_show_as_they_start_and_as_they_come_back(directory: Path,
         {"tool_name": "Read", "tool_input": READ, "tool_use_id": "b", "tool_response": [{"type": "text", "text": "1→const a"}]},
     ])
     assert lines(directory) == [("ran", "Run the suite", "Exit code 2\n3 failed", True, True), ("read", "/repo/page.js", "1→const a", False, True)]
+
+
+def test_an_image_a_call_brought_back_is_a_file_beside_the_page(directory: Path, run: Callable[..., None]) -> None:
+    """The page loads the live file again every two seconds, so it names an image and never holds it."""
+    seen = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(b"a picture").decode()}}
+    run("UserPromptSubmit", prompt="go")
+    run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
+    run("PostToolBatch", tool_calls=[{"tool_name": "Read", "tool_input": READ, "tool_use_id": "b", "tool_response": [seen]}])
+    [image] = live(directory)["steps"][0]["images"]
+    assert (directory / image).read_bytes() == b"a picture"
+    assert seen["source"]["data"] not in (directory / LIVE).read_text()
 
 
 def test_a_prompt_before_the_turn_ended_keeps_its_calls(directory: Path, run: Callable[..., None]) -> None:

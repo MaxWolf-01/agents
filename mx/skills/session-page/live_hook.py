@@ -15,7 +15,8 @@ It runs on four events, each handing it its JSON on stdin:
   Stop. Each continues the turn under way, which the next render pairs with the same record, so
   its calls stay.
 - PreToolUse adds the call, with no result yet.
-- PostToolBatch gives each call of the batch its result, the text the model reads.
+- PostToolBatch gives each call of the batch its result, the text the model reads and the images
+  it sees, which are files beside the page (`steps.IMAGES`).
 - PostToolUseFailure marks the call failed.
 
 The Stop hook empties the file (`no_turn`) once the page holds the turn, and leaves it there: the
@@ -39,7 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from steps import Step, result_text, shown  # noqa: E402
+from steps import Step, images_of, keep_images, result_text, shown  # noqa: E402
 
 # Beside the page, as a script setting `window.liveCalls` to {"prompt", "steps"}, or to null with no
 # turn under way; `steps` is a list of `steps.shown`, each with its call's id.
@@ -99,7 +100,9 @@ def update(path: Path, hook: dict, now: datetime) -> None:
         call(hook)
     elif event == "PostToolBatch":
         for c in hook.get("tool_calls", []):
-            call(c).update(output=result_text(c.get("tool_response")), done=now.isoformat())
+            images = images_of(c.get("tool_response"))
+            keep_images(images, path.parent)
+            call(c).update(output=result_text(c.get("tool_response")), images=[image.path for image in images], done=now.isoformat())
     elif event == "PostToolUseFailure":
         step = call(hook)
         step.update(failed=True, done=step["done"] or now.isoformat(), output=step["output"] or str(hook.get("error", "")))

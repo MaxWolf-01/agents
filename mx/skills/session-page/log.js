@@ -6,7 +6,8 @@
 // the keys to the open log: j and k walk its steps, o and Enter open one, and Tab hands the keys
 // back to the turns. The steps live beside the
 // page in tool-calls.js, which the first opening loads, with the highlighter; until then the page
-// holds none of them. The turn under way's are in live-calls.js, which the live hook rewrites as
+// holds none of them. An image a result held is a file of its own, loaded as its step is opened.
+// The turn under way's are in live-calls.js, which the live hook rewrites as
 // each call starts and ends, and which the page loads again while it is in view: every POLL while a turn is under
 // way, every IDLE while none is. It runs after page.js
 // in the same page, and uses its `pane`, `blocks` and `typing`.
@@ -103,7 +104,8 @@
     else if (s.tool === "MultiEdit") (i.edits || []).forEach((e) => out.push(["old", e.old_string || "", lang, "del"], ["new", e.new_string || "", lang, "add"]))
     else if (s.tool === "Write") out.push(["request", i.content || "", lang, "add"])
     else if (s.tool !== "Read") out.push(["request", JSON.stringify(i, null, 2), "json", ""])
-    const result = s.output || ""
+    // where a result's images show, the lines standing in for them in its text do not
+    const result = s.images?.length ? s.output.split("\n").filter((line) => line !== "[image]").join("\n") : s.output || ""
     if (result) {
       const json = asJson(result)
       out.push(["result", json || (s.tool === "Read" ? unnumbered(result) : result), json ? "json" : s.tool === "Read" ? lang : "", s.failed ? "failed" : ""])
@@ -117,7 +119,10 @@
     return `<p class="path">${i.offset ? `from line ${i.offset}` : "from the top"}${i.limit ? ` · ${i.limit} lines` : ""}</p>`
   }
   const detail = (s, n) => where(s) + pieces(s).map(([label, code, lang, cls], k) =>
-    (label === "result" ? `<p class="label">${s.failed ? "error" : "result"}</p>` : "") + block(code, lang, cls, `${n}.${k}`)).join("")
+    (label === "result" ? `<p class="label">${s.failed ? "error" : "result"}</p>` : "") + block(code, lang, cls, `${n}.${k}`)).join("") + seen(s)
+  // the images a result holds, small, each a link to the whole one
+  const seen = (s) => (s.images || []).map((src) =>
+    `<a class="seen" href="${esc(src)}" target="_blank" rel="noopener" data-tip="open the whole image"><img src="${esc(src)}" alt="an image the model saw"></a>`).join("")
 
   // ---- the drawer
 

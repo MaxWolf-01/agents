@@ -17,11 +17,14 @@ checks what the reader sees of them and what the keys do. The page's remote font
 from copies kept on this machine (show/page_cache.py), so a run after the first touches no network.
 """
 
+import base64
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
+import zlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -644,6 +647,25 @@ with sync_playwright() as pw:
         out["clicked"] = page.evaluate(SHOWN)["open"]
         page.keyboard.press("l")
         out["closed_again"] = page.evaluate(SHOWN)["open"]
+    elif scenario == "log_image":
+        # an image a step's result held: what is loaded of it before its step opens, how it shows, and what a click on it opens
+        context, page = open_page(args["width"], 800)
+        asked = []
+        page.on("request", lambda r: asked.append(r.url))
+        if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
+            page.click("#view-toggle")
+        page.evaluate("document.getElementById('log-toggle').click()")
+        page.wait_for_function("document.querySelector('#log .log-steps')", timeout=10000)
+        out["loaded_closed"] = [url for url in asked if url.endswith(".png")]
+        page.click("#log .step:has([data-tip=read]) > button")
+        page.wait_for_function("document.querySelector('#log .detail img')?.naturalWidth", timeout=5000)
+        out["shown"] = page.evaluate('''() => { const img = document.querySelector("#log .detail img"), r = img.getBoundingClientRect(), log = document.getElementById("log").getBoundingClientRect()
+          return {whole: [img.naturalWidth, img.naturalHeight], height: r.height, inside: r.left >= log.left && r.right <= log.right,
+                  text: [...document.querySelectorAll("#log .detail pre")].map((p) => p.textContent)} }''')
+        with context.expect_page(timeout=5000) as tab:
+            page.click("#log .detail img")
+        tab.value.wait_for_load_state()
+        out["opened"] = tab.value.evaluate("(() => { const img = document.querySelector('img'); return [img.naturalWidth, img.naturalHeight] })()")
     elif scenario == "log_keys":
         # Tab hands the keys to the open log and back: the step they are on, which steps are open, the turn shown
         context, page = open_page(1280, 800)
@@ -1282,6 +1304,35 @@ def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple
     assert len(read["text"]) < len("".join(READ_LINES)) / 2
     assert seen["read_whole"] == len("".join(READ_LINES))
     assert (seen["escaped"], seen["clicked"], seen["closed_again"]) == (False, True, False)
+
+def png(width: int, height: int) -> bytes:
+    """A PNG of one colour."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = (b"\0" + bytes([170, 90, 60]) * width) * height
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+@pytest.mark.parametrize("width", (1400, 530))
+def test_an_image_the_model_saw_shows_small_in_the_log_and_opens_whole(
+    rendered: tuple[Path, Path], transcript: Path, tmp_path: Path, width: int
+) -> None:
+    """An image a tool result holds shows in its step, small and inside the log, in place of the line that stands in for it, and a
+    click opens it whole. Until its step is opened, none of it is loaded."""
+    page, _ = rendered
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(png(1600, 1000)).decode()}}
+    read = {"type": "tool_use", "id": "i", "name": "Read", "input": {"file_path": "/repo/shot.png"}}
+    spoken = tmp_path / "t.jsonl"
+    spoken.write_text(transcript.read_text() + "".join(json.dumps({"type": kind, "timestamp": "2026-09-23T01:21:00Z", "message": {"content": [block]}}) + "\n" for kind, block in (
+        ("assistant", read), ("user", {"type": "tool_result", "tool_use_id": "i", "content": [{"type": "text", "text": "the page"}, image]}))))
+    write_page(read_session(page.parent, spoken), datetime.now())
+    seen = probe(page, "log_image", width=width)
+    assert seen["loaded_closed"] == []
+    assert seen["shown"]["whole"] == [1600, 1000] and seen["shown"]["height"] < 250 and seen["shown"]["inside"], seen
+    assert seen["shown"]["text"] == ["the page"]
+    assert seen["opened"] == [1600, 1000]
+
 
 def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """With no turn picked, the open log shows the turn under way's calls, a running one's time
