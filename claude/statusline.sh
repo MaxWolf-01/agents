@@ -21,13 +21,19 @@ IFS=$'\x1f' read -r sid model effort dir tp ctx_pct ctx_tokens wk wk_reset < <(j
 ] | map(tostring) | join("\u001f")' <<<"$input")
 
 # Claude Code keeps these numbers nowhere else; the hub reads them from here. Failures stay silent.
+# It hands an idle session the limits of its last answer at every draw, and a cleared one may start on those of the session before it.
+# So `limits_at`, when the limits came, moves only on a change from the session's last kept input, and is null where nothing tells.
 save_input() {
   [ -n "$sid" ] || return
-  local dir=$HOME/.cache/claude-statusline tmp
+  local dir=$HOME/.cache/claude-statusline tmp last
   mkdir -p "$dir" || return
   tmp=$(mktemp "$dir/.tmp.XXXXXX") || return
-  if jq --arg cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" --argjson at "$now" \
-    '. + {config_dir: $cd, written_at: $at}' <<<"$input" >"$tmp"; then
+  last=$(jq -c . "$dir/$sid.json")
+  if jq --arg cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" --argjson at "$now" --argjson last "${last:-null}" '
+    def answer: [.rate_limits, .cost.total_api_duration_ms];
+    . + {config_dir: $cd, written_at: $at,
+         limits_at: (if $last == null or answer == ($last | answer) then $last.limits_at else $at end)}
+  ' <<<"$input" >"$tmp"; then
     mv -f "$tmp" "$dir/$sid.json"
   else
     rm -f "$tmp"
