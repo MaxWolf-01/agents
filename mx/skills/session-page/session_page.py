@@ -131,11 +131,13 @@ whether session.md is written yet.
 newest notes' record, and prints the record. It takes up to a minute, and up to three where a first
 draft does not parse.
 Where a note is unclear it writes no record: its questions are added to the notes and printed, and
-the next `narrate` writes the record from the notes as they then stand.
+the next `narrate` writes the record from the notes as they then stand. The same goes for what a
+critic, a model that reads one design question and its artefacts, finds missing from it; which
+design questions get one is a coin toss (`critic-report` compares the two halves).
 
 Exits 1, saying why, outside a Claude Code session, where the session has no directory yet and
 the working directory is in no project with an agent repo, or where `narrate` wrote no record; 3
-where the narrator asked.
+where the narrator or a critic came back to the agent.
 
 Examples:
 
@@ -164,7 +166,8 @@ def main() -> None:
 
 def narrate(directory: Path, session: str) -> int:
     """Have the newest notes narrated, say what came of it, and return the command's exit status."""
-    import narrator  # which imports this module
+    import critic  # both import this module
+    import narrator
 
     if (transcript := transcript_of(account(), session)) is None:
         print(f"no transcript of {session} under {account()}", file=sys.stderr)
@@ -176,8 +179,12 @@ def narrate(directory: Path, session: str) -> int:
         print(e, file=sys.stderr)
         return 1
     if n.how == "asked":
-        print(f"The narrator asks, under `{narrator.ASKED}` in {n.notes}:\n\n{n.text}\n\n"
-              "No record is written yet: `session-page narrate` writes it from the notes once they answer.")
+        print(f"No record is written yet. {n.notes} now ends on:\n\n{n.text}\n")
+        if critic.HEADING in n.text:
+            print(critic.TO_WEIGH)
+        if narrator.ASKED in n.text:
+            print("Answer each of the narrator's questions in the notes, indented under it.")
+        print("Then run `session-page narrate` again, which writes the record from the notes as they then stand.")
         return 3
     if n.how == "failed":
         print(f"No record: {n.why}", file=sys.stderr)
