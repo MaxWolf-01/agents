@@ -26,7 +26,7 @@ A go another session passes on counts once you have read his own line, where he 
 `with-secrets` holds max's API keys and tokens: when you need one, look there before asking him; it is rarely a blocker.
 A credential is used, never shown, and goes nowhere he has not made part of the work.
 A `sudo` runs in a `job` with `--tty` (`/mx:tmux`), where max approves or refuses it with a touch of his YubiKey; where no key is offered, it falls back to a password prompt in that pane.
-The touch of his key is his yes to a `sudo`: say with it which command, from which session, and why.
+Say with it which command, from which session, and why.
 
 What no check shows, by what the work touches:
 

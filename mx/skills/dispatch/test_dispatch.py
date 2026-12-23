@@ -3775,6 +3775,7 @@ def really_run(toy: Path, staged: Path, harness: str, stub: str) -> dict[str, st
         stub_file.write_text("#!/usr/bin/env bash\ncat > /dev/null\n"
                              "jq -r '.[].PreInvocation[]?.command' ~/.gemini/config/hooks.json | while read -r hook; do\n"
                              "  echo '{\"conversationId\": \"conv-new\", \"rootConversationId\": \"conv-new\"}' | sh -c \"$hook\"\n"
+                             "  echo '{\"conversationId\": \"a-subagents\", \"rootConversationId\": \"conv-new\"}' | sh -c \"$hook\"\n"
                              "done\n" + stub)
         stub_file.chmod(0o755)
         program.write_text(AGY.replace("STUB", str(stub_file)))

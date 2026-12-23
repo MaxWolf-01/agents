@@ -1251,7 +1251,7 @@ def settle(turns: list[Turn], messages: list[tuple[datetime, str]] = (), plan: t
 # ---- reading the transcript -------------------------------------------------
 
 # What Claude Code writes as a user entry or a queued command that the user never typed.
-NOT_SAID = re.compile(r"\s*(<(task-notification|agent-message|local-command-\w+|system-reminder|bash-input|bash-stdout|bash-stderr)\b|\[Request interrupted by user)")
+NOT_SAID = re.compile(r"\s*(<(task-notification|local-command-\w+|system-reminder|bash-input|bash-stdout|bash-stderr)\b|\[Request interrupted by user)")
 
 
 def started_in(entries: list[dict]) -> Path | None:

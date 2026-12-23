@@ -5,7 +5,7 @@ from pathlib import Path
 
 from transcripts import flat
 
-HOLDS = ("cross-session-message",)
+HOLDS = ("cross-session-message", "agent-message")
 
 # How a prompt another session or a subagent sent opens: under a line of Claude Code's where it starts a turn, bare
 # where it was queued mid-turn.
