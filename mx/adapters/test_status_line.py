@@ -5,6 +5,7 @@ The payloads are in the shape Claude Code 2.1.354 and agy 1.6.2 document them. C
 where a check is about one.
 """
 
+import itertools
 import json
 import os
 import re
@@ -170,12 +171,13 @@ def test_both_base_harnesses_sessions_are_kept_in_one_shape_and_reported_with_th
     [live] = base_harness.live_sessions()
     ours = live.status
     assert ours.pop("at") == pytest.approx(time.time(), abs=60)
+    assert (ours.pop("limits_at"), ours.pop("answered")) == (None, 0)
     assert ours == {"harness": "claude", "session": SESSION, "home": str(home / ".claude"), "account": "personal", "model": "Opus 5.6",
                     "effort": "high", "context": {"used": 42.5, "tokens": 85_000},
                     "limits": [{"id": "seven_day", "window": "week", "seconds": 7 * DAY, "used": 30, "resets_at": resets, "models": ""}]}
     line(agy(home, quota={"gemini-5h": {"remaining_fraction": 0.92, "reset_time": "2026-12-22T12:00:00Z"}}))
     theirs = live.status
-    assert theirs.keys() - {"at"} == ours.keys()
+    assert theirs.keys() - {"at", "limits_at", "answered"} == ours.keys()
     assert (theirs["harness"], theirs["home"], theirs["account"], theirs["context"]) == (
         "agy", str(home / "state" / "mx"), "", {"used": 14.24, "tokens": 84_239})
     assert theirs["limits"] == [{"id": "gemini-5h", "window": "5h", "seconds": 5 * HOUR, "used": 8, "resets_at": 1797940800, "models": "gemini"}]
@@ -185,6 +187,87 @@ def test_a_session_on_another_accounts_token_is_kept_under_that_account(home: Pa
     monkeypatch.setenv("CLAUDE_ACCOUNT", "work")
     line(claude(home))
     assert json.loads((base_harness.statuses() / f"{SESSION}.json").read_text())["account"] == "work"
+
+
+def claude_draws(home: Path, used: float | None, answers: int) -> dict:
+    """Claude Code hands on the limits of the session's last answer, and none before the first one it has had since it was
+    started or resumed."""
+    week = {"rate_limits": {"seven_day": {"used_percentage": used, "resets_at": RESETS_AT}}} if used is not None else {}
+    return claude(home, cost={"total_api_duration_ms": 1000 * answers}, **week)
+
+
+def agy_draws(home: Path, used: float | None, answers: int) -> dict:
+    """agy's countdown runs on between two draws of the same limits."""
+    left = {"remaining_fraction": 1 - (used or 0) / 100, "reset_time": "2027-01-15T08:00:00Z", "reset_in_seconds": next(COUNTDOWN)}
+    return agy(home, quota={"gemini-weekly": left} if used is not None else {})
+
+
+RESETS_AT, COUNTDOWN = 1_800_000_000, itertools.count(500_000, -1)
+Draws = Callable[[Path, float | None, int], dict]
+on_both = pytest.mark.parametrize("draws", [claude_draws, agy_draws])
+
+
+def kept_at(now: float, payload: dict) -> tuple[list[float], float | None]:
+    """The limits kept of a draw at `now`, as the share used of each, and when they came."""
+    base_harness.keep_status(*base_harness.read_status(payload), now)
+    kept = json.loads((base_harness.statuses() / f"{SESSION}.json").read_text())
+    assert kept["at"] == now
+    return [limit["used"] for limit in kept["limits"]], kept["limits_at"]
+
+
+@on_both
+def test_limits_are_as_old_as_the_answer_they_came_with(home: Path, draws: Draws) -> None:
+    assert kept_at(100, draws(home, None, 0)) == ([], None)
+    assert kept_at(200, draws(home, 84, 1)) == ([84], 200)
+    assert kept_at(300, draws(home, 84, 1)) == ([84], 200), "drawn again while idle"
+    assert kept_at(400, draws(home, 28, 2)) == ([28], 400), "lower limits"
+    assert kept_at(500, draws(home, 28, 2)) == ([28], 400)
+
+
+def test_an_answer_of_claude_codes_that_leaves_the_percentage_as_it_was_is_new(home: Path) -> None:
+    kept_at(100, claude_draws(home, None, 0))
+    kept_at(200, claude_draws(home, 84, 1))
+    assert kept_at(300, claude_draws(home, 84, 2)) == ([84], 300)
+
+
+@on_both
+def test_a_resumed_session_keeps_its_limits_until_its_next_answer(home: Path, draws: Draws) -> None:
+    kept_at(100, draws(home, None, 0))
+    kept_at(200, draws(home, 28, 3))
+    assert kept_at(300, draws(home, None, 0)) == ([28], 200)
+    assert kept_at(400, draws(home, None, 0)) == ([28], 200)
+    assert kept_at(500, draws(home, 29, 1)) == ([29], 500)
+
+
+def test_a_session_resumed_on_another_account_leaves_the_first_ones_limits_behind(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept_at(100, claude_draws(home, None, 0))
+    kept_at(200, claude_draws(home, 28, 3))
+    monkeypatch.setenv("CLAUDE_ACCOUNT", "work")
+    assert kept_at(300, claude_draws(home, None, 0)) == ([], None)
+
+
+@on_both
+def test_a_session_first_seen_with_limits_does_not_say_they_are_new(home: Path, draws: Draws) -> None:
+    assert kept_at(100, draws(home, 84, 1)) == ([84], None)
+    assert kept_at(200, draws(home, 84, 1)) == ([84], None)
+    assert kept_at(300, draws(home, 28, 2)) == ([28], 300)
+
+
+@on_both
+def test_a_status_kept_without_the_time_of_its_limits_says_nothing_until_the_next_answer(home: Path, draws: Draws) -> None:
+    kept_at(100, draws(home, 84, 1))
+    path = base_harness.statuses() / f"{SESSION}.json"
+    path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k not in ("limits_at", "answered")}))
+    assert kept_at(200, draws(home, 84, 1)) == ([84], None)
+    assert kept_at(300, draws(home, 85, 2)) == ([85], 300)
+
+
+def test_a_status_cut_off_by_a_power_cut_is_kept_anew(home: Path) -> None:
+    path = base_harness.statuses() / f"{SESSION}.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("")
+    assert len(rows(claude(home))) == 2
+    assert json.loads(path.read_text())["session"] == SESSION
 
 
 def test_a_session_whose_status_line_never_ran_reports_none(home: Path) -> None:

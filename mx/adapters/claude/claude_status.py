@@ -6,7 +6,7 @@ from base_harness import WEEK, Limit, Status
 from claude import home
 from transcripts import lasted
 
-HOLDS = ("rate_limits", "seven_day")
+HOLDS = ("rate_limits", "seven_day", "total_api_duration_ms")
 
 
 def status(payload: dict) -> Status:
@@ -18,4 +18,5 @@ def status(payload: dict) -> Status:
         lasted=lasted(Path(payload.get("transcript_path") or ""), "timestamp"),
         context_used=window.get("used_percentage") or 0, context_tokens=window.get("total_input_tokens") or 0,
         limits=(Limit("seven_day", "week", WEEK, week["used_percentage"], week.get("resets_at")),)
-        if week.get("used_percentage") is not None else ())
+        if week.get("used_percentage") is not None else (),
+        answered=(payload.get("cost") or {}).get("total_api_duration_ms") or 0)

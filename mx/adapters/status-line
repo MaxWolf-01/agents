@@ -31,11 +31,11 @@ END = "\033[0m"
 
 
 def main() -> None:
-    adapter, status = read_status(json.load(sys.stdin))
+    now, (adapter, status) = time.time(), read_status(json.load(sys.stdin))
     if status.session:
         with suppress(OSError):
-            keep_status(adapter, status)
-    print(f"{who(status)}\n{use(status, time.time())}")
+            keep_status(adapter, status, now)
+    print(f"{who(status)}\n{use(status, now)}")
 
 
 def who(status: Status) -> str:

@@ -2,7 +2,6 @@
 
 import json
 import os
-import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -40,6 +39,9 @@ class Status:
     context_used: float  # in percent
     context_tokens: int
     limits: tuple[Limit, ...]  # as they are drawn, those of the same models together
+    # A number that differs after each answer and stays at a redraw, where the base harness hands `limits` on from the
+    # session's last answer; None where it reads them apart from the answers, and only a change of theirs says they are new.
+    answered: float | None
 
 
 def statuses() -> Path:
@@ -54,25 +56,43 @@ def read_status(payload: dict) -> tuple[object, Status]:
     return adapter, adapter.status(payload)
 
 
-def keep_status(adapter, status: Status) -> None:
+def keep_status(adapter, status: Status, now: float) -> None:
     """Keep `status` as the session's last:
 
         {"harness": str, "session": str, "home": str, "account": str, "at": float, "model": str, "effort": str,
          "context": {"used": float, "tokens": int},
-         "limits": [{"id": str, "window": str, "seconds": int, "used": float, "resets_at": float|null, "models": str}]}
+         "limits": [{"id": str, "window": str, "seconds": int, "used": float, "resets_at": float|null, "models": str}],
+         "limits_at": float|null, "answered": float|null}
 
-    `account` is the one whose token the session runs on, empty where the base harness has no accounts, `at` when it was kept, and the rest is as `Status` and
-    `Limit` have it."""
+    `account` is the one whose token the session runs on, empty where the base harness has no accounts, `at` when it was
+    kept, `limits_at` when its limits came, null where nothing tells, and the rest is as `Status` and `Limit` have it.
+
+    A session resumed and not yet answered has no limits to hand over, so those it had stay, with their time. One first
+    seen with limits may have them from the session before it in the same process, so their time is not known."""
     path = statuses() / f"{status.session}.json"
     if not path.exists():
         for old in statuses().glob("*"):
-            if old.stat().st_mtime < time.time() - KEPT_FOR:
+            if old.stat().st_mtime < now - KEPT_FOR:
                 old.unlink(missing_ok=True)
-    write_whole(path, {
-        "harness": adapter.name, "session": status.session, "home": str(status.home),
-        "account": adapter.named_account() or adapter.account_of(status.home), "at": time.time(), "model": status.model, "effort": status.effort,
+    last = kept(path)
+    plan = {"harness": adapter.name, "home": str(status.home), "account": adapter.named_account() or adapter.account_of(status.home)}
+    limits, limits_at = [asdict(limit) for limit in status.limits], last.get("limits_at")
+    if not limits:
+        limits, limits_at = (last["limits"], limits_at) if plan.items() <= last.items() else ([], None)
+    elif last and (limits, status.answered) != (last["limits"], last.get("answered", status.answered)):
+        limits_at = now
+    write_whole(path, plan | {
+        "session": status.session, "at": now, "model": status.model, "effort": status.effort,
         "context": {"used": status.context_used, "tokens": status.context_tokens},
-        "limits": [asdict(limit) for limit in status.limits]})
+        "limits": limits, "limits_at": limits_at, "answered": status.answered})
+
+
+def kept(path: Path) -> dict:
+    """What was kept there; empty where nothing was, or where a power cut left the file cut off."""
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
 
 
 def write_whole(path: Path, entry: dict) -> None:
