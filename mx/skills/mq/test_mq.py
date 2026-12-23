@@ -49,19 +49,20 @@ def test_a_merge_lands_as_a_merge_commit_with_the_callers_message(repo: Path) ->
     assert git(repo, "rev-parse", "master^1", "master^2").split() == [before, tip]
     assert git(repo, "log", "-1", "--format=%B", "master") == "Feature lands\n\nTicket: feature"
     assert run.stdout.strip() == git(repo, "rev-parse", "master")
+    assert git(repo, "reflog", "-1", "--format=%gs", "master") == "mq: feature"
 
 
 def test_a_conflict_leaves_the_target_where_it_was_and_names_the_paths(repo: Path) -> None:
-    branch(repo, "feature", "base.txt")
-    before = write(repo, "base.txt", "master's own line\n")
+    branch(repo, "feature", "base file.txt")
+    before = write(repo, "base file.txt", "master's own line\n")
 
     run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
 
     assert run.returncode == 3
     assert git(repo, "rev-parse", "master") == before
     result = json.loads(run.stdout)
-    assert (result["outcome"], result["conflicts"], result["commit"]) == ("conflict", ["base.txt"], None)
-    assert "conflict" in run.stderr and "base.txt" in run.stderr
+    assert (result["outcome"], result["conflicts"], result["commit"]) == ("conflict", ["base file.txt"], None)
+    assert "conflict" in run.stderr and "base file.txt" in run.stderr
 
 
 def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(repo: Path) -> None:
@@ -237,6 +238,34 @@ def test_a_checkout_with_a_change_in_the_merges_way_stays_on_the_old_tip_untouch
     assert str(repo) in run.stderr and "base.txt" in run.stderr
 
 
+def test_a_call_through_a_git_alias_builds_and_checks_outside_the_checkout_it_was_made_in(repo: Path, tmp_path: Path) -> None:
+    """In a linked worktree git runs an alias with GIT_DIR set to that worktree's."""
+    branch(repo, "feature", "feature.txt")
+    git(repo, "worktree", "add", "-q", "-b", "dev", str(tmp_path / "linked"))
+    before = git(repo, "rev-parse", "dev")
+    git(repo, "config", "alias.land", f"!echo a merge | {SCRIPT} merge feature --into dev --check 'git config mq.seen >{tmp_path}/seen; false'")
+
+    run = subprocess.run(["git", "-c", "mq.seen=the callers", "land"], cwd=tmp_path / "linked", env=env(repo), capture_output=True, text=True)
+
+    assert run.returncode == 4, run.stderr
+    assert git(repo, "rev-parse", "dev") == before
+    assert (tmp_path / "seen").read_text() == "the callers\n", "the settings the call was made with still hold"
+    assert git(tmp_path / "linked", "status", "--porcelain", "--branch") == "## dev"
+
+
+def test_a_target_that_cannot_move_with_its_checkouts_refuses_the_request(repo: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    before = git(repo, "rev-parse", "master")
+    (repo / ".git/index").write_text("no index")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    assert (run.returncode, git(repo, "rev-parse", "master")) == (1, before)
+    result = json.loads(run.stdout)
+    assert result["outcome"] == "refused" and str(repo) in result["reason"]
+    assert "so master is unchanged" in run.stderr
+
+
 def test_another_sessions_merge_in_progress_in_the_shared_checkout_is_still_there_afterwards(repo: Path) -> None:
     theirs = branch(repo, "theirs", "theirs.txt")
     ours = branch(repo, "ours", "ours.txt")
@@ -302,7 +331,8 @@ def test_a_request_that_cannot_land_is_refused_with_the_reason(repo: Path, args:
     assert reason in run.stderr
 
 
-def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_worktree_with_it(repo: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_worktree_with_it(repo: Path, tmp_path: Path, stop: signal.Signals) -> None:
     branch(repo, "stopped", "stopped.txt")
     tip = branch(repo, "next", "next.txt")
     before = git(repo, "rev-parse", "master")
@@ -315,12 +345,41 @@ def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_wor
     waiting = start(repo, "merge", "next", "--into", "master", "--check", "true")
     until(waiting, "queued")
     with open(held) as held_open_by_the_check:
-        stopped.send_signal(signal.SIGTERM)
+        os.killpg(stopped.pid, stop)
         assert held_open_by_the_check.read() == "", "reads to its end once the check is gone"
 
-    assert (finish(stopped), finish(waiting)) == (143, 0)
+    assert (finish(stopped), finish(waiting)) == (128 + stop, 0)
     assert git(repo, "rev-parse", "master^1", "master^2").split() == [before, tip]
     assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert [path.name for path in (tmp_path / "scratch").glob("mq-*")] == []
+
+
+def test_a_caller_stopped_as_its_scratch_worktree_is_made_leaves_none(repo: Path, tmp_path: Path) -> None:
+    """Halfway through adding a worktree git creates its HEAD, and runs this hook."""
+    branch(repo, "feature", "feature.txt")
+    stops = repo / ".git/hooks/reference-transaction"
+    stops.parent.mkdir(exist_ok=True)
+    stops.write_text("#!/bin/sh\nkill -s TERM -- -$(ps -o pgid= -p $$ | tr -d ' ')\n")
+    stops.chmod(0o755)
+
+    stopped = start(repo, "merge", "feature", "--into", "master", "--check", "true")
+
+    assert finish(stopped) == 143
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert [path.name for path in (tmp_path / "scratch").glob("mq-*")] == []
+
+
+def test_a_call_under_nohup_lives_through_a_hangup(repo: Path) -> None:
+    tip = branch(repo, "feature", "feature.txt")
+    hangs_up = "kill -s HUP -- -$(ps -o pgid= -p $PPID | tr -d ' ')"
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        run = start(repo, "merge", "feature", "--into", "master", "--check", hangs_up)
+    finally:
+        signal.signal(signal.SIGHUP, before)
+
+    assert finish(run) == 0
+    assert git(repo, "rev-parse", "master^2") == tip
 
 
 def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) -> None:
@@ -350,9 +409,10 @@ def queue(repo: Path, *args: str, message: str = "a merge\n") -> subprocess.Comp
 
 
 def start(repo: Path, *args: str) -> subprocess.Popen[str]:
-    """A call left running, in a process group of its own: the script runs under `uv run`, so the group is the call."""
+    """A call left running, in a process group of its own: the script runs under `uv run`, so the group is the call.
+    A shell's background job, as a test run can be, passes SIGINT on ignored."""
     run = subprocess.Popen([str(SCRIPT), *args], cwd=repo, env=env(repo), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                           start_new_session=True)
+                           start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     STARTED.append(run)
     run.stdin.write("a merge\n")
     run.stdin.close()

@@ -64,11 +64,14 @@ harness_prepare() {
     ln -s "$view" "$config/plugins/mx"
     printf -- '---\nname: dispatch-worker\ndescription: Works one dispatched ticket, unattended.\nmainAgent: true\n---\n%s\n\n%s\n' \
         "$(cat "$prompt_file")" "$asking_rule" > "$config/agents/dispatch-worker.md"
+    jq -n --arg into "$here/$run_id.session" '{session: {PreInvocation: [{type: "command", timeout: 10,
+        command: "id=$(jq -r .rootConversationId) && echo \"$id\" > \($into | @sh)"}]}}' > "$config/hooks.json"
     # The lines of the model-runs log before this round's attempts, which say what it ran on.
     log_before=$(wc -l < "$MODEL_RUNS_LOG" 2> /dev/null || echo 0)
 }
 
-# agy picks a new conversation's id itself; harness_session reads it off the run.
+# agy picks a new conversation's id itself: the hook harness_prepare writes records it as the conversation starts,
+# and harness_session reads it off the run once an attempt has ended.
 harness_new_session() { :; }
 
 # A resumed conversation too takes its prompt on stdin, which is agy's only way in.

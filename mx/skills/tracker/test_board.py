@@ -82,7 +82,7 @@ TREE = "lamp-ui"  # a hyphen, so a slugged id and the raw slug can be told apart
 def ticket(
     path: Path, status: str, blocked_by: list[str] | None = None, parent: str | None = None,
     needs_user: bool = False, gh: list[str] | None = None, priority: int | None = 2,
-    size: str | None = "S", brief: str | None = None, name: str | None = None,
+    size: str | None = "S", brief: str | None = None, name: str | None = None, unseen: bool = False,
 ) -> None:
     """One ticket file the tracker's rules accept, at `path`; its slug is the file's stem."""
     lines = ["---", f"status: {status}"]
@@ -92,6 +92,8 @@ def ticket(
         lines.append(f"blocked-by: [{', '.join(blocked_by)}]")
     if needs_user:
         lines.append("needs-user: true")
+    if unseen:
+        lines.append("unseen: true")
     if gh:
         lines.append(f"gh: [{', '.join(gh)}]")
     if priority:
@@ -368,6 +370,17 @@ def test_the_board_groups_rows_by_state_needs_me_first_and_done_folded(tracker: 
     ]
     assert rows_in(seen, "needs") == {"built"}
     assert rows_in(seen, "proposed") == {"faster-suite", "loose-idea"}
+
+
+def test_a_build_that_landed_unseen_has_a_group_of_its_own_right_under_needs_me(tracker: Path) -> None:
+    ticket(tracker / "landed.md", "done", unseen=True)
+    ticket(tracker / "landing.md", "review", unseen=True)
+    seen = view_of(tracker)
+    assert [(g.state, g.label, g.folded) for g in seen.groups][:2] == [("needs", "needs me", False), ("unseen", "landed, not seen", False)]
+    assert rows_in(seen, "needs") == {"built", "landing"}, "marked before its merge, it waits on the user until it lands"
+    assert rows_in(seen, "unseen") == {"landed"} and rows_in(seen, "done") == {"first"}
+    (row,) = [r for g in seen.groups for r in g.rows if r.ticket.slug == "landed"]
+    assert board.mark(row, "asks").shows == "to look at"
 
 
 def test_the_page_writes_each_group_as_a_fold_of_its_own(tracker: Path) -> None:

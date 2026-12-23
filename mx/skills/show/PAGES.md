@@ -13,6 +13,10 @@ An HTML page as the artifact: side-by-side panels, an interactive figure, prose 
 
 **An interface, before or after it is built** ([`examples/cli-usage-scenarios-and-architecture.html`](examples/cli-usage-scenarios-and-architecture.html)), for a reader who judges the interface and trusts the code behind it. The interface is the commands themselves, highlighted, never a diagram of them. Usage scenarios come first, one per use case and grouped by actor: what the user types, then what their agents type, each with its output. Then the architecture: one component diagram that marks who starts each component and what it costs. Then the data layout, and a before and after table of the tools it replaces. Commands, output and comments are coloured apart. No code, and a line that says so where the output is made up.
 
+**A research finding** (`agent/show/agents-coordinate-on-a-shared-board/index.html` in the agents repo, which max called "so much easier than reading a report"), for a reader who has not seen the research note and knows none of its terms.
+A figure carries at most two paragraphs of text, ballpark: text past that gets a figure of its own or is cut.
+Each source is a link beside what it supports, the note's own among them.
+
 `examples/` holds pages max called good, each named for what it shows. Open the one nearest to the page at hand before building.
 
 ## Build

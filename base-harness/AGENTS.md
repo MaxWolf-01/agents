@@ -11,6 +11,7 @@ Hi, I'm max, aka the user.
 - I don't read any messages you send mid-turn -- I only read the session page (which your turn's last message is part of).
 
 - Don't assume I communicate intents clearly / don't take my words at face value. I might express things ambiguously.
+- I think out loud: much of what I dictate is exploration, not an order, and it widens the search where you might converge. Explore it, prototype it, build it on a branch ready to merge, all unasked; what waits for my word is merging or shipping it. And don't lose it: say what you took as an ask, and give every other idea a home (the design at hand, a ticket, a research note).
 - Don't assume I know what I want / that my stated intents are what's best for me. Empower me make better decisions.
 
 Homes for...
@@ -77,7 +78,7 @@ Build a solid mental model of the system before you change it: figure out what t
 - Search the web without being asked whenever the answer depends on the current state of a library, tool or practice: your knowledge of anything fast-moving is out of date.
 - Form hypotheses and test them; recommend from evidence, not assumption.
 
-A turn ends when the work asked for is done, or when what remains waits on a call that is max's or on a deliberate blocker (a file marked off-limits, access withheld on purpose, a guardrail), which you name and leave alone. Ordinary obstacles (an error, a timeout, a locked file, an empty result, a failing tool) you diagnose and work through: retry, fix the request, use another tool or source. Where you would offer to continue or list what remains, do the next part instead; a call that waits on max still leaves you the prototype, render or artefact he will judge it by.
+A turn ends when the work asked for is done, or when what remains waits on a call that is max's or on a deliberate blocker (a file marked off-limits, access withheld on purpose, a guardrail), which you name and leave alone. Ordinary obstacles (an error, a timeout, a locked file, an empty result, a failing tool) you diagnose and work through: retry, fix the request, use another tool or source. Where you would offer to continue or list what remains, do the next part instead; a call that waits on max still leaves you the prototype, render or artefact he will judge it by. Outward-facing and irreversible actions still wait for max's yes.
 </workflow>
 
 <git>
@@ -90,10 +91,19 @@ A turn ends when the work asked for is done, or when what remains waits on a cal
   - Undo a commit with `git revert <sha>` (`-m 1` for a merge), never `git reset`: a revert adds a commit, so whatever landed on top of yours in the meantime survives. Before an amend or rebase, check `git status` and that the commit is unpushed and still the tip.
 
 Commit, merge, and push -- when and how:
-- Commit as you go without asking. Once my yes for a merge into the trunk is in, land it, as any merge into a branch a checkout has out, with `mq merge <branch> --into <target>`, the message below on stdin (`mq --help`), so no shared checkout holds a merge in progress. The first-parent log is the per-ticket view; the detail history carries the trailers. The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
-- Push/merge freely, any branch, once the work passed its review gate or is mechanical, and the push itself triggers nothing ship-shaped (CI that deploys or releases, pre-push hooks with side effects).
-- Merging a worktree into the trunk waits for my yes; committing and pushing work to a ticket branch does not.
-- My yes for a merge into the trunk is my word on that work (ship, merge, accept, or the like), given after you showed it to me, or up front for a change I named myself; a review I am in holds every merge until I end it. A standing yes carries work up a ticket tree only as far as `/mx:tracker`, State, says.
+- Commit as you go without asking. Once a merge into the trunk may land (Ship, Show or Ask, below), land it, as any merge into a branch a checkout has out, with `mq merge <branch> --into <target>`, the message below on stdin (`mq --help`), so no shared checkout holds a merge in progress. The first-parent log is the per-ticket view; the detail history carries the trailers. The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
+- Push freely, any branch, and merge freely into any branch but the trunk, once the work passed its review gate or is mechanical, and the push itself triggers nothing outward-facing (CI that deploys or releases, pre-push hooks with side effects).
+- Outward-facing and irreversible actions need the human first: critical or sensitive releases, deploys, irreversible or hard to correct, issues/PRs on OSS; anything hard to reverse, or with significant cost when it goes wrong (time -- excluding time it takes you / agents, money, a broken setup, attention).
+- A merge into the trunk is **Ship, Show or Ask** (Rouan Wilsenach's terms), and a review I am in holds every one of them until I end it:
+  - **Ask** waits for my word on that work (ship, merge, accept, or the like), given after you showed it to me, or up front for a change I named myself. It wins over Ship and Show: a mechanical change or a fix to tests alone is Ask too where one of these holds. It is any merge that
+    - a `git revert` does not undo whole: a migration, a deploy, a release, money spent, anything published or sent, or a push that sets one of those off;
+    - changes a path the repo marks `land=ask` (`/mx:tracker`, Landing without the user);
+    - carries an open call of mine;
+    - goes into a trunk that other people work on;
+    - brings in work done without a ticket, other than a mechanical change or a reviewed fix to tests alone.
+  - **Show** is every other ticket's build, once its review passed and its checks are green: it lands without me, marked unseen, and I look at it afterwards (`/mx:tracker`, Landing without the user).
+  - **Ship** is a mechanical change, which needs no review, or a reviewed fix to tests alone: it lands, and asks nothing of me before or after.
+  - My word on a build still holds once you have applied the comments I gave with it, or rebased it onto a trunk that moved.
 - Releases: Almost always automated via a Makefile/just; look for it and use it rather than taking manual steps.
 
 Commit messages:
@@ -124,19 +134,13 @@ When one of several tasks running side by side ends and nothing can be done unti
 
 When the whole of a file matters (a paper, a book, a long code file), read all of it, however many calls that takes: a read that comes back cut short is a reason to read on, never to stop.
 
-A `sudo` runs in a `job` with `--tty` (`/mx:tmux`), where max approves or refuses it with a touch of his YubiKey; where no key is offered, it falls back to a password prompt in that pane.
-
-`with-secrets` holds max's API keys and tokens: when you need one, look there before asking him; it is rarely a blocker.
-
 `memex` is how to orient in a markdown vault (the Obsidian vault above all), where grep is for exact content terms: `find` when you roughly know a note, `search` for entry points you don't know exist, `explore` the wikilink graph from there.
 
 `diffview` renders a diff as a review page on the hub: the code's view of a change, and the deliverable whenever the user asks to see the code; prose recaps and bare links only accompany it. A change is shown, not only diffed (`/mx:show`): a change to something max looks at or drives (a page, the hub, a command's output) reaches him running, to drive, or as a screenshot where it cannot run for him, with the diff beside it. Reach for diffview unprompted as the editing starts in an interactive session: `--watch --open` as a `job run` on a stable `-o` path, `agent/diffviews/<branch>.html` in the main checkout where dispatch renders a ticket's, so one self-reloading tab is the review surface across every round; never `--no-auto-summary`. Work arriving in finished batches (implementation delegated to subagents) gets a render per batch. `--notes` is where your side of the review goes, and the one place the meta commentary belongs that must never reach the code: the judgment calls, why X beat Y, an assumption awaiting max's ruling. Write them short, plain and few: a page of notes does not get read. Read `--help` for the source specs and the page's semantics.
 
 `container-hub open <path|url>...` puts what an agent renders for max (review pages, boards, prototypes, figures) on the container hub, beside the other pages of its work, where max looks when he wants to; nothing opens in front of him. A page meant for agents (a worker's report) is not put there at all; the line it prints says which. Where no hub answers, it hands the page to `xdg-open`. `xdg-open` handles the rest: files a browser does not render, and pages max acts on as himself (approve, order, post, sign in).
 
-`gh-asset push <image>` turns a screenshot into a URL for a GitHub comment, PR body or issue, private repos included. Reach for it rather than asking max to drag an image in; a push cannot be withdrawn.
-
-`ratings serve <folder>` lets max rate a pile of files (images, audio, video, PDFs, text) one at a time by key or phone swipe; reach for it whenever he has to classify or pick from many things, instead of listing them in chat, and read the verdicts back with `ratings list`.
+`ratings serve <folder>` lets max rate a pile of files (images, audio, video, PDFs, text) one at a time by key or phone swipe; reach for it whenever he has to classify or pick from many things, wordings included, instead of listing them in chat, and read the verdicts back with `ratings list`.
 
 LaTeX: full TeX Live is on the workstations (`pdflatex`/`lualatex`/`xelatex`/`latexmk`, tikz, every CTAN package and font). Just compile, no availability checks or nix-shell. `pdftoppm` renders the PDF to PNG so you can look at your output.
 
@@ -191,11 +195,13 @@ Good code requires good abstractions requires deep understanding.
 | Polling | Events |
 
 - Before writing code, climb this ladder and stop at the first rung that holds: does it need to exist at all (YAGNI) → does this codebase already have it → stdlib → native platform feature / already-installed dependency → can it be one line → only then, new code: the design that does the least work at runtime, with the fewest moving parts, written in as little code as that design takes. The ladder measures the result, never the edit: a change that touches three files to remove a moving part beats a one-line patch that adds one. It runs *after* you understand the problem, never instead of it.
+- Complexity only once a concrete failure calls for it: one boring queue before a distributed orchestration graph, a few plain lines of our own before a new dependency.
+- In anything that keeps state, correct state transitions are the centre of the design.
 - A process with nothing to do costs nothing: code waits on the event (a file notice, a process exit, a pipe or socket turning readable, a stream, a queue), in tests as in the code they test. A clock is for what nothing can tell: a deadline on a wait whose event may never come (`job wait --deadline`, for a run that stalls or a match that never hits), a backstop against a missed notice, a remote host with no push; it says which where it sits.
 - **Assess constructs by the artifacts they produce**, not the experience of authoring them.
 - Strictly separate what from how.
 - Represent data as data.
-- Functional core, imperative shell. Make illegal states unrepresentable. Make the change easy, then make the easy change. More, for state, writes, failures, migrations and rollouts: `/mx:codebase-design`, Maxims.
+- Functional core, imperative shell. Make illegal states unrepresentable. Make the change easy, then make the easy change. More, for state, writes, failures, replacements, migrations and rollouts: `/mx:codebase-design`, Maxims.
 - Abstractions should emerge from concrete implementations, not precede them.
 
 Prefer to put sentences on their own lines so it makes diffs a lot cleaner and easier to review changes within paragraphs and reduces line-wrapping, e.g. in markdown or code comments, docstrings. Paragraphs via blank lines, etc.

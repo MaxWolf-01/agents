@@ -68,9 +68,25 @@ Every ticket file is written and committed in the agent repo's main checkout, on
 - **review**: the work is finished and waits for the user's **ruling**, made on the calls the landing shows them, or as a line in chat. Which tickets in review unblock their dependents is `tracker frontier --help`'s.
 - **done**: the user's accept, given or standing, and nothing less: the ticket's work has reached the branch the user's accept merges it into, for a child the branch above its parent, which the parent's accept brings it to. A listed repo is read the same way, its trunk standing in for the branch the work lands on. A ticket with no code (no range in `diff:` and no branch in any of its repos) is done on the user's ruling once every child ticket is; a ticket the user is in the loop for (`needs-user`), with no branch to merge, at the ruling itself. Each travels the same statuses to get there.
 
-The ruling has four outcomes: **accept** the build, **amend** it with the user's comments, **redo** it from the ticket, or **reject** the ticket with it. `/mx:dispatch` runs each one. What the ruling asks of the user is the calls `/mx:dispatch`'s sort finds theirs to make, each shown to them, with the review page as the drill-down. A build carrying none merges into its parent ticket's branch on their **standing yes**, with nothing put to them; a yes they gave at the start of a tree ("all your calls, just go") carries work that far too, and no further. A merge into the trunk waits for the user's word on that work (their global CLAUDE.md says what counts as one, and that a review they are in holds every merge); an amend that only applies their comments is that word. A reason for a rejection that the next build must know goes where rules live: an ADR, the project's AGENTS.md, the tool's config.
+The ruling has four outcomes: **accept** the build, **amend** it with the user's comments, **redo** it from the ticket, or **reject** the ticket with it. `/mx:dispatch` runs each one. What the ruling asks of the user is the calls `/mx:dispatch`'s sort finds theirs to make, each shown to them, with the review page as the drill-down. A build carrying none merges into its parent ticket's branch on their **standing yes**, with nothing put to them; a yes they gave at the start of a tree ("all your calls, just go") carries work that far too. Into the trunk, the standing yes covers a build that is Ship or Show, and one that is Ask waits for the user's word on that work: their global CLAUDE.md says which a merge is, what counts as their word, and that a review they are in holds every merge. A reason for a rejection that the next build must know goes where rules live: an ADR, the project's AGENTS.md, the tool's config.
 
 Two facts carry **provenance**. Whether the ticket is wanted at all is its status, a triage's promotion giving its reason in the commit that made it. Whose framing it carries is marked inline: an approach an agent sketched says so ("options sketched by agent <date>, frame unconfirmed"), and unmarked framing reads as agent-sketched. Acceptance criteria that keep the option space open ("options outside this list count") hand the session working the ticket the problem, not the menu it arrived with.
+
+### Landing without the user
+
+A merge that is **Ship** or **Show** (the user's global CLAUDE.md, its git block) lands before the user has looked at it; a Show stays listed until they have. Step 1 is for both, the rest for a Show.
+
+1. **Does it change an ask path?** A repo marks each path whose changes wait for the user with `land=ask` in its `.gitattributes`. In every repo the merge lands in:
+
+   ```
+   git --attr-source=<trunk> diff --name-only <trunk>...<branch> -- ':(top,attr:land=ask)'
+   ```
+
+   Exit 0 with nothing printed is a merge that changes none. A path printed, or a failure, makes it Ask. The list is read from the trunk, so a branch cannot take its own paths off it. What the list holds is the user's call.
+2. **Mark it before it lands**: `tracker set <slug> unseen=true`, on the ticket whose branch reaches the trunk. The board then lists it as landed and not seen, and `tracker retire` keeps its tree, its show with it. A build that turns out not to land drops the field again (`unseen=`).
+3. **Clear it once the user has looked**: their `seen` on its show or its review page, or any word of theirs on what it built, is `tracker set <slug> unseen=`, then `tracker retire`.
+
+The ruling still comes, after the landing. An amend is a new ticket, since the old one is done. A reject is a `git revert -m 1` of the merge in each repo; where later work already builds on it, a new ticket that fixes it forward instead. A redo is that revert and a new ticket carrying the old one's brief and the user's reason.
 
 ## Supersede
 

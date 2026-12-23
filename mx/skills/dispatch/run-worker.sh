@@ -6,7 +6,7 @@
 #   slug          the ticket this worker holds: its report is agent/show/<slug>/report.md, and
 #                 a handoff it writes instead agent/show/<slug>/handoff.md, committed in the
 #                 agent repo this pane's worktree holds at `agent`
-#   run           id of this run, unique; names <run>.{status,log} beside this script, and
+#   run           id of this run, unique; names <run>.{status,log,session} beside this script, and
 #                 <run>.plugin, the worker's view of the mx install, there while the run lasts
 #   session-id    resume this conversation instead of starting a new one
 # TERM (from `dispatch-ctl stop`) and INT (a Ctrl-C in the pane) end the run: the status line then
@@ -30,9 +30,11 @@
 # arguments and that environment; worker-prompt.md from its directory in the worker's system
 # prompt, where a worker's whole contract lives; no retry once the worker has committed its report
 # or a handoff; <run>.log created beside itself as it starts, then the tmux channel <run> signalled
-# (`tmux wait-for -S <run>`), which the spawn waits on; and, as its last act,
-# <run>.status there, one key=value line with `session=`, `report=` and `handoff=`, written on TERM
-# too, with exit=stopped.
+# (`tmux wait-for -S <run>`), which the spawn waits on; <run>.session beside it, the session id
+# alone, from the moment the conversation has one, which a resume reads where the runner died with no status; a worker
+# with no $TMUX, a TMUX_TMPDIR of its own and JOB_TMUX_SOCKET, the socket of the pane's tmux server;
+# and, as its last act, <run>.status there, one key=value line with `session=`, `report=` and
+# `handoff=`, written on TERM too, with exit=stopped.
 set -u
 
 message=$1
@@ -75,6 +77,8 @@ worker_skills=$plugin/skills/dispatch/worker-skills
 [ -f "$worker_skills" ] || refuse "no $worker_skills; is this host's mx older than the dispatcher's?"
 # Kept from the worker, so a `dispatch-ctl` it runs lists the host's mx for itself.
 unset DISPATCH_PLUGIN_DIR
+# Not beside this script, since a socket path over about a hundred bytes is refused.
+tmux_dir=$(mktemp -d "${TMUX_TMPDIR:-/tmp}/dispatch-XXXXXX") || refuse "no directory for the worker's own tmux server"
 # The install as the worker loads it: every file of it, linked, less the SKILL.md of each skill
 # worker-skills does not name, so the worker's listing holds those skills alone while a path into
 # any skill's directory still resolves.
@@ -93,6 +97,7 @@ done
 
 # Empty until the run names it, for a harness that picks a new conversation's id itself.
 session=${resume_session:-$(harness_new_session)}
+[ -z "$session" ] || echo "$session" > "$here/$run_id.session"
 # The harness's command line and whatever it needs beside it.
 harness_prepare
 # Where the worker records what it is doing and why it stopped. Unset outside dispatch, which is
@@ -123,7 +128,15 @@ handed_off() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.
 version=$(harness_version)
 printf '%s runner: started %s on %s at %s effort with %s %s and mx %s (%s)\n' "$(date -u +%FT%TZ)" "$slug" \
     "$model" "$effort" "$harness" "${version:-?}" "$(basename "$plugin")" "$run_id" >> "$DISPATCH_WORKLOG"
-[ -z "${TMUX:-}" ] || tmux wait-for -S "$run_id"
+if [ -n "${TMUX:-}" ]; then
+    tmux wait-for -S "$run_id"
+    # Where `job` starts the worker's jobs, for the user to find and attach to.
+    export JOB_TMUX_SOCKET=${TMUX%%,*}
+fi
+# The worker's own tmux commands go to a server of its own, so that a `kill-server` ends no other
+# worker: $TMUX beats TMUX_TMPDIR, and unset alone it leaves tmux the host's default server.
+export TMUX_TMPDIR=$tmux_dir
+unset TMUX TMUX_PANE
 # Said once, here: without that repo the worker has nowhere to commit a report, so every attempt
 # would end in `report=no` with nothing saying why.
 has_agent_repo=1
@@ -156,7 +169,7 @@ fi
 # this runs, and the loop below ends the run instead of retrying it. The status line says
 # `exit=stopped` and carries the session id, which is what a later resume needs. INT is the same
 # event typed by hand by someone attached to the pane; untrapped it would kill this script before
-# the status line, leaving a run that reads as a crash and cannot be resumed.
+# the status line, leaving a run that reads as a crash.
 stopped=
 trap 'stopped=1' TERM INT
 
@@ -212,6 +225,10 @@ done
 
 [ -n "$stopped" ] && rc=stopped
 harness_cleanup
+# A server the worker left, where no scope ended it. Its directory stays, for a job that outlives the
+# run: with TMUX_TMPDIR gone, tmux takes the default server under /tmp. TMUX_TMPDIR is unset for the kill, since a guard
+# around tmux that keeps the default server alive (dotfiles' tmux-guard.sh) reads which one that is off it.
+env -u TMUX_TMPDIR tmux -S "$tmux_dir/tmux-$(id -u)/default" kill-server 2> /dev/null
 rm -rf "$view"
 # Last act: the orchestrator's wait returns on this file, and reads off it whether the worker left
 # a report to import.
