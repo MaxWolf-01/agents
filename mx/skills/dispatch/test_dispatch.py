@@ -1374,7 +1374,8 @@ def test_a_worker_is_told_the_asking_rule_from_its_one_home(tmp_path: Path, runn
 
     run_worker(runner)
 
-    assert section in (tmp_path / "bin" / "claude.calls").read_text()
+    told = (tmp_path / "bin" / "claude.calls").read_text()
+    assert section in told and "`allow_large: true`" in told
     assert not [clause for clause in re.split(r"[.:;]", section.splitlines()[-1]) if len(clause) > 20 and clause.strip() in prompt]
 
 

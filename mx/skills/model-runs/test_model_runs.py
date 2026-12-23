@@ -168,6 +168,19 @@ def test_a_run_survives_its_tools_leaving_path_while_claude_runs(tmp_path: Path,
     assert [(line["exit"], line["end"]) for line in lines(tmp_path)] == [(0, "success")]
 
 
+def termed_once_ready(where: Path, ready: int, ready_w: int) -> int:
+    """The exit of a run that got TERM once what it started had written to `ready_w`."""
+    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", *ON_CLAUDE], cwd=where,
+                            env={**os.environ, "MODEL_RUNS_LOG": str(where / "runs.jsonl"),
+                                 "PATH": f"{where / 'bin'}:{os.environ['PATH']}"},
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pass_fds=(ready_w,))
+    os.close(ready_w)
+    assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "nothing the run started got as far as saying so"
+    os.close(ready)
+    proc.send_signal(signal.SIGTERM)
+    return proc.wait(timeout=20)
+
+
 def test_a_term_ends_the_run_and_the_line_says_stopped(tmp_path: Path) -> None:
     """What `dispatch-ctl stop` sends: claude gets it, the line is written, the exit is TERM's."""
     # a claude that writes one more message on its way out, which the line has to carry
@@ -177,16 +190,7 @@ def test_a_term_ends_the_run_and_the_line_says_stopped(tmp_path: Path) -> None:
     ready, ready_w = os.pipe()
     fake_claude(tmp_path, stream(INIT, TURN_A),
                 then=f"trap 'kill $!; sleep 0.5; cat {tmp_path}/late; exit 143' TERM\necho >&{ready_w}\nsleep 30 & wait $!")
-    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", *ON_CLAUDE], cwd=tmp_path,
-                            env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"),
-                                 "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pass_fds=(ready_w,))
-    os.close(ready_w)
-    assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "claude never got as far as its TERM trap"
-    os.close(ready)
-    proc.send_signal(signal.SIGTERM)
-    proc.wait(timeout=20)
-    assert proc.returncode == 143
+    assert termed_once_ready(tmp_path, ready, ready_w) == 143
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line["session"]) == ("stopped", "no result", "sess-1")
     assert line["duration_s"] < 10, "claude was signalled rather than waited out"
@@ -197,8 +201,14 @@ def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_pat
     """The callers with a limit of their own (the briefing, change-summary) give it to model-runs,
     which is what can still write the line and stop claude; a kill from above would leave claude
     running and the line unwritten."""
-    fake_claude(tmp_path, stream(INIT, TURN_A), then="trap 'kill $!; exit 143' TERM\nsleep 30 & wait $!")
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "3", *ON_CLAUDE)
+    # A `timeout` whose limit passes once claude has printed, however slow the host.
+    os.mkfifo(tmp_path / "printed")
+    fake_claude(tmp_path, stream(INIT, TURN_A), then=f"trap 'kill $!; exit 143' TERM\necho > {tmp_path}/printed\nsleep 30 & wait $!")
+    limit = tmp_path / "bin" / "timeout"
+    limit.write_text(f'#!/usr/bin/env bash\nshift\n"$@" <&0 &\nread -r < {tmp_path}/printed\nkill -TERM $!\nwait $!\nexit 124\n')
+    limit.chmod(0o755)
+    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *ON_CLAUDE)
+    limit.unlink()
     assert done.returncode == 124
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line["session"]) == ("timeout", "no result", "sess-1")
@@ -210,16 +220,29 @@ def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_pat
     assert "whole number" in model_runs(tmp_path, "run", "--site", "x", "--timeout", "soon", *ON_CLAUDE).stderr
 
 
+def slow_to_start(where: Path, first: str = ":") -> None:
+    """Has the adapter's start do `first` and then take longer than any check waits."""
+    (where / "bin").mkdir()
+    slow = where / "bin" / "python3"
+    slow.write_text(f'#!/usr/bin/env bash\n[ "$2" != start ] || {{ {first}; exec sleep 30; }}\nexec {sys.executable} "$@"\n')
+    slow.chmod(0o755)
+
+
 @pytest.mark.parametrize("on", [ON_CLAUDE, ("--model", "gemini-4-neon", "--bare", "--system-prompt", "x")])
 def test_a_run_that_times_out_before_its_model_starts_gets_its_line(tmp_path: Path, on: tuple) -> None:
-    (tmp_path / "bin").mkdir()
-    slow = tmp_path / "bin" / "python3"
-    slow.write_text(f'#!/bin/sh\n[ "$2" != start ] || exec sleep 30\nexec {sys.executable} "$@"\n')
-    slow.chmod(0o755)
+    slow_to_start(tmp_path)
     done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *on)
     assert done.returncode == 124
     (line,) = lines(tmp_path)
     assert (line["exit"], line["session"]) == ("timeout", None)
+
+
+def test_so_does_one_stopped_before_its_model_starts(tmp_path: Path) -> None:
+    ready, ready_w = os.pipe()
+    slow_to_start(tmp_path, f"echo >&{ready_w}")
+    assert termed_once_ready(tmp_path, ready, ready_w) == 143
+    (line,) = lines(tmp_path)
+    assert (line["exit"], line["session"]) == ("stopped", None)
 
 
 def test_a_resumed_runs_line_carries_its_own_cost_not_the_sessions_running_total(tmp_path: Path) -> None:

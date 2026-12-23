@@ -66,6 +66,7 @@ const READABLE = [
 	".claude-work/settings.json",
 	".pi/agent/settings.json",
 	".codex/config.toml",
+	".gemini/antigravity-cli/settings.json",
 	".dotfiles/secrets/readme.md",
 	".dotfiles/secrets/creds-old.md",
 ];

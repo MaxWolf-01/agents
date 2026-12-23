@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent / "skills"
 SKILLS = sorted(ROOT.rglob("SKILL.md"))
-INJECTION = re.compile(r"(?<![\w`])!`([^`\n]+)`|^```!\n(.*?)^```", re.M | re.S)
+INJECTION = re.compile(r"(?<![\w`])!`([^`\n]+)`|^ *```!\n(.*?)^ *```", re.M | re.S)
 ANTIGRAVITY_BODY_LIMIT = 24_000
 
 
@@ -28,6 +28,7 @@ def test_the_injection_pattern_finds_a_line_and_skips_a_code_span():
     assert injected("- Branch: !`git branch --show-current` today") == ["git branch --show-current"]
     assert injected("!`job --help`") == ["job --help"]
     assert injected("text\n```!\ngit status\n```\n") == ["git status\n"]
+    assert injected("1. Look:\n   ```!\n   git status\n   ```\n") == ["   git status\n"]
     assert injected("written as ``!`cmd` `` in a code span") == []
 
 
