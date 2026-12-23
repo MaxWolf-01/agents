@@ -1,3 +1,7 @@
+## 1.0.191
+
+- Answered questions stay browsable
+
 ## 1.0.190
 
 - The breathing-room talk's lines worded into the maxims
