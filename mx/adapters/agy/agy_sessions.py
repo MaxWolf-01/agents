@@ -1,14 +1,19 @@
 """The Antigravity sessions on this host."""
 
 import contextlib
+import shlex
 from collections.abc import Iterator
 from pathlib import Path
 
-from agy import LOG, about, agy_directory, conversation_of, loaded_json
-from base_harness import BackgroundSession, LiveSession, Session
+from agy import LOG, about, agy_directory, chosen, conversation_of, home, loaded_json, names_effort
+from agy_transcript import transcript_of
+from base_harness import BackgroundSession, LiveSession, Session, flags
 from looks import globbed, looked
+from transcripts import from_the_end
 
 HOLDS = ("conversation_summaries", "--conversation", "agent_state", "fullyIdle")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
 
 
 def registry(home: Path) -> Path:
@@ -62,5 +67,21 @@ def summaries_read(column: str) -> list[tuple[str, str]] | None:
         return None
 
 
-def resume(session: str) -> str:
-    return f"agy --conversation {session}"
+def resume(session: str, picked: dict[str, str] = {}) -> str:
+    """On what is picked, else on the model and effort the session last ran on: agy resumes one on those of its own
+    settings. agy 1.6.2 refuses an effort beside a model whose name says one."""
+    on = picked if picked.get("model") or picked.get("effort") else picked | ran_on(session)
+    if names_effort(on.get("model", ""), on.get("effort", "")):
+        on = on | {"effort": ""}
+    return " ".join([f"agy --conversation {session}", *map(shlex.quote, flags(PICK_FLAGS, on))])
+
+
+def ran_on(session: str) -> dict[str, str]:
+    """The status line's word, else the last reply's: a session with no terminal has no status line. What is known of
+    neither is left out."""
+    looked(kept := chosen(home(), session))
+    if not (on := loaded_json(kept)) and (transcript := transcript_of(home(), session)):
+        model = next((line["model"] for line in from_the_end(transcript) if line.get("model")), "")
+        effort = model.rpartition("-")[2]
+        on = {"model": model, "effort": effort if effort in EFFORTS else ""}
+    return {k: v for k, v in on.items() if v}

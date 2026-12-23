@@ -3,7 +3,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from agy import home
+from agy import home, names_effort
 from agy_transcript import transcript_of
 from base_harness import FIVE_HOURS, WEEK, Limit, Status
 from transcripts import lasted
@@ -26,7 +26,7 @@ def status(payload: dict) -> Status:
     prompt = window.get("current_usage") or {}
     return Status(
         session=session, home=home(), cwd=Path((payload.get("workspace") or {}).get("current_dir") or payload["cwd"]),
-        model=name, effort="" if f"({effort})".lower() in name.lower() else effort, mode=payload.get("cycle_mode") or "",
+        model=name, effort="" if names_effort(name, effort) else effort, mode=payload.get("cycle_mode") or "",
         lasted=lasted(log, "created_at") if log else None, context_used=window.get("used_percentage") or 0,
         context_tokens=sum(prompt.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
         or window.get("total_input_tokens") or 0,
