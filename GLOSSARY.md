@@ -221,6 +221,10 @@ _Avoid_: draft, summary, report
 The one that writes a turn of the session page from its turn notes, having read the page as the user has and nothing of the session's own work.
 _Avoid_: writer, summarizer, reviewer
 
+**Critic**:
+The one that reads a design question before the user does, knowing the question and its artefacts and nothing of the session's own work, and names the answers missing from it.
+_Avoid_: reviewer (a diff's), judge
+
 **Session plan**:
 The steps a session keeps of its own work: where it stands, and what waits on what.
 _Avoid_: todo list, backlog, plan (bare, where a ticket's plan could be meant)

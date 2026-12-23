@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+import critic
 import model_call
 import narrator
 import session_page
@@ -38,6 +39,7 @@ answered:
 ## Questions
 
 - [Q8] whether the first bank goes
+  - Kind: permission
   - (a) delete it: 40 lines less
   - (b) keep it: the import still reads it
   - Ticket: ledger-banks D5
@@ -154,6 +156,7 @@ def test_a_turn_that_settles_nothing_puts_a_blind_question_in_a_session_with_no_
 
 # ---- asking back ------------------------------------------------------------
 
+DOWN = {"exits": RuntimeError("the narrator's model exited 1: overloaded"), "hangs": subprocess.TimeoutExpired("model-runs", 100)}
 ASKS = "ASK\n- Q8: what still imports the first bank?\n"
 
 
@@ -162,10 +165,10 @@ def test_an_unclear_note_comes_back_as_a_question_and_the_answer_in_the_notes_ge
 ) -> None:
     model(ASKS)
     n = narrate(worked_example, unrecorded)
-    assert (n.how, n.text) == ("asked", "- Q8: what still imports the first bank?")
+    assert (n.how, n.text) == ("asked", f"{narrator.ASKED}\n\n- Q8: what still imports the first bank?")
     assert not n.record.exists()
     held = notes.read_text()
-    assert held.startswith(NOTES) and held.endswith(f"{narrator.ASKED}\n\n{n.text}\n")
+    assert held.startswith(NOTES) and held.endswith(f"\n\n{n.text}\n")
     notes.write_text(held + "  - `import.py`, nightly\n")
     prompts = model(RECORD)
     assert narrate(worked_example, unrecorded).how == "written"
@@ -180,6 +183,142 @@ def test_a_narrator_that_asks_a_second_time_is_told_to_write(
     prompts = model(ASKS, RECORD)
     assert narrate(worked_example, unrecorded).how == "written"
     assert "<error>" in prompts[1] and notes.read_text().count(narrator.ASKED) == 1
+
+
+# ---- the critic ---------------------------------------------------------------
+
+DESIGN = NOTES.replace("Kind: permission", "Kind: design").replace(
+    "  - Ticket", "  - show/banks.html: both, drawn\n  - Ticket")
+MISSING = "- Merge the banks into one\n  file.\n- Do not ask: nothing imports it."
+WEIGHED = "took the merge as (a); (b) keep it went, since nothing imports it"
+
+
+@pytest.fixture
+def models(monkeypatch: pytest.MonkeyPatch) -> Callable[..., dict[str, list[str]]]:
+    """Have the narrator and the critic each give one answer to every call, an exception raised, and hand back the
+    prompts each is given. The coin gives every question a critic unless `tossed` says otherwise."""
+
+    def answers(narrates: str | Exception = RECORD, criticises: str | Exception = MISSING, tossed: bool = True) -> dict[str, list[str]]:
+        prompts: dict[str, list[str]] = {"narrator": [], "critic": []}
+
+        def answer(system: str, prompt: str, *, site: str, **call: object) -> str:
+            prompts[site].append(prompt)
+            said = {"narrator": narrates, "critic": criticises}[site]
+            if isinstance(said, Exception):
+                raise said
+            return said
+
+        monkeypatch.setattr(model_call, "answer", answer)
+        monkeypatch.setattr(critic, "tossed", lambda session, tag: tossed)
+        return prompts
+
+    return answers
+
+
+def criticism(log: Path) -> list[dict]:
+    return logged(log, "critic")
+
+
+def test_a_critic_reads_the_question_and_its_artefacts_alone_and_the_session_weighs_what_it_names(
+    notes: Path, worked_example: Path, unrecorded: Path, models: Callable[..., dict[str, list[str]]], attended: Path,
+) -> None:
+    notes.write_text(DESIGN)
+    (worked_example / "show" / "banks.html").write_text("<style>p {}</style><p>Two banks, one ledger</p>")
+    prompts = models()
+    n = narrate(worked_example, unrecorded)
+    [seen] = prompts["critic"]
+    assert "whether the first bank goes" in seen and "(b) keep it: the import still reads it" in seen
+    assert "Two banks, one ledger" in seen and "p {}" not in seen
+    assert "suite not run" not in seen and "ledger's second bank" not in seen, "nothing else of the notes or the session"
+    assert n.how == "asked" and not n.record.exists()
+    held = notes.read_text()
+    assert held.startswith(DESIGN) and "  - Merge the banks into one file.\n  - Do not ask: nothing imports it.\n" in held
+    [ran] = criticism(attended)
+    assert (ran["critic"], ran["question"], len(ran["said"])) == ("ran", "Q8", 2) and "(b) keep it" in ran["asked"]
+
+    with pytest.raises(Refused, match="Q8 has nothing after `Weighed:`"):
+        narrate(worked_example, unrecorded)
+    weighed = held.replace("- Weighed:", f"- Weighed: {WEIGHED}")
+    notes.write_text(weighed.replace("  - show/banks", "  - (c) merge them: one file\n  - show/banks"))
+    with pytest.raises(Refused, match="Q8 has 3 options and had 2"):
+        narrate(worked_example, unrecorded)
+    notes.write_text(weighed.replace("(a) delete it: 40 lines less", "(a) merge them: one file"))
+    assert narrate(worked_example, unrecorded).how == "written"
+    assert len(prompts["critic"]) == 1, "a question gets one critic"
+    settled = criticism(attended)[-1]
+    assert (settled["critic"], settled["account"]) == ("weighed", WEIGHED) and "(a) merge them" in settled["now"]
+
+
+def test_a_question_the_session_then_decides_itself_leaves_the_card_and_stays_in_the_log(
+    notes: Path, worked_example: Path, unrecorded: Path, models: Callable[..., dict[str, list[str]]], attended: Path,
+) -> None:
+    notes.write_text(DESIGN)
+    models("# The first bank is gone\n\n## Links\n\n- [Both banks](show/banks.html): side by side")
+    narrate(worked_example, unrecorded)
+    text = notes.read_text().replace("- Weighed:", "- Weighed: mine to decide, nothing imports it")
+    notes.write_text(text[:text.index("## Questions")] + text[text.index("## Links"):])
+    assert narrate(worked_example, unrecorded).how == "written"
+    assert criticism(attended)[-1]["now"] == ""
+
+
+UNCRITICISED = {
+    "a permission": (NOTES, True, "permission"),
+    "a fact only the user has": (NOTES.replace("Kind: permission", "Kind: fact"), True, "fact"),
+    "a blind question": (NOTES.replace("  - Kind: permission\n  - (a) delete it: 40 lines less\n  - (b) keep it: the import still reads it\n",
+                                       "  - Blind: show/banks.html\n"), True, "blind"),
+    "a design question the coin leaves out": (DESIGN, False, "coin"),
+    "one that supersedes a question a critic read": (DESIGN.replace("answered:\n  Q7: a", "superseded:\n  Q7: Q8"), True, "criticised before"),
+}
+
+
+@pytest.mark.parametrize("asks, tossed, why", UNCRITICISED.values(), ids=UNCRITICISED)
+def test_a_question_that_gets_no_critic_is_narrated_at_once_and_the_log_says_why(
+    asks: str, tossed: bool, why: str, notes: Path, worked_example: Path, unrecorded: Path,
+    models: Callable[..., dict[str, list[str]]], attended: Path,
+) -> None:
+    (notes.parent / "04.md").write_text(f"- earlier\n\n{critic.section({'Q7': (('a', 'b'), ['Neither.'])})} it stands\n")
+    notes.write_text(asks)
+    blind = RECORD[:RECORD.index("  - (a)")] + "  - Blind: show/banks.html\n" + RECORD[RECORD.index("  - Ticket"):]
+    prompts = models(blind if why == "blind" else RECORD, tossed=tossed)
+    assert narrate(worked_example, unrecorded).how == "written" and prompts["critic"] == []
+    assert [(e["critic"], e["question"], e["why"]) for e in criticism(attended)] == [("not run", "Q8", why)]
+
+
+@pytest.mark.parametrize("failure", [*DOWN.values(), "I have no answers."], ids=[*DOWN, "names none"])
+def test_a_critic_that_fails_leaves_the_turn_to_the_narrator(
+    failure: Exception | str, notes: Path, worked_example: Path, unrecorded: Path, models: Callable[..., dict[str, list[str]]], attended: Path,
+) -> None:
+    notes.write_text(DESIGN)
+    prompts = models(criticises=failure)
+    assert narrate(worked_example, unrecorded).how == "written" and notes.read_text() == DESIGN
+    [entry] = criticism(attended)
+    assert entry["critic"] == "failed" and entry["why"]
+    narrate(worked_example, unrecorded)
+    assert len(prompts["critic"]) == 1, "a question already on the page is past its critic"
+
+
+@pytest.mark.parametrize("narrates, both", [(ASKS, True), (DOWN["exits"], False)], ids=["asks", "fails"])
+def test_the_critic_and_the_narrator_come_back_in_one_round(
+    narrates: str | Exception, both: bool, notes: Path, worked_example: Path, unrecorded: Path, models: Callable[..., dict[str, list[str]]],
+) -> None:
+    notes.write_text(DESIGN)
+    models(narrates)
+    n = narrate(worked_example, unrecorded)
+    assert n.how == "asked" and critic.HEADING in n.text and (narrator.ASKED in n.text) == both
+    notes.write_text(notes.read_text().replace("- Weighed:", f"- Weighed: {WEIGHED}"))
+    prompts = models()
+    assert narrate(worked_example, unrecorded).how == "written" and prompts["critic"] == []
+
+
+def test_the_coin_is_the_questions_own_and_fair() -> None:
+    tosses = [critic.tossed(f"session-{s}", f"Q{q}") for s in range(50) for q in range(1, 21)]
+    assert tosses == [critic.tossed(f"session-{s}", f"Q{q}") for s in range(50) for q in range(1, 21)]
+    assert 440 < sum(tosses) < 560
+
+
+def test_an_artefact_that_is_no_text_is_left_out(tmp_path: Path) -> None:
+    (tmp_path / "render.png").write_bytes(b"\x89PNG\xff")
+    assert critic.text_of(tmp_path / "render.png") == ""
 
 
 # ---- what a record holds whatever the model wrote ----------------------------
@@ -213,9 +352,6 @@ def test_a_record_that_does_not_hold_goes_back_to_the_narrator_and_never_reaches
     assert not n.record.exists()
 
 
-DOWN = {"exits": RuntimeError("the narrator's model exited 1: overloaded"), "hangs": subprocess.TimeoutExpired("model-runs", 100)}
-
-
 @pytest.mark.parametrize("failure", DOWN.values(), ids=DOWN)
 def test_notes_narrated_again_in_their_turn_replace_the_record_and_a_failure_leaves_it(
     failure: Exception, notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch,
@@ -246,6 +382,7 @@ REFUSED = {
     "a question with one option": (lambda n: n.write_text(NOTES.replace("  - (b) keep it: the import still reads it\n", "")), "Q8 needs at least two"),
     "an answer to a question nobody asked": (lambda n: n.write_text(NOTES.replace("Q7: a", "Q9: a")), "Q9 is not a question"),
     "a tag an earlier turn used": (lambda n: n.write_text(NOTES.replace("[Q8]", "[Q1]")), "Q1 was already asked"),
+    "a question of no kind": (lambda n: n.write_text(NOTES.replace("  - Kind: permission\n", "")), "Q8 needs a `  - Kind: <kind>` line"),
     "a file that does not exist": (lambda n: (n.parent.parent / "show" / "banks.html").unlink(), "does not exist"),
     "a question its ticket does not ask": (lambda n: n.write_text(NOTES.replace("banks D5", "banks D6")), "asks no question D6"),
     "a field the record sets itself": (lambda n: n.write_text(NOTES.replace("answered:", "date: 2026-09-23\nanswered:")), "'date'"),
@@ -285,6 +422,7 @@ def test_the_examples_in_the_rules_are_ones_the_readers_take(tmp_path: Path) -> 
     notes = tmp_path / "08.md"
     notes.write_text(example(narrator.HERE / "RULES.md"))
     turn = narrator.turn_from(notes, tmp_path)
+    assert narrator.cards_of(notes.read_text())["Q7"].kind == "design"
     assert [(q.tag, q.ticket) for q in turn.questions] == [("Q7", "upload-retries D5")] and [t.tag for t in turn.todos] == ["A3"]
     assert set(turn.answered) == {"Q3", "Q4", "A2"} and turn.superseded == {"Q5": "Q7"} and len(turn.retired) == 1
     assert [link.path for link in turn.links] == ["agent/show/upload-retries/before-after.html"]
@@ -332,6 +470,22 @@ def test_the_command_prints_the_record_or_the_questions_and_its_status_tells_whi
         assert str(narrator.INSTRUCTIONS) in done.stdout, "it says how to write the record by hand"
 
 
+def test_the_command_says_what_to_do_with_a_critics_answers(
+    notes: Path, worked_example: Path, unrecorded: Path, tmp_path: Path,
+) -> None:
+    """The coin gives this session's Q10 a critic."""
+    assert critic.tossed(SESSION, "Q10")
+    notes.write_text(DESIGN.replace("Q8", "Q10"))
+    (tmp_path / "claude").write_text(f"#!/usr/bin/env bash\ncat > /dev/null\necho '{json.dumps(RESULT | {'result': '- Merge them.'})}'\n")
+    (tmp_path / "claude").chmod(0o755)
+    done = command(worked_example, unrecorded, {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "HOME": str(tmp_path),
+        "XDG_STATE_HOME": str(tmp_path / "state")})
+    assert done.returncode == 3, done.stderr
+    assert "- Merge them." in done.stdout and critic.TO_WEIGH in done.stdout
+    assert {json.loads(line)["site"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()} == {"narrator", "critic"}
+
+
 def test_the_command_says_so_where_the_session_has_no_transcript(worked_example: Path) -> None:
     done = subprocess.run([sys.executable, session_page.__file__, "narrate"], cwd=project_of(worked_example), capture_output=True, text=True,
                           timeout=60, env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION})
@@ -350,10 +504,10 @@ LOGIN_CONFIG = os.environ.get("CLAUDE_CONFIG_DIR")
 
 
 @pytest.mark.full_path
-def test_the_real_narrator_writes_a_record_that_holds(
+def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_that_holds(
     notes: Path, worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """Costs one or two model calls."""
+    """Costs three or four model calls."""
     if shutil.which("claude") is None:
         pytest.skip("no claude on PATH")
     monkeypatch.undo()  # the fixtures' stand-in for the model, and their config directory, which holds no login
@@ -361,8 +515,13 @@ def test_the_real_narrator_writes_a_record_that_holds(
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
     monkeypatch.setattr(narrator.session_log, "LOG", tmp_path / "log.jsonl")
+    monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
+    notes.write_text(DESIGN)
     n = narrate(worked_example, unrecorded)
-    assert n.how in ("written", "asked"), n.why
+    assert n.how == "asked" and critic.HEADING in n.text, n.why
+    notes.write_text(notes.read_text().replace("- Weighed:", "- Weighed: it stands, both options are the user's to pick from"))
+    n = narrate(worked_example, unrecorded)
+    assert n.how == "written", n.why
 
 
 if __name__ == "__main__":
