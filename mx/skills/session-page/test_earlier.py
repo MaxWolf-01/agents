@@ -1,0 +1,319 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]
+# ///
+"""The look for who holds a matter already. Run: uv run test_earlier.py
+
+The seam is the first-message hook at its input, the UserPromptSubmit JSON on stdin, over an account whose sessions each check writes. The models stand in at `earlier.ask`; the last checks run that call
+against a `claude` on PATH. The oracle is agent/tickets/a-new-session-hears-who-holds-its-subject.md.
+"""
+
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+import earlier
+import first_message_hook
+import session_log
+import session_page
+
+HOOKS = Path(__file__).resolve().parents[2] / "hooks" / "hooks.json"
+CHECKPOINT = Path(__file__).resolve().parents[1] / "handoff" / "checkpoint.py"
+NEW = "5f0c7a52-3d3e-4a7e-9a52-0f3c1c2b9d10"
+PUMP, LAMP, HOOVER = (f"{n}1111111-0000-4000-8000-000000000000" for n in "abc")
+MESSAGE = "the pump is loud again, why?"
+NOW = datetime.now().astimezone()
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The project every session here works in, with a tracker of two live tickets and a done one."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("CONTAINER_HUB_SOCKET", str(tmp_path / "no-hub.sock"))
+    monkeypatch.delenv(earlier.OFF, raising=False)
+    tickets = tmp_path / "garden" / "agent" / "tickets"
+    tickets.mkdir(parents=True)
+    for slug, status in (("pump-runs-quietly", "claimed"), ("lamp-dims", "open"), ("pump-installed", "done")):
+        (tickets / f"{slug}.md").write_text(f"---\nstatus: {status}\n---\n\n# {slug.replace('-', ' ').capitalize()}\n\n## Brief\n\nThe {slug}.\n")
+    return tmp_path / "garden"
+
+
+def transcript_of(account: Path, session: str, where: str = "-home-u-garden") -> Path:
+    path = account / "projects" / where / f"{session}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@pytest.fixture
+def held(project: Path, registry: Path) -> Callable[..., Path]:
+    """Writes a session of the account's, and hands back its directory."""
+
+    def write(session: str, *typed: str, records: tuple[str, ...] = (), title: str = "", ai_title: str = "", ago: timedelta = timedelta(hours=2),
+              where: str = "-home-u-garden", entrypoint: str = "cli") -> Path:
+        transcript, at = transcript_of(registry.parent, session, where), NOW - ago
+        entries = [{"type": "user", "entrypoint": entrypoint, "cwd": str(project), "timestamp": (at - timedelta(minutes=9 - n)).isoformat(),
+                    "uuid": f"{session}-{n}", "message": {"role": "user", "content": text}} for n, text in enumerate(typed)]
+        entries += [{"type": "assistant", "timestamp": at.isoformat(), "message": {"content": [{"type": "text", "text": f"The last of {session[0]}."}]}}]
+        entries += [{"type": "ai-title", "aiTitle": ai_title}] if ai_title else []
+        transcript.write_text("not json\n" + "".join(json.dumps(e) + "\n" for e in entries))
+        os.utime(transcript, (at.timestamp(), at.timestamp()))
+        directory = session_page.pages_directory(registry.parent, session)
+        if records or title:
+            (directory / "turns").mkdir(parents=True)
+            (directory / "agent-repo").write_text(f"{project / 'agent'}\n")
+            (directory / "index.html").write_text("the page")
+            (directory / "session.md").write_text(f"# {title}\n")
+            for n, text in enumerate(records, 1):
+                (directory / "turns" / f"{n:02d}.md").write_text(text)
+        return directory
+
+    return write
+
+
+def record(headline: str, body: str = "", front: str = "", written: datetime = NOW - timedelta(days=2)) -> str:
+    return f"---\ndate: 2026-12-20\n{front}written: {written.isoformat()}\n---\n\n# {headline}\n{body}"
+
+
+@pytest.fixture
+def models(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[tuple[str, str]]]:
+    """Has the two models find the things whose line or text holds a word, with its probability. Hands back their prompts."""
+
+    def answer(**words: float) -> list[tuple[str, str]]:
+        asked = []
+
+        def ask(system: str, prompt: str, model: str) -> tuple[dict, float]:
+            asked.append((model, prompt))
+            top, _, below = prompt.partition("\n\n# ")
+            if model == earlier.PICKER:
+                rows = re.findall(r"^\[(\d+)\] (.*)", below, re.M)
+                return {"picks": [{"n": n, "p": 50} for n, row in rows if any(w in row.lower() for w in words)] + [{"n": 99, "p": 9}]}, 0.004
+            wholes = [part.split("\n", 1) for part in below.split("\n\n## ")[1:]]
+            name = re.search(r'\{"(\w+)": \{"1"', system)[1]
+            return {name: {n: {"is": "same", "p": max(p for w, p in words.items() if w in whole.lower())} for n, whole in wholes}}, 0.009
+
+        monkeypatch.setattr(earlier, "ask", ask)
+        return asked
+
+    return answer
+
+
+@pytest.fixture
+def opened(project: Path, registry: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> Callable[..., str]:
+    """What the hook tells a session its user types `message` into, empty where nothing."""
+
+    def type_in(message: str, session: str = NEW, where: str = "-home-u-garden") -> str:
+        hook = {"session_id": session, "cwd": str(project), "hook_event_name": "UserPromptSubmit", "prompt": message,
+                "transcript_path": str(transcript_of(registry.parent, session, where))}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
+        first_message_hook.main()
+        out = capsys.readouterr().out
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    return type_in
+
+
+def looks(name: str = "first-messages") -> list[dict]:
+    log = earlier.LOGS / f"{name}.jsonl"
+    return [json.loads(text) for text in log.read_text().splitlines()] if log.exists() else []
+
+
+def why_none() -> str:
+    return json.loads(session_log.LOG.read_text().splitlines()[-1])["why"]
+
+
+# ---- a first message ----------------------------------------------------------
+
+
+def test_a_first_message_hears_which_session_and_ticket_hold_its_subject(held, models, opened, project: Path, registry: Path) -> None:
+    directory = held(PUMP, "/model", "the pump rattles", "and at night?", title="Quiet pump", records=(record("The pump rattles"), record("A worn bearing makes the noise")))
+    held(LAMP, "dim the lamp", title="Lamp")
+    (registry / "1.json").write_text(json.dumps({"sessionId": PUMP, "name": "garden-46"}))
+    (registry / "2.json").write_text(json.dumps({"sessionId": LAMP}))  # running, and not named yet
+    prompts = models(pump=80)
+    told = opened(MESSAGE)
+    assert "held already" in told and "same area" not in told
+    for part in ('"Quiet pump"', "open as garden-46", f"{NOW - timedelta(hours=2):%Y-%m-%d %H:%M}", "A worn bearing makes the noise", str(directory / "index.html")):
+        assert part in told
+    assert str(project / "agent/tickets/pump-runs-quietly.md") in told
+    assert "Lamp" not in told and "lamp-dims" not in told and "pump-installed" not in told
+    assert any("typed since: and at night?" in prompt and "its last answer ends: The last of a." in prompt for _, prompt in prompts)
+    [look] = looks()
+    assert (look["key"], look["picks"], look["tickets"]) == (NEW, [[PUMP, 80, "same"]], [["pump-runs-quietly", 80, "same"]])
+    assert look["cost"] == pytest.approx(0.026) and look["secs"] >= 0 and MESSAGE not in json.dumps(look)
+
+
+@pytest.mark.parametrize(("p", "wording"), [(60, "held already"), (59, "same area"), (30, "same area"), (29, "")])
+def test_how_sure_the_look_was_sets_its_wording(p: float, wording: str, held, models, opened) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump")
+    models(quiet=p)
+    told = opened(MESSAGE)
+    assert ("Quiet pump" in told) == bool(wording) and wording in told
+    assert looks()[0]["picks"] == [[PUMP, p, "same"]], "what was too unsure to tell is logged all the same"
+
+
+def test_a_session_with_no_page_is_named_by_claude_codes_title_and_its_opening(held, models, opened, registry: Path) -> None:
+    held(PUMP, "the pump rattles", ai_title="Noise in the pump")
+    held(LAMP, "a pump for the lamp?")
+    models(pump=70)
+    told = opened(MESSAGE)
+    assert '"Noise in the pump", ended' in told and "it opened with: the pump rattles" in told
+    assert f"claude --resume {PUMP}" in told and str(transcript_of(registry.parent, PUMP)) in told
+    assert f'"session {LAMP[:8]}"' in told
+
+
+def test_only_sessions_a_person_had_lately_are_looked_through(held, models, opened, registry: Path) -> None:
+    held(PUMP, "the pump, a month and more ago", ago=timedelta(days=31))
+    held(LAMP, "the pump, started by a program", entrypoint="sdk-cli")
+    held(HOOVER, "the pump, at work", where="-home-u-work-pumps")
+    held(NEW, MESSAGE)
+    held("d1111111-0000-4000-8000-000000000000", "/clear")
+    models(**{"pump,": 90})
+    assert opened(MESSAGE) == "" and looks()[0]["picks"] == []
+
+
+def test_outside_a_project_the_sessions_alone_are_looked_through(held, models, opened, project: Path, tmp_path: Path) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump")
+    (project / "agent").rename(tmp_path / "gone")
+    models(pump=80)
+    assert "Quiet pump" in opened(MESSAGE) and looks()[0]["tickets"] == []
+
+
+def test_a_ticket_the_message_names_is_no_news(held, models, opened) -> None:
+    models(pump=80)
+    assert opened("work the ticket pump-runs-quietly") == ""
+
+
+@pytest.mark.parametrize("message", [
+    "Continue from /home/u/garden/agent/handoffs/2026-12-20-pump.md: first run it", "/mx:pickup the pump", "read handoffs/pump.md and go on",
+    f"what did {PUMP} find on the pump?", "see session a11111 on the pump",
+])
+def test_a_first_message_that_names_a_handoff_or_a_session_starts_no_look(message: str, held, opened) -> None:
+    held(PUMP, "the pump rattles")
+    assert opened(message) == "" and why_none() == "it names a handoff or a session" and looks() == []
+
+
+@pytest.mark.parametrize("message", ["ask garden-46 about the pump", "what came of the quiet pump at night?"])
+def test_a_session_named_by_its_title_or_short_name_is_not_looked_for(message: str, held, opened, registry: Path) -> None:
+    held(PUMP, "the pump rattles", title="The quiet pump")
+    (registry / "1.json").write_text(json.dumps({"sessionId": PUMP, "name": "garden-46"}))
+    assert opened(message) == "" and looks()[0]["named"] == [PUMP]
+
+
+@pytest.mark.parametrize("message", ["?", "go on", "continue please", "/mx:retro", "[Image #1] what is this", "ok 12"])
+def test_a_first_message_that_names_no_subject_starts_no_look(message: str, held, opened) -> None:
+    held(PUMP, "the pump rattles")
+    assert opened(message) == "" and why_none() == "it names no subject"
+
+
+@pytest.mark.parametrize(("variable", "value", "why"), [
+    ("DISPATCH_WORKLOG", "/w", "dispatched worker"), ("CLAUDE_CODE_SESSION_ATTENDED", "0", "print-mode session"), (earlier.OFF, "off", "switched off"),
+])
+def test_a_worker_a_run_nobody_attends_and_a_switched_off_look_start_none(variable: str, value: str, why: str, held, opened, monkeypatch) -> None:
+    held(PUMP, "the pump rattles")
+    monkeypatch.setenv(variable, value)
+    assert opened(MESSAGE) == "" and why_none() == why
+
+
+def test_only_the_first_message_starts_a_look(held, models, opened) -> None:
+    """Claude Code's own commands and what another session or a finished task sends are not it."""
+    held(PUMP, "the pump rattles", title="Quiet pump")
+    models(pump=80)
+    assert opened("/model opus") == "" and opened("<task-notification>done</task-notification>") == "" and looks() == []
+    assert opened(MESSAGE) and len(looks()) == 1
+    assert opened("the pump again") == "" and len(looks()) == 1
+
+
+def test_a_session_that_ran_before_the_hook_did_and_a_fork_start_none(held, opened) -> None:
+    held(NEW, "fix the fence", "the pump next")
+    assert opened("the pump next") == "" and why_none() == "not its first message"
+
+
+def test_a_session_at_work_starts_none(opened) -> None:
+    assert opened(MESSAGE, where="-home-u-work-pumps") == "" and why_none() == "a session of ~/work or /tmp"
+
+
+def test_a_session_a_clear_hands_a_handoff_to_starts_none(project: Path, opened, tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    handoff = project / "agent" / "handoffs" / "pump.md"
+    handoff.parent.mkdir()
+    handoff.write_text(f"---\nsession: {PUMP}\npurpose: continuation\n---\n\n# Pump\n")
+    for mode, session in (("ended", PUMP), ("started", NEW)):
+        done = subprocess.run([sys.executable, CHECKPOINT, mode, "77"], input=json.dumps({"session_id": session, "cwd": str(project)}),
+                              capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+    assert "pump.md" in done.stdout
+    assert opened(MESSAGE) == "" and looks() == []
+
+
+def test_a_look_that_fails_tells_the_session_nothing(held, opened, monkeypatch) -> None:
+    held(PUMP, "the pump rattles")
+
+    def down(*prompts: str) -> None:
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr(earlier, "ask", down)
+    assert opened(MESSAGE) == "" and "no network" in looks()[0]["failed"]
+
+
+def test_a_log_that_cannot_be_written_costs_the_session_nothing(held, models, opened, monkeypatch, tmp_path: Path) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump")
+    models(pump=80)
+    (tmp_path / "file").touch()
+    monkeypatch.setattr(earlier, "LOGS", tmp_path / "file" / "logs")
+    assert "Quiet pump" in opened(MESSAGE)
+
+
+def test_the_hook_runs_beside_the_turn_and_as_claude_code_starts_it(project: Path, tmp_path: Path) -> None:
+    under = [hook for group in json.loads(HOOKS.read_text())["hooks"]["UserPromptSubmit"] for hook in group["hooks"]
+             if hook["command"].endswith("/skills/session-page/first_message_hook.py")]
+    assert [hook["async"] for hook in under] == [True]
+    hook = {"session_id": NEW, "cwd": str(project), "prompt": "go on", "transcript_path": str(tmp_path / "none.jsonl")}
+    done = subprocess.run([sys.executable, first_message_hook.__file__], input=json.dumps(hook), capture_output=True, text=True,
+                          timeout=60, env={**os.environ, "HOME": str(tmp_path)})
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+    assert "it names no subject" in (tmp_path / "logs" / "session-page" / "log.jsonl").read_text()
+
+
+# ---- the call that reaches a model ----------------------------------------------
+
+REAL_ASK = earlier.ask  # as imported, before the suite's stand-in
+
+
+@pytest.fixture
+def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+    """Puts a `claude` on PATH that runs a line of shell."""
+
+    def put(script: str) -> None:
+        stub = tmp_path / "bin" / "claude"
+        stub.parent.mkdir(exist_ok=True)
+        stub.write_text(f"#!/bin/sh\ncat >/dev/null\n{script}\n")
+        stub.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")
+        monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+    return put
+
+
+def test_a_model_answers_with_an_object_and_its_cost(claude) -> None:
+    result = {"type": "result", "subtype": "success", "result": 'Here: {"picks": []}', "total_cost_usd": 0.004, "session_id": "s"}
+    claude(f"echo '{json.dumps(result)}'")
+    assert REAL_ASK("system", "prompt", earlier.PICKER) == ({"picks": []}, 0.004)
+
+
+def test_a_model_that_gives_no_answer_is_a_failure(claude) -> None:
+    claude("echo 'no network' >&2; exit 3")
+    with pytest.raises(RuntimeError, match="no network"):
+        REAL_ASK("system", "prompt", earlier.READER)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", *sys.argv[1:]]))

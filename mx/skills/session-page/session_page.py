@@ -483,10 +483,14 @@ def neighbourhoods(directory: Path) -> list[Path]:
 
 
 def registered_name(session: str) -> str:
-    """The session's short name (the `agents-46` kind Claude Code shows), from its entry in Claude
-    Code's session registry, one `sessions/<pid>.json` per running process under the config
-    directory. A session resumed in two processes has two entries; the one updated last names it.
-    Empty where no entry is the session's."""
+    """The session's short name (`registered_names`); empty where no entry is the session's."""
+    return registered_names().get(session, "")
+
+
+def registered_names() -> dict[str, str]:
+    """The short name (the `agents-46` kind Claude Code shows) of each session in Claude Code's session
+    registry, by id: one `sessions/<pid>.json` per running process under the config directory. A
+    session resumed in two processes has two entries; the one updated last names it."""
     registry = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "sessions"
     named = []
     for path in registry.glob("*.json"):
@@ -494,9 +498,9 @@ def registered_name(session: str) -> str:
             entry = json.loads(path.read_text())
         except (OSError, ValueError):
             continue  # an entry half written, or gone between the glob and the read
-        if isinstance(entry, dict) and entry.get("sessionId") == session and entry.get("name"):
-            named.append((entry.get("updatedAt") or 0, str(entry["name"])))
-    return max(named)[1] if named else ""
+        if isinstance(entry, dict) and entry.get("sessionId") and entry.get("name"):
+            named.append((entry.get("updatedAt") or 0, str(entry["name"]), str(entry["sessionId"])))
+    return {session: name for _, name, session in sorted(named)}
 
 
 def left_alone() -> str:

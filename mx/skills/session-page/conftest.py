@@ -1,6 +1,6 @@
 """What the session page's checks share: a session someone is sitting at whose narrator is
-stubbed, and the worked example the seams read. The stub sits at `model_call.answer`, the one call
-that reaches a model."""
+stubbed, and the worked example the seams read. The stubs sit at `model_call.answer` and
+`earlier.ask`, the two calls that reach a model."""
 
 import json
 import os
@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import earlier
 import model_call
 import session_log
 from session_checks import BEFORE_IT, SESSION, SPOKEN_AFTER, UNATTENDED, unreachable
@@ -26,6 +27,8 @@ def attended(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     for marker in UNATTENDED:
         monkeypatch.delenv(marker, raising=False)
     monkeypatch.setattr(model_call, "answer", unreachable)
+    monkeypatch.setattr(earlier, "ask", unreachable)
+    monkeypatch.setattr(earlier, "LOGS", tmp_path / "earlier-sessions")
     monkeypatch.setattr(session_log, "LOG", tmp_path / "session-page.jsonl")
     return session_log.LOG
 
