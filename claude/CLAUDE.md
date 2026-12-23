@@ -213,7 +213,7 @@ Good code requires good abstractions requires deep understanding.
 - **Assess constructs by the artifacts they produce**, not the experience of authoring them.
 - Strictly separate what from how.
 - Represent data as data.
-- Functional core, imperative shell. Make illegal states unrepresentable. Make the change easy, then make the easy change. More, for state, writes, failures, replacements and rollouts: `/mx:codebase-design`, Maxims.
+- Functional core, imperative shell. Make illegal states unrepresentable. Make the change easy, then make the easy change. More, for state, writes, failures, replacements, migrations and rollouts: `/mx:codebase-design`, Maxims.
 - Abstractions should emerge from concrete implementations, not precede them.
 
 Prefer to put sentences on their own lines so it makes diffs a lot cleaner and easier to review changes within paragraphs and reduces line-wrapping, e.g. in markdown or code comments, docstrings. Paragraphs via blank lines, etc.
