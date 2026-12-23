@@ -2080,19 +2080,13 @@ STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "
               "next": "Next\nNothing needed from you yet.", "done": "Landed\nMerged or shipped, at the time under it."}
 
 
-# Set to `off`, the tasks leave out the plan's steps, those in flight and those to come, and keep what landed: the
-# page D1 of agent/tickets/answered-questions-stay-browsable.md weighs against the one with them.
-STEPS_VARIABLE = "SESSION_PAGE_STEPS"
-
-
 def tasks_column(v: View) -> str:
     """The tasks, in the order the user should look at them: what needs them, each call and to-do
     under the plan step it holds up, those no step names first; the artefacts to look at; what is in
     flight; what comes next; what has landed, newest first; what was answered, folded. The plan's steps are drawn as the plan nests them, a step the user holds
     up at the top level. Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
-    steps = () if os.environ.get(STEPS_VARIABLE) == "off" else v.session.plan
-    named = {tag for step in walk(steps) if step.state != "done" for tag in step.waits}
+    named = {tag for step in walk(v.session.plan) if step.state != "done" for tag in step.waits}
     sections: dict[str, list[str]] = {"needs": [row for handle, row in open_rows.items() if handle not in named], "doing": [], "next": []}
     drawn: set[str] = set()  # a call two steps wait on is drawn under the first
 
@@ -2108,7 +2102,7 @@ def tasks_column(v: View) -> str:
         for under in step.under:
             visit(under, section, depth)
 
-    for step in steps:
+    for step in v.session.plan:
         visit(step, None, -1)
     looks = [look_row(t, s) for t, s in v.looks]
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
