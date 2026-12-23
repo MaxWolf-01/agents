@@ -414,7 +414,7 @@ def failure(command: str, tree: Path, log: Path, deadline: int) -> str:
             raise
 
 
-def let_through(mask: set[signal.Signals]) -> None:
+def let_through(mask: set[signal.Signals]) -> None:  # pragma: no cover: runs between fork and exec; test_a_call_signalled_at_an_edge_of_its_check_ends_with_it holds it
     """In the forked child: a signal that reached it too ends it, where this process's handler would raise in Popen."""
     for ending in STOPS:
         if signal.getsignal(ending) != signal.SIG_IGN:
