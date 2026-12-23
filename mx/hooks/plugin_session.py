@@ -35,8 +35,10 @@ def job_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited: Call
     yield state
     for job in state.glob("*"):
         subprocess.run(["job", "rm", job.name], capture_output=True)
-    awaited()
-    shutil.rmtree(sockets)
+    try:
+        awaited(within=20)
+    finally:
+        shutil.rmtree(sockets)
 
 
 def claude_p(prompt: str, env: dict, cwd: Path,
