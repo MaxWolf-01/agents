@@ -36,7 +36,7 @@ from session_checks import (
     DRAWN, SESSION, TURN_ANCHOR, anchors, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
-    ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
+    ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, STEPS_VARIABLE, Turn, View, account, account_name, block,
     chat_path, RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
@@ -1130,6 +1130,17 @@ def test_the_tasks_tell_what_landed_from_what_waits_and_what_is_there_to_look_at
     assert order == sorted(order), order
     assert "agent/show/lint/texts.html" in tasks[tasks.index("Release mx"):tasks.index("Merge the board fix")]
     assert "Read the hook" not in tasks and tasks.count("Lint<") == 1
+
+
+def test_without_the_agents_steps_the_tasks_keep_what_waits_and_what_landed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """answered-questions-stay-browsable, the page D1 weighs: no step in flight or to come, each call at the top, what landed kept."""
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    (directory / "plan").write_text("doing Lint\n  done Release mx | landed 2026-12-22 14:05\nwait Ask about it | waits A3\nnext Post it\n")
+    monkeypatch.setenv(STEPS_VARIABLE, "off")
+    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
+    assert [w for w in ("Lint<", "Ask about it", "Post it", "the agent's plan") if w in tasks] == []
+    order = [tasks.index(mark) for mark in ('data-handle="Q1"', 'data-handle="A3"', "to look at", "Release mx", "answered <b")]
+    assert order == sorted(order), order
 
 
 def test_a_question_lays_out_its_options_as_what_each_gives_and_costs(tmp_path: Path) -> None:
