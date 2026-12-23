@@ -198,7 +198,7 @@ _Avoid_: demo (the user's word for a show of the built thing's own output)
 ### Sessions
 
 **Session**:
-One persistent agent through time: what the user and other agents know by its name and write to. It goes on while its context is replaced.
+One persistent agent through time: what the user and other agents know by its name and write to. It goes on while its context is replaced; a "continual session" where that is the point.
 _Avoid_: thread (reads as something branched off a larger one), conversation, persistent agent, project (for a session the user keeps coming back to)
 
 **Context**:

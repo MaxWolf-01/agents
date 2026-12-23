@@ -565,6 +565,9 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
     monkeypatch.setattr(narrator.session_log, "LOG", tmp_path / "log.jsonl")
     monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
+    (worked_example / "show" / "ledger.md").write_text("Two banks: one keeps the entries, one keeps the totals.\n")
+    (worked_example / "show" / "banks.html").write_text("<p>Two banks, one ledger</p>")
+    (worked_example / "show" / "banks.png").write_bytes(b"\x89PNG")
     notes.write_text(DESIGN)
     n = narrate(worked_example, unrecorded)
     assert n.how == "asked" and critic.HEADING in n.text, n.why
