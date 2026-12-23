@@ -255,12 +255,14 @@ def project(repo: Path, awaited: Callable[..., None]) -> Iterator[Path]:
     if server:
         panes = subprocess.run(["tmux", "-S", str(socket), "list-panes", "-a", "-F", "#{pane_pid}"],
                                capture_output=True, text=True).stdout.split()
+        # A pane's shell leads a session of its own.
+        # It and what it runs, a job's runner say, end on the hangup their server's end sends, after the server.
+        held = subprocess.run(["ps", "-o", "pid=", "-s", ",".join(panes)], capture_output=True, text=True).stdout.split()
         alive = os.pidfd_open(int(server))
-        # A pane's shell ends on the hangup its server's end sends it, after the server.
         ending = [alive]
-        for pane in panes:
+        for pid in held:
             with contextlib.suppress(ProcessLookupError):
-                ending.append(os.pidfd_open(int(pane)))
+                ending.append(os.pidfd_open(int(pid)))
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
         waiting, deadline = list(ending), time.monotonic() + 10
         while waiting and (ended := select.select(waiting, [], [], max(0, deadline - time.monotonic()))[0]):
