@@ -623,6 +623,7 @@ document.addEventListener("click", (e) => {
 
 history.scrollRestoration = "manual"
 const KEY = "session-page:" + document.getElementById("session-id").dataset.copy
+const moreOf = (t) => t.querySelector("details.more")  // a turn's rest, folded under its lines
 const place = () => {
   const b = atTop()
   return {
@@ -633,6 +634,7 @@ const place = () => {
     into: b ? pane.getBoundingClientRect().top - b.getBoundingClientRect().top : 0,
     turns: turns.map((t) => t.id),
     open: turns.filter((t) => t.open).map((t) => t.id),
+    more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
     cur: blocks[cur] ? blocks[cur].id : null,
     seen,
     card: open && current() ? current().dataset.card : null,
@@ -649,6 +651,7 @@ const restore = (s) => {
   // a turn the save did not know is new, and stays as rendered
   const known = new Set(s.turns), open = new Set(s.open)
   turns.forEach((t) => { if (known.has(t.id)) t.open = open.has(t.id) })
+  turns.forEach((t) => { if ((s.more || []).includes(t.id)) moreOf(t)?.setAttribute("open", "") })
   const follows = s.caughtUp && blocks.length > 0 && blocks[0].id !== s.newest
   cur = s.cur && !follows ? blocks.findIndex((b) => b.id === s.cur) : -1
   mark()
@@ -878,6 +881,12 @@ document.addEventListener("keydown", (e) => {
     case "r": if (waiting) openReview(); break
     case "Enter": if (focused && focused.matches("details")) focused.open = !focused.open; break
     case "o": { const open = !turns.every((t) => t.open); turns.forEach((t) => (t.open = open)); break }
+    case "m": {
+      const turn = focused && focused.matches("details.turn") ? focused : turns[0], rest = turn && moreOf(turn)
+      if (rest) turn.open = rest.open = !(turn.open && rest.open)
+      else say("this turn shows all it holds")
+      break
+    }
     case "y": copyTurn(focused || blocks[0]); break
     case "Y": copySession("session"); break
     case "M": copySession("session-meta"); break

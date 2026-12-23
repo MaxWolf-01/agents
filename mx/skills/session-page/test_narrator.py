@@ -274,12 +274,11 @@ def test_the_examples_in_the_rules_are_ones_the_readers_take(tmp_path: Path) -> 
     record = tmp_path / "07.md"
     record.write_text(narrator.framed("", example(narrator.INSTRUCTIONS)))
     turn = session_page.read_turn(record)
-    assert turn.headline and turn.details and turn.links
-    question, cited = turn.questions
+    assert turn.headline and turn.lead and turn.details and turn.links
+    (question,) = turn.questions
     full, *rest = question.options
     assert rest and full.leads and full.gives and full.costs
-    assert question.recap and question.links and turn.todos[0].recap and turn.todos[0].links
-    assert cited.ticket and not question.ticket
+    assert question.ticket and question.recap and question.links and turn.todos[0].recap and turn.todos[0].links
     session_page.check_current_forms(record)
 
     notes = tmp_path / "08.md"

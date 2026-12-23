@@ -330,7 +330,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     root = agent.parent if agent else started_in(entries) or directory
     turns = read_turns(directory / "turns")
     chats = read_chats(directory / "turns")
-    turns = held_in_tickets(turns, root / tracker.TICKETS)
+    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS)]
     written = written_at(entries, directory, turns)
     turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
@@ -371,6 +371,12 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         plan=plan,
         looked=looked_at(turns, spoken),
     )
+
+
+def notes_of(directory: Path, turn: Turn) -> str:
+    """The notes the turn's record was written from, short of their frontmatter, which the page shows as the turn's answers."""
+    path = directory / NOTES / turn.path.name
+    return re.sub(r"\A---\n.*?^---\n", "", path.read_text(), flags=re.S | re.M).strip() if path.exists() else ""
 
 
 def held_in_tickets(turns: list[Turn], tickets: Path) -> list[Turn]:
@@ -640,7 +646,9 @@ class Turn:
     questions: tuple[Question | TicketQuestion, ...] = ()  # in the order the record asks them
     todos: tuple[ToDo, ...] = ()  # in the order the record lists them
     links: tuple[Link, ...] = ()
+    lead: str = ""  # the lines under the headline, as markdown: what the user reads without opening anything
     details: str = ""  # the `## Details` section, as markdown
+    notes: str = ""  # what the agent handed the narrator for it, as markdown; empty where it wrote the record itself
     # the record's frontmatter: the tag of a question or to-do this turn cleared, to the option's
     # letter or the user's own words, and to the tag of the one that replaced it
     answered: dict[str, str] = field(default_factory=dict)
@@ -746,7 +754,7 @@ def numbered(turns: Path) -> list[Path]:
 
 def read_turn(path: Path) -> Turn:
     front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded", STAMP})
-    headline, sections = split_sections(path, body, offset, {"Questions", "To do", "Links", "Details"})
+    headline, sections = split_sections(path, body, offset, {LEAD, "Questions", "To do", "Links", "Details"})
     return Turn(
         number=int(path.stem),
         path=path,
@@ -755,6 +763,7 @@ def read_turn(path: Path) -> Turn:
         questions=read_questions(path, *sections["Questions"]) if "Questions" in sections else (),
         todos=read_todos(path, *sections["To do"]) if "To do" in sections else (),
         links=read_links(path, *sections["Links"]) if "Links" in sections else (),
+        lead=sections.get(LEAD, (0, ""))[1],
         details=sections.get("Details", (0, ""))[1],
         written=read_time(path, front, STAMP) if STAMP in front else None,
         **settled_in(path, front),
@@ -974,8 +983,12 @@ def line_of(path: Path, key: str) -> int:
     return next((n for n, line in enumerate(lines[:end], start=1) if re.match(rf"\s*{re.escape(key)}\s*:", line)), 2)
 
 
+LEAD = ""  # what names, among a record's sections, the text between its H1 and its first `##`
+
+
 def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tuple[str, dict[str, tuple[int, str]]]:
-    """The H1 and each `##` section as (first line number, text); fenced code is not split."""
+    """The H1 and each `##` section as (first line number, text), the text before the first under LEAD where that is
+    allowed; fenced code is not split."""
     h1: str | None = None
     sections: dict[str, tuple[int, list[str]]] = {}
     current: str | None = None
@@ -992,7 +1005,7 @@ def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tup
         elif heading:
             name = heading.group(2)
             if name not in allowed:
-                raise RecordError(path, n, f"unknown section {name!r}; the sections are {', '.join('## ' + a for a in sorted(allowed))}")
+                raise RecordError(path, n, f"unknown section {name!r}; the sections are {', '.join('## ' + a for a in sorted(allowed - {LEAD}))}")
             if name in sections:
                 raise RecordError(path, n, f"a second ## {name}")
             if h1 is None:
@@ -1001,6 +1014,8 @@ def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tup
             sections[name] = (n + 1, [])
         elif current is not None:
             sections[current][1].append(line)
+        elif h1 is not None and LEAD in allowed and (line.strip() or LEAD in sections):
+            sections.setdefault(LEAD, (n, []))[1].append(line)
         elif line.strip():
             where = "before the H1" if h1 is None else "between the H1 and the first section"
             raise RecordError(path, n, f"text {where}; it belongs in a section")
@@ -1575,6 +1590,7 @@ KEYS = [
     ("j k", "next, previous turn"),
     ("Enter", "open or close the turn"),
     ("o", "open or close every turn"),
+    ("m", "open or close the rest of the turn: its details and the agent's notes"),
     ("g g", "the top turn, the timeline at its top"),
     ("G", "the last turn, the timeline at its end"),
     ("N", "the newest turn"),
@@ -2408,7 +2424,7 @@ def options(q: Question, answer: str | None = None) -> str:
 
 def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     t = r.turn
-    details = f'<div class="prose details">{block(t.details)}</div>' if t.details else ""
+    lead = f'<div class="prose lead">{block(t.lead)}</div>' if t.lead else ""
     asked = "".join(asked_item(i, out) for i in (*t.questions, *t.todos) if (out := outcome(i, settled)) is not None)
     asked = f'<div class="asked">{asked}</div>' if asked else ""
     return f"""
@@ -2418,8 +2434,24 @@ def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     <span class="hl v-h3">{inline(t.headline)}</span>{chips(r)}
   </summary>
   <div class="turn-body">
-    {you(r)}{"".join(map(peer, t.sent))}{answers(t)}{details}{links(r.links)}{asked}
+    {you(r)}{"".join(map(peer, t.sent))}{answers(t)}{lead}{links(r.links)}{more(t)}{asked}
   </div>
+</details>"""
+
+
+def more(t: Turn) -> str:
+    """What the lines under the headline leave out, behind one click: the record's Details, then the agent's notes whole,
+    so nothing the narrator dropped is out of reach. A record with no such lines says it all in its Details, which show."""
+    details = f'<div class="prose details">{block(t.details)}</div>' if t.details else ""
+    notes = f'<div class="prose notes"><p class="v-meta">the agent\'s notes</p>{block(t.notes)}</div>' if t.notes else ""
+    shown, folded = ("", details + notes) if t.lead else (details, notes)
+    if not folded:
+        return shown
+    holds = " and ".join(["the details"] * bool(t.lead and t.details) + ["the agent's notes"] * bool(t.notes))
+    return f"""{shown}
+<details class="said more">
+  <summary><span class="v-meta who">more</span><span class="preview">{holds}</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
+  <div class="said-text">{folded}</div>
 </details>"""
 
 
