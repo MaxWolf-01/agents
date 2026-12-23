@@ -1,3 +1,11 @@
+## 1.0.190
+
+- The breathing-room talk's lines worded into the maxims
+- A long message gets its asks read back
+- Text is rated one item at a time
+- A research finding reaches max as a page
+- A merge that needs no judgment lands without max, and the session page shows what shipped
+
 ## 1.0.189
 
 - A worker's own tmux server ends with its run where a guard wraps tmux
