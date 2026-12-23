@@ -11,10 +11,13 @@ questions run the same way and were not measured.
 What was found goes to the session, with the rule for what it does with it. A look that fails says nothing to anyone
 but its log. MX_EARLIER_SESSIONS=off turns every look off.
 
-Each look is one JSON line under LOGS, `first-messages.jsonl` or `permissions.jsonl`: `key` (the session, or the
-session and its question), `picks` as [id, probability, same|near|no], the likeliest first, `cost` in USD and `secs`,
-with `tickets` in the same shape for a first message, `named` with the sessions where the message names some itself and
-nothing was looked for, and `failed` with the reason where the look did not finish. It holds no text of the user's. The prototype's `bands.py` scores a month of the first.
+Each look is one JSON line under LOGS, `first-messages.jsonl` or `permissions.jsonl`, and holds no text of the user's:
+- `key`: the session, or the session and its question; `at`: when it began; `cost` in USD; `secs`.
+- `picks`: [id, probability, same|near|no], the likeliest first; `failed`: why the look did not finish.
+- `tickets` and `tickets_failed`: the same of the tickets, for a first message.
+- `named`: the sessions a first message names itself, where nothing was looked for.
+- `asked`: a digest of the question, by which the same words are looked for once.
+The prototype's `bands.py` scores a month of the sessions named, not of the tickets or the permissions.
 """
 
 import functools
@@ -34,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from session_page import (  # noqa: E402
-    NOTES, PAGE, Question, RecordError, Session, account, claude_title, left_alone, message_text, numbered, pages_directory,
+    NOTES, PAGE, Question, RecordError, Session, account, claude_title, left_alone, local_commands, message_text, numbered, pages_directory,
     predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, tracker,
 )
 from session_plan import read_plan  # noqa: E402
@@ -48,12 +51,12 @@ WINDOW = timedelta(days=30)  # since a session was last active
 MOST = 3  # things read closely, and so named at most
 TAIL = 64 * 1024  # bytes at a transcript's end that hold the title Claude Code last wrote
 LOGS = Path.home() / "logs" / "earlier-sessions"
+LEFT_OUT = (Path.home() / "work", Path("/tmp"))  # whose sessions stay out of the others': work's words, and tests'
 OFF = "MX_EARLIER_SESSIONS"
 
 # Claude Code's own commands, which open no matter.
-OWN = re.compile(r"/(clear|model|effort|doctor|plugin|config|login|status|resume|rename|compact|context|usage|fast|mcp|hooks|permissions|reload-\w+|exit|cost)\b")
-NAMES = re.compile(r"^\W*(continue from|/mx:pickup)|handoffs?/\S+\.md|session-pages/[0-9a-f]|\bsession [0-9a-f]{6,}\b"
-                   r"|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+OWN = re.compile(r"/(clear|model|effort|doctor|plugin|config|login|status|resume|rename|compact|context|usage|fast|mcp|hooks|permissions|reload-\w+|exit|cost)(?![\w-])")
+NAMES = re.compile(r"^\W*(continue from|/mx:pickup)|handoffs?/\S+\.md|session-pages/[0-9a-f]|\bsession [0-9a-f]{6,}\b", re.I)
 SAY_NOTHING = frozenset("""the and for that this with you can are was not but have has had what how why when who which its it's just like also
 from they them there then than now some any all out about into over get got make made want would could should will does did done doing don't
 dont i'm i've ive let's lets one two more most much many very really thing things stuff way yes yeah okay please maybe still only where here
@@ -138,14 +141,22 @@ class Found:
 class Look:
     found: tuple[Found, ...] = ()  # the likeliest first
     cost: float = 0
+    failed: str = ""  # why it did not finish
 
     @property
     def picks(self) -> list[tuple[str, float, str]]:
         return [(f.thing.id, f.p, f.what) for f in self.found]
 
 
-def look(shelf: Shelf, top: str, things: list[Thing]) -> Look:
-    """Which of `things` are the matter `top` puts."""
+def look(shelf: Shelf, top: str, things: Callable[[], list[Thing]]) -> Look:
+    """Which of `things` are the matter `top` puts. Whatever fails, the session it runs beside goes on without it."""
+    try:
+        return searched(shelf, top, things())
+    except Exception as e:
+        return Look(failed=repr(e)[:500])
+
+
+def searched(shelf: Shelf, top: str, things: list[Thing]) -> Look:
     if not things:
         return Look()
     rows = "\n".join(f"[{n}] {thing.row}" for n, thing in enumerate(things, 1))
@@ -175,8 +186,7 @@ def ask(system: str, prompt: str, model: str) -> tuple[dict, float]:
 
 
 def logged(name: str, key: str, search: Callable[[], tuple[str, dict]], **more: object) -> str:
-    """The notice `search` comes to, its look written to the log `name`; none where it fails, whatever the failure:
-    the session it runs beside goes on without it."""
+    """The notice `search` comes to, its look written to the log `name`; none where what surrounds the look fails."""
     began, entry = time.monotonic(), {"key": key, "at": datetime.now().astimezone().isoformat(timespec="seconds"), **more}
     try:
         notice, found = search()
@@ -217,10 +227,11 @@ def first_message(message: str, session: str, cwd: Path) -> str:
         if named := [s.id for s in earlier if s.named_in(message, names)]:
             return "", {"picks": [], "cost": 0, "named": named}
         with ThreadPoolExecutor(1) as beside:
-            tickets = beside.submit(lambda: look(TICKETS, top, project_tickets(cwd, message)))
-            sessions = look(SESSIONS, top, [s.thing for s in earlier])
+            tickets = beside.submit(look, TICKETS, top, lambda: project_tickets(cwd, message))
+            sessions = look(SESSIONS, top, lambda: [s.thing for s in earlier])
             on_it = tickets.result()
-        return held_notice((*sessions.found, *on_it.found)), {"picks": sessions.picks, "tickets": on_it.picks, "cost": sessions.cost + on_it.cost}
+        failed = {name: why for name, why in (("failed", sessions.failed), ("tickets_failed", on_it.failed)) if why}
+        return held_notice((*sessions.found, *on_it.found)), {"picks": sessions.picks, "tickets": on_it.picks, "cost": sessions.cost + on_it.cost, **failed}
 
     return logged("first-messages.jsonl", session, search)
 
@@ -234,8 +245,8 @@ def held_notice(found: tuple[Found, ...]) -> str:
         *parts,
         "Before you go on, read each one named here, its newest turns or the ticket, and see whether it is the same matter.\n"
         "- It is: tell the user in one line where it is held, with the way there, and go on with what is not covered there. "
-        "Where that session is open and his message is something it is waiting for or has to know, pass the message on to it and say so in that line.\n"
-        "- It is another matter: go on, and leave this look out of what you tell him. What was found there may still help you.",
+        "Where that session is open and the message is something it is waiting for or has to know, pass the message on to it and say so in that line.\n"
+        "- It is another matter: go on, and leave this look out of what you tell them. What was found there may still help you.",
     ])
 
 
@@ -274,7 +285,10 @@ class Earlier:
         return claude_title([e for line in tail if '-title"' in line and (e := entry(line))])
 
     def named_in(self, message: str, names: dict[str, str]) -> bool:
-        """Whether the message names the session, by its title or by the short name it is open under among `names`."""
+        """Whether the message names the session: by its title, its id or the start of it, or the short name it is open
+        under among `names`."""
+        if any(self.id.startswith(part) for part in re.findall(r"\b[0-9a-f]{6}[0-9a-f-]*", message)):
+            return True
         title, name = self.title.lower(), names.get(self.id, "")
         return len(title.split()) > 2 and title in message.lower() or bool(name) and re.search(rf"\b{re.escape(name)}\b", message) is not None
 
@@ -330,23 +344,20 @@ def recent_sessions(but: str) -> list[Earlier]:
     recent = []
     for transcript in (account() / "projects").glob("*/*.jsonl"):
         last = datetime.fromtimestamp(transcript.stat().st_mtime).astimezone()
-        if last < since or transcript.stem == but or left_out(transcript) or not (opening := opening_of(transcript)):
+        if last < since or transcript.stem == but or not (opening := opening_of(transcript)) or left_out(opening[0]):
             continue
         recent.append(Earlier(transcript, pages_directory(account(), transcript.stem), *opening, last))
     return sorted(recent, key=lambda s: s.last, reverse=True)
 
 
-def left_out(transcript: Path) -> bool:
-    """Whether the session is one of ~/work, whose words stay out of other sessions, or of a scratch directory under
-    /tmp, a test's: Claude Code names a transcript's directory after the session's."""
-    project = transcript.parent.name
-    return "-work-" in project or project.endswith("-work") or project.startswith("-tmp-")
+def left_out(cwd: str) -> bool:
+    return any(Path(cwd).is_relative_to(place) for place in LEFT_OUT)
 
 
 def opening_of(transcript: Path) -> tuple[str, str] | None:
-    """Where the session started and what the user typed first in it, past Claude Code's own commands; None where a
-    program started it or the user typed nothing."""
-    cwd = ""
+    """Where the session started and what the user typed first in it, past the commands Claude Code runs itself; None
+    where a program started it or the user typed nothing."""
+    cwd, typed = "", None
     with transcript.open(errors="replace") as f:
         for text in f:
             if not (e := entry(text)):
@@ -354,9 +365,13 @@ def opening_of(transcript: Path) -> tuple[str, str] | None:
             if str(e.get("entrypoint", "")).startswith("sdk"):
                 return None
             cwd = cwd or str(e.get("cwd") or "")
-            if typed := [t for _, t in said([e]) if not OWN.match(t)]:
-                return cwd, typed[0]
-    return None
+            if typed and e.get("type") in ("user", "assistant", "system"):  # the entry after a command says who ran it
+                if typed["uuid"] not in local_commands([e]):
+                    break
+                typed = None
+            if not typed and any(not OWN.match(t) for _, t in said([e])):
+                typed = e
+    return (cwd, said([typed])[0][1]) if typed else None
 
 
 def opens(message: str, transcript: Path) -> bool:
@@ -398,9 +413,9 @@ def permissions(directory: Path) -> str:
 
     def one(tag: str, text: str) -> str:
         def search() -> tuple[str, dict]:
-            seen = look(QUESTIONS, f"# The question\n\n{text}", elsewhere.result())
+            seen = look(QUESTIONS, f"# The question\n\n{text}", elsewhere.result)
             parts = banded(seen.found, f"{tag} asks for a permission another session asked for already:", f"{tag} may ask for a permission another session asked for:")
-            return "\n\n".join(parts), {"picks": seen.picks, "cost": seen.cost}
+            return "\n\n".join(parts), {"picks": seen.picks, "cost": seen.cost, **({"failed": seen.failed} if seen.failed else {})}
 
         return logged("permissions.jsonl", f"{directory.name} {tag}", search, asked=digest(text))
 
@@ -413,7 +428,7 @@ def permissions(directory: Path) -> str:
         "mx looked for the permissions this turn asks for among other sessions' questions. The user has not seen this.",
         *found,
         "Before the turn ends, read each one named here and see whether it asks for the same step.\n"
-        "- It does, and he answered: read his own line where he typed it. Where it covers this step as it stands now, act on it.\n"
+        "- It does, and the user answered: read their own line where they typed it. Where it covers this step as it stands now, act on it.\n"
         "- It does, and it is open: one question is enough, so leave it where it is and say in the notes which question this waits on.\n"
         "- In both, take the question out of the notes and run `session-page narrate` again. Otherwise let it stand.",
     ])
@@ -432,7 +447,7 @@ def digest(text: str) -> str:
 
 def looked_for() -> set[tuple[str, str]]:
     log = LOGS / "permissions.jsonl"
-    return {(e["key"], e["asked"]) for text in log.read_text().splitlines() if (e := entry(text))} if log.is_file() else set()
+    return {(e["key"], e["asked"]) for text in log.read_text().splitlines() if (e := entry(text)) and "failed" not in e} if log.is_file() else set()
 
 
 def asked_elsewhere(directory: Path) -> list[Thing]:
@@ -469,7 +484,7 @@ def question_whole(s: Earlier, q: Question, date: str) -> str:
 
 
 def question_told(s: Earlier, q: Question, date: str) -> str:
-    return f'{q.tag} of "{s.title}", {s.state}, asked {date}: {q.headline} {became_of(s, q).capitalize()}. {s.way}. What he typed is in {s.transcript}'
+    return f'{q.tag} of "{s.title}", {s.state}, asked {date}: {q.headline} {became_of(s, q)}. {s.way}. What they typed is in {s.transcript}'
 
 
 def became_of(s: Earlier, q: Question) -> str:
@@ -482,11 +497,11 @@ def became_of(s: Earlier, q: Question) -> str:
     how = session.settled.get(q.tag)
     named = next((a.named for t in session.turns for a in t.questions if a.handle == q.tag), None)
     if how is None and named and not named.open:
-        return f"he answered on its ticket: {line(named.answer, 900)}" if named.ruled else ""
+        return f"They answered on its ticket: {line(named.answer, 900)}" if named.ruled else ""
     if how is None:
-        return "it still waits for his answer"
+        return "It still waits for their answer"
     picked = next((f" ({line(o.text, 250)})" for o in q.options if o.letter == how.value.partition(",")[0].strip()), "")
-    return f"he answered: {line(how.value, 900)}{picked}" if how.how == "answered" else ""
+    return f"They answered: {line(how.value, 900)}{picked}" if how.how == "answered" else ""
 
 
 @functools.cache

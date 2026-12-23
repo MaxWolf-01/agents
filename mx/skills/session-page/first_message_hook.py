@@ -34,11 +34,10 @@ def main() -> None:
     message = message_text(hook.get("prompt", ""))
     if not message or earlier.OWN.match(message):
         return
-    transcript = Path(hook["transcript_path"])
     past.parent.mkdir(parents=True, exist_ok=True)
     past.touch()
-    if why := ("switched off" if earlier.switched_off() else left_alone() or ("" if earlier.opens(message, transcript) else "not its first message")
-               or ("a session of ~/work or /tmp" if earlier.left_out(transcript) else "") or earlier.no_look(message)):
+    if why := ("switched off" if earlier.switched_off() else left_alone() or ("" if earlier.opens(message, Path(hook["transcript_path"])) else "not its first message")
+               or ("a session of ~/work or /tmp" if earlier.left_out(hook["cwd"]) else "") or earlier.no_look(message)):
         return session_log.log(session, look="none", why=why)
     if notice := earlier.first_message(message, session, Path(hook["cwd"])):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": notice}}))

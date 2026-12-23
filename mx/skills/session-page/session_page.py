@@ -44,7 +44,6 @@ import sys
 import textwrap
 import urllib.parse
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -162,6 +161,8 @@ def main() -> None:
     if (directory := make_session_directory(Path.cwd(), session)) is None:
         sys.exit(f"{Path.cwd()} is in no project with an agent repo")
     if do == "narrate":
+        from concurrent.futures import ThreadPoolExecutor
+
         import earlier  # which imports this module
 
         with ThreadPoolExecutor(1) as beside:  # the look for the turn's permissions runs beside the narrator
