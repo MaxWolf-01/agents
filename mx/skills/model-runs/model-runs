@@ -12,7 +12,7 @@
 #           line from what the run needs, below. The prompt is stdin. It prints
 #           what the model answered, exits with the base harness's status, and
 #           appends one line to the log. --site names the call site (worker,
-#           review, briefing, change-summary, turn-review); the repo is read
+#           review, briefing, change-summary, narrator); the repo is read
 #           off the working directory's git dir. --range is the commit range
 #           a review ran over.
 #           --timeout ends the run after that many seconds as TERM does, so

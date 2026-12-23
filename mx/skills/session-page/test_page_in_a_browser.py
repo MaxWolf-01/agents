@@ -159,6 +159,17 @@ with sync_playwright() as pw:
         out["let_go"] = page.evaluate(OVER)
         page.keyboard.up("Control")
 
+    elif scenario == "more":
+        _, page = open_page(1280, 800)
+        MORE = "document.querySelector('#t04 details.more').open"
+        out["at first"] = page.evaluate(MORE)
+        page.keyboard.press("m")
+        out["m"] = page.evaluate(MORE)
+        page.reload()
+        out["reloaded"] = page.evaluate(MORE)
+        page.keyboard.press("m")
+        out["m again"] = page.evaluate(MORE)
+
     elif scenario == "copy-code":
         context, page = open_page(1280, 800)
         context.grant_permissions(["clipboard-read", "clipboard-write"])
@@ -940,6 +951,15 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
     assert (seen["o"], seen["oo"]) == ([True] * 4, [False] * 4), "o opens every turn, then closes every turn"
     assert {"l", "?", "N", "r"} <= set(seen["held"]), f"Ctrl+Alt held shows each control's key over it: {seen['held']}"
     assert seen["let_go"] == []
+
+
+def test_m_opens_the_rest_of_a_turn_and_a_reload_keeps_it_open(rendered: tuple[Path, Path], transcript: Path) -> None:
+    """The page reloads as each turn renders, which may be while the reader is in the notes."""
+    page, _ = rendered
+    (page.parent / "notes").mkdir()
+    (page.parent / "notes" / "04.md").write_text("- what the round was written from\n")
+    page.write_text(render_session(page.parent, transcript))
+    assert probe(page, "more") == {"at first": False, "m": True, "reloaded": True, "m again": False}
 
 
 def test_a_code_blocks_button_copies_its_code(rendered: tuple[Path, Path], transcript: Path) -> None:

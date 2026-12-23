@@ -700,7 +700,7 @@ def test_session_page_prints_where_the_next_record_goes(
     done = subprocess.run([sys.executable, session_page.__file__], cwd=project, capture_output=True, text=True, timeout=60,
                           env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION})
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{worked_example}\nnext record: {worked_example / 'turns'}/{said}\n"
+    assert done.stdout == f"{worked_example}\nnext notes: {worked_example / 'notes'}/{said[:5]} · next record: {worked_example / 'turns'}/{said}\n"
 
 
 def test_the_turns_carry_no_heading_and_the_column_heading_no_rule(worked_example: Path, transcript: Path) -> None:

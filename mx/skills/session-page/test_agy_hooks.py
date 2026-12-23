@@ -15,10 +15,10 @@ import pytest
 
 import end_hook
 import live_hook
+import narrator
 import session_page
 import start_hook
 import stop_hook
-import turn_review
 import write_hook
 from session_checks import ACCOUNT_VARIABLE, logged
 
@@ -26,6 +26,8 @@ SESSION = "a97e55e5-0000-4000-8000-000000000000"
 BEFORE = "bef0e000-0000-4000-8000-000000000000"
 HANDOFF = Path(__file__).resolve().parents[1] / "handoff"
 RECORD = "---\ndate: {day}\n---\n\n# The second bank is in\n\n## Questions\n\n- [Q1] **Keep the old bank?** It holds last year's entries.\n  - (a) Keep it.\n  - (b) Drop it.\n\n## Details\n\nBoth banks load.\n"
+
+NOTES = "- both banks load, checked once\n\n## Questions\n\n- [Q1] whether the old bank stays; it holds last year's entries\n  - (a) keep it\n  - (b) drop it\n"
 
 
 class Agy:
@@ -168,18 +170,37 @@ def test_a_turn_that_wrote_a_record_shows_the_user_its_headline_the_page_and_wha
         "The second bank is in", f"session page · waiting on you · {(agy.directory / 'index.html').as_uri()}", "Q1 new · Keep the old bank?"]
 
 
-def test_a_review_sends_a_turn_back_once(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
-    read: list[str] = []
-    monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=None, site="": read.append(prompt) or [{"rule": "13", "quote": "Delve", "note": "x"}])
-    agy.prompted("say it plainly")
-    agy.replied("Delve.")
+def test_notes_become_the_turns_record_and_the_user_is_shown_it(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
+    notes = agy.directory / "notes" / "01.md"
+    agy.prompted("load the second bank")
+    assert agy.write(notes, NOTES) == {}
+    agy.replied(".")
     said = agy.turn_ended()
-    assert '"Delve"' in told(said) and said["terminationBehavior"] == "force_continue"
-    assert any("say it plainly" in prompt for prompt in read), "the reviewer reads what the user asked"
-    agy.wrote("SYSTEM_MESSAGE", "SYSTEM_SDK", content="The following system message was injected by a PostInvocation hook:\n- rule 13")
-    agy.replied("Look.")
+    assert said["terminationBehavior"] == "force_continue" and str(notes) in told(said) and "session-page narrate" in told(said)
+    agy.wrote("SYSTEM_MESSAGE", "SYSTEM_SDK", content=f"The following system message was injected by a PostInvocation hook:\n{told(said)}")
+    prompts: list[str] = []
+    monkeypatch.setattr(narrator, "answer", lambda system, prompt: prompts.append(prompt) or RECORD.partition("---\n\n")[2])
+    monkeypatch.setattr(sys, "argv", ["session-page", "narrate"])
+    monkeypatch.chdir(agy.project)
+    with pytest.raises(SystemExit) as ended:
+        session_page.main()
+    assert ended.value.code == 0
+    assert "<user>\nload the second bank\n</user>" in prompts[0] and prompts[0].endswith(f"{NOTES.strip()}\n</notes>")
+    agy.replied(".")
+    said = agy.turn_ended()
+    assert "terminationBehavior" not in said and told(said, "errorMessage", "userMessage").startswith("The second bank is in\n")
+    assert "both banks load, checked once" in (agy.directory / "index.html").read_text(), "the notes stay on the page"
+
+
+def test_notes_nobody_narrated_send_a_turn_back_once(agy: Agy) -> None:
+    agy.prompted("load the second bank")
+    agy.write(agy.directory / "notes" / "01.md", NOTES)
+    agy.replied(".")
+    said = agy.turn_ended()
+    agy.wrote("SYSTEM_MESSAGE", "SYSTEM_SDK", content=f"The following system message was injected by a PostInvocation hook:\n{told(said)}")
+    agy.replied("The narrator is out of reach.")
     assert agy.turn_ended() == {}
-    assert "Look." in (agy.directory / "index.html").read_text()
+    assert "The narrator is out of reach." in (agy.directory / "index.html").read_text()
 
 
 def test_the_turn_under_way_shows_its_calls_until_it_ends(agy: Agy) -> None:

@@ -1,6 +1,6 @@
-"""What the session page's checks share: a session someone is sitting at whose prose reviewer is
-stubbed, and the worked example the seams read. The reviewer stub sits at `turn_review.review`, the
-one call that reaches a model."""
+"""What the session page's checks share: a session someone is sitting at whose narrator is
+stubbed, and the worked example the seams read. The stub sits at `narrator.answer`, the one call
+that reaches a model."""
 
 import json
 import os
@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-import turn_review
-from session_checks import ACCOUNT_VARIABLE, BEFORE_IT, SESSION, SPOKEN_AFTER, UNATTENDED
+import narrator
+import session_log
+from session_checks import ACCOUNT_VARIABLE, BEFORE_IT, SESSION, SPOKEN_AFTER, UNATTENDED, unreachable
 from session_page import AGENT_REPO, pages_directory
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -19,14 +20,14 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 @pytest.fixture(autouse=True)
 def attended(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Every check is a turn of a session someone is sitting at, whose record the prose
-    reviewer finds nothing in unless the check says otherwise: no check spends a model call. The
+    """Every check is a turn of a session someone is sitting at, and one that
+    reaches the narrator's model without a stand-in of its own fails: no check spends a model call. The
     log is the check's own, and handed back."""
     for marker in UNATTENDED:
         monkeypatch.delenv(marker, raising=False)
-    monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=None, site="": [])
-    monkeypatch.setattr(turn_review, "LOG", tmp_path / "session-page.jsonl")
-    return turn_review.LOG
+    monkeypatch.setattr(narrator, "answer", unreachable)
+    monkeypatch.setattr(session_log, "LOG", tmp_path / "session-page.jsonl")
+    return session_log.LOG
 
 
 @pytest.fixture(autouse=True)
