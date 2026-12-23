@@ -45,6 +45,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
             "async": true
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/answer_hook.py",
+            "async": true
           }
         ]
       }

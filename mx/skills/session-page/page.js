@@ -156,22 +156,33 @@ for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follo
 // also sends the batch and tells the page when another browser changed what is staged; or, where no
 // hub frames the page, in this browser's storage, and the review then copies the batch instead of
 // sending it. Nothing reaches the session but by a send from the review.
+// Under them, folded, sits a row for each item answered already, its card read-only: the ones the
+// render knows, and each question or to-do sent since, whose row the renderer wrote hidden.
 
 const dialog = document.getElementById("card-dialog"), review = document.getElementById("review")
-const rows = waiting ? [...waiting.querySelectorAll(".t-row[data-handle]")] : []
+const rows = waiting ? [...waiting.querySelectorAll(".t-row[data-handle]:not(.past)")] : []
+const pastRows = waiting ? [...waiting.querySelectorAll(".t-row.past")] : []
+const pastList = waiting && waiting.querySelector(".past-list")
+const isPast = (row) => row.matches(".past")
 const cardOf = (row) => (row && row.dataset.card ? document.getElementById(row.dataset.card) : null)
 const hub = (() => { try { return parent !== window && parent.hubWaiting && parent.hubWaiting.holds(window) ? parent.hubWaiting : null } catch { return null } })()
 const STAGED = "session-page:staged:" + document.getElementById("session-id").dataset.copy
 // staged: each item's answer by its handle, {pick, act, note}; seen: the artefacts marked seen, which
 // go in the batch; sent: when each item went in a batch, which keeps it off the tasks until a turn
-// that ended after the send is on the page
-let state = { staged: {}, seen: [], sent: {} }
+// that ended after the send is on the page; said: what each sent item was staged with, for its answered row
+let state = { staged: {}, seen: [], sent: {}, said: {} }
 let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, before = "", pending = null
 const handles = new Set(rows.map((r) => r.dataset.handle))
 
 const items = () => rows.filter((r) => !state.sent[r.dataset.handle])
-const carded = () => items().filter((r) => r.dataset.card)
-const current = () => items()[at] || null
+// an item sent as "wait what" was answered nowhere: it stays off the page until a turn says it again
+const answeredSince = (h) => !!state.sent[h] && (state.said[h] || {}).act !== WAIT
+const past = () => pastRows.filter((r) => !handles.has(r.dataset.handle) || answeredSince(r.dataset.handle))
+// what the keys step through: what waits, then what was answered; `at` counts in it
+const stops = () => [...items(), ...past()]
+const stopOf = (card) => stops().findIndex((r) => r.dataset.card === card)
+const carded = () => stops().filter((r) => r.dataset.card)
+const current = () => stops()[at] || null
 const st = (h) => state.staged[h] || {}
 const seenOf = (h) => state.seen.includes(h)
 const answer = (h) => [st(h).pick || st(h).act || (seenOf(h) ? "seen" : ""), st(h).note].filter(Boolean).join(", ")
@@ -224,8 +235,9 @@ const see = (h, on = !seenOf(h)) => {
 const ended = [...document.querySelectorAll("[data-block][data-at]")].map((b) => Date.parse(b.dataset.at))
 const adopt = (doc) => {
   if (!doc) return
-  state = { staged: doc.staged || {}, seen: (doc.seen || []).filter((h) => handles.has(h)),
-            sent: Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t))) }
+  const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
+  state = { staged: doc.staged || {}, seen: (doc.seen || []).filter((h) => handles.has(h)), sent,
+            said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])) }
 }
 const read = !waiting ? Promise.resolve()
   : (hub ? Promise.resolve().then(() => hub.load(window)).then((r) => { if (!r.ok) throw new Error(r.error); return r.staged })
@@ -234,7 +246,7 @@ const read = !waiting ? Promise.resolve()
       .finally(() => {
         loaded = true
         // a card the reload or a link named, found among the items once the sent ones are known
-        if (pending) { const n = items().findIndex((r) => r.dataset.card === pending); if (n >= 0) { at = n; open = true } }
+        if (pending) { const n = stopOf(pending); if (n >= 0) { at = n; open = true } }
         pending = null
         draw()
         if (hub) hub.restaged(window)
@@ -246,8 +258,10 @@ window.waitingChanged = () => {
   const asked = ++changes
   return read.then(() => saving).then(() => hub.load(window)).then((r) => {
     if (!r.ok || asked !== changes) return
-    const typed = noting !== null ? st(noting).note : null
+    const typed = noting !== null ? st(noting).note : null, row = current()
     adopt(r.staged || { staged: {}, seen: [], sent: {} })
+    // an open card stays open where the other browser sent its item, read-only from then on, and an answered row keeps the keys
+    if (row) at = isPast(row) || (open && row.dataset.card) ? stopOf(row.dataset.card) : Math.min(at, items().length - 1)
     if (noting !== null) {
       const { note: _, ...kept } = st(noting)
       const s = typed ? { ...kept, note: typed } : kept
@@ -265,7 +279,7 @@ window.waitingSent = (text) => read.then(() => {
   // a line runs over several where its note does
   const sent = `\n${text}\n`, now = Date.now(), keys = inBand()
   for (const h of new Set([...Object.keys(state.staged), ...state.seen])) if (sent.includes(`\n${line(h)}\n`)) {
-    if (handles.has(h)) state.sent[h] = now
+    if (handles.has(h)) { state.sent[h] = now; state.said[h] = st(h) }
     delete state.staged[h]
     state.seen = state.seen.filter((x) => x !== h)
   }
@@ -273,7 +287,7 @@ window.waitingSent = (text) => read.then(() => {
   // back to the first item still waiting, the keys kept in the tasks where the review had them
   reviewing = false
   open = false
-  at = 0
+  at = items().length ? 0 : -1
   draw()
   waiting.scrollTop = 0
   if (keys) waiting.focus({ preventScroll: true })
@@ -286,10 +300,13 @@ window.waitingWords = () => { if (reviewing) review.querySelector(".message").ou
 window.reloadWouldLose = () => noting !== null
 
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+const picked = (row, s) => {
+  const c = cardOf(row), option = s.pick && c && c.querySelector(`tr[data-option="${s.pick}"] td:nth-child(2)`)
+  return option ? `${s.pick} · ${option.textContent.trim()}` : s.pick
+}
 const staged = (row) => {
-  const h = row.dataset.handle, s = st(h), c = cardOf(row)
-  const option = s.pick && c && c.querySelector(`tr[data-option="${s.pick}"] td:nth-child(2)`)
-  const what = (option ? `${s.pick} · ${option.textContent.trim()}` : s.pick) || s.act || (seenOf(h) ? "seen" : "")
+  const h = row.dataset.handle, s = st(h)
+  const what = picked(row, s) || s.act || (seenOf(h) ? "seen" : "")
   return what || s.note ? `staged: ${[what, s.note && `note: ${s.note}`].filter(Boolean).join(" · ")}` : ""
 }
 const drawRow = (row, n) => {
@@ -316,6 +333,18 @@ const drawRow = (row, n) => {
     column.querySelectorAll("a[data-artefact]").forEach((a) => { if (a.dataset.artefact === target) a.closest("li").classList.toggle("seen-staged", on) })
   }
 }
+// an answered item's row; one sent since the render shows what was sent, on its row and its card
+const drawPast = (row, n) => {
+  const h = row.dataset.handle, sent = answeredSince(h)
+  row.hidden = handles.has(h) && !sent
+  row.classList.toggle("at", n >= 0 && n === at)
+  if (!handles.has(h)) return
+  const s = state.said[h] || {}, c = cardOf(row), said = [picked(row, s) || s.act, s.note].filter(Boolean).join(", ")
+  row.querySelector(".t-said").textContent = said
+  c.classList.toggle("past", sent)
+  c.querySelector(".outcome").textContent = sent ? `sent${said && `: ${said}`}` : ""
+  if (sent) c.querySelectorAll("tr[data-option]").forEach((tr) => tr.classList.toggle("chosen", tr.dataset.option === s.pick))
+}
 const drawCard = (c, row) => {
   const h = row.dataset.handle, s = st(h)
   c.querySelectorAll("tr[data-option]").forEach((tr) => tr.classList.toggle("chosen", tr.dataset.option === s.pick))
@@ -326,13 +355,18 @@ const drawCard = (c, row) => {
 }
 const draw = () => {
   if (!waiting) return
-  const list = items()
-  at = Math.min(at, list.length - 1)
-  rows.forEach((r) => drawRow(r, list.indexOf(r)))
+  const list = items(), all = stops()
+  at = Math.min(at, all.length - 1)
+  rows.forEach((r) => drawRow(r, all.indexOf(r)))
+  pastRows.forEach((r) => drawPast(r, all.indexOf(r)))
+  if (pastList) {
+    pastList.hidden = all.length === list.length
+    pastList.querySelector("summary b").textContent = all.length - list.length
+  }
   const c = cardOf(current())
   dialog.querySelectorAll(".card").forEach((card) => { card.hidden = reviewing || card !== c })
   dialog.hidden = !(open && (reviewing || c))
-  if (c) drawCard(c, current())
+  if (c && !isPast(current())) drawCard(c, current())
   const n = list.filter((r) => goes(r.dataset.handle)).length + orphans().length
   const badge = waiting.querySelector(".rv b") || waiting.querySelector(".rv").appendChild(Object.assign(document.createElement("b"), { className: "v-num" }))
   badge.textContent = n || ""
@@ -360,16 +394,18 @@ const drawReview = (list) => {
 const inBand = () => !!waiting && (waiting.contains(document.activeElement) || open)
 // the tasks take the keys: the row in focus is marked, and kept in the column's view
 const focusRow = (n) => {
-  const list = items()
+  const list = stops()
   if (!list.length) return
   at = Math.max(0, Math.min(list.length - 1, n))
+  if (isPast(list[at])) pastList.open = true
   if (!waiting.contains(document.activeElement)) waiting.focus({ preventScroll: true })
   draw()
   keepInView(waiting, list[at], waiting.querySelector(".t-head").offsetHeight)
 }
 const openCard = (n) => {
-  const list = items()
+  const list = stops()
   if (!list[n] || !list[n].dataset.card) return false
+  if (isPast(list[n])) pastList.open = true
   at = n
   open = true
   reviewing = false
@@ -442,7 +478,7 @@ const bandKey = (key) => {
     if (key === "Escape" || key === "r") { reviewing = false; if (current() && current().dataset.card) openCard(at); else closeDialog(); return true }
     return false
   }
-  const list = items(), row = current()
+  const row = current()
   if (key === "Escape") {
     if (open) closeDialog()
     else { document.activeElement.blur(); at = -1; draw(); if (blocks[cur]) focusBlock(cur) }
@@ -452,7 +488,7 @@ const bandKey = (key) => {
     const step = key === "]" ? 1 : -1
     if (open) {
       const cs = carded(), here = cs.indexOf(row), to = cs[Math.max(0, Math.min(cs.length - 1, here + step))]
-      if (to) openCard(list.indexOf(to))
+      if (to) openCard(stops().indexOf(to))
     } else if (key === "[" && at <= 0) { at = 0; waiting.scrollTo({ top: 0, behavior: behavior() }); focusRow(0) }
     else focusRow(at + step)
     return true
@@ -473,6 +509,11 @@ const bandKey = (key) => {
     return true
   }
   if (!loaded && /^[a-z]$/.test(key)) { say("what you staged is still being read"); return true }
+  if (kind === "past") {
+    if (!"dxsnwu".includes(key) && !(row.dataset.options || "").includes(key)) return false
+    say(`${h} is answered: its card is read-only`)
+    return true
+  }
   if (kind === "decide" && key.length === 1 && (row.dataset.options || "").includes(key)) { toggle(h, "pick", key); return true }
   switch (key) {
     case "d": case "x":
@@ -519,9 +560,9 @@ const onTasks = (e) => {
   if (row && act) { e.preventDefault(); rowAct(row, act.dataset.act); return }
   if (row && t.closest(".pill")) { at = items().indexOf(row); toggle(row.dataset.handle, "pick", t.closest(".pill").dataset.pick); return }
   const option = t.closest("tr[data-option]")
-  if (option && c) { const r = rows.find((x) => x.dataset.card === c.id); toggle(r.dataset.handle, "pick", option.dataset.option); return }
+  if (option && c && !c.matches(".past")) { const r = rows.find((x) => x.dataset.card === c.id); toggle(r.dataset.handle, "pick", option.dataset.option); return }
   // a row's tag or words open its card; a link in it, an artefact's or a ticket's, opens what it names
-  if (row && !t.closest("a:not(.qt), button, input")) { e.preventDefault(); if (!openCard(items().indexOf(row))) focusRow(items().indexOf(row)) }
+  if (row && !t.closest("a:not(.qt), button, input")) { e.preventDefault(); if (!openCard(stops().indexOf(row))) focusRow(stops().indexOf(row)) }
 }
 if (waiting) [waiting, dialog].forEach((el) => el.addEventListener("click", onTasks, true))
 draw()
@@ -552,7 +593,7 @@ const reveal = (id, how) => {
   const el = id && document.getElementById(id)
   if (!el) return
   if (dialog && dialog.contains(el) && el.matches(".card")) {
-    if (loaded) openCard(items().findIndex((r) => r.dataset.card === el.id))
+    if (loaded) openCard(stopOf(el.id))
     else pending = el.id
     return
   }
@@ -595,6 +636,7 @@ const place = () => {
     cur: blocks[cur] ? blocks[cur].id : null,
     seen,
     card: open && current() ? current().dataset.card : null,
+    pastOpen: !!pastList && pastList.open,
     folded: !!waiting && waiting.classList.contains("folded"),
     timelineFolded: !!column && column.classList.contains("folded"),
   }
@@ -611,6 +653,7 @@ const restore = (s) => {
   cur = s.cur && !follows ? blocks.findIndex((b) => b.id === s.cur) : -1
   mark()
   if (waiting) { pending = s.card; fold(!!s.folded) }
+  if (pastList) pastList.open = !!s.pastOpen
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into; reach() }
@@ -811,6 +854,7 @@ document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
   if (typed !== null && byNumber(e)) { e.preventDefault(); return }
   if (e.key === "?") { toggleHelp(); e.preventDefault(); return }
+  if (nativeKey(e) && e.target.closest(".past-list > summary")) return
   if (inBand() && bandKey(e.key)) { e.preventDefault(); return }
   if (e.key === "Escape") { toggleHelp(false); return }
   if (nativeKey(e)) return
@@ -826,9 +870,9 @@ document.addEventListener("keydown", (e) => {
     case "k": focusBlock(cur < 0 ? 0 : cur - 1); break
     case "G": focusBlock(blocks.length - 1); column.scrollTo({ top: column.scrollHeight, behavior: behavior() }); break
     case "N": toNewest(); break
-    case "n": if (current()) note(current()); else say("no item in focus: ] picks one"); break
+    case "n": if (current() && !isPast(current())) note(current()); else say("no item in focus: ] picks one"); break
     case "t": if (numbers.length) { typed = ""; say("turn …", true) } break
-    case "[": case "]": if (items().length) { fold(false); focusRow(at < 0 ? 0 : at) } break
+    case "[": case "]": if (stops().length) { fold(false); focusRow(at < 0 ? 0 : at) } break
     case "q": if (waiting) fold(); break
     case "Q": if (foldTimelineButton) foldTimeline(); break
     case "r": if (waiting) openReview(); break

@@ -46,7 +46,7 @@ from typing import Literal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import turn_review  # noqa: E402
-from live_hook import no_turn  # noqa: E402
+from live_hook import locked, no_turn  # noqa: E402
 from session_page import (  # noqa: E402
     PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline, left_alone,
     open_questions, open_todos, read_session, read_stamped, read_transcript, said as user_said, write_page, make_session_directory, note_account, session_directory,
@@ -262,7 +262,8 @@ def main() -> None:
             decision.chat[0].parent.mkdir(parents=True, exist_ok=True)
             decision.chat[0].write_text(decision.chat[1])
         note_account(directory)
-        write_page(read_session(directory, Path(hook["transcript_path"])), datetime.now())
+        with locked(directory):  # a render for an answer that just came in (answer_hook.py) never lands over this one
+            write_page(read_session(directory, Path(hook["transcript_path"])), datetime.now())
         unit = hub_unit(session_id)
         opened = ("not opened: the hub shows it" if unit
                   else open_in_browser(str(directory / PAGE)) if first else "not reopened: no hub answers")
