@@ -17,6 +17,8 @@ Each look is one JSON line under LOGS, `first-messages.jsonl` or `permissions.js
 - `tickets` and `tickets_failed`: the same of the tickets, for a first message.
 - `named`: the sessions a first message names itself, where nothing was looked for.
 - `asked`: a digest of the question, by which the same words are looked for once.
+Claude Code withholds an account token from its hooks, so the first message of a session started on one gets no look:
+its line says "Not logged in".
 The prototype's `bands.py` scores a month of the sessions named, not of the tickets or the permissions.
 """
 
@@ -36,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from narrator import cards_of  # noqa: E402
 from session_page import (  # noqa: E402
     NOTES, PAGE, Question, RecordError, Session, account, claude_title, left_alone, local_commands, message_text, numbered, pages_directory,
     predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, tracker,
@@ -407,7 +410,8 @@ def permissions(directory: Path) -> str:
     if switched_off() or left_alone() or not (written := numbered(directory / NOTES)):
         return ""
     before = looked_for()
-    new = {tag: text for tag, text in questions_in(written[-1].read_text()).items() if (f"{directory.name} {tag}", digest(text)) not in before}
+    new = {tag: card.text for tag, card in cards_of(written[-1].read_text()).items()
+           if card.kind == "permission" and (f"{directory.name} {tag}", digest(card.text)) not in before}
     if not new:
         return ""
 
@@ -432,13 +436,6 @@ def permissions(directory: Path) -> str:
         "- It does, and it is open: one question is enough, so leave it where it is and say in the notes which question this waits on.\n"
         "- In both, take the question out of the notes and run `session-page narrate` again. Otherwise let it stand.",
     ])
-
-
-def questions_in(notes: str) -> dict[str, str]:
-    """Each question of a turn's notes, whole, by its tag."""
-    section = re.search(r"^## Questions\s*\n(.*?)(?=^## |\Z)", notes, re.S | re.M)
-    items = re.findall(r"^- \[(Q\d+)\](.*?)(?=^- |\Z)", section[1], re.S | re.M) if section else []
-    return {tag: text.strip() for tag, text in items}
 
 
 def digest(text: str) -> str:

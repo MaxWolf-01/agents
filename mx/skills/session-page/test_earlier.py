@@ -15,14 +15,17 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+import critic
 import earlier
 import first_message_hook
+import model_call
 import narrator
 import session_log
 import session_page
@@ -354,12 +357,12 @@ ASKED = """
   - (b) Leave it
   - Recap: a new kernel waits
 """
-NOTES = "- the kernel is old\n\n## Questions\n\n- [Q4] may I reboot the pump's controller\n  - (a) now\n  - (b) never\n"
+NOTES = "- the kernel is old\n\n## Questions\n\n- [Q4] may I reboot the pump's controller\n  - Kind: permission\n  - (a) now\n  - (b) never\n"
 
 
 @pytest.fixture
 def narrated(held, project: Path, registry: Path, monkeypatch, capsys) -> Callable[..., str]:
-    """What `session-page narrate` prints below the record for notes, the narrator standing in."""
+    """What `session-page narrate` prints below the record for notes, the narrator standing in unless `how` is empty."""
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", NEW)
     monkeypatch.chdir(project)
     own = held(NEW, "look after the garden", title="Garden", ago=timedelta())
@@ -369,11 +372,13 @@ def narrated(held, project: Path, registry: Path, monkeypatch, capsys) -> Callab
         path = own / "notes" / "01.md"
         path.parent.mkdir(exist_ok=True)
         path.write_text(notes)
-        monkeypatch.setattr(narrator, "narrate", lambda *_: narrator.Narration(how, path, own / "turns" / "01.md", "THE RECORD"))
+        if how:
+            monkeypatch.setattr(narrator, "narrate", lambda *_: narrator.Narration(how, path, own / "turns" / "01.md", "THE RECORD"))
         with pytest.raises(SystemExit) as ended:
             session_page.main()
         assert ended.value.code == status
-        return capsys.readouterr().out.partition("THE RECORD")[2].strip()
+        out = capsys.readouterr().out
+        return out.partition("THE RECORD")[2].strip() if how else out
 
     return narrate
 
@@ -423,6 +428,35 @@ def test_the_look_is_told_where_the_narrator_asks_too(held, models, narrated) ->
     held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),))
     models(reboot=75)
     assert "Q4 asks for a permission" in narrated(how="asked", status=3)
+
+
+def test_the_turn_waits_for_the_critic_and_the_look_at_once(held, models, narrated, monkeypatch) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),))
+    models(reboot=75)
+    reads, met = earlier.ask, []
+    under_way = threading.Barrier(3, action=lambda: met.append(True))  # the critic, the narrator and the look's first call
+
+    def look(*prompts: str) -> tuple[dict, float]:
+        if not met:
+            under_way.wait(timeout=30)
+        return reads(*prompts)
+
+    def answer(system: str, prompt: str, *, site: str, **call: object) -> str:
+        under_way.wait(timeout=30)
+        return "- a third way\n" if site == "critic" else "ASK\n- which kernel?"
+
+    monkeypatch.setattr(earlier, "ask", look)
+    monkeypatch.setattr(model_call, "answer", answer)
+    monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
+    told = narrated(NOTES + "- [Q5] where the pump stands\n  - Kind: design\n  - (a) in the shed\n  - (b) outside\n", how="", status=3)
+    for part in ("a third way", "which kernel?", "Q4 asks for a permission"):
+        assert part in told
+
+
+@pytest.mark.parametrize("kind", ["design", "fact"])
+def test_a_question_that_asks_for_no_permission_starts_no_look(kind: str, held, narrated) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),))
+    assert narrated(NOTES.replace("Kind: permission", f"Kind: {kind}")) == "" and looks("permissions") == []
 
 
 @pytest.mark.parametrize("became", ["replaced", "done", "does not parse", "unreadable session"])
