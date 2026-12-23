@@ -368,7 +368,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     others = successors(directory) | ({previous: d} if previous and (d := located(directory, previous)) else {})
     return Session(
         id=session,
-        name=registered_name(session),
+        name=registered_names().get(session, ""),
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or claude_title(entries) or f"session {session[:8]}",
         turns=tuple(paired[t.path] for t in turns),
@@ -489,11 +489,6 @@ def neighbourhoods(directory: Path) -> list[Path]:
     accounts = [account(), *sorted(a for a in account().parent.glob(".claude*") if a.is_dir())]
     places = [directory.parent, *(a / PAGES for a in accounts), *([agent / SESSIONS.name] if agent else [])]
     return list({place.resolve(): place for place in places}.values())
-
-
-def registered_name(session: str) -> str:
-    """The session's short name (`registered_names`); empty where no entry is the session's."""
-    return registered_names().get(session, "")
 
 
 def registered_names() -> dict[str, str]:

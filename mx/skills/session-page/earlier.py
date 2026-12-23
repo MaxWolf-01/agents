@@ -192,7 +192,7 @@ def logged(name: str, key: str, search: Callable[[], tuple[str, dict]], **more: 
 
 
 def switched_off() -> bool:
-    return os.environ.get(OFF, "").lower() in ("off", "0", "no", "false")
+    return os.environ.get(OFF) == "off"
 
 
 # ---- a first message ----------------------------------------------------------
