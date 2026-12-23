@@ -47,6 +47,7 @@ A question that meets no friction yields no candidate:
 - **Make the change easy, then make the easy change**: which kind of change keeps coming back in the history and is hard every time? The refactor that would make the next one easy is the candidate.
 - **Errors never pass silently**: which failure reads as an ordinary result, or surfaced far from its cause?
 - **Crash safely**: what would a restart in the middle of the work corrupt, repeat or leave unfinished?
+- **Bounded while nobody acts**: what keeps getting worse while nobody looks, and which single action stops it?
 - **One owner per write domain**: which file, table or key do two modules or processes write, and what decides the outcome when both do?
 - **Event-based state transitions**: which state is overwritten in place where someone has needed to know how it got there, or to replay it?
 - **Wall-clock assumptions are unsafe**: what is correct only while a job runs on time?

@@ -60,15 +60,18 @@ What each means here, beyond its name; **deep modules** is the rest of this page
 - **Make the change easy, then make the easy change**: the refactor is commits of its own, which change no behaviour.
 - **Errors never pass silently**: a broken invariant stops the work where it breaks, and an expected failure reaches the caller as a failure, distinct from an empty result.
 - **Crash safely**: the work restarts from durable state, and a retry is idempotent.
+- **Bounded while nobody acts**: a failure left alone for ten minutes stays bounded, and one action stops it getting worse (pause the queue, stop the writes, switch to read-only).
 - **One owner per write domain**: one module or process writes a piece of state and the rest ask it.
   Where several have to write, locks, atomic updates or idempotency keys decide the outcome.
+  “Probably non-conflicting” is not a strategy.
 - **Event-based state transitions**: a change that matters is recorded as an event and the state derived from it.
   Weigh it first where replay or recovery matters; elsewhere a plain write is enough.
 - **Wall-clock assumptions are unsafe**: correctness rests on recorded state and the order its owner gave the events, never on a job having run on time.
   A timestamp says when a thing happened; it does not order events from two clocks.
 - **Rollouts are non-atomic**: parts that upgrade separately meet each other's old version, so the reader accepts both shapes before any writer sends the new one.
 - **Finish migrations completely**: a migration is done when the old path is deleted, a rollout's tolerance for the old shape included.
-- **Design data before abstractions**: settle keys, access patterns and growth first; no layer on top makes up for a wrong shape.
+- **Design data before abstractions**: settle keys, access patterns and growth first.
+  Data shape beats smart data layers, and scaling work can be postponed where data shape cannot be for long.
 - **Start with the dumbest solution**: the signal that would justify more is named up front.
 - **Observability is a functional requirement**: what failed, for whom and since when can be answered without changing the code.
 
