@@ -5,7 +5,7 @@
 """The narrator's properties. Run: uv run test_narrator.py (`-m full_path` for the one that spends a model call)
 
 The seam is `narrate`, over the worked example in `fixtures/` with notes for its next turn: the session directory and
-its transcript in, the record or the narrator's questions out. The model stands in at `narrator.answer`, the one call
+its transcript in, the record or the narrator's questions out. The model stands in at `model_call.answer`, the one call
 that reaches it; the last checks run that call against a `claude` on PATH. The oracle is
 agent/tickets/a-narrator-writes-the-page-record.md, and the reader of the page (`session_page.read_turn`).
 """
@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+import model_call
 import narrator
 import session_page
 from narrator import Refused, narrate
@@ -88,11 +89,11 @@ def model(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[str]]:
         prompts: list[str] = []
         left = list(texts)
 
-        def answer(system: str, prompt: str) -> str:
+        def answer(system: str, prompt: str, **call: object) -> str:
             prompts.append(prompt)
             return left.pop(0)
 
-        monkeypatch.setattr(narrator, "answer", answer)
+        monkeypatch.setattr(model_call, "answer", answer)
         return prompts
 
     return answers
@@ -230,10 +231,10 @@ def test_notes_narrated_again_in_their_turn_replace_the_record_and_a_failure_lea
     model("# Q8 is left out", "# Q8 is left out")
     assert narrate(worked_example, unrecorded).how == "failed" and record.read_text() == held
 
-    def down(system: str, prompt: str) -> str:
+    def down(system: str, prompt: str, **call: object) -> str:
         raise failure
 
-    monkeypatch.setattr(narrator, "answer", down)
+    monkeypatch.setattr(model_call, "answer", down)
     n = narrate(worked_example, unrecorded)
     assert (n.how, n.why) == ("failed", str(failure)) and record.read_text() == held
     assert logged(attended, "narrated")[-1]["why"] == str(failure)

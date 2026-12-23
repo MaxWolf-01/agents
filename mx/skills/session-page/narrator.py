@@ -4,9 +4,6 @@ The agent writes `notes/NN.md` in the session's directory (RULES.md, The notes);
 `turns/NN.md` from the newest of them. The model reads the session as its page shows it (`page_so_far`), the notes of
 every turn beside their records, and never a tool call. NARRATOR.md is its system prompt.
 
-`answer` is the one place that knows which model narrates and how it is reached. It takes a system prompt and a prompt
-and gives back text, so a narrator on another base harness changes nothing else here.
-
 The model's text is the record or, after a line `ASK`, questions for the agent. Questions are added to the notes under
 ASKED, where the agent answers them, so the notes hold the whole exchange, and a turn gets one round of it.
 Whatever the model wrote, a record parses, passes the checks a record gets as it is written
@@ -14,15 +11,14 @@ Whatever the model wrote, a record parses, passes the checks a record gets as it
 (`check_against_notes`). One that fails goes back to the model with the error, ATTEMPTS calls in all.
 """
 
-import os
 import re
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+import model_call
 import session_log
 from session_page import (
     BLIND, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_links, check_ticket_questions,
@@ -32,8 +28,7 @@ from session_page import (
 
 HERE = Path(__file__).resolve().parent
 INSTRUCTIONS = HERE / "NARRATOR.md"
-MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"  # every model run goes through it, one line each in its log
-MODEL, EFFORT = "claude-opus-5-6", "low"
+EFFORT = "low"
 TIMEOUT_S = 90  # for one call
 ATTEMPTS = 2
 ASKED = "## Asked by the narrator"
@@ -82,8 +77,8 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     draft = why = ""
     for _ in range(ATTEMPTS):
         try:
-            text = unfenced(answer(INSTRUCTIONS.read_text(), prompt + (again(draft, why) if why else "")))
-        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            text = drafted(prompt + (again(draft, why) if why else ""))
+        except model_call.FAILED as e:
             why = str(e)
             break
         questions = asks(text)
@@ -105,21 +100,9 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     return logged(session, Narration("failed", notes, record, draft, why))
 
 
-def answer(system: str, prompt: str) -> str:
-    """What the narrating model answers to `prompt` under `system`. Raises RuntimeError with the reason where it
-    gave no whole answer."""
-    done = subprocess.run(
-        [str(MODEL_RUNS), "run", "--site", "narrator", "--timeout", str(TIMEOUT_S), "--bare", "--",
-         "claude", "-p", "--model", MODEL, "--effort", EFFORT, "--system-prompt", system],
-        input=prompt, capture_output=True, text=True, timeout=TIMEOUT_S + 10,
-        # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the cache at the 5-minute rate, 1.25x
-        # input instead of the 1-hour 2x; turns come further apart than either.
-        env={**os.environ, "FORCE_PROMPT_CACHING_5M": "1"},
-    )
-    if done.returncode != 0:
-        ended = f"ran past {TIMEOUT_S}s" if done.returncode == 124 else f"exited {done.returncode}"
-        raise RuntimeError(f"the narrator's model {ended}: {(done.stderr.strip() or done.stdout.strip())[:300]}")
-    return done.stdout
+def drafted(prompt: str) -> str:
+    """What the narrating model answers to `prompt`."""
+    return unfenced(model_call.answer(INSTRUCTIONS.read_text(), prompt, site="narrator", effort=EFFORT, timeout_s=TIMEOUT_S))
 
 
 # ---- what the narrator reads ------------------------------------------------
