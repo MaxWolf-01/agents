@@ -1967,6 +1967,7 @@ def svg(d: str, size: int = 16) -> str:
 # Lucide's paths (ISC licence), the set the prototype of this column was drawn with.
 ICONS = {
     "check": svg('<path d="M20 6 9 17l-5-5"/>'),
+    "done": svg('<path d="M20 6 9 17l-5-5"/>', 15),
     "x": svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
     "wait": svg('<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/>'
                 '<path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>', 15),
@@ -2032,13 +2033,13 @@ def button(icon: str, key: str, act: str, says: str, cls: str = "") -> str:
 
 
 STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "In flight\nUnder way now.",
-              "next": "Next\nNothing needed from you yet."}
+              "next": "Next\nNothing needed from you yet.", "done": "Landed\nMerged or shipped, at the time under it."}
 
 
 def tasks_column(v: View) -> str:
     """The tasks, in the order the user should look at them: what needs them, each call and to-do
     under the plan step it holds up, those no step names first; the artefacts to look at; what is in
-    flight; what comes next. The plan's steps are drawn as the plan nests them, a step the user holds
+    flight; what comes next; what has landed, newest first. The plan's steps are drawn as the plan nests them, a step the user holds
     up at the top level. Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
     named = {tag for step in walk(v.session.plan) if step.state != "done" for tag in step.waits}
@@ -2060,6 +2061,7 @@ def tasks_column(v: View) -> str:
     for step in v.session.plan:
         visit(step, None, -1)
     looks = [look_row(t, s) for t, s in v.looks]
+    landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
     # the turn under way's newest steps, which log.js draws from the live hook's file while there is one
     working = ('<button type="button" class="live-log" id="working" hidden>'
                '<span class="live-head"><span class="pulse" aria-hidden="true"></span><span class="live-name">live</span>'
@@ -2071,7 +2073,8 @@ def tasks_column(v: View) -> str:
             + (f'<div class="t-gap"></div>{label("to look at")}{"".join(looks)}' if looks else "")
             + f'<div class="t-gap"></div>{working}'
             + (label("the agent's plan") + "".join(sections["doing"])
-               + ('<div class="t-gap"></div>' if sections["doing"] and sections["next"] else "") + "".join(sections["next"]) if plan else ""))
+               + ('<div class="t-gap"></div>' if sections["doing"] and sections["next"] else "") + "".join(sections["next"]) if plan else "")
+            + (f'<div class="t-gap"></div>{label("landed")}{"".join(step_row(s, 0) for s in landed)}' if landed else ""))
     count = len(v.waiting) + len(v.todos)
     return f"""
     <section class="tasks{'' if count or looks else ' quiet'}" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
@@ -2091,13 +2094,14 @@ def card_dialog(v: View) -> str:
 
 
 def step_row(step: PlanStep, depth: int) -> str:
-    """A plan step: its state's icon, its words, what runs it and what to look at for it."""
+    """A plan step: its state's icon, its words, when it landed, what runs it and what to look at for it."""
+    when = f'<span class="t-job v-meta">{esc(step.landed)}</span>' if step.landed else ""
     jobs = "".join(f'<span class="t-job v-meta"{tip("Runs in the background" + chr(10) + "whether or not a turn does")}>{ICONS["term"]}{esc(j)}</span>'
                    for j in step.jobs)
     see = "".join(f'<a class="ib" href="{esc(href(path))}" target="_blank" rel="noopener" {ARTEFACT}="{esc(resolved(path, ROOT.get(), DIRECTORY.get()))}"'
                   f'{tip(artefact_type(path)[1] + chr(10) + path)}>{ICONS[artefact_type(path)[0]]}</a>' for path in step.see)
     return (f'<div class="t-task {step.state}" style="--d:{depth}"><span class="si"{tip(STATE_TIPS[step.state])}>{ICONS[step.state]}</span>'
-            f'<span class="t-txt">{inline(step.text)}{jobs}</span>{see}</div>')
+            f'<span class="t-txt">{inline(step.text)}{when}{jobs}</span>{see}</div>')
 
 
 def wait_button() -> str:

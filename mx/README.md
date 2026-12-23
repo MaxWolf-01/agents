@@ -104,7 +104,7 @@ The worker's last act is its report: its closing comment, the questions only you
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/landing.png">
-  <img alt="A sequence diagram with three lifelines: worker, orchestrator, and you. While you are away the worker builds and tests, reviews its own branch, and commits its report; the orchestrator meanwhile shows a sand dot on the hub's rail, idle on a run. When the report arrives, the orchestrator's mark turns to a turning ring, working. It fetches the report, reads the diff against the ticket, files the punts (a punt not fixed now becomes a question on its ticket or a proposed ticket that waits for your triage), imports the report, and sorts the build's calls. In a fragment, the sort takes one of two regions. With nothing yours to make, it merges on the yes the merge needs and sends you one line. With calls yours to make, it writes each as a question on its ticket, shows each on the session page with its artefact, and has a fork build the show; its mark becomes a moss dot, needs you. Your ruling turns it back to working, and a second fragment shows the four outcomes: accept, amend, redo, reject. A key explains the three marks" src="assets/landing-light.png">
+  <img alt="A sequence diagram with three lifelines: worker, orchestrator, and you. While you are away the worker builds and tests, reviews its own branch, and commits its report; the orchestrator meanwhile shows a sand dot on the hub's rail, idle on a run. When the report arrives, the orchestrator's mark turns to a turning ring, working. It fetches the report, reads the diff against the ticket, files the punts (a punt not fixed now becomes a question on its ticket or a proposed ticket that waits for your triage), imports the report, and sorts the build's calls. In a fragment, the sort takes one of two regions. With nothing yours to make, it merges, marked unseen until you look, and sends you one line; a merge a revert would not undo, or one that changes an ask path, waits for your word first. With calls yours to make, it writes each as a question on its ticket, shows each on the session page with its artefact, and has a fork build the show; its mark becomes a moss dot, needs you. Your ruling turns it back to working, and a second fragment shows the four outcomes: accept, amend, redo, reject. A key explains the three marks" src="assets/landing-light.png">
 </picture>
 
 </details>
@@ -122,6 +122,7 @@ Every landed ticket gets one, rendered by `dispatch review` and linked from its 
 
 - **Grilling**, when an intent is too foggy to brief.
 - **Your ruling** on a landing that carries calls you have not made.
+- **A look at what landed without you**, in batches, from the board's "landed, not seen" group.
 - **QA**, by hand, per landed slice.
 - **A triage** of the tickets agents filed on their own reading, when you start one (`/mx:triage`).
 

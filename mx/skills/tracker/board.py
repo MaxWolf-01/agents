@@ -122,6 +122,7 @@ ASKS = {  # what a row asks of the user: the word in its column, and what that w
     "session": ("with you", "A ticket you are in the loop for: it is worked with you, and dispatch keeps it from a worker."),
     "build": ("build", "An agent builds this alone. It comes back to you as a build to rule on."),
     "triage": ("to triage", "Proposed by an agent, it waits off the frontier for a triage you start, which drops it, merges it into another ticket or promotes it to open."),
+    "look": ("to look at", "Landed without waiting for you, since it carried no call of yours and a revert undoes it. Look at its show or its review page, then tell any session that you have seen it, or what to change."),
     "whole": ("with parent", "Built and merged into its parent ticket's branch. You rule on it with the parent, whole, at the parent's close-out."),
 }
 # what a parent ticket's row says of the child tickets folded under it (board.folded)
@@ -132,7 +133,7 @@ KIN_TIP = {
 # what a row is grouped under (board.group_of); a ticket in review has no group of its own,
 # since needs me claims every one of them
 GROUPS = [
-    ("needs", "needs me"), ("open", "frontier"), ("claimed", "claimed"),
+    ("needs", "needs me"), ("unseen", "landed, not seen"), ("open", "frontier"), ("claimed", "claimed"),
     ("blocked", "blocked"), ("proposed", "proposed"), ("done", "done"),
 ]
 
@@ -833,6 +834,7 @@ class Ticket:
     questions: list["Question"] = field(default_factory=list)  # its ## Questions, ruled ones included
     freed: list[str] = field(default_factory=list)  # blockers not done that hold it back no longer (tracker.frees)
     under: str | None = None  # the parent ticket whose row this one folds under (board.folded)
+    unseen: bool = False  # whether it landed without the user having looked at it
     retired: tuple[str, ...] = ()  # the blockers retired since the edge was written, which have no row
 
 
@@ -923,6 +925,7 @@ def shown(
         brief=inline_md(read.brief),
         questions=read.questions,
         under=under,
+        unseen=read.unseen,
         retired=tuple(ref for ref in read.blocked_by if ref not in tickets),
     )
 
@@ -1624,6 +1627,8 @@ def asks_word(t: Ticket) -> str:
     ticket's row is ruled with the parent."""
     if t.under and t.status == "review":
         return "whole"
+    if group_of(t) == "unseen":
+        return "look"
     return asks(t.status, t.needs_user, bool(open_questions(t.questions)))
 
 
@@ -1638,11 +1643,13 @@ def open_questions(asked: Sequence[Question]) -> list[Question]:
 
 
 def group_of(t: Ticket) -> str:
-    """Which group a row sits in: the needs-me group where the ticket waits on the user, its status
-    otherwise. A row is in one group, so needs me takes a ticket out of its status group, and a row
+    """Which group a row sits in: the needs-me group where the ticket waits on the user, a group of
+    its own where it landed and the user has not looked at it, its status otherwise. A row is in one group, so needs me takes a ticket out of its status group, and a row
     folded under its parent ticket's is in none but the parent's (FOLDED)."""
     if t.under:
         return FOLDED
+    if t.status == "done" and t.unseen:
+        return "unseen"
     return "needs" if needs_me(t.status, t.needs_user, t.priority, bool(open_questions(t.questions))) else t.status
 
 
