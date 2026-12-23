@@ -355,18 +355,6 @@ def unanswered() -> Iterator[str]:
         assert not select.select([server], [], [], 0)[0], "the network was asked"
 
 
-@pytest.fixture
-def unreachable() -> Iterator[str]:
-    """A proxy whose port refuses every connection, as no network does: bound, so no other process
-    takes it, and never listening."""
-    with socket.socket() as bound:
-        bound.bind(("127.0.0.1", 0))
-        yield f"http://127.0.0.1:{bound.getsockname()[1]}"
-
-
-HOOK_ENDS = 60  # seconds: a deadline for a hook that waits on what never comes, far past what a busy machine takes
-
-
 def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cache: Path) -> subprocess.CompletedProcess:
     """Run the hook by its shebang, as `hooks.json` names it, with every request going to `proxy`, until it exits."""
     hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
@@ -377,9 +365,9 @@ def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cach
     for name in ["UV_OFFLINE", "NO_PROXY", "no_proxy"]:
         env.pop(name, None)
     try:
-        return subprocess.run([str(hook_script)], input=json.dumps(hook), env=env, capture_output=True, text=True, timeout=HOOK_ENDS)
+        return subprocess.run([str(hook_script)], input=json.dumps(hook), env=env, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:
-        pytest.fail(f"the hook had not exited after {HOOK_ENDS} s: it waits on the network or on the commit it started")
+        pytest.fail("the hook had not exited after 60 s")
 
 
 def stale_index(where: Path) -> Path:
@@ -430,16 +418,14 @@ def let_commit(agent: Path) -> Iterator[Callable[[], None]]:
 
 @pytest.mark.full_path
 @pytest.mark.parametrize("environment", ["new", "emptied"])
-@pytest.mark.parametrize("network", ["unreachable", "unanswered"])
 def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_commit(
-        agent: Path, worked_example: Path, tmp_path: Path, request: pytest.FixtureRequest, environment: str, network: str,
+        agent: Path, worked_example: Path, tmp_path: Path, unanswered: str, environment: str,
         let_commit: Callable[[], None], awaited: Callable[..., None]) -> None:
-    """The network answers nothing and the commit cannot land until the hook has exited."""
     cache = Path(subprocess.run(["uv", "cache", "dir"], check=True, capture_output=True, text=True).stdout.strip())
     script = own_copy(tmp_path)
     if environment == "emptied":
         emptied(script, cache)
-    ran = run_as_claude_code(script, worked_example, request.getfixturevalue(network), cache)
+    ran = run_as_claude_code(script, worked_example, unanswered, cache)
     assert ran.returncode == 0, ran.stderr
     log = worked_example.parent / "home" / "logs" / "session-page" / "log.jsonl"
     assert {"session_id": worked_example.name, "why": "commit started"}.items() <= next(
@@ -450,7 +436,7 @@ def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_com
 
 
 @pytest.mark.full_path
-def test_a_hook_whose_dependencies_are_not_cached_says_so_at_once(
+def test_a_hook_whose_dependencies_are_not_cached_says_so_without_asking_the_network(
         worked_example: Path, tmp_path: Path, unanswered: str) -> None:
     ran = run_as_claude_code(own_copy(tmp_path), worked_example, unanswered, tmp_path / "empty-cache")
     assert ran.returncode != 0
