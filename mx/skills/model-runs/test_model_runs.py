@@ -198,7 +198,7 @@ def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_pat
     which is what can still write the line and stop claude; a kill from above would leave claude
     running and the line unwritten."""
     fake_claude(tmp_path, stream(INIT, TURN_A), then="trap 'kill $!; exit 143' TERM\nsleep 30 & wait $!")
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *ON_CLAUDE)
+    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "3", *ON_CLAUDE)
     assert done.returncode == 124
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line["session"]) == ("timeout", "no result", "sess-1")
@@ -208,6 +208,18 @@ def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_pat
     assert done.returncode == 0 and done.stdout == "The answer.\n", "a run within its limit is untouched"
     assert lines(tmp_path)[1]["exit"] == 0
     assert "whole number" in model_runs(tmp_path, "run", "--site", "x", "--timeout", "soon", *ON_CLAUDE).stderr
+
+
+@pytest.mark.parametrize("on", [ON_CLAUDE, ("--model", "gemini-4-neon", "--bare", "--system-prompt", "x")])
+def test_a_run_that_times_out_before_its_model_starts_gets_its_line(tmp_path: Path, on: tuple) -> None:
+    (tmp_path / "bin").mkdir()
+    slow = tmp_path / "bin" / "python3"
+    slow.write_text(f'#!/bin/sh\n[ "$2" != start ] || exec sleep 30\nexec {sys.executable} "$@"\n')
+    slow.chmod(0o755)
+    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *on)
+    assert done.returncode == 124
+    (line,) = lines(tmp_path)
+    assert (line["exit"], line["session"]) == ("timeout", None)
 
 
 def test_a_resumed_runs_line_carries_its_own_cost_not_the_sessions_running_total(tmp_path: Path) -> None:
