@@ -110,6 +110,16 @@ const toNewest = () => {
 }
 newest.forEach((n) => n.addEventListener("click", toNewest))
 
+// ---- a table below its turn's rail spreads left over the rail's column, one beside it does not (page.css)
+
+const TABLES = ".turn-body .prose > table, .reply > table"
+const clearing = new ResizeObserver((sized) => new Set(sized.map((s) => s.target.closest(".turn"))).forEach((turn) => {
+  const end = turn.querySelector(".rail").getBoundingClientRect().bottom
+  // in order: a table's width sets its height, and so where the next one starts
+  turn.querySelectorAll(TABLES).forEach((t) => t.classList.toggle("clear", t.getBoundingClientRect().top >= end))
+}))
+blocks.filter((b) => b.querySelector(TABLES)).forEach((b) => { clearing.observe(b); clearing.observe(b.querySelector(".rail")) })
+
 // ---- no scrollbars: a fade at whichever edge of a pane has more to scroll to
 
 const faded = []

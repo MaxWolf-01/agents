@@ -22,7 +22,7 @@ import os
 import re
 import shutil
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -581,6 +581,30 @@ with sync_playwright() as pw:
           return {turn: box(turn), text: box(prose.querySelector("p")), pane: box(document.getElementById("turns-pane")),
                   tables: [...prose.querySelectorAll(":scope > table")].map((t) => ({...box(t), wraps: [...t.querySelectorAll("th, td")].some(wraps)}))} })''',
           [args["turn"], args["text"]]))
+    elif scenario == "rail":
+        # every turn whose rail meets a block of its text, or stands past its turn's end, at each width, by day and by night
+        out["met"], out["tallest"] = [], []
+        for width in args["widths"]:
+            for theme in ("day", "night"):
+                context, page = open_page(width, 900, f"{page_url}?theme={theme}")
+                if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
+                    page.click("#view-toggle")
+                page.evaluate("document.querySelectorAll('details.turn').forEach((t) => (t.open = true))")
+                settle(page)
+                met, tallest, turns = page.evaluate('''() => {
+                  const turns = [...document.querySelectorAll(".turn")], tall = []
+                  const met = turns.flatMap((t) => {
+                    const r = t.querySelector(".rail").getBoundingClientRect(), end = t.getBoundingClientRect().bottom
+                    tall.push(r.height)
+                    const over = [...t.querySelectorAll(".prose table, .prose pre, .prose img")].filter((el) => {
+                      const b = el.getBoundingClientRect()
+                      return b.top < r.bottom - 0.5 && b.bottom > r.top + 0.5 && b.left < r.right - 0.5 && b.right > r.left + 0.5 })
+                    return [...over.map((el) => `${t.id} ${el.tagName}`), ...(r.bottom > end + 0.5 ? [`${t.id} end`] : [])] })
+                  return [met, Math.max(...tall), turns.length] }''')
+                out["met"] += [f"{width} {theme}: {m}" for m in met]
+                out["tallest"].append(tallest)
+                out["turns"] = turns
+                context.close()
     elif scenario == "log":
         # the drawer as the reader sees it: open or not, the turn it names, each step's line
         context, page = open_page(1280, 800)
@@ -876,6 +900,7 @@ WIDE_TABLE = """| What runs | Where its key comes from | What it is billed as |
 | a script run by hand from a shell on the laptop, now and then | the environment the shell exports | usage of the account the key belongs to |
 | a scheduled job on the server, once an hour | a file only the job's user can read | the same account's usage, every hour |
 """
+BEFORE_TABLES = "A paragraph before the tables.\n\n" * 6  # tall enough that the tables start below their turn's rail
 NARROW_TABLE = "| Key | Does |\n| --- | --- |\n| j | the next turn |\n"
 
 
@@ -884,7 +909,7 @@ def tabled(rendered: tuple[Path, Path], transcript: Path) -> Path:
     """The worked example with a fifth turn whose Details hold a table too wide for the text's
     measure and a narrow one."""
     page, _ = rendered
-    record = filler(5).replace("## Details\n\n", f"## Details\n\nA paragraph before the tables.\n\n{WIDE_TABLE}\n{NARROW_TABLE}\n", 1)
+    record = filler(5).replace("## Details\n\n", f"## Details\n\n{BEFORE_TABLES}{WIDE_TABLE}\n{NARROW_TABLE}\n", 1)
     (page.parent / "turns" / "05.md").write_text(record)
     page.write_text(render_session(page.parent, transcript))
     return page
@@ -896,7 +921,7 @@ def chat_tabled(rendered: tuple[Path, Path], transcript: Path) -> Path:
     page, _ = rendered
     now = datetime.now(UTC)
     chat_path(page.parent / "turns", now).write_text(
-        chat_record(f"A paragraph before the tables.\n\n{WIDE_TABLE}\n{NARROW_TABLE}", now))
+        chat_record(f"{BEFORE_TABLES}{WIDE_TABLE}\n{NARROW_TABLE}", now))
     page.write_text(render_session(page.parent, transcript))
     return page
 
@@ -1153,7 +1178,7 @@ def test_a_wide_table_spreads_past_the_text_and_stays_in_its_turn(
     """A table too wide for the text's measure spreads past the text rather than wrap its cells, as
     far as the room the turn has: never left of the turn's edge, where the current turn's mark runs,
     nor past the pane's. At a wide window it fits on one line a row, having spread left of the text
-    too. A narrow table stays at the text's start. A chat turn's reply lays its tables out the same
+    too, below its turn's rail. A narrow table stays at the text's start. A chat turn's reply lays its tables out the same
     as a turn record's Details."""
     if kind == "record":
         seen = probe(request.getfixturevalue("tabled"), "tables", width=width, turn="#t05", text=".turn-body .prose")
@@ -1165,6 +1190,40 @@ def test_a_wide_table_spreads_past_the_text_and_stays_in_its_turn(
     if width == WIDTHS[0]:
         assert not wide["wraps"] and wide["left"] < text["left"] - 1, f"the table did not spread past the text: {seen}"
     assert abs(narrow["left"] - text["left"]) <= 1, f"the narrow table left the text's start: {seen}"
+
+
+FIGURE = "![a figure](figure.svg)\n"
+BLOCKS = {"table": WIDE_TABLE, "code": "```\n" + "a line of code as wide as the pane, and wider " * 8 + "\n```\n", "figure": FIGURE}
+
+
+def test_no_table_code_block_or_figure_meets_its_turns_rail(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
+    """Whatever a turn's text is, none of a table, a code block and a figure after it overlaps the turn's
+    rail, nor does the rail stand past its turn's end. Turn records and chat turns, each block after no text
+    and after one to eight lines, on rails as tall as they get: two messages, their size and three token counts."""
+    page, _ = rendered
+    turns = page.parent / "turns"
+    (page.parent / "figure.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="300"><rect width="1600" height="300"/></svg>')
+    start, entries = datetime(2026, 9, 24, tzinfo=UTC), []
+    usage = {"input_tokens": 5, "cache_read_input_tokens": 123456, "cache_creation_input_tokens": 45678, "output_tokens": 12345}
+    cases = [(kind, lines, block) for kind in ("record", "chat") for lines in (0, 1, 2, 4, 8) for block in BLOCKS.values()]
+    for n, (kind, lines, block) in enumerate(cases):
+        at = start + timedelta(minutes=10 * n)
+        asked = [{"type": "user", "timestamp": (at + timedelta(minutes=m)).isoformat(), "message": {"role": "user", "content": f"message {n}.{m}"}} for m in (0, 1)]
+        spent = {"type": "assistant", "timestamp": (at + timedelta(minutes=2)).isoformat(),
+                 "message": {"id": f"m{n}", "role": "assistant", "content": [{"type": "text", "text": "done"}], "usage": usage}}
+        entries += [*asked, spent]
+        written = at + timedelta(minutes=3)
+        text = "a line  \n" * lines + "\n" + block
+        if kind == "chat":
+            chat_path(turns, written).write_text(chat_record(text, written))
+        else:
+            (turns / f"{n + 5:02d}.md").write_text(f"---\ndate: 2026-09-24\nwritten: {written.isoformat()}\n---\n\n# A turn\n\n## Details\n\n{text}")
+    spoken = tmp_path / "spoken.jsonl"
+    spoken.write_text(transcript.read_text() + "".join(json.dumps(e) + "\n" for e in entries))
+    page.write_text(render_session(page.parent, spoken))
+    seen = probe(page, "rail", widths=(2400, 1400, 700, 530))
+    assert seen["turns"] == len(cases) + 4 and min(seen["tallest"]) > 100, f"not the turns or the rails meant: {seen}"
+    assert seen["met"] == []
 
 
 READ_LINES = [f"def line_{n}(): return {n}\n" for n in range(1, 400)]  # far more than a step shows before "show all"
