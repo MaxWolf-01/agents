@@ -18,13 +18,9 @@ ONE, TWO = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f", "a1f3c9e2-4b7d-4e21-9c35-7d2e
 
 
 @pytest.fixture
-def account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
-        monkeypatch.delenv(variable, raising=False)
-    (tmp_path / ".claude").mkdir()
-    return tmp_path / ".claude"
+def account(own_home: Path) -> Path:
+    (own_home / ".claude").mkdir()
+    return own_home / ".claude"
 
 
 def at(minute: int) -> str:

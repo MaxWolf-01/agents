@@ -5,6 +5,7 @@ expected of them was read off the conversation. Run: pytest test_antigravity.py"
 import fcntl
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -295,6 +296,27 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
     ], key=str)
     for command in (c for event, *_ in runs for c in registered(event)):
         assert all(os.access(MX / word, os.X_OK) for word in command.split() if word.startswith("./"))
+
+
+# The hooks one base harness's manifest runs and the other's does not, each with why.
+ONLY = {
+    "claude": {
+        "live_hook.py": "agy waits for a hook, so `agy_live.sh` starts it",
+        "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
+        "self_matching_pkill.py": "it refuses a call, and on agy any answer before a call decides its permission",
+        "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
+    },
+    "agy": {
+        "agy_live.sh": "starts `live_hook.py`",
+        "agy_registry.py": "agy lists its running sessions nowhere",
+        "agy_when.py": "agy has no event of its own for a compaction or a turn's end",
+    },
+}
+
+
+def test_a_hook_runs_under_both_base_harnesses_or_says_why_not() -> None:
+    claude, agy = (set(re.findall(r"/([\w-]+\.(?:py|sh))\b", (MX / manifest).read_text())) for manifest in ("hooks/hooks.json", "hooks.json"))
+    assert (claude - agy, agy - claude) == (ONLY["claude"].keys(), ONLY["agy"].keys())
 
 
 def test_a_later_agy_given_an_earlier_ones_pid_is_another_process(tmp_path: Path, agy: dict) -> None:

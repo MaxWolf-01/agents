@@ -255,12 +255,14 @@ def project(repo: Path, awaited: Callable[..., None]) -> Iterator[Path]:
     if server:
         panes = subprocess.run(["tmux", "-S", str(socket), "list-panes", "-a", "-F", "#{pane_pid}"],
                                capture_output=True, text=True).stdout.split()
+        # A pane's shell leads a session of its own.
+        # It and what it runs, a job's runner say, end on the hangup their server's end sends, after the server.
+        held = subprocess.run(["ps", "-o", "pid=", "-s", ",".join(panes)], capture_output=True, text=True).stdout.split()
         alive = os.pidfd_open(int(server))
-        # A pane's shell ends on the hangup its server's end sends it, after the server.
         ending = [alive]
-        for pane in panes:
+        for pid in held:
             with contextlib.suppress(ProcessLookupError):
-                ending.append(os.pidfd_open(int(pane)))
+                ending.append(os.pidfd_open(int(pid)))
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
         waiting, deadline = list(ending), time.monotonic() + 10
         while waiting and (ended := select.select(waiting, [], [], max(0, deadline - time.monotonic()))[0]):
@@ -1372,7 +1374,8 @@ def test_a_worker_is_told_the_asking_rule_from_its_one_home(tmp_path: Path, runn
 
     run_worker(runner)
 
-    assert section in (tmp_path / "bin" / "claude.calls").read_text()
+    told = (tmp_path / "bin" / "claude.calls").read_text()
+    assert section in told and "`allow_large: true`" in told
     assert not [clause for clause in re.split(r"[.:;]", section.splitlines()[-1]) if len(clause) > 20 and clause.strip() in prompt]
 
 

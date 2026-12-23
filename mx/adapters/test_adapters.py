@@ -20,8 +20,8 @@ from base_harness import ADAPTERS, CLAIMS, NAMES, OPERATIONS, for_model
 HERE = Path(__file__).resolve().parent
 MX = HERE.parent
 
-# What files outside an adapter still name of it, each with the ticket that moves it into the adapter, or why it stays.
-NOT_YET_MOVED = {
+# What files outside an adapter name of it, each with why it stays.
+STAYS = {
     ("README.md", "--plugin-dir"): "the command line a developer of mx types, matched by nothing",
     # An agy started in a Claude Code session inherits its variables; unset, a hook's session is agy's alone.
     ("hooks.json", "CLAUDE_CODE_SESSION_ID"): "agy's manifest keeps it",
@@ -46,11 +46,9 @@ def is_python(path: Path) -> bool:
 
 
 def is_check(path: Path) -> bool:
-    """A test, a conftest, what a skill's checks share (`*_checks.py`, or a module that imports pytest), or a fixture,
-    the demo tracker the board's checks render among them."""
-    if path.name.startswith("test_") or path.name in ("conftest.py", "demo_tracker.py") or path.stem.endswith("_checks") or "fixtures" in path.parts:
-        return True
-    return path.suffix == ".py" and "pytest" in imported(path)
+    """A test, a conftest, what checks share (`*_checks.py`), or a fixture, the demo tracker the board's checks render
+    among them."""
+    return path.name.startswith("test_") or path.name in ("conftest.py", "demo_tracker.py") or path.stem.endswith("_checks") or "fixtures" in path.parts
 
 
 def is_record(path: Path) -> bool:
@@ -144,7 +142,7 @@ def test_no_file_outside_an_adapter_names_what_it_holds() -> None:
             if is_check(path) or is_record(path) or belongs(path, name):
                 continue
             for word in held(name):
-                if named(text_of(path), word) and (str(path), word) not in NOT_YET_MOVED:
+                if named(text_of(path), word) and (str(path), word) not in STAYS:
                     found.setdefault(str(path), []).append(word)
     assert found == {}
 
@@ -172,12 +170,12 @@ def test_every_adapter_with_a_worker_defines_each_function_dispatch_calls() -> N
     assert {name: missing for name, defined in sides.items() if (missing := called - defined)} == {}
 
 
-def test_each_name_not_yet_moved_is_still_named_where_it_stands() -> None:
-    assert [key for key in NOT_YET_MOVED if not named(text_of(Path(key[0])), key[1])] == []
+def test_each_name_that_stays_is_still_named_where_it_stands() -> None:
+    assert [key for key in STAYS if not named(text_of(Path(key[0])), key[1])] == []
 
 
-def test_each_name_not_yet_moved_is_one_an_adapter_holds() -> None:
-    assert [word for _, word in NOT_YET_MOVED if not any(word in held(name) for name in NAMES)] == []
+def test_each_name_that_stays_is_one_an_adapter_holds() -> None:
+    assert [word for _, word in STAYS if not any(word in held(name) for name in NAMES)] == []
 
 
 @pytest.mark.parametrize("model, harness", [

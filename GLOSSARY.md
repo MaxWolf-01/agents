@@ -135,7 +135,7 @@ _Avoid_: deprecation notice, banner
 ### Harness
 
 **Base harness**:
-The program that runs a coding agent's model loop and its tools, such as Claude Code, pi or Codex.
+The program that runs a coding agent's model loop and its tools, such as Claude Code, Antigravity, pi or Codex.
 _Avoid_: host (the machine an agent runs on), coding agent, runner
 
 **Harness**:

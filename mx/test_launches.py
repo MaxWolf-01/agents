@@ -224,10 +224,10 @@ def test_every_agy_launch_in_mx_is_held_by_rules_or_by_its_host() -> None:
 
 
 def test_nothing_in_mx_but_the_adapters_starts_a_model_unattended() -> None:
-    """A reading that finds none would pass the checks above by finding nothing. `plugin_session.py` is what the
-    hooks' full-path checks share."""
+    """A reading that finds none would pass the checks above by finding nothing. `plugin_session_checks.py` is what the
+    hooks' full-path checks share, and starts the real `claude`."""
     assert {launch.path.relative_to(MX).as_posix() for launch in mx_launches()} == {
-        *LAUNCHERS.values(), "hooks/plugin_session.py"}
+        *LAUNCHERS.values(), "hooks/plugin_session_checks.py"}
 
 
 @pytest.mark.parametrize("asked", [

@@ -9,7 +9,7 @@ from agy import LOG, about, agy_directory, conversation_of, home
 from base_harness import loaded_json
 from transcripts import call_entry, user_entry
 
-HOLDS = ("PLANNER_RESPONSE", "USER_INPUT", "step_index")
+HOLDS = ("PLANNER_RESPONSE", "USER_INPUT", "step_index", "run_command", "read_file", "invoke_subagent")
 
 # Claude Code's name for an Antigravity tool, and for the fields it shares with it; any other tool or field keeps its own.
 AGY_TOOLS = {

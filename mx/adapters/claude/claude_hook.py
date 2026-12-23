@@ -8,7 +8,7 @@ from base_harness import Call, Kind
 from claude_transcript import SENT
 
 HOLDS = (
-    "CLAUDE_CODE_SESSION_ID", "hook_event_name", "transcript_path", "stop_hook_active", "last_assistant_message",
+    "CLAUDE_CODE_SESSION_ID", "hook_event_name", "tool_input", "transcript_path", "stop_hook_active", "last_assistant_message",
     "PostToolUseFailure", "permissionDecision", "permissionDecisionReason", "hookSpecificOutput", "additionalContext",
     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT",
 )

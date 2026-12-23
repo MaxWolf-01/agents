@@ -245,11 +245,12 @@ run() {
     # Not streamed through tee: anything the run left running would hold
     # that pipe open, and this script would wait on it.
     cat "$err" >&2
-    if [ ! -e "$scratch/run/started" ]; then
+    [ -n "$timeout" ] && [ "$rc" -eq 124 ] && [ -z "$ended" ] && ended=timeout
+    # The adapter refused the run. One ended before the adapter started it is a run that ended all the same.
+    if [ ! -e "$scratch/run/started" ] && [ -z "$ended" ]; then
         rm -rf "$scratch"
         return "$rc"
     fi
-    [ -n "$timeout" ] && [ "$rc" -eq 124 ] && [ -z "$ended" ] && ended=timeout
 
     # Nothing where the adapter could not read the output, which then stays as it was printed.
     local reading added={}

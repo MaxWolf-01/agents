@@ -48,6 +48,8 @@ harness_prepare() {
         --plugin "$view"
         --append-system-prompt "$(cat "$prompt_file")
 
+The Read tool reads a whole file in one call with \`allow_large: true\`.
+
 $asking_rule"
     )
     # Print mode kills its own subagents after 600s unless this ceiling is lifted, which silently

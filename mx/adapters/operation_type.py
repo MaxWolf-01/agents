@@ -19,7 +19,7 @@ from operation_sessions import live_sessions
 ADAPTER_DEFINES = ("terminal",)
 
 Tmux = Callable[..., subprocess.CompletedProcess]
-LOCK = Path("/tmp") / f"claude-pane-{os.getuid()}.lock"  # one path, whatever the caller's environment and its version of mx
+LOCK = Path("/tmp") / f"mx-type-{os.getuid()}.lock"  # one path, whatever the caller's environment and its version of mx
 TAKEN_WAIT = 2.0  # seconds a session has to show what was typed into it, and that it took it once Enter is pressed
 
 

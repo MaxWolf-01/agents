@@ -436,7 +436,7 @@ def page(story: Story, chapters: list[str], css: str, version: str, github: str)
   <footer class="page">
     <p>mx is on GitHub at <a href="{github}/tree/master/mx">MaxWolf-01/agents</a>; its
       <a href="{github}/blob/master/mx/README.md">README</a> covers installing it, and
-      The workflow block of <a href="{github}/blob/master/base-harness/AGENTS.md"><code>base-harness/AGENTS.md</code></a> is this workflow as the agents read it.</p>
+      the workflow block of <a href="{github}/blob/master/base-harness/AGENTS.md"><code>base-harness/AGENTS.md</code></a> is this workflow as the agents read it.</p>
   </footer>
   <script src="story.js"></script>
 </body>

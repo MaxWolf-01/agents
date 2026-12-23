@@ -39,8 +39,8 @@ def registered(home: Path) -> Iterator[LiveSession]:
         looked(about(home, session))
         known = loaded_json(about(home, session))
         yield LiveSession(session, home, resume(session), pid=int(path.stem), name="", state=entry["state"], updated=entry["updated"],
-                          cwd=Path(known["cwd"]) if known.get("cwd") else None, changed=entry.get("changed"), began=entry["began"],
-                          interactive=entry.get("interactive", True))
+                          cwd=Path(known["cwd"]) if known.get("cwd") else None, changed=entry["changed"], began=entry["began"],
+                          interactive=entry["interactive"])
 
 
 def background(live: set[int]) -> list[BackgroundSession]:

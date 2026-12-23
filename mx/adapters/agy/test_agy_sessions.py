@@ -60,15 +60,9 @@ class Agy:
 
 
 @pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
-    monkeypatch.setenv("UV_CACHE_DIR", cache)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
-        monkeypatch.delenv(variable, raising=False)
-    (tmp_path / "lamp").mkdir()
-    return tmp_path
+def home(own_home: Path) -> Path:
+    (own_home / "lamp").mkdir()
+    return own_home
 
 
 @pytest.fixture
@@ -307,18 +301,6 @@ def test_a_session_says_since_when_it_has_been_doing_what_it_does(start: Callabl
     rested = changed()
     agy.status("idle")
     assert working < rested == changed()
-
-
-def test_a_session_an_earlier_mx_registered_is_listed_and_registered_again(start: Callable[..., Agy]) -> None:
-    """One that runs on while mx is updated: its entry then held neither when its state changed nor who sits at it."""
-    agy = start()
-    agy.hook("PreInvocation")
-    [entry] = [e for r in base_harness.registries() for e in r.glob("*.json")]
-    entry.write_text(json.dumps({k: v for k, v in json.loads(entry.read_text()).items() if k in ("session", "began", "state", "updated")}))
-    [live] = base_harness.live_sessions()
-    assert (live.id, live.state, live.changed, live.interactive) == (FIRST, "busy", None, True)
-    agy.status("working")
-    assert base_harness.live_sessions()[0].changed
 
 
 def test_an_entry_cut_off_hides_no_other_session(start: Callable[..., Agy]) -> None:

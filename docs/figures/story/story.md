@@ -1,6 +1,6 @@
 # The mx workflow
 
-mx is a plugin for Claude Code that every piece of work goes through, from the intent you type to the merge. It keeps one overview of all the work in flight, runs many agents in parallel, hands the steps that need no judgment to scripts, and brings you only the decisions that are yours, each shown as something you can look at.
+mx is a plugin for Claude Code and Antigravity that every piece of work goes through, from the intent you type to the merge. It keeps one overview of all the work in flight, runs many agents in parallel, hands the steps that need no judgment to scripts, and brings you only the decisions that are yours, each shown as something you can look at.
 
 A machine makes every check a machine can make, and your attention goes to design decisions and taste, at the numbered stops on the map below. Agents work in an environment that checks their work before it reaches you: tests, scripts that refuse what the rules forbid, a reviewer with a fresh context. What does reach you comes as a figure, a rendered page or a build you can run, so judging it takes less reading.
 

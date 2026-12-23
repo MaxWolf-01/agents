@@ -85,11 +85,11 @@ def dated_limits(status: Status, last: dict, same_plan: bool, now: float) -> tup
     before, empty where nothing was, and `same_plan` whether it ran on the same plan then."""
     limits, mark = [asdict(limit) for limit in status.limits], status.answer_mark
     if not limits:  # resumed and not yet answered
-        return (last["limits"], last.get("limits_at")) if same_plan else ([], None)
+        return (last["limits"], last["limits_at"]) if same_plan else ([], None)
     if not last:  # they may be from the session before it in the same process
         return limits, None
-    if (limits, mark) == (last["limits"], last.get("answer_mark", mark)):  # drawn again
-        return limits, last.get("limits_at")
+    if (limits, mark) == (last["limits"], last["answer_mark"]):  # drawn again
+        return limits, last["limits_at"]
     return limits, now
 
 

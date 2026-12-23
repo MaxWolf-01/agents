@@ -38,7 +38,7 @@ import tyro
 
 MX = Path(__file__).resolve().parent.parent / "mx"
 sys.path.insert(0, str(MX / "hooks"))
-from plugin_session import bash_results, logged_job, settings_env  # noqa: E402
+from plugin_session_checks import bash_results, logged_job, settings_env  # noqa: E402
 
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
 TASKS = (
