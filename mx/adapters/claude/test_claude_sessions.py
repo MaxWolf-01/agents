@@ -25,10 +25,10 @@ ENDED = "a1f3c9e2-4b7d-4e21-9c35-7d2e8f1b6a04"
 
 
 @pytest.fixture
-def profile(own_home: Path, tmp_path: Path) -> Path:
+def profile(own_home: Path) -> Path:
     """The profile this process runs under, one of the check's own home."""
-    (tmp_path / ".claude" / "sessions").mkdir(parents=True)
-    return tmp_path / ".claude"
+    (own_home / ".claude" / "sessions").mkdir(parents=True)
+    return own_home / ".claude"
 
 
 def started(pid: int) -> str:

@@ -55,13 +55,10 @@ class Agy:
 
 
 @pytest.fixture
-def agy(tmp_path: Path, uv_directories: dict[str, str]) -> Iterator[Agy]:
-    with pytest.MonkeyPatch.context() as patch:
-        for variable, directory in uv_directories.items():
-            patch.setenv(variable, directory)
-        started = Agy(tmp_path)
-        yield started
-        started.ends()
+def agy(own_home: Path) -> Iterator[Agy]:
+    started = Agy(own_home)
+    yield started
+    started.ends()
 
 
 def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: Agy) -> None:

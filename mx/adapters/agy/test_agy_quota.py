@@ -14,11 +14,11 @@ RECORDED = (Path(__file__).resolve().parent / "fixtures" / "usage.json").read_te
 
 
 @pytest.fixture
-def home(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    (tmp_path / "bin").mkdir()
-    (tmp_path / ".gemini" / "antigravity-cli" / "brain").mkdir(parents=True)
-    return tmp_path
+def home(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("PATH", str(own_home / "bin"))
+    (own_home / "bin").mkdir()
+    (own_home / ".gemini" / "antigravity-cli" / "brain").mkdir(parents=True)
+    return own_home
 
 
 def answers(home: Path, said: str = "", error: str = "", code: int = 0) -> list[base_harness.Plan]:

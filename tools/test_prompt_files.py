@@ -59,7 +59,7 @@ def test_the_core_names_the_model_guide_and_no_base_harness_loads_it():
 def test_agy_includes_the_core_the_permission_policy_and_the_output_style():
     included = {resolve(target) for path in AGY for target in AGY_INCLUDE.findall(path.read_text())}
     assert included == {CORE, POLICY, OUTPUT_STYLE}, f"agy includes {sorted(map(str, included))}"
-    rules = [path.name for path in AGY[1:] if "\ntrigger: always_on\n" not in path.read_text()]
+    rules = [path.name for path in AGY if path.name != "AGENTS.md" and "\ntrigger: always_on\n" not in path.read_text()]
     assert not rules, f"agy loads a rule file always only where its frontmatter says so: {rules}"
 
 

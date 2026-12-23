@@ -85,12 +85,12 @@ class Pane:
 
 
 @pytest.fixture
-def pane(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
+def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
     monkeypatch.setattr(claude_type, "SETTLED", 0.06)
     monkeypatch.setattr(claude_send, "COALESCE", 0)
-    monkeypatch.setattr(operation_type, "LOCK", tmp_path / "lock")
-    register(tmp_path)
+    monkeypatch.setattr(operation_type, "LOCK", own_home / "lock")
+    register(own_home)
     return Pane()
 
 

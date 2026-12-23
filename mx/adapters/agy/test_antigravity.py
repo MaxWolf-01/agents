@@ -274,6 +274,30 @@ def test_the_live_hook_is_all_that_runs_before_a_call() -> None:
     assert registered("PreToolUse") == [registered("PostToolUse")[-1]]
 
 
+def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
+    """The oracle is what a Claude Code session gets at the same moments (`mx/hooks/hooks.json`)."""
+    runs = [(event, entry.get("matcher"), [w.rsplit("/", 1)[-1] for w in h["command"].split() if w.startswith("./") or w in ("turn-end", "context-new", "checkpoint", "started", "ended")])
+            for named in json.loads((MX / "hooks.json").read_text()).values() for event, entries in named.items()
+            for entry in entries for h in entry.get("hooks", [entry])]
+    assert sorted(runs, key=str) == sorted([
+        ("PreInvocation", None, ["agy_registry.py"]),
+        ("Stop", None, ["agy_registry.py"]),
+        ("SessionStart", None, ["agy_when.py", "context-new", "start_hook.py"]),
+        ("SessionStart", None, ["agy_when.py", "context-new", "checkpoint.py", "started"]),
+        ("PreInvocation", None, ["agy_when.py", "context-new", "start_hook.py"]),
+        ("PreInvocation", None, ["checkpoint.py", "checkpoint"]),
+        ("PreInvocation", None, ["agy_live.sh"]),
+        ("PreToolUse", "*", ["agy_live.sh"]),
+        ("PostToolUse", "write_file|edit_file", ["write_hook.py"]),
+        ("PostToolUse", "*", ["agy_live.sh"]),
+        ("PostInvocation", None, ["agy_when.py", "turn-end", "stop_hook.py"]),
+        ("Stop", None, ["end_hook.py"]),
+        ("Stop", None, ["checkpoint.py", "ended"]),
+    ], key=str)
+    for command in (c for event, *_ in runs for c in registered(event)):
+        assert all(os.access(MX / word, os.X_OK) for word in command.split() if word.startswith("./"))
+
+
 # The hooks one base harness's manifest runs and the other's does not, each with why.
 ONLY = {
     "claude": {

@@ -17,8 +17,8 @@ WEEK_END = 1792126800  # 2026-10-16T05:00:00Z
 
 
 @pytest.fixture
-def home(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    replies = tmp_path / "api" / "oauth"
+def home(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    replies = own_home / "api" / "oauth"
     replies.mkdir(parents=True)
     (replies / "profile").write_text(json.dumps({"organization": {"uuid": "org-1"}}))
     (replies / "usage").write_text(json.dumps({
@@ -30,7 +30,7 @@ def home(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
 
     class Endpoint(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            reply = tmp_path / self.path.strip("/")
+            reply = own_home / self.path.strip("/")
             code = 401 if self.headers["Authorization"] != "Bearer t" else 200 if reply.is_file() else 404
             self.send_response(code)
             self.end_headers()
@@ -42,7 +42,7 @@ def home(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
     with HTTPServer(("127.0.0.1", 0), Endpoint) as server:
         monkeypatch.setattr(claude_quota, "API", f"http://127.0.0.1:{server.server_port}")
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        yield tmp_path
+        yield own_home
         server.shutdown()
 
 

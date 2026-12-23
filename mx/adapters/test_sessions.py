@@ -17,16 +17,16 @@ SESSIONS = Path(__file__).resolve().parent / "sessions"
 
 
 @pytest.fixture
-def host(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def host(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A home with a Claude Code session in it, held by this process."""
-    (tmp_path / ".claude" / "sessions").mkdir(parents=True)
-    (tmp_path / ".claude" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps(
+    (own_home / ".claude" / "sessions").mkdir(parents=True)
+    (own_home / ".claude" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps(
         {"pid": os.getpid(), "sessionId": "c-1", "name": "agents-46", "status": "idle", "cwd": "/srv/ledger", "tmux": "ledger:@3.%17"}))
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "claude").write_text("#!/bin/sh\necho '[{\"id\": \"b-1\", \"name\": \"fix tikz\", \"state\": \"blocked\"}]'\n")
-    (tmp_path / "bin" / "claude").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
-    return tmp_path
+    (own_home / "bin").mkdir()
+    (own_home / "bin" / "claude").write_text("#!/bin/sh\necho '[{\"id\": \"b-1\", \"name\": \"fix tikz\", \"state\": \"blocked\"}]'\n")
+    (own_home / "bin" / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{own_home / 'bin'}:{os.environ['PATH']}")
+    return own_home
 
 
 def test_a_process_that_has_ended_is_nowhere() -> None:
