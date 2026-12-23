@@ -52,7 +52,7 @@ A question that meets no friction yields no candidate:
 - **Event-based state transitions**: which state is overwritten in place where someone has needed to know how it got there, or to replay it?
 - **Wall-clock assumptions are unsafe**: what is correct only while a job runs on time?
 - **Rollouts are non-atomic**: which two parts upgrade separately and share a format only the newer one reads?
-- **Finish migrations completely**: which replacement stopped partway, with both ways live and callers on each?
+- **Finish replacements completely**, **finish migrations completely**: which replacement left its old path in the code, with callers still on it or with none?
 - **Design data before abstractions**: which layer exists to work around the shape of the data under it?
 - **Observability is a functional requirement**: which failure could be diagnosed only after someone added logging?
 

@@ -69,7 +69,7 @@ What each means here, beyond its name; **deep modules** is the rest of this page
 - **Wall-clock assumptions are unsafe**: correctness rests on recorded state and the order its owner gave the events, never on a job having run on time.
   A timestamp says when a thing happened; it does not order events from two clocks.
 - **Rollouts are non-atomic**: parts that upgrade separately meet each other's old version, so the reader accepts both shapes before any writer sends the new one.
-- **Finish migrations completely**: a migration is done when the old path is deleted, a rollout's tolerance for the old shape included.
+- **Finish replacements completely** (_finish migrations completely_): done includes deleting the old path, whatever was replaced, a rollout's tolerance for the old shape included.
 - **Design data before abstractions**: settle keys, access patterns and growth first.
   Data shape beats smart data layers, and scaling work can be postponed where data shape cannot be for long.
 - **Start with the dumbest solution**: the signal that would justify more is named up front.
