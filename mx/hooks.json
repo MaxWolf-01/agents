@@ -54,7 +54,7 @@
           {
             "type": "command",
             "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/session-page/write_hook.py",
-            "timeout": 60
+            "timeout": 30
           }
         ]
       },
@@ -73,7 +73,7 @@
       {
         "type": "command",
         "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py turn-end ./skills/session-page/stop_hook.py",
-        "timeout": 90
+        "timeout": 30
       }
     ],
     "Stop": [

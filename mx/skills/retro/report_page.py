@@ -60,7 +60,7 @@ SKILLS = {d.name for d in Path(__file__).resolve().parent.parent.iterdir() if d.
 # Files the report cites by bare name, and where they live (agents and dotfiles, as of 2026-11).
 BARE_NAMES: dict[str, str] = {
     **dict.fromkeys(
-        "RULES.md session_page.py turn_review.py page.js stop_hook.py test_page_in_a_browser.py "
+        "RULES.md NARRATOR.md session_page.py narrator.py page.js stop_hook.py test_page_in_a_browser.py "
         "test_session_page.py steps.py live_hook.py session.md".split(),
         "session-page",
     ),

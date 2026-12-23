@@ -1,3 +1,8 @@
+## 1.0.192
+
+- A narrator writes the page record
+- The hub's usage bar shows the newest answer's limits
+
 ## 1.0.191
 
 - Answered questions stay browsable

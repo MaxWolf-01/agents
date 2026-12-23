@@ -23,7 +23,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/write_hook.py",
-            "timeout": 60
+            "timeout": 30
           }
         ]
       }
@@ -110,7 +110,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/stop_hook.py",
-            "timeout": 90,
+            "timeout": 30,
             "statusMessage": "session page: rendering the turn"
           }
         ]

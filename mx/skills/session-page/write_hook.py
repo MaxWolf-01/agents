@@ -18,10 +18,9 @@ fix. A record written through the shell is the Stop hook's to review.
   than linking it is sent back the same way, every time, and so is the turn's own record where it
   puts to the user a ticket's question its ticket does not hold open, or lists under its Links a
   file that does not exist.
-- The first write after which the records parse, in a turn that has written its record, gets
-  the turn's prose review (`turn_review`), and its findings are sent back. The review runs once
-  per turn: an edit after the findings, or a record written later in the turn, is parsed and not
-  reviewed again.
+
+What a record says is the narrator's (narrator.py), which the hook never sees write; these are the agent's own
+writes, a correction or a record it wrote where no narrator could.
 
 Claude Code writes a tool call to the transcript only after its PostToolUse hooks have run, so the
 hook reads the transcript as though it ended on the call it was given; the page pairs a record with
@@ -29,7 +28,7 @@ the user's messages by that call.
 
 It leaves alone the sessions the Stop hook does, and every write outside this session's directory,
 which it tells from the path alone: it runs on every file edit of every session. Each decision on a
-record is one JSON line in `turn_review.LOG`.
+record is one JSON line in `session_log.LOG`.
 """
 
 import json
@@ -64,9 +63,8 @@ MOVED = ("{written} is in the agent repo, where session records went before mx k
 
 def decide(hook: dict, directory: Path | None) -> Decision:
     """What to tell the agent after the write the hook JSON describes, over the session directory."""
-    import turn_review
     from session_page import SESSIONS, RecordError, agent_repo_of, check_written, left_alone, read_session, written_this_turn
-    from stop_hook import END, REVIEWED
+    from stop_hook import END
 
     event = read(hook)
     [call] = event.calls
@@ -91,13 +89,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     except RecordError as e:
         return Decision("send back", "reference in words, retired form, ticket question not open or link to nothing",
                         f"{e}\nFix the record and carry on with the turn; then {END}, as you would have without this error.")
-    if turn is None:
-        return Decision("allow", "records parse")
-    if turn_review.reviewed_since(session.id, session.began):
-        return Decision("allow", "record reviewed this turn")
-    if said := turn_review.feedback_on(session, turn):
-        return Decision("send back", "review findings", REVIEWED.format(findings=said))
-    return Decision("allow", "review found nothing")
+    return Decision("allow", "records parse")
 
 
 def main() -> None:
@@ -106,12 +98,12 @@ def main() -> None:
     [call] = event.calls
     if call.failed or event.session not in Path(call.writes).parts:
         return
-    import turn_review
+    import session_log
     from session_page import session_directory
 
     directory = session_directory(event.cwd, event.session)
     decision = decide(hook, directory)
-    turn_review.log(event.session, verb=decision.verb, why=decision.why, tool=call.tool, path=call.writes)
+    session_log.log(event.session, verb=decision.verb, why=decision.why, tool=call.tool, path=call.writes)
     event.answer(context=decision.reason)
 
 

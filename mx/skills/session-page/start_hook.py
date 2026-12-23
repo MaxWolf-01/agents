@@ -12,7 +12,7 @@ It answers nothing for a session nobody reads the page of (`session_page.left_al
 the session page does not serve: no directory yet, and outside a project with an agent repo. A
 subagent starts no session, so it never reads them.
 
-The decision is one JSON line in `turn_review.LOG`, beside the other hooks'.
+The decision is one JSON line in `session_log.LOG`, beside the other hooks'.
 """
 
 import json
@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
-import turn_review  # noqa: E402
+import session_log  # noqa: E402
 from base_harness import read  # noqa: E402
 from session_page import left_alone, session_directory  # noqa: E402
 
@@ -40,7 +40,7 @@ def context(cwd: Path, session: str) -> tuple[str, str]:
 def main() -> None:
     event = read(json.load(sys.stdin))
     given, why = context(event.cwd, event.session)
-    turn_review.log(event.session, start=event.why, why=why)
+    session_log.log(event.session, start=event.why, why=why)
     event.answer(context=given)
 
 

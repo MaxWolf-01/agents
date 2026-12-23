@@ -59,7 +59,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).
 - `mq`: the merge queue, which lands a merge or a release on a branch, built and checked outside every checkout, one at a time per branch.
-- `session-page`: the session page of the session that runs it.
+- `session-page`: the session page of the session that runs it, and the narrator that writes a turn of it.
 - `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `render-lint`, `browsers`, `blind-test`: lint a rendered page, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).

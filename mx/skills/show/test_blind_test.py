@@ -57,6 +57,12 @@ def test_the_page_names_the_session_with_the_command_that_resumes_it(tmp_path: P
     assert 'data-copy="claude --resume 0123456789abcdef" title="copy the resume command">01234567<' in (tmp_path / "blind-q4.html").read_text()
 
 
+def test_markdown_samples_are_rendered_and_html_typed_in_them_is_text(tmp_path: Path) -> None:
+    assert render(tmp_path, PAIRS | {"markdown": True, "pairs": [{"a": "## Heading\n\n<b>typed</b>", "b": "plain"}]}).returncode == 0
+    page = (tmp_path / "blind-q4.html").read_text()
+    assert "<h2>Heading<" in page and "<b>typed" not in page
+
+
 # Each defect the docstring names, and the words the refusal names it by: the broken field's own
 # name where there is one, and the file's where it is no JSON to read fields from.
 MALFORMED = {
@@ -96,6 +102,9 @@ with sync_playwright() as pw:
     if sys.argv[2] == "first-column":
         print(json.dumps(page.evaluate("[...document.querySelectorAll('.row')].map((r) => r.querySelector('.cell').dataset.side)")))
         sys.exit()
+    if sys.argv[2] == "headings":
+        print(json.dumps(page.evaluate("[...document.querySelectorAll('.cell h2')].map((h) => h.innerText)")))
+        sys.exit()
     cell = lambda text: page.locator(".cell", has_text=text)
     for text in ("ENOENT: file", "EADDRINUSE: port", "the disk is full", "access was refused", "access was refused"):
         cell(text).click()
@@ -128,6 +137,13 @@ def test_the_page_hides_the_sides_until_the_reveal_and_names_each_rows_pick(tmp_
     assert out["answer"] == "Q4 blind: b 2/4 (r1 r2), a 1/4 (r3), unpicked 1/4 (4)"
     assert all(label == f"{side}: {PAIRS['options'][side]}" for side, label in out["labels"])
 
+
+
+@pytest.mark.full_path
+def test_markdown_samples_are_rendered_where_the_file_says_so_and_their_html_is_not(tmp_path: Path) -> None:
+    sample = PAIRS | {"pairs": [{"a": "## Heading\n\n<h2>typed</h2>", "b": "plain"}]}
+    assert probe(tmp_path, sample, "headings") == []
+    assert probe(tmp_path, sample | {"markdown": True}, "headings") == ["Heading"]
 
 
 @pytest.mark.full_path

@@ -20,6 +20,7 @@ writes as the user reaches none, never which turn a given prompt belongs to, whi
 test_reading.py checks.
 """
 
+import base64
 import html
 import json
 import os
@@ -240,6 +241,29 @@ def ticket_session(root: Path, questions: str, details: str = "The round.") -> t
     (directory / "turns" / "01.md").write_text(
         f"---\ndate: 2026-10-23\n---\n\n# Round 1\n\n## Questions\n\n{questions}\n\n## Details\n\n{details}\n")
     return directory, transcript
+
+
+def test_a_turn_shows_its_lines_and_keeps_its_details_and_notes_behind_one_click(tmp_path: Path) -> None:
+    """a-narrator-writes-the-page-record, max: "i just dont wanna read that much most of the time". What the record leaves
+    out of the notes is still on the page, and a record with no lines, as every older one, shows its Details."""
+    directory, transcript = write_session(tmp_path / SESSIONS / DRAWN, [{"asks": [], "answered": {}, "superseded": {}}])
+    record, notes = directory / "turns" / "01.md", directory / "notes" / "01.md"
+    record.write_text("---\ndate: 2026-10-23\n---\n\n# It broke\n\n- The disk is full.\n\n## Details\n\nHow a disk fills.\n")
+    notes.parent.mkdir()
+    notes.write_text("---\nanswered: {}\n---\n\n- df says 100 %\n")
+
+    def shown() -> tuple[str, str]:
+        head, _, rest = sections_of(render_session(directory, transcript, now=NOW))["01"].partition('<details class="said more"')
+        return text_of(head), text_of(rest)
+
+    head, folded = shown()
+    assert "The disk is full." in head and "How a disk fills." not in head
+    assert "How a disk fills." in folded and "df says 100 %" in folded and "answered" not in folded
+    record.write_text(record.read_text().replace("- The disk is full.\n\n", ""))
+    head, folded = shown()
+    assert "How a disk fills." in head and "df says 100 %" in folded
+    notes.unlink()
+    assert shown()[1] == ""
 
 
 def test_a_ticket_question_put_to_the_user_waits_at_the_top_until_its_ticket_records_the_ruling(tmp_path: Path) -> None:
@@ -953,6 +977,30 @@ def test_the_page_carries_no_tool_call_and_its_log_beside_it_carries_each(worked
     bash = [s for s in log["t04"] if s["tool"] == "Bash"]
     assert [(s["subject"], s["input"]["command"], s["output"]) for s in bash] == [("Read the distinct doc", "cat docs/very-distinct-name.md", output)]
     assert set(log) == {"t01", "t02", "t03", "t04"}
+
+
+def test_an_image_a_call_brought_back_is_one_file_beside_the_page(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
+    """Neither the page nor its log grows by an image a tool result holds: the log names its file, one however often it was
+    read."""
+    def image(data: bytes) -> dict:
+        return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(data).decode()}}
+
+    results = [[{"type": "text", "text": "the shot"}, image(b"a picture" * 99)], [image(b"a picture" * 99)]]
+    worked = tmp_path / "t.jsonl"
+    worked.write_text(transcript.read_text() + "".join(
+        json.dumps({"type": "assistant", "timestamp": f"2026-09-23T01:25:0{n}Z", "message": {"content": [
+            {"type": "tool_use", "id": f"r{n}", "name": "Read", "input": {"file_path": "/repo/shot.png"}}]}}) + "\n"
+        + json.dumps({"type": "user", "timestamp": f"2026-09-23T01:25:0{n}Z", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": f"r{n}", "content": content}]}}) + "\n" for n, content in enumerate(results)))
+    for _ in range(2):  # a later turn's render finds the file there
+        write_page(read_session(worked_example, worked), NOW)
+    script = (worked_example / LOG).read_text()
+    reads = [s for s in json.loads(script.removeprefix("window.toolCalls = "))["t04"] if s["tool"] == "Read"]
+    [name] = reads[0]["images"]
+    assert [(s["output"], s["images"]) for s in reads] == [("the shot\n[image]", [name]), ("[image]", [name])]
+    assert [path.read_bytes() for path in (worked_example / name).parent.iterdir()] == [b"a picture" * 99]
+    data = results[1][0]["source"]["data"]
+    assert data not in script and data not in (worked_example / PAGE).read_text()
 
 
 # ---- what waits on the user beside the questions: to-dos and artefacts to look at -------------

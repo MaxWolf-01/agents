@@ -15,7 +15,8 @@ It runs on these events (`base_harness.Kind`), each handing it its JSON on stdin
   Stop. Each continues the turn under way, which the next render pairs with the same record, so
   its calls stay.
 - A call is added, with no result yet.
-- Calls done get their results, the text the model reads, and a failed one is marked so.
+- Calls done get their results, the text the model reads and the images it sees, which are files
+  beside the page (`steps.IMAGES`), and a failed one is marked so.
 
 The Stop hook empties the file (`no_turn`) once the page holds the turn, and leaves it there: the
 log polls it, and a browser logs an error for each load of a missing script. Events after it find no
@@ -39,7 +40,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
 from base_harness import Call, Event, home, read as event_of  # noqa: E402
-from steps import Step, result_text, shown  # noqa: E402
+from steps import Step, images_of, keep_images, result_text, shown  # noqa: E402
 
 # Beside the page, as a script setting `window.liveCalls` to {"prompt", "steps"}, or to null with no
 # turn under way; `steps` is a list of `steps.shown`, each with its call's id.
@@ -96,7 +97,9 @@ def update(path: Path, event: Event, now: datetime) -> None:
         if call.failed:
             step.update(failed=True, done=step["done"] or now.isoformat(), output=step["output"] or result_text(call.output))
         elif event.kind == "calls done":
-            step.update(output=result_text(call.output), done=now.isoformat())
+            images = images_of(call.output)
+            keep_images(images, path.parent)
+            step.update(output=result_text(call.output), images=[image.path for image in images], done=now.isoformat())
     write(path, live)
 
 

@@ -48,7 +48,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from time import time_ns
-from typing import Literal, TypeVar
+from typing import Annotated, Literal, TypeVar
 
 import yaml
 from markdown_it import MarkdownIt
@@ -62,10 +62,10 @@ import tracker  # noqa: E402  finds the agent repo a session's directory is in, 
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from base_harness import (  # noqa: E402  where the session's directory sits, whose it is, and its transcript's entries
     account_of, home as account, homes, live_sessions, named_account, origin_session, print_mode, read_transcript, resume_command, session_id,
-    title as kept_title,
+    title as kept_title, transcript_of,
 )
 from transcripts import WRITES, flat  # noqa: E402
-from steps import Spent, Step, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
+from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
@@ -117,36 +117,47 @@ HERE = Path(__file__).resolve().parent
 TOKENS = HERE.parent / "show" / "house-style" / "tokens.css"
 
 
+NOTES = "notes"  # in a session's directory, the agent's notes for each turn, which the narrator writes its record from
+
 CLI = """Make the directory this session's records go in, where it is not there yet, and print it:
 `session-pages/<session-id>` under the directory of the account the session runs on, or, for a base
 harness that keeps none per account, under ~/.local/state/mx, the same from every directory the
 session works in. A new one is tied to the agent repo of the project the working directory
 is in, where the records are committed as the session ends, or as each turn does.
 
-A second line says where the next turn record goes, how many are written, and whether session.md
-is written yet.
+A second line says where the next turn's notes and record go, how many records are written, and
+whether session.md is written yet.
 
-Exits 1, saying why, outside a session, or where the session has no directory yet and
-the working directory is in no project with an agent repo.
+`narrate` has the narrator, a model that reads the page and the notes and nothing else, write the
+newest notes' record, and prints the record. It takes up to a minute, and up to three where a first
+draft does not parse.
+Where a note is unclear it writes no record: its questions are added to the notes and printed, and
+the next `narrate` writes the record from the notes as they then stand.
+
+Exits 1, saying why, outside a session, where the session has no directory yet and
+the working directory is in no project with an agent repo, or where `narrate` wrote no record; 3
+where the narrator asked.
 
 Examples:
 
     session-page
+    session-page narrate
     session-page --id
     session-page --resume
 """
 
 
-@dataclass(frozen=True)
-class Args:
-    id: bool = False
-    """Print the session's id alone, and make nothing."""
-    resume: bool = False
-    """Print the id of the session a page made here names, and on the next line the command that resumes it, and make nothing. In a subagent that is the session $MX_ORIGIN_SESSION names, the one that started it."""
-
-
 def main() -> None:
     import tyro
+
+    @dataclass(frozen=True)
+    class Args:
+        do: Annotated[Literal["where", "narrate"], tyro.conf.Positional] = "where"
+        """Print where the notes and records go, or have the newest notes narrated."""
+        id: bool = False
+        """Print the session's id alone, and make nothing."""
+        resume: bool = False
+        """Print the id of the session a page made here names, and on the next line the command that resumes it, and make nothing. In a subagent that is the session $MX_ORIGIN_SESSION names, the one that started it."""
 
     args = tyro.cli(Args, description=CLI)
     if not (session := origin_session() if args.resume else session_id()):
@@ -157,16 +168,46 @@ def main() -> None:
         return print(session)
     if (directory := make_session_directory(Path.cwd(), session)) is None:
         sys.exit(f"{Path.cwd()} is in no project with an agent repo")
+    if args.do == "narrate":
+        sys.exit(narrate(directory, session))
     print(f"{directory}\n{where_next(directory)}")
+
+
+def narrate(directory: Path, session: str) -> int:
+    """Have the newest notes narrated, say what came of it, and return the command's exit status."""
+    import narrator  # which imports this module
+
+    if (transcript := transcript_of(account(), session)) is None:
+        print(f"no transcript of {session} under {account()}", file=sys.stderr)
+        return 1
+    try:
+        n = narrator.narrate(directory, transcript)
+    # by name: run as a command this module is `__main__`, and the narrator raises `session_page`'s own RecordError
+    except (narrator.Refused, narrator.RecordError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    if n.how == "asked":
+        print(f"The narrator asks, under `{narrator.ASKED}` in {n.notes}:\n\n{n.text}\n\n"
+              "No record is written yet: `session-page narrate` writes it from the notes once they answer.")
+        return 3
+    if n.how == "failed":
+        print(f"No record: {n.why}", file=sys.stderr)
+        if n.text:
+            print(f"The narrator's last draft:\n\n{n.text}")
+        print(f"Write {n.record} yourself, in the shape {narrator.INSTRUCTIONS} gives under The record, "
+              "below a frontmatter of the `date` (2026-09-28) and the notes' own fields.")
+        return 1
+    print(f"{n.record}\n\n{n.text}")
+    return 0
 
 
 def where_next(directory: Path) -> str:
     """Read from file names alone, so a record that does not parse still gets its successor's path."""
     written = numbered(directory / "turns")
     number = int(written[-1].stem) + 1 if written else 1
-    path = directory / "turns" / f"{number:02d}.md"
+    name = f"{number:02d}.md"
     described = "session.md written" if (directory / "session.md").exists() else "session.md not yet written"
-    return f"next record: {path} · {len(written)} written · {described}"
+    return f"next notes: {directory / NOTES / name} · next record: {directory / 'turns' / name} · {len(written)} written · {described}"
 
 
 def session_directory(cwd: Path, session: str) -> Path | None:
@@ -258,8 +299,9 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
 
 
 def write_page(session: "Session", now: datetime) -> None:
-    """Write the session's page and its tool-call log (`LOG`) into its directory, the log first, so
-    a page the hub reloads as it is written finds the log rendered with it."""
+    """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
+    directory, the page last, so a page the hub reloads as it is written finds the log rendered with it."""
+    keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
     (session.directory / LOG).write_text(log_script(session))
     (session.directory / PAGE).write_text(page(session, now))
 
@@ -286,7 +328,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     root = agent.parent if agent else started_in(entries) or directory
     turns = read_turns(directory / "turns")
     chats = read_chats(directory / "turns")
-    turns = held_in_tickets(turns, root / tracker.TICKETS)
+    turns = [replace(t, notes=notes_of(directory, t)) for t in held_in_tickets(turns, root / tracker.TICKETS)]
     written = written_at(entries, directory, turns)
     turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
@@ -315,7 +357,6 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         settled=settled,
         began=turn_start(entries),
         spoke=spoke_in(entries),
-        described=max((at for at, path in writes(entries) if path.parts[-2:] == (directory.name, "session.md")), default=None),
         root=root,
         directory=directory,
         previous=previous if previous in others else "",
@@ -328,6 +369,12 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         plan=plan,
         looked=looked_at(turns, spoken),
     )
+
+
+def notes_of(directory: Path, turn: Turn) -> str:
+    """The notes the turn's record was written from, short of their frontmatter, which the page shows as the turn's answers."""
+    path = directory / NOTES / turn.path.name
+    return re.sub(r"\A---\n.*?^---\n", "", path.read_text(), flags=re.S | re.M).strip() if path.exists() else ""
 
 
 def held_in_tickets(turns: list[Turn], tickets: Path) -> list[Turn]:
@@ -585,7 +632,9 @@ class Turn:
     questions: tuple[Question | TicketQuestion, ...] = ()  # in the order the record asks them
     todos: tuple[ToDo, ...] = ()  # in the order the record lists them
     links: tuple[Link, ...] = ()
+    lead: str = ""  # the lines under the headline, as markdown: what the user reads without opening anything
     details: str = ""  # the `## Details` section, as markdown
+    notes: str = ""  # what the agent handed the narrator for it, as markdown; empty where it wrote the record itself
     # the record's frontmatter: the tag of a question or to-do this turn cleared, to the option's
     # letter or the user's own words, and to the tag of the one that replaced it
     answered: dict[str, str] = field(default_factory=dict)
@@ -657,7 +706,6 @@ class Session:
     settled: dict[str, Settled] = field(default_factory=dict)  # by question or to-do tag; the rest are open
     began: datetime | None = None  # when the newest turn began, as the transcript has it (turn_start)
     spoke: datetime | None = None  # when the turn holding the user's last message began (spoke_in)
-    described: datetime | None = None  # when the transcript last shows session.md written
     previous: str = ""  # the session whose continuation handoff this one picked up, where that one has a page
     following: tuple[str, ...] = ()  # the sessions that picked up a continuation handoff of this one
     forked: Fork | None = None  # the session pulled from another host that this one forks
@@ -692,7 +740,24 @@ def numbered(turns: Path) -> list[Path]:
 
 def read_turn(path: Path) -> Turn:
     front, body, offset = read_frontmatter(path, required={"date"}, allowed={"date", "answered", "superseded", STAMP})
-    headline, sections = split_sections(path, body, offset, {"Questions", "To do", "Links", "Details"})
+    headline, sections = split_sections(path, body, offset, {LEAD, "Questions", "To do", "Links", "Details"})
+    return Turn(
+        number=int(path.stem),
+        path=path,
+        date=str(front["date"]),
+        headline=headline,
+        questions=read_questions(path, *sections["Questions"]) if "Questions" in sections else (),
+        todos=read_todos(path, *sections["To do"]) if "To do" in sections else (),
+        links=read_links(path, *sections["Links"]) if "Links" in sections else (),
+        lead=sections.get(LEAD, (0, ""))[1],
+        details=sections.get("Details", (0, ""))[1],
+        written=read_time(path, front, STAMP) if STAMP in front else None,
+        **settled_in(path, front),
+    )
+
+
+def settled_in(path: Path, front: dict) -> dict[str, dict[str, str]]:
+    """What a turn's frontmatter `answered`, `superseded` and `retired`, under a Turn's own names for them."""
     tables = {}
     for name in ("answered", "superseded"):
         table = front.get(name) or {}
@@ -701,8 +766,8 @@ def read_turn(path: Path) -> Turn:
         tables[name] = {str(tag): str(value) for tag, value in table.items()}
         if name == "superseded":
             # an artefact a later turn made moot, by its path as a turn linked it, to why or to what replaced it
-            retired = {key: value for key, value in tables[name].items() if not TAG.fullmatch(key) and not TICKET_QUESTION.fullmatch(key)}
-            tables[name] = {key: value for key, value in tables[name].items() if key not in retired}
+            tables["retired"] = {key: value for key, value in tables[name].items() if not TAG.fullmatch(key) and not TICKET_QUESTION.fullmatch(key)}
+            tables[name] = {key: value for key, value in tables[name].items() if key not in tables["retired"]}
         for tag in tables[name]:
             if TICKET_QUESTION.fullmatch(tag):
                 raise RecordError(path, line_of(path, tag), f"{name}: {tag} is a ticket's question, which clears once its ticket "
@@ -712,19 +777,7 @@ def read_turn(path: Path) -> Turn:
     for old, new in tables["superseded"].items():
         if not TAG.fullmatch(new) or new[0] != old[0]:
             raise RecordError(path, line_of(path, old), f"superseded: {old} names {new!r}, not {tag_example(old[0])}")
-    return Turn(
-        number=int(path.stem),
-        path=path,
-        date=str(front["date"]),
-        headline=headline,
-        questions=read_questions(path, *sections["Questions"]) if "Questions" in sections else (),
-        todos=read_todos(path, *sections["To do"]) if "To do" in sections else (),
-        links=read_links(path, *sections["Links"]) if "Links" in sections else (),
-        details=sections.get("Details", (0, ""))[1],
-        retired=retired,
-        written=read_time(path, front, STAMP) if STAMP in front else None,
-        **tables,
-    )
+    return tables
 
 
 # A turn record no Write call covers carries its write time in its own frontmatter, `written`,
@@ -916,8 +969,12 @@ def line_of(path: Path, key: str) -> int:
     return next((n for n, line in enumerate(lines[:end], start=1) if re.match(rf"\s*{re.escape(key)}\s*:", line)), 2)
 
 
+LEAD = ""  # what names, among a record's sections, the text between its H1 and its first `##`
+
+
 def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tuple[str, dict[str, tuple[int, str]]]:
-    """The H1 and each `##` section as (first line number, text); fenced code is not split."""
+    """The H1 and each `##` section as (first line number, text), the text before the first under LEAD where that is
+    allowed; fenced code is not split."""
     h1: str | None = None
     sections: dict[str, tuple[int, list[str]]] = {}
     current: str | None = None
@@ -934,7 +991,7 @@ def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tup
         elif heading:
             name = heading.group(2)
             if name not in allowed:
-                raise RecordError(path, n, f"unknown section {name!r}; the sections are {', '.join('## ' + a for a in sorted(allowed))}")
+                raise RecordError(path, n, f"unknown section {name!r}; the sections are {', '.join('## ' + a for a in sorted(allowed - {LEAD}))}")
             if name in sections:
                 raise RecordError(path, n, f"a second ## {name}")
             if h1 is None:
@@ -943,6 +1000,8 @@ def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tup
             sections[name] = (n + 1, [])
         elif current is not None:
             sections[current][1].append(line)
+        elif h1 is not None and LEAD in allowed and (line.strip() or LEAD in sections):
+            sections.setdefault(LEAD, (n, []))[1].append(line)
         elif line.strip():
             where = "before the H1" if h1 is None else "between the H1 and the first section"
             raise RecordError(path, n, f"text {where}; it belongs in a section")
@@ -1470,6 +1529,7 @@ KEYS = [
     ("j k", "next, previous turn"),
     ("Enter", "open or close the turn"),
     ("o", "open or close every turn"),
+    ("m", "open or close the rest of the turn: its details and the agent's notes"),
     ("g g", "the top turn, the timeline at its top"),
     ("G", "the last turn, the timeline at its end"),
     ("N", "the newest turn"),
@@ -2303,7 +2363,7 @@ def options(q: Question, answer: str | None = None) -> str:
 
 def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     t = r.turn
-    details = f'<div class="prose details">{block(t.details)}</div>' if t.details else ""
+    lead = f'<div class="prose lead">{block(t.lead)}</div>' if t.lead else ""
     asked = "".join(asked_item(i, out) for i in (*t.questions, *t.todos) if (out := outcome(i, settled)) is not None)
     asked = f'<div class="asked">{asked}</div>' if asked else ""
     return f"""
@@ -2313,8 +2373,24 @@ def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     <span class="hl v-h3">{inline(t.headline)}</span>{chips(r)}
   </summary>
   <div class="turn-body">
-    {you(r)}{"".join(map(peer, t.sent))}{answers(t)}{details}{links(r.links)}{asked}
+    {you(r)}{"".join(map(peer, t.sent))}{answers(t)}{lead}{links(r.links)}{more(t)}{asked}
   </div>
+</details>"""
+
+
+def more(t: Turn) -> str:
+    """What the lines under the headline leave out, behind one click: the record's Details, then the agent's notes whole,
+    so nothing the narrator dropped is out of reach. A record with no such lines says it all in its Details, which show."""
+    details = f'<div class="prose details">{block(t.details)}</div>' if t.details else ""
+    notes = f'<div class="prose notes"><p class="v-meta">the agent\'s notes</p>{block(t.notes)}</div>' if t.notes else ""
+    shown, folded = ("", details + notes) if t.lead else (details, notes)
+    if not folded:
+        return shown
+    holds = " and ".join(["the details"] * bool(t.lead and t.details) + ["the agent's notes"] * bool(t.notes))
+    return f"""{shown}
+<details class="said more">
+  <summary><span class="v-meta who">more</span><span class="preview">{holds}</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
+  <div class="said-text">{folded}</div>
 </details>"""
 
 
