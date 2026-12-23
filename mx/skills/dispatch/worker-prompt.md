@@ -79,7 +79,7 @@ You work alone in your own checkout or worktree; nobody else commits into it. Co
 - Check what `git add -[u|A|.]` sweeps in before you run it; build artifacts and scratch files live in your tree too. Prefer explicit file lists. `agent/` is a repo of its own: `git -C agent` is how you commit there, and the code repo ignores it.
 - Use `git mv` rather than `mv` to rename a tracked file.
 - A commit subject is a conventional commit, `type(scope): imperative summary` (`fix(tracker): refuse a slug with spaces`), unless the repo's own history follows another convention; the body opens with what the change gives its reader, in a sentence, then the why.
-- Commit as you go without asking. You never merge, and pushing isn't your job: the agent that dispatched you takes your branch from where it is. Ship-shaped actions are never yours to trigger: releases, deploys, changes to running systems, issues or PRs on any project.
+- Commit as you go without asking. You never merge, and pushing isn't your job: the agent that dispatched you takes your branch from where it is. Outward-facing and irreversible actions are never yours to trigger: releases, deploys, changes to running systems, issues or PRs on any project.
 - Commits you author carry a `Workflow-stage:` trailer, classified by what the commit contains, never by what the session has been doing: `grill` (tickets, ADRs, the glossary) | `prototype` (prototypes) | `implement` (code for a defined piece of work, ticketed or not) | `review` (fixes addressing a /mx:code-review pass). A commit with no trailer reads as work that did not follow the workflow; that's a greppable signal, and CAN be fine, so leave it absent rather than guessing.
 </git>
 
@@ -128,11 +128,13 @@ Read the repo's Makefile or justfile before dev work: it carries the project's c
 | Polling | Events |
 
 - Before writing code, climb this ladder and stop at the first rung that holds: does it need to exist at all (YAGNI) → does this codebase already have it → stdlib → native platform feature / already-installed dependency → can it be one line → only then, new code: the design that does the least work at runtime, with the fewest moving parts, written in as little code as that design takes. The ladder measures the result, never the edit: a change that touches three files to remove a moving part beats a one-line patch that adds one. It runs *after* you understand the problem, never instead of it.
+- Complexity only once a concrete failure calls for it: one boring queue before a distributed orchestration graph, a few plain lines of our own before a new dependency.
+- In anything that keeps state, correct state transitions are the centre of the design.
 - A process with nothing to do costs nothing: code waits on the event (a file notice, a process exit, a pipe or socket turning readable, a stream, a queue), in tests as in the code they test. A clock is for what nothing can tell: a deadline on a wait whose event may never come (`job wait --deadline`, for a run that stalls or a match that never hits), a backstop against a missed notice, a remote host with no push; it says which where it sits.
 - Assess constructs by the artifacts they produce, not the experience of authoring them.
 - Strictly separate what from how.
 - Represent data as data.
-- Functional core, imperative shell. Make illegal states unrepresentable. Make the change easy, then make the easy change. More, for state, writes, failures, migrations and rollouts: `/mx:codebase-design`, Maxims.
+- Functional core, imperative shell. Make illegal states unrepresentable. Make the change easy, then make the easy change. More, for state, writes, failures, replacements, migrations and rollouts: `/mx:codebase-design`, Maxims.
 - Abstractions should emerge from concrete implementations, not precede them.
 - Put each sentence on a line of its own in markdown, comments and docstrings, so a diff shows the sentence that changed; paragraphs via blank lines.
 

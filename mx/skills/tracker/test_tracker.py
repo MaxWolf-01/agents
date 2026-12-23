@@ -333,6 +333,7 @@ def test_a_tag_runs_as_one_sequence_across_the_questions_and_the_closing_comment
     ({"needs-user": "maybe"}, "`needs-user` is true or false"),
     ({"close-out": "maybe"}, "`close-out` is true or false"),
     ({"close-out": "true"}, "goes on a child of that parent"),
+    ({"unseen": "maybe"}, "`unseen` is true or false"),
     ({"hinge": "true"}, "`hinge` is gone"),
     ({"parent": "one-flow"}, "a ticket is not its own parent ticket"),
     ({"gh": "[acme/backend]"}, "a reference is `owner/repo#number`"),
@@ -597,10 +598,11 @@ Addressed: C1, C4
 
 - [D2] Assumptions
   - A1 `mx/skills/tracker/tracker.py:12`: the call and why.
-""", **{"gh": "[acme/backend#317]", "diff": "[4f2a91c..8b3ce07]"})
+""", **{"gh": "[acme/backend#317]", "diff": "[4f2a91c..8b3ce07]", "unseen": "true"})
     read = json.loads(run(repo, "data", "one-flow").out)["tickets"][0]
     assert read["slug"] == "one-flow" and read["status"] == "open" and read["priority"] == 1
     assert read["gh"] == ["acme/backend#317"] and read["diff"] == ["4f2a91c..8b3ce07"]
+    assert read["unseen"] is True
     assert read["title"] == "One flow" and read["brief"] == "What one-flow is, cold."
     assert [p["id"] for p in read["properties"]] == ["P1"]
     assert [(c["met"], c["cites"]) for c in read["criteria"]] == [(True, ["one-flow#P1"]), (False, [])]
@@ -1802,6 +1804,23 @@ def test_a_finished_tree_a_live_ticket_cites_stays_until_the_citing_one_finishes
     assert run(repo, "set", "map-columns", "status=done").code == 0
     assert run(repo, "retire").code == 0
     assert not list(tickets.glob("*.md")), "the citing tree and the one it cites leave together"
+
+
+def test_a_tree_that_landed_unseen_stays_with_its_show_until_the_user_has_looked(tickets: Path, repo: Path) -> None:
+    ticket(tickets, "one-flow", status="done", **{"unseen": "true"})
+    ticket(tickets, "map-columns", parent="one-flow", status="done", **{"unseen": "true"})
+    show = tickets.parent / "show" / "one-flow" / "index.html"
+    show.parent.mkdir(parents=True)
+    show.write_text("what was built\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    said = run(repo, "retire")
+    assert said.code == 0 and "one-flow stays: the user has not looked at one-flow, map-columns" in said.out, said.said
+    assert show.exists()
+
+    assert [run(repo, "set", slug, "unseen=").code for slug in ("one-flow", "map-columns")] == [0, 0]
+    assert "retired one-flow, 2 tickets in all" in run(repo, "retire").out
+    assert not show.exists()
 
 
 def test_a_done_subtree_leaves_an_open_umbrella_and_a_tree_with_a_ticket_not_done_stays(tickets: Path, repo: Path) -> None:

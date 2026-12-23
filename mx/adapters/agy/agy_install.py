@@ -21,6 +21,7 @@ class Install:
         link(gemini() / "config/AGENTS.md", source / "AGENTS.md")
         link(gemini() / "config/rules/mx-answering.md", source / "answering.md")
         link(gemini() / "config/rules/mx-permissions.md", source / "permissions.md")
+        link(gemini() / "config/rules/mx-tools.md", source / "tools.md")
         show_status(source / "statusline.sh")
         return {gemini().name: update_plugin(gemini())}
 

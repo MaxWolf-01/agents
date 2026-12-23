@@ -31,6 +31,7 @@ class Event:
     session = property(lambda self: self.hook["rootConversationId"])
     cwd = property(lambda self: Path(self.hook["cwd"]))
     prompt = property(lambda self: self.hook["lastUserInput"])
+    from_session = False  # agy marks no prompt as another session's
 
     @property
     def kind(self) -> Kind:

@@ -5,11 +5,11 @@ from pathlib import Path
 
 from transcripts import flat
 
-HOLDS = ("cross-session-message",)
+HOLDS = ("cross-session-message", "agent-message")
 
-# How a prompt another session sent opens: under a line of Claude Code's where it starts a turn, bare where it was
-# queued mid-turn.
-SENT = re.compile(r"\s*(?:Another Claude session sent a message:\s*)?<cross-session-message\b")
+# How a prompt another session or a subagent sent opens: under a line of Claude Code's where it starts a turn, bare
+# where it was queued mid-turn.
+SENT = re.compile(r"\s*(?:Another Claude session sent a message:\s*)?<(?:cross-session|agent)-message\b")
 # One message in such a prompt, which can carry several: its attributes, its text.
 PEER = re.compile(r"<cross-session-message\b([^>]*)>\n?(.*?)(?:\n?</cross-session-message>|$)", re.S)
 FROM_NAME = re.compile(r'\bfrom-name="([^"]+)"')

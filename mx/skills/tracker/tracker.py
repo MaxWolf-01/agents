@@ -66,7 +66,7 @@ SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 Status = Literal["proposed", "open", "claimed", "review", "done"]
 Size = Literal["XS", "S", "M", "L", "XL"]
 Priority = Literal[1, 2, 3, 4, 5]
-Field = Literal["status", "parent", "blocked-by", "needs-user", "close-out", "priority", "size", "repos", "diff", "gh", "reports"]
+Field = Literal["status", "parent", "blocked-by", "needs-user", "close-out", "unseen", "priority", "size", "repos", "diff", "gh", "reports"]
 STATUSES, SIZES, PRIORITIES = get_args(Status), get_args(Size), get_args(Priority)
 FIELDS = get_args(Field)
 LIST_FIELDS = ("blocked-by", "repos", "diff", "gh", "reports")
@@ -195,7 +195,7 @@ def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") ->
     JSON schema:
 
         {"root": "str", "tickets": [{"slug": "str", "path": "str", "status": "str",
-          "parent": "str|null", "blocked-by": ["str"], "needs-user": bool, "close-out": bool,
+          "parent": "str|null", "blocked-by": ["str"], "needs-user": bool, "close-out": bool, "unseen": bool,
           "priority": int, "size": "str", "repos": ["str"], "diff": ["str"], "gh": ["str"], "reports": ["str"],
           "title": "str|null", "brief": "str",
           "sections": [{"heading": "str", "line": int, "text": "str"}],
@@ -236,7 +236,7 @@ def as_data(ticket: Ticket, tracker: Tracker) -> dict:
     return {
         "slug": ticket.slug, "path": str(ticket.path), "status": ticket.status,
         "parent": ticket.parent, "blocked-by": ticket.blocked_by, "needs-user": ticket.needs_user,
-        "close-out": ticket.close_out, "priority": ticket.meta.get("priority"), "size": ticket.meta.get("size"),
+        "close-out": ticket.close_out, "unseen": ticket.unseen, "priority": ticket.meta.get("priority"), "size": ticket.meta.get("size"),
         "repos": ticket.repos,
         "diff": [str(one) for one in ticket.meta.get("diff") or []],
         "gh": [str(one) for one in ticket.meta.get("gh") or []],
@@ -1419,7 +1419,8 @@ def retire(dry_run: bool = False) -> int:
     subtree leaves only an umbrella, a parent with no branch of its own in the code repo and no
     close-out review, since its children are ruled alone; under a parent being built, a done child
     waits for the parent's close-out, which reads every child. A tree stays while a ticket that
-    stays cites one of its properties.
+    stays cites one of its properties, and while a ticket of it is `unseen`, whose show the user has
+    yet to look at.
 
     A ticket that stays and waits on one retired keeps the edge: `get`, `data` and every check read
     the retired ticket from the commit before its removal, as done, and a new ticket cannot take
@@ -1490,6 +1491,8 @@ def finished(tracker: Tracker) -> tuple[dict[str, list[Ticket]], dict[str, str]]
             continue  # it leaves in its parent's tree
         if standing := [one.slug for one in whole(root.slug) if one.status != "done"]:
             held[root.slug] = f"{', '.join(standing)} not done"
+        elif unseen := [one.slug for one in whole(root.slug) if one.unseen]:
+            held[root.slug] = f"the user has not looked at {', '.join(unseen)}; `tracker set <slug> unseen=` once they have"
         elif up and (reviews := [one.slug for one in tracker.children(up) if one.close_out]):
             held[root.slug] = f"{up} closes out with {', '.join(reviews)}, which reads every child"
         elif up and code and parent_branch(tracker.history, code, up):
@@ -1755,6 +1758,9 @@ def frontmatter_refusals(ticket: Ticket) -> list[Refusal]:
     elif meta.get("close-out") and not meta.get("parent"):
         refuse("close-out", "`close-out` marks the review of a parent ticket's tree, so it goes on a child of that parent")
 
+    if "unseen" in meta and not isinstance(meta["unseen"], bool):
+        refuse("unseen", "`unseen` is true or false: whether the build landed without the user having looked at it")
+
     # a list field is checked for being a list first: a bare scalar is a string, and walking it
     # would refuse the line once per character
     for key, written in ((key, meta[key]) for key in LIST_FIELDS if meta.get(key) is not None):
@@ -1970,6 +1976,10 @@ class Ticket:
     @property
     def close_out(self) -> bool:
         return bool(self.meta.get("close-out"))
+
+    @property
+    def unseen(self) -> bool:
+        return bool(self.meta.get("unseen"))
 
 
 @dataclass(frozen=True)

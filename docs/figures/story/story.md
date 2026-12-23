@@ -16,7 +16,7 @@ step: 1
 An intent typed in chat reaches the gate, and the session drafts a ticket for it. An intent with one sensible shape is filed and dispatched at once: a worker, an agent that works one ticket unattended in a worktree of its own, builds it while the session stays with you.
 
 step: 2
-When the build lands, only the calls that change what you asked for are put to you, each with the smallest artefact that makes it visible, and you accept, amend, redo or reject. A build that carries none goes ahead on your standing yes, the accept you gave in advance.
+When the build lands, only the calls that change what you asked for are put to you, each with the smallest artefact that makes it visible, and you accept, amend, redo or reject. A build that carries none lands on your standing yes, the accept you gave in advance, and is listed for you to look at afterwards.
 
 step: 3
 An intent too foggy to brief is grilled first (`/mx:grilling`). The skill is adapted from Matt Pocock's Grill Me; in Software Fundamentals Matter More Than Ever he says he wrote it because he and the agent did not share an idea of what they were building. The design lands in the ticket as it settles, and the build starts once no question is left.
@@ -163,7 +163,7 @@ step: 16
 `dispatch review` imports the report into the ticket, renders the review page and writes review. A child ticket merges into its parent's branch as soon as the orchestrator has read it.
 
 step: 17
-Your ruling is accept, amend, redo or reject, on the calls the landing shows you. A build with none of your calls merges on your standing yes.
+Your ruling is accept, amend, redo or reject, on the calls the landing shows you. A build with none of your calls lands on your standing yes, and stays on the board as unseen until you have looked at it.
 
 step: 18
 A question waits in the board's needs-me group until you answer it, and `tracker rule` records the answer. One you give while the build runs reaches the worker when it resumes.
@@ -304,7 +304,7 @@ step: 12
 It sorts the build's calls into three kinds: calls you already made, the agent's own calls about how it is built, and calls that change what you asked for.
 
 step: 13
-A build with nothing yours to make merges once it has the yes its merge needs: your word for work going into the integration branch, the one the whole project merges into. You get one line about it, with the show and the review page.
+A build with nothing yours to make lands without waiting for you, marked unseen until you look, and you get one line about it, with the show and the review page. It waits for your word where a revert would not undo it (a migration, a deploy, a release) or where it changes a path the repo keeps for you to approve.
 
 step: 14
 Each call that is yours becomes a question on its ticket and arrives on your session page with the smallest artefact that makes it visible. A forked agent builds one show, an artefact explaining what was built, around them all.

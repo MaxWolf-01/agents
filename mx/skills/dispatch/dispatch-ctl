@@ -23,7 +23,7 @@
 # resume <slug> <model> [--effort <level>] [--cpu-weight <n>]
 #                 the run's conversation on `dispatch prompt`'s guidance;
 #                 options and exit 3 as at a spawn. Exit 1: still running,
-#                 or gone with no session id.
+#                 or no session id recorded.
 # probe           a line per ticket: `running` with the worklog's last line,
 #                 `exited` with the runner's status line, or `gone`: the
 #                 runner died without one.
@@ -53,7 +53,7 @@ set -u
 
 # State is plain text in this scratch dir: config (init), setup (--setup-cmd), stamp (the staged
 # version), mx-<harness> (the stamp its mx update last ran at), install-<harness> (what ran it), manifest (name TAB run TAB
-# worktree TAB runner TAB effort TAB harness, a line per run), <run>.status and <run>.log (the
+# worktree TAB runner TAB effort TAB harness, a line per run), <run>.status, <run>.log and <run>.session (the
 # runner's), and per ticket the files `names` sets and runner-<slug>.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 manifest=$here/manifest
@@ -323,6 +323,8 @@ spawn() {
     # Before the checkout, so a host with no mx fails with nothing to unwind.
     find_plugin
     [ -n "${resuming:-}" ] || relist
+    # A worker that outlived its runner would share the worktree with this one.
+    [ -z "$run_id" ] || stop_scopes "$run_id"
     if [ -d "$worktree" ]; then
         cut_listed || die "could not cut $branch in a listed repo of $slug"
     else
@@ -483,14 +485,12 @@ resume() {
     load; names "$1"
     current_run "$name"
     [ -n "$run_id" ] || die "no run of $name to resume; spawn it"
-    if [ ! -f "$here/$run_id.status" ]; then
-        case $(run_state "$run_id" "$run_runner") in
-            running) die "$name is still running; stop it first" ;;
-            *)       die "$name is gone without a status line, so no session id survives; spawn afresh" ;;
-        esac
-    fi
-    session=$(sed -n 's/.*session=\([^ ]*\).*/\1/p' "$here/$run_id.status")
-    [ -n "$session" ] && [ "$session" != - ] || die "the status line of $name carries no session id; spawn afresh"
+    case $(run_state "$run_id" "$run_runner") in
+        running) die "$name is still running; stop it first" ;;
+        exited)  session=$(sed -n 's/.*session=\([^ ]*\).*/\1/p' "$here/$run_id.status") ;;
+        gone)    session=$(cat "$here/$run_id.session" 2> /dev/null) ;;
+    esac
+    [ -n "$session" ] && [ "$session" != - ] || die "run $run_id of $name recorded no session id; spawn afresh"
     # The session id is the spawning harness's, so with no DISPATCH_RUNNER the run's runner resumes it,
     # and only a model of the base harness it ran on can.
     [ -n "${DISPATCH_RUNNER:-}" ] || runner=$run_runner
@@ -502,6 +502,11 @@ resume() {
     [ ${#repos_given[@]} -eq 0 ] || die "a resume keeps the listed repos its spawn recorded; --repo is a spawn's"
     resuming=1
     spawn "$1" "$2" "$session"
+}
+
+# Ends the attempts of a run whose runner was killed, which leaves their scopes running (run-worker.sh).
+stop_scopes() { # <run>
+    ! command -v systemctl > /dev/null || systemctl --user stop "$1-a*.scope" 2> /dev/null
 }
 
 log() {
@@ -528,10 +533,9 @@ move each out of the worktree, or commit it and \`dispatch fetch $slug\`, then c
     else
         echo "no session $name" >&2
     fi
-    # A runner killed with its pane leaves its attempts' scopes running (run-worker.sh).
-    if [ -f "$manifest" ] && command -v systemctl > /dev/null; then
+    if [ -f "$manifest" ]; then
         awk -F'\t' -v n="$name" '$1 == n { print $2 }' "$manifest" | while read -r run_id; do
-            systemctl --user stop "$run_id-a*.scope" 2> /dev/null
+            stop_scopes "$run_id"
         done
     fi
     if [ -f "$manifest" ]; then

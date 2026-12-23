@@ -19,7 +19,7 @@ A handoff requires a **purpose**: what the next session should do. The purpose s
 
 Complete on these seven even at the cost of length; everything else short:
 
-1. **Asked, decided, ruled out.** Every request, decision, rejection, preference and boundary, stated exactly, with the user's reason where they gave one. The user's words stay close to verbatim; a decision you proposed and they never confirmed is marked as your proposal.
+1. **Asked, decided, ruled out.** Every request, decision, rejection, preference and boundary, stated exactly, with the user's reason where they gave one. The user's words stay close to verbatim; a decision you proposed and they never confirmed is marked as your proposal. An idea they explored without asking for it is carried too, as exploration, with where it is kept or why it was left aside.
 2. **Options set aside.** Every approach raised, tried or dropped, and why.
 3. **Difficulties.** What went wrong and how it was handled or left.
 4. **Where things stand.** What is done, landed, merged, pushed; what sits on which branch or worktree, unmerged.

@@ -51,6 +51,7 @@ class Event(Protocol):
     subagent: str  # the subagent it happened in; empty in the session itself
     why: str | None  # what started the session, or ended it, as the base harness says it
     prompt: str  # the user's message, on a prompt
+    from_session: bool  # on a prompt: another session or a subagent sent it, not the user
     reply: str  # the text the turn ended on, on a turn's end
     again: bool  # on a turn's end: a hook already sent this turn back
     calls: tuple[Call, ...]

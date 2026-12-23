@@ -80,8 +80,17 @@ The user's answer on what a ticket built: accept, amend, redo or reject.
 _Avoid_: approval, triage (a triage is over proposed tickets, before any build), verdict (a verdict settles a call in grilling)
 
 **Standing yes**:
-The user's accept, given in advance, of every build that carries no call of theirs they have not already made, as far as its parent ticket's branch.
+The user's accept, given in advance, of every build that carries no call of theirs they have not already made, unless its merge is an Ask.
 _Avoid_: auto-accept, auto-merge, silent approval
+
+**Ship / Show / Ask**:
+What a merge into the trunk needs of the user: nothing, a look afterwards, or their word before it.
+_Avoid_: show (bare and lower case; that is an artefact), auto-merge, gated merge
+
+**Unseen build**:
+A build that landed as a Show and that the user has not looked at yet.
+_Avoid_: unseen (bare; a session's turn is unseen too), unreviewed (its review passed before it landed)
+_In code_: `unseen`
 
 **Ticket question**:
 A decision only the user can make, asked as part of the ticket it concerns.

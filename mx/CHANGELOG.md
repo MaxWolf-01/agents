@@ -1,3 +1,27 @@
+## 1.0.191
+
+- Answered questions stay browsable
+
+## 1.0.190
+
+- The breathing-room talk's lines worded into the maxims
+- A long message gets its asks read back
+- Text is rated one item at a time
+- A research finding reaches max as a page
+- A merge that needs no judgment lands without max, and the session page shows what shipped
+
+## 1.0.189
+
+- A worker's own tmux server ends with its run where a guard wraps tmux
+  It finishes `a-tmux-kill-server-from-a-pane-is-refused`, which max approved on 2026-12-22 (Q1): on zephylux his tmux guard kept the worker's own server alive after the run.
+- A tmux kill-server run from inside a pane is refused
+
+## 1.0.188
+
+- mq moves a branch and its checkouts as one step
+  mq moved the target branch first and the checkouts that have it out after it. Between the two a checkout sat on the new tip with the old index, and a plain `git commit` there undid the merge without a word: 1 merge of 6 under steady commits on v1.0.186. The new module move_branch.py takes git's index.lock in each of those checkouts first, finds what is in the way, moves the branch, then brings the checkouts along, with ending signals held back meanwhile. A commit at that moment fails on the lock and works when run again. A lock another git holds for more than ten seconds refuses the request, the target unchanged.
+- Hub tab staging test holds under load
+
 ## 1.0.187
 
 - The design maxims steer the code agents write

@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE_RUNS = ("Makefile", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py")
+RELEASE_RUNS = ("Makefile", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py")
 PLUGIN = "mx/.claude-plugin/plugin.json"
 MANIFESTS = ("mx/.antigravity-plugin/plugin.json", PLUGIN)
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",

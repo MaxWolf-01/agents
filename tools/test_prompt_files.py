@@ -3,6 +3,7 @@
 `base-harness/AGENTS.md` is the text every base harness gets: Claude Code imports it from `claude/CLAUDE.md`, pi
 links it, and agy includes it from `agy/AGENTS.md`, beside which `agy/answering.md` includes the output style.
 `base-harness/PERMISSIONS.md`, the permission policy, reaches each the same way, on agy from `agy/permissions.md`.
+`agy/tools.md` holds agy's own lines, apart from the core, which agy's cut leaves no room beside.
 The model guide, `base-harness/MODELS.md`, is in none of them: the core names its path.
 agy cuts a rule file after 23,992 bytes once its includes are expanded (measured on 1.5.29), and gives every
 always-on rule, a project's AGENTS.md among them, 20,000 tokens together, past which it demotes the largest to a
@@ -21,7 +22,7 @@ POLICY = REPO / "base-harness/PERMISSIONS.md"
 MODELS = REPO / "base-harness/MODELS.md"
 CLAUDE = REPO / "claude/CLAUDE.md"
 OUTPUT_STYLE = REPO / "claude/output-styles/max.md"
-AGY = [REPO / "agy/AGENTS.md", REPO / "agy/answering.md", REPO / "agy/permissions.md"]
+AGY = [REPO / "agy/AGENTS.md", REPO / "agy/answering.md", REPO / "agy/permissions.md", REPO / "agy/tools.md"]
 AGY_CUT = 23_992
 AGY_RULES_BUDGET = 20_000
 BYTES_PER_TOKEN = 3

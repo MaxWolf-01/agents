@@ -15,4 +15,4 @@ The user is asking whether this session can be closed, often after time away fro
    - `Closable: <the session's subject>, <what landed>`, once nothing is left.
    - `Open: <what keeps it open>`, while step 1 left something only the user can settle, each such call also a question of the record.
 
-   Its Details are three lines, in this order, each there even when it says "nothing": **Landed** (merged, pushed, released, with the commit or version), **Stopped** (what step 2 stopped or removed), **Waits on you** (nothing, or each item by its question tag).
+   Its Details end on three lines, in this order, each there even when it says "nothing": **Landed** (merged, pushed, released, with the commit or version), **Stopped** (what step 2 stopped or removed), **Waits on you** (nothing, or each item by its question tag).

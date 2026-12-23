@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from base_harness import Call, Kind
+from claude_transcript import SENT
 
 HOLDS = (
     "CLAUDE_CODE_SESSION_ID", "hook_event_name", "transcript_path", "stop_hook_active", "last_assistant_message",
@@ -32,6 +33,7 @@ class Event:
     subagent = property(lambda self: self.hook.get("agent_id") or "")
     why = property(lambda self: self.hook.get("source") or self.hook.get("reason"))
     prompt = property(lambda self: self.hook.get("prompt", ""))
+    from_session = property(lambda self: bool(SENT.match(self.prompt)))
     reply = property(lambda self: self.hook.get("last_assistant_message") or "")
     again = property(lambda self: bool(self.hook.get("stop_hook_active")))
 

@@ -9,7 +9,11 @@ Each target branch has one queue. Requests into one target land one at a time, i
 
 In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The check then runs in that worktree, on the exact tree the target would point at. A green check moves the target from that tip to the new commit. A tip that moved in the meantime sends the request round again on the new tip.
 
-Every checkout that has the target out then follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
+Every checkout that has the target out follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
+
+The target moves with git's own lock on the index of each of those checkouts held, so a `git commit` there at that moment fails on `index.lock` rather than undo what landed, and works a moment later. Where another git holds that lock, mq waits for it, and after ten seconds refuses the request.
+
+A call ended by a signal has either landed the request, every checkout brought along, or left the target and every checkout as they were; `git reflog <target>` says which. One ended by SIGKILL can leave an `index.lock` in a checkout, which keeps every commit out of it. Where `git status` there shows what landed as staged for reversal, remove `index.lock` and any `index.lock.lock` and run `git reset` there at once: no plain commit then undoes what landed, and `git diff` shows each file still to be brought along with `git checkout <target> -- <file>`, beside your own changes.
 
 The landed commit's id goes to stdout, progress and refusals to stderr.
 
@@ -61,8 +65,12 @@ from urllib.parse import quote, unquote
 
 import tyro
 
+import move_branch
+from move_branch import git, must, signals_deferred
+
 EXIT = {"landed": 0, "refused": 1, "conflict": 3, "red": 4}
 TAIL = 30
+STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
 @dataclass
@@ -121,9 +129,15 @@ class Outcome(Exception):
 
 
 def main(args: "Merge | Commit | Status") -> int:
+    # A git alias or hook exports the checkout it runs in, and every git here would then act on that one instead of the scratch worktree.
+    for name in must("rev-parse", "--local-env-vars").split():
+        if not name.startswith("GIT_CONFIG"):
+            os.environ.pop(name, None)
     if isinstance(args, Status):
         return status(args)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    for ending in STOPS:
+        if signal.getsignal(ending) != signal.SIG_IGN:
+            signal.signal(ending, stop)
     try:
         if isinstance(args, Merge):
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
@@ -138,6 +152,13 @@ def main(args: "Merge | Commit | Status") -> int:
     elif result.commit:
         print(result.commit)
     return EXIT[result.outcome]
+
+
+def stop(number: int, _: object) -> None:
+    """Ends the call. What it started is then cleaned up, which a second signal, or the same one through `uv run`, leaves to finish."""
+    for ending in STOPS:
+        signal.signal(ending, signal.SIG_IGN)
+    sys.exit(128 + number)
 
 
 def report(result: Outcome) -> None:
@@ -175,7 +196,7 @@ def merging(branch: str, target: str, message: str) -> Candidate:
     def merge(tree: Path, scratch: Path, tip: str) -> None:
         (scratch / "message").write_text(message)
         merged = git("merge", "--no-ff", "-F", str(scratch / "message"), commit, cwd=tree)
-        conflicts = git("diff", "--name-only", "--diff-filter=U", cwd=tree).stdout.split()
+        conflicts = git("diff", "--name-only", "-z", "--diff-filter=U", cwd=tree).stdout.split("\0")[:-1]
         if conflicts:
             raise Outcome("conflict", target, reason=f"{branch} does not merge into {target} at {tip}", conflicts=conflicts)
         if merged.returncode:
@@ -205,8 +226,9 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
     with turn(Path(common.stdout.strip()) / "mq" / quote(target, safe=""), what, target) as note:
         scratch = Path(tempfile.mkdtemp(prefix="mq-"))
         tree = scratch / "tree"
-        must("worktree", "add", "-q", "--detach", str(tree), ref)
         try:
+            with signals_deferred():
+                must("worktree", "add", "-q", "--detach", str(tree), ref)
             while True:
                 tip = must("rev-parse", ref)
                 must("reset", "-q", "--hard", tip, cwd=tree)
@@ -223,14 +245,18 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
                         kept = tempfile.mkstemp(prefix="mq-", suffix=".log")[1]
                         shutil.move(scratch / "check.log", kept)
                         raise Outcome("red", target, reason=f"`{command}` failed on {what} on top of {target} at {tip}", tail=tail(Path(kept)), log=kept)
-                if not git("update-ref", "-m", f"mq: {what}", ref, new, tip).returncode:
+                try:
+                    moved = move_branch.move(ref, tip, new, f"mq: {what}")
+                except move_branch.Refused as refusal:
+                    raise Outcome("refused", target, reason=str(refusal)) from None
+                if moved:
                     break
                 say(f"{target} moved off {tip} during the check, so the request goes round again on its new tip")
         finally:
             git("worktree", "remove", "--force", str(tree))
             shutil.rmtree(scratch)
-        followed, left = follow(ref, tip, new)
-        return Outcome("landed", target, commit=new, followed=followed, left=left)
+        left = [{"checkout": checkout, "at": tip, "why": why} for checkout, why in moved.left.items()]
+        return Outcome("landed", target, commit=new, followed=moved.followed, left=left)
 
 
 @contextmanager
@@ -265,7 +291,7 @@ def turn(queue: Path, what: str, target: str) -> Iterator[Callable[..., None]]:
 
     def note(**fields: str) -> None:
         request.update(fields)
-        with open(queue / "lock") as lock:
+        with signals_deferred(), open(queue / "lock") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             own.seek(0)
             own.truncate()
@@ -283,7 +309,9 @@ def turn(queue: Path, what: str, target: str) -> Iterator[Callable[..., None]]:
     try:
         yield note
     finally:
-        mine.unlink()
+        with open(queue / "lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            mine.unlink()
         own.close()
 
 
@@ -332,26 +360,6 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def follow(ref: str, old: str, new: str) -> tuple[list[str], list[dict[str, str]]]:
-    followed, left = [], []
-    for entry in must("worktree", "list", "--porcelain", "-z").split("\0\0"):
-        fields = dict(line.partition(" ")[::2] for line in entry.split("\0"))
-        checkout = fields.get("worktree", "")
-        if fields.get("branch") != ref or not Path(checkout).is_dir():
-            continue
-        # A two-tree read-tree moves the index and the files from old to new as a checkout of new would, and touches
-        # nothing where a local change is in the way. Unlike a checkout it trusts the index's timestamps, so they are
-        # refreshed first: a file rewritten with the content it had is no local change.
-        git("update-index", "-q", "--refresh", cwd=checkout)
-        moved = git("read-tree", "-m", "-u", old, new, cwd=checkout)
-        if moved.returncode:
-            must("update-ref", "--no-deref", "-m", f"mq: left on {old}, local changes in the way of {new}", "HEAD", old, cwd=checkout)
-            left.append({"checkout": checkout, "at": old, "why": " ".join(moved.stderr.split()).rstrip(".")})
-        else:
-            followed.append(checkout)
-    return followed, left
-
-
 def default_check(tree: Path) -> str:
     makefile = tree / "Makefile"
     targets = {line.split(":")[0] for line in makefile.read_text().splitlines()} if makefile.exists() else set()
@@ -371,15 +379,6 @@ def passes(command: str, tree: Path, log: Path) -> bool:
 
 def tail(log: Path) -> str:
     return "\n".join(log.read_text(errors="replace").splitlines()[-TAIL:])
-
-
-def must(*args: str, cwd: Path | str | None = None) -> str:
-    """The output of a git command that fails only where the repo is broken: git says how, and the call ends there."""
-    return subprocess.run(["git", *args], cwd=cwd, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-
-
-def git(*args: str, cwd: Path | str | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
 
 
 if __name__ == "__main__":
