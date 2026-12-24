@@ -6,10 +6,11 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+import forked
 
 INSTALL = Path(__file__).resolve().parent / "install"
 REPO = INSTALL.parents[2]
@@ -90,7 +91,7 @@ class Machine:
         kept = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "XDG_STATE"))}
         kept |= {"HOME": str(self.home), "PATH": str(self.bin), "PUBLISHED": str(self.github), "GIT_CONFIG_COUNT": "1",
                  "GIT_CONFIG_KEY_0": f"url.{self.github}.insteadOf", "GIT_CONFIG_VALUE_0": GITHUB}
-        return subprocess.run([sys.executable, INSTALL, *arguments], env=kept | env, capture_output=True, text=True)
+        return forked.run([INSTALL, *arguments], env=kept | env)
 
     def installs(self, *arguments: str, **env: str) -> str:
         done = self.install(*arguments, **env)

@@ -8,7 +8,6 @@ says the host is isolated.
 
 import json
 import os
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,15 +15,12 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+import forked
 import pick_model
 from pick_model import Answer, Subscription, Window, Work, choose
 
-COMMAND = Path(__file__).resolve().parents[2] / "bin" / "pick-model"
 OPUS, NEON = "claude-opus-5-6", "gemini-4-neon"
 MACHINE = os.environ["PATH"]
-# Where uv keeps what the command's first line needs, since each check has a home of its own.
-UV = {name: subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip()
-      for name, what in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python"))}
 
 
 def program(directory: Path, name: str, text: str = "#!/bin/sh\n") -> None:
@@ -196,7 +192,7 @@ def report(claude: dict, gemini: dict) -> str:
 
 def pick(laptop: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
     machine = os.pathsep.join([str(laptop / "bin"), MACHINE])
-    return subprocess.run([COMMAND, *args], env={**os.environ, **UV, "PATH": machine, **env}, capture_output=True, text=True, timeout=60)
+    return forked.run([pick_model.__file__, *args], env={**os.environ, "PATH": machine, **env})
 
 
 OPEN = {"windows": {"5h": {"used": 36.2, "resets": "2099-01-01T03:00:00Z"}, "week": {"used": 11.8, "resets": None}}}
