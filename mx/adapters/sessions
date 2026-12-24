@@ -38,6 +38,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 import tyro
 from tyro.extras import SubcommandApp
@@ -97,7 +98,7 @@ def open_(name: str, dir: Path, model: str = "", effort: str = "", account: str 
 
 @app.command(name="one-shot")
 def one_shot(model: str, effort: str = "", account: str = "", writes: Path | None = None,
-             command: tyro.conf.UseAppendAction[tuple[str, ...]] = (), kind: str = "") -> None:
+             command: tyro.conf.UseAppendAction[tuple[str, ...]] = (), kind: Literal["", "understand", "make", "check", "pass-on"] = "") -> None:
     """Say how to start a run that prints its answer to the prompt on its stdin and ends.
 
     One that only its instructions would hold is refused. --writes and --command, given together, hold it to those and to

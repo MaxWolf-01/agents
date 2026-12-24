@@ -72,11 +72,11 @@ def artifact_rules(catalogue: str) -> str:
     return "\n".join(kept).rstrip("\n")
 
 
-def ask(model: str, effort: str, system: str, prompt: str, model_runs: Path = MODEL_RUNS, timeout: float = 630) -> str:
+def ask(model: str, effort: str, system: str, prompt: str, because: str = "first", model_runs: Path = MODEL_RUNS, timeout: float = 630) -> str:
     """One bare model call through `model-runs`, which runs it from the site's own empty directory."""
     try:
         proc = subprocess.run(
-            [str(model_runs), "run", "--site", "change-summary", "--kind", "pass-on", "--because", "first", "--timeout", "600", "--model", model, "--effort", effort,
+            [str(model_runs), "run", "--site", "change-summary", "--kind", "pass-on", "--because", because, "--timeout", "600", "--model", model, "--effort", effort,
              "--system-prompt", system, "--bare", "--apart", "--short-cache"],  # one call, so nothing reads its cache later
             input=prompt, capture_output=True, text=True, timeout=timeout,
         )
@@ -89,16 +89,16 @@ def ask(model: str, effort: str, system: str, prompt: str, model_runs: Path = MO
     return proc.stdout.strip()
 
 
-def summarize(diff: str, answer: Callable[[str, str], str]) -> str:
+def summarize(diff: str, answer: Callable[[str, str, str], str]) -> str:
     """The paragraph for a diff, asked for once more when the first runs past the cap. `answer` is a model's, to a system
-    prompt and a prompt."""
+    prompt and a prompt, asked for the reason given (`model-runs run --because`)."""
     if not diff.strip():
         raise Failure("no diff on stdin")
     system = INSTRUCTION + artifact_rules(CATALOGUE.read_text())
-    paragraph = answer(system, diff)
+    paragraph = answer(system, diff, "first")
     words = len(paragraph.split())
     if words > CAP:
-        paragraph = answer(system, f"{diff}\n\n---\nYour previous paragraph ran {words} words; write at most {STATED}. Write it again within the cap.")
+        paragraph = answer(system, f"{diff}\n\n---\nYour previous paragraph ran {words} words; write at most {STATED}. Write it again within the cap.", "checks")
         words = len(paragraph.split())
     if words > CAP:
         raise Failure(f"the paragraph ran {words} words after a retry, over the cap of {CAP}:\n{paragraph}")

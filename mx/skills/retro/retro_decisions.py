@@ -288,7 +288,14 @@ def went_wrong(stage: Stage, status: int, read: Read) -> str:
     return ""
 
 
-def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
+def why_started(stage: Stage, ran: bool, read: Read) -> str:
+    """Why a stage's model run is started, as `model-runs run --because` takes it; `ran`, whether it ran before."""
+    if not ran:
+        return "first"
+    return "cut-off" if missing(stage, read) else "checks"
+
+
+def launch(stage: Stage, run: Path, within: Reach, because: str) -> list[str]:
     """The command line of a stage's model run. It starts from none of the host's settings and reads the run
     directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, and runs git
     without the options that write a file or read one outside the repo. Every other call is refused, since nobody is there to approve it.
@@ -304,7 +311,7 @@ def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
         needs += [("command", f"git -C {d} {sub}{rest}") for d in within.git for sub in GIT_READS for rest in ("", " *")]
     if stage.runs:
         needs += [("command", f"{script} {run}") for script in stage.runs] + [("command-timeout", STAGE_TIMEOUT)]
-    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--kind", "understand", "--because", "first", "--timeout", str(STAGE_TIMEOUT),
+    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--kind", "understand", "--because", because, "--timeout", str(STAGE_TIMEOUT),
             "--model", stage.model, "--effort", stage.effort, "--subagents", stage.model, "--inherit", "nothing",
             *(f"--{need}={value}" for need, value in needs)]
 

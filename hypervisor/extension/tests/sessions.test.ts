@@ -11,7 +11,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import fc from "fast-check";
 import { inbox } from "../src/inbox.ts";
-import { FAMILIES, KINDS, MODELS } from "../src/place.ts";
+import { FAMILIES, KINDS, MODELS, PURPOSES } from "../src/place.ts";
 import { delegation, find, look, reportBack, type Session, slug, spawn, spawnedWindows, tell } from "../src/sessions.ts";
 import { unsent } from "./helpers.ts";
 
@@ -183,6 +183,11 @@ test("the kinds of work the tools offer are pick-model's, in its order", () => {
 	assert.deepEqual(FAMILIES, ["gemini", "claude"]);
 });
 
+test("what a delegated task may be for is what model-runs takes, in its order", () => {
+	const refused = spawnSync(path.resolve(import.meta.dirname, "../../../mx/skills/model-runs/model-runs"), ["run", "--kind", "x"], { encoding: "utf8" }).stderr;
+	assert.deepEqual(Object.keys(PURPOSES), refused.match(/--kind takes (.*), not x/)![1].split(/, | or /));
+});
+
 test("spawn opens a window in a repo session that runs, and refuses a window name it already has", async () => {
 	const { home: at, store, repo } = home();
 	answering({ "tmux list-windows": { out: "zsh\nother\n" }, "tmux new-window": { out: "%9 77\n" } });
@@ -278,6 +283,8 @@ test("delegate has a model run answer the task in auto mode, marked as spawned, 
 	answering({ "claude -p": { out: `${JSON.stringify({ type: "result", subtype: "success", session_id: "s", result: "4" })}\n` } });
 	assert.equal(await (await delegation({ home: at, store }, { task: "2 + 2?", purpose: "understand", dir: "~/my.repo", kind: "light" })).run(), "4\n");
 	await (await delegation({ home: at, store }, { task: "2 + 2?", purpose: "understand", kind: "light" })).run();
+	const logged = readFileSync(process.env.MODEL_RUNS_LOG, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+	assert.deepEqual(logged.map((run) => [run.kind, run.because]), [["understand", "first"], ["understand", "first"]]);
 	const [inRepo, inHome] = called().filter((c) => c.program === "claude");
 	assert.deepEqual(inRepo.argv.slice(0, 9), ["-p", "--model", "claude-opus-5-6", "--effort", "low", "--setting-sources", "user,project,local", "--permission-mode", "auto"]);
 	assert.match(inRepo.input!, /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);

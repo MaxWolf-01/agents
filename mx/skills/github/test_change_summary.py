@@ -60,8 +60,8 @@ class Model:
     def __init__(self, *texts: str) -> None:
         self.texts, self.asked = list(texts), []
 
-    def __call__(self, system: str, prompt: str) -> str:
-        self.asked.append((system, prompt))
+    def __call__(self, system: str, prompt: str, because: str) -> str:
+        self.asked.append((system, prompt, because))
         return self.texts[len(self.asked) - 1]
 
 
@@ -139,14 +139,15 @@ def test_opus_at_medium_unless_the_environment_says_another(monkeypatch: pytest.
 def test_a_paragraph_at_the_cap_is_kept() -> None:
     model = Model(words(150))
     assert summarize(DIFF, model) == words(150)
-    assert [prompt for _, prompt in model.asked] == [DIFF]
+    assert [prompt for _, prompt, _ in model.asked] == [DIFF]
 
 
 def test_a_paragraph_past_the_cap_is_asked_for_again() -> None:
     model = Model(words(151), "A shorter paragraph.")
     assert summarize(DIFF, model) == "A shorter paragraph."
-    (first, _), (again, prompt) = model.asked
+    (first, *_), (again, prompt, _) = model.asked
     assert prompt.startswith(DIFF) and "151 words" in prompt and again == first
+    assert [because for *_, because in model.asked] == ["first", "checks"]
 
 
 def test_a_paragraph_still_past_the_cap_after_the_retry_fails_with_it() -> None:
