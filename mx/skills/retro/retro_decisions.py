@@ -1,0 +1,420 @@
+"""What a retro's run decides, as functions from values to values: whether it is due, the period and
+terms it keeps, which stages run and what each may touch, what a stage's output lacks, what the run
+commits and files and when it refuses to. `retro_run.py` reads what they take and does what they say.
+
+A refusal is a SystemExit carrying its reason. A run's files are handed over as a `Read`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta, tzinfo
+from pathlib import Path
+
+import report_page
+import retro_collect
+import qualified
+from retro_collect import parse_time, stamp
+
+HERE = Path(__file__).resolve().parent
+MODEL = "claude-opus-5-5"
+EFFORT = "high"
+BACKSTOP = timedelta(days=14)  # a gated run with any commit since the period's start is due this long after it
+CAPS = ((1, 1), (3, 7))  # (runs, days): a gated run is held once this many started in the last this many days, today included
+RUN_NAME = "%Y-%m-%dT%H%M%SZ"  # a run's directory and its name in the log: the end of its period, in UTC
+STARTED = re.compile(r"\S+ (\S+) started: ")  # a log line saying a run started, its run's name captured
+STAGE_TIMEOUT = 4 * 3600  # seconds; a stage reading a heavy week runs about an hour
+BATCH_CHARS = 300_000  # digest text one read-fresh subagent reads
+FIRST_WEEKS = 8  # how far back a repo retro's first run reads, given no --since; --first-weeks overrides it
+REPORT_PATH = f"{qualified.RETRO}/report.md"  # in the agent repo, which synthesis writes
+MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
+TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for max's take-ups
+PROBE = HERE / "probe.py"
+# `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
+# path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;
+# `log -p` and `show` read the same history from the repo's objects alone.
+GIT_READS = ("log", "show", "blame", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree",
+             "cat-file", "shortlog")
+IN_PROGRESS = {"MERGE_HEAD": "merge", "rebase-merge": "rebase", "rebase-apply": "rebase",
+               "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert"}  # marker in the git dir: operation
+
+Read = Callable[[str], str | None]
+"""The text of a file in the run directory by its path there, None where there is none."""
+
+
+@dataclass(frozen=True)
+class Stage:
+    name: str
+    owes: tuple[str, ...]
+    """Files in the run directory the stage writes; `{batch}` stands for each batch's name."""
+    fresh: bool = False
+    """Confined to the run directory, which holds no earlier report while it runs."""
+    model: str = MODEL
+    """The model the stage and its subagents run on; a run's --model overrides it for every stage."""
+    effort: str = EFFORT
+    runs: tuple[Path, ...] = ()
+    """Scripts the stage may run, each given the run directory and nothing else."""
+    check: Callable[[Read], list[str]] | None = None
+    """What is wrong with what the stage wrote in the run directory, beyond a file left out; a stage
+    whose output fails it is run again on --resume."""
+
+
+@dataclass(frozen=True)
+class Kind:
+    name: str
+    """As the report's title, its commit and the stages' prompts name it."""
+    stages: tuple[Stage, ...]
+
+
+READ_FRESH = Stage("read-fresh", ("notes/{batch}.md", "notes/git.md"), fresh=True)
+LENS_PASS = Stage("lens-pass", tuple(f"lens-pass/{lens}.md" for lens in
+                                     ("architecture", "bloat", "tests", "footguns", "escaped-defects")), runs=(PROBE,))
+FOLLOW_UP = Stage("follow-up", ("follow-up.md",))
+SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS), check=lambda read: take_up_problems(read))
+WORKFLOW = Kind("workflow retro", (
+    READ_FRESH,
+    FOLLOW_UP,
+    Stage("go-deep", ("deep/leading-words.md", "deep/permissions.md")),
+    LENS_PASS,
+    SYNTHESIZE,
+))
+REPO = Kind("repo retro", (READ_FRESH, FOLLOW_UP, LENS_PASS, SYNTHESIZE))
+
+
+# ── whether and over what it runs ────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Terms:
+    """What a run is of and keeps to its end; its `run.json` holds them for a resumed one."""
+    repo: Path
+    since: datetime
+    until: datetime
+    focus: str
+    seed: list[Path]
+    base: str | None
+    """The report's object id at HEAD when the run began."""
+
+    def kept(self, code: Mapping[str, Path]) -> str:
+        """`run.json`'s text; `code` is the repos whose code the lens pass reads, by their names in
+        the run directory, which `probe.py` reads there."""
+        return json.dumps(dict(repo=str(self.repo), since=stamp(self.since), until=stamp(self.until), focus=self.focus,
+                               seed=[str(p) for p in self.seed], base=self.base,
+                               code={name: str(path) for name, path in code.items()})) + "\n"
+
+
+def period_start(kind: Kind, report: Path, last: datetime | None, until: datetime, since: datetime | None,
+                 first_weeks: int) -> datetime:
+    """Where a new run's period starts. `last` is the end of the last run committed to `report`; exits
+    where there is none, no --since, and no first period to fall back on, as a workflow retro has none."""
+    if since is None and last is None and kind is WORKFLOW:
+        raise SystemExit(f"no earlier run of this retro in {report}'s history: pass --since")
+    return since or last or until - timedelta(weeks=first_weeks)
+
+
+def resumed(run: Path, kept: str | None, repo: Path, report: Path, base: str | None, since: datetime | None,
+            focus: str, seed: list[Path]) -> Terms:
+    """The terms of the run in `run`, from `kept`, its `run.json`. Exits when the run was of another
+    repo, or when `report` was committed to since the run began, `base` being its object id now: the
+    run's stages read the report as it was, and its commit would undo the change."""
+    if kept is None:
+        raise SystemExit(f"{run} holds no run.json: no retro run finished collecting into it; start a new run")
+    if since or focus or seed:
+        raise SystemExit(f"{run} keeps its own period, focus and seed in run.json; --resume takes none of them")
+    state = json.loads(kept)
+    if state.get("repo") != str(repo):
+        raise SystemExit(f"{run} is a run of {state.get('repo', 'a repo its run.json does not name')}, not of {repo}; start a new run")
+    if base != state["base"]:
+        raise SystemExit(f"{report} was committed to since {run.name} began; start a new run, which reads it as it is")
+    return Terms(repo, parse_time(state["since"]), parse_time(state["until"]), state["focus"],
+                 [Path(p) for p in state["seed"]], base)
+
+
+def dirname(until: datetime) -> str:
+    return until.astimezone(UTC).strftime(RUN_NAME)
+
+
+def gate(needed: int, merged: int, since: datetime, now: datetime, starts: list[datetime],
+         commit: str, zone: tzinfo | None = None) -> tuple[str, str]:
+    """Whether a run given --after-merges runs: why it is due and "", or "" and why it skips.
+    `merged` is the merges its trunks took since `since`, `starts` when its earlier runs started,
+    and `commit` the newest commit since `since` on a branch of its repos, "" for none. Days are
+    calendar days in `zone`, None for the host's."""
+    if merged >= needed:
+        due = f"{merged} merges into its trunks since {stamp(since)}"
+    elif commit and now - since >= BACKSTOP:
+        due = f"the {BACKSTOP.days}-day backstop, with {commit}"
+    else:
+        backstop = (f"its {BACKSTOP.days}-day backstop falls due at {stamp(since + BACKSTOP)}" if commit
+                    else "with no commit since then, no backstop either")
+        return "", f"{merged} of {needed} merges into its trunks since {stamp(since)}, and {backstop}"
+    today = now.astimezone(zone).date()
+    for most, days in CAPS:
+        recent = [s for s in starts if (today - s.astimezone(zone).date()).days < days]
+        if len(recent) >= most:
+            window = "today" if days == 1 else f"in the {days} days to today"
+            return "", f"due ({due}), but {len(recent)} run{'s' * (len(recent) > 1)} started {window}, the most it takes"
+    return due, ""
+
+
+def started(log: str) -> list[datetime]:
+    """When each run a log names started, by its run's name: the end of its period, which is
+    the moment a new run began. A message can run over several lines, a git command's error
+    among them, and only a line that starts as one of the log's own is read."""
+    return [datetime.strptime(m[1], RUN_NAME).replace(tzinfo=UTC) for line in log.splitlines() if (m := STARTED.match(line))]
+
+
+def start_line(kind: Kind, terms: Terms, resume: bool, due: str) -> str:
+    return (f"{'resumed' if resume else 'started'}: {kind.name} of {terms.repo}, {stamp(terms.since)} to {stamp(terms.until)}"
+            + (f", focus: {terms.focus}" if terms.focus else "") + (f"; due: {due}" if due else ""))
+
+
+def failure(e: Exception) -> str:
+    """An exception as a run log's line says it: a git command with what it printed, anything else by its type."""
+    if isinstance(e, subprocess.CalledProcessError):
+        return f"{' '.join(map(str, e.cmd))} exited {e.returncode}: {(e.stderr or '').strip()}"
+    return f"{type(e).__name__}: {e}"
+
+
+# ── what it reads ────────────────────────────────────────────────────────────
+
+
+def code_of(kind: Kind, repos: list[Path]) -> list[Path]:
+    """Of the repos a run reads the git of, its own first, those whose code the lens pass reads."""
+    return repos[:1] if kind is WORKFLOW else repos
+
+
+@dataclass(frozen=True)
+class Reach:
+    """What a stage after read-fresh may reach beside its run directory."""
+    read: list[Path]
+    git: list[Path]
+    """Where it may run git's read commands."""
+    hidden: list[Path]
+    """Directories inside `read` it may not read."""
+
+
+def reach(kind: Kind, repos: list[Path], agents: list[Path]) -> Reach:
+    """The repos, their agent repos and the skills, whose files the stages' prompts name, each path
+    resolved. A repo retro reads the sessions worked in its repos as their digests in the run
+    directory, and the session pages of its agent repos, which are of every session of the project,
+    are hidden: git, which would show a committed page by its commit or blob, is not run in them, and
+    their tickets are read as files."""
+    read = list(dict.fromkeys((*repos, *agents, HERE.parent)))
+    if kind is WORKFLOW:
+        return Reach(read, read, [])
+    return Reach(read, [d for d in read if d not in agents], [a / retro_collect.session_page.SESSIONS.name for a in agents])
+
+
+def batches(rows: Iterable[dict], size: Callable[[str], int]) -> list[dict]:
+    """The digests a run's `sessions.jsonl` rows name, in batches of about BATCH_CHARS: the period's,
+    a project's sessions together and in order of their start, named `batch-01`, …; then the older
+    sample's, in order of their start, named `sample-01`, …"""
+    rows = list(rows)
+    period = sorted((r for r in rows if r["set"] == "sessions"), key=lambda r: (r["project"], r["start"]))
+    sample = sorted((r for r in rows if r["set"] == "sample"), key=lambda r: r["start"])
+    return [*pack("batch", [f"sessions/{r['id']}.md" for r in period], size),
+            *pack("sample", [f"sample/{r['id']}.md" for r in sample], size)]
+
+
+def pack(prefix: str, digests: list[str], size: Callable[[str], int]) -> list[dict]:
+    """The digests, in their order, in batches of at most BATCH_CHARS, but for a digest larger
+    than that, which is a batch of its own."""
+    packed: list[dict] = []
+    for path in digests:
+        chars = size(path)
+        if not packed or packed[-1]["chars"] + chars > BATCH_CHARS:
+            packed.append(dict(name=f"{prefix}-{len(packed) + 1:02d}", digests=[], chars=0))
+        packed[-1]["digests"].append(path)
+        packed[-1]["chars"] += chars
+    return packed
+
+
+def earlier_reports(current: str, comments: str, runs: Mapping[datetime, str]) -> dict[str, str]:
+    """`previous/`, by file name: the report as it stands now, where there is one, verdicts since the
+    last run included, with max's open `comments` on its page, and the reports of earlier `runs`,
+    each named for the end of its period."""
+    return {**({"current.md": current, "comments.md": comments} if current else {}),
+            **{f"{dirname(until)}.md": report for until, report in runs.items()}}
+
+
+# ── the stages ───────────────────────────────────────────────────────────────
+
+
+def stages_to_run(kind: Kind, resume: bool, read: Read, model: str, effort: str) -> list[Stage]:
+    """The kind's stages in order, a resumed run's without those that are done; `model` and
+    `effort`, where given, replace each stage's own."""
+    return [replace(s, model=model or s.model, effort=effort or s.effort) for s in kind.stages
+            if not resume or missing(s, read) or (s.check and s.check(read))]
+
+
+def missing(stage: Stage, read: Read) -> list[str]:
+    """The files the stage owes that the run directory lacks, or holds empty."""
+    batched = any("{batch}" in p for p in stage.owes)
+    names = [b["name"] for b in json.loads(read("batches.json"))] if batched else []
+    owed = [p.format(batch=b) for p in stage.owes for b in (names if "{batch}" in p else [""])]
+    return [p for p in owed if not read(p)]
+
+
+def went_wrong(stage: Stage, status: int, read: Read) -> str:
+    """What went wrong with a stage whose model run exited `status`, or nothing."""
+    if status != 0:
+        return f"exited {status}"
+    if left := missing(stage, read):
+        return f"left out {', '.join(left)}"
+    if stage.check and (wrong := stage.check(read)):
+        return f"wrote what fails its check: {'; '.join(wrong)}"
+    return ""
+
+
+def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
+    """The command line of a stage's model run. It starts from none of the host's settings and reads the run
+    directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, and runs git
+    without the options that write a file or read one outside the repo. Every other call is refused, since nobody is there to approve it."""
+    needs = [("reads", run), ("writes", run)]
+    if not stage.fresh:
+        needs += [("reads", d) for d in within.read]
+        # --output writes a file; blame's --contents reads any file on disk, a hidden one included.
+        needs += [("refuse", f"git -C {d} * {option}*") for d in within.git for option in ("--output", "--contents")]
+        needs += [("hides", h) for h in within.hidden]
+        needs += [("command", f"git -C {d} {sub}{rest}") for d in within.git for sub in GIT_READS for rest in ("", " *")]
+    if stage.runs:
+        needs += [("command", f"{script} {run}") for script in stage.runs] + [("command-timeout", STAGE_TIMEOUT)]
+    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
+            "--model", stage.model, "--effort", stage.effort, "--subagents", stage.model, "--inherit", "nothing",
+            *(f"--{need}={value}" for need, value in needs)]
+
+
+def prompt_values(kind: Kind, terms: Terms, run: Path, agent: Path, repos: list[Path]) -> dict[str, str]:
+    """What the stages' prompts name, by the name each stands under in them."""
+    return dict(run=str(run), repo=str(terms.repo), skills=str(HERE.parent), since=stamp(terms.since), until=stamp(terms.until),
+                probe=f"{PROBE} {run}",
+                kind=kind.name, agent=str(agent), repos="\n".join(f"- {r}" for r in repos),
+                code="\n".join(f"- {r}" for r in code_of(kind, repos)),
+                sessions="every interactive session of max's, from every profile on this host" if kind is WORKFLOW
+                         else "max's interactive sessions that worked in its repos, listed below",
+                sample=f"about {retro_collect.SAMPLE_SIZE} older sessions that started "
+                       f"{retro_collect.SAMPLE_WINDOW[0].days // 7} to {retro_collect.SAMPLE_WINDOW[1].days // 7} "
+                       f"weeks before the period's end",
+                focus=f'max named a focus for this run: "{terms.focus}".' if terms.focus else "max named no focus for this run.")
+
+
+def render(template: str, values: dict[str, str]) -> str:
+    """A stage's prompt with each `{{name}}` replaced by its value; an unknown name is an error."""
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], template)
+
+
+# ── the commit ───────────────────────────────────────────────────────────────
+
+
+def uncommittable(agent: Path, base: str | None, markers: Collection[str], head: str | None, status: str) -> str:
+    """Why the report cannot be committed in `agent`, or nothing: the operation one of IN_PROGRESS's
+    `markers` in its git dir names, a report whose object id `head` is no longer the run's `base`, or
+    changes of its own that `git status --porcelain` names among the report's files."""
+    if busy := [op for marker, op in IN_PROGRESS.items() if marker in markers]:
+        return f"{agent} is mid-{busy[0]}"
+    if head != base:
+        return f"{agent}/{REPORT_PATH} was committed to while the run ran"
+    if changed := status.strip():
+        return f"{', '.join(line[3:] for line in changed.splitlines())} has changes of its own in {agent}"
+    return ""
+
+
+def commit_message(kind: Kind, terms: Terms, changes: str) -> str:
+    return (f"retro: the {kind.name} of {terms.since.date()} to {terms.until.date()}\n\n{changes.strip()}\n\n"
+            f"Retro-since: {stamp(terms.since)}\nRetro-until: {stamp(terms.until)}\n")
+
+
+def uncommitted(e: Exception) -> str:
+    """Why a commit that raised was not made."""
+    if isinstance(e, subprocess.CalledProcessError):
+        return f"git {e.cmd[3]} failed ({(e.stderr or e.stdout).strip()})"
+    return f"its page failed ({failure(e)})"
+
+
+# ── max's take-ups ───────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class TakeUp:
+    """A ticket synthesis files for a comment of max's that took an entry up, as `take-ups.json` holds it."""
+    entry: str
+    comment: str
+    slug: str
+    title: str
+    priority: int
+    size: str
+    brief: str
+    criteria: list[str]
+
+
+def take_ups(text: str) -> list[TakeUp]:
+    return [TakeUp(**one) for one in json.loads(text)]
+
+
+def take_up_problems(read: Read) -> list[str]:
+    """Where synthesis's take-ups and its report disagree: each take-up answers an open comment of
+    max's and names an entry whose State is taken up as its ticket; no entry is left to take up; and
+    the run's changes name every open comment, as a ruling or as context."""
+    try:
+        asked = take_ups(read(TAKE_UPS) or "")
+    except (ValueError, TypeError) as e:
+        return [f"{TAKE_UPS} is no list of take-ups ({e})"]
+    open_ids = re.findall(r"^- (C\d+),", read("previous/comments.md") or "", flags=re.M)
+    # an older run answered such a comment and left its entry for a session to file
+    current = read("previous/current.md")
+    left = {e.id: m[1] for e in (report_page.load(current)[4] if current else [])
+            if (m := re.search(r"\bto take up, (C\d+)", e.state))}
+    states = {e.id: e.state for e in report_page.load(read("report.md") or "")[4] if e.id}
+    problems = [f"{t.slug} answers {t.comment}, which is no open comment of max's" for t in asked
+                if t.comment not in open_ids and left.get(t.entry) != t.comment]
+    problems += [f"{t.entry}'s State does not say `taken up as {t.slug}`" for t in asked
+                 if f"taken up as {t.slug}" not in states.get(t.entry, "")]
+    problems += [f"{eid}'s State is `{state}`, and the run files a take-up itself" for eid, state in states.items()
+                 if re.search(r"\bto take up\b", state)]
+    changes = read("changes.md") or ""
+    problems += [f"changes.md does not say how it read {c}" for c in open_ids if not re.search(rf"\b{c}\b", changes)]
+    return problems
+
+
+@dataclass(frozen=True)
+class Filing:
+    """A ticket to file with `tracker new`."""
+    args: list[str]
+    brief: str
+    criteria: str
+
+
+def filing(t: TakeUp, comments: list[dict], ticket: str, until: datetime) -> Filing | str:
+    """The ticket a take-up files, its brief opening on the entry, the report and max's comment; or
+    why it cannot be filed, "" where `ticket`, the text of the one its slug names, was filed for the
+    same entry and comment and stays as it is. `comments` are those the report's page holds."""
+    if not (comment := next((c for c in reversed(comments) if c["id"] == t.comment), None)):
+        return f"{t.slug} takes up {t.comment}, which the page's comments do not hold"
+    took = f"which max took up in his comment {t.comment} on its page"
+    if re.search(rf"^From the retro's {t.entry}, .*, {took}", ticket, flags=re.M):
+        return ""  # filed by an earlier run that failed to commit, or an earlier attempt at this one
+    quoted = "\n".join(f"> {line}".rstrip() for line in comment["text"].splitlines())
+    opening = f"From the retro's {t.entry}, `{REPORT_PATH}` of {until.date()}, {took}, {comment['at'][:10]}:\n\n{quoted}"
+    return Filing([t.slug, "--status", "open", "--priority", str(t.priority), "--size", t.size, "--title", t.title,
+                   "--message", f"file {t.slug}: max took up the retro's {t.entry} in {t.comment}"],
+                  f"{opening}\n\n{t.brief.strip()}\n", "".join(f"- [ ] {c}\n" for c in t.criteria))
+
+
+def filed(asked: Sequence[TakeUp]) -> str:
+    return ", ".join(f"{t.slug} ({t.entry}, {t.comment})" for t in asked)
+
+
+def delegation(asked: Sequence[TakeUp], kind: Kind, repo: Path, agent: Path) -> str:
+    """What the hypervisor is told of the tickets a run filed."""
+    return (f"The {kind.name} of {repo} filed tickets in {agent / 'tickets'}, each open since max's comment on the "
+            f"report's page took its entry up: {filed(asked)}. Delegate each to an orchestrator of {repo}, which dispatches it.")
+
+
+def told_line(asked: Sequence[TakeUp], untold: str) -> str:
+    """The run log's line on telling the hypervisor, `untold` being why it could not be told, or nothing."""
+    return f"the hypervisor was not told of {filed(asked)}: {untold}" if untold else f"told the hypervisor of {filed(asked)}"

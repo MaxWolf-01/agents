@@ -1,5 +1,5 @@
-"""What the checks of the retro's collect stage and of its run both build: the period's start, a
-session's transcript entry by entry, and a git repo committed to as max at a given date."""
+"""What the checks of the retro's scripts build: the period's start, a session's transcript entry by
+entry, a ticket, and git run as max."""
 
 import json
 import os
@@ -13,12 +13,11 @@ SINCE = datetime(2026, 10, 5, tzinfo=UTC)
 
 
 class Transcript:
-    """One session's transcript under a profile's projects directory, entry by entry."""
+    """One session's transcript, entry by entry; written under a profile's projects directory where one is given."""
 
-    def __init__(self, projects: Path, cwd: str, start: datetime, entrypoint: str = "cli") -> None:
+    def __init__(self, projects: Path | None, cwd: str, start: datetime, entrypoint: str = "cli") -> None:
         self.sid, self.cwd, self.at, self.entrypoint = str(uuid.uuid4()), cwd, start, entrypoint
-        self.path = projects / re.sub(r"[^A-Za-z0-9]", "-", cwd) / f"{self.sid}.jsonl"  # Claude Code's project name
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = projects and projects / re.sub(r"[^A-Za-z0-9]", "-", cwd) / f"{self.sid}.jsonl"  # Claude Code's project name
         self.entries: list[dict] = []
         self.last: str | None = None
 
@@ -30,7 +29,9 @@ class Transcript:
                              "entrypoint": self.entrypoint, "cwd": self.cwd, "sessionId": self.sid,
                              "version": "2.1.300", **entry})
         self.last = me
-        self.path.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in self.entries))  # compact, as Claude Code writes it
+        if self.path:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in self.entries))  # compact, as Claude Code writes it
         return self
 
     def says(self, text: str, parent: str | None = "last") -> "Transcript":
@@ -54,22 +55,9 @@ IDENTITY = {"GIT_AUTHOR_NAME": "max", "GIT_AUTHOR_EMAIL": "max@example.org", "GI
             "GIT_COMMITTER_EMAIL": "max@example.org", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
-def git(repo: Path, *args: str, when: datetime | None = None) -> str:
-    """What git prints, run in `repo` as max, at `when` where it is given."""
-    env = {**os.environ, **IDENTITY, **({"GIT_AUTHOR_DATE": when.isoformat(), "GIT_COMMITTER_DATE": when.isoformat()} if when else {})}
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env).stdout
-
-
-def commit(repo: Path, files: dict[str, str | None], message: str, when: datetime) -> None:
-    for name, text in files.items():
-        path = repo / name
-        if text is None:
-            git(repo, "rm", "-q", name)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        git(repo, "add", name)
-    git(repo, "commit", "-q", "-m", message, when=when)
+def git(repo: Path, *args: str) -> str:
+    """What git prints, run in `repo` as max."""
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env={**os.environ, **IDENTITY}).stdout
 
 
 def ticket(status: str, repos: tuple[str, ...] = ()) -> str:

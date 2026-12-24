@@ -44,7 +44,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -57,6 +57,7 @@ import session_page  # noqa: E402  what counts as the user's own message, as the
 from base_harness import Session, permissions, read_transcript, recorded_sessions, title as kept_title  # noqa: E402
 from transcripts import flat  # noqa: E402
 import tracker  # noqa: E402  a ticket file and the repo list, as the tracker reads them
+from history import Repo, first_parents  # noqa: E402
 
 SAMPLE_SIZE = 20
 SAMPLE_WINDOW = (timedelta(weeks=2), timedelta(weeks=8))  # how far before the period's end
@@ -81,20 +82,26 @@ def collect_sessions(since: datetime, until: datetime, run: Path, cache: Path, h
                      worked: Worked | None = None) -> None:
     """The digests, the git records, the versions and the tickets, written into `run`: of every
     session, or of the sessions alone that worked where `worked` says."""
-    def kept(d: Digest, first: datetime, last: datetime) -> bool:
-        return worked is None or worked.by(d, first, last)
-
     digests = interactive_digests(homes, cache, repos, min(since, until - SAMPLE_WINDOW[1]))
-    period = [d for d in digests if d.end >= since and d.start <= until and kept(d, since, until)]
-    ids = {d.sid for d in period}
-    older = [d for d in digests if d.sid not in ids and until - SAMPLE_WINDOW[1] <= d.start <= until - SAMPLE_WINDOW[0]
-             and kept(d, d.start, d.end)]
+    period, older = chosen(digests, since, until, worked)
     write_digests(run, since, period, weighted_sample(older, SAMPLE_SIZE, random.Random(sample_seed)))
     collect_git(since, run, repos, until)
     collect_todos(run, repos)
     (run / "versions.md").write_text(versions(since, until, period, repos))
     if agent:
         collect_tickets(run, agent)
+
+
+def chosen(digests: list[Digest], since: datetime, until: datetime, worked: Worked | None) -> tuple[list[Digest], list[Digest]]:
+    """The digests of the period, and those the older sample is drawn from; where `worked` is given,
+    of the sessions alone that worked there, in the period or, for an older one, at any time."""
+    def kept(d: Digest, first: datetime, last: datetime) -> bool:
+        return worked is None or worked.by(d, first, last)
+
+    period = [d for d in digests if d.end >= since and d.start <= until and kept(d, since, until)]
+    ids = {d.sid for d in period}
+    return period, [d for d in digests if d.sid not in ids and until - SAMPLE_WINDOW[1] <= d.start <= until - SAMPLE_WINDOW[0]
+                    and kept(d, d.start, d.end)]
 
 
 def write_digests(run: Path, since: datetime, period: list[Digest], sample: list[Digest]) -> None:
@@ -113,28 +120,38 @@ def write_digests(run: Path, since: datetime, period: list[Digest], sample: list
 
 
 def collect_touched(since: datetime, until: datetime, run: Path, repos: list[Path]) -> None:
-    """`touched.md`: per repo, the files the period's commits touched that it still tracks, by how
-    many of those commits touched each, most first."""
+    """`touched.md`, of each repo's commits of the period and the files it tracks now."""
+    read = {repo.resolve(): (git(repo, "log", "--branches", f"--since-as-filter={since.isoformat()}", f"--until={until.isoformat()}",
+                                 "--format=", "--name-only").splitlines(),
+                             git(repo, "ls-files").splitlines()) for repo in repos}
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "touched.md").write_text(touched(since, until, read))
+
+
+def touched(since: datetime, until: datetime, repos: Mapping[Path, tuple[list[str], list[str]]]) -> str:
+    """Per repo, from the paths its commits touched, once per commit, and the files it tracks: those
+    touched that it still tracks, by how many of the commits touched each, most first."""
     out = ["# Files the period's commits touched", "",
            f"From {stamp(since)} to {stamp(until)}, on any local branch; each file a repo still tracks, with how many "
            f"of the period's commits touched it."]
-    for repo in repos:
-        log = git(repo, "log", "--branches", f"--since-as-filter={since.isoformat()}", f"--until={until.isoformat()}",
-                  "--format=", "--name-only")
-        tracked = set(git(repo, "ls-files").splitlines())
-        counts = Counter(path for path in log.splitlines() if path in tracked)
-        out += ["", f"## {repo.resolve()}", "", *(f"- {n} {path}" for path, n in sorted(counts.items(), key=lambda pn: (-pn[1], pn[0])))]
-    run.mkdir(parents=True, exist_ok=True)
-    (run / "touched.md").write_text("\n".join(out) + "\n")
+    for repo, (paths, tracked) in repos.items():
+        counts = Counter(paths)
+        out += ["", f"## {repo}", "",
+                *(f"- {counts[path]} {path}" for path in sorted(counts.keys() & set(tracked), key=lambda p: (-counts[p], p)))]
+    return "\n".join(out) + "\n"
 
 
 def latest_commit(repos: list[Path], since: datetime) -> str:
-    """The newest commit on any local branch of the repos since `since`, or "" when there is none."""
-    found = [(parse_time(rows[0]["date"]), rows[0]["sha"], repo) for repo in repos if (rows := commits(repo, since))]
+    return newest({repo.resolve(): commits(repo, since) for repo in repos})
+
+
+def newest(repos: Mapping[Path, list[dict]]) -> str:
+    """The newest of the repos' commits, each repo's given newest first, or "" when there is none."""
+    found = [(parse_time(rows[0]["date"]), rows[0]["sha"], repo) for repo, rows in repos.items() if rows]
     if not found:
         return ""
     at, sha, repo = max(found, key=lambda f: f[0])
-    return f"a commit at {stamp(at)} in {repo.resolve()} ({sha[:7]})"
+    return f"a commit at {stamp(at)} in {repo} ({sha[:7]})"
 
 
 def collect_git(since: datetime, run: Path, repos: list[Path], until: datetime | None = None) -> None:
@@ -168,20 +185,22 @@ def repo_names(repos: list[Path]) -> list[str]:
 
 
 def merges(repos: list[Path], since: datetime, trunks: dict[Path, str]) -> int:
-    """How many merges the repos' trunks took since `since`: the merge commits on each trunk's
-    first-parent line committed after it, its local branch's and origin's, so a commit of a branch
-    the merge brought in counts for none. A repo's trunk is the branch `trunks` names for it, else
-    the one its origin/HEAD names, else main or master; exits naming a repo that has none."""
-    count = 0
-    for repo in repos:
-        branch = (trunks.get(repo.resolve()) or tracker.origin_head(repo)
-                  or next((b for b in ("main", "master") if tracker.integration_refs(tracker.git_at(repo), b)), None))
-        if not branch or not (refs := tracker.integration_refs(tracker.git_at(repo), branch)):
-            sys.exit(f"{repo} has no trunk to count merges on: name its `integration` in the repo list, "
-                     f"or let origin/HEAD name it (`git remote set-head origin --auto`)")
-        count += int(git(repo, "rev-list", "--count", "--first-parent", "--merges",
-                         f"--since-as-filter={since.isoformat()}", *refs, "--"))
-    return count
+    """How many merges the repos' trunks took since `since`. A repo's trunk is the branch `trunks`
+    names for it, else the one its origin/HEAD names, else main or master."""
+    return sum(merges_into_trunk(tracker.git_at(repo), trunks.get(repo.resolve()) or tracker.origin_head(repo), since) for repo in repos)
+
+
+def merges_into_trunk(repo: Repo, trunk: str | None, since: datetime) -> int:
+    """The merge commits on the trunk's first-parent line committed since `since`, its local branch's
+    and origin's, so a commit of a branch the merge brought in counts for none. The trunk is main or
+    master where `trunk` names none; exits naming a repo that has no such branch."""
+    refs = next(filter(None, (tracker.integration_refs(repo, b) for b in ([trunk] if trunk else ["main", "master"]))), None)
+    if not refs:
+        sys.exit(f"{repo.top} has no trunk to count merges on: name its `integration` in the repo list, "
+                 f"or let origin/HEAD name it (`git remote set-head origin --auto`)")
+    line = {sha for ref in refs for sha in first_parents(repo, ref)}
+    made = repo.commits(*line)
+    return sum(len(made[sha].parents) > 1 and made[sha].committed >= int(since.timestamp()) for sha in line)
 
 
 def refuse_inside_git(*directories: Path) -> None:
@@ -218,9 +237,7 @@ def collect_permissions(run: Path, homes: list[Path]) -> None:
 
 
 def collect_tickets(run: Path, agent: Path) -> None:
-    """The agent repo's tickets as they stand at its commit now: those
-    proposed, by slug in `proposed.md` and each in `proposed/<slug>.md`, and those in flight, in
-    `in-flight.md` and `in-flight/<slug>.md`."""
+    """The agent repo's tickets as they stand at its commit now, as `ticket_lists` has them."""
     sha = git(agent, "rev-parse", "HEAD").strip()
     found = subprocess.run(["git", "-C", str(agent), "grep", "-l", "-E", f"^status: *({'|'.join(('proposed', *IN_FLIGHT))}) *$",
                             sha, "--", "tickets/*.md"], capture_output=True, text=True)
@@ -228,17 +245,27 @@ def collect_tickets(run: Path, agent: Path) -> None:
         raise subprocess.CalledProcessError(found.returncode, found.args, found.stdout, found.stderr)
     texts = {Path(path).stem: git(agent, "show", f"{sha}:{path}")
              for path in sorted(line.split(":", 1)[1] for line in found.stdout.splitlines())}
-    tickets = [tracker.read(Path(f"{slug}.md"), text) for slug, text in texts.items()]
-    for name, title, statuses in (("proposed", "Proposed tickets", ("proposed",)), ("in-flight", "Tickets in flight", IN_FLIGHT)):
-        chosen = [t for t in tickets if t.status in statuses]
+    for name in ("proposed", "in-flight"):
         (run / name).mkdir(parents=True, exist_ok=True)
-        for t in chosen:
-            (run / name / f"{t.slug}.md").write_text(texts[t.slug])
-        (run / f"{name}.md").write_text("\n".join([
-            f"# {title} ({len(chosen)})", "",
+    for path, text in ticket_lists(agent, sha, texts).items():
+        (run / path).write_text(text)
+
+
+def ticket_lists(agent: Path, sha: str, texts: Mapping[str, str]) -> dict[str, str]:
+    """What a run directory holds of the agent repo's tickets, given their texts at `sha` by slug:
+    those proposed, by slug in `proposed.md` and each in `proposed/<slug>.md`, and those in flight, in
+    `in-flight.md` and `in-flight/<slug>.md`."""
+    tickets = [tracker.read(Path(f"{slug}.md"), text) for slug, text in texts.items()]
+    out = {}
+    for name, title, statuses in (("proposed", "Proposed tickets", ("proposed",)), ("in-flight", "Tickets in flight", IN_FLIGHT)):
+        listed = [t for t in tickets if t.status in statuses]
+        out |= {f"{name}/{t.slug}.md": texts[t.slug] for t in listed}
+        out[f"{name}.md"] = "\n".join([
+            f"# {title} ({len(listed)})", "",
             f"The agent repo `{agent}` at {sha}, when the run collected. Each ticket, as it stood then, is "
             f"`{name}/<slug>.md`.", "",
-            *(f"- {t.slug}" + ("" if name == "proposed" else f": {t.status}") for t in chosen)]) + "\n")
+            *(f"- {t.slug}" + ("" if name == "proposed" else f": {t.status}") for t in listed)]) + "\n"
+    return out
 
 
 class Plan(NamedTuple):
@@ -257,10 +284,16 @@ def planned(agent: Path) -> Plan:
         tables = tracker.repo_list(root).values()
     except tracker.Refused as refused:
         sys.exit(str(refused))
-    listed = [(tracker.listed_path(root, table), table.get("retro", True)) for table in tables]
-    reads = [retro and not (path / "agent" / ".git").exists() for path, retro in listed]
-    return Plan([p for (p, _), r in zip(listed, reads) if r], [p for (p, _), r in zip(listed, reads) if not r],
-                {tracker.listed_path(root, table): table["integration"] for table in tables if table.get("integration")})
+    listed = {tracker.listed_path(root, table): table for table in tables}
+    return plan(listed, {path for path in listed if (path / "agent" / ".git").exists()})
+
+
+def plan(listed: Mapping[Path, dict], own_tracker: set[Path]) -> Plan:
+    """The listed repos' tables, by path, split by what the retro reads; `own_tracker` holds those
+    with an agent repo of their own."""
+    read = [path for path, table in listed.items() if table.get("retro", True) and path not in own_tracker]
+    return Plan(read, [path for path in listed if path not in read],
+                {path: table["integration"] for path, table in listed.items() if table.get("integration")})
 
 
 # ── which sessions ───────────────────────────────────────────────────────────
@@ -270,6 +303,10 @@ def interactive_digests(homes: list[Path], cache: Path, repos: list[Path], since
     """The digest of every interactive session whose transcript was written to since `since`."""
     recorded = [s for home in homes for s in recorded_sessions(home) if s.transcript.stat().st_mtime >= since.timestamp()]
     return [d for d in digest_all(recorded, cache, repos) if d.interactive and d.text]
+
+
+def real_path(path: str) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(path)))
 
 
 @dataclass(frozen=True)
@@ -282,6 +319,9 @@ class Worked:
     roots: tuple[Path, ...]
     repos: tuple[Path, ...]
     left_out: tuple[Path, ...] = ()
+    real: Callable[[str], Path] = real_path
+    """A path as it resolves now, so one through a symlink counts where the link points."""
+    stands: Callable[[Path], bool] = Path.exists
 
     @staticmethod
     def of(repos: list[Path], left_out: list[Path] = ()) -> Worked:
@@ -295,22 +335,21 @@ class Worked:
         return any(self.holds(p) for day, paths in d.paths.items() if days[0] <= day <= days[1] for p in paths)
 
     def holds(self, path: str) -> bool:
-        """A path taken as it resolves now, so one through a symlink counts where the link points."""
-        p = Path(os.path.realpath(os.path.expanduser(path)))
+        p = self.real(path)
         if inside := [r for r in (*self.roots, *self.left_out) if p.is_relative_to(r)]:
             return max(inside, key=lambda r: len(r.parts)) in self.roots  # the innermost repo decides
         for repo in self.repos:
             if p.is_relative_to(repo.parent) and p != repo.parent:
                 beside = repo.parent / p.relative_to(repo.parent).parts[0]
-                if beside.name.startswith(f"{repo.name}-") and not beside.exists():
+                if beside.name.startswith(f"{repo.name}-") and not self.stands(beside):
                     return True
         return False
 
 
 def worktrees(repo: Path) -> list[Path]:
     """The repo's main checkout and every worktree of it, resolved."""
-    out = git(repo, "worktree", "list", "--porcelain")
-    return [Path(line.split(" ", 1)[1]).resolve() for line in out.splitlines() if line.startswith("worktree ")]
+    listed = git(repo, "worktree", "list", "--porcelain").splitlines()
+    return [Path(line.split(" ", 1)[1]).resolve() for line in listed if line.startswith("worktree ")]
 
 
 def weighted_sample(digests: list[Digest], k: int, rng: random.Random) -> list[Digest]:
@@ -432,10 +471,16 @@ def first_cwd(transcript: Path) -> str:
 
 
 def digest(session: Session, records: list[Path]) -> Digest | None:
-    """A session as the retro reads it: the user's messages, the model's text, every tool call's
-    input, errors, denials and hook send-backs, each under its time, then the session page's
-    records. None for a transcript with no timed entry."""
     entries = read_transcript(session.transcript)
+    return digest_of(session.id, session.home.name, kept_title(session.transcript, entries), entries,
+                     {f"{r.parent.name + '/' if r.parent.name == 'turns' else ''}{r.name}": r.read_text() for r in records})
+
+
+def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: Mapping[str, str]) -> Digest | None:
+    """A session as the retro reads it, from its transcript's entries in the common shape: the user's
+    messages, the model's text, every tool call's input, errors, denials and hook send-backs, each
+    under its time, then the session page's `records`, by file name. None for a transcript with no
+    timed entry."""
     times = [parse_time(e["timestamp"]) for e in entries if e.get("timestamp")]
     if not times:
         return None
@@ -530,17 +575,15 @@ def digest(session: Session, records: list[Path]) -> Digest | None:
 
     interactive = any(e.get("entrypoint") == "cli" for e in entries)
     cwd = next((e["cwd"] for e in entries if isinstance(e.get("cwd"), str) and e["cwd"]), "")
-    profile = session.home.name
     start, end = min(times), max(times)
-    head = [f"# session {session.id}", f"title: {kept_title(session.transcript, entries) or '-'}",
+    head = [f"# session {sid}", f"title: {title or '-'}",
             f"project: {cwd or '-'}", f"profile: {profile}",
             f"from {stamp(start)} to {stamp(end)}, {messages} messages of max's",
             f"models: {', '.join(models) or '-'}", f"claude code: {', '.join(versions) or '-'}"]
-    page = [f"\n## Session page: {r.parent.name + '/' if r.parent.name == 'turns' else ''}{r.name}\n\n{r.read_text().strip()}"
-            for r in records]
+    page = [f"\n## Session page: {name}\n\n{record.strip()}" for name, record in records.items()]
     text = "\n".join(head + lines + page) + "\n" if interactive else ""  # only interactive sessions are read
     starts = list(itertools.accumulate((len(line) + 1 for line in lines), initial=len("\n".join(head)) + 1))
-    return Digest(sid=session.id, profile=profile, cwd=cwd, start=start, end=end, interactive=interactive,
+    return Digest(sid=sid, profile=profile, cwd=cwd, start=start, end=end, interactive=interactive,
                   messages=messages, text=text,
                   versions=versions, models=models, days={d: starts[i] for d, i in headings.items()} if interactive else {},
                   page_at=starts[-1] - 1 if interactive else 0,
@@ -629,25 +672,36 @@ def commits(repo: Path, since: datetime, *paths: str, until: datetime | None = N
 
 
 def git_record(repo: Path, since: datetime, until: datetime | None = None) -> str:
-    """A repo's commits since `since` in markdown, its reverts, and its agent repo's tickets."""
-    rows = commits(repo, since, until=until)
-    out = [f"# {repo.resolve()} since {stamp(since)}", "", f"## Commits ({len(rows)})", ""]
+    """A repo's commits since `since`, and its agent repo's tickets, as `git/<repo>.md` holds them."""
+    record = commit_record(repo.resolve(), since, commits(repo, since, until=until))
+    return record + ("\n" + ticket_record(repo / "agent", since, until) + "\n" if (repo / "agent" / ".git").exists() else "")
+
+
+def commit_record(repo: Path, since: datetime, rows: list[dict]) -> str:
+    """A repo's commits in markdown, and its reverts."""
+    out = [f"# {repo} since {stamp(since)}", "", f"## Commits ({len(rows)})", ""]
     for c in rows:
         out.append(f"- {c['sha'][:10]} {c['date']} {c['author']}: {c['subject']}")
         out += [f"  {line}" for line in c["body"].splitlines()]
     reverts = [c for c in rows if c["subject"].startswith("Revert") or "This reverts commit" in c["body"]]
     out += ["", f"## Reverts ({len(reverts)})", ""] + [f"- {c['sha'][:10]} {c['date']}: {c['subject']}" for c in reverts]
-    if (repo / "agent" / ".git").exists():
-        out += ["", ticket_record(repo / "agent", since, until)]
     return "\n".join(out) + "\n"
 
 
 def ticket_record(agent: Path, since: datetime, until: datetime | None) -> str:
-    """An agent repo's tickets in the period: filed, every status change, deleted (dropped or
-    retired, as the commit says), and each worker report as committed."""
+    """An agent repo's tickets in the period, and each worker report as committed."""
+    changed = [(c, git(agent, "show", "--format=", "--no-renames", c["sha"], "--", "tickets"))
+               for c in reversed(commits(agent, since, "tickets", until=until))]
+    reports = [(c, path, git(agent, "show", f"{c['sha']}:{path}")) for c in reversed(commits(agent, since, "show/*/report.md", until=until))
+               for path in git(agent, "show", "--format=", "--name-only", "--diff-filter=AM", c["sha"], "--", "show/*/report.md").split()]
+    return tickets_and_reports(agent, changed, reports)
+
+
+def tickets_and_reports(agent: Path, changed: list[tuple[dict, str]], reports: list[tuple[dict, str, str]]) -> str:
+    """The tickets the commits `changed`, each with its diff, oldest first: filed, every status change,
+    deleted (dropped or retired, as the commit says); and each worker report, by its commit, path and text."""
     filed, changes, deleted = [], [], []
-    for c in reversed(commits(agent, since, "tickets", until=until)):
-        diff = git(agent, "show", "--format=", "--no-renames", c["sha"], "--", "tickets")
+    for c, diff in changed:
         for path, before, after, status in file_diffs(diff):
             slug = Path(path).stem
             if status == "added":
@@ -656,15 +710,11 @@ def ticket_record(agent: Path, since: datetime, until: datetime | None) -> str:
                 deleted.append(f"- {slug} ({c['date']}, {c['subject']}): was {before or '?'}")
             elif before != after and (before or after):
                 changes.append(f"- {slug} ({c['date']}, {c['subject']}): {before} → {after}")
-    reports = []
-    for c in reversed(commits(agent, since, "show/*/report.md", until=until)):
-        for path in git(agent, "show", "--format=", "--name-only", "--diff-filter=AM", c["sha"], "--", "show/*/report.md").split():
-            text = git(agent, "show", f"{c['sha']}:{path}").strip()
-            reports.append(f"### {path} ({c['date']}, {c['subject']})\n\n{text}")
     return "\n".join(["## Tickets", "", f"In `{agent}`.", "", f"### Filed ({len(filed)})", "", *filed, "",
                       f"### Status changes ({len(changes)})", "", *changes, "",
                       f"### Deleted ({len(deleted)})", "", *deleted, "",
-                      f"## Worker reports ({len(reports)})", "", *reports])
+                      f"## Worker reports ({len(reports)})", "",
+                      *(f"### {path} ({c['date']}, {c['subject']})\n\n{text.strip()}" for c, path, text in reports)])
 
 
 def file_diffs(diff: str) -> Iterable[tuple[str, str, str, str]]:
@@ -686,15 +736,18 @@ PLUGIN = "mx/.claude-plugin/plugin.json"
 
 
 def versions(since: datetime, until: datetime, period: list[Digest], repos: list[Path]) -> str:
+    """`versions.md`, of the releases the period's commits to a repo's plugin manifest made."""
+    releases = [(json.loads(git(repo, "show", f"{c['sha']}:{PLUGIN}")).get("version", "?"), c)
+                for repo in repos if (repo / PLUGIN).exists() for c in reversed(commits(repo, since, PLUGIN, until=until))]
+    return versions_record(since, until, period, releases)
+
+
+def versions_record(since: datetime, until: datetime, period: list[Digest], releases: list[tuple[str, dict]]) -> str:
     """The mx releases committed in the period, each with its commit, and the Claude Code versions and models that ran in
     it, each with the first and last day it ran on. A day counts when an entry of that day falls in
     the period."""
-    out = [f"# Versions since {stamp(since)}", "", "## mx releases", ""]
-    for repo in repos:
-        if (repo / PLUGIN).exists():
-            for c in reversed(commits(repo, since, PLUGIN, until=until)):
-                version = json.loads(git(repo, "show", f"{c['sha']}:{PLUGIN}")).get("version", "?")
-                out.append(f"- {version} {c['sha'][:10]} ({c['date']}): {c['subject']}")
+    out = [f"# Versions since {stamp(since)}", "", "## mx releases", "",
+           *(f"- {version} {c['sha'][:10]} ({c['date']}): {c['subject']}" for version, c in releases)]
     for title, attr in (("Claude Code", "versions"), ("Models", "models")):
         ran: dict[str, set[str]] = {}
         sessions: Counter = Counter()
