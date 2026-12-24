@@ -7,7 +7,6 @@ import { type HubConfig, judge, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
 import { EFFORTS, FAMILIES, KINDS, MODELS } from "./place.ts";
-import { age } from "./time.ts";
 
 /** A tool's answer: the text it printed, or `(nothing)`. */
 export const answer = (text: string) => ({ content: [{ type: "text" as const, text: text.trimEnd() || "(nothing)" }], details: undefined });
@@ -61,11 +60,11 @@ export function queueTools(config: HubConfig, store: string): ToolDefinition[] {
 				const { items, silent } = await waiting(config, store);
 				const missing = silent.length ? [`No answer from ${silent.join(", ")}: what waits there is missing here.`] : [];
 				if (id === undefined) {
-					const listed = [...items.filter((item) => !item.judged), ...items.filter((item) => item.judged)].map((item) => shownItem(item, Date.now(), age));
+					const listed = [...items.filter((item) => !item.judged), ...items.filter((item) => item.judged)].map((item) => shownItem(item, Date.now()));
 					return answer([...(listed.length ? listed : ["Nothing waits on max."]), ...missing].join("\n\n"));
 				}
 				const item = items.find((item) => item.id === id);
-				return answer([item ? shownItem(item, Date.now(), age, true) : `Nothing with the id ${id} waits on max; waiting lists what does.`, ...missing].join("\n\n"));
+				return answer([item ? shownItem(item, Date.now(), true) : `Nothing with the id ${id} waits on max; waiting lists what does.`, ...missing].join("\n\n"));
 			},
 		}),
 		defineTool({

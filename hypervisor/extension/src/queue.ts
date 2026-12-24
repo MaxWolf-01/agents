@@ -9,6 +9,7 @@ import http from "node:http";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Inbox } from "./inbox.ts";
+import { age } from "./time.ts";
 
 /** Where the hub listens. */
 export interface HubConfig {
@@ -183,7 +184,7 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 }
 
 /** The item as the hypervisor reads it in the list, or `whole`, with all it rests on. */
-export function shownItem(item: Item, now: number, age: (ms: number) => string, whole = false): string {
+export function shownItem(item: Item, now: number, whole = false): string {
 	const when = [
 		...(item.since ? [`waiting ${age(now - item.since * 1000)}`] : []),
 		...(item.due ? [item.due * 1000 < now ? `overdue ${age(now - item.due * 1000)}` : `due in ${age(item.due * 1000 - now)}`] : []),
