@@ -1488,9 +1488,11 @@ def test_an_agy_worker_that_stops_early_is_resumed_in_its_conversation(tmp_path:
 
 def test_an_agy_attempt_cut_off_before_it_named_a_conversation_starts_one_again(tmp_path: Path, runner: Path) -> None:
     """An attempt agy ended before its first event names no conversation to resume, so the next
-    starts afresh on the round's message."""
+    starts afresh on the round's message. The pause before it is a stand-in `sleep`'s."""
     worktree = tmp_path / "lamp-warm-preset"
     agent_repo(worktree)
+    (tmp_path / "bin" / "sleep").write_text(f'#!/bin/sh\necho "$1" >> {tmp_path}/paused\n')
+    (tmp_path / "bin" / "sleep").chmod(0o755)
     agy = ('#!/bin/sh\n'
            f'n=$(ls {tmp_path} | grep -c "^said"); {{ printf "%s\\n" "$*"; cat; }} > {tmp_path}/said$((n + 1))\n'
            '[ "$n" -lt 1 ] && exit 1\n' + REPORTING)
@@ -1499,6 +1501,7 @@ def test_an_agy_attempt_cut_off_before_it_named_a_conversation_starts_one_again(
 
     retried = (tmp_path / "said2").read_text()
     assert "--conversation" not in retried and "Work it." in retried, retried
+    assert (tmp_path / "paused").read_text() == "30\n"
     assert (runner / "run-1.status").read_text().startswith("attempts=2 exit=0 report=yes")
 
 
