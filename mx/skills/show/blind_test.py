@@ -35,7 +35,6 @@ Examples:
 
 import html
 import json
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +43,9 @@ import tyro
 from markdown_it import MarkdownIt
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "adapters"))
+from base_harness import origin_session, resume_command  # noqa: E402
+
 TOKENS = HERE / "house-style" / "tokens.css"
 FIELDS = ("question", "title", "options", "pairs")
 MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
@@ -53,8 +55,8 @@ MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethr
 class Args:
     pairs: tyro.conf.Positional[Path]
     """The pairs file, JSON in the shape above."""
-    session: str = os.environ.get("MX_ORIGIN_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    """The session the page names, which its resume button copies; none where empty."""
+    session: str = origin_session()
+    """The session the page names on a button that copies the command resuming it; none where empty, or where no command does."""
 
 
 def main(args: Args) -> None:
@@ -93,7 +95,7 @@ def check(data: object) -> list[str]:
 
 def page(data: dict, session: str) -> str:
     title = html.escape(f"{data['question']}: {data['title']}")
-    meta = (f'&emsp;session <button class="session" id="session" data-copy="claude --resume {html.escape(session)}" '
+    meta = (f'&emsp;session <button class="session" id="session" data-copy="{html.escape(resume_command(session))}" '
             f'title="copy the resume command">{html.escape(session[:8])}</button>') if session else ""
     if data.get("markdown"):
         data = data | {"pairs": [p | {side: MARKDOWN.render(p[side]) for side in ("a", "b")} for p in data["pairs"]]}

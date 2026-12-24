@@ -654,5 +654,5 @@ PAGES = {
     "show/budget-chart/three-charts.html": THREE_CHARTS,
 }
 
-# What the statusline last read of the account's rate limits: percent used, and hours until the window resets.
-USAGE = {"five_hour": (34, 2.2), "seven_day": (58, 76)}
+# What the statusline last read of the account's week: percent used, and hours until it resets.
+WEEK = (58, 76)

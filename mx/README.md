@@ -1,13 +1,13 @@
 # mx: Agent Workflow Plugin
 
-mx is a Claude Code plugin for working with many agents at once and keeping the overview. Its parts:
+mx is a plugin for Claude Code and Antigravity for working with many agents at once and keeping the overview. Its parts:
 
 - **Skills**, one directory each under [`skills/`](skills/). A knowledge skill holds in any chat with any model (how to show a thing, how to write, how to test); a workflow skill runs this setup's machinery; a skill that is both keeps its workflow text in a `WORKFLOW.md` beside its `SKILL.md`.
 - **The tracker**: file-based tickets in an agent repo at the project's `agent/`, and the board, which renders them as one page.
 - **Dispatch**: one orchestrator hands each ticket to a fresh worker in a worktree of its own, on this machine or another, and lands what comes back.
 - **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which `diffview` renders and the plugin assumes on the machine, and, unless the diff makes the change plain, a page explaining what was built.
 - **The session page**: one page per session you sit at, with what waits on you at the top.
-- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks in [`hooks/hooks.json`](hooks/hooks.json) that keep the session page and the context checkpoint current.
+- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
 
 Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid, and a reviewer in a fresh context catch what a machine can check; what needs you is put in front of you as something to look at, at a few numbered stops.
 
@@ -41,10 +41,13 @@ The [reading list](../resources/README.md) has everything collected in December 
 ## Layout
 
 - [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json): the version every machine installs by; `make release-patch` in the repo root bumps it.
+- [`.antigravity-plugin/plugin.json`](.antigravity-plugin/plugin.json): the same plugin to Antigravity, which reads the same `skills/`; the release writes its version too.
 - [`CHANGELOG.md`](CHANGELOG.md): one section per release; a session moved to a newer mx reads the sections it skipped.
-- [`bin/`](bin/): the commands skills call, on PATH in every session with the plugin enabled, each running the script in its skill and answering `--help`.
-- [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to session events.
+- [`bin/`](bin/): the commands skills call, on PATH in every Claude Code session with the plugin enabled (Antigravity puts no plugin's commands there, so its shell's own PATH has to), each running the script in its skill and answering `--help`.
+- [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to Claude Code's session events, and the few hooks no skill holds.
+- [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
+- [`adapters/`](adapters/): one directory per base harness, holding what mx knows of it, behind the interface `base_harness.py` names.
 - [`assets/`](assets/): the images this README embeds, rendered from [`../docs/figures/`](../docs/figures/).
 - [`docs/`](docs/): how the parts work in depth.
 - `test_*.py`: checks over every skill and script, run by `make check` in the repo root.
@@ -57,17 +60,19 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `review`: the reviewers of one code review (`/mx:code-review`).
 - `mq`: the merge queue, which lands a merge or a release on a branch, built and checked outside every checkout, one at a time per branch.
 - `session-page`: the session page of the session that runs it, and the narrator that writes a turn of it.
+- `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `critic-report`: whether the user rejects fewer of the design questions a critic read first.
 - `render-lint`, `browsers`, `blind-test`: lint a rendered page, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
+- `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
 
 </details>
 
 ## How a piece of work goes through
 
-The workflow block of [`claude/CLAUDE.md`](../claude/CLAUDE.md), which every session loads and the worker prompt copies, routes each intent, and the skills carry each step; in short:
+The workflow block of [`base-harness/AGENTS.md`](../base-harness/AGENTS.md), which every session loads and the worker prompt copies, routes each intent, and the skills carry each step; in short:
 
 1. **You state an intent** in a session. It drafts a ticket, and the draft picks the first thing you judge.
 2. **The draft picks the route.** An intent with one sensible shape is built and you judge the build. One with rival shapes gets a prototype, or a figure per rival (`/mx:prototype`). One too foggy to brief is grilled: each round delivers the design whole and writes it to the ticket, and glossary terms and ADRs land as it goes (`/mx:grilling`). The pick comes back whenever a build misses or a new question appears.
@@ -216,7 +221,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 
 ### Both
 
-Knowledge in `SKILL.md`, and in `WORKFLOW.md` beside it what is particular to that skill in the workflow, which `claude/CLAUDE.md` tells every session to read with it.
+Knowledge in `SKILL.md`, and in `WORKFLOW.md` beside it what is particular to that skill in the workflow, which the workflow block of `base-harness/AGENTS.md` tells every session to read with it.
 
 | Skill | What it is for |
 | --- | --- |
@@ -237,13 +242,12 @@ The workflow's own machinery.
 | [`/mx:review-pr`](skills/review-pr/SKILL.md) | code-review driven against a GitHub PR |
 | [`/mx:triage`](skills/triage/SKILL.md) | the proposed tickets grouped by cause, and only the design calls put to you |
 | [`/mx:retro`](skills/retro/SKILL.md) | the repo's living report, kept by a retro that runs once its repos have taken enough merges |
-| [`/mx:fork`](skills/fork/SKILL.md) | delegate to an agent that inherits the whole conversation |
 | [`/mx:handoff`](skills/handoff/SKILL.md) | compact the session into a file a fresh one starts from |
 | [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff |
 | [`/mx:wrap`](skills/wrap/SKILL.md) | close a session |
 | [`/mx:codex`](skills/codex/SKILL.md) | a second opinion from a different model family |
 | [`/mx:tmux`](skills/tmux/SKILL.md) | run what might not come back on its own in tmux |
-| [`/mx:model-runs`](skills/model-runs/SKILL.md) | the log of every `claude -p` the workflow starts |
+| [`/mx:model-runs`](skills/model-runs/SKILL.md) | the log of every unattended model run the workflow starts |
 
 `/mx:writing-for-agents`'s `SKILL-MECHANICS.md` holds the convention and its test.
 
@@ -252,8 +256,7 @@ The workflow's own machinery.
 **Local development:**
 
 ```bash
-rm -rf ~/.claude/plugins/cache/MaxWolf-01/mx/0.1.0
-ln -s /path/to/mx ~/.claude/plugins/cache/MaxWolf-01/mx/0.1.0
+claude --plugin-dir /path/to/mx
 ```
 
-`claude plugin update mx@MaxWolf-01` replaces the symlink.
+The session loads that directory in place of the installed plugin.

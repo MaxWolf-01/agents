@@ -65,6 +65,7 @@ STUB = r"""#!/usr/bin/env bash
 prompt=$(cat)
 stage=$(head -1 <<< "$prompt" | sed 's/.*: //')
 printf '%s\n' "$@" > "$STUB_LOG/$stage.argv"
+env > "$STUB_LOG/$stage.env"
 echo "$stage" >> "$STUB_LOG/order"
 find . -path ./prompts -prune -o -type f -print | sort > "$STUB_LOG/$stage.seen"
 if [ -n "${STUB_HANG:-}" ]; then trap "sleep 1; exit 143" TERM; sleep 300 & echo "$$ $!" > "$STUB_LOG/$stage.pids.tmp" && mv "$STUB_LOG/$stage.pids.tmp" "$STUB_LOG/$stage.pids"; wait; fi
@@ -72,7 +73,7 @@ if [ -n "${STUB_HANG:-}" ]; then trap "sleep 1; exit 143" TERM; sleep 300 & echo
 case $stage in
     "read fresh") mkdir -p notes && echo "notes" > notes/git.md && for b in $(jq -r '.[].name' batches.json); do echo notes > "notes/$b.md"; done ;;
     "follow up") echo "follow-up" > follow-up.md ;;
-    "go deep") mkdir -p deep && for f in leading-words permissions critique; do echo "deep" > "deep/$f.md"; done ;;
+    "go deep") mkdir -p deep && for f in leading-words permissions; do echo "deep" > "deep/$f.md"; done ;;
     "lens pass") mkdir -p lens-pass && for f in architecture bloat tests footguns escaped-defects; do echo "lens" > "lens-pass/$f.md"; done ;;
     synthesize) [ -n "${STUB_SYNTHESIS_FAILS:-}" ] && { : > report.md; echo '{"type": "result", "subtype": "success"}'; exit 0; }; eval "${STUB_BEFORE_SYNTHESIS:-}"; printf '# Workflow retro: %s\n\n%s\n' "$(basename "$PWD")" "${STUB_REPORT:-}" > report.md && echo "- F1 sharpened: seen again $(basename "$PWD")" > changes.md && printf '%s\n' "${STUB_TAKE_UPS:-[]}" > take-ups.json && { grep -o '^- C[0-9]*' previous/comments.md 2>/dev/null | sed 's/$/ read as context/' >> changes.md; true; } ;;
 esac
@@ -152,7 +153,7 @@ def quartz(tmp_path: Path, code: Path) -> Path:
 def retro(tmp_path: Path, repo: Path, until: datetime, since: datetime | None = None) -> Path:
     projects = tmp_path / ".claude/projects"
     Transcript(projects, str(repo), until - timedelta(days=2)).says("why is the suite so slow").answers("Looking.")
-    return retro_run.run_retro(repo, tmp_path / "data", [projects], since, until=until)
+    return retro_run.run_retro(repo, tmp_path / "data", [projects.parent], since, until=until)
 
 
 def last_logged(tmp_path: Path, repo: str = "agents") -> str:
@@ -341,7 +342,7 @@ def test_a_synthesis_whose_take_ups_and_report_disagree_files_nothing_and_its_re
     (stub / "bin/claude").write_text(STUB)
     monkeypatch.setenv("STUB_REPORT", SLOW_SUITE.format(state="taken up as parallel-suite", history=""))
     monkeypatch.setenv("STUB_TAKE_UPS", took_up("parallel-suite"))
-    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"],
+    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude"],
                         resume=tmp_path / "data/agents/runs" / retro_run.dirname(FIRST + WEEK))
     assert (stub / "order").read_text().split() == ["synthesize"]
     assert (ruled / "tickets/parallel-suite.md").is_file()
@@ -408,7 +409,7 @@ def test_a_take_up_the_tracker_refuses_leaves_the_report_uncommitted_and_its_res
     git(ruled, "rm", "-q", "tickets/a.md")
     git(ruled, "commit", "-qm", "a goes")
 
-    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"],
+    retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude"],
                         resume=tmp_path / "data/agents/runs" / retro_run.dirname(FIRST + WEEK))
 
     filings = git(ruled, "log", "--format=%s", f"{head}..HEAD").splitlines()
@@ -474,25 +475,25 @@ def test_every_stage_runs_on_its_own_model_unless_the_run_names_one(
         tmp_path: Path, stub: Path, repo: Path, model: str) -> None:
     projects = tmp_path / ".claude/projects"
     Transcript(projects, str(repo), FIRST - timedelta(days=2)).says("why is the suite so slow").answers("Looking.")
-    retro_run.run_retro(repo, tmp_path / "data", [projects], SINCE, until=FIRST, model=model, effort="medium" if model else "")
+    retro_run.run_retro(repo, tmp_path / "data", [projects.parent], SINCE, until=FIRST, model=model, effort="medium" if model else "")
     for stage in retro_run.WORKFLOW.stages:
         args = (stub / f"{stage.name.replace('-', ' ')}.argv").read_text().splitlines()
         assert args[args.index("--model") + 1] == (model or stage.model), stage.name
         assert args[args.index("--effort") + 1] == ("medium" if model else stage.effort), stage.name
 
 
-def test_go_deep_alone_may_run_the_auto_mode_critique_and_on_its_own_run_directory_alone(
-        tmp_path: Path, stub: Path, repo: Path) -> None:
+def test_no_stage_after_collect_may_run_a_command_but_gits_reads_or_ask_anyone(tmp_path: Path, stub: Path, repo: Path) -> None:
     run = retro(tmp_path, repo, FIRST, SINCE)
-    critique = f"{retro_run.AUTO_MODE_CRITIQUE} {run}"
     for stage in retro_run.WORKFLOW.stages[1:]:
         args = (stub / f"{stage.name.replace('-', ' ')}.argv").read_text().splitlines()
         denied = args[args.index("--disallowedTools") + 1:args.index("--allowedTools")]
         allowed = args[args.index("--allowedTools") + 1:args.index("--tools")]
-        assert refused(critique, allowed, denied) == (stage.name != "go-deep"), stage.name
-        assert refused(f"{retro_run.AUTO_MODE_CRITIQUE} {tmp_path}", allowed, denied), stage.name
-        assert refused(f"{critique}; rm -rf {run}", allowed, denied), stage.name
-    assert critique in (run / "prompts/go-deep.md").read_text(), "its prompt names the command its rule allows"
+        assert refused(f"rm -rf {run}", allowed, denied) and refused(f"git -C {repo} push", allowed, denied), stage.name
+        assert "--restricted" in args and args[args.index("--permission-mode") + 1] == "manual", stage.name
+        assert args[args.index("--permission-prompts") + 1] == "none", stage.name
+        assert "Agent" in args[args.index("--tools") + 1].split(","), stage.name
+        env = (stub / f"{stage.name.replace('-', ' ')}.env").read_text().splitlines()
+        assert {f"CLAUDE_CODE_SUBAGENT_MODEL={stage.model}", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0"} <= set(env), stage.name
 
 
 def test_read_fresh_sees_no_earlier_report_and_the_later_stages_read_the_last_three_from_git_history(
@@ -501,7 +502,7 @@ def test_read_fresh_sees_no_earlier_report_and_the_later_stages_read_the_last_th
     fresh = (stub / "read fresh.seen").read_text()
     assert "sessions/" in fresh and "previous" not in fresh
     args = (stub / "read fresh.argv").read_text().splitlines()
-    assert "--add-dir" not in args and "Bash" not in args[args.index("--tools") + 1], \
+    assert "--restricted" in args and "--add-dir" not in args and "Bash" not in args[args.index("--tools") + 1], \
         "read-fresh can reach nothing outside its run directory, an earlier report included"
     later = {Path(p).name for p in (stub / "follow up.seen").read_text().split() if "/previous/" in p}
     assert later == {"current.md", "comments.md", *(f"{retro_run.dirname(FIRST + n * WEEK)}.md" for n in (0, 1, 2))}
@@ -546,15 +547,19 @@ def test_the_periods_sessions_are_batched_a_project_together_and_the_older_sampl
 def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
         tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, sig: signal.Signals,
         awaited: Callable[..., None]) -> None:
+    """Started with no --homes, it has read the sessions of the profiles under the home by then."""
     monkeypatch.setenv("STUB_HANG", "1")
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    read = Transcript(tmp_path / ".claude/projects", str(repo), SINCE + timedelta(days=1)).says("why is the suite so slow")
     pids = stub / "read fresh.pids"
     run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
-                            "--data", str(tmp_path / "data"), "--projects", str(tmp_path / ".claude/projects")],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            "--data", str(tmp_path / "data")],
+                           env={**os.environ, "HOME": str(tmp_path)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     started: list[int] = []
     try:
         assert eventually(pids.exists), "the read-fresh stage started its model run"
         started = [int(p) for p in pids.read_text().split()]
+        assert [p.stem for p in (tmp_path / "data/agents/runs").glob("*/sessions/*.md")] == [read.sid]
         run.send_signal(sig)
         run.wait(60)
         if sig == signal.SIGTERM:  # a stopped run waits for its stage, which takes a second to end
@@ -583,7 +588,7 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
         argv.unlink()
     monkeypatch.delenv("STUB_SYNTHESIS_FAILS")
 
-    assert retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"], resume=run) == run
+    assert retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude"], resume=run) == run
 
     assert [p.stem for p in stub.glob("*.argv")] == ["synthesize"], "the stages that wrote what they owe ran once"
     agent = repo / "agent"
@@ -623,7 +628,7 @@ def test_a_run_is_not_resumed_over_a_verdict_committed_since_it_began(
     git(agent, "commit", "-qm", "verdict", "--", "retro/report.md")
 
     with pytest.raises(SystemExit, match="was committed to since"):
-        retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude/projects"], resume=run)
+        retro_run.run_retro(repo, tmp_path / "data", [tmp_path / ".claude"], resume=run)
     assert (agent / "retro/report.md").read_text() == "F1 dismissed by max\n"
     assert git(agent, "log", "-1", "--format=%s") == "verdict\n", "nothing was committed over it"
 
@@ -648,7 +653,7 @@ def test_a_resume_of_a_run_it_cannot_continue_is_refused_naming_the_run_and_runs
         resumed = code
 
     with pytest.raises(SystemExit) as refused_:
-        retro_run.run_retro(resumed, tmp_path / "data", [tmp_path / ".claude/projects"], since, resume=run)
+        retro_run.run_retro(resumed, tmp_path / "data", [tmp_path / ".claude"], since, resume=run)
 
     assert str(run) in str(refused_.value.code)
     if why == "it is of another repo":
@@ -683,7 +688,7 @@ def test_a_repo_retro_reads_its_repos_commits_its_proposed_tickets_and_the_sessi
     worked = Transcript(projects, str(code), SINCE + timedelta(days=2)).says("no, the backup must retry once only")
     Transcript(projects, str(tmp_path / "elsewhere"), SINCE + timedelta(days=2)).says("SOMEWHERE-ELSE")
 
-    run = retro_run.run_retro(code, tmp_path / "data", [projects], SINCE, until=FIRST)
+    run = retro_run.run_retro(code, tmp_path / "data", [projects.parent], SINCE, until=FIRST)
 
     assert (stub / "order").read_text().split("\n")[:-1] == ["read fresh", "follow up", "lens pass", "synthesize"]
     assert [p.stem for p in (run / "sessions").glob("*.md")] == [worked.sid]
@@ -724,7 +729,7 @@ def test_a_repo_whose_agent_directory_is_no_repo_of_its_own_is_refused_with_the_
     head = git(code, "rev-parse", "HEAD")
 
     with pytest.raises(SystemExit, match=f"{code / 'agent'} is no agent repo"):
-        retro_run.run_retro(code, tmp_path / "data", [tmp_path / ".claude/projects"], SINCE, until=FIRST)
+        retro_run.run_retro(code, tmp_path / "data", [tmp_path / ".claude"], SINCE, until=FIRST)
 
     assert git(code, "rev-parse", "HEAD") == head, "nothing was committed in the code repo"
     assert not (code / "agent/retro").exists() and not list(stub.glob("*.argv"))
@@ -784,7 +789,7 @@ def test_a_run_refused_before_its_stages_names_what_is_wrong_and_runs_none(
         commit(code / "agent", {"repos.toml": '[quartz]\nintegration = "v4"\n'}, "list quartz", SINCE)
 
     with pytest.raises(SystemExit) as refused_:
-        retro_run.run_retro(project, tmp_path / "data", [tmp_path / ".claude/projects"], since, seed=seed, until=FIRST)
+        retro_run.run_retro(project, tmp_path / "data", [tmp_path / ".claude"], since, seed=seed, until=FIRST)
 
     assert str(names) in str(refused_.value.code)
     if wrong == "a repo retro's repo list has a repo with no path":
@@ -815,7 +820,7 @@ def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_las
     Transcript(projects, str(repo), FIRST - timedelta(days=2)).says("why is the suite so slow")
 
     with pytest.raises(OSError):
-        retro_run.run_retro(repo, tmp_path / "data", [projects], SINCE, seed=[seed], until=FIRST)
+        retro_run.run_retro(repo, tmp_path / "data", [projects.parent], SINCE, seed=[seed], until=FIRST)
 
     assert last_logged(tmp_path).startswith("failed: follow-up") and str(seed) in last_logged(tmp_path)
 
@@ -828,7 +833,7 @@ def test_the_later_stages_read_the_seed_as_earlier_reports_and_read_fresh_does_n
     projects = tmp_path / ".claude/projects"
     Transcript(projects, str(repo), FIRST - timedelta(days=2)).says("why is the suite so slow")
 
-    run = retro_run.run_retro(repo, tmp_path / "data", [projects], SINCE, seed=[seed], until=FIRST)
+    run = retro_run.run_retro(repo, tmp_path / "data", [projects.parent], SINCE, seed=[seed], until=FIRST)
 
     assert "./previous/seed/REPORT.md" in (stub / "follow up.seen").read_text().split()
     assert (run / "previous/seed/REPORT.md").read_text() == seed.read_text()
@@ -941,7 +946,7 @@ def test_a_repo_retro_leaves_out_a_listed_repo_its_own_tracker_reads_or_its_tabl
     in_quartz = Transcript(projects, str(quartz), SINCE + timedelta(days=2)).says("the graph is wrong")
     Transcript(projects, str(other), SINCE + timedelta(days=2)).says("OTHER-REPO-SESSION")
 
-    run = retro_run.run_retro(code, tmp_path / "data", [projects], SINCE, until=FIRST)
+    run = retro_run.run_retro(code, tmp_path / "data", [projects.parent], SINCE, until=FIRST)
 
     read = {"dotfiles.md", "quartz-knowledge-base.md", "secrets.md"} - {f"{other.name}.md"}
     assert {p.name for p in (run / "git").glob("*.md")} == read

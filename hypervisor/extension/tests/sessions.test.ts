@@ -1,5 +1,6 @@
-// The session layer: what a message to a session's inbox looks like on the wire, how a session is found, what spawn,
-// look and delegate start, and what `hv tell` leaves in the hypervisor's inbox. tmux and claude are stand-ins on PATH that record how they were called and answer as this file says.
+// The session layer over mx's own `sessions` and `pick-model`: how a session is found and told something, where spawn and
+// delegate start work and what they say of it, what look shows, and what `hv tell` leaves in the hypervisor's inbox. tmux,
+// claude, agy and clawd are stand-ins on PATH that record how they were called and answer as this file says.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -10,7 +11,8 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import fc from "fast-check";
 import { inbox } from "../src/inbox.ts";
-import { delegation, find, frame, look, registry, reportBack, type Session, slug, spawn, spawnedWindows, tell } from "../src/sessions.ts";
+import { FAMILIES, KINDS, MODELS } from "../src/place.ts";
+import { delegation, find, look, reportBack, type Session, slug, spawn, spawnedWindows, tell } from "../src/sessions.ts";
 import { unsent } from "./helpers.ts";
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-sessions-")));
@@ -20,14 +22,14 @@ const bin = path.join(dir, "bin");
 const calls = path.join(dir, "calls.jsonl");
 const answers = path.join(dir, "answers.json");
 mkdirSync(bin);
-for (const program of ["tmux", "claude"]) {
+for (const program of ["tmux", "claude", "agy", "clawd"]) {
 	const file = path.join(bin, program);
 	writeFileSync(
 		file,
 		`#!${process.execPath}
 const fs = require("node:fs");
 const argv = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ program: ${JSON.stringify(program)}, argv, cwd: process.cwd() }) + "\\n");
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ program: ${JSON.stringify(program)}, argv, cwd: process.cwd(), spawned: process.env.MX_SPAWNED, token: process.env.CLAUDE_CODE_OAUTH_TOKEN, profile: process.env.CLAUDE_CONFIG_DIR, input: argv[0] === "-p" ? fs.readFileSync(0, "utf8") : undefined }) + "\\n");
 const said = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, "utf8"))[${JSON.stringify(program)} + " " + argv[0]] ?? { out: "" };
 process.stdout.write(said.out ?? "");
 process.exit(said.code ?? 0);
@@ -42,12 +44,23 @@ function answering(said: Record<string, { out?: string; code?: number }>) {
 	writeFileSync(answers, JSON.stringify(said));
 	rmSync(calls, { force: true });
 }
-const called = (): { program: string; argv: string[]; cwd: string }[] =>
+const called = (): { program: string; argv: string[]; cwd: string; spawned?: string; token?: string; profile?: string; input?: string }[] =>
 	readFileSync(calls, "utf8")
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line));
 beforeEach(() => answering({}));
+
+/** `clawd quota --json`'s answer with this much of each subscription's week used, which resets on 2 January 2099. */
+const quota = (used: Record<string, number>) => ({
+	"clawd quota": { out: JSON.stringify({ subscriptions: Object.entries(used).map(([subscription, week]) => ({ subscription, read: "2099-01-01T00:00:00Z", error: null, windows: { week: { used: week, resets: "2099-01-02T00:00:00Z" } } })) }) },
+});
+const OPEN = quota({ "claude/personal": 40, "agy/gemini": 20 });
+/** What the window a call opened runs: tmux's arguments after the format it prints. */
+const windowRuns = () => {
+	const { argv } = called().find((c) => /^new-(session|window)$/.test(c.argv[0]))!;
+	return argv.slice(argv.indexOf("#{pane_id} #{pane_pid}") + 1);
+};
 
 /** A home of its own, with a repo directory in it, an empty store, and Claude Code trusted in the whole home. */
 function home() {
@@ -57,29 +70,6 @@ function home() {
 	return { home: at, store: path.join(at, "store"), repo: path.join(at, "my.repo") };
 }
 
-// Claude Code's own reading of a cross-session message, transcribed from its bundle (2.1.288, unchanged in 2.1.299):
-// the envelope's optional attributes in their fixed order, then the body on the lines between the tags.
-const ENVELOPE =
-	/^<cross-session-message(?: from="([A-Za-z0-9%:_/.\\-]+)")?(?: from-session="([A-Za-z0-9_-]{1,80})")?(?: hop-chain="([0-9a-f,]+)")?(?: from-name="([^"<>\n\r]+)")?(?: from-mode="(bypass|prompting)")?(?: from-plugin="([^"<>\n\r]+)")?>\n([\s\S]*)\n<\/cross-session-message>$/;
-
-test("a message to a session's inbox is one line, a user message Claude Code reads as a cross-session message from the hypervisor", () => {
-	fc.assert(
-		fc.property(fc.string({ unit: "binary" }), (text) => {
-			const line = frame(text);
-			assert.equal(line.indexOf("\n"), line.length - 1, "one line, newline-terminated");
-			const sent = JSON.parse(line);
-			assert.equal(sent.type, "user");
-			assert.equal(sent.priority, "next", "queued for the session's next turn, as Claude Code's own sends are");
-			const parsed = ENVELOPE.exec(sent.message.content);
-			assert.ok(parsed, "the envelope parses");
-			assert.equal(parsed[4], "hypervisor");
-			assert.equal(parsed[1], undefined, "no reply address");
-			assert.equal(parsed[5], "prompting", "the prompting class, so a session in auto mode delivers it and one that bypasses permissions holds it");
-			assert.equal(parsed[7], text);
-		}),
-	);
-});
-
 test("a window name is letters, digits, - and _, starting with neither - nor _", () => {
 	assert.equal(slug("hypervisor-orchestrators"), "hypervisor-orchestrators");
 	assert.equal(slug(".dotfiles"), "dotfiles");
@@ -88,27 +78,121 @@ test("a window name is letters, digits, - and _, starting with neither - nor _",
 	fc.assert(fc.property(fc.string(), (text) => assert.match(slug(text), /^([A-Za-z0-9][A-Za-z0-9_-]*)?$/)));
 });
 
-test("spawn starts the repo's tmux session with the window, runs claude in auto mode with the prompt, and records the window", async () => {
+test("spawn starts the repo's tmux session with the window, runs claude with the prompt, says where the work went and why, and records the window", async () => {
 	const { home: at, store, repo } = home();
-	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.equal(await spawn({ home: at, store }, { dir: "my.repo", name: "board fix", prompt: " fix the board " }), `Started my-repo:board-fix in ${repo}. max steps in with: tmux switch-client -t %5`);
+	answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
+	assert.equal(
+		await spawn({ home: at, store }, { dir: "my.repo", name: "board fix", prompt: " fix the board ", kind: "code" }),
+		`Started my-repo:board-fix in ${repo}. max steps in with: tmux switch-client -t %5\nclaude-opus-5-6 at low effort on claude/personal, held by: instructions, and the user can be asked; the default for code.`,
+	);
 	const opened = called().find((c) => c.argv[0] === "new-session")!;
-	assert.deepEqual(opened.argv, ["new-session", "-d", "-s", "my-repo", "-n", "board-fix", "-c", repo, "-P", "-F", "#{pane_id} #{pane_pid}", "claude", "--permission-mode", "auto", "--name", "board-fix", "--", `fix the board\n\n${reportBack(store)}`]);
+	assert.deepEqual(opened.argv.slice(0, 11), ["new-session", "-d", "-s", "my-repo", "-n", "board-fix", "-c", repo, "-P", "-F", "#{pane_id} #{pane_pid}"]);
+	assert.deepEqual(windowRuns(), [
+		...["env", "-u", "CLAUDE_ACCOUNT", "-u", "CLAUDE_CODE_OAUTH_TOKEN", "-u", "CLAUDE_CONFIG_DIR"],
+		...["claude", "--permission-mode", "bypassPermissions", "--name", "board-fix", "--model", "claude-opus-5-6", "--effort", "low", "--", `fix the board\n\n${reportBack(store)}`],
+	]);
 	assert.deepEqual(
 		(await spawnedWindows(store)).map(({ at: _, ...w }) => w),
 		[{ pane: "%5", pid: 4242, window: "my-repo:board-fix", dir: repo }],
 	);
 });
 
+test("light work opens on agy, with the prompt as its first message, and the answer says why and what holds it", async () => {
+	const { home: at, store, repo } = home();
+	answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
+	const said = await spawn({ home: at, store }, { dir: repo, name: "readme", prompt: "rewrite it", kind: "light" });
+	assert.ok(said.includes(`\ngemini-4-neon at medium effort on agy/gemini, held by: instructions, and the user can be asked; the default for light.\n`), said);
+	assert.match(said, /its trust dialog may hold the prompt/);
+	assert.deepEqual(windowRuns(), ["env", "agy", "--model", "gemini-4-neon", "--effort", "medium", "--prompt-interactive", `rewrite it\n\n${reportBack(store)}`]);
+});
+
+test("work on another account runs in that account's profile, whatever account the environment is on", async () => {
+	const { home: at, store, repo } = home();
+	mkdirSync(path.join(at, ".claude-work"));
+	answering({ ...quota({ "claude/work": 10 }), "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" }, "claude -p": { out: `${JSON.stringify({ type: "result", subtype: "success", result: "4" })}\n` } });
+	await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b", kind: "light", account: "work" });
+	assert.deepEqual(windowRuns().slice(0, 7), ["env", "-u", "CLAUDE_ACCOUNT", "-u", "CLAUDE_CODE_OAUTH_TOKEN", `CLAUDE_CONFIG_DIR=${at}/.claude-work`, "claude"]);
+	process.env.CLAUDE_CODE_OAUTH_TOKEN = "the hypervisor's own";
+	try {
+		await (await delegation({ home: at, store }, { task: "2 + 2?", kind: "light", account: "work" })).run();
+	} finally {
+		delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+	}
+	const { token, profile } = called().find((c) => c.program === "claude")!;
+	assert.deepEqual([token, profile], [undefined, path.join(at, ".claude-work")]);
+});
+
+test("with Claude full, code starts nothing and the answer says when it resets, while light work stands on its own subscription", async () => {
+	const { home: at, store, repo } = home();
+	answering({ ...quota({ "claude/personal": 97, "agy/gemini": 20 }), "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
+	const work = { dir: repo, name: "w", prompt: "b" };
+	const waits = /^Error: nothing started: claude\/personal is full, and the work waits until Fri, 2 Jan 2099, 01:00 CET, in [\d.]+ h\. Tell max\.$/;
+	await assert.rejects(spawn({ home: at, store }, { ...work, kind: "code" }), waits);
+	await assert.rejects(delegation({ home: at, store }, { task: "fix it", kind: "code" }), waits);
+	assert.ok(!called().some((c) => c.argv[0] === "new-session" || c.program === "claude"), "nothing started");
+	await spawn({ home: at, store }, { ...work, kind: "light" });
+	assert.equal(windowRuns()[1], "agy");
+});
+
+test("the model max named is the one started, or nothing is and the answer says when its subscription resets", async () => {
+	const { home: at, store, repo } = home();
+	const work = { dir: repo, name: "w", prompt: "b", kind: "code", model: "gemini-4-neon" };
+	const tmux = { "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } };
+	answering({ ...OPEN, ...tmux });
+	assert.match(await spawn({ home: at, store }, work), /\ngemini-4-neon at high effort on agy\/gemini, .*; asked for by name\./);
+	assert.deepEqual(windowRuns().slice(0, 4), ["env", "agy", "--model", "gemini-4-neon"]);
+	answering({ ...quota({ "claude/personal": 40, "agy/gemini": 99 }), ...tmux });
+	await assert.rejects(spawn({ home: at, store }, work), /nothing started: agy\/gemini is full, and the work waits until Fri, 2 Jan 2099/);
+	assert.ok(!called().some((c) => c.argv[0] === "new-session"));
+	await assert.rejects(delegation({ home: at, store }, { task: "x", kind: "light", model: "gemini-4-neon" }), /nothing started: nothing but its instructions would hold gemini-4-neon here\. Tell max\.$/);
+	await assert.rejects(spawn({ home: at, store }, { ...work, model: "--json" }), /"--json" is no name pick-model takes/);
+});
+
+test("an effort given with the work is the one it runs at, in the default's place", async () => {
+	const { home: at, store, repo } = home();
+	answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
+	const said = await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b", kind: "code", effort: "medium" });
+	assert.match(said, /\nclaude-opus-5-6 at medium effort on /);
+	assert.equal(windowRuns()[windowRuns().indexOf("--effort") + 1], "medium");
+});
+
+test("a review goes to the family that did not write it, and a drain's work stays on the drain's subscription", async () => {
+	const { home: at, store } = home();
+	const says = async (work: Omit<Parameters<typeof spawn>[1], "dir" | "name" | "prompt">) => {
+		answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
+		return (await spawn({ home: at, store }, { dir: "my.repo", name: "w", prompt: "b", ...work })).split("\n")[1];
+	};
+	assert.match(await says({ kind: "review" }), /^gemini-4-neon at high effort/);
+	assert.match(await says({ kind: "review", wrote: "gemini" }), /^claude-opus-5-6 at high effort/);
+	assert.match(await says({ kind: "light", drain: "claude/personal" }), /^claude-opus-5-6 at low effort on claude\/personal, .*; stands in for gemini-4-neon: the work stays on claude\/personal\.$/);
+});
+
+test("where another model stands in the answer names the default, and a subscription that cannot be read is named", async () => {
+	const { home: at, store } = home();
+	answering(quota({ "claude/personal": 40, "agy/gemini": 99 }));
+	const { says } = await delegation({ home: at, store }, { task: "x", kind: "ml" });
+	assert.match(says, /^claude-opus-5-6 at high effort .*; stands in for gemini-4-neon: nothing but its instructions would hold gemini-4-neon here\.$/);
+	answering({ "clawd quota": { code: 4 } });
+	assert.match((await delegation({ home: at, store }, { task: "x", kind: "code" })).says, /\nWhat claude\/personal has left could not be read: .*exit 4/);
+});
+
+test("the kinds of work the tools offer are pick-model's, in its order", () => {
+	const help = spawnSync(path.resolve(import.meta.dirname, "../../../mx/bin/pick-model"), ["--help"], { encoding: "utf8", env: { ...process.env, COLUMNS: "1000" } }).stdout;
+	const listed = [...help.matchAll(/^- (\w+): (.*?)\s*$/gm)].map(([, name, says]) => ({ name, says }));
+	assert.deepEqual(KINDS, listed);
+	assert.deepEqual(MODELS, ["gemini-4-neon", "claude-opus-5-6"]);
+	assert.deepEqual(FAMILIES, ["gemini", "claude"]);
+});
+
 test("spawn opens a window in a repo session that runs, and refuses a window name it already has", async () => {
 	const { home: at, store, repo } = home();
 	answering({ "tmux list-windows": { out: "zsh\nother\n" }, "tmux new-window": { out: "%9 77\n" } });
-	await spawn({ home: at, store }, { dir: repo, name: "board-fix", prompt: "b" });
+	await spawn({ home: at, store }, { dir: repo, name: "board-fix", prompt: "b", kind: "code" });
 	assert.deepEqual(called().find((c) => c.argv[0] === "new-window")!.argv.slice(0, 5), ["new-window", "-d", "-t", "=my-repo:", "-n"]);
 	answering({ "tmux list-windows": { out: "zsh\nboard-fix\n" } });
-	await assert.rejects(spawn({ home: at, store }, { dir: repo, name: "board-fix", prompt: "b" }), /my-repo:board-fix exists already/);
+	await assert.rejects(spawn({ home: at, store }, { dir: repo, name: "board-fix", prompt: "b", kind: "code" }), /my-repo:board-fix exists already/);
 	assert.ok(!called().some((c) => c.argv[0] === "new-window"));
-	await assert.rejects(spawn({ home: at, store }, { dir: "nowhere", name: "x", prompt: "b" }), /nowhere is not a directory/);
+	await assert.rejects(spawn({ home: at, store }, { dir: "nowhere", name: "x", prompt: "b", kind: "code" }), /nowhere is not a directory/);
 });
 
 test("spawn names the tmux session for the repo the directory lies in, a linked worktree's for its main one", async () => {
@@ -122,112 +206,101 @@ test("spawn names the tmux session for the repo the directory lies in, a linked 
 	mkdirSync(plain);
 	for (const [where, session] of [[path.join(repo, "sub", "deeper"), "my-repo"], [worktree, "my-repo"], [plain, "notes"]]) {
 		answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-		await spawn({ home: at, store }, { dir: where, name: "w", prompt: "b" });
+		await spawn({ home: at, store }, { dir: where, name: "w", prompt: "b", kind: "code" });
 		const opened = called().find((c) => c.argv[0] === "new-session")!.argv;
 		assert.equal(opened[opened.indexOf("-s") + 1], session, where);
 		assert.equal(opened[opened.indexOf("-c") + 1], where, "claude runs where it was asked to");
 	}
 });
 
-test("spawn says when Claude Code has never been trusted where it starts, since its trust dialog then holds the prompt", async () => {
+test("spawn passes on what may hold the prompt, such as a trust dialog in a directory Claude Code was never trusted in", async () => {
 	const { home: at, store, repo } = home();
-	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.doesNotMatch(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /trust/, "a directory below a trusted one is trusted");
-	writeFileSync(path.join(at, ".claude.json"), JSON.stringify({ projects: { [at]: { hasTrustDialogAccepted: false }, [path.join(at, "other")]: { hasTrustDialogAccepted: true } } }));
-	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.match(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /\nClaude Code has no record of being trusted in ~\/my\.repo, so its trust dialog may hold the prompt until max accepts it in that window\.$/);
 	rmSync(path.join(at, ".claude.json"));
 	answering({ "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
-	assert.match(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b" }), /trust dialog may hold the prompt/, "no config at all");
+	assert.match(await spawn({ home: at, store }, { dir: repo, name: "w", prompt: "b", kind: "code" }), /^Started [^]*\/my\.repo, so its trust dialog may hold the prompt/);
 });
 
 /** A registry entry for `pid` in `home`'s Claude Code config directory `config`. */
 function registered(at: string, pid: number, fields: object, config = ".claude") {
 	mkdirSync(path.join(at, config, "sessions"), { recursive: true });
-	writeFileSync(path.join(at, config, "sessions", `${pid}.json`), JSON.stringify({ pid, cwd: at, status: "idle", ...fields }));
+	writeFileSync(path.join(at, config, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId: `id-${pid}`, cwd: at, status: "idle", ...fields }));
 }
 
-test("look lists what claude agents lists, the sessions of other config directories after it, and marks the ones spawn opened", async () => {
+/** An agy session of `home`'s, `0ca5144a`, run by this process's parent: as mx/adapters/agy/agy_registry.py writes it. */
+function runningAgy(at: string) {
+	const running = path.join(at, ".local", "state", "mx", "agy-running");
+	mkdirSync(running, { recursive: true });
+	const began = readFileSync(`/proc/${process.ppid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+	writeFileSync(path.join(running, `${process.ppid}.json`), JSON.stringify({ session: "0ca5144a", began, state: "busy", interactive: true, changed: 1, updated: 1 }));
+}
+
+test("look lists an agy session beside a Claude Code one, those in the background last, marks the ones spawn opened, and lists what each subscription has left", async () => {
 	const { home: at, store, repo } = home();
-	const child = spawnSync(process.execPath, ["-e", "0"]); // a pid that is not alive: its entry is left out
 	registered(at, process.pid, { name: "orch-1", cwd: repo, tmux: "my-repo:@1.%5" });
-	registered(at, process.ppid, { name: "work-6a", status: "busy" }, ".claude-work");
-	registered(at, child.pid!, { name: "gone" });
+	runningAgy(at);
 	mkdirSync(store);
 	writeFileSync(path.join(store, "spawned.jsonl"), `${JSON.stringify({ at: "t", pane: "%5", pid: process.pid, window: "my-repo:board-fix", dir: repo })}\n`);
 	const agents = [
 		{ pid: process.pid, cwd: repo, kind: "interactive", name: "orch-1", status: "idle" },
 		{ id: "38c26b54", cwd: "/elsewhere", kind: "background", name: "fix tikz", state: "blocked" },
 	];
-	answering({ "claude agents": { out: JSON.stringify(agents) }, "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" } });
+	answering({ ...OPEN, "claude agents": { out: JSON.stringify(agents) }, "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" } });
 	assert.equal(
-		await look({ home: at, store }, {}),
-		["orch-1 · idle · ~/my.repo · my-repo:board-fix · spawned by you", "fix tikz · blocked · /elsewhere · background", "work-6a · busy · ~ · no tmux"].join("\n"),
+		(await look({ home: at, store }, {})).replaceAll(/resets in [\d.]+ h/g, "resets in N h"),
+		["orch-1 · claude · idle · ~/my.repo · my-repo:board-fix · spawned by you", `0ca5144a · agy · busy · ${process.cwd()} · no tmux`, "fix tikz · claude · blocked · /elsewhere · background", "", "Left on each subscription:", "claude/personal open: week 40% used, resets in N h", "agy/gemini open: week 20% used, resets in N h"].join("\n"),
 	);
 	answering({ "tmux list-panes": { out: "%5\tmy-repo:board-fix\n" }, "tmux capture-pane": { out: "● READY\n\n\n\n❯\n\n" } });
-	assert.equal(await look({ home: at, store }, { session: "board-fix" }), "my-repo:board-fix (orch-1) · idle · ~/my.repo\n● READY\n\n❯");
+	assert.equal(await look({ home: at, store }, { session: "board-fix" }), "my-repo:board-fix (orch-1) · claude · idle · ~/my.repo\n● READY\n\n❯");
 	assert.deepEqual(called().find((c) => c.argv[0] === "capture-pane")!.argv, ["capture-pane", "-p", "-J", "-t", "%5", "-S", "-50"]);
 });
 
-test("delegate runs claude -p in auto mode, in the directory given or home, and answers with what it printed", async () => {
-	const { home: at, store, repo } = home();
-	answering({ "claude -p": { out: "4\n" } });
-	assert.equal(await (await delegation({ home: at, store }, { task: "2 + 2?", dir: "~/my.repo" }))(), "4\n");
-	await (await delegation({ home: at, store }, { task: "2 + 2?" }))();
-	const [inRepo, inHome] = called();
-	assert.deepEqual(inRepo.argv.slice(0, 6), ["-p", "--permission-mode", "auto", "--output-format", "text", "--"]);
-	assert.match(inRepo.argv[6], /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);
-	assert.deepEqual([inRepo.cwd, inHome.cwd], [repo, at]);
+test("tell gives the session the message with the report-back line under it, and says why where it cannot", async () => {
+	const { home: at, store } = home();
+	const socket = path.join(at, "inbox.sock");
+	const received: string[] = [];
+	const server = createServer((c) => c.on("data", (d) => received.push(d.toString())));
+	await new Promise<void>((resolve) => server.listen(socket, resolve));
+	registered(at, process.pid, { name: "orch-1", messagingSocketPath: socket });
+	runningAgy(at);
+	try {
+		assert.equal(await tell({ home: at, store }, { session: "orch-1", message: "max says: ship it" }), "Sent to orch-1.");
+		const said = JSON.parse(received.join("")).message.content;
+		assert.match(said, /^<cross-session-message from-name="hypervisor" /);
+		assert.ok(said.includes(`\nmax says: ship it\n\n${reportBack(store)}\n`), said);
+		await assert.rejects(tell({ home: at, store }, { session: "0ca5144a", message: "x" }), /0ca5144a cannot be messaged: agy tells the way in to the session's own commands alone/);
+	} finally {
+		server.close();
+	}
 });
 
-const session = (pid: number, name: string, window?: string): Session => ({ pid, name, cwd: "/r", status: "idle", ...(window ? { window } : {}) });
-const live = [session(11, "agents-31", "agents:hypervisor-orchestrators"), session(12, "agents-46", "agents:board"), session(13, "dotfiles-c1", "dotfiles:board"), session(14, "bg-run")];
+test("delegate has a model run answer the task in auto mode, marked as spawned, in the directory given or home", async () => {
+	const { home: at, store, repo } = home();
+	process.env.MODEL_RUNS_LOG = path.join(at, "runs.jsonl");
+	answering({ "claude -p": { out: `${JSON.stringify({ type: "result", subtype: "success", session_id: "s", result: "4" })}\n` } });
+	assert.equal(await (await delegation({ home: at, store }, { task: "2 + 2?", dir: "~/my.repo", kind: "light" })).run(), "4\n");
+	await (await delegation({ home: at, store }, { task: "2 + 2?", kind: "light" })).run();
+	const [inRepo, inHome] = called().filter((c) => c.program === "claude");
+	assert.deepEqual(inRepo.argv.slice(0, 9), ["-p", "--model", "claude-opus-5-6", "--effort", "low", "--setting-sources", "user,project,local", "--permission-mode", "auto"]);
+	assert.match(inRepo.input!, /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);
+	assert.deepEqual([inRepo.cwd, inHome.cwd], [repo, at]);
+	assert.equal(inRepo.spawned, "1", "its long shell calls block, since nothing wakes a -p session once its turn ends");
+	answering({ "claude -p": { code: 3 } });
+	await assert.rejects((await delegation({ home: at, store }, { task: "2 + 2?", kind: "light" })).run(), /model-runs run: /);
+});
 
-test("a session is found by its window, the window alone, its name, or its pid; an ambiguous or unknown name is refused", () => {
+const session = (pid: number, name: string, window?: string): Session => ({ harness: "claude", id: `id-${pid}`, pid, name, cwd: "/r", state: "idle", pane: null, background: false, ...(window ? { window } : {}) });
+const live = [session(11, "agents-31", "agents:hypervisor-orchestrators"), session(12, "agents-46", "agents:board"), session(13, "dotfiles-c1", "dotfiles:board"), session(14, "bg-run"), { ...session(15, ""), harness: "agy" }];
+
+test("a session is found by its window, the window alone, its name, its id, or its pid; an ambiguous or unknown name is refused", () => {
 	assert.equal(find(live, "agents:hypervisor-orchestrators").pid, 11);
 	assert.equal(find(live, "hypervisor-orchestrators").pid, 11);
 	assert.equal(find(live, "agents-46").pid, 12);
 	assert.equal(find(live, "dotfiles:board").pid, 13);
 	assert.equal(find(live, "14").pid, 14);
+	assert.equal(find(live, "id-15").pid, 15);
+	assert.throws(() => find(live, ""), /live: .*, bg-run, id-15$/, "a session with no name is not called by an empty one");
 	assert.throws(() => find(live, "board"), /names several sessions: agents:board \(agents-46\), dotfiles:board \(dotfiles-c1\)/);
 	assert.throws(() => find(live, "nope"), /no live session is called "nope"/);
-});
-
-test("the registry lists the live sessions of every Claude Code config directory, with the pane its tmux field names", async () => {
-	const { home: at } = home();
-	registered(at, process.pid, { name: "a", status: "busy", tmux: "agents:@3.%17", messagingSocketPath: "/run/x.sock" });
-	registered(at, process.ppid, { name: "b" }, ".claude-work");
-	registered(at, 2 ** 22 + 1, { name: "no such process" });
-	registered(at, 7, { status: "idle" }, ".claude-work"); // no name
-	registered(at, 8, { name: "elsewhere" }, ".config");
-	writeFileSync(path.join(at, ".claude", "sessions", "3.key"), "not an entry");
-	writeFileSync(path.join(at, ".claude", "sessions", "4.json"), "{ half");
-	assert.deepEqual(
-		(await registry(at)).sort((x, y) => x.name.localeCompare(y.name)),
-		[
-			{ pid: process.pid, name: "a", cwd: at, status: "busy", socket: "/run/x.sock", pane: "%17" },
-			{ pid: process.ppid, name: "b", cwd: at, status: "idle" },
-		],
-	);
-});
-
-test("tell writes the framed message to the session's inbox socket", async () => {
-	const { home: at, store } = home();
-	const socket = path.join(at, "inbox.sock");
-	const received: string[] = [];
-	let ended!: () => void;
-	const delivered = new Promise<void>((resolve) => (ended = resolve));
-	const server = createServer((c) => c.on("data", (d) => received.push(d.toString())).on("end", () => ended()));
-	await new Promise<void>((resolve) => server.listen(socket, resolve));
-	registered(at, process.pid, { name: "orch-1", messagingSocketPath: socket });
-	try {
-		assert.equal(await tell({ home: at, store }, { session: "orch-1", message: "max says: ship it" }), "Sent to orch-1.");
-		await delivered;
-		const body = ENVELOPE.exec(JSON.parse(received.join("")).message.content)![7];
-		assert.equal(body, `max says: ship it\n\n${reportBack(store)}`);
-	} finally {
-		server.close();
-	}
 });
 
 test("the report-back line runs hv tell on the store this hypervisor watches, quoted for a shell, and --ping when the orchestrator needs max", () => {

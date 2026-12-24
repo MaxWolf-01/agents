@@ -5,6 +5,7 @@ import type { Inbox } from "./inbox.ts";
 import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
+import { EFFORTS, FAMILIES, KINDS, MODELS } from "./place.ts";
 
 /** A tool's answer: the text it printed, or `(nothing)`. */
 export const answer = (text: string) => ({ content: [{ type: "text" as const, text: text.trimEnd() || "(nothing)" }], details: undefined });
@@ -45,37 +46,47 @@ export function jarvisTool(config: JarvisConfig): ToolDefinition {
 }
 
 /**
- * The session tools: each starts, messages, reads or delegates to a Claude Code session, never acting itself. delegate can
- * also run in the background on `work`, its answer arriving as a ping.
+ * The session tools: each starts, messages, reads or delegates to a session, never acting itself. delegate can
+ * also run in the background on `running`, its answer arriving as a ping.
  */
-export function sessionTools(config: SessionConfig, work: Background): ToolDefinition[] {
+export function sessionTools(config: SessionConfig, running: Background): ToolDefinition[] {
 	const session = Type.String({ description: "A session as look lists it: its tmux window (repo:window, or the window alone), its name, or its pid." });
 	const dir = (what: string) => Type.String({ description: `${what}, absolute, under ~/, or relative to max's home.` });
+	/** What decides where the work goes, the same for a session and a delegated task. */
+	const work = {
+		kind: Type.Unsafe<string>({ type: "string", enum: KINDS.map((kind) => kind.name), description: `The kind of work, the one of these that describes it best. ${KINDS.map((kind) => `${kind.name}: ${kind.says}.`).join(" ")}` }),
+		account: Type.Optional(Type.String({ description: "The account the project's work is on, where it is not max's personal one." })),
+		model: Type.Optional(Type.String({ description: `A model to use in the default's place, by its full name, such as ${MODELS.join(" or ")}: the one max named, or one you have a reason for.` })),
+		effort: Type.Optional(Type.Unsafe<string>({ type: "string", enum: EFFORTS, description: "Another effort than the kind's default, where you have a reason: medium for more sophisticated code, say." })),
+		wrote: Type.Optional(Type.Unsafe<string>({ type: "string", enum: FAMILIES, description: "For a review: the family of models that wrote what it judges, claude if not given. The other family reviews it." })),
+		drain: Type.Optional(Type.String({ description: "For work of a usage drain: the drain's subscription, as look lists it. The work stays on it." })),
+	};
 	return [
 		defineTool({
 			name: "start_session",
 			label: "Start session",
 			description:
-				"Start an orchestrator: interactive Claude Code in auto mode, in a new tmux window of the repo's tmux session, with the prompt as its first message. Its reports wait in your inbox; it pings you when it needs max. look shows what it is doing.",
+				"Start an orchestrator: an interactive session on the model that is good at the work, in a new tmux window of the repo's tmux session, with the prompt as its first message. Its reports wait in your inbox; it pings you when it needs max. look shows what it is doing.",
 			parameters: Type.Object({
 				dir: dir("The repo's directory"),
 				name: Type.String({ description: "The window's name: the ticket's slug, or a few words for the activity." }),
 				prompt: Type.String({ description: "The orchestrator's first prompt: what max wants done, in his words where you have them." }),
+				...work,
 			}),
-			execute: async (_id, params) => answer(await spawn(config, params)),
+			execute: async (_id, params, signal) => answer(await spawn(config, params, signal)),
 		}),
 		defineTool({
 			name: "tell_session",
 			label: "Tell session",
 			description:
-				"Send a running session a message: an orchestrator you started, or any session look lists. It arrives as a cross-session message from the hypervisor, with a line telling it how to report back to you with hv tell. Returns once the message is delivered, not when the session answers: its report waits in your inbox, and a ping from it starts a turn. Fails when the session has no inbox socket. To start work that has no session yet, use start_session or delegate.",
+				"Send a running session a message: an orchestrator you started, or any session look lists. It arrives as a cross-session message from the hypervisor, with a line telling it how to report back to you with hv tell. Returns once the message is delivered, not when the session answers: its report waits in your inbox, and a ping from it starts a turn. Fails when the session takes no messages, as one whose base harness has no inbox does not. To start work that has no session yet, use start_session or delegate.",
 			parameters: Type.Object({ session, message: Type.String({ description: "The message, as the session should read it." }) }),
 			execute: async (_id, params) => answer(await tell(config, params)),
 		}),
 		defineTool({
 			name: "look",
 			label: "Look",
-			description: "Without a session: every Claude Code session on this machine, with its state and tmux window. With one: its state and the end of its pane.",
+			description: "Without a session: every agent session on this machine, with the base harness that runs it, its state and tmux window, and what each subscription has left, which can take a minute to read. With one: its state and the end of its pane.",
 			parameters: Type.Object({ session: Type.Optional(session) }),
 			execute: async (_id, params) => answer(await look(config, params)),
 		}),
@@ -83,18 +94,19 @@ export function sessionTools(config: SessionConfig, work: Background): ToolDefin
 			name: "delegate",
 			label: "Delegate",
 			description:
-				`Have a one-shot Claude Code session in auto mode do a task and answer: reading a ticket, a board or a session page, or any side effect. Its permission classifier judges what it does. Returns only its answer, within ${DELEGATE_MINUTES} minutes.`,
+				`Have a one-shot session do a task and answer: reading a ticket, a board or a session page, or any side effect. It starts only where something holds what it does. Returns where it went and why, then its answer, within ${DELEGATE_MINUTES} minutes.`,
 			parameters: Type.Object({
 				task: Type.String({ description: "What to do or find out, and what to answer with." }),
 				dir: Type.Optional(dir("Where it runs, max's home if not given")),
-				background: Type.Optional(Type.Boolean({ description: "Return at once with an id, and end your turn: the answer arrives as a report starting [delegate <id>]." })),
+				...work,
+				background: Type.Optional(Type.Boolean({ description: "Return with an id once it has started, and end your turn: the answer arrives as a report starting [delegate <id>]." })),
 			}),
-			execute: async (_id, { task: what, dir, background }, signal) => {
-				const task = await delegation(config, { task: what, dir });
-				if (background !== true) return answer(await task(signal));
+			execute: async (_id, { background, ...params }, signal) => {
+				const { says, run } = await delegation(config, params, signal);
+				if (background !== true) return answer(`${says}\n\n${await run(signal)}`);
 				const id = randomBytes(2).toString("hex");
-				work.start(`delegate ${id}`, task);
-				return answer(`Delegated as ${id}; its answer arrives as a report starting [delegate ${id}]. End your turn.`);
+				running.start(`delegate ${id}`, run);
+				return answer(`Delegated as ${id}; its answer arrives as a report starting [delegate ${id}]. End your turn.\n${says}`);
 			},
 		}),
 	] as ToolDefinition[];

@@ -10,15 +10,15 @@ A retro is one per tracker. Its report is `retro/report.md` in the project's age
 project whose `agent/` is no git repo of its own is refused.
 
 The project's kind decides what a run reads and which stages it runs. The agents repo, which holds
-the mx plugin, gets the workflow retro: it reads every session of every Claude Code profile under
-the home (`~/.claude*/projects`), its permission data, and the git of the agents repo and of the
+the mx plugin, gets the workflow retro: it reads every session of every profile on this
+host (`base_harness.recording_homes`), their permission data, and the git of the agents repo and of the
 repos `retro/repos` lists in its agent repo, one path per line; its lens pass reads the agents
 repo's code; it runs read-fresh, follow-up, go-deep, the lens pass and synthesize. Any other project
 gets a repo retro: it reads the commits, tickets and code of the project's repo and of every repo
 its `agent/repos.toml` lists but one with `retro = false` and one with an agent repo of its own,
 which its own tracker's retro reads, and the sessions of every profile that worked in those repos
 (`retro_collect.Worked`); it runs read-fresh, follow-up, the lens pass and synthesize. A run's
-stages log in as the profile `CLAUDE_CONFIG_DIR` names, as every `claude` does. Both kinds also read
+stages log in as the profile the environment names, as every session started here does. Both kinds also read
 max's TODO files at the root of each repo whose git they read, as `retro_collect.py`'s docstring says.
 
 A run's period starts where the last run committed to the report ended, or at --since; a
@@ -27,7 +27,7 @@ but the report lives in its run directory, `<data>/<repo>/runs/<end of period>/`
 repo: what collect gathered, each stage's prompt, notes and output, and the new report. Each event
 of a run is a line of `<data>/<repo>/runs.log`.
 
-The stages run one after another, each a `claude -p` that may write only in the run directory.
+The stages run one after another, each a model run that may write only in the run directory.
 The first, read-fresh, may read nothing outside it either, and runs before the earlier reports are
 copied into it, under `previous/`. A repo retro's stages read sessions as the digests in the run
 directory alone: they may not read the session pages in its agent repos, and run no git command
@@ -70,7 +70,7 @@ Examples:
     retro_run.py ~/repos/github/MaxWolf-01/agents --since 2026-10-03 --seed ~/retro-2026-10/REPORT.md
     retro_run.py ~/.dotfiles --after-merges 10
     retro_run.py ~/.dotfiles --focus "the backup scripts"
-    CLAUDE_CONFIG_DIR=~/.claude-helferline retro_run.py ~/work/helferline --after-merges 10
+    retro_run.py ~/work/helferline --after-merges 10 --homes <the work profile's directory>
     retro_run.py ~/repos/github/MaxWolf-01/agents --resume ~/.local/share/retro/agents/runs/<end of period>
 """
 
@@ -96,6 +96,7 @@ sys.path.insert(0, str(HERE))
 import report_page  # noqa: E402
 import retro_collect  # noqa: E402
 import qualified  # noqa: E402  what a qualified tag on the report's page names, which the page links
+from base_harness import recording_homes  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 
 MODEL = "claude-opus-5-5"
@@ -118,7 +119,6 @@ TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks t
 # The hypervisor's command, which a run tells of the tickets it filed: the agents repo's own, beside the mx this
 # file is in, since the nightly units' PATH lacks the `~/bin` that links to it; `hv` on PATH for an installed plugin copy.
 HV = str(OWN_HV) if (OWN_HV := HERE.parents[2] / "hypervisor" / "hv").is_file() else "hv"
-AUTO_MODE_CRITIQUE = HERE / "auto_mode_critique.py"
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
 # path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;
 # `log -p` and `show` read the same history from the repo's objects alone.
@@ -135,8 +135,6 @@ class Stage:
     """Files in the run directory the stage writes; `{batch}` stands for each batch's name."""
     fresh: bool = False
     """Confined to the run directory, which holds no earlier report while it runs."""
-    runs: tuple[Path, ...] = ()
-    """Scripts the stage may run, each given the run directory and nothing else."""
     model: str = MODEL
     """The model the stage and its subagents run on; a run's --model overrides it for every stage."""
     effort: str = EFFORT
@@ -160,7 +158,7 @@ SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS), check=la
 WORKFLOW = Kind("workflow retro", (
     READ_FRESH,
     FOLLOW_UP,
-    Stage("go-deep", ("deep/leading-words.md", "deep/permissions.md", "deep/critique.md"), runs=(AUTO_MODE_CRITIQUE,)),
+    Stage("go-deep", ("deep/leading-words.md", "deep/permissions.md")),
     LENS_PASS,
     SYNTHESIZE,
 ))
@@ -174,7 +172,7 @@ def kind_of(repo: Path) -> Kind:
 # ── what runs ────────────────────────────────────────────────────────────────
 
 
-def run_retro(repo: Path, data: Path, projects: Sequence[Path], since: datetime | None = None, focus: str = "",
+def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None = None, focus: str = "",
               seed: Sequence[Path] = (), until: datetime | None = None, resume: Path | None = None,
               after_merges: int = 0, model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS) -> Path:
     """A whole retro on `repo`, or the rest of the one `resume` names; returns its run directory.
@@ -183,13 +181,13 @@ def run_retro(repo: Path, data: Path, projects: Sequence[Path], since: datetime 
     stops. `model` and `effort`, where given, replace every stage's own."""
     found = {s: signal.getsignal(s) for s in STOP}
     try:
-        return retro(repo, data, projects, since, focus, seed, until, resume, after_merges, model, effort, first_weeks)
+        return retro(repo, data, homes, since, focus, seed, until, resume, after_merges, model, effort, first_weeks)
     finally:
         for s, handler in found.items():
             signal.signal(s, handler)
 
 
-def retro(repo: Path, data: Path, projects: Sequence[Path], since: datetime | None, focus: str,
+def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None, focus: str,
           seed: Sequence[Path], until: datetime | None, resume: Path | None, after_merges: int,
           model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS) -> Path:
     repo = repo.expanduser().resolve()
@@ -237,15 +235,14 @@ def retro(repo: Path, data: Path, projects: Sequence[Path], since: datetime | No
             signal.signal(s, on_stop)
         where = "collect"
         if not (run / "run.json").is_file():
-            collect(kind, since, until, run, home, list(projects), repos, code, agent, left_out)
+            collect(kind, since, until, run, home, list(homes), repos, code, agent, left_out)
             # What a resumed run keeps; written last, so its presence says collect finished.
             (run / "run.json").write_text(json.dumps(dict(repo=str(repo), since=stamp(since), until=stamp(until),
                                                           focus=focus, seed=[str(p) for p in seed], base=base)) + "\n")
         values = dict(run=str(run), repo=str(repo), skills=str(HERE.parent), since=stamp(since), until=stamp(until),
-                      critique=f"{AUTO_MODE_CRITIQUE} {run}",
                       kind=kind.name, agent=str(agent), repos="\n".join(f"- {r}" for r in repos),
                       code="\n".join(f"- {r}" for r in code),
-                      sessions="every interactive session of max's, from every Claude Code profile" if kind is WORKFLOW
+                      sessions="every interactive session of max's, from every profile on this host" if kind is WORKFLOW
                                else "max's interactive sessions that worked in its repos, listed below",
                       sample=f"about {retro_collect.SAMPLE_SIZE} older sessions that started "
                              f"{retro_collect.SAMPLE_WINDOW[0].days // 7} to {retro_collect.SAMPLE_WINDOW[1].days // 7} "
@@ -332,14 +329,14 @@ def failure(e: Exception) -> str:
     return f"{type(e).__name__}: {e}"
 
 
-def collect(kind: Kind, since: datetime, until: datetime, run: Path, home: Path, projects: list[Path],
+def collect(kind: Kind, since: datetime, until: datetime, run: Path, home: Path, homes: list[Path],
             repos: list[Path], code: list[Path], agent: Path, left_out: list[Path]) -> None:
     """Stage 1, by script: the sessions the kind reads, the git records and tickets, the workflow
     retro's permission data, and the files the period's commits touched where the lens pass reads."""
-    retro_collect.collect_sessions(since, until, run, home / "digest-cache", projects, repos, agent=agent,
+    retro_collect.collect_sessions(since, until, run, home / "digest-cache", homes, repos, agent=agent,
                                    worked=None if kind is WORKFLOW else retro_collect.Worked.of(repos, left_out))
     if kind is WORKFLOW:
-        retro_collect.collect_permissions(run, projects)
+        retro_collect.collect_permissions(run, homes)
     write_batches(run)
     retro_collect.collect_touched(since, until, run, code)
 
@@ -463,9 +460,7 @@ def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) ->
         process = subprocess.Popen(launch(stage, run, within), cwd=run, stdin=subprocess.PIPE, stdout=out,
                                    stderr=subprocess.STDOUT, text=True, start_new_session=True,
                                    preexec_fn=dies_with(os.getpid()),
-                                   env={**os.environ, "CLAUDE_CODE_SUBAGENT_MODEL": stage.model, "GIT_OPTIONAL_LOCKS": "0",
-                                        # print mode otherwise stops a subagent still running 10 minutes after the last turn
-                                        "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"})
+                                   env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
         try:
             process.communicate(prompt)
         except Stopped:
@@ -535,25 +530,19 @@ def end(process: subprocess.Popen, grace: float = 60) -> None:
 
 
 def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
-    """The command line of a stage's model run. It starts from none of the host's settings, and
-    `--restricted` confines its file tools to the run directory and, after read-fresh, what is
-    `within` its reach; the one write rule covers the run directory alone, the stage's scripts may
-    be run on the run directory alone, git's options that write a file or read one outside the repo
-    are denied, and every other write is refused, since nobody is there to approve it."""
-    tools, allowed, add = "Read,Grep,Glob,Write,Edit,Agent", [f"Edit(/{run}/**)"], []
+    """The command line of a stage's model run. It starts from none of the host's settings and reads the run
+    directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, and runs git
+    without the options that write a file or read one outside the repo. Every other call is refused, since nobody is there to approve it."""
+    needs = [("reads", run), ("writes", run)]
     if not stage.fresh:
-        tools += ",Bash"
+        needs += [("reads", d) for d in within.read]
         # --output writes a file; blame's --contents reads any file on disk, a hidden one included.
-        denied = [*(f"Bash(git -C {d} * {option}*)" for d in within.git for option in ("--output", "--contents")),
-                  *(f"Read(/{h}/**)" for h in within.hidden)]
-        add = ["--add-dir", *map(str, within.read), "--disallowedTools", *denied]
-        allowed += [f"Bash(git -C {d} {sub}{rest})" for d in within.git for sub in GIT_READS for rest in ("", " *")]
-        allowed += [f"Bash({script} {run})" for script in stage.runs]
-    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT), "--",
-            "claude", "-p", "--model", stage.model, "--effort", stage.effort,
-            "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-            "--settings", '{"autoMemoryEnabled": false}', "--restricted", *add, "--allowedTools", *allowed,
-            "--tools", tools, "--permission-mode", "manual", "--permission-prompts", "none"]
+        needs += [("refuse", f"git -C {d} * {option}*") for d in within.git for option in ("--output", "--contents")]
+        needs += [("hides", h) for h in within.hidden]
+        needs += [("command", f"git -C {d} {sub}{rest}") for d in within.git for sub in GIT_READS for rest in ("", " *")]
+    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
+            "--model", stage.model, "--effort", stage.effort, "--subagents", stage.model, "--inherit", "nothing",
+            *(f"--{need}={value}" for need, value in needs)]
 
 
 def render(template: str, values: dict[str, str]) -> str:
@@ -774,8 +763,8 @@ class Args:
     """Files the run's later stages read as earlier reports, beside those in git history; no two may share a name."""
     data: Path = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "retro"
     """The retro's data directory, outside every git repo."""
-    projects: list[Path] = field(default_factory=retro_collect.profiles)
-    """Each Claude Code profile's directory of transcripts, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every `~/.claude*/projects`."""
+    homes: list[Path] = field(default_factory=recording_homes)
+    """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. The stages log in as the profile the environment names, whichever these are, so a retro of another profile's sessions is started with that profile in its environment too, as `workflow-retro` starts one."""
     after_merges: int = 0
     """Skip the run, exiting 3, unless it is due and not held, as above; due once its trunks took this many merges since the period's start. 0 runs it regardless."""
     resume: Path | None = None
@@ -789,5 +778,5 @@ class Args:
 if __name__ == "__main__":
     caps = " or ".join(f"{n} run{'s' * (n > 1)} in {'a day' if days == 1 else f'{days} days'}" for n, days in CAPS)
     args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, caps=caps, untold=UNTOLD))
-    run_retro(args.repo, args.data, args.projects, parse_time(args.since) if args.since else None, args.focus, args.seed,
+    run_retro(args.repo, args.data, args.homes, parse_time(args.since) if args.since else None, args.focus, args.seed,
               resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks)

@@ -6,7 +6,7 @@
 
 The seams are `narrate` and the coin, `critic.tossed`. `narrate` is entered over the worked example in `fixtures/` with notes for its next turn: the session directory and
 its transcript in, the record or the narrator's questions out. The model stands in at `model_call.answer`, the one call
-that reaches it; the last checks run that call against a `claude` on PATH. The oracle is
+that reaches it; the last checks run that call against a `claude` or an `agy` on PATH. The oracle is
 agent/tickets/a-narrator-writes-the-page-record.md, and the reader of the page (`session_page.read_turn`).
 """
 
@@ -501,10 +501,42 @@ def test_the_command_prints_the_record_or_the_questions_and_its_status_tells_whi
     assert (worked_example / "turns" / "05.md").exists() == (status == 0)
     assert {json.loads(line)["site"] for line in (where / "runs.jsonl").read_text().splitlines()} == {"narrator"}
     assert f"{NOTES.strip()}\n</notes>" in (where / "stdin").read_text()
-    assert narrator.INSTRUCTIONS.read_text() in (where / "argv").read_text().split("\0")
+    argv = (where / "argv").read_text().split("\0")
+    assert narrator.INSTRUCTIONS.read_text() in argv and argv[argv.index("--effort") + 1] == "low"
     if status == 1:
         assert ("overloaded" if answered is None else "Q8") in done.stderr
         assert str(narrator.INSTRUCTIONS) in done.stdout, "it says how to write the record by hand"
+
+
+ANSWER = model_call.answer  # the real one, which the autouse stub replaces
+# What each program a model runs on is, and what it prints of an answer.
+PRINTS = {
+    "claude-opus-5-6": ("claude", [RESULT | {"result": RECORD}]),
+    "gemini-4-neon": ("agy", [{"event": "init", "conversation_id": "c-1", "init": {"model": "gemini-4-neon"}},
+                              {"event": "result", "result": {"conversation_id": "c-1", "status": "SUCCESS", "response": RECORD}}]),
+}
+
+
+@pytest.mark.parametrize("site", ["narrator", "critic", "critic-report"])
+@pytest.mark.parametrize("model_named, program, events", [(m, *p) for m, p in PRINTS.items()], ids=PRINTS)
+def test_a_sites_model_is_the_one_line_that_names_it(
+    site: str, model_named: str, program: str, events: list[dict], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    where = tmp_path / "model"
+    where.mkdir()
+    (where / "events").write_text("".join(json.dumps(e) + "\n" for e in events))
+    (where / program).write_text(f"#!/usr/bin/env bash\nprintf '%s\\0' \"$@\" > {where}/argv\nprintf %s \"${{FORCE_PROMPT_CACHING_5M:-}}\" > {where}/cache\ncat > {where}/stdin\ncat {where}/events\n")
+    (where / program).chmod(0o755)
+    for name, value in {"PATH": f"{where}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path), "MODEL_RUNS_LOG": str(where / "runs.jsonl"),
+                        "XDG_STATE_HOME": str(where / "state")}.items():
+        monkeypatch.setenv(name, value)
+    assert site in model_call.MODELS
+    monkeypatch.setitem(model_call.MODELS, site, model_named)
+    assert ANSWER("You narrate.", "the page", site=site, effort="medium", timeout_s=60).strip() == RECORD
+    argv = (where / "argv").read_text().split("\0")
+    assert argv[argv.index("--model") + 1] == model_named and argv[argv.index("--effort") + 1] == "medium"
+    assert "the page" in (where / "stdin").read_text()
+    assert program != "claude" or (where / "cache").read_text() == "1", "the cache is written at the five-minute rate"
 
 
 def test_the_command_says_what_to_do_with_a_critics_answers(

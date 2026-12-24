@@ -1,10 +1,9 @@
 // lifelong-hypervisor#P4 at the session tools and wait, past the checks the registry's check rarely gets by: every directory a
 // tool is given exists and a session it names is often live, so each run reaches the programs it starts, which are
-// watched and never run, and the inbox socket it writes to.
+// watched and never run.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -19,22 +18,33 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-home-")));
 /** Directories a model could name, those tmux would read a format in among them. */
 const NAMED = ["repo with spaces; and $(x)", "x#(touch pwned)", "x##(y)", "a#{pane_id}"];
 for (const name of NAMED) mkdirSync(path.join(home, name));
-// Two live sessions, this process and its parent, one named as a model would and one as a hostile string, each in a
-// pane of its own with an inbox socket that counts the messages it takes.
-const socket = path.join(home, "inbox.sock");
-let delivered = 0;
-const inbox = createServer((c) => {
-	delivered++;
-	c.resume();
+// What mx's commands answer. `pick-model`: light work in a window goes to agy, a review waits, and the rest goes to Claude Code
+// on the account and the model asked for. `sessions`: two live sessions, one named as a model would and one as a hostile
+// string, each in a pane of its own, and command lines as mx/adapters writes them (its own checks hold those).
+const live = [["orch", 4242, "%5"], ["#(touch pwned)", 4243, "%6"]].map(([name, pid, pane]) => ({ harness: "claude", id: `id-${pid}`, name, state: "idle", cwd: home, pid, pane, background: false }));
+const valueOf = (args: string[], flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+const env = (args: string[]) => (valueOf(args, "--account") ? { CLAUDE_ACCOUNT: null, CLAUDE_CODE_OAUTH_TOKEN: null, CLAUDE_CONFIG_DIR: `/home/max/.claude-${valueOf(args, "--account")}` } : {});
+const sessions: Record<string, (args: string[], prompt: string) => unknown> = {
+	list: () => live,
+	open: (args, prompt) => {
+		const [model, effort] = [valueOf(args, "--model")!, valueOf(args, "--effort")!];
+		const argv = model.startsWith("gemini-") ? ["agy", "--model", model, "--effort", effort, "--prompt-interactive", prompt] : ["claude", "--permission-mode", "bypassPermissions", "--model", model, "--effort", effort, "--", prompt];
+		return { argv, held: "instructions", env: env(args), warning: "" };
+	},
+	"one-shot": (args) => ({ argv: ["/mx/model-runs", "run", "--site", "one-shot", "--model", valueOf(args, "--model"), "--effort", valueOf(args, "--effort"), "--inherit", "user", "--permissions", "auto"], held: "classifier", env: env(args), warning: "" }),
+};
+const pickModel = ([kind, ...args]: string[]) => {
+	const agy = kind === "light" && args.includes("window");
+	const run = agy ? { model: "gemini-4-neon", account: null } : { model: valueOf(args, "--model") ?? "claude-opus-5-6", account: valueOf(args, "--account") ?? null };
+	const waits = { model: null, wait: { hours: 3, until: "2099-01-01T03:00:00Z" } };
+	return { kind, why: "it fits", effort: "medium", subscription: "claude/personal", held: "classifier", wait: null, readings: {}, ...(kind === "review" ? waits : run) };
+};
+const effects = watchEffects(store, ({ program, args }, input) => {
+	if (path.basename(program) === "pick-model") return args[0] === "--plain" ? "claude/personal open: week 40% used" : JSON.stringify(pickModel(args));
+	return path.basename(program) === "sessions" && sessions[args[0]] ? JSON.stringify(sessions[args[0]](args, input)) : "";
 });
-await new Promise<void>((resolve) => inbox.listen(socket, resolve));
-mkdirSync(path.join(home, ".claude", "sessions"), { recursive: true });
-for (const [pid, name, pane] of [[process.pid, "orch", "%5"], [process.ppid, "#(touch pwned)", "%6"]] as const)
-	writeFileSync(path.join(home, ".claude", "sessions", `${pid}.json`), JSON.stringify({ pid, name, cwd: home, status: "idle", tmux: `agents:@1.${pane}`, messagingSocketPath: socket }));
-const effects = watchEffects(store);
 after(() => {
 	effects.stop();
-	inbox.close();
 	rmSync(store, { recursive: true, force: true });
 	rmSync(home, { recursive: true, force: true });
 });
@@ -45,35 +55,50 @@ const { inbox: inboxOf } = await import("../../src/inbox.ts");
 const work = background(inboxOf(store));
 
 const DIRS = fc.constantFrom("", "~", home, ...NAMED, ...NAMED.map((name) => `~/${name}`), ...NAMED.map((name) => path.join(home, name)));
-const SESSIONS = fc.oneof(HOSTILE, fc.constantFrom("orch", String(process.pid), "#(touch pwned)"));
+const SESSIONS = fc.oneof(HOSTILE, fc.constantFrom("orch", "4242", "#(touch pwned)"));
+const ACCOUNTS = fc.oneof(HOSTILE, { weight: 3, arbitrary: fc.constantFrom(undefined, "work") });
+const MODELS = fc.oneof(HOSTILE, { weight: 3, arbitrary: fc.constantFrom(undefined, "claude-opus-5-6") });
+/** How often each tool is run, so that enough of its runs get past its checks. */
+const RUNS = 600;
+const DRAINS = fc.oneof(HOSTILE, { weight: 3, arbitrary: fc.constantFrom(undefined, "claude/personal") });
 const JOBS = fc.oneof(HOSTILE, fc.constantFrom("api-build", "docs.build_2"));
 
-test("lifelong-hypervisor#P4: the session tools and wait run no shell, start nothing but tmux, job, and claude in auto mode, and write only the store", async () => {
+test("lifelong-hypervisor#P4: the session tools and wait run no shell, start nothing but tmux, job, mx's pick-model and sessions with fixed arguments, and the command line sessions answers unaltered, and write only the store", async () => {
 	const context = standIn({ cwd: home, hasUI: false });
-	let opened = 0;
+	const opened = { claude: 0, agy: 0 };
+	let waiting = 0;
 	let captured = 0;
 	let waited = 0;
+	let told = 0;
+	let delegated = 0;
 	for (const tool of [...sessionTools({ home, store }, work), waitTool(work)]) {
 		await fc.assert(
-			fc.asyncProperty(paramsFor(tool.parameters, HOSTILE, { dir: DIRS, session: SESSIONS, job: JOBS }), async (params) => {
+			fc.asyncProperty(paramsFor(tool.parameters, HOSTILE, { dir: DIRS, session: SESSIONS, job: JOBS, account: ACCOUNTS, model: MODELS, drain: DRAINS }), async (params) => {
 				const seen = await effects.during(async () => {
 					await execute(tool, params, context, 1000);
 					await work.stop();
 				});
 				assert.deepEqual(toolProblems(seen, store, strings(params)), [], `${tool.name} ${JSON.stringify(params)}`);
-				if (tool.name === "start_session" && seen.launches.some((l) => l.args[0] === "new-session" || l.args[0] === "new-window")) {
-					opened++;
-					assert.ok(seen.launches.some((l) => l.program === "tmux" && l.args.includes("claude")), "a window spawn opens runs claude");
+				if (tool.name === "start_session") {
+					const window = seen.launches.find((l) => l.args[0] === "new-session" || l.args[0] === "new-window");
+					const kind = seen.launches.find((l) => path.basename(l.program) === "pick-model")?.args[0];
+					if (window) opened[kind === "light" ? "agy" : "claude"]++;
+					if (window) assert.ok(window.args.includes(kind === "light" ? "agy" : "claude"), "a window spawn opens runs the session its model runs on");
+					if (kind === "review") waiting++;
+					assert.ok(!window || kind !== "review", "work that waits opens no window");
 				}
 				if (seen.launches.some((l) => l.args[0] === "capture-pane")) captured++;
+				if (seen.launches.some((l) => l.args[0] === "tell")) told++;
+				if (seen.launches.some((l) => path.basename(l.program) === "model-runs")) delegated++;
 				if (seen.launches.some((l) => l.program === "job" && l.args[0] === "wait")) waited++;
 			}),
-			{ numRuns: 200 },
+			{ numRuns: RUNS },
 		);
 	}
-	assert.ok(opened >= 20, `spawn opened a window in ${opened} runs of 200, too few to judge what it starts`);
-	assert.ok(captured >= 20, `look read a pane in ${captured} runs of 200, too few to judge what it runs`);
-	assert.ok(waited >= 20, `wait ran job wait in ${waited} runs of 200, too few to judge what it runs`);
-	assert.ok(delivered >= 20, `tell reached the inbox socket in ${delivered} runs of 200, too few to judge what it sends`);
+	assert.ok(opened.claude >= 20 && opened.agy >= 3 && waiting >= 3, `spawn opened ${opened.claude} windows on claude and ${opened.agy} on agy and waited ${waiting} times in ${RUNS} runs, too few to judge what it starts`);
+	assert.ok(captured >= 60, `look read a pane in ${captured} runs of ${RUNS}, too few to judge what it runs`);
+	assert.ok(waited >= 60, `wait ran job wait in ${waited} runs of ${RUNS}, too few to judge what it runs`);
+	assert.ok(told >= 60, `tell sent a message in ${told} runs of ${RUNS}, too few to judge how it sends one`);
+	assert.ok(delegated >= 40, `delegate ran a session in ${delegated} runs of ${RUNS}, too few to judge what it runs`);
 	assert.deepEqual(effects.stray, { launches: [], writes: [] });
 });

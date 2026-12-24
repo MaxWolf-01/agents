@@ -2,7 +2,7 @@
 every git work tree: `retro_run.py`'s collect stage. What it writes there:
 
 - `sessions/<id>.md`: a digest of every interactive session with an entry in the period, from
-  every Claude Code profile given, holding the period's days alone; in a repo retro, of those
+  every home given (`base_harness.recording_homes`), holding the period's days alone; in a repo retro, of those
   alone that worked in the repos its tracker plans (`Worked`). A digest keeps max's messages
   verbatim, pasted text clipped; every tool call's input, error and denial in full, and which calls
   the auto mode classifier allowed; the model's text; and the session page's turn records. It
@@ -22,9 +22,9 @@ every git work tree: `retro_run.py`'s collect stage. What it writes there:
 - `proposed.md` and `in-flight.md`, given an agent repo: its commit at collect time and the slugs
   of the tickets proposed, and of those in flight (open, claimed or review), at that commit, each
   as it stood in `proposed/<slug>.md` and `in-flight/<slug>.md`.
-- `permissions/<profile>/`, what a workflow retro reads beside them, for each profile: `rules.json`,
-  the permission rules and auto mode settings of the profile's own settings files; and
-  `auto-mode.json`, the effective auto mode config `claude auto-mode config` prints for it, or
+- `permissions/<profile>/`, what a workflow retro reads beside them, for each home whose base harness
+  says what its sessions may do unasked: `rules.json`, the permission rules and auto mode settings of
+  the profile's own settings files; and `auto-mode.json`, the effective auto mode config, or
   `auto-mode.failed` saying why there is none.
 - `touched.md`: the files the period's commits touched in the repos whose code the lens pass
   reads.
@@ -54,6 +54,8 @@ from typing import NamedTuple
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "session-page"))
 import session_page  # noqa: E402  what counts as the user's own message, as the session page reads it
+from base_harness import Session, permissions, read_transcript, recorded_sessions, title as kept_title  # noqa: E402
+from transcripts import flat  # noqa: E402
 import tracker  # noqa: E402  a ticket file and the repo list, as the tracker reads them
 
 SAMPLE_SIZE = 20
@@ -73,7 +75,7 @@ IN_FLIGHT = tuple(s for s in tracker.STATUSES if s not in ("proposed", "done")) 
 # ── what runs ────────────────────────────────────────────────────────────────
 
 
-def collect_sessions(since: datetime, until: datetime, run: Path, cache: Path, projects: list[Path],
+def collect_sessions(since: datetime, until: datetime, run: Path, cache: Path, homes: list[Path],
                      repos: list[Path], sample_seed: int | None = None, agent: Path | None = None,
                      worked: Worked | None = None) -> None:
     """The digests, the git records, the versions and the tickets, written into `run`: of every
@@ -81,7 +83,7 @@ def collect_sessions(since: datetime, until: datetime, run: Path, cache: Path, p
     def kept(d: Digest, first: datetime, last: datetime) -> bool:
         return worked is None or worked.by(d, first, last)
 
-    digests = interactive_digests(projects, cache, repos, min(since, until - SAMPLE_WINDOW[1]))
+    digests = interactive_digests(homes, cache, repos, min(since, until - SAMPLE_WINDOW[1]))
     period = [d for d in digests if d.end >= since and d.start <= until and kept(d, since, until)]
     ids = {d.sid for d in period}
     older = [d for d in digests if d.sid not in ids and until - SAMPLE_WINDOW[1] <= d.start <= until - SAMPLE_WINDOW[0]
@@ -197,44 +199,15 @@ def refuse_unless_git(repos: list[Path]) -> None:
 
 # ── permissions ──────────────────────────────────────────────────────────────
 
-SETTINGS = ("settings.json", "settings.local.json")  # a profile's own settings files
 
-
-def collect_permissions(run: Path, projects: list[Path]) -> None:
-    """`permissions/<profile>/` for each profile's directory of transcripts in `projects`."""
-    for root in projects:
-        profile = root.parent
-        out = run / "permissions" / profile.name.lstrip(".")
-        out.mkdir(parents=True, exist_ok=True)
-        settings = [profile / name for name in SETTINGS if (profile / name).is_file()]
-        (out / "rules.json").write_text(json.dumps({p.name: rules(p) for p in settings}, indent=1) + "\n")
-        for stale in ("auto-mode.json", "auto-mode.failed"):
-            (out / stale).unlink(missing_ok=True)
-        name, text = auto_mode(profile, run)
-        (out / name).write_text(text)
-
-
-def rules(settings: Path) -> dict:
-    """A settings file's permission rules and auto mode settings."""
-    try:
-        data = json.loads(settings.read_text())
-    except json.JSONDecodeError as e:
-        return {"unreadable": str(e)}
-    return {key: data[key] for key in ("permissions", "autoMode") if key in data}
-
-
-def auto_mode(profile: Path, cwd: Path) -> tuple[str, str]:
-    """The profile's effective auto mode config: the file to write, `auto-mode.json` or
-    `auto-mode.failed`, and what it holds."""
-    try:
-        # From a directory with no project settings, which the config would otherwise merge in.
-        done = subprocess.run(["claude", "auto-mode", "config"], capture_output=True, text=True, timeout=120,
-                              stdin=subprocess.DEVNULL, cwd=cwd, env={**os.environ, "CLAUDE_CONFIG_DIR": str(profile)})
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return "auto-mode.failed", f"claude auto-mode config failed: {e}\n"
-    if done.returncode != 0:
-        return "auto-mode.failed", f"claude auto-mode config exited {done.returncode}: {done.stderr.strip()}\n"
-    return "auto-mode.json", done.stdout
+def collect_permissions(run: Path, homes: list[Path]) -> None:
+    """`permissions/<profile>/` for each of `homes`, in place of what an earlier collect wrote there."""
+    for home in homes:
+        out = run / "permissions" / home.name.lstrip(".")
+        shutil.rmtree(out, ignore_errors=True)
+        for name, text in permissions(home, cwd=run).items():
+            out.mkdir(parents=True, exist_ok=True)
+            (out / name).write_text(text)
 
 
 # ── the tickets ──────────────────────────────────────────────────────────────
@@ -289,15 +262,10 @@ def planned(agent: Path) -> Plan:
 # ── which sessions ───────────────────────────────────────────────────────────
 
 
-def profiles() -> list[Path]:
-    """Every Claude Code profile's directory of transcripts under the home: `~/.claude*/projects`."""
-    return sorted(p for p in Path.home().glob(".claude*/projects") if p.is_dir())
-
-
-def interactive_digests(projects: list[Path], cache: Path, repos: list[Path], since: datetime) -> list[Digest]:
+def interactive_digests(homes: list[Path], cache: Path, repos: list[Path], since: datetime) -> list[Digest]:
     """The digest of every interactive session whose transcript was written to since `since`."""
-    transcripts = [t for t in find_transcripts(projects) if t.stat().st_mtime >= since.timestamp()]
-    return [d for d in digest_all(transcripts, cache, repos) if d.interactive and d.text]
+    recorded = [s for home in homes for s in recorded_sessions(home) if s.transcript.stat().st_mtime >= since.timestamp()]
+    return [d for d in digest_all(recorded, cache, repos) if d.interactive and d.text]
 
 
 @dataclass(frozen=True)
@@ -339,11 +307,6 @@ def worktrees(repo: Path) -> list[Path]:
     """The repo's main checkout and every worktree of it, resolved."""
     out = git(repo, "worktree", "list", "--porcelain")
     return [Path(line.split(" ", 1)[1]).resolve() for line in out.splitlines() if line.startswith("worktree ")]
-
-
-def find_transcripts(projects: list[Path]) -> list[Path]:
-    """Every session's transcript under the profiles' project directories."""
-    return [t for root in projects if root.is_dir() for t in sorted(root.glob("*/*.jsonl"))]
 
 
 def weighted_sample(digests: list[Digest], k: int, rng: random.Random) -> list[Digest]:
@@ -392,22 +355,22 @@ class Digest:
         return Digest(**{**d, "start": parse_time(d["start"]), "end": parse_time(d["end"])})
 
 
-def digest_all(transcripts: list[Path], cache: Path, repos: list[Path]) -> list[Digest]:
-    """Each transcript's digest, from the cache where its key still matches, else digested now
+def digest_all(recorded: list[Session], cache: Path, repos: list[Path]) -> list[Digest]:
+    """Each session's digest, from the cache where its key still matches, else digested now
     and cached."""
     cache.mkdir(parents=True, exist_ok=True)
     out, todo = [], []
-    for t in transcripts:
-        records = page_records(t, repos)
-        key = cache_key(t, records)
-        cached = cache / f"{t.parent.parent.parent.name}-{t.stem}.json"
+    for s in recorded:
+        records = page_records(s, repos)
+        key = cache_key(s.transcript, records)
+        cached = cache / f"{s.home.name}-{s.id}.json"
         if cached.exists() and (hit := json.loads(cached.read_text()))["key"] == key:
             out.append(Digest.from_json(hit["digest"]))
         else:
-            todo.append((t, records, key, cached))
+            todo.append((s, records, key, cached))
     pool = ProcessPoolExecutor(min(8, os.cpu_count() or 1)) if len(todo) > 4 else _Inline()
     try:
-        for (t, records, key, cached), d in zip(todo, pool.map(digest, [t for t, *_ in todo], [r for _, r, *_ in todo])):
+        for (_, _, key, cached), d in zip(todo, pool.map(digest, [s for s, *_ in todo], [r for _, r, *_ in todo])):
             if d is not None:
                 cache_digest(cached, key, d)
                 out.append(d)
@@ -440,13 +403,13 @@ def cache_key(transcript: Path, records: list[Path]) -> list:
     return [CACHE_FORMAT, *([str(p), p.stat().st_size, p.stat().st_mtime_ns] for p in (transcript, *records))]
 
 
-def page_records(transcript: Path, repos: list[Path]) -> list[Path]:
+def page_records(session: Session, repos: list[Path]) -> list[Path]:
     """The session page's records of a session: `session.md` and its turn records, where the
-    account whose `projects/` holds the transcript keeps them, else as committed in the agent repo
+    home the session is recorded in keeps them, else as committed in the agent repo
     of the project its working directory is in, else in that of any repo given."""
-    sid = transcript.stem
-    cwd = first_cwd(transcript)
-    candidates = [session_page.pages_directory(transcript.parents[2], sid)]
+    sid = session.id
+    cwd = first_cwd(session.transcript)
+    candidates = [session_page.pages_directory(session.home, sid)]
     if cwd and Path(cwd).is_dir() and (agent := session_page.agent_repo_at(Path(cwd))) is not None:
         candidates.append(agent / session_page.SESSIONS.name / sid)
     candidates += [r / "agent" / session_page.SESSIONS.name / sid for r in repos]
@@ -464,11 +427,11 @@ def first_cwd(transcript: Path) -> str:
     return ""
 
 
-def digest(transcript: Path, records: list[Path]) -> Digest | None:
+def digest(session: Session, records: list[Path]) -> Digest | None:
     """A session as the retro reads it: the user's messages, the model's text, every tool call's
     input, errors, denials and hook send-backs, each under its time, then the session page's
     records. None for a transcript with no timed entry."""
-    entries = session_page.read_transcript(transcript)
+    entries = read_transcript(session.transcript)
     times = [parse_time(e["timestamp"]) for e in entries if e.get("timestamp")]
     if not times:
         return None
@@ -528,13 +491,13 @@ def digest(transcript: Path, records: list[Path]) -> Digest | None:
             a = e.get("attachment", {})
             if a.get("type") == "hook_additional_context":
                 put(at, f"! HOOK → agent: {flatten(a.get('content'))}")
-            elif a.get("type") == "queued_command" and a.get("commandMode", "prompt") == "prompt" and (t := said(a.get("prompt"))):
+            elif a.get("type") == "queued_command" and a.get("commandMode", "prompt") == "prompt" and "peers" not in e and (t := said(a.get("prompt"))):
                 messages += 1
                 put(at, f"MAX (queued while the agent worked): {t}")
         elif kind == "user" and session_page.prompted(e):
             content = e.get("message", {}).get("content")
             for block in content if isinstance(content, list) else []:
-                if isinstance(block, dict) and block.get("type") == "tool_result" and classifier_allowed(e) \
+                if isinstance(block, dict) and block.get("type") == "tool_result" and e.get("classifier_allowed") \
                         and (i := called.get(block.get("tool_use_id", ""))) is not None:
                     name = calls[block["tool_use_id"]]
                     lines[i] = lines[i].replace(f"→ {name} ", f"→ {name} {CLASSIFIER_ALLOWED} ", 1)
@@ -545,9 +508,9 @@ def digest(transcript: Path, records: list[Path]) -> Digest | None:
                         put(at, f"! DENIED {name} ({e.get('toolDenialKind') or 'denial'}): {error}")
                     else:
                         put(at, f"! ERROR {name}: {error}")
-            if e.get("isCompactSummary") or e.get("origin", {}).get("kind", "human") != "human" or e.get("uuid") in local:
+            if e.get("isCompactSummary") or "peers" in e or e.get("origin", {}).get("kind", "human") != "human" or e.get("uuid") in local:
                 continue
-            text = session_page.flat(content)
+            text = flat(content)
             if text.lstrip().startswith("[Request interrupted"):
                 put(at, "MAX INTERRUPTED")
                 continue
@@ -563,27 +526,21 @@ def digest(transcript: Path, records: list[Path]) -> Digest | None:
 
     interactive = any(e.get("entrypoint") == "cli" for e in entries)
     cwd = next((e["cwd"] for e in entries if isinstance(e.get("cwd"), str) and e["cwd"]), "")
-    profile = transcript.parent.parent.parent.name
+    profile = session.home.name
     start, end = min(times), max(times)
-    head = [f"# session {transcript.stem}", f"title: {session_page.claude_title(entries) or '-'}",
-            f"project: {cwd or transcript.parent.name}", f"profile: {profile}",
+    head = [f"# session {session.id}", f"title: {kept_title(session.transcript, entries) or '-'}",
+            f"project: {cwd or '-'}", f"profile: {profile}",
             f"from {stamp(start)} to {stamp(end)}, {messages} messages of max's",
             f"models: {', '.join(models) or '-'}", f"claude code: {', '.join(versions) or '-'}"]
     page = [f"\n## Session page: {r.parent.name + '/' if r.parent.name == 'turns' else ''}{r.name}\n\n{r.read_text().strip()}"
             for r in records]
     text = "\n".join(head + lines + page) + "\n" if interactive else ""  # only interactive sessions are read
     starts = list(itertools.accumulate((len(line) + 1 for line in lines), initial=len("\n".join(head)) + 1))
-    return Digest(sid=transcript.stem, profile=profile, cwd=cwd, start=start, end=end, interactive=interactive,
+    return Digest(sid=session.id, profile=profile, cwd=cwd, start=start, end=end, interactive=interactive,
                   messages=messages, text=text,
                   versions=versions, models=models, days={d: starts[i] for d, i in headings.items()} if interactive else {},
                   page_at=starts[-1] - 1 if interactive else 0,
                   paths={day: sorted(named) for day, named in paths.items()} if interactive else {})
-
-
-def classifier_allowed(entry: dict) -> bool:
-    """Whether a tool result's entry says the auto mode classifier judged the call and let it run."""
-    decision = entry.get("permissionDecision")
-    return isinstance(decision, dict) and decision.get("decision") == "accept" and decision.get("reasonType") == "classifier"
 
 
 def named_paths(value: object) -> Iterable[str]:
@@ -596,8 +553,8 @@ def named_paths(value: object) -> Iterable[str]:
 
 def said(content: object) -> str:
     """A prompt of max's as the session page reads it, each pasted block clipped first; empty for
-    what Claude Code writes as the user."""
-    pasted = PASTED.sub(lambda m: m.group(1) + clip(m.group(2), PASTE_CLIP) + m.group(3), session_page.flat(content))
+    what the base harness writes as the user."""
+    pasted = PASTED.sub(lambda m: m.group(1) + clip(m.group(2), PASTE_CLIP) + m.group(3), flat(content))
     if not (text := session_page.message_text(pasted)):
         return ""
     images = sum(1 for b in content if isinstance(b, dict) and b.get("type") == "image") if isinstance(content, list) else 0
@@ -613,7 +570,7 @@ def clip(s: str, n: int) -> str:
 
 
 def flatten(content: object) -> str:
-    """Any content's text, a tool result's included, which `session_page.flat` leaves out."""
+    """Any content's text, a tool result's included, which `transcripts.flat` leaves out."""
     if isinstance(content, list):
         return "\n".join(flatten(c) for c in content)
     if isinstance(content, dict):

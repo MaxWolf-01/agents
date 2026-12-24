@@ -723,7 +723,7 @@ def test_served_from_the_agent_repo_every_link_on_the_demo_board_opens(tmp_path:
     review page, artefact and session page the board links has to answer there, and as a file
     beside the page."""
     demo = build_demo(tmp_path / "demo")
-    monkeypatch.setattr(board, "TRANSCRIPTS", demo.transcripts)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(demo.transcripts.parent))
     agent = demo.root.parent
     reading = board.read(demo.root, demo.repo, agent / "board.html")
     linked = to_files(hrefs(board.view(reading.tickets, reading.gh)))
@@ -1597,13 +1597,18 @@ def worked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
     write_transcript(written, HERE, str(repo), "Ledger imports")
     write_transcript(written, NAMED, str(tmp_path / "gone"), "Wave 1 of csv-import", "Mapping the Sparkasse export")
     write_transcript(written, NEW, str(repo), "")
-    monkeypatch.setattr(board, "TRANSCRIPTS", written)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(written.parent))
     put(repo / "agent" / "sessions" / HERE / "index.html", "<!doctype html>\n<title>Ledger imports</title>\n")
     return root, repo
 
 
 def append(path: Path, text: str) -> None:
     path.write_text(path.read_text() + text)
+
+
+def kept_under() -> Path:
+    """The profile the check's sessions are recorded in."""
+    return Path(os.environ["CLAUDE_CONFIG_DIR"])
 
 
 def sessions_in(row: board.Row) -> list[board.Worked]:
@@ -1678,7 +1683,7 @@ def test_a_session_carries_the_page_its_account_keeps_over_one_an_earlier_mx_lef
     transcripts the board reads, outside every checkout, so that one is linked; a session's page an
     earlier mx left in the agent repo is linked only where the account has none."""
     root, repo = worked
-    kept = board.TRANSCRIPTS.parent / "session-pages" / HERE / "index.html"
+    kept = kept_under() / "session-pages" / HERE / "index.html"
     put(kept, "<!doctype html>\n<title>Ledger imports</title>\n")
     pages = {s.id: s.page for s in ticket_sessions(root / "map-columns.md", repo)}
     assert pages == {HERE: kept, NAMED: None, NEW: None}
@@ -1700,7 +1705,7 @@ def test_a_session_that_moved_project_carries_the_page_it_wrote_in_the_later_one
     root, repo = worked
     later = repo.parent / "the budget"
     (later / "agent" / "tickets").mkdir(parents=True)
-    (written,) = board.TRANSCRIPTS.glob(f"*/{NEW}.jsonl")
+    (written,) = (kept_under() / "projects").glob(f"*/{NEW}.jsonl")
     append(written, json.dumps({"type": "user", "sessionId": NEW, "cwd": str(later)}) + "\n")
     put(later / "agent" / "sessions" / NEW / "index.html", "<!doctype html>\n")
     (moved,) = [s for s in ticket_sessions(root / "map-columns.md", repo) if s.id == NEW]
@@ -1714,7 +1719,7 @@ def test_a_session_in_a_worktree_carries_the_page_its_project_keeps_in_the_main_
     root, repo = worked
     worktree = repo.parent / "ledger-map-columns"
     demo_git(repo, "worktree", "add", "-q", str(worktree), "ticket/map-columns")
-    (written,) = board.TRANSCRIPTS.glob(f"*/{NEW}.jsonl")
+    (written,) = (kept_under() / "projects").glob(f"*/{NEW}.jsonl")
     append(written, json.dumps({"type": "user", "sessionId": NEW, "cwd": str(worktree)}) + "\n")
     put(repo / "agent" / "sessions" / NEW / "index.html", "<!doctype html>\n")
     (moved,) = [s for s in ticket_sessions(root / "map-columns.md", repo) if s.id == NEW]
@@ -1746,7 +1751,7 @@ def test_a_session_page_in_another_projects_agent_repo_is_not_linked(worked: tup
     root, repo = worked
     later = repo.parent / "the budget"
     (later / "agent" / "tickets").mkdir(parents=True)
-    (written,) = board.TRANSCRIPTS.glob(f"*/{NEW}.jsonl")
+    (written,) = (kept_under() / "projects").glob(f"*/{NEW}.jsonl")
     append(written, json.dumps({"type": "user", "sessionId": NEW, "cwd": str(later)}) + "\n")
     put(later / "agent" / "sessions" / NEW / "index.html", "<!doctype html>\n")
     (moved,) = [s for s in ticket_sessions(root / "map-columns.md", repo) if s.id == NEW]
@@ -1773,9 +1778,9 @@ def test_a_transcript_written_between_two_renders_is_read_by_the_second(worked: 
     root, repo = worked
     out = tmp_path / "board.html"
     assert "Back on this machine" not in [s.title for s in sessions_in(rows_read(root, repo, out)["map-columns"])]
-    write_transcript(board.TRANSCRIPTS, AWAY, str(repo), "Back on this machine")
-    with (board.TRANSCRIPTS / re.sub(r"[^A-Za-z0-9]", "-", str(repo)) / f"{AWAY}.jsonl").open("a") as still_writing:
-        still_writing.write('{"type": "assistant", "cwd": "' + str(repo) + '", "message": {"content": "half')
+    write_transcript((kept_under() / "projects"), AWAY, str(repo), "Back on this machine")
+    with ((kept_under() / "projects") / re.sub(r"[^A-Za-z0-9]", "-", str(repo)) / f"{AWAY}.jsonl").open("ab") as still_writing:
+        still_writing.write(f'{{"type": "assistant", "cwd": "{repo}", "message": {{"content": "half a "}}'.encode() + "ü".encode()[:1])
     assert "Back on this machine" in [s.title for s in sessions_in(rows_read(root, repo, out)["map-columns"])]
 
 
@@ -1822,7 +1827,7 @@ def test_a_resume_command_longer_than_a_button_shows_is_cut_where_every_other_on
     root, repo = worked
     deep = repo / ("one-mapping-per-bank-" * 6)
     deep.mkdir()
-    write_transcript(board.TRANSCRIPTS, HERE, str(deep), "Ledger imports")
+    write_transcript((kept_under() / "projects"), HERE, str(deep), "Ledger imports")
     (first, *_) = sessions_in(rows_read(root, repo, tmp_path / "board.html")["map-columns"])
     text, shown = first.resume.text, first.resume.shows
     assert str(deep) in text and len(text) > board.COPY_CAP, "the command has to run long for the cut to show"
@@ -1893,7 +1898,7 @@ def moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     written = tmp_path / "claude" / "projects"
     for sid, title in ((FILED, "Filing the csv tickets"), (GRILLED, "Grilling the csv import"), (LATER, "The header row")):
         write_transcript(written, sid, str(repo), title)
-    monkeypatch.setattr(board, "TRANSCRIPTS", written)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(written.parent))
     return root, repo
 
 
@@ -2811,6 +2816,7 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     skills = tmp_path / "skills"
     for name in ("tracker", "session-page", "show"):
         shutil.copytree(here.parent / name, skills / name, ignore=shutil.ignore_patterns("__pycache__", "corpus", "fixtures", "test_*"))
+    shutil.copytree(here.parents[1] / "adapters", tmp_path / "adapters", ignore=shutil.ignore_patterns("__pycache__", "fixtures", "test_*"))
     module = skills / "tracker" / "tracker.py"
     loaded = module.read_text()
 
@@ -3164,9 +3170,10 @@ def test_a_sibling_merged_into_the_parents_branch_blocks_nothing(tracker: Path, 
     )
 
 
-def test_every_session_listed_on_a_ticket_has_a_transcript_on_this_machine(demo: Demo) -> None:
+def test_every_session_listed_on_a_ticket_has_a_transcript_on_this_machine(transcribed: Demo) -> None:
+    demo = transcribed
     path = demo.root / "map-columns.md"
-    listed = ticket_sessions(path, demo.repo, demo.transcripts)
+    listed = ticket_sessions(path, demo.repo)
     assert {s.id for s in listed} <= set(demo.sessions)
     assert [s.id for s in listed] == [S1, S2], "the sessions that committed on it, oldest first; the worker S4 is on another host"
     assert [s.title for s in listed] == [demo.sessions[s.id]["title"] for s in listed]
@@ -3174,7 +3181,8 @@ def test_every_session_listed_on_a_ticket_has_a_transcript_on_this_machine(demo:
 
 
 def test_the_board_renders_with_no_transcripts_and_says_the_absence_once(demo: Demo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_with: Callable[..., Path]) -> None:
-    monkeypatch.setattr(board, "TRANSCRIPTS", tmp_path / "no-transcripts")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-transcripts"))
+    monkeypatch.setenv("HOME", str(tmp_path / "no-transcripts"))
     reading = board.read(demo.root, demo.repo, tmp_path / "board.html")
     assert sources(reading).count("transcripts") == 1
     assert not any(b.worked for t in reading.tickets for b in t.blocks), "no session is resumable without a transcript"

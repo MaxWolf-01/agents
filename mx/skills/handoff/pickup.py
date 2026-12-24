@@ -22,7 +22,6 @@ Examples:
     pickup.py /home/u/lamp/agent/handoffs/2026-10-06-ledger.md
 """
 
-import os
 import re
 import subprocess
 import sys
@@ -34,9 +33,10 @@ from typing import Annotated
 import tyro
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "session-page"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
+from base_harness import session_id, transcript_of  # noqa: E402
 from session_page import (  # noqa: E402
-    PAGE, PAGES, PREVIOUS, RecordError, account, left_alone, located, make_session_directory, read_session, transcript_of, write_page,
+    PAGE, PAGES, PREVIOUS, RecordError, account, left_alone, located, make_session_directory, read_session, write_page,
 )
 
 
@@ -68,7 +68,7 @@ def say(line: str) -> None:
 def link(text: str) -> str:
     """Write `previous` for this session where the handoff continues another one, render that
     session's page again, and say what came of it."""
-    own = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    own = session_id()
     before = continues(text)
     if not before:
         return "nothing: the handoff is no continuation, or names no session"
@@ -77,7 +77,7 @@ def link(text: str) -> str:
     if unread := left_alone():
         return f"nothing: a {unread} has no page"
     if not own:
-        return "nothing: no session id, so no session directory (run it inside a Claude Code session)"
+        return "nothing: no session id, so no session directory (run it inside a Claude Code or Antigravity session)"
     if (directory := make_session_directory(Path.cwd(), own)) is None:
         return f"nothing: {Path.cwd()} is in no project with an agent repo"
     if (directory / PREVIOUS).exists():
@@ -102,13 +102,13 @@ def continues(text: str) -> str:
 
 def render(directory: Path | None) -> str:
     """Render the page of the session whose directory is `directory` again, from its transcript
-    under Claude Code's projects directory, the one of the account the directory sits under, else
-    this session's, and say what came of that."""
+    in the account or base harness the directory sits under, else this session's, and say what came
+    of that."""
     if directory is None:
         return "no session directory with a page, so no page to link forward"
-    profile = directory.parents[1] if directory.parent.name == PAGES else account()
-    if (theirs := transcript_of(profile, directory.name)) is None:
-        return f"no transcript under {profile / 'projects'}: it links forward from its next render"
+    held = directory.parents[1] if directory.parent.name == PAGES else account()
+    if (theirs := transcript_of(held, directory.name)) is None:
+        return f"no transcript under {held}: it links forward from its next render"
     try:
         write_page(read_session(directory, theirs), datetime.now())
     except (RecordError, OSError) as e:

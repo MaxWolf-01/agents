@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
-"""Async UserPromptSubmit hook: a prompt that answers an item of the session's page renders the page
+"""Async hook: a prompt that answers an item of the session's page renders the page
 at once, so the item is among the answered ones while the turn that takes the answer still runs.
 
 It reads the hook JSON on stdin. The transcript may not hold the prompt yet, so the page is read as
@@ -18,29 +18,31 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
+
+from base_harness import home, read  # noqa: E402
+from transcripts import user_entry  # noqa: E402
 
 
 def main() -> None:
-    hook = json.load(sys.stdin)
-    if not re.search(r"^[QA]\d+:", hook.get("prompt", ""), re.M):
+    event = read(json.load(sys.stdin))
+    if event.from_session or not re.search(r"^[QA]\d+:", event.prompt, re.M):
         return  # before the imports below, which cost a third of a second on every prompt
     import session_log
     from live_hook import locked
-    from session_page import PAGE, RecordError, account, left_alone, pages_directory, read_session, said, write_page
+    from session_page import PAGE, RecordError, left_alone, pages_directory, read_session, said, write_page
 
-    directory = pages_directory(account(), hook["session_id"])
-    now = datetime.now(UTC)
-    prompt = {"type": "user", "timestamp": now.isoformat(), "message": {"role": "user", "content": hook["prompt"]}}
+    directory = pages_directory(home(), event.session)
+    prompt = user_entry(datetime.now(UTC).isoformat(), event.prompt)
     if left_alone() or not (directory / PAGE).is_file() or not said([prompt]):
         return
     with locked(directory):
         try:
-            write_page(read_session(directory, Path(hook["transcript_path"]), pending=(prompt,)), datetime.now())
+            write_page(read_session(directory, event.transcript, pending=(prompt,)), datetime.now())
         except RecordError as e:
-            session_log.log(hook["session_id"], answer="page left as it was", why=str(e))
+            session_log.log(event.session, answer="page left as it was", why=str(e))
             return
-    session_log.log(hook["session_id"], answer="page rendered")
+    session_log.log(event.session, answer="page rendered")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,127 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""List the agent sessions on this host, give one a message, and say how to start one, whatever base harness runs them.
+
+Every command that answers prints JSON.
+
+`list`, one object per session (`harness` is the adapter's directory under mx/adapters; a session in the background has
+no pid and no pane, and its state is in its base harness's own word):
+
+    [{"harness": "str", "id": "str", "name": "str", "state": "starting|busy|background|waiting|idle", "cwd": "str|null", "pid": "int|null", "pane": "%N|null", "background": "bool", "status": "object|null"}]
+
+`status` is what the session's status line last said of its context use and its plan's limits, in the shape
+`keep_status` in operation_status.py has; null where none has run, and for every session
+in the background.
+
+`open` and `one-shot`, how to start a session (`env` is what differs from the caller's environment, null for a variable
+to unset; `held` is what stops the session from an action nobody wants: its base harness's judge of each call, a list
+of what it may do, a host that has nothing to lose, or its instructions alone; `warning` says what may keep a session
+from its first message, and is empty where nothing does):
+
+    {"argv": ["str"], "held": "classifier|gate|isolated host|instructions", "env": {"str": "str|null"}, "warning": "str"}
+
+Examples:
+
+    sessions list --background | jq -r '.[] | select(.state == "idle") | .name'
+    echo "the migration is merged" | sessions tell --pid 4242 --sender hypervisor
+    echo "fix the board" | sessions open --name board-fix --dir ~/repos/agents --model gemini-4-neon --effort high
+    sessions one-shot --model opus --account work
+    sessions one-shot --model gemini-4-neon --writes /tmp/notes --command 'git log *' --command 'git show *'
+"""
+
+import dataclasses
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import tyro
+from tyro.extras import SubcommandApp
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import base_harness  # noqa: E402
+
+app = SubcommandApp()
+
+
+@app.command(name="list")
+def list_(background: bool = False) -> None:
+    """List the running sessions.
+
+    Args:
+        background: List those a base harness runs in the background too, which takes starting it.
+    """
+    live = base_harness.live_sessions()
+    rows = [{"harness": base_harness.harness_of(s), "id": s.id, "name": s.name, "state": s.state,
+             "cwd": s.cwd and str(s.cwd), "pid": s.pid, "pane": s.pane or None, "background": False, "status": s.status} for s in map(base_harness.placed, live)]
+    if background:
+        rows += [{"harness": harness, "id": s.id, "name": s.name, "state": s.state, "cwd": s.cwd and str(s.cwd),
+                  "pid": None, "pane": None, "background": True, "status": None} for harness, s in base_harness.background_sessions(live)]
+    print(json.dumps(rows))
+
+
+@app.command
+def tell(pid: int, sender: str) -> None:
+    """Give a running session the message on stdin.
+
+    Args:
+        pid: The session's process, as `list` gives it.
+        sender: Who the message is from, as the session reads it.
+    """
+    session = next((s for s in base_harness.live_sessions() if s.pid == pid), None)
+    if session is None:
+        sys.exit(f"no session runs as process {pid}")
+    try:
+        base_harness.send(session, sys.stdin.read(), sender)
+    except base_harness.Unreachable as why:
+        sys.exit(f"{session.name or session.id} cannot be messaged: {why}")
+
+
+@app.command(name="open")
+def open_(name: str, dir: Path, model: str = "", effort: str = "", account: str = "") -> None:
+    """Say how to start an interactive session whose first message is stdin.
+
+    Args:
+        name: What the session is called, on a base harness that names its sessions.
+        dir: The directory it will be started in.
+        model: The model, which decides the base harness; the default base harness on its own default if not given.
+        effort: The model's reasoning effort; the base harness's default if not given.
+        account: The account it runs on, by its name on the base harness; the environment's if not given.
+    """
+    answer(lambda: base_harness.interactive(name, dir, sys.stdin.read(), model, effort, account))
+
+
+@app.command(name="one-shot")
+def one_shot(model: str, effort: str = "", account: str = "", writes: Path | None = None,
+             command: tyro.conf.UseAppendAction[tuple[str, ...]] = ()) -> None:
+    """Say how to start a run that prints its answer to the prompt on its stdin and ends.
+
+    One that only its instructions would hold is refused. --writes and --command, given together, hold it to those and to
+    reading, and it then loads nothing of this machine's setup.
+
+    Args:
+        model: The model, which decides the base harness.
+        effort: The model's reasoning effort; the base harness's default if not given.
+        account: The account it runs on, as for `open`.
+        writes: The one directory it may write in.
+        command: A command it may run, one per flag, as `model-runs run --command` takes it.
+    """
+    answer(lambda: base_harness.one_shot(model, effort, account, str(writes or ""), command))
+
+
+def answer(opening: Callable[[], base_harness.Opening]) -> None:
+    try:
+        print(json.dumps(dataclasses.asdict(opening())))
+    except base_harness.Refused as why:
+        sys.exit(str(why))
+
+
+if __name__ == "__main__":
+    try:
+        app.cli(description=__doc__)
+    except subprocess.CalledProcessError as failed:
+        sys.exit(f"{' '.join(failed.cmd)} failed: {failed.stderr.strip()}")

@@ -29,6 +29,8 @@ mkdirSync(agent);
 mkdirSync(bin);
 // No hypervisor TUI runs, whatever this host's tmux holds.
 writeFileSync(path.join(bin, "tmux"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+// Nor is any quota read.
+writeFileSync(path.join(bin, "clawd"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 /** A stand-in for the command that starts the TUI: it writes the arguments after its first, one a line, to the file its first names. */
 const recorder = path.join(bin, "record");
 writeFileSync(recorder, `#!/bin/sh\nout=$1; shift; printf '%s\\n' "$@" >> "$out"\n`, { mode: 0o755 });
@@ -69,8 +71,8 @@ function answer(request: Request) {
 	if (f.name === "failing") return { status: 400, error: "the stand-in refuses" };
 	// max's turn, in flight when /explore arrives: in one he writes again, in the other it starts a session.
 	if (f.name === "called-off" && f.requests.length === 1) return { text: "noted", delay: 400 };
-	if (f.name === "busy" && f.requests.length === 1) return { tool: "start_session", input: { dir: "~", name: "x", prompt: "y" }, delay: 400 };
-	if (f.tool && !result) return { tool: f.tool, input: { dir: "~", name: "x", prompt: "y" } };
+	if (f.name === "busy" && f.requests.length === 1) return { tool: "start_session", input: { dir: "~", name: "x", prompt: "y", kind: "code" }, delay: 400 };
+	if (f.tool && !result) return { tool: f.tool, input: { dir: "~", name: "x", prompt: "y", kind: "code" } };
 	return { text: `finding ${f.requests.length}: ${result ? JSON.stringify(result.content) : "max reads papers on ALife"}`, delay: f.name === "interrupted" ? 400 : 0 };
 }
 

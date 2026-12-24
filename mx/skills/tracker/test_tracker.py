@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import textwrap
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stderr, redirect_stdout
@@ -1363,14 +1364,18 @@ def test_p2_no_script_under_the_plugin_parses_a_ticket_file_itself(repo: Path) -
     )
 
 
-def test_p7_no_file_a_worker_host_holds_reads_or_writes_a_ticket() -> None:
+def test_p7_no_file_a_worker_host_holds_reads_or_writes_a_ticket(tmp_path: Path) -> None:
     """`ticket-file-contract#P7` at the source: a worker is handed its ticket's context in its
     prompt, so nothing `dispatch` stages on a worker host invokes the one command that reads a
     ticket file, nor is that command among them. The tracker's commit hook travels too, as the
     worktree's guard against a ticket file committed there; it runs only a tracker the host has
     installed, and none is staged."""
-    staged = dispatch.STAGED
-    assert {"dispatch-ctl", "run-worker.sh", "worker-prompt.md"} <= {path.name for path in staged}, staged
+    listed = dispatch.staged_files(tmp_path)
+    with tarfile.open(tmp_path / "adapters.tar") as adapters:
+        adapters.extractall(tmp_path / "unpacked", filter="data")
+    staged = [*(path for path in listed if path.name != "adapters.tar"),
+              *(path for path in (tmp_path / "unpacked").rglob("*") if path.is_file())]
+    assert {"dispatch-ctl", "run-worker.sh", "worker-prompt.md", "claude_worker.sh", "agy_worker.sh"} <= {path.name for path in staged}, staged
     invokes = re.compile(r"\$\{?tracker\b|tracker\.py")
     holding = {path.name: invokes.findall(path.read_text()) for path in staged if path.name != "pre-commit"}
     assert not any(holding.values()), f"a reader of a ticket file on a worker host: {holding}"

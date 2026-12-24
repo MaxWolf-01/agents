@@ -1,0 +1,116 @@
+"""What a front end calls: a program that shows the sessions on this host, starts them and resumes them, on whatever base
+harness each runs.
+
+A transcript, and a home, is claimed by the adapter whose own it is, and is the default's where none claims it.
+What an adapter says of one is `Shows` (`operation_show.py`).
+Every read reports what it looked at (`looks.py`).
+"""
+
+import shlex
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import base_harness
+import looks
+from base_harness import Indexed, SessionState, Shows, claimed, for_model, implementing, session_homes
+
+__all__ = ["Indexed", "SessionState"]
+
+SHOWN = {adapter.name: adapter for adapter in implementing("show")}
+
+
+def default() -> Shows:
+    return next(iter(SHOWN.values()))
+
+
+def of(transcript: Path) -> Shows:
+    return claimed("show", lambda adapter: adapter.owns_transcript(transcript))
+
+
+def at(home: Path) -> Shows:
+    return claimed("show", lambda adapter: adapter.is_home(home))
+
+
+def running(model: str) -> Shows:
+    """The adapter a session on `model` is started with."""
+    return SHOWN.get(for_model(model), default())
+
+
+def homes() -> list[Path]:
+    """Every home on this host that is there."""
+    found = [home for _, home in session_homes()]
+    for home in found:
+        looks.looked(home)
+    return [home for home in found if home.is_dir()]
+
+
+def own_home(model: str = "") -> Path:
+    """The home a session on `model` gets where none is picked for it."""
+    return base_harness.running(model).home()
+
+
+def home_variables() -> list[str]:
+    """The environment variables that pick the home a session runs under."""
+    return [variable for adapter in SHOWN.values() for variable in adapter.HOME_VARIABLES]
+
+
+def homes_in(root: Path) -> list[Path]:
+    """The homes in a copy of a user's home directory."""
+    return [home for adapter in SHOWN.values() for home in adapter.homes_in(root)]
+
+
+def registered(home: Path) -> Iterator[base_harness.LiveSession]:
+    """Every registry entry in a home, a copied one's included, whose processes are another host's."""
+    return at(home).registered(home)
+
+
+def drop_ended(root: Path, runs: Callable[[int, str], bool]) -> None:
+    """Rid the copied homes in a directory of each registry entry whose process `runs` says does not: it is told the pid
+    and when the entry says that process began, empty where it does not say."""
+    for adapter in SHOWN.values():
+        for home in adapter.homes_in(root):
+            adapter.drop_ended(home, runs)
+
+
+def written(session: str) -> list[Path]:
+    """Every transcript of the session on this host, one per home and directory it ran in."""
+    return [path for home in homes() for path in at(home).written(home, session)]
+
+
+def newest(transcripts: list[Path]) -> Path:
+    """The transcript written last, of one session's: the one its resume continues."""
+    def when(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:  # deleted since it was found
+            return 0.0
+    return max(transcripts, key=when)
+
+
+def resume_line(session: str, transcripts: list[Path] | None = None) -> str:
+    """The command that picks the session up in the directory it ran in, for a person to paste; from anywhere where that
+    directory is gone, or no transcript of it is on this host. `transcripts` are the session's, where the caller has
+    found them already."""
+    if transcripts is None:
+        transcripts = written(session)
+    if not transcripts:
+        return base_harness.resume_command(session)
+    last = newest(transcripts)
+    cwd, _ = of(last).started_in(last)
+    command = of(last).resume_in_a_shell(session, of(last).home_of(last))
+    return f"cd {shlex.quote(cwd)} && {command}" if cwd and Path(cwd).is_dir() else command
+
+
+def restore_line(session: str, home: Path, cwd: str, released: str = "") -> str:
+    """The command that brings a session back where it ran, from a shell that may hold another account's variables. With
+    `released`, it does nothing once a file `<session><released>` is beside a transcript of the session."""
+    adapter = at(home)
+    guard = adapter.unreleased(session, home, released) if released else ""
+    return " && ".join(part for part in (f"cd {shlex.quote(cwd)}" if cwd else "", guard, adapter.resumed(session, home, {})) if part)
+
+
+def plugin_file(path: str) -> Path | None:
+    """A file of the newest mx plugin installed on this host, by its path in the plugin."""
+    found = [versioned for adapter in SHOWN.values() for versioned in adapter.plugin_file(path)]
+    return max(found, default=((), None))[1]
+

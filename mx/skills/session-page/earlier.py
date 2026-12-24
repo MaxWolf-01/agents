@@ -23,6 +23,7 @@ The prototype's `bands.py` scores a month of the sessions named, not of the tick
 """
 
 import functools
+import itertools
 import json
 import os
 import re
@@ -36,15 +37,19 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
+import front_end  # noqa: E402
+import session_log  # noqa: E402
+from base_harness import Session as Recorded, entries_from_the_start, live_sessions, own_homes, recorded_sessions, title as kept_title  # noqa: E402
 from narrator import cards_of  # noqa: E402
 from session_page import (  # noqa: E402
-    NOTES, PAGE, Question, RecordError, Session, account, claude_title, left_alone, local_commands, message_text, numbered, pages_directory,
+    NOTES, PAGE, Question, RecordError, Session, left_alone, local_commands, message_text, numbered, pages_directory,
     predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, tracker,
 )
 from session_plan import read_plan  # noqa: E402
 from stop_hook import hub_unit  # noqa: E402
+from transcripts import parsed  # noqa: E402
 
 MODEL_RUNS = Path(__file__).resolve().parent.parent / "model-runs" / "model-runs"
 PICKER, READER = "claude-haiku-5-5", "claude-sonnet-5-6"
@@ -57,7 +62,7 @@ LOGS = Path.home() / "logs" / "earlier-sessions"
 LEFT_OUT = (Path.home() / "work", Path("/tmp"))  # whose sessions stay out of the others': work's words, and tests'
 OFF = "MX_EARLIER_SESSIONS"
 
-# Claude Code's own commands, which open no matter.
+# A base harness's own commands, which open no matter.
 OWN = re.compile(r"/(clear|model|effort|doctor|plugin|config|login|status|resume|rename|compact|context|usage|fast|mcp|hooks|permissions|reload-\w+|exit|cost)(?![\w-])")
 NAMES = re.compile(r"^\W*(continue from|/mx:pickup)|handoffs?/\S+\.md|session-pages/[0-9a-f]|\bsession [0-9a-f]{6,}\b", re.I)
 SAY_NOTHING = frozenset("""the and for that this with you can are was not but have has had what how why when who which its it's just like also
@@ -177,8 +182,8 @@ def searched(shelf: Shelf, top: str, things: list[Thing]) -> Look:
 def ask(system: str, prompt: str, model: str) -> tuple[dict, float]:
     """The JSON object `model` answers with, and what the call cost in USD. Raises where it gave none."""
     done = subprocess.run(
-        [str(MODEL_RUNS), "run", "--site", "earlier-sessions", "--json", "--timeout", str(TIMEOUT_S), "--bare", "--",
-         "claude", "-p", "--no-session-persistence", "--model", model, "--effort", "low", "--system-prompt", system],
+        [str(MODEL_RUNS), "run", "--site", "earlier-sessions", "--json", "--timeout", str(TIMEOUT_S), "--model", model, "--effort", "low",
+         "--system-prompt", system, "--bare", "--unsaved"],
         input=prompt, capture_output=True, text=True, timeout=TIMEOUT_S + 5,
     )
     out = entry(done.stdout) or {}
@@ -266,7 +271,7 @@ def banded(found: tuple[Found, ...], sure: str, unsure: str) -> list[str]:
 class Earlier:
     """A session a person started, as one line tells it."""
 
-    transcript: Path
+    recorded: Recorded
     directory: Path  # its page's, which need not exist
     cwd: str
     opened: str  # what the user typed first
@@ -274,18 +279,23 @@ class Earlier:
 
     @property
     def id(self) -> str:
-        return self.transcript.stem
+        return self.recorded.id
+
+    @property
+    def transcript(self) -> Path:
+        return self.recorded.transcript
 
     @functools.cached_property
     def title(self) -> str:
-        return title_of(self.directory) or self.claudes_title or f"session {self.id[:8]}"
+        return title_of(self.directory) or self.kept_title or f"session {self.id[:8]}"
 
     @property
-    def claudes_title(self) -> str:
+    def kept_title(self) -> str:
+        """The one its base harness keeps."""
         with self.transcript.open("rb") as f:
             f.seek(max(0, self.transcript.stat().st_size - TAIL))
             tail = f.read().decode(errors="replace").splitlines()
-        return claude_title([e for line in tail if '-title"' in line and (e := entry(line))])
+        return kept_title(self.transcript, parsed(tail))
 
     def named_in(self, message: str, names: dict[str, str]) -> bool:
         """Whether the message names the session: by its title, its id or the start of it, or the short name it is open
@@ -331,49 +341,55 @@ class Earlier:
 
     @property
     def state(self) -> str:
-        return f"open as {name}" if (name := registered_names().get(self.id)) else "ended"
+        if name := registered_names().get(self.id):
+            return f"open as {name}"
+        return "open" if any(s.id == self.id for s in live_sessions()) else "ended"
 
     @property
     def way(self) -> str:
         """Where the session reads it, and where the user opens it."""
         if (page := self.directory / PAGE).is_file():
             return f"Page: {page}, its turns as markdown in {self.directory / 'turns'}; for the user: {hub_unit(self.id) or page.as_uri()}"
-        return f"It has no page; transcript: {self.transcript}; for the user: `claude --resume {self.id}` in {place(self.cwd)}"
+        return f"It has no page; transcript: {self.transcript}; for the user: `{self.recorded.resume}` in {place(self.cwd)}"
 
 
 def recent_sessions(but: str) -> list[Earlier]:
-    """Every session a person started that was active within WINDOW, short of `but`, the latest first."""
+    """Every session a person started that was active within WINDOW, short of `but`, the latest first: those of the
+    account this one runs on, and of every other base harness on this host."""
     since = datetime.now().astimezone() - WINDOW
     recent = []
-    for transcript in (account() / "projects").glob("*/*.jsonl"):
-        last = datetime.fromtimestamp(transcript.stat().st_mtime).astimezone()
-        if last < since or transcript.stem == but or not (opening := opening_of(transcript)) or left_out(opening[0]):
+    for s in itertools.chain.from_iterable(map(recorded_sessions, own_homes())):
+        last = datetime.fromtimestamp(s.transcript.stat().st_mtime).astimezone()
+        if last < since or s.id == but:
             continue
-        recent.append(Earlier(transcript, pages_directory(account(), transcript.stem), *opening, last))
+        try:
+            opening = opening_of(s.transcript)
+        except Exception as e:  # one session, or one base harness's change of format, keeps no other from being found
+            session_log.log(s.id, look="left out", why=repr(e)[:500])
+            continue
+        if opening and not left_out(opening[0]):
+            recent.append(Earlier(s, pages_directory(s.home, s.id), *opening, last))
     return sorted(recent, key=lambda s: s.last, reverse=True)
 
 
-def left_out(cwd: str) -> bool:
+def left_out(cwd: str | Path) -> bool:
     return any(Path(cwd).is_relative_to(place) for place in LEFT_OUT)
 
 
 def opening_of(transcript: Path) -> tuple[str, str] | None:
-    """Where the session started and what the user typed first in it, past the commands Claude Code runs itself; None
+    """Where the session started and what the user typed first in it, past the base harness's own commands; None
     where a program started it or the user typed nothing."""
-    cwd, typed = "", None
-    with transcript.open(errors="replace") as f:
-        for text in f:
-            if not (e := entry(text)):
-                continue
-            if str(e.get("entrypoint", "")).startswith("sdk"):
-                return None
-            cwd = cwd or str(e.get("cwd") or "")
-            if typed and e.get("type") in ("user", "assistant", "system"):  # the entry after a command says who ran it
-                if typed["uuid"] not in local_commands([e]):
-                    break
-                typed = None
-            if not typed and any(not OWN.match(t) for _, t in said([e])):
-                typed = e
+    cwd, by_a_person = front_end.of(transcript).started_in(transcript)
+    if not by_a_person:
+        return None
+    typed = None
+    for e in entries_from_the_start(transcript):
+        if typed and e.get("type") in ("user", "assistant", "system"):  # the entry after a command says who ran it
+            if typed.get("uuid") not in local_commands([e]):
+                break
+            typed = None
+        if not typed and any(not OWN.match(t) for _, t in said([e])):
+            typed = e
     return (cwd, said([typed])[0][1]) if typed else None
 
 

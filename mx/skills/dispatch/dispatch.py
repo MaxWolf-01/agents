@@ -87,6 +87,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -112,8 +113,7 @@ MODEL_RUNS = SKILL.parent / "model-runs" / "model-runs"
 MQ = SKILL.parent / "mq" / "mq.py"
 CONFLICT, RED = 3, 4  # mq's exits for a branch that does not merge, and for a check that failed
 CTL = SKILL / "dispatch-ctl"
-# What `stage` copies to a host's scratch dir: no reader of a ticket file among them.
-STAGED = (CTL, SKILL / "run-worker.sh", SKILL / "worker-prompt.md", MODEL_RUNS, SKILL.parent / "tracker" / "pre-commit")
+ADAPTERS = SKILL.parents[1] / "adapters"
 # This machine, as the run record and the placer name a host. Commands for it run here rather than
 # over ssh, and its ticket branches are cut from the checkouts here rather than pushed to bare repos.
 SELF = f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
@@ -286,6 +286,8 @@ def ctl(args: list[str], clock: Clock) -> int:
     if slugged and len(args) < 2:
         raise Died(f"{sub} takes a ticket's slug")
     name = args[1] if slugged else ""
+    if sub in ("spawn", "resume") and (len(args) < 3 or not args[2] or args[2].startswith("-")):
+        raise Died(f"{sub} takes the model right after the slug: dispatch ctl {sub} {name} <model>")
     here = locate()
     if sub in ("spawn", "resume"):
         # Refused here, as the host reads no ticket.
@@ -396,11 +398,14 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, runn
     message = here.prompts / f"prompt-{name}.md"
     if not message.is_file():
         raise Died(f"no message for {name} here; write one: dispatch prompt {name} < <file>")
+    env = [f"DISPATCH_HARNESS={harness_of(args[2])}"]
+    if sub == "resume":
+        # The one no model names, which a run recorded without its base harness ran on.
+        env.append(f"DISPATCH_DEFAULT_HARNESS={harness_of('')}")
     files = compose_round(here, sub, name, message, listed_prompt)
     if files is None:
         raise Died(f"could not assemble {name}'s prompt; `tracker context {name}` says why")
     copy_to(host, scratch, files)
-    env = []
     if runner:
         # Copied as runner-<slug>, so it can replace no scratch-dir file (the manifest, say) and no
         # other ticket's runner; dispatch-ctl gets the name and finds it beside itself.
@@ -414,6 +419,11 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, runn
     rounds = here.prompts / "round"
     (rounds / f"ticket-{name}.next").replace(rounds / f"ticket-{name}.md")
     return 0
+
+
+def harness_of(model: str) -> str:
+    """The base harness <model> runs on."""
+    return subprocess.run([str(ADAPTERS / "runs-on"), model], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
 
 
 def forward(here: Here, host: str, args: list[str], env: Sequence[str] = ()) -> int:
@@ -868,14 +878,32 @@ def copy_to(host: str, into: str, files: Sequence[Path | str]) -> None:
         raise Died(f"copying {', '.join(os.path.basename(one) for one in names)} to {host}:{into} failed")
 
 
+def staged_files(aside: Path) -> list[Path]:
+    """What `stage` copies to a host's scratch dir, no reader of a ticket file among them. The base
+    harnesses' adapters go as an archive in <aside>, whose bytes depend on their contents alone, as
+    `stage` digests them into the stamp."""
+    def plain(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        name = os.path.basename(member.name)
+        if name in ("__pycache__", "fixtures") or name.startswith("test_"):
+            return None
+        mode = 0o755 if member.isdir() or member.mode & 0o100 else 0o644
+        return member.replace(mtime=0, mode=mode, uid=0, gid=0, uname="", gname="", deep=False)
+
+    # dereference: a checkout may link them in.
+    with tarfile.open(aside / "adapters.tar", "w", dereference=True) as archive:
+        archive.add(ADAPTERS, "adapters", filter=plain)
+    return [CTL, SKILL / "run-worker.sh", SKILL / "worker-prompt.md", MODEL_RUNS, SKILL.parent / "tracker" / "pre-commit",
+            aside / "adapters.tar"]
+
+
 def stage(here: Here, host: str, setup: str) -> None:
     """The git remotes here, then dispatch-ctl and what it runs copied to the host's scratch dir and
     `dispatch-ctl init`, skipped where its `stamp`, their digest, already matches. <setup> is staged
     as `setup`, which every later spawn there runs until another --setup-cmd."""
     scratch = scratch_dir(here, host)
-    stamp = hashlib.sha256(b"".join(one.read_bytes() for one in STAGED)).hexdigest()
     with tempfile.TemporaryDirectory() as aside:
-        staged: list[Path | str] = [*STAGED]
+        staged = staged_files(Path(aside))
+        stamp = hashlib.sha256(b"".join(one.read_bytes() for one in staged)).hexdigest()
         if setup:
             (Path(aside) / "setup").write_text(f"{setup}\n")
             staged.append(Path(aside) / "setup")

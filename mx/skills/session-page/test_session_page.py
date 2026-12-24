@@ -23,8 +23,10 @@ test_reading.py checks.
 import base64
 import html
 import json
+import os
 import re
 import shutil
+import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -33,11 +35,12 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings, strategies as st
 
+import session_page
 from session_checks import (
-    DRAWN, SESSION, TURN_ANCHOR, anchors, answered_rows, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
+    ACCOUNT_VARIABLE, DRAWN, SESSION, TURN_ANCHOR, anchors, answered_rows, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
-    ACCOUNT_VARIABLE, AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
+    AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
     chat_path, RecordError, chat_record, inline, note_account, pages_directory, read_session, render_session, said, write_page, writes,
 )
 
@@ -829,7 +832,7 @@ POOL: dict[str, Callable[[Path, Path], str | None]] = {
 
 
 def register(registry: Path, pid: int, session: str, name: str, updated: int) -> None:
-    """An entry in Claude Code's session registry, in the shape a running process writes it."""
+    """An entry in Claude Code's session registry, in the shape a running process writes it, `pid` one that runs."""
     (registry / f"{pid}.json").write_text(json.dumps(
         {"pid": pid, "sessionId": session, "name": name, "nameSource": "derived", "updatedAt": updated}))
 
@@ -839,6 +842,17 @@ def test_the_session_id_copies_whole_from_the_meta_line(worked_example: Path, tr
     a button that copies the full id."""
     button = elements(render_session(worked_example, transcript, now=NOW), "session-id")["session-id"]
     assert f'data-copy="{SESSION}"' in button and button.endswith(f">{SESSION[:8]}</button>")
+
+
+@pytest.mark.parametrize("origin, named", [("", SESSION), ("b52e7d10-9a3c-4f68-8e17-3c9b2a5d4e81",) * 2], ids=["in a session", "in a subagent"])
+def test_a_page_made_here_names_the_session_its_reader_resumes_and_the_command_that_does(
+    origin: str, named: str, registry: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
+    monkeypatch.setenv("MX_ORIGIN_SESSION", origin)
+    monkeypatch.setattr(sys, "argv", ["session-page", "--resume"])
+    session_page.main()
+    assert capsys.readouterr().out == f"{named}\nclaude --resume {named}\n"
 
 
 # Each is a session directory, the account whatever started the session exported ($CLAUDE_ACCOUNT),
@@ -902,11 +916,11 @@ def test_the_short_name_shows_in_the_bar_where_the_registry_has_the_session(
     last names it, in the bar."""
     name = lambda: view_of(worked_example, transcript).session.name
     assert name() == ""
-    register(registry, 101, "11111111-2222-3333-4444-555555555555", "agents-12", updated=3)
+    register(registry, 1, "11111111-2222-3333-4444-555555555555", "agents-12", updated=3)
     (registry / "102.json").write_text('{"sessionId": ')
     assert name() == ""
-    register(registry, 103, SESSION, "agents-9", updated=1)
-    register(registry, 104, SESSION, "agents-10", updated=2)
+    register(registry, os.getppid(), SESSION, "agents-9", updated=1)
+    register(registry, os.getpid(), SESSION, "agents-10", updated=2)
     assert name() == "agents-10"
     shown = elements(render_session(worked_example, transcript, now=NOW), "session-name")
     assert text_of(shown["session-name"]) == "agents-10", "the page shows the name the view holds"

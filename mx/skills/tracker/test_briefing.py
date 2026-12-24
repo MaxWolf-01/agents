@@ -29,7 +29,7 @@ import pytest
 from hypothesis import given, strategies as st
 
 import briefing
-from briefing import (CADENCE, DENIED, EFFORT, IDLE, MODEL, PING_CAP, QUIET, TOOLS, UNCHANGED, Briefing, cache_path,
+from briefing import (CADENCE, EFFORT, IDLE, MODEL, PING_CAP, QUIET, UNCHANGED, Briefing, cache_path,
                       on_change, ping)
 
 START = datetime.fromisoformat("2026-09-21T09:00:00+02:00")
@@ -170,7 +170,8 @@ def test_a_ping_the_session_answers_unchanged_keeps_the_briefing_and_spends_a_pi
     assert (said.session, said.last_activity, said.pings) == ("def-456", now, 4)
     run = claude.read_text()
     assert f"--resume {cached.session}" in run, "the ping started a session of its own instead of resuming"
-    assert f"--allowedTools {TOOLS}" in run and f"--disallowedTools {DENIED}" in run, "the unattended run could write"
+    assert ("--tools Read,Grep,Glob,Bash --permission-mode manual "
+            "--allowedTools Read Grep Glob Bash(git log:*) Bash(git show:*) Bash(git diff:*) --verbose") in run, "the unattended run could write"
     # `unattended-launch`: the ruling of 2026-09-26, that the briefing gets none of the machine's
     # settings, CLAUDE.md, output style, hooks, MCP servers, skills or memory. The stub records its
     # arguments joined by spaces, so the empty value of --setting-sources is the doubled space.

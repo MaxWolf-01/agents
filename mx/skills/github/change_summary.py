@@ -5,7 +5,7 @@
 # ///
 """Write one paragraph describing a set of changes, from a unified diff on stdin.
 
-A model reads the diff and nothing else, and says in one plain-English paragraph what behaviour changes and why it matters. It runs `claude -p` in an empty directory with no user settings, plugins, hooks, MCP servers, tools, slash commands or session file. Its prose rules are the rules tagged `artifact` or `both` in writing-for-humans/CATALOGUE.md, read from the plugin at run time.
+A model reads the diff and nothing else, and says in one plain-English paragraph what behaviour changes and why it matters. It runs in an empty directory with no settings, plugins, hooks, MCP servers, tools or slash commands. Its prose rules are the rules tagged `artifact` or `both` in writing-for-humans/CATALOGUE.md, read from the plugin at run time.
 
 The paragraph goes to stdout. When it runs past 150 words the model is asked once more. An empty diff, a failed model call, or a paragraph still past 150 words after that exits 1, with the reason, and the paragraph, on stderr.
 
@@ -71,22 +71,19 @@ def artifact_rules(catalogue: str) -> str:
 
 
 def ask(model: str, effort: str, system: str, prompt: str, model_runs: Path = MODEL_RUNS, timeout: float = 630) -> str:
-    """One bare `claude -p` call through `model-runs`, which runs it from the site's own empty directory."""
+    """One bare model call through `model-runs`, which runs it from the site's own empty directory."""
     try:
         proc = subprocess.run(
-            [str(model_runs), "run", "--site", "change-summary", "--timeout", "600", "--bare", "--",
-             "claude", "-p", "--model", model, "--effort", effort, "--system-prompt", system],
+            [str(model_runs), "run", "--site", "change-summary", "--timeout", "600", "--model", model, "--effort", effort,
+             "--system-prompt", system, "--bare", "--apart", "--short-cache"],  # one call, so nothing reads its cache later
             input=prompt, capture_output=True, text=True, timeout=timeout,
-            # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the cache at the
-            # 5-minute rate, 1.25x input instead of the 1-hour 2x; one call, so nothing reads it later.
-            env={**os.environ, "CLAUDECODE": "", "FORCE_PROMPT_CACHING_5M": "1"},
         )
     except subprocess.TimeoutExpired as e:
-        raise Failure(f"claude did not run: {e}") from e
+        raise Failure(f"the model did not run: {e}") from e
     if proc.returncode != 0:
-        raise Failure(f"claude exited {proc.returncode}: {(proc.stderr.strip() or proc.stdout.strip())[-500:]}")
+        raise Failure(f"the model exited {proc.returncode}: {(proc.stderr.strip() or proc.stdout.strip())[-500:]}")
     if not proc.stdout.strip():
-        raise Failure("claude answered with no paragraph")
+        raise Failure("the model answered with no paragraph")
     return proc.stdout.strip()
 
 

@@ -393,6 +393,7 @@ def own_copy(tmp_path: Path) -> Path:
     """The hook at a path uv has no environment for, as on the first session to end on a new mx version."""
     skills = tmp_path / "mx-version" / "skills"
     shutil.copytree(Path(__file__).parents[1], skills, ignore=shutil.ignore_patterns("__pycache__", "fixtures", "node_modules"))
+    shutil.copytree(Path(__file__).parents[2] / "adapters", skills.parent / "adapters", ignore=shutil.ignore_patterns("__pycache__", "fixtures"))
     return skills / "session-page" / "end_hook.py"
 
 

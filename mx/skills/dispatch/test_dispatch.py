@@ -36,6 +36,7 @@ import selectors
 import shutil
 import signal
 import subprocess
+import tarfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -254,12 +255,14 @@ def project(repo: Path, awaited: Callable[..., None]) -> Iterator[Path]:
     if server:
         panes = subprocess.run(["tmux", "-S", str(socket), "list-panes", "-a", "-F", "#{pane_pid}"],
                                capture_output=True, text=True).stdout.split()
+        # A pane's shell leads a session of its own.
+        # It and what it runs, a job's runner say, end on the hangup their server's end sends, after the server.
+        held = subprocess.run(["ps", "-o", "pid=", "-s", ",".join(panes)], capture_output=True, text=True).stdout.split()
         alive = os.pidfd_open(int(server))
-        # A pane's shell ends on the hangup its server's end sends it, after the server.
         ending = [alive]
-        for pane in panes:
+        for pid in held:
             with contextlib.suppress(ProcessLookupError):
-                ending.append(os.pidfd_open(int(pane)))
+                ending.append(os.pidfd_open(int(pid)))
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
         waiting, deadline = list(ending), time.monotonic() + 10
         while waiting and (ended := select.select(waiting, [], [], max(0, deadline - time.monotonic()))[0]):
@@ -434,25 +437,52 @@ def runner(tmp_path: Path) -> Path:
     return state
 
 
-def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1", model: str = "opus",
-               cwd: Path | None = None, **env: str | None) -> subprocess.CompletedProcess:
+# The model a check's worker runs on, per base harness; the runner reads its harness off
+# DISPATCH_HARNESS, as dispatch-ctl hands it over.
+MODELS = {"claude": "opus", "agy": "gemini-4-neon"}
+
+# agy as a worker's attempt meets it: the check's stub runs first, on the command line and the
+# stream-json message model-runs writes to stdin, and an attempt it let through ends as agy 1.5.29
+# ends a turn, its conversation the one --conversation named, else `conv-new`.
+AGY = """#!/bin/sh
+case $1 in --version) echo 1.5.29; exit 0 ;; login) exit 0 ;; esac
+conv=conv-new prev=
+for a; do [ "$prev" = --conversation ] && conv=$a; prev=$a; done
+"STUB" "$@" || exit $?
+printf '%s\\n' '{"event": "init", "conversation_id": "'$conv'", "init": {"model": "gemini-4-neon-high"}}' \\
+    '{"event": "step_update", "step_update": {"conversation_id": "'$conv'", "step_index": 1, "step_type": "agent_response", "usage": {"input_tokens": 3, "output_tokens": 2, "cache_read_tokens": 0}}}' \\
+    '{"event": "result", "result": {"conversation_id": "'$conv'", "status": "SUCCESS", "response": "done"}}'
+"""
+
+
+def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1", model: str = "",
+               cwd: Path | None = None, harness: str = "claude", **env: str | None) -> subprocess.CompletedProcess:
     """The runner `runner` staged, started on its message as a spawn starts it, for warm-preset, with
-    `args` after the run id. `claude` is the stub put first on PATH, FAKE_CLAUDE recording to
-    `bin/claude.calls` unless given. HOME is the check's temp dir, DISPATCH_PLUGIN_DIR a fresh mx
-    install and DISPATCH_EFFORT unset, unless `env` says otherwise; a None in it unsets the variable."""
+    `args` after the run id, on `harness`. `claude` is the stub put first on PATH as that harness's
+    program, FAKE_CLAUDE recording to `bin/<harness>.calls` unless given. HOME is the check's temp
+    dir, DISPATCH_PLUGIN_DIR a fresh mx install and DISPATCH_EFFORT unset, and an agy worker's
+    host is an isolated one with the permission mode that gives, unless `env` says otherwise; a None in it
+    unsets the variable."""
     tmp_path = state.parent
     bin_dir = tmp_path / "bin"
-    (bin_dir / "claude-stub").write_text(claude or FAKE_CLAUDE.replace("CALLS", str(bin_dir / "claude.calls")))
-    (bin_dir / "claude-stub").chmod(0o755)
+    stub = bin_dir / f"{harness}-stub"
+    stub.write_text(claude or FAKE_CLAUDE.replace("CALLS", str(bin_dir / f"{harness}.calls")))
+    stub.chmod(0o755)
     # A model run that exits 0 has ended its turn, which a real claude reports as a result event;
     # without one, model-runs takes the run for one that never answered.
-    (bin_dir / "claude").write_text(
-        f'#!/bin/sh\n"{bin_dir / "claude-stub"}" "$@" || exit $?\n'
+    (bin_dir / harness).write_text(AGY.replace("STUB", str(stub)) if harness == "agy" else
+        f'#!/bin/sh\n"{stub}" "$@" || exit $?\n'
         'case " $* " in *" -p "*) echo \'{"type": "result", "subtype": "success"}\' ;; esac\n')
-    (bin_dir / "claude").chmod(0o755)
-    environ = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path)}
+    (bin_dir / harness).chmod(0o755)
+    environ = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path),
+               "DISPATCH_HARNESS": harness}
     environ.pop("DISPATCH_EFFORT", None)  # whatever the shell running these checks carries
+    environ.pop("DISPATCH_PERMISSION_MODE", None)
+    if harness == "agy":
+        environ["DISPATCH_PERMISSION_MODE"] = "skip"
+        (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
     environ.pop("TMUX", None)  # the server of the pane pytest runs in, where the runner would signal its start
+    environ["TMUX_TMPDIR"] = str(tmp_path)  # a worker's own may be one the namespace the checks run in lacks
     if "DISPATCH_PLUGIN_DIR" not in env:
         environ["DISPATCH_PLUGIN_DIR"] = str(mx(tmp_path))
     for key, value in env.items():
@@ -461,7 +491,7 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
         else:
             environ[key] = value
     return subprocess.run(
-        ["bash", str(state / "run-worker.sh"), str(tmp_path / "message.md"), "warm-preset", model, run_id, *args],
+        ["bash", str(state / "run-worker.sh"), str(tmp_path / "message.md"), "warm-preset", model or MODELS[harness], run_id, *args],
         cwd=cwd or tmp_path, capture_output=True, text=True, timeout=120, env=environ)
 
 
@@ -483,24 +513,26 @@ def skill_copy(toy: Path) -> Path:
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
     (skill / "dispatch" / "run-worker.sh").write_text(RUNNER)
+    if not (toy.parent / "adapters").exists():
+        (toy.parent / "adapters").symlink_to(SKILL.resolve().parents[1] / "adapters")
     return skill / "dispatch" / "dispatch.py"
 
 
 def spawn(toy: Path, staged: Path, slug: str, message: str, host: str | None = HERE,
           env: dict[str, str] | None = None, cwd: Path | None = None, ctl_args: Sequence[str] = (),
-          spawn_args: Sequence[str] = ()) -> subprocess.CompletedProcess:
+          spawn_args: Sequence[str] = (), model: str = "sonnet") -> subprocess.CompletedProcess:
     """`dispatch ctl ... spawn` on `message`; with no `host` the spawn is placed. `ctl_args` go
     before the subcommand, `spawn_args` after its model."""
     env = env or environment(toy)
     subprocess.run([str(staged), "prompt", slug], cwd=toy, input=message, text=True, check=True, env=env)
     where = ["--host", host] if host else []
-    return subprocess.run([str(staged), "ctl", *where, *ctl_args, "--setup-cmd", "true", "spawn", slug, "sonnet",
+    return subprocess.run([str(staged), "ctl", *where, *ctl_args, "--setup-cmd", "true", "spawn", slug, model,
                            *spawn_args], cwd=cwd or toy, capture_output=True, text=True, env=env, timeout=180)
 
 
 def fake_remote(toy: Path, **extra: str) -> tuple[Path, dict[str, str]]:
-    """A remote host `agent@far` behind the fake ssh and scp, with a `claude` whose plugin update
-    fails as a host's may: its home, and the environment a command reaches it in."""
+    """A remote host `agent@far` behind the fake ssh and scp, with a `claude` that
+    fails whatever it is asked: its home, and the environment a command reaches it in."""
     remote = toy.parent / "remote"
     remote.mkdir()
     fakes = toy.parent / "fakes"
@@ -610,7 +642,10 @@ def test_a_resume_stages_a_host_another_plugin_version_staged(toy: Path, staged:
     run(toy, "claim", "warm-preset")
     assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
     scratch = waited(toy).parent
-    (scratch / "stamp").write_text("an older version's\n")
+    adapters = toy.parent / "adapters"
+    adapters.unlink()
+    shutil.copytree(SKILL.resolve().parents[1] / "adapters", adapters)
+    (adapters / "unattended.py").write_text("a newer version's\n")
     (scratch / "worker-prompt.md").write_text("An older contract, which names no context file.\n")
 
     resume(toy, staged, "warm-preset", "continue\n")
@@ -723,17 +758,31 @@ def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path
 def test_a_spawn_hands_the_runner_the_hosts_mx_install(toy: Path, staged: Path) -> None:
     """`unattended-launch`: a worker reads no user settings, so the mx its contract names skills from
     reaches it by path, and the path travels on the line the spawn types into the pane. The spawn
-    names the install it gave."""
+    names the install it gave: Claude Code's user-scope one, brought current first, and an update that fails is
+    said and leaves the worker the one there. An agy on the host is not updated."""
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
         "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s with %s\\n' \"$slug\" \"${DISPATCH_PLUGIN_DIR:-unset}\""))
     run(toy, "claim", "warm-preset")
-    plugin = mx(toy.parent)
+    plugin, calls = mx(toy.parent), toy.parent / "bin" / "claude.calls"
+    env = environment(toy)
+    env.pop("DISPATCH_PLUGIN_DIR")
+    listed = json.dumps([{"id": "mx@MaxWolf-01", "scope": "project", "installPath": str(toy)},
+                         {"id": "mx@MaxWolf-01", "scope": "user", "version": "1", "installPath": str(plugin)}])
+    (toy.parent / "bin" / "claude").write_text(FAKE_CLAUDE.replace("CALLS", str(calls)).replace(
+        "esac", f"    plugin) case $2 in list) echo '{listed}' ;; update) exit 1 ;; esac ;;\nesac"))
 
-    said = spawn(toy, staged, "warm-preset", "Work it.\n")
+    (toy.parent / "bin" / "agy").write_text("#!/bin/sh\n")
+    (toy.parent / "bin" / "agy").chmod(0o755)
+
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
     waited(toy)
 
     assert said.returncode == 0, said.stderr
+    assert "~/.claude  " in said.stderr and "~/.gemini" not in said.stderr, said.stderr
+    asked = [call for call in calls.read_text().splitlines() if call.startswith("plugin")]
+    assert asked.count("plugin update mx@MaxWolf-01") == 1 and asked[-1] == "plugin list --json", asked
+    assert "the mx update on claude failed" in said.stderr, said.stderr
     assert f"mx={plugin.name}" in said.stdout, said.stdout
     assert f"stub: built warm-preset with {plugin}\n" in "".join(p.read_text() for p in state.glob("*.log"))
 
@@ -1100,8 +1149,9 @@ def test_a_ticket_file_written_on_an_agent_branch_stops_the_import(toy: Path, st
     (True, False, 0, "attempts=2 exit=0 report=no"),
     (True, True, 0, "attempts=1 exit=0 report=yes"),
 ])
+@pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_the_runner_reads_the_report_as_the_run_leaving_something_to_review(
-    tmp_path: Path, runner: Path, already: bool, wrote: bool, exits: int, says: str
+    tmp_path: Path, runner: Path, already: bool, wrote: bool, exits: int, says: str, harness: str
 ) -> None:
     """The shipped runner, with `claude` stubbed rather than the runner itself: a run whose worker
     committed its report in the agent repo is finished whatever it exited with, one that committed
@@ -1131,7 +1181,7 @@ def test_the_runner_reads_the_report_as_the_run_leaving_something_to_review(
     )
     claude = '#!/bin/sh\n[ "$1" = --version ] && exit 0\n' + (committing if wrote else "") + f"exit {exits}\n"
 
-    done = run_worker(runner, claude=claude, model="sonnet", cwd=worktree)
+    done = run_worker(runner, claude=claude, cwd=worktree, harness=harness)
     assert done.returncode == 0, done.stderr
     assert (runner / "run-1.status").read_text().startswith(says), (runner / "run-1.status").read_text()
     assert "runner: started warm-preset" in (runner / "run-1.log").read_text()
@@ -1171,8 +1221,9 @@ def test_a_worker_that_stops_early_is_resumed_until_it_reports(tmp_path: Path, r
     (False, "handoff", "attempts=1 exit=0 report=no handoff=yes"),
     (True, "report", "attempts=1 exit=0 report=yes handoff=no"),
 ])
+@pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_a_worker_that_hands_off_is_finished_for_the_round_and_said_so(
-    tmp_path: Path, runner: Path, taken_over: bool, writes: str, says: str
+    tmp_path: Path, runner: Path, taken_over: bool, writes: str, says: str, harness: str
 ) -> None:
     """`tickets-cut-by-independent-context`: a worker past its context mark commits a handoff and
     stops, and the runner leaves it stopped rather than resuming it as an early stop; the status
@@ -1194,24 +1245,28 @@ def test_a_worker_that_hands_off_is_finished_for_the_round_and_said_so(
               + 'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false add -A\n'
               'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m round\n')
 
-    done = run_worker(runner, claude=claude, model="sonnet", cwd=worktree)
+    done = run_worker(runner, claude=claude, cwd=worktree, harness=harness)
     assert done.returncode == 0, done.stderr
     assert (runner / "run-1.status").read_text().startswith(says), (runner / "run-1.status").read_text()
 
 
 @pytest.mark.parametrize("given", ["", "low"])
-def test_the_runner_passes_an_effort_to_every_attempt_medium_unless_told(tmp_path: Path, runner: Path, given: str) -> None:
-    """`model-effort-defaults`: every `claude` a worker runs on names its effort, so no worker runs
-    at whatever the host's settings say; DISPATCH_EFFORT is how the spawn sets it."""
-    run_worker(runner, DISPATCH_EFFORT=given or None)
+@pytest.mark.parametrize("harness", ["claude", "agy"])
+def test_the_runner_passes_an_effort_to_every_attempt_medium_unless_told(
+    tmp_path: Path, runner: Path, given: str, harness: str
+) -> None:
+    """`model-effort-defaults`: every `claude` or `agy` a worker runs on names its effort, so no
+    worker runs at whatever the host's settings say; DISPATCH_EFFORT is how the spawn sets it."""
+    model = MODELS[harness]
+    run_worker(runner, harness=harness, DISPATCH_EFFORT=given or None)
 
-    attempts = [line for line in (tmp_path / "bin" / "claude.calls").read_text().splitlines() if line.startswith("-p ")]
-    assert attempts and all(f"--model opus --effort {given or 'medium'} " in line for line in attempts), attempts
-    assert f"on opus at {given or 'medium'} effort" in (runner / "run-1.log").read_text().splitlines()[0]
+    attempts = [line for line in (tmp_path / "bin" / f"{harness}.calls").read_text().splitlines() if "--model" in line]
+    assert attempts and all(f"--model {model} --effort {given or 'medium'} " in line for line in attempts), attempts
+    assert f"on {model} at {given or 'medium'} effort" in (runner / "run-1.log").read_text().splitlines()[0]
     # `run-log`: the attempt left its line, in the log this HOME defaults to
     (logged,) = [json.loads(l) for l in (tmp_path / "logs" / "agent" / "runs.jsonl").read_text().splitlines()]
     assert (logged["site"], logged["ticket"], logged["attempt"], logged["model"], logged["effort"]) == \
-        ("worker", "warm-preset", 1, "opus", given or "medium")
+        ("worker", "warm-preset", 1, model, given or "medium")
 
 
 def test_a_worker_inherits_the_projects_settings_and_the_hosts_mx_and_nothing_else(tmp_path: Path, runner: Path) -> None:
@@ -1319,7 +1374,8 @@ def test_a_worker_is_told_the_asking_rule_from_its_one_home(tmp_path: Path, runn
 
     run_worker(runner)
 
-    assert section in (tmp_path / "bin" / "claude.calls").read_text()
+    told = (tmp_path / "bin" / "claude.calls").read_text()
+    assert section in told and "`allow_large: true`" in told
     assert not [clause for clause in re.split(r"[.:;]", section.splitlines()[-1]) if len(clause) > 20 and clause.strip() in prompt]
 
 
@@ -1339,15 +1395,28 @@ def test_a_runner_whose_install_lacks_the_asking_rule_starts_no_worker(tmp_path:
     assert not (tmp_path / "bin" / "claude.calls").exists(), "claude ran"
 
 
-def test_a_worker_runs_under_its_run_id_whatever_run_spawned_it(tmp_path: Path, runner: Path) -> None:
+@pytest.mark.parametrize("harness", ["claude", "agy"])
+def test_a_worker_runs_under_its_run_id_whatever_run_spawned_it(tmp_path: Path, runner: Path, harness: str) -> None:
     """`browsers-a-worker-can-kill`: MX_RUN is what the browsers a worker's checks launch are
     tagged with, so it names this run and not the one the orchestrator's shell was in."""
     seen = tmp_path / "mx-run"
 
     run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\necho "$MX_RUN" >> {seen}\n',
-               run_id="run-7", MX_RUN="the-orchestrators")
+               run_id="run-7", harness=harness, MX_RUN="the-orchestrators")
 
     assert seen.read_text().splitlines() == ["run-7"]
+
+
+@pytest.mark.parametrize("harness", ["claude", "agy"])
+def test_a_worker_is_marked_as_spawned(tmp_path: Path, runner: Path, harness: str) -> None:
+    """MX_SPAWNED keeps a worker's long shell calls blocking (dotfiles' bin/claude-shell), since nothing wakes a `-p`
+    session once its turn ends."""
+    seen = tmp_path / "spawned"
+
+    run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\necho "$MX_SPAWNED" >> {seen}\n',
+               harness=harness, MX_SPAWNED=None)
+
+    assert seen.read_text().splitlines() == ["1"]
 
 
 @pytest.mark.parametrize("resumed", [False, True])
@@ -1381,6 +1450,297 @@ def test_the_status_line_names_the_models_the_worker_ran_on(tmp_path: Path, runn
     assert "on opus at medium effort with claude 2.1.283" in (runner / "run-1.log").read_text().splitlines()[0]
 
 
+def agent_repo(worktree: Path) -> None:
+    (worktree / "agent").mkdir(parents=True)
+    git(worktree / "agent", "init", "-q", "-b", "ticket/warm-preset", ".")
+    git(worktree / "agent", "commit", "-q", "--allow-empty", "-m", "the agent repo")
+
+
+# What a stub worker runs to commit this round's report.
+REPORTING = (
+    'mkdir -p agent/show/warm-preset\n'
+    'printf "## Comments\\n\\nit lands.\\n" > agent/show/warm-preset/report.md\n'
+    'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false add -A\n'
+    'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m report\n'
+)
+
+
+def test_an_agy_worker_that_stops_early_is_resumed_in_its_conversation(tmp_path: Path, runner: Path) -> None:
+    """agy picks a new conversation's id itself, so the runner reads it off the attempt that ran and
+    resumes that conversation, telling it why on stdin, which is agy's prompt; the status line
+    carries the id a later `dispatch-ctl resume` needs and the model agy answered in."""
+    worktree = tmp_path / "lamp-warm-preset"
+    agent_repo(worktree)
+    agy = ('#!/bin/sh\n'
+           f'n=$(ls {tmp_path} | grep -c "^said"); {{ printf "%s\\n" "$*"; cat; }} > {tmp_path}/said$((n + 1))\n'
+           '[ "$n" -lt 1 ] && exit 0\n' + REPORTING)
+
+    done = run_worker(runner, claude=agy, cwd=worktree, harness="agy")
+
+    assert done.returncode == 0, done.stderr
+    status = (runner / "run-1.status").read_text()
+    assert status.startswith("attempts=2 exit=0 report=yes"), status
+    assert "session=conv-new models=gemini-4-neon-high" in status, status
+    first, resumed = (tmp_path / "said1").read_text(), (tmp_path / "said2").read_text()
+    assert "--conversation" not in first and "Work it." in first, first
+    assert "--conversation conv-new" in resumed and "Your session ended before this round's report" in resumed, resumed
+
+
+def test_an_agy_attempt_cut_off_before_it_named_a_conversation_starts_one_again(tmp_path: Path, runner: Path) -> None:
+    """An attempt agy ended before its first event names no conversation to resume, so the next
+    starts afresh on the round's message."""
+    worktree = tmp_path / "lamp-warm-preset"
+    agent_repo(worktree)
+    agy = ('#!/bin/sh\n'
+           f'n=$(ls {tmp_path} | grep -c "^said"); {{ printf "%s\\n" "$*"; cat; }} > {tmp_path}/said$((n + 1))\n'
+           '[ "$n" -lt 1 ] && exit 1\n' + REPORTING)
+
+    run_worker(runner, claude=agy, cwd=worktree, harness="agy")
+
+    retried = (tmp_path / "said2").read_text()
+    assert "--conversation" not in retried and "Work it." in retried, retried
+    assert (runner / "run-1.status").read_text().startswith("attempts=2 exit=0 report=yes")
+
+
+def test_an_agy_worker_resumed_by_id_continues_that_conversation(tmp_path: Path, runner: Path) -> None:
+    """`dispatch-ctl resume` hands the runner the status line's session id; the round's message is
+    the guidance, and the status line names only this round's models."""
+    worktree = tmp_path / "lamp-warm-preset"
+    agent_repo(worktree)
+    agy = f'#!/bin/sh\n{{ printf "%s\\n" "$*"; cat; }} > {tmp_path}/said\n' + REPORTING
+    (tmp_path / "logs" / "agent").mkdir(parents=True)
+    (tmp_path / "logs" / "agent" / "runs.jsonl").write_text(json.dumps(
+        {"site": "worker", "ticket": "warm-preset", "session": "conv-old", "ran": ["gemini-3-old"]}) + "\n")
+
+    run_worker(runner, "conv-7", claude=agy, cwd=worktree, harness="agy")
+
+    said = (tmp_path / "said").read_text()
+    assert "--conversation conv-7" in said and "Work it." in said, said
+    assert (runner / "run-1.status").read_text().split()[-2:] == ["session=conv-7", "models=gemini-4-neon-high"]
+
+
+def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules(tmp_path: Path, runner: Path) -> None:
+    """The worker reads the worker prompt and the asking rule as its system prompt, the skills
+    worker-skills names and none other, and nothing of the user's agy config (their rules, plugins
+    and hooks), while its shell still finds the user's home; what the run built for it goes with
+    the run, and the user's own files stay."""
+    home = tmp_path
+    config = home / ".gemini" / "config"
+    (config / "rules").mkdir(parents=True)
+    (config / "AGENTS.md").write_text("max's own rules\n")
+    (config / "rules" / "10-max.md").write_text("max's own rule\n")
+    (config / "plugins" / "decoy").mkdir(parents=True)
+    (config / "hooks.json").write_text('{"own": "max\'s own hook"}')
+    (home / ".gemini" / "GEMINI.md").write_text("max's own rules\n")
+    (home / ".gemini" / "AGENTS.md").write_text("max's own rules\n")
+    (home / ".gemini" / "antigravity-cli").mkdir()
+    (home / ".gemini" / "antigravity-cli" / "login").write_text("the account\n")
+    (home / "HOST.md").write_text("---\nisolated: true\n---\n")
+    plugin = mx(tmp_path)
+    for name in ("testing", "grilling"):
+        (plugin / "skills" / name).mkdir()
+        (plugin / "skills" / name / "SKILL.md").write_text(f"the {name} skill")
+    seen = tmp_path / "seen"
+    agy = ('#!/bin/sh\nexec > ' + str(seen) + '\necho "args: $*"\n'
+           'echo "gemini: $(ls -A "$HOME/.gemini" | paste -sd" ")"\n'
+           'echo "config: $(ls -A "$HOME/.gemini/config" | paste -sd" ")"\n'
+           'echo "plugins: $(ls -A "$HOME/.gemini/config/plugins" | paste -sd" ")"\n'
+           'echo "skills: $(cd "$HOME/.gemini/config/plugins/mx/skills" && ls */SKILL.md | paste -sd" ")"\n'
+           'echo "host: $(sed -n 2p "$HOME/HOST.md")"\n'
+           'echo "login: $(cat "$HOME/.gemini/antigravity-cli/login")"\n'
+           'cat "$HOME/.gemini/config/agents/dispatch-worker.md" "$HOME/.gemini/config/hooks.json"\n')
+
+    run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(plugin))
+
+    said = seen.read_text()
+    lines = dict(line.split(": ", 1) for line in said.splitlines()[:7])
+    assert "--dangerously-skip-permissions" in lines["args"] and "--agent dispatch-worker" in lines["args"], lines
+    assert lines["gemini"] == "antigravity-cli config", lines
+    assert lines["config"] == "agents hooks.json plugins" and lines["plugins"] == "mx", lines
+    assert lines["skills"] == "testing/SKILL.md", lines
+    assert (lines["host"], lines["login"]) == ("isolated: true", "the account"), lines
+    rules = (SKILL.parent / "session-page" / "RULES.md").read_text()
+    asking = re.split(r"\n#{1,2} ", rules[rules.index("## What the user decides"):])[0].strip()
+    assert (SKILL / "worker-prompt.md").read_text().strip() in said and asking in said
+    assert "max's own" not in said
+    assert not (runner / "run-1.home").exists() and not (runner / "run-1.plugin").exists()
+    assert (config / "AGENTS.md").read_text() == "max's own rules\n"
+    assert (home / ".gemini" / "antigravity-cli" / "login").exists()
+
+
+def path_without(program: str, links: Path) -> str:
+    """This machine's PATH less `program`: a directory that holds it, and often what dispatch needs beside it, is
+    stood in for by one under `links` that links to everything else in it."""
+    def less(directory: Path, number: int) -> Path:
+        if not (directory / program).exists():
+            return directory
+        stand_in = links / str(number)
+        stand_in.mkdir(parents=True)
+        for other in directory.iterdir():
+            if other.name != program:
+                (stand_in / other.name).symlink_to(other)
+        return stand_in
+
+    return ":".join(str(less(Path(d), number)) for number, d in enumerate(os.environ["PATH"].split(":")) if d)
+
+
+@pytest.mark.parametrize("isolated, mode, agy, says", [
+    (False, "", "signed-in", "~/HOST.md does not say isolated: true"),
+    (True, "auto", "signed-in", "a worker on agy runs with its permissions skipped, and this spawn's DISPATCH_PERMISSION_MODE is auto"),
+    (True, "", None, "no agy on PATH"),
+    (True, "", "signed-out", "agy is not signed in"),
+])
+def test_a_gemini_spawn_on_a_host_that_cannot_run_agy_says_which_and_starts_nothing(
+    toy: Path, staged: Path, isolated: bool, mode: str, agy: str | None, says: str
+) -> None:
+    """P3: agy's default permission mode runs commands outside its sandbox unasked, so a worker on
+    agy runs with its permissions skipped, on an isolated host and nowhere else."""
+    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
+    run(toy, "claim", "warm-preset")
+    env = environment(toy)
+    if mode:
+        env["DISPATCH_PERMISSION_MODE"] = mode
+    env["PATH"] = f"{toy.parent / 'bin'}:{path_without('agy', toy.parent / 'path')}"
+    if isolated:
+        (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
+    if agy:
+        (toy.parent / "bin" / "agy").write_text(f"#!/bin/sh\nexit {0 if agy == 'signed-in' else 1}\n")
+        (toy.parent / "bin" / "agy").chmod(0o755)
+
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=env, model="gemini-4-neon")
+
+    assert said.returncode == 1, said.stderr
+    assert f"dispatch-lamp-warm-preset cannot run on gemini-4-neon here: {says}" in said.stderr, said.stderr
+    assert not list(state.glob("dispatch-lamp-warm-preset-*.log")), "a worker started"
+
+
+@pytest.mark.full_path
+@pytest.mark.parametrize("model, harness", [("sonnet", "claude"), ("gemini-4-neon", "agy")])
+def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, staged: Path, model: str, harness: str) -> None:
+    """A gemini-* model runs on agy and any other on Claude Code, which is unchanged: no agy command
+    runs for it, and claude is brought current as before. For a gemini-* model no claude command runs, and agy, the
+    host's package, is never updated."""
+    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
+    bin_dir = toy.parent / "bin"
+    (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
+        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s on %s\\n' \"$slug\" \"${DISPATCH_HARNESS:-unset}\""))
+    env = environment(toy, CLAUDE_CONFIG_DIR=str(toy.parent / "profile"))
+    (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
+    (bin_dir / "agy").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{bin_dir / "agy.calls"}"\n'
+                                 '[ "$1" = --version ] && echo 1.5.29\nexit 0\n')
+    (bin_dir / "agy").chmod(0o755)
+    run(toy, "claim", "warm-preset")
+
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=env, model=model)
+    waited(toy)
+
+    assert said.returncode == 0, said.stderr
+    assert f"stub: built warm-preset on {harness}\n" in "".join(p.read_text() for p in state.glob("*.log"))
+    if harness == "claude":
+        claude_calls = (bin_dir / "claude.calls").read_text().splitlines()
+        assert f" -l CLAUDE_CONFIG_DIR={toy.parent / 'profile'} DISPATCH_HARNESS=claude " in said.stderr, said.stderr
+        assert not (bin_dir / "agy.calls").exists(), (bin_dir / "agy.calls").read_text()
+        assert "update" in claude_calls and "claude=2.1.283" in said.stdout, said.stdout
+    else:
+        assert (bin_dir / "agy.calls").read_text().splitlines() == ["login --status", "--version"]
+        assert not (bin_dir / "claude.calls").exists() and "agy=1.5.29" in said.stdout, said.stdout
+
+
+@pytest.mark.full_path
+def test_a_worker_on_agy_starts_where_there_is_no_claude_on_the_mx_agy_has(toy: Path, staged: Path) -> None:
+    """agy's own mx is what the worker loads. The first spawn after a staging installs the released one, here from a
+    repo standing in for GitHub's; a later round of that staging leaves it, and the next staging's install leaves what
+    a running worker loaded as it was."""
+    home, bin_dir = toy.parent / "home", toy.parent / "bin"
+    state = home / ".local" / "state" / "dispatch" / "lamp-main"
+    run(toy, "claim", "warm-preset")
+    released = toy.parent / "released-agents"
+    (released / "mx" / ".antigravity-plugin").mkdir(parents=True)
+    git(released, "init", "-q")
+
+    def release(version: str) -> None:
+        (released / "mx" / ".antigravity-plugin" / "plugin.json").write_text(json.dumps({"version": version}))
+        git(released, "add", "-A")
+        git(released, "commit", "-q", "-m", f"mx v{version}")
+
+    release("7.8.9")
+    (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
+        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s with %s\\n' \"$slug\" \"$DISPATCH_PLUGIN_DIR\""))
+    env = environment(toy, GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1=f"url.file://{released}.insteadOf",
+                      GIT_CONFIG_VALUE_1="https://github.com/MaxWolf-01/agents.git")
+    env.pop("DISPATCH_PLUGIN_DIR")
+    (bin_dir / "claude").unlink()
+    env["PATH"] = f"{bin_dir}:{path_without('claude', toy.parent / 'path')}"
+    assert not shutil.which("claude", path=env["PATH"])
+    installed = home / ".gemini" / "config" / "plugins" / "mx"
+    home.mkdir(exist_ok=True)
+    (home / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
+    (bin_dir / "agy").write_text(f"""#!/bin/sh
+printf '%s\\n' "$*" >> "{bin_dir}/agy.calls"
+case "$1 $2" in
+    "--version ") echo 1.5.29 ;;
+    "plugin install") rm -rf "{installed}" && mkdir -p "{installed.parent}" && cp -r "$3" "{installed}" ;;
+    "plugin list") if [ -d "{installed}" ]; then echo "[{{\\"name\\": \\"mx\\", \\"version\\": \\"$(jq -r .version "{installed}/.antigravity-plugin/plugin.json")\\", \\"path\\": \\"{installed}\\"}}]"; else echo '[]'; fi ;;
+esac
+""")
+    (bin_dir / "agy").chmod(0o755)
+
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=env, model="gemini-4-neon")
+
+    assert said.returncode == 0, said.stderr
+    assert "agy=1.5.29  mx=7.8.9" in said.stdout, said.stdout
+    loaded = Path(waited(toy).with_suffix(".log").read_text().removeprefix("stub: built warm-preset with ").strip())
+    assert json.loads((loaded / ".antigravity-plugin" / "plugin.json").read_text())["version"] == "7.8.9"
+    release("7.9.0")
+
+    def again() -> str:
+        held = list(state.glob("*.status"))
+        subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", text=True, check=True, env=env)
+        resumed = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+                                 cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+        assert resumed.returncode == 0, resumed.stderr
+        waited_for(toy, state, held)
+        return resumed.stdout
+
+    assert "mx=7.8.9" in again()
+    (state / "mx-agy").write_text("another staging\n")
+    assert "mx=7.9.0" in again()
+    assert json.loads((loaded / ".antigravity-plugin" / "plugin.json").read_text())["version"] == "7.8.9"
+
+
+@pytest.mark.full_path
+def test_a_run_resumes_only_on_the_base_harness_it_ran_on(toy: Path, staged: Path) -> None:
+    """A conversation's id is its harness's: agy's means nothing to claude, so a resume on a model
+    of the other harness is refused by name, and one on its own goes ahead. A run recorded before dispatch
+    named its harness ran on Claude Code."""
+    bin_dir = toy.parent / "bin"
+    state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
+    env = environment(toy)
+    (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
+    (bin_dir / "agy").write_text('#!/bin/sh\n[ "$1" = --version ] && echo 1.5.29\nexit 0\n')
+    (bin_dir / "agy").chmod(0o755)
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env, model="gemini-4-neon").returncode == 0
+    ran = waited(toy)
+    subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", text=True, check=True, env=env)
+
+    refused = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "opus"],
+                             cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    assert refused.returncode == 1, refused.stderr
+    assert "ran on agy, whose conversation opus cannot resume" in refused.stderr, refused.stderr
+
+    kept = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+                          cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    assert kept.returncode == 0, kept.stderr
+
+    waited_for(toy, state, [ran])
+    manifest = state / "manifest"
+    manifest.write_text("".join(line.rpartition("\t")[0] + "\n" for line in manifest.read_text().splitlines()))
+    unnamed = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+                             cwd=toy, capture_output=True, text=True, env=env, timeout=180)
+    assert "ran on claude, whose conversation gemini-4-neon cannot resume" in unnamed.stderr, unnamed.stderr
+
+
 def user_systemd() -> bool:
     """Whether this host has a user systemd manager that starts a scope, as the runner asks first."""
     return shutil.which("systemd-run") is not None and subprocess.run(
@@ -1388,7 +1748,8 @@ def user_systemd() -> bool:
 
 
 @pytest.mark.user_systemd
-def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runner: Path) -> None:
+@pytest.mark.parametrize("harness", ["claude", "agy"])
+def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runner: Path, harness: str) -> None:
     """A worker whose shell was killed before its cleanup line leaves its children behind, and a
     child that detached itself escapes even the process group `dispatch-ctl stop` signals. The
     runner's scope is what takes both down, on a host with a user systemd manager."""
@@ -1398,7 +1759,7 @@ def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runn
 
     # The runner asks `claude --version` first, outside any attempt; only the attempt leaves a child.
     run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\nsetsid sleep 3600 > /dev/null 2>&1 &\necho $! > {left}\nexit 0\n',
-               run_id=f"check-{tmp_path.name}", model="sonnet")
+               run_id=f"check-{tmp_path.name}", harness=harness)
     pid = left.read_text().strip()
     try:
         alive = os.pidfd_open(int(pid))
@@ -1418,13 +1779,14 @@ def test_a_worktree_with_no_agent_repo_says_so_in_the_worklog(runner: Path) -> N
     assert "report=no" in (runner / "run-1.status").read_text()
 
 
-def test_a_runner_staged_without_model_runs_refuses_to_start(runner: Path) -> None:
-    """Every attempt runs through model-runs, so a staging that lacks it is said on the status line
+@pytest.mark.parametrize("lost", ["model-runs", "adapters.tar"])
+def test_a_runner_staged_without_model_runs_refuses_to_start(runner: Path, lost: str) -> None:
+    """Every attempt runs through model-runs and its adapters, so a staging that lacks one is said on the status line
     rather than run unlogged."""
-    (runner / "model-runs").unlink()
+    (runner / lost).unlink()
     done = run_worker(runner, model="sonnet")
     assert done.returncode == 1
-    assert (runner / "run-1.status").read_text().startswith("attempts=0 exit=1 report=no handoff=no session=- error=no model-runs beside run-worker.sh")
+    assert (runner / "run-1.status").read_text().startswith(f"attempts=0 exit=1 report=no handoff=no session=- error=no {lost} beside run-worker.sh")
 
 
 @pytest.mark.full_path
@@ -3171,6 +3533,8 @@ def test_the_first_spawn_on_a_remote_host_stages_it_whole(toy: Path, staged: Pat
     assert config["git"] == f"{remote}/repos/dispatch/lamp.git"
     assert config["agent"] == f"{remote}/repos/dispatch/lamp-agent.git"
     assert config["agentbase"] == "plans"
+    with tarfile.open(remote / ".local" / "state" / "dispatch" / "lamp-main" / "adapters.tar") as adapters:
+        assert "adapters/unattended.py" in adapters.getnames()
     worktree = remote / "repos" / "dispatch" / "lamp-warm-preset"
     assert git(worktree, "branch", "--show-current").strip() == "ticket/warm-preset"
     assert git(worktree / "agent", "branch", "--show-current").strip() == "ticket/warm-preset"
@@ -3294,6 +3658,8 @@ def test_each_help_states_the_interface_within_its_budget(script: str, budget: i
     (["ctl", "--needs"], "--needs takes a capability a host offers (`hosts`)"),
     (["ctl", "--setup-cmd", ""], "--setup-cmd takes the project's setup line"),
     (["ctl", "--host", "agent@far", "spawn"], "spawn takes a ticket's slug"),
+    (["ctl", "spawn", "warm-preset"], "spawn takes the model right after the slug: dispatch ctl spawn warm-preset <model>"),
+    (["ctl", "resume", "warm-preset", "--effort", "low"], "resume takes the model right after the slug: dispatch ctl resume warm-preset <model>"),
     (["review", "warm-preset", "--verify", "true"], "review takes --merge, then --verify <cmd>, after the slug, or nothing"),
     (["review", "warm-preset", "--merge", "--verify"], "--verify takes the command that checks a merge"),
     (["accept", "warm-preset", "--merge"], "accept takes --verify <cmd> after the slug, or nothing"),
@@ -3397,33 +3763,51 @@ def test_push_runs_no_pre_push_hook_of_the_repo_it_pushes_from(toy: Path, staged
     assert not ran.exists(), "dispatch push ran the repo's pre-push hook"
 
 
-def really_run(toy: Path, staged: Path, claude: str) -> dict[str, str]:
-    """The environment of a spawn that runs the shipped runner in place of the stub, on the `claude` given, which
-    `environment` does not write over. The runner signals `ran` past its status line as the stub does."""
+def really_run(toy: Path, staged: Path, harness: str, stub: str) -> dict[str, str]:
+    """The environment of a spawn that runs the shipped runner in place of the stub, its attempts on the shell line
+    `stub` as `harness`'s program. The runner signals `ran` past its status line as the stub does. The agy here runs the
+    hooks its worker's config registers for a conversation's start, as agy does in print mode, before `stub`."""
     (staged.parent / "run-worker.sh").write_text(
         (SKILL / "run-worker.sh").read_text() + 'tmux -S "$JOB_TMUX_SOCKET" wait-for -S ran\n')
-    (toy.parent / "real").mkdir()
-    (toy.parent / "real" / "claude").write_text(claude)
-    (toy.parent / "real" / "claude").chmod(0o755)
     env = environment(toy)
-    return {**env, "PATH": f"{toy.parent / 'real'}:{env['PATH']}"}
+    program = toy.parent / "real" / harness
+    program.parent.mkdir()
+    if harness == "agy":
+        (toy.parent / "home" / "HOST.md").write_text("---\nisolated: true\n---\n")
+        stub_file = program.with_name("agy-stub")
+        stub_file.write_text("#!/usr/bin/env bash\ncat > /dev/null\n"
+                             "jq -r '.[].PreInvocation[]?.command' ~/.gemini/config/hooks.json | while read -r hook; do\n"
+                             "  echo '{\"conversationId\": \"conv-new\", \"rootConversationId\": \"conv-new\"}' | sh -c \"$hook\"\n"
+                             "  echo '{\"conversationId\": \"a-subagents\", \"rootConversationId\": \"conv-new\"}' | sh -c \"$hook\"\n"
+                             "done\n" + stub)
+        stub_file.chmod(0o755)
+        program.write_text(AGY.replace("STUB", str(stub_file)))
+    else:
+        program.write_text('#!/usr/bin/env bash\ncase " $* " in *" -p "*) ;; *) exit 0 ;; esac\n'
+                           + stub + '\necho \'{"type": "result", "subtype": "success"}\'\n')
+    program.chmod(0o755)
+    return {**env, "PATH": f"{program.parent}:{env['PATH']}"}
 
 
 @pytest.mark.full_path
-def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path, staged: Path) -> None:
+@pytest.mark.parametrize("harness", ["claude", "agy"])
+def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path, staged: Path, harness: str) -> None:
     """A worker's `tmux kill-server` once took down its host's default server and every worker on it.
-    The one here names no socket, and runs from the real runner's `claude`; its own session, another
-    worker's and the job it started where `job` is told to stay up, on the server the user attaches to."""
+    The one here names no socket, and runs from the real runner's attempt; its own session, another
+    worker's and the job it started where `job` is told to stay up, on the server the user attaches to.
+    Where a guard keeps the server up, the run's next attempt meets the sessions of the one before, hence `$$` in their names.
+    Each server is killed once its pane runs: a pane still being forked has no terminal yet to be hung up with."""
     run(toy, "claim", "warm-preset")
     killed = toy.parent / "killed"
     env = really_run(
-        toy, staged, f'#!/bin/sh\ncase " $* " in *" -p "*) \n'
-        '  tmux -S "$JOB_TMUX_SOCKET" new-session -d -s job-build "sleep 600"\n'
-        f'  tmux new-session -d -s its-own "sleep 600"; tmux kill-server > "{killed}" 2>&1; echo $? >> "{killed}"\n'
-        '  tmux new-session -d -s left-behind "sleep 600"\n'
-        '  echo \'{"type": "result", "subtype": "success"}\' ;; esac\n')
-    subprocess.run(["tmux", "new-session", "-d", "-s", "another-worker", "sleep 600"], env=env, check=True)
-    assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
+        toy, staged, harness,
+        'tmux -S "$JOB_TMUX_SOCKET" new-session -d -s job-build "exec sleep 600"\n'
+        f'tmux new-session -d -s its-own-$$ "tmux wait-for -S up; exec sleep 600"; tmux wait-for up; server=$(tmux display-message -p "#{{pid}}")\n'
+        f'tmux kill-server > "{killed}" 2>&1; echo $? >> "{killed}"; grep -qx 0 "{killed}" && tail -s 0.1 --pid="$server" -f /dev/null\n'
+        'tmux new-session -d -s left-behind-$$ "tmux wait-for -S up; exec sleep 600"; tmux wait-for up\n')
+    subprocess.run(["tmux", "new-session", "-d", "-s", "another-worker", "exec sleep 600"], env=env, check=True)
+    spawned = spawn(toy, staged, "warm-preset", "Work it.\n", env=env, model=MODELS[harness])
+    assert spawned.returncode == 0, spawned.stderr
     waited(toy)
 
     said = killed.read_text()
@@ -3436,25 +3820,27 @@ def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path
 
 
 @pytest.mark.full_path
+@pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_a_resume_continues_the_conversation_of_a_run_whose_runner_died_without_a_status_line(
-        toy: Path, staged: Path) -> None:
+        toy: Path, staged: Path, harness: str) -> None:
     """A killed tmux server took four workers' runners with it, and each conversation had to be
-    continued by hand from its transcript's file name."""
+    continued by hand from its transcript's file name. agy names a new conversation itself."""
     run(toy, "claim", "warm-preset")
     calls = toy.parent / "calls"
     env = really_run(
-        toy, staged, '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do case $1 in\n'
-        f'  --session-id) echo "started $2" >> "{calls}"; tmux -S "$JOB_TMUX_SOCKET" wait-for -S ran; exec sleep 600 ;;\n'
-        f'  --resume) echo "resumed $2" >> "{calls}"\n'
-        '            echo \'{"type": "result", "subtype": "success"}\'; exit 0 ;;\n'
-        'esac; shift; done\n')
-    assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
+        toy, staged, harness, 'while [ $# -gt 0 ]; do case $1 in\n'
+        f'  --resume | --conversation) echo "resumed $2" >> "{calls}"; break ;;\n'
+        '  --session-id) started=$2 ;;\n'
+        'esac; shift; done\n'
+        f'[ $# -gt 0 ] || {{ echo "started ${{started:-conv-new}}" >> "{calls}"; tmux -S "$JOB_TMUX_SOCKET" wait-for -S ran; exec sleep 600; }}\n')
+    spawned = spawn(toy, staged, "warm-preset", "Work it.\n", env=env, model=MODELS[harness])
+    assert spawned.returncode == 0, spawned.stderr
     ended(toy, lambda: calls.exists() or None)
     runner = subprocess.run(["pgrep", "-f", f"^bash {toy.parent}.*/run-worker.sh "], capture_output=True, text=True, check=True)
     os.killpg(int(runner.stdout.split()[0]), signal.SIGKILL)  # the worker in it, as the killed server took both
     assert " gone  " in dispatched(toy, staged, env, "ctl", "probe").stdout
 
-    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message=("warm-preset", "continue\n"))
+    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", MODELS[harness], message=("warm-preset", "continue\n"))
 
     assert resumed.returncode == 0, resumed.stderr
     waited(toy)
@@ -3850,14 +4236,14 @@ def test_a_table_with_no_workers_says_so_and_a_narrow_one_is_cut_to_the_width() 
 
 
 def test_a_host_that_does_not_take_the_staged_scripts_starts_no_worker_and_is_named(toy: Path, staged: Path) -> None:
-    """The files named are all a stage copies, so one added here is one to add to `dispatch.STAGED`,
+    """The files named are all a stage copies, so one added here is one `dispatch.staged_files` lists,
     where `ticket-file-contract#P7` is checked."""
     remote, env = fake_remote(toy)
     (toy.parent / "fakes" / "scp").write_text("#!/bin/sh\necho 'scp: disk full' >&2\nexit 1\n")
     spawned = spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env=env)
 
     assert spawned.returncode == 1
-    assert "copying dispatch-ctl, run-worker.sh, worker-prompt.md, model-runs, pre-commit, setup to agent@far:.local/state/dispatch/lamp-main failed" \
+    assert "copying dispatch-ctl, run-worker.sh, worker-prompt.md, model-runs, pre-commit, adapters.tar, setup to agent@far:.local/state/dispatch/lamp-main failed" \
         in spawned.stderr, spawned.stderr
     assert not (remote / ".local" / "state" / "dispatch" / "lamp-main" / "manifest").exists()
 

@@ -39,9 +39,9 @@ def process_pool_helpers() -> None:
 def collect(tmp_path: Path, repos: list[Path] = (), since: datetime = SINCE) -> Path:
     """What a workflow retro's collect writes of sessions, git and permissions."""
     run = tmp_path / "data" / "runs" / "1"
-    projects = [tmp_path / ".claude" / "projects"]
-    retro_collect.collect_sessions(since, UNTIL, run, tmp_path / "data" / "cache", projects, list(repos), sample_seed=0)
-    retro_collect.collect_permissions(run, projects)
+    homes = [tmp_path / ".claude"]
+    retro_collect.collect_sessions(since, UNTIL, run, tmp_path / "data" / "cache", homes, list(repos), sample_seed=0)
+    retro_collect.collect_permissions(run, homes)
     return run
 
 
@@ -138,15 +138,22 @@ def test_a_digest_marks_what_max_did_to_a_turn_and_what_the_harness_did_to_it(tm
            "message": {"role": "user", "content": "Another Claude session sent a message:\n"
                                                   "<cross-session-message from-name=\"hypervisor\">PEER-MARKER</cross-session-message>"}})
 
+    peer = '<cross-session-message from-name="hypervisor">PEER-MARKER</cross-session-message>'
+    t.add({"type": "attachment", "attachment": {"type": "queued_command", "prompt": peer, "commandMode": "prompt"}})
+    t.says("<bash-input>ls SHELL-MARKER</bash-input>")
+    t.says("what does this mean: <cross-session-message>QUOTED</cross-session-message>")
+
     digest = (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
 
     assert "MAX: build the parser" in digest
+    assert "MAX: what does this mean: <cross-session-message>QUOTED" in digest
     assert "MAX REWOUND and re-sent (the agent's turn after the first send was abandoned): parse dates too" in digest
     for marker in ("MAX INTERRUPTED", "MAX (queued while the agent worked): and the docs", "! HOOK → agent: run make check first",
                    "! STOP HOOK blocked: tests fail", '! API ERROR "overloaded"', "(context compacted)", "(turn took 4m12s)"):
         assert marker in digest, marker
     assert "PEER-MARKER" not in digest, "another session's message is no message of max's"
-    assert "4 messages of max's" in digest, "hello, build the parser, parse dates too, and the docs"
+    assert "SHELL-MARKER" not in digest, "a command max ran in the terminal himself is no message"
+    assert "5 messages of max's" in digest, "hello, build the parser, parse dates too, and the docs, the quoted one"
 
 
 def test_a_command_claude_code_runs_itself_is_no_message_of_maxs(tmp_path: Path, projects: Path) -> None:
@@ -203,15 +210,6 @@ def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, project
     assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid}
     assert "UNTIMED" not in everything(run)
     assert not any(s in everything(run) for s in ("WORKER", worker.sid, before.sid))
-
-
-def test_every_claude_dot_projects_directory_under_the_home_is_a_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    for d in (".claude/projects", ".claude-work/projects", ".config/claude/projects"):
-        (tmp_path / d).mkdir(parents=True)
-    (tmp_path / ".claude.json").write_text("{}")
-    monkeypatch.setenv("HOME", str(tmp_path))
-
-    assert retro_collect.profiles() == [tmp_path / ".claude/projects", tmp_path / ".claude-work/projects"]
 
 
 def test_a_session_that_started_before_the_period_holds_only_the_periods_days(tmp_path: Path, projects: Path) -> None:
@@ -446,6 +444,7 @@ def test_permissions_hold_each_profiles_rules_and_its_auto_mode_config(tmp_path:
 def test_an_auto_mode_config_that_could_not_be_read_says_why(
         tmp_path: Path, projects: Path, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
     projects.mkdir(parents=True)
+    assert (collect(tmp_path) / "permissions" / "claude" / "auto-mode.json").exists(), "an earlier collect into the same run"
     if why == "claude fails":
         monkeypatch.setenv("CLAUDE_FAILS", "1")
     else:
@@ -468,7 +467,7 @@ def test_the_ticket_lists_name_the_agent_repos_commit_and_the_tickets_proposed_a
            "file tickets", SINCE)
     (agent / "tickets/hook-noise.md").write_text(ticket("open"))  # a session's edit, not yet committed
     run = tmp_path / "data" / "runs" / "1"
-    retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude" / "projects"],
+    retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude"],
                                    [], sample_seed=0, agent=agent)
 
     proposed = (run / "proposed.md").read_text()
@@ -493,7 +492,7 @@ def test_an_agent_repo_whose_commit_git_cannot_read_fails_the_collect_rather_tha
     run = tmp_path / "data" / "runs" / "1"
 
     with pytest.raises(subprocess.CalledProcessError, match="grep"):
-        retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude" / "projects"],
+        retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude"],
                                        [], sample_seed=0, agent=agent)
 
     assert not (run / "proposed.md").exists()
@@ -573,7 +572,7 @@ def test_a_repo_retro_reads_the_sessions_that_worked_in_its_repos_their_removed_
     git(api, "worktree", "remove", str(removed))
     run = tmp_path / "data" / "runs" / "1"
 
-    retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [projects], [project, api], sample_seed=0,
+    retro_collect.collect_sessions(SINCE, UNTIL, run, tmp_path / "data" / "cache", [projects.parent], [project, api], sample_seed=0,
                                    agent=project / "agent", worked=retro_collect.Worked.of([project, api]))
 
     worked = {root_edits_worktree.sid, edits_under_the_root.sid, edits_live_worktree.sid, edits_removed_worktree.sid, from_the_home.sid, a_heredoc.sid}

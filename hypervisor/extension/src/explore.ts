@@ -3,7 +3,7 @@ import { open, readdir, readFile, readlink, realpath, stat } from "node:fs/promi
 import path from "node:path";
 import { Type } from "typebox";
 import { detectSupportedImageMimeTypeFromFile, defineTool, resizeImage, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { absolute, claudeConfigs, inside, shown } from "./paths.ts";
+import { absolute, inside, shown } from "./paths.ts";
 import { run } from "./run.ts";
 import type { SessionConfig } from "./sessions.ts";
 import { answer } from "./tools.ts";
@@ -33,9 +33,16 @@ const DENIED = [
 	".docker",
 	".pi/agent/auth.json",
 	".codex/auth.json",
+	".gemini/antigravity-cli/antigravity-oauth-token",
 	".dotfiles/secrets/creds",
 ];
 const DENIED_ANYWHERE = ["/proc"];
+
+/** The Claude Code config directories in `home`, by name: `.claude`, and any `.claude-<profile>` beside it. */
+async function claudeConfigs(home: string): Promise<string[]> {
+	return (await readdir(home).catch(() => [] as string[])).filter((name) => name === ".claude" || name.startsWith(".claude-"));
+}
+
 /** The file each Claude Code config directory keeps its credentials in. `.claude`'s is also in `DENIED`, as D5 ruled. */
 const CREDENTIALS = ".credentials.json";
 

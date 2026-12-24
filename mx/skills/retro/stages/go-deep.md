@@ -1,6 +1,6 @@
 # A workflow retro: go deep
 
-You run the go-deep stage of a workflow retro over max's Claude Code sessions from {{since}} to {{until}}, for the repo `{{repo}}`. Its job is depth: a few patterns traced to the lines that produce them, with a fix at the cause for each; a search of the whole period for the retro's leading words; and a reading of what auto mode's classifier blocked that max wanted, and let through that he did not. max found the first retro's broad, ranked list of findings mostly noise, and used only its two deep-dives.
+You run the go-deep stage of a workflow retro over max's sessions from {{since}} to {{until}}, for the repo `{{repo}}`. Its job is depth: a few patterns traced to the lines that produce them, with a fix at the cause for each; a search of the whole period for the retro's leading words; and a reading of what agents asked max needlessly, and did unasked that he did not want. max found the first retro's broad, ranked list of findings mostly noise, and used only its two deep-dives.
 
 {{focus}}
 
@@ -16,7 +16,7 @@ You may read the repos below and run git's read commands in them as `git -C <rep
 2. Spawn, in parallel, one subagent per pattern, one for the leading words and one for the permissions, each with its prompt below and the paths it needs.
 3. When they return, check each wrote its file; spawn a fresh one for any that did not.
 
-The stage is done when `deep/` holds a file per pattern, `deep/leading-words.md`, `deep/permissions.md` and `deep/critique.md`.
+The stage is done when `deep/` holds a file per pattern, `deep/leading-words.md` and `deep/permissions.md`.
 
 ## A deep-dive's prompt
 
@@ -36,12 +36,11 @@ The file: a section per word and per question the period shows, a question's und
 
 ## The permissions' prompt
 
-Write `{{run}}/deep/permissions.md`, and `{{run}}/deep/auto-mode.json` for the critique, which writes `{{run}}/deep/critique.md`.
+Write `{{run}}/deep/permissions.md`.
 
-Read `{{skills}}/retro/PERMISSIONS.md`: the permission data, the two directions the classifier errs in, and the shape of an entry. Then:
+Read `{{skills}}/retro/PERMISSIONS.md`: the permission data, the two directions the policy errs in, and where a remedy goes. Then:
 
-1. Find the period's false blocks and false allows. Read every `! DENIED` line in `sessions/`, each with the turns around it, so what max did next is in view; then the `[classifier allowed]` calls max's next turn stopped, undid or corrected, and the incidents nothing blocked, found in what he said after them. Read each profile's `rules.json` and `auto-mode.json`.
-2. Group the false blocks by what the classifier lacked (the rule that fired, the fact it did not have) and the false allows by the class of action, and word an entry per group. Done when every event you found is in a group, or named as one a single entry would overfit to.
-3. Write the entries into `deep/auto-mode.json` in the shape a settings file's `autoMode` takes, `{"allow": [...], "soft_deny": [...]}`, each section a list of entries: without `$defaults`, which the critique adds itself, and without a section you have no entry for, `{}` where you have none at all. Then run `{{critique}}`, written exactly so, which is the one command besides git's reads you may run. It writes what `claude auto-mode critique` found into `deep/critique.md`. Rework an entry the critique shows too wide, too narrow or unclear, and run it again; where it printed no critique, run it once more.
+1. Find the period's steps asked about needlessly and steps taken wrongly. Read every ask before a step and every `! DENIED` line in `sessions/`, each with the turns around it, so what max did next is in view; then the steps his next turn stopped, undid or corrected, and the incidents, found in what he said after them.
+2. Group them by what the agent lacked: a look it did not take, a fact no look shows, or a line of the policy it read wrongly. Word a remedy per group. Done when every event you found is in a group, or named as one a single remedy would overfit to.
 
-The file: a section per direction, each entry with its section of `autoMode`, its text whole, the events it would have changed (each with a quote, its source and absolute date), how often, and what the critique found of it and what you changed in answer; then the events left out of any entry, and why. Where the critique printed none, say the entries go to max unchecked. Reply with the file's path alone.
+The file: a section per direction, each remedy with where it goes, its text whole, the events it would have changed (each with a quote, its source and absolute date) and how often; then the events left out of any remedy, and why. Reply with the file's path alone.

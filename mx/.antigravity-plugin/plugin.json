@@ -1,0 +1,10 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "mx",
+  "version": "1.0.193",
+  "description": "Agent workflow for multi-session work. File-based tickets, domain glossary and ADRs, research artefacts, session continuity.",
+  "author": {
+    "name": "MaxWolf-01"
+  },
+  "repository": "https://github.com/MaxWolf-01/agents"
+}

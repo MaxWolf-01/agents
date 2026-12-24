@@ -23,12 +23,12 @@ A retro is one per tracker. It reads, through every code lens, the code of every
 
 ## The nightly check
 
-Two nightly timers in max's dotfiles run the retros on his laptop: `workflow-retro` runs `retro <agents repo> --after-merges <n>`, and `repo-retros` runs it for each project on its list of repo retros, Helferline's on the work profile (`CLAUDE_CONFIG_DIR=~/.claude-helferline`), which its stages log in as. `retro --help` says when a gated run is due; `workflow-retro --help` there names the list, where a project's line gives its own number, and the job run logs each check's outcome goes to.
+Two nightly timers in max's dotfiles run the retros on his laptop: `workflow-retro` runs `retro <agents repo> --after-merges <n>`, and `repo-retros` runs it for each project on its list of repo retros, Helferline's on the work profile, whose sessions alone it reads and which its stages log in as. `retro --help` says when a gated run is due; `workflow-retro --help` there names the list, where a project's line gives its own number, and the job run logs each check's outcome goes to.
 
 ## The parts
 
 - `retro_collect.py`, stage 1, by script: what the later stages read, which its docstring lists per kind.
 - `stages/`, a prompt per later stage, each one model run. Both kinds run read-fresh, follow-up, the lens pass and synthesize; the workflow retro runs go-deep before the lens pass.
-- `LEADING-WORDS.md`, the workflow retro's leading words and max's questions, which go-deep searches the period's sessions for; the code lenses are the lens pass's own, in its prompt. `PERMISSIONS.md`, what go-deep's permissions reading knows of its data and the shape of an auto mode entry it proposes, which `auto_mode_critique.py` checks; `REPORT.md`, the living report's shape, its rules, the weighing, the watched list, and how a session writes max's verdicts.
+- `LEADING-WORDS.md`, the workflow retro's leading words and max's questions, which go-deep searches the period's sessions for; the code lenses are the lens pass's own, in its prompt. `PERMISSIONS.md`, what go-deep's permissions reading knows of its data and where a remedy it proposes goes; `REPORT.md`, the living report's shape, its rules, the weighing, the watched list, and how a session writes max's verdicts.
 - `report_page.py`, the report's page, which `report_page.html` lays out: an overview of every entry, its full text in a sheet beside it, what changed in it since the report's previous committed version, its State across every committed version, and max's comments on it, saved through the container hub; given no page, it prints what changed, entry by entry.
 - `retro_run.py`, the run: collect, the stages of the project's kind in order, then the tickets max's comments took up, the commit of the report, its page and its comments alone, and a ping to the hypervisor naming those tickets.

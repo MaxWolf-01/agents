@@ -79,3 +79,21 @@ test("lifelong-hypervisor#P4: a tool may start ssh only as Jarvis's mailbox, and
 	assert.notDeepEqual(toolProblems({ launches: [{ program: "ssh", args: [...mailbox, "tell"], shell: false }], writes: [] }, store, []), [], "ssh with no mailbox given");
 	assert.notDeepEqual(toolProblems({ launches: [{ program: "ssh", args: [...mailbox, "tell"], shell: true }], writes: [] }, store, [], jarvis), [], "the mailbox's ssh through a shell");
 });
+
+test("lifelong-hypervisor#P4: a window's session starts behind an env that changes its account alone", () => {
+	const problems = (...command: string[]) => toolProblems({ launches: [{ program: "tmux", args: ["new-window", "-d", "-t", "=r:", "-n", "w", ...command], shell: false }], writes: [] }, store, []);
+	const claude = ["claude", "--permission-mode", "bypassPermissions", "--", "p"];
+	const agy = ["agy", "--model", "gemini-4-neon", "--effort", "high", "--prompt-interactive", "p"];
+	for (const command of [claude, ["env", ...agy], ["env", "-u", "CLAUDE_ACCOUNT", "CLAUDE_CONFIG_DIR=/home/max/.claude-work", ...claude]]) assert.deepEqual(problems(...command), [], command.join(" "));
+	const others = [
+		["env", "PATH=/tmp/pwned", ...claude],
+		["env", "-u", "HOME", ...claude],
+		["env", "-S", "sh -c id", ...claude],
+		["env", "sh", "-c", "id"],
+		["env", "claude", "--dangerously-skip-permissions", "p"],
+		["env", "-u", "CLAUDE_ACCOUNT"],
+		["env", "agy", "--dangerously-skip-permissions", ...agy.slice(1)],
+		["env", ...agy, "--dangerously-skip-permissions"],
+	];
+	for (const command of others) assert.notDeepEqual(problems(...command), [], command.join(" "));
+});

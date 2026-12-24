@@ -1,0 +1,350 @@
+"""Antigravity's half of the adapter: its transcript read as entries, its events as a hook reads and answers them, and
+which base harness a process finds itself in. The transcripts are agy's own (`fixtures/README.md`), and what is
+expected of them was read off the conversation. Run: pytest test_antigravity.py"""
+
+import fcntl
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from hypothesis import given, strategies as st
+
+import base_harness
+from base_harness import context_tokens, read, read_transcript
+from session_page import said, turn_starts
+from steps import spent_of, steps_of, summary
+
+HERE = Path(__file__).resolve().parent
+ADAPTERS = HERE.parent
+MX = ADAPTERS.parent
+TRANSCRIPT, COMPACTED, PARALLEL, SUBAGENT = (HERE / "fixtures" / f"{name}.jsonl" for name in ("transcript", "compacted", "parallel", "subagent"))
+SESSION = "9982879e-1e35-4a70-87f9-2d4e94a4eacb"
+
+
+def payload(event: str, transcript: Path = TRANSCRIPT, **fields: object) -> dict:
+    """What agy hands a hook on an event of the session's own."""
+    return {"hookEventName": event, "conversationId": SESSION, "rootConversationId": SESSION, "cwd": "/tmp/agy/ws",
+            "transcriptPath": str(transcript), "lastUserInput": "Create e.txt", **fields}
+
+
+def cut(tmp_path: Path, upto: int, transcript: Path = TRANSCRIPT) -> Path:
+    """The transcript as it stood once it held `upto` lines."""
+    held = tmp_path / "transcript_full.jsonl"
+    held.write_text("".join(transcript.read_text().splitlines(keepends=True)[:upto]))
+    return held
+
+
+# ---- the transcript ---------------------------------------------------------
+
+
+def test_the_steps_of_an_agy_session_are_its_calls_each_with_its_own_result() -> None:
+    steps = steps_of(read_transcript(TRANSCRIPT))
+    assert [(*summary(s), s.failed) for s in steps] == [
+        ("wrote", "/tmp/agy/ws/e.txt", False), ("edited", "/tmp/agy/ws/e.txt", False), ("ran", "Create asked.txt", True),
+        ("ran", "Sleep and echo woke", False), ("ran", "Sleep and echo woke", False)]
+    assert steps[0].output == "Created file.\n\nHOOK SAYS: the second word must be PEAR"
+    assert steps[1].input == {"file_path": "/tmp/agy/ws/e.txt", "old_string": "beta", "new_string": "PEAR"}
+    assert steps[2].output == "Step was canceled"
+    assert steps[4].output.startswith("Tool is running as a background task")
+    assert [round((s.done - s.at).total_seconds()) for s in steps] == [1, 1, 1, 2, 0]
+
+
+def test_the_users_messages_are_what_they_typed_and_a_finished_background_task_starts_a_turn_of_its_own() -> None:
+    entries = read_transcript(TRANSCRIPT)
+    messages = [m for _, m in said(entries)]
+    assert messages[:3] == ["Reply with just the word fig, no tools.",
+                            "Create e.txt containing: alpha beta. Then, with the edit_file tool, replace beta by gamma.",
+                            "Run the shell command: touch asked.txt"]
+    assert len(messages) == 4 and len(turn_starts(entries)) == 5
+    assert [m for _, m in said(read_transcript(COMPACTED))][1:] == [
+        "Also say the word kiwi at the end.", "/probe:hello world", "Is there a session password in your context? If so say it."]
+    assert len(turn_starts(read_transcript(SUBAGENT))) == 2, "the subagent's answer wakes the session"
+
+
+def test_a_task_that_finishes_while_the_turn_runs_starts_none(tmp_path: Path) -> None:
+    """The finished task's line, moved up between the call and its result."""
+    lines = TRANSCRIPT.read_text().splitlines()
+    held = tmp_path / "t.jsonl"
+    held.write_text("\n".join(lines[:8] + [lines[23]] + lines[8:12]))
+    assert len(turn_starts(read_transcript(held))) == 2
+
+
+def test_calls_made_at_once_each_get_their_own_result() -> None:
+    steps = steps_of(read_transcript(PARALLEL))
+    assert [(summary(s)[0], summary(s)[1].rsplit("/", 1)[-1], s.output.splitlines()[-1][:10], s.failed) for s in steps] == [
+        ("read", "a.txt", "1: one", False), ("read", "b.txt", "1: two", False), ("read", "nothere.txt", "Encountere", True)]
+    assert [summary(s)[0] for s in steps_of(read_transcript(SUBAGENT))] == ["subagent"]
+
+
+def test_no_two_lines_of_one_second_fall_on_the_same_moment() -> None:
+    """A record is its turn's where it was written after the prompt, which agy can date to the same second."""
+    times = [datetime.fromisoformat(e["timestamp"]) for e in read_transcript(TRANSCRIPT) if not steps_of([e])]
+    assert times == sorted(set(times))
+
+
+def test_results_go_to_one_replys_calls_in_order_and_lines_short_of_a_field_are_read_all_the_same(tmp_path: Path) -> None:
+    line = {"step_index": 0, "source": "MODEL", "status": "DONE", "created_at": "2026-12-18T08:59:09Z"}
+    held = tmp_path / "t.jsonl"
+    held.write_text("".join(json.dumps({**line, **more}) + "\n" for more in (
+        {"type": "USER_INPUT", "content": "bare"}, {"type": "GENERIC", "content": "nobody's"},
+        {"type": "PLANNER_RESPONSE", "thinking": "hm", "tool_calls": [{"name": "manage_task", "args": {"Action": "list"}}, {"name": "send_message"}]},
+        {"type": "GENERIC", "content": "no header"}, {"type": "GENERIC", "content": "the second call's"})))
+    assert [m for _, m in said(read_transcript(held))] == ["bare"]
+    assert [(s.tool, s.output) for s in steps_of(read_transcript(held))] == [
+        ("", "hm"), ("manage_task", "no header"), ("send_message", "the second call's")]
+
+
+def test_a_line_agy_is_still_writing_is_passed_over(tmp_path: Path) -> None:
+    held = cut(tmp_path, 3)
+    with held.open("a") as f:
+        f.write('{"step_index": 3, "type": "PLANNER_RESP')
+    assert context_tokens(held) == 10100
+    assert read(payload("PostInvocation", held)).reply == "fig"
+    assert len(read_transcript(held)) == 2
+
+
+def test_a_reply_agy_counted_no_tokens_for_leaves_the_context_at_the_one_before(tmp_path: Path) -> None:
+    held = cut(tmp_path, 3)
+    with held.open("a") as f:
+        f.write(json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-18T08:59:09Z"}) + "\n")
+    assert context_tokens(held) == 10100
+
+
+def test_a_session_with_no_transcript_yet_has_no_context_to_count(tmp_path: Path) -> None:
+    assert context_tokens(tmp_path / "none.jsonl") is None
+
+
+def test_the_tokens_are_each_requests_own_and_the_context_is_the_last_ones_prompt() -> None:
+    spent = spent_of(read_transcript(TRANSCRIPT))
+    assert sum(s.output_tokens for s in spent) == 27 + 31 + 121 + 238 + 131 + 81 + 104 + 76 + 15 + 30
+    assert context_tokens(TRANSCRIPT) == 2341 + 9538
+
+
+# ---- events -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("lines, kind, reply, again", [
+    (3, "turn end", "fig", False), (5, "turn end", "QUINCE", True), (8, "", "", False), (25, "turn end", "The background command finished and printed `woke`.", False),
+], ids=["a reply", "a reply after a send-back", "a reply that calls a tool", "a reply to a finished task"])
+def test_a_turn_ends_on_the_reply_that_calls_no_tool(tmp_path: Path, lines: int, kind: str, reply: str, again: bool) -> None:
+    event = read(payload("PostInvocation", cut(tmp_path, lines)))
+    assert (event.kind, event.reply, event.again) == (kind, reply, again)
+
+
+def test_a_turn_stays_sent_back_while_tasks_finish_and_the_next_one_is_not(tmp_path: Path) -> None:
+    """The finished task's line, once during the turn that was sent back and once as what starts the next."""
+    lines = TRANSCRIPT.read_text().splitlines()
+    for order, again in (([*lines[:4], lines[7], lines[23], lines[8], lines[4]], True), ([*lines[:5], lines[23], lines[24]], False)):
+        (tmp_path / "t").write_text("\n".join(order))
+        assert read(payload("PostInvocation", tmp_path / "t")).again is again
+
+
+def test_a_turn_whose_start_the_transcript_does_not_hold_was_never_sent_back(tmp_path: Path) -> None:
+    (tmp_path / "t").write_text(TRANSCRIPT.read_text().splitlines(keepends=True)[2])
+    assert read(payload("PostInvocation", tmp_path / "t")).again is False
+
+
+def test_a_compaction_is_seen_until_the_model_is_called_again(tmp_path: Path) -> None:
+    seen = [read(payload("PreInvocation", cut(tmp_path, n, COMPACTED), invocationNum=0)).why for n in (12, 13, 14, 15, 16)]
+    assert seen == [None, None, "compact", "compact", None]
+
+
+def test_a_subagents_event_is_the_sessions_own_with_the_subagent_named(tmp_path: Path) -> None:
+    for named in (SESSION, "sub-1"):  # both stand on a reply that ends a turn
+        (tmp_path / named).mkdir()
+        cut(tmp_path / named, 3)
+    event = read(payload("PostInvocation", tmp_path / "sub-1" / "transcript_full.jsonl", conversationId="sub-1"))
+    assert (event.session, event.subagent, event.kind) == (SESSION, "sub-1", "")
+    assert event.transcript == tmp_path / SESSION / "transcript_full.jsonl"
+
+
+CALL = {"id": "call_1", "name": "write_file", "args": {"Path": "/w/a.md", "Content": "a"}}
+
+
+@given(st.text(), st.text(), st.text())
+def test_no_answer_to_a_call_that_has_not_run_says_anything(context: str, shown: str, refuse: str) -> None:
+    """agy reads anything a PreToolUse hook prints as its decision on the call's permission."""
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        read(payload("PreToolUse", toolCall=CALL)).answer(context, shown, refuse)
+    assert out.getvalue() == ""
+
+
+def test_what_a_hook_says_after_a_call_comes_under_the_calls_own_result(capsys: pytest.CaptureFixture) -> None:
+    event = read(payload("PostToolUse", toolCall=CALL, result="Created file.", error=""))
+    event.answer(context="the record does not parse")
+    assert json.loads(capsys.readouterr().out) == {"overwriteResult": "Created file.\n\nthe record does not parse"}
+    event.answer()
+    assert capsys.readouterr().out == ""
+
+
+# ---- which base harness a process is in -------------------------------------
+
+
+def under(argv0: str, *args: str, ask: str, **env: str) -> str:
+    """What a process asks `base_harness`, started by a shell that a process called `argv0` started."""
+    inner = f"{sys.executable} -c 'import base_harness; print(base_harness.{ask})'; :"
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY"))}
+    return subprocess.run(["bash", "-c", 'n=$1; shift; (exec -a "$n" bash -c "$0" "$@"); :', f"bash -c {json.dumps(inner)}; :", argv0, *args],
+                          capture_output=True, text=True, check=True, env={**clean, "PYTHONPATH": str(ADAPTERS), **env}).stdout.strip()
+
+
+AGY = {"ANTIGRAVITY_CONVERSATION_ID": "agy-1"}
+CLAUDE = {"CLAUDE_CODE_SESSION_ID": "claude-1"}
+
+
+@pytest.mark.parametrize("argv0, env, session", [
+    ("bash", {}, ""), ("bash", CLAUDE, "claude-1"), ("agy", AGY, "agy-1"), ("/usr/bin/agy", AGY | CLAUDE, "agy-1"), ("bash", AGY | CLAUDE, "claude-1"),
+    ("agy", AGY | {"ANTIGRAVITY_SOURCE_METADATA": '{"rootConversationId": "root-1"}'}, "root-1"),
+], ids=["neither", "claude", "agy", "agy started in a claude session", "neither found above", "a subagent of agy's"])
+def test_the_session_is_the_base_harness_nearest_above(argv0: str, env: dict, session: str) -> None:
+    assert under(argv0, ask="session_id()", **env) == session
+
+
+def test_a_claude_started_in_an_agy_session_is_claude() -> None:
+    """Its pid is the one Claude Code gives its commands; here the shell nearest the process asking."""
+    ask = f"CLAUDE_PID=$$ {sys.executable} -c 'import base_harness; print(base_harness.session_id())'; :"
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY"))}
+    done = subprocess.run(["bash", "-c", 'exec -a agy bash -c "$0"; :', f"bash -c {shlex.quote(ask)}; :"], capture_output=True, text=True, check=True,
+                          env={**clean, **AGY, **CLAUDE, "PYTHONPATH": str(ADAPTERS)})
+    assert done.stdout.strip() == "claude-1"
+
+
+def test_a_process_whose_parents_have_ended_takes_the_session_for_claudes(monkeypatch: pytest.MonkeyPatch) -> None:
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    monkeypatch.setattr(os, "getppid", lambda: gone.pid)
+    for name, value in (AGY | CLAUDE).items():
+        monkeypatch.setenv(name, value)
+    assert base_harness.session_id() == "claude-1"
+
+
+@pytest.mark.parametrize("args, printed", [(["-p", "hi"], "True"), (["--print=hi"], "True"), (["--prompt", "hi"], "True"),
+                                           ([], "False"), (["--prompt-interactive", "hi"], "False")])
+def test_a_print_mode_run_is_told_by_agys_own_command_line(args: list[str], printed: str) -> None:
+    assert under("agy", *args, ask="print_mode()", **AGY) == printed
+
+
+# ---- what agy runs ----------------------------------------------------------
+
+
+def registered(event: str) -> list[str]:
+    """Every command mx has agy run on the event."""
+    groups = [entry for named in json.loads((MX / "hooks.json").read_text()).values() for entry in named.get(event, [])]
+    return [h["command"] for g in groups for h in g.get("hooks", [g])]
+
+
+@pytest.fixture
+def agy(tmp_path: Path) -> dict:
+    """The environment of a hook of an agy started from a Claude Code session."""
+    clean = {k: v for k, v in os.environ.items() if k not in ("DISPATCH_WORKLOG", "CLAUDE_CODE_SESSION_ATTENDED")}
+    return {**clean, **CLAUDE, "ANTIGRAVITY_CONVERSATION_ID": SESSION, "XDG_STATE_HOME": str(tmp_path / "state")}
+
+
+@pytest.mark.parametrize("event", ["PreToolUse", "PostToolUse"])
+def test_the_live_hook_decides_nothing_and_returns_before_its_work_is_done(tmp_path: Path, agy: dict, event: str) -> None:
+    """agy waits for a hook, and reads what one prints before a call as its decision on the call's permission. The
+    check holds the lock the hook's work needs, so a command that waited for its work would run into the deadline."""
+    page = tmp_path / "state" / "mx" / "session-pages" / SESSION
+    page.mkdir(parents=True)
+    (page / "live-calls.js").write_text('window.liveCalls = {"prompt": "go", "steps": []}\n')
+    command = registered(event)[-1]
+    done, held = os.pipe()  # reads as ended once the last process holding the other end has
+    lock = os.open(page, os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    given = json.dumps(payload(event, toolCall=CALL, result="r" * 200_000, error=""))  # more than a pipe holds
+    ran = subprocess.run(["sh", "-c", command], cwd=MX, env=agy, input=given, text=True, capture_output=True, pass_fds=(held,), check=True, timeout=20)
+    assert (ran.stdout, ran.stderr) == ("", "")
+    assert '"steps": []' in (page / "live-calls.js").read_text()
+    os.close(lock)
+    os.close(held)
+    os.read(done, 1)
+    os.close(done)
+    assert '"subject": "/w/a.md"' in (page / "live-calls.js").read_text()
+
+
+def test_the_live_hook_is_all_that_runs_before_a_call() -> None:
+    assert registered("PreToolUse") == [registered("PostToolUse")[-1]]
+
+
+def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
+    """The oracle is what a Claude Code session gets at the same moments (`mx/hooks/hooks.json`)."""
+    runs = [(event, entry.get("matcher"), [w.rsplit("/", 1)[-1] for w in h["command"].split() if w.startswith("./") or w in ("turn-end", "context-new", "checkpoint", "started", "ended")])
+            for named in json.loads((MX / "hooks.json").read_text()).values() for event, entries in named.items()
+            for entry in entries for h in entry.get("hooks", [entry])]
+    assert sorted(runs, key=str) == sorted([
+        ("PreInvocation", None, ["agy_registry.py"]),
+        ("Stop", None, ["agy_registry.py"]),
+        ("SessionStart", None, ["agy_when.py", "context-new", "start_hook.py"]),
+        ("SessionStart", None, ["agy_when.py", "context-new", "checkpoint.py", "started"]),
+        ("PreInvocation", None, ["agy_when.py", "context-new", "start_hook.py"]),
+        ("PreInvocation", None, ["checkpoint.py", "checkpoint"]),
+        ("PreInvocation", None, ["agy_live.sh"]),
+        ("PreToolUse", "*", ["agy_live.sh"]),
+        ("PostToolUse", "write_file|edit_file", ["write_hook.py"]),
+        ("PostToolUse", "*", ["agy_live.sh"]),
+        ("PostInvocation", None, ["agy_when.py", "turn-end", "stop_hook.py"]),
+        ("Stop", None, ["end_hook.py"]),
+        ("Stop", None, ["checkpoint.py", "ended"]),
+    ], key=str)
+    for command in (c for event, *_ in runs for c in registered(event)):
+        assert all(os.access(MX / word, os.X_OK) for word in command.split() if word.startswith("./"))
+
+
+# The hooks one base harness's manifest runs and the other's does not, each with why.
+ONLY = {
+    "claude": {
+        "live_hook.py": "agy waits for a hook, so `agy_live.sh` starts it",
+        "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
+        "first_message_hook.py": "a look takes several seconds: agy would wait for the hook, and hears no answer of one started in the background",
+        "self_matching_pkill.py": "it refuses a call, and on agy any answer before a call decides its permission",
+        "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
+    },
+    "agy": {
+        "agy_live.sh": "starts `live_hook.py`",
+        "agy_registry.py": "agy lists its running sessions nowhere",
+        "agy_when.py": "agy has no event of its own for a compaction or a turn's end",
+    },
+}
+
+
+def test_a_hook_runs_under_both_base_harnesses_or_says_why_not() -> None:
+    claude, agy = (set(re.findall(r"/([\w-]+\.(?:py|sh))\b", (MX / manifest).read_text())) for manifest in ("hooks/hooks.json", "hooks.json"))
+    assert (claude - agy, agy - claude) == (ONLY["claude"].keys(), ONLY["agy"].keys())
+
+
+def test_a_later_agy_given_an_earlier_ones_pid_is_another_process(tmp_path: Path, agy: dict) -> None:
+    """agy leaves the record of its last session behind, and the kernel gives a pid again."""
+    [ended] = [c for c in registered("Stop") if "checkpoint.py" in c]
+    subprocess.run(["sh", "-c", f"{ended}; :"], cwd=MX, env=agy, input=json.dumps(payload("Stop")), text=True, check=True)
+    [record] = (tmp_path / "state" / "mx" / "clear").iterdir()
+    pid, began = record.name.split("-")
+    assert (int(pid), record.read_text()) == (os.getpid(), SESSION)
+    assert int(began) == int(Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19])
+
+
+@pytest.mark.parametrize("when, event, transcript, lines, runs", [
+    ("turn-end", "PostInvocation", TRANSCRIPT, 3, True), ("turn-end", "PostInvocation", TRANSCRIPT, 8, False),
+    ("context-new", "SessionStart", TRANSCRIPT, 1, True), ("context-new", "PreInvocation", COMPACTED, 15, True),
+    ("context-new", "PreInvocation", TRANSCRIPT, 7, False),
+])
+def test_a_hook_runs_where_the_event_is_the_one_it_is_for(
+    tmp_path: Path, agy: dict, when: str, event: str, transcript: Path, lines: int, runs: bool) -> None:
+    given = json.dumps(payload(event, cut(tmp_path, lines, transcript), invocationNum=0))
+    assert ran(agy, when, given) == (given if runs else "")
+
+
+def test_a_subagents_start_is_not_the_sessions(agy: dict) -> None:
+    assert ran(agy, "context-new", json.dumps(payload("SessionStart", conversationId="sub-1"))) == ""
+
+
+def ran(agy: dict, when: str, given: str) -> str:
+    """What `cat`, as the hook, was given; empty where it did not run."""
+    return subprocess.run([str(HERE / "agy_when.py"), when, "cat"], input=given, env=agy, capture_output=True, text=True, check=True).stdout

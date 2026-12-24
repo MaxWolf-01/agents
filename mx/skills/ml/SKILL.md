@@ -25,6 +25,7 @@ When an exploratory run graduates into a keeper, freeze its invocation as the pa
 - `experiments/` holds standalone tyro scripts, one per experiment (task × method): the browsable index of what's runnable. Every run starts from a file, never from `python -c`, so it can be reproduced.
 - Config = nested dataclasses: a `Config` per experiment, shared pieces (`WandbConfig`, `CheckpointConfig`, optimizer unions like `AdamConfig | SGDConfig`) in the package; entrypoint `tyro.cli(main, config=(tyro.conf.OmitArgPrefixes,))`.
 - **Everything you might sweep or ablate is a CLI flag**, never hardcoded.
+- A notebook is edited as text: `uvx jupytext --to py:percent x.ipynb`, edit `x.py`, then `uvx jupytext --to ipynb --update x.py` to write it back with its outputs kept.
 
 ## Tracking
 

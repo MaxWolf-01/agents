@@ -1,6 +1,9 @@
 [run]
 source = mx
-patch = subprocess, execv
+patch =
+    subprocess
+    # mx/adapters/unattended.py ends by becoming the program it starts, and a measurement is otherwise lost there.
+    execv
 parallel = true
 branch = true
 

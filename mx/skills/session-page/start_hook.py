@@ -19,9 +19,10 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
 import session_log  # noqa: E402
+from base_harness import read  # noqa: E402
 from session_page import left_alone, session_directory  # noqa: E402
 
 RULES = Path(__file__).resolve().parent / "RULES.md"
@@ -37,11 +38,10 @@ def context(cwd: Path, session: str) -> tuple[str, str]:
 
 
 def main() -> None:
-    hook = json.load(sys.stdin)
-    given, why = context(Path(hook["cwd"]), hook["session_id"])
-    session_log.log(hook["session_id"], start=hook.get("source"), why=why)
-    if given:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": given}}))
+    event = read(json.load(sys.stdin))
+    given, why = context(event.cwd, event.session)
+    session_log.log(event.session, start=event.why, why=why)
+    event.answer(context=given)
 
 
 if __name__ == "__main__":

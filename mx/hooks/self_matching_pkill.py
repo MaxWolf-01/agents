@@ -16,11 +16,16 @@ import re
 import shlex
 import sys
 from itertools import takewhile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
+
+from base_harness import read  # noqa: E402
 
 OPERATORS = {";", "&", "&&", "|", "||", "(", ")", ";;", "|&"}
 REASON = ("`pkill -f {pattern}` would kill the shell running it (exit 144), whose command line holds the pattern. "
           "Stop a background process by its handle (`job stop <name>` for one started with `job run`, `kill $pid` "
-          "with the `$!` saved after `&`, the task's own stop for a `run_in_background` one), or match it by "
+          "with the `$!` saved after `&`), or match it by "
           "name with `[c]ontainer-hub`, which as a regex still finds container-hub and not its own text.")
 
 
@@ -50,11 +55,10 @@ def self_matches(command: str, text: str) -> str | None:
 
 
 def main() -> None:
-    command = json.load(sys.stdin).get("tool_input", {}).get("command", "")
-    if hit := self_matches(command, command):
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": REASON.format(pattern=hit)}}))
+    event = read(json.load(sys.stdin))
+    for call in event.calls:
+        if hit := self_matches(call.command, call.command):
+            event.answer(refuse=REASON.format(pattern=hit))
 
 
 if __name__ == "__main__":

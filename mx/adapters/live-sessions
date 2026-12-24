@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""List the sessions that run on this host, whatever base harness each runs on, as JSON.
+
+    [{"id": "str", "name": "str", "pid": 0, "state": "starting|busy|background|waiting|idle", "interactive": true,
+      "cwd": "str", "home": "str", "restore": "str"}]
+
+`name` is the session's short name, empty where it has none, `home` the directory its session page is kept under, and
+`restore` the shell command that brings the session back in the directory it ran in, on its account, from any shell.
+One session that runs in two processes is listed once for each.
+
+Needs Python and nothing else, so that a system service can run it.
+
+Examples:
+
+    live-sessions | jq -r '.[] | select(.interactive) | "\\(.pid)\\t\\(.restore)"'
+    live-sessions --here | jq -r '.[0].name'
+"""
+
+import argparse  # and not tyro, which needs an environment that a timer running this each minute would load each time
+import json
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # run from a checkout, or from a plugin's directory
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import base_harness  # noqa: E402
+import front_end  # noqa: E402
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--here", action="store_true",
+                        help="only the session this command runs in: an empty list outside one, and its id alone where it is not listed as running")
+    parser.add_argument("--released", metavar="SUFFIX", default="",
+                        help="have `restore` do nothing once a file <id>SUFFIX is beside a transcript of the session")
+    args = parser.parse_args()
+    listed = [{"id": s.id, "name": s.name, "pid": s.pid, "state": s.state, "interactive": s.interactive, "cwd": str(s.cwd or ""),
+               "home": str(s.home), "restore": front_end.restore_line(s.id, s.home, str(s.cwd or ""), args.released)}
+              for s in map(base_harness.placed, base_harness.live_sessions())]
+    if args.here:
+        here = base_harness.session_id()
+        listed = [s for s in listed if s["id"] == here] or ([{"id": here}] if here else [])
+    print(json.dumps(listed))
+
+
+if __name__ == "__main__":
+    main()

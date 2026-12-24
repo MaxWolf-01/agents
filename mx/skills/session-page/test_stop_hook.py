@@ -38,7 +38,7 @@ import stop_hook
 import session_log
 from live_hook import LIVE
 from session_checks import (
-    BEFORE_IT, DRAWN, RECORD_05, LEFT_ALONE, LISTS_A_QUESTION, LONG, SPOKEN_AFTER, TASK_DONE, TURN_ANCHOR, TURN_ENDED, TURN_STARTS,
+    ACCOUNT_VARIABLE, BEFORE_IT, DRAWN, RECORD_05, LEFT_ALONE, LISTS_A_QUESTION, LONG, SPOKEN_AFTER, TASK_DONE, TURN_ANCHOR, TURN_ENDED, TURN_STARTS,
     UNPARSEABLE, appended, asked_in_order, elements, logged, messages_of, payload, project_of, sessions, text_of, turns_on,
     WOKEN, view_of, with_write, write_tickets,
 )
@@ -532,7 +532,7 @@ def test_the_page_names_the_account_the_session_runs_on_as_its_turn_ends(
     capsys: pytest.CaptureFixture,
 ) -> None:
     """The page a turn's end renders names the account whatever started the session exported."""
-    monkeypatch.setenv(session_page.ACCOUNT_VARIABLE, "helferline")
+    monkeypatch.setenv(ACCOUNT_VARIABLE, "helferline")
     run(payload(worked_example, transcript, reply="On the work account."))
     capsys.readouterr()
     shown = elements((worked_example / PAGE).read_text(), "session-account")

@@ -1,7 +1,9 @@
 PLUGIN := mx/.claude-plugin/plugin.json
+AGY_PLUGIN := mx/.antigravity-plugin/plugin.json
 BUN := $(CURDIR)/node_modules/.bin/bun
 MARKETPLACE := .claude-plugin/marketplace.json
 HOOKS := mx/hooks/hooks.json
+AGY_HOOKS := mx/hooks.json
 # Each release puts its section on top, as tools/changelog_section.py writes it. A session moved to a newer mx reads the sections it
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
@@ -17,19 +19,26 @@ install:
 
 check: node_modules
 	@jq -e . $(PLUGIN) >/dev/null
+	@[ "$$(jq -r .version $(AGY_PLUGIN))" = "$$(jq -r .version $(PLUGIN))" ] || \
+	  { echo "$(AGY_PLUGIN): its version is not $(PLUGIN)'s, which the release that wrote both left equal"; exit 1; }
 	@jq -e . $(MARKETPLACE) >/dev/null
 	@jq -e . $(HOOKS) >/dev/null
 	@jq -r '.hooks[][].hooks[].command' $(HOOKS) | tr -d '"' | sed 's|$${CLAUDE_PLUGIN_ROOT}|mx|' | cut -d' ' -f1 | \
 	  while read -r c; do [ -x "$$c" ] || { echo "$(HOOKS): $$c is not an executable file"; exit 1; }; done
+	@jq -e . $(AGY_HOOKS) >/dev/null
+	@jq -r '.. | .command? // empty' $(AGY_HOOKS) | while read -r line; do \
+	  scripts=$$(echo "$$line" | grep -oE '(^| )\./[^ ]+') || { echo "$(AGY_HOOKS): no ./script in: $$line"; exit 1; }; \
+	  for c in $$scripts; do [ -x "mx/$$c" ] || { echo "$(AGY_HOOKS): mx/$${c#./} is not an executable file"; exit 1; }; done; done
 	@for f in mx/bin/*; do $$f --help >/dev/null || { echo "$$f --help failed"; exit 1; }; done
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 $(CONTAINED) uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/test_launches.py mx/test_skill_injections.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_run_stage.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_leak_check.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@PYTHONDONTWRITEBYTECODE=1 $(CONTAINED) uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_leak_check.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@uv run --quiet tools/show_conventions.py
+	@tools/model_guide.py --check
 	@$(BUN) tools/typecheck_scripts
-	@echo "manifests parse, hooks point at executables, bin/ answers --help, every claude launch names what it inherits, every skill approves its own ! lines, CLAUDE.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no model-invoked one but dispatch carries allowed-tools, no two scripts under mx share a name and no check imports another, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, the CLI library and every bun script under tools/ type-check"
+	@echo "manifests parse and carry one version, hooks point at executables, bin/ answers --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, the CLI library and every bun script under tools/ type-check"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
@@ -43,6 +52,7 @@ BASE ?= master
 # It has no user bus: a tmux asks systemd over it to move its pane, by pid, into a scope, and systemd takes the
 # namespace's pid for the host's process of that number, which then dies with the test run's scope. The
 # runtime directory is empty there too: a process without the bus's address in its environment looks for the socket in it.
+# pytest's full-path checks are offered KEYRING_BUS, for one that drives a program signed in through the keyring.
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
 # marked user_systemd run outside it, in a stage of their own, and under FILE_LIMIT all the same.
 FILE_LIMIT ?= 2147483648
@@ -69,7 +79,7 @@ CLI_FULL_PATH := $(wildcard mx/cli/*.full.ts)
 # A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
 # `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Every stage runs, so one run names
 # every failure, and the run fails if any stage did. Each *_ERRORS script makes those
-# lines from its tool's output: pytest's -rfE summary, which -vv keeps whole; tsc's error lines;
+# lines from its tool's output: pytest's -rfEs summary, which -vv keeps whole; tsc's error lines;
 # tools/node_test_reporter.mjs's own; and bun's `(fail)` lines, each with the `error:` line printed before it.
 TEST_LOG := .test.log
 STAGE := $(CURDIR)/tools/run_stage
@@ -77,8 +87,8 @@ PYTEST_ERRORS := 's/^(FAILED|ERROR) /ERROR /p'
 TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
 NODE_ERRORS := '/^ERROR /p'
 BUN_ERRORS := '/^\# Unhandled error/,/^error: /{s/^error: (.*)/ERROR unhandled error between tests - \1/p;d};/^error: /h;/^\(fail\) /{G;s/^\(fail\) (.*) \[[0-9.]+m?s\]\n(error: )?/ERROR \1 - /;s/ - $$/ - failed without a message/;p;s/.*//;h}'
-PYTEST_REPORT := -vv -rfE --tb=short
-PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(PYTEST) $(PYTEST_REPORT)
+PYTEST_REPORT := -vv -rfEs --tb=short
+PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(WITH_KEYRING_BUS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
 USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
@@ -128,6 +138,7 @@ coverage:
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/cli/; the rest go to pytest.
+test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 test-full-path: $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
 	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/cli/.*\.ts$$'); \
@@ -171,7 +182,7 @@ release-commit:
 	  else { printf "%d.%d.%d", $$1, $$2, $$3+1 } }'); \
 	last=$$(git log --first-parent --grep='^mx v[0-9]' --format=%H -1); \
 	section=$$(uv run --quiet tools/changelog_section.py $$last $$NEW); \
-	tmp=$$(mktemp); jq --arg v "$$NEW" '.version = $$v' $(PLUGIN) >$$tmp && mv $$tmp $(PLUGIN); \
+	tmp=$$(mktemp); for m in $(PLUGIN) $(AGY_PLUGIN); do jq --arg v "$$NEW" '.version = $$v' $$m >$$tmp && mv $$tmp $$m; done; \
 	{ printf '%s\n\n' "$$section"; [ ! -f $(CHANGELOG) ] || cat $(CHANGELOG); } >$$tmp; mv $$tmp $(CHANGELOG); \
 	git add $(CHANGELOG); \
-	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(CHANGELOG)
+	git commit -q -m "mx v$$NEW" -- $(PLUGIN) $(AGY_PLUGIN) $(CHANGELOG)

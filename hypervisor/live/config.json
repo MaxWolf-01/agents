@@ -1,13 +1,13 @@
 {
   "compactor": {
     "provider": "anthropic",
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "thinking": "low"
   },
   "subagent": {
     "provider": "anthropic",
-    "model": "claude-opus-5-5",
-    "thinking": "medium"
+    "model": "claude-opus-5-6",
+    "thinking": "low"
   },
   "subagentLevels": 1,
   "maxAgents": 1,

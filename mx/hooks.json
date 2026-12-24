@@ -1,0 +1,110 @@
+{
+  "sessions": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_registry.py",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_registry.py",
+        "timeout": 10
+      }
+    ]
+  },
+  "session-page": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py context-new ./skills/session-page/start_hook.py",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py context-new ./skills/session-page/start_hook.py",
+        "timeout": 30
+      },
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_live.sh",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_live.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/session-page/write_hook.py",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_live.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py turn-end ./skills/session-page/stop_hook.py",
+        "timeout": 30
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/session-page/end_hook.py",
+        "timeout": 30
+      }
+    ]
+  },
+  "handoff": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_when.py context-new ./skills/handoff/checkpoint.py started \"$PPID-$(cut -d' ' -f22 /proc/$PPID/stat)\"",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/handoff/checkpoint.py checkpoint",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./skills/handoff/checkpoint.py ended \"$PPID-$(cut -d' ' -f22 /proc/$PPID/stat)\"",
+        "timeout": 30
+      }
+    ]
+  }
+}

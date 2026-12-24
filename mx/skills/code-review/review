@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One code review's mechanics: two `claude -p` reviewers, each on the prompt
+# One code review's mechanics: two unattended reviewers, each on the prompt
 # composed from the templates in prompts/, each leaving a report the caller
 # reads. `read` reads the diff, its correctness, the spec, the standards and
 # what should not exist in turn; `tests` runs the tests the diff reaches. `/mx:code-review` is the
@@ -7,7 +7,8 @@
 # what to do with the findings.
 #
 # Usage: review [<fixed-point>] [--reviewers read,tests] [--spec <slug|path>]
-#               [--effort <level>] [--model <model>] [--minutes <n>]
+#               [--effort <level>] [--model <model> | --wrote <family>]
+#               [--minutes <n>]
 #   <fixed-point>  the commit, branch or tag the diff is measured from.
 #                  Omitted: since the last review, the nearest to HEAD of the
 #                  last commit with a `Workflow-stage: review` trailer, the
@@ -24,9 +25,15 @@
 #            file (an issue body fetched to one, a prompt), and whatever
 #            discussion the reviewers should not reopen. With it, read judges
 #            the diff against it too, and tests reads its Testing seams.
-#   --effort every reviewer's effort: low, medium (the default), high, xhigh
-#            or max.
-#   --model  every reviewer's model, `opus` by default.
+#   --effort every reviewer's effort: low, medium, high, xhigh or max.
+#            Omitted: read runs at the one `pick-model review` answers, and
+#            tests at medium.
+#   --model  every reviewer's model. Omitted: read runs on the one
+#            `pick-model review` answers, and tests on `opus`. Only read runs
+#            on agy, held to the same reads and its report directory by
+#            `model-runs run --writes`; with --model naming a model of agy's,
+#            read judges the tests by reading them.
+#   --wrote  the family that wrote the diff, as `pick-model --wrote` takes it.
 #   --minutes every reviewer's time budget, which its prompt states and it
 #            paces its work to, 10 by default; a budget, not a timeout.
 # Reports land in ${XDG_STATE_HOME:-~/.local/state}/mx/reviews/<repo>/<range>/,
@@ -42,15 +49,15 @@
 # servers, skills or memory, so what it works from is its prompt, the same on
 # every machine.
 #
-# A reviewer runs on `--permission-mode manual`: it reads anything, runs the
+# A reviewer has nobody to approve a call: it reads anything, runs the
 # git commands the `git_reads` list at the top of this script names, and writes
 # inside its report directory. The Tests reviewer works in <range>/checkout, a
 # worktree of the pinned tip this script adds before it starts and removes when
 # it ends; the next review removes one a killed review left. A test it writes
-# there to show a bug is its own. The same one Edit rule covers that checkout
-# and its report, and it may run the test commands the `runners` list at the
-# top of this script names, in a tree that holds what the commit holds and, by
-# link, the installed dependencies of the worktree this runs in
+# there to show a bug is its own. The one directory it may write in holds that
+# checkout and its report, and it may run the test commands the `runners` list
+# at the top of this script names, in a tree that holds what the commit holds
+# and, by link, the installed dependencies of the worktree this runs in
 # (`link-installs`, beside this script, says which). Running a suite runs the
 # tree's own test files and build recipes, which makes the Tests reviewer one
 # to point at a tip you would run tests from anyway.
@@ -67,32 +74,36 @@ model_runs=$skill/../model-runs/model-runs
 # Both forms of anything anyone types bare, since a trailing glob wants an
 # argument. Searching a tree is the Grep tool's, not `git grep`'s, whose -O
 # hands a pager of your choosing to a shell.
-git_reads=("Bash(git status)" "Bash(git status *)" "Bash(git log)" "Bash(git log *)"
-           "Bash(git diff)" "Bash(git diff *)" "Bash(git show)" "Bash(git show *)"
-           "Bash(git blame *)" "Bash(git rev-parse *)" "Bash(git rev-list *)"
-           "Bash(git merge-base *)" "Bash(git ls-files)" "Bash(git ls-files *)"
-           "Bash(git ls-tree *)" "Bash(git cat-file *)" "Bash(git describe)"
-           "Bash(git describe *)" "Bash(git shortlog)" "Bash(git shortlog *)"
-           "Bash(git branch --list *)" "Bash(git branch -a)"
-           "Bash(git worktree list)" "Bash(git worktree list *)" "Bash(git check-ignore *)")
+git_reads=("git status" "git status *" "git log" "git log *"
+           "git diff" "git diff *" "git show" "git show *"
+           "git blame *" "git rev-parse *" "git rev-list *"
+           "git merge-base *" "git ls-files" "git ls-files *"
+           "git ls-tree *" "git cat-file *" "git describe"
+           "git describe *" "git shortlog" "git shortlog *"
+           "git branch --list *" "git branch -a"
+           "git worktree list" "git worktree list *" "git check-ignore *")
 # `glossary-lint` is the mechanical half of the glossary format and reads only,
 # so the reviewer handed that format runs it.
-linters=("Bash(glossary-lint)" "Bash(glossary-lint *)")
+linters=("glossary-lint" "glossary-lint *")
 # The project's test command, by the test target and not by the tool. A
 # command this project needs that is missing here is a denial the reviewer
 # reports, never a workaround it finds. The list steers rather than bounds:
 # `uv run` and a test file each run whatever code they are given.
-runners=("Bash(make test)" "Bash(make check)"
-         "Bash(nix develop -c make test)" "Bash(nix develop -c make check)"
-         "Bash(uv run *)" "Bash(uvx *)" "Bash(pytest)" "Bash(pytest *)"
-         "Bash(npm test)" "Bash(npm test *)" "Bash(node --test *)"
-         "Bash(cargo test)" "Bash(cargo test *)" "Bash(go test)" "Bash(go test *)"
-         "Bash(bash tests/*)" "Bash(./tests/*)")
+runners=("make test" "make check"
+         "nix develop -c make test" "nix develop -c make check"
+         "uv run *" "uvx *" "pytest" "pytest *"
+         "npm test" "npm test *" "node --test *"
+         "cargo test" "cargo test *" "go test" "go test *"
+         "bash tests/*" "./tests/*")
 
 # The same list as the Tests reviewer's prompt reads it, so the commands it
 # reaches for are ones it may run.
-runner_list=$(for r in "${runners[@]}"; do r=${r#Bash(}; printf '`%s`, ' "${r%)}"; done)
+runner_list=$(printf '`%s`, ' "${runners[@]}")
 runner_list=${runner_list%, }
+
+# What searches a tree on agy, which gives a reviewer no search tool;
+# model-runs refuses the -O that keeps it out of git_reads.
+agy_reads=("git grep *")
 
 die() { echo "review: $1" >&2; exit 1; }
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
@@ -103,7 +114,7 @@ case ${1:-} in
     *)         fixed=$1; shift ;;
 esac
 
-reviewers= spec= model=opus effort=medium minutes=10
+reviewers= spec= model= wrote= effort= minutes=10
 while [ $# -gt 0 ]; do
     case $1 in
         --reviewers) reviewers=${2:-}; [ -n "$reviewers" ] || die "--reviewers takes a comma-separated list: read, tests"; shift 2 ;;
@@ -111,6 +122,7 @@ while [ $# -gt 0 ]; do
         --effort) effort=${2:-}; [[ $effort =~ ^(low|medium|high|xhigh|max)$ ]] ||
                       die "--effort takes low, medium, high, xhigh or max, not ${effort:-nothing}"; shift 2 ;;
         --model)  model=${2:-};  [ -n "$model" ]  || die "--model takes a model alias or id"; shift 2 ;;
+        --wrote)  wrote=${2:-};  [ -n "$wrote" ]  || die "--wrote takes the family that wrote the diff"; shift 2 ;;
         --minutes) minutes=${2:-}; [[ $minutes =~ ^[1-9][0-9]*$ ]] || die "--minutes takes a whole number of minutes"; shift 2 ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -174,14 +186,40 @@ touches '(^|/)(tests?|spec)/|(^|/)(test_[^/]+|conftest)\.py$|_test\.(py|go|ts|js
 touches '(^|/)(SKILL|AGENTS|CLAUDE)\.md$|(^|/)skills/|(^|/)\.?claude/(commands|agents|output-styles)/|prompt[^/]*\.md$' && process=1 || process=
 touches '(^|/)GLOSSARY(-MAP)?\.md$|(^|/)decisions/' && formats=1 || formats=
 
+on_agy() { # <model>
+    local harness
+    harness=$("$skill/../../adapters/runs-on" "$1") || die "adapters/runs-on did not name the base harness of $1"
+    [ "$harness" = agy ]
+}
+[ -n "$model" ] && on_agy "$model" && agy=1 || agy=
+no_tests="the Tests reviewer does not run on $model: it runs test commands over code it changed, and agy has no rule that holds those to its checkout"
 if [ -z "$reviewers" ]; then
     reviewers=read
-    [ -n "$tests" ] && reviewers=$reviewers,tests
+    if [ -n "$tests" ]; then
+        [ -n "$agy" ] && echo "review: $no_tests; read judges the tests instead" >&2 || reviewers=$reviewers,tests
+    fi
 fi
 reviewer_list=${reviewers//,/ }
 for one in $reviewer_list; do
     case $one in read|tests) ;; *) die "no reviewer named $one: there are read and tests" ;; esac
+    if [ "$one" = tests ] && [ -n "$agy" ]; then die "$no_tests; run it on a Claude model, or --reviewers read"; fi
 done
+
+declare -A model_of=([read]=$model [tests]=${model:-opus}) effort_of=([read]=$effort [tests]=${effort:-medium})
+case " $reviewer_list " in *" read "*)
+    if [ -z "$model" ] || [ -z "$effort" ]; then
+        picked=$("$skill/../pick-model/pick_model.py" review --runs gated --json ${wrote:+--wrote "$wrote"} ${model:+--model "$model"})
+        case $? in
+            0) ;;
+            3) die "no model has quota for the read reviewer until $(jq -r .wait.until <<< "$picked"); --model with --effort runs one anyway" ;;
+            *) die "pick-model named no model for the read reviewer: $(jq -r .why <<< "$picked")" ;;
+        esac
+        model_of[read]=$(jq -r .model <<< "$picked")
+        effort_of[read]=${effort:-$(jq -r .effort <<< "$picked")}
+        echo "review: read runs on $(jq -r '"\(.model), \(.why)"' <<< "$picked")" >&2
+        on_agy "${model_of[read]}" && agy=1
+    fi ;;
+esac
 
 common=$(git rev-parse --path-format=absolute --git-common-dir) || die "cannot find the git dir of $root"
 common=${common%/.git}
@@ -343,23 +381,19 @@ case " $reviewer_list " in *" tests "*)
 esac
 
 reviewer() { # <reviewer>
-    local name=$1 rc cwd=$root allowed
-    allowed=(Read Grep Glob "${git_reads[@]}" "Bash(date)" "Edit(/$dir/**)")
+    local name=$1 rc cwd=$root pattern before=("${git_reads[@]}" "date") after=()
     # The Tests reviewer starts in its own checkout, so the test command it
     # finds runs there without a path of its own.
-    if [ "$name" = tests ]; then cwd=$checkout; allowed+=("${runners[@]}"); fi
+    if [ "$name" = tests ]; then cwd=$checkout; after+=("${runners[@]}"); fi
     # Whoever reads the glossary format runs the half of it that is mechanical.
-    if [ -n "$formats" ] && [ "$name" = read ]; then allowed+=("${linters[@]}"); fi
-    # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the
-    # cache at the 5-minute rate, 1.25x input instead of the 1-hour 2x: a
-    # reviewer's calls come seconds apart and it is done in minutes. A tool
-    # call over 5 minutes makes the next call write its context again.
-    local cmd=(env FORCE_PROMPT_CACHING_5M=1 bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range" --
-               claude -p --model "$model" --effort "$effort"
-               --setting-sources "" --strict-mcp-config --disable-slash-commands
-               --settings '{"autoMemoryEnabled": false}'
-               --tools Read,Grep,Glob,Bash,Edit,Write
-               --permission-mode manual --allowedTools "${allowed[@]}")
+    if [ -n "$formats" ] && [ "$name" = read ]; then after+=("${linters[@]}"); fi
+    [ "$name" != read ] || [ -z "$agy" ] || after+=("${agy_reads[@]}")
+    # A reviewer's calls come seconds apart and it is done in minutes.
+    local cmd=(bash "$model_runs" run --site review --ticket "$slug" --axis "$name" --range "$range"
+               --model "${model_of[$name]}" --effort "${effort_of[$name]}" --short-cache --inherit nothing)
+    for pattern in "${before[@]}"; do cmd+=(--command "$pattern"); done
+    cmd+=(--writes "$dir")
+    for pattern in "${after[@]}"; do cmd+=(--command "$pattern"); done
     # Echoed whole and quoted as a shell reads it, redirections and working
     # directory included, so the transcript holds the command that produced a
     # report, or the one that produced nothing, down to its empty argument.
@@ -373,7 +407,7 @@ reviewer() { # <reviewer>
     return "$rc"
 }
 
-echo "review: $range, ${reviewer_list// /, } on $model at $effort effort; reports in $dir" >&2
+echo "review: $range, $(for one in $reviewer_list; do printf '%s on %s at %s effort, ' "$one" "${model_of[$one]}" "${effort_of[$one]}"; done)reports in $dir" >&2
 declare -A pid
 for one in $reviewer_list; do reviewer "$one" & pid[$one]=$!; done
 
@@ -393,11 +427,11 @@ for one in $reviewer_list; do
         echo "review: the $one reviewer left no report at $dir/$one.md${last:+ (\"$last\")}; its output is $dir/$one.log" >&2
         continue
     fi
-    [ -s "$dir/$one.md" ] && wrote="what it wrote before that is at $dir/$one.md" || wrote="it left no report"
-    echo "review: the $one reviewer died: it exited $rc${last:+ (\"$last\")}; $wrote; its output is $dir/$one.log" >&2
+    [ -s "$dir/$one.md" ] && partial="what it wrote before that is at $dir/$one.md" || partial="it left no report"
+    echo "review: the $one reviewer died: it exited $rc${last:+ (\"$last\")}; $partial; its output is $dir/$one.log" >&2
 done
 if [ ${#missing[@]} -gt 0 ]; then
     # The merge-base rather than the caller's fixed point, and before HEAD
     # moves: a re-run after a commit lands its report under another range.
-    die "re-run what is missing, before HEAD moves: review $base --reviewers $(IFS=,; echo "${missing[*]}")${spec:+ --spec ${slug:-$spec}} --model $model --effort $effort --minutes $minutes"
+    die "re-run what is missing, before HEAD moves: review $base --reviewers $(IFS=,; echo "${missing[*]}")${spec:+ --spec ${slug:-$spec}}${model:+ --model $model}${wrote:+ --wrote $wrote}${effort:+ --effort $effort} --minutes $minutes"
 fi

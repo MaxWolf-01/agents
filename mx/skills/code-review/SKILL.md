@@ -36,11 +36,11 @@ The script gathers the standards sources by what the diff touches, and the promp
 
 It takes minutes and narrates one line per reviewer, so run it where you can watch it (`/mx:tmux`). Your judgment is how hard the reviewers work, scaled to the work:
 
-- **`--effort medium`**, the default, for a change that needed judgment.
+- **No `--effort`** for a change that needed judgment: read runs at the effort `pick-model` answers for a review, and tests at medium.
 - **`--effort low`** for a simpler one: a few files, one idea, no contract another piece of work depends on.
 - **No review** for a trivial change: one the user dictated, or one that needed no judgment (a rename, a version bump).
 
-`--minutes` goes up for a large diff; `model-runs report --site review` shows what past rounds cost and took per reviewer and effort. For a cross-model review, run the same prompts through `/mx:codex` instead.
+`--minutes` goes up for a large diff; `model-runs report --site review` shows what past rounds cost and took per reviewer and effort. The read reviewer runs on the family that did not write the branch, which `review` asks `pick-model` for: give `--wrote` where a session of the other family than yours wrote it, and `--model` only where the user named one. `/mx:codex` takes the same prompts.
 
 ### 5. Aggregate
 

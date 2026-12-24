@@ -12,7 +12,7 @@ on. The turn's record is written by then, by the narrator (narrator.py) or the a
 ends, rather than being sent back, empties the live file its calls showed in while it ran (`live_hook.no_turn`).
 
 It leaves alone a session nobody reads the page of: DISPATCH_WORKLOG set (a dispatched worker), or
-CLAUDE_CODE_SESSION_ATTENDED set to 0 (a print-mode session).
+a print-mode session (`base_harness.print_mode`).
 
 A render opens no artefact: the page lists what the turn linked among its tasks, and the user opens
 each from there. The page itself opens in the browser, through `xdg-open`, only where no container
@@ -21,7 +21,7 @@ hub finds a session's page on disk and reloads it once it is written anew. The o
 log saying what came of it.
 
 A turn whose answer is on the page ends without a chat message of its own, so a render whose turn
-wrote a record shows the user, as a `systemMessage`, what the terminal reads in its place: the
+wrote a record shows the user what the terminal reads in its place: the
 record's headline, a line linking the hub's tab at the session's unit, or the page's file where no
 hub answers, and under it a line for each question and to-do waiting on them (`waiting`).
 
@@ -41,9 +41,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
 import session_log  # noqa: E402
+from base_harness import on_the_hub, read  # noqa: E402
 from live_hook import locked, no_turn  # noqa: E402
 from session_page import (  # noqa: E402
     NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline, left_alone,
@@ -116,15 +117,15 @@ def decide(hook: dict, directory: Path | None) -> Decision:
         return Decision("allow", unread)
     if directory is None:
         return Decision("allow", "no project with an agent repo")
-    reply = (hook.get("last_assistant_message") or "").strip()
+    event = read(hook)
+    reply, again = event.reply.strip(), event.again
     if not directory.is_dir() and not reply:
         return Decision("allow", "no session directory")
     try:
-        session, stamped = read_stamped(directory, Path(hook["transcript_path"]))
+        session, stamped = read_stamped(directory, event.transcript)
     except RecordError as e:
         return Decision("send back", "record does not parse", f"{e}\n{UNPARSED}")
     turn = written_this_turn(session)
-    again = bool(hook.get("stop_hook_active"))
     said = {}
     if not again and (unrecorded := answered_for_tickets(session)):
         said["ticket question answered, unrecorded"] = UNRECORDED.format(answered=", ".join(unrecorded))
@@ -139,7 +140,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
         return Decision("send back", " and ".join(said), "\n\n".join(said.values()))
     if turn is None and reply:
         now = datetime.now(UTC)
-        return Decision("render", "chat reply recorded", chat=(chat_path(directory / "turns", now), chat_record(hook["last_assistant_message"], now)))
+        return Decision("render", "chat reply recorded", chat=(chat_path(directory / "turns", now), chat_record(event.reply, now)))
     if turn is None:
         return Decision("render", "no record written this turn")
     asked = waiting(session)
@@ -235,30 +236,30 @@ def open_in_browser(target: str) -> str:
 
 def main() -> None:
     hook = json.load(sys.stdin)
-    session_id = hook["session_id"]
+    event = read(hook)
     if not left_alone():
-        carry_earlier_records(Path(hook["cwd"]), session_id)
-    directory = session_directory(Path(hook["cwd"]), session_id)
+        carry_earlier_records(event.cwd, event.session)
+    directory = session_directory(event.cwd, event.session)
     decision = decide(hook, directory)
-    session_log.log(session_id, verb=decision.verb, why=decision.why, directory=directory and str(directory))
+    session_log.log(event.session, verb=decision.verb, why=decision.why, directory=directory and str(directory))
     if decision.verb == "render":
-        make_session_directory(Path(hook["cwd"]), session_id)
+        make_session_directory(event.cwd, event.session)
         first = not (directory / PAGE).exists()
         if decision.chat:
             decision.chat[0].parent.mkdir(parents=True, exist_ok=True)
             decision.chat[0].write_text(decision.chat[1])
         note_account(directory)
         with locked(directory):  # a render for an answer that just came in (answer_hook.py) never lands over this one
-            write_page(read_session(directory, Path(hook["transcript_path"])), datetime.now())
-        unit = hub_unit(session_id)
+            write_page(read_session(directory, event.transcript), datetime.now())
+        unit = hub_unit(event.session) if on_the_hub() else ""
         opened = ("not opened: the hub shows it" if unit
                   else open_in_browser(str(directory / PAGE)) if first else "not reopened: no hub answers")
-        session_log.log(session_id, opened=opened, page=str(directory / PAGE))
+        session_log.log(event.session, opened=opened, page=str(directory / PAGE))
         if decision.shown:
             line = f"{decision.shown} · {unit or (directory / PAGE).as_uri()}"
-            print(json.dumps({"systemMessage": "\n".join((decision.headline, line, *decision.waiting))}))
+            event.answer(shown="\n".join((decision.headline, line, *decision.waiting)))
     elif decision.verb == "send back":
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": decision.reason}}))
+        event.answer(context=decision.reason)
     # the turn is over, and the page just rendered holds its calls where it holds the turn
     if decision.verb != "send back" and directory is not None and directory.is_dir():
         no_turn(directory)

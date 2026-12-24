@@ -34,6 +34,7 @@ n=$(( $(cat "$FAKE_DIR/calls" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$FAKE_DIR/calls"
 printf '%s\0' "$@" > "$FAKE_DIR/argv.$n"
 printf '%s' "${FORCE_PROMPT_CACHING_5M:-}" > "$FAKE_DIR/cache.$n"
+printf '%s' "${CLAUDECODE:-}" > "$FAKE_DIR/within.$n"
 cat > "$FAKE_DIR/stdin.$n"
 pwd > "$FAKE_DIR/cwd.$n"
 ls -A > "$FAKE_DIR/ls.$n"
@@ -118,7 +119,8 @@ def test_a_diff_gives_its_paragraph_on_stdout(claude: Claude) -> None:
     assert (logged["site"], logged["model"], logged["end"]) == ("change-summary", "opus", "success"), "the call left no line in the model-runs log"
 
 
-def test_the_model_call_is_a_bare_one_with_its_own_system_prompt(claude: Claude) -> None:
+def test_the_model_call_is_a_bare_one_with_its_own_system_prompt(claude: Claude, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
     claude.replies("A paragraph.")
     run(claude)
     argv = claude.argv()
@@ -128,6 +130,7 @@ def test_the_model_call_is_a_bare_one_with_its_own_system_prompt(claude: Claude)
     assert argv[at:at + len(bare)] == bare, "the call is not a `model-runs run --bare` one"
     assert "--system-prompt" in argv
     assert (claude.dir / "cache.1").read_text() == "1", "the call writes its cache at the 5-minute rate"
+    assert (claude.dir / "within.1").read_text() == "", "the call is a session of its own"
 
 
 def test_the_model_runs_where_no_project_file_is_in_reach(claude: Claude) -> None:

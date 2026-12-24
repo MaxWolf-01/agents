@@ -1,0 +1,78 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""Give an agent's session a message from outside it, whichever base harness it runs on.
+
+`address`, run by a command of the session, prints two lines: the session's id, and the address a message reaches it
+by. Outside a session it prints nothing.
+
+`send` gives the session at an address a message. It runs in the environment `address` ran in, since a base harness can
+tell the way in to its own commands alone. A message is no draft of the user's: it never joins what they have typed,
+and waits, --deadline at most, where that is in its way.
+
+Exit codes of `send`:
+
+    0  the session took it; stdout names where
+    3  there is no way to the session; stderr says why
+    5  --deadline passed while something was in the way
+    6  typed, but not taken: it waits in the session's input box
+
+Examples:
+
+    session-message address
+    session-message send 'Job build ended with exit 0.' --to "$(session-message address | tail -n 1)" --deadline 60
+"""
+
+import signal
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import base_harness  # noqa: E402
+
+
+def address() -> int:
+    if to := base_harness.address():
+        print(base_harness.session_id(), to, sep="\n")
+    return 0
+
+
+def send(text: str, to: str, deadline: float) -> int:
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so a wait stopped by TERM undoes what it set up
+    code, said = base_harness.deliver(text, to, deadline)
+    print(said, file=sys.stderr if code else sys.stdout)
+    return code
+
+
+def command():
+    import tyro
+
+    @dataclass
+    class Address:
+        """Print the id of the session this runs in, and the address a message reaches it by."""
+
+        run = staticmethod(address)
+
+    @dataclass
+    class Send:
+        """Give the session at an address a message."""
+
+        text: tyro.conf.Positional[str]
+        """The message."""
+        to: str
+        """The address, as `address` printed it."""
+        deadline: float = 3600.0
+        """Seconds to wait while something is in the message's way."""
+
+        def run(self) -> int:
+            return send(self.text, self.to, self.deadline)
+
+    return tyro.extras.subcommand_cli_from_dict({"address": Address, "send": Send}, description=__doc__)
+
+
+if __name__ == "__main__":
+    # `job` asks for the address as every job starts, and loading the parser takes longer than finding the answer.
+    sys.exit(address() if sys.argv[1:] == ["address"] else command().run())

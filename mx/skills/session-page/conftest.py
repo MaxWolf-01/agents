@@ -13,8 +13,8 @@ import pytest
 import earlier
 import model_call
 import session_log
-from session_checks import BEFORE_IT, SESSION, SPOKEN_AFTER, UNATTENDED, unreachable
-from session_page import ACCOUNT_VARIABLE, AGENT_REPO, pages_directory
+from session_checks import ACCOUNT_VARIABLE, BEFORE_IT, SESSION, SPOKEN_AFTER, UNATTENDED, unreachable
+from session_page import AGENT_REPO, pages_directory
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
