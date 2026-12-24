@@ -253,8 +253,8 @@ run() {
     fi
 
     # Nothing where the adapter could not read the output, which then stays as it was printed.
-    local reading added={}
-    reading=$(adapter read "$model" "$raw")
+    local reading= added={}
+    [ -e "$scratch/run/events" ] || reading=$(adapter read "$model" "$raw")
     if [ -n "$reading" ]; then
         added=$(jq -c .logged <<< "$reading")
         jq -r '.says[] | "model-runs: \(.)"' <<< "$reading" >&2

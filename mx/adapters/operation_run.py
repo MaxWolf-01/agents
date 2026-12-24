@@ -42,6 +42,7 @@ class Launch:
     env: dict[str, str | None] = field(default_factory=dict)  # what differs from the caller's; None unsets
     cwd: Path | None = None  # the caller's unless named
     message: Callable[[str], str] | None = None  # the prompt as stdin has to carry it; the caller's stdin as it is unless named
+    events: bool = False  # it prints the events `model-runs` reads, so its output is not put through read_run
 
 
 @dataclass(frozen=True)

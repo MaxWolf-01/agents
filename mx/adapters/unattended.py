@@ -6,7 +6,7 @@ Usage: unattended.py start <scratch> <site> --<need>[=<value>]...
 
 start   becomes the process that runs the model, held to the needs (`model-runs --help` lists them); <scratch>/started
         is there once nothing is left to refuse. A refusal says why on stderr: 127 for a base harness that is not on
-        PATH, else 1.
+        PATH, else 1. <scratch>/events is there beside it where what the run prints needs no `read`.
 read    rewrites <output> as the events `model-runs` reads and prints {"exit", "says", "logged"} (base_harness.Reading).
 bare    prints, one per line, the flags that make a command line of the default base harness bare.
 
@@ -36,6 +36,8 @@ def start(scratch: str, site: str, *needs: str) -> None:
         print(f"model-runs: {launch.argv[0]} is not on PATH, so no run was started", file=sys.stderr)
         sys.exit(127)
     program = os.path.abspath(program)
+    if launch.events:
+        (Path(scratch) / "events").touch()
     (Path(scratch) / "started").touch()
     if launch.message:
         stdin = tempfile.TemporaryFile()
