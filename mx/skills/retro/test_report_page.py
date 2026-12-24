@@ -1,7 +1,7 @@
-"""Checks for the retro's page (retro-report-max-can-scan), at the seam `report_page.render`: given a
-report in a scratch agent repo, with its earlier versions committed, the page it writes. The oracle is
+"""Checks for the retro's page (retro-report-max-can-scan), at the seam `report_page.page_of`: given a
+report, its earlier versions as committed and the comments saved beside the page, the page. The oracle is
 the two versions below, written by hand: which entry is new, moved, reworked or dropped between them,
-each entry's State in each, and the comments saved beside the page.
+each entry's State in each, and the comments. The script itself runs once, on a report in a real repo.
 Run: make test, or pytest on this file with tyro and markdown-it-py.
 """
 
@@ -11,13 +11,15 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 import report_page
-from retro_checks import commit, git
+from history import InMemory
+from report_page import Version
 
 FIRST = """# Workflow retro: agents
 
@@ -93,24 +95,39 @@ Run 2026-10-19, over 2026-10-12 to 2026-10-19. ids: F3, A1
 """
 
 
+@dataclass
+class Report:
+    """A report as a run has it just before it commits: its text, the versions committed before it, and
+    the comments saved on its page, which stands at /project/agent/retro/report.html."""
+    text: str = SECOND
+    committed: list[Version] = field(default_factory=lambda: [Version("2026-10-12", "retro: the first run", FIRST)])
+    saved: dict | None = None
+
+    def commit(self, message: str = "retro: the second run", date: str = "2026-10-19") -> None:
+        self.committed.append(Version(date, message, self.text))
+
+
 @pytest.fixture
-def agent(tmp_path: Path) -> Path:
-    """An agent repo whose report was committed once, at FIRST, and is rewritten as SECOND, as a run's
-    commit has it just before it commits."""
-    agent = tmp_path / "agent"
-    agent.mkdir()
-    git(agent, "init", "-q")
-    commit(agent, {"retro/report.md": FIRST}, "retro: the first run", datetime(2026, 10, 12, 3, tzinfo=UTC))
-    (agent / "retro/report.md").write_text(SECOND)
-    return agent
+def report() -> Report:
+    return Report()
 
 
-def rendered(agent: Path) -> tuple[str, dict]:
-    page = agent / "retro/report.html"
-    report_page.render(agent / "retro/report.md", page)
-    text = page.read_text()
+def rendered(report: Report) -> tuple[str, dict]:
+    root = Path("/project/agent")
+    text = report_page.page_of(report.text, report.committed, report.saved, root, root / "retro/report.html")
     data = re.search(r'<script type="application/json" id="data">(.*?)</script>', text, re.S).group(1)
     return text, json.loads(data.replace("<\\/", "</"))
+
+
+@pytest.fixture
+def agent(tmp_path: Path) -> Path:
+    """An agent repo whose report was committed once, at FIRST, and is rewritten as SECOND."""
+    repo, at = InMemory(), int(datetime(2026, 10, 12, 3, tzinfo=UTC).timestamp())
+    repo.tips["refs/heads/main"] = repo.commit("retro: the first run", files={"retro/report.md": FIRST}, at=at)
+    agent = repo.write(tmp_path / "agent")
+    (agent / "retro").mkdir()
+    (agent / "retro/report.md").write_text(SECOND)
+    return agent
 
 
 def changes(page: str) -> dict[str, list[str]]:
@@ -119,8 +136,8 @@ def changes(page: str) -> dict[str, list[str]]:
     return {k: re.findall(r'<span class="id">(\w+)</span>', v) for k, v in lists.items()}
 
 
-def test_the_overview_has_one_row_per_entry_whose_element_carries_its_id(agent: Path) -> None:
-    page, _ = rendered(agent)
+def test_the_overview_has_one_row_per_entry_whose_element_carries_its_id(report: Report) -> None:
+    page, _ = rendered(report)
     homes = re.findall(r'<a class="row" id="([^"]+)"', page)
     assert sorted(homes) == ["a1", "a2", "d-pages-that-explain-themselves", "d-retro-comments-in-the-board", "f1", "f3"]
 
@@ -138,24 +155,23 @@ def section_labels(view: str) -> list[str]:
     return re.findall(r'<h2 class="sec">([^<]+?) <span class="n">', view)
 
 
-def test_findings_and_candidates_are_listed_in_one_weighing_order_and_grouped_by_kind(agent: Path) -> None:
+def test_findings_and_candidates_are_listed_in_one_weighing_order_and_grouped_by_kind(report: Report) -> None:
     """SECOND puts a candidate above the findings, as REPORT.md's weighing may."""
-    grouped, flat = views(rendered(agent)[0])
+    grouped, flat = views(rendered(report)[0])
     assert ranked_rows(flat)[:4] == [("1", "A1"), ("2", "F1"), ("3", "F3"), ("4", "A2")]
     assert section_labels(flat) == ["Findings and candidates", "Dismissed"]
     assert section_labels(grouped) == ["Findings", "Candidates", "Dismissed"]
     assert grouped.index('id="f3"') < grouped.index('id="a1"')
 
 
-def test_a_grouped_block_in_the_one_list_keeps_the_rank_and_takes_each_kind_from_its_id(agent: Path) -> None:
-    report = agent / "retro/report.md"
-    report.write_text(SECOND.replace("## Dismissed", """### A27, F9: unchanged, low
+def test_a_grouped_block_in_the_one_list_keeps_the_rank_and_takes_each_kind_from_its_id(report: Report) -> None:
+    report.text = SECOND.replace("## Dismissed", """### A27, F9: unchanged, low
 
 - **A27** Drop the board's dead flag (bloat). Still holds.
 - **F9** Workers miss the worklog (agents). Seen once more.
 
-## Dismissed"""))
-    page, _ = rendered(agent)
+## Dismissed""")
+    page, _ = rendered(report)
     grouped, flat = views(page)
     assert ranked_rows(flat)[:6] == [("1", "A1"), ("2", "F1"), ("3", "F3"), ("4", "A2"), ("5", "A27"), ("6", "F9")]
     candidates = grouped.index('<h2 class="sec">Candidates')
@@ -163,10 +179,10 @@ def test_a_grouped_block_in_the_one_list_keeps_the_rank_and_takes_each_kind_from
     assert 'id="full-a27"' in page and 'id="full-f9"' in page
 
 
-def test_the_page_declares_every_house_token_its_stylesheet_paints_with(agent: Path) -> None:
+def test_the_page_declares_every_house_token_its_stylesheet_paints_with(report: Report) -> None:
     """The tokens arrive from the house style's tokens.css when the page renders, so a page that lost
     them would paint with nothing: no ground, no accent, no scheme."""
-    page, _ = rendered(agent)
+    page, _ = rendered(report)
     style = page.split("<style>")[1].split("</style>")[0]
     used = set(re.findall(r"var\((--[\w-]+)", style))
     declared = set(re.findall(r"(--[\w-]+)\s*:", style))
@@ -174,57 +190,55 @@ def test_the_page_declares_every_house_token_its_stylesheet_paints_with(agent: P
     assert used - declared == set()
 
 
-def test_what_changed_is_derived_entry_by_entry_against_the_previous_committed_version(agent: Path) -> None:
-    page, data = rendered(agent)
+def test_what_changed_is_derived_entry_by_entry_against_the_previous_committed_version(report: Report) -> None:
+    page, data = rendered(report)
     assert changes(page) == {"new": ["F3"], "moved": ["F1"], "reworked": ["A1"], "dropped": ["F2"], "unchanged": ["A2"]}
     assert "live → taken up as faster-suite" in page
     assert data["entries"]["f2"]["kind"] == "dropped" and "Pages lose comments" in data["entries"]["f2"]["prev"]
 
 
-def test_once_committed_the_page_still_compares_against_the_version_before(agent: Path) -> None:
+def test_once_committed_the_page_still_compares_against_the_version_before(report: Report) -> None:
     """Rendering by hand after the run's commit: the newest committed version is the report itself."""
-    git(agent, "add", "retro/report.md")
-    git(agent, "commit", "-qm", "retro: the second run", when=datetime(2026, 10, 19, 3, tzinfo=UTC))
-    page, _ = rendered(agent)
+    report.commit()
+    page, _ = rendered(report)
     assert changes(page)["new"] == ["F3"]
 
 
-def test_each_sheet_carries_the_entrys_state_across_every_version(agent: Path) -> None:
-    _, data = rendered(agent)
+def test_each_sheet_carries_the_entrys_state_across_every_version(report: Report) -> None:
+    _, data = rendered(report)
     assert data["entries"]["f1"]["line"] == [["2026-10-12", "live"], ["2026-10-19", "taken up as faster-suite"]]
     assert data["entries"]["f2"]["line"] == [["2026-10-12", "live"], ["2026-10-19", "not in the report"]]
     assert data["entries"]["f3"]["line"] == [["2026-10-19", "live"]]
     assert data["entries"]["a2"]["line"] == [["2026-10-12", "live"]], "a run of one state keeps its first date"
 
 
-def test_an_entrys_area_is_its_area_field_or_else_read_from_the_paths_it_cites(agent: Path) -> None:
-    page, _ = rendered(agent)
+def test_an_entrys_area_is_its_area_field_or_else_read_from_the_paths_it_cites(report: Report) -> None:
+    page, _ = rendered(report)
     area = dict(re.findall(r'<a class="row" id="(\w+)"[^>]*data-area="([^"]*)"', page))
     assert area == {"f1": "dispatch", "f3": "jarvis", "a1": "hub", "a2": "dispatch"}, \
         "A2 cites tracker once and dispatch twice: the commonest wins"
 
 
-def test_comments_saved_beside_the_page_are_baked_into_it_and_the_answered_ones_named(agent: Path) -> None:
-    (agent / "retro/report.md").write_text(SECOND.replace("- **State**: live\n- **Cause**: `mx/skills/tracker",
-                                                          "- **State**: live\n- **History**: answered C1 2026-10-19: kept\n- **Cause**: `mx/skills/tracker"))
+def test_comments_saved_beside_the_page_are_baked_into_it_and_the_answered_ones_named(report: Report) -> None:
+    report.text = SECOND.replace("- **State**: live\n- **Cause**: `mx/skills/tracker",
+                                                          "- **State**: live\n- **History**: answered C1 2026-10-19: kept\n- **Cause**: `mx/skills/tracker")
     saved = {"writer": "w", "savedAt": 1, "comments": [
         {"id": "C1", "entry": "F3", "at": "2026-10-13T09:00:00Z", "report": "2026-10-12", "text": "is this jarvis?"},
         {"id": "C2", "entry": "A1", "at": "2026-10-13T10:00:00Z", "report": "2026-10-12", "text": "see </script> here"}]}
-    (agent / "retro/report.html.state.json").write_text(json.dumps(saved))
-    _, data = rendered(agent)
+    report.saved = saved
+    _, data = rendered(report)
     assert data["saved"] == saved, "C2's text would end the page's data early, unescaped"
     assert data["answered"] == ["C1"]
 
 
-def test_open_comments_leave_out_the_deleted_and_the_answered_and_name_an_entry_that_left(agent: Path) -> None:
-    report = SECOND.replace("- **State**: taken up", "- **History**: answered C2 2026-10-19: taken up\n- **State**: taken up")
+def test_open_comments_leave_out_the_deleted_and_the_answered_and_name_an_entry_that_left(report: Report) -> None:
+    report.text = SECOND.replace("- **State**: taken up", "- **History**: answered C2 2026-10-19: taken up\n- **State**: taken up")
     comments = [{"id": "C1", "entry": "F2", "at": "2026-10-13T09:00:00Z", "report": "2026-10-12", "text": "dismiss this"},
                 {"id": "C2", "entry": "F1", "at": "2026-10-13T09:00:00Z", "report": "2026-10-12", "text": "take this up"},
                 {"id": "C3", "entry": "F3", "at": "2026-10-14T09:00:00Z", "report": "2026-10-19", "text": "x", "deleted": True},
                 {"id": "C4", "entry": "F3", "at": "2026-10-14T10:00:00Z", "report": "2026-10-19", "text": "which repo?\nreally"},
                 {"id": "C5", "entry": "D-PAGES-THAT-EXPLAIN-THEMSELVES", "at": "2026-10-14T11:00:00Z", "report": "2026-10-19", "text": "fine"}]
-    (agent / "retro/report.md").write_text(report)
-    text = report_page.open_comments(agent / "retro/report.md", {"comments": comments})
+    text = report_page.open_comments(report.text, report.committed, {"comments": comments})
     assert "## F2 (no longer in the report)" in text and "C1, 2026-10-13T09:00:00Z, on the run of 2026-10-12: dismiss this" in text
     assert "## F3 Jarvis loses messages" in text and "which repo?\n  really" in text
     assert "C2" not in text and "C3" not in text
@@ -232,40 +246,39 @@ def test_open_comments_leave_out_the_deleted_and_the_answered_and_name_an_entry_
 
 
 @pytest.mark.parametrize("where", ["a History a later version drops", "the run's commit body"])
-def test_a_comment_answered_once_stays_answered(agent: Path, where: str) -> None:
+def test_a_comment_answered_once_stays_answered(report: Report, where: str) -> None:
     """C1 on F3 is answered in one run; the next version of the report no longer says so."""
     answered = SECOND.replace("- **Area**: jarvis\n", "- **Area**: jarvis\n- **History**: answered C1 2026-10-19: kept\n")
-    (agent / "retro/report.md").write_text(answered if where.startswith("a History") else SECOND)
-    git(agent, "commit", "-qam", "retro: a run\n\n- F3 new; answered C1: kept" if where.endswith("body") else "retro: a run",
-        when=datetime(2026, 10, 19, 3, tzinfo=UTC))
-    (agent / "retro/report.md").write_text(SECOND.replace("Run 2026-10-19", "Run 2026-10-26"))
+    report.text = answered if where.startswith("a History") else SECOND
+    report.commit("retro: a run\n\n- F3 new; answered C1: kept" if where.endswith("body") else "retro: a run")
+    report.text = SECOND.replace("Run 2026-10-19", "Run 2026-10-26")
     comment = {"id": "C1", "entry": "F3", "at": "2026-10-13T09:00:00Z", "report": "2026-10-12", "text": "is this jarvis?"}
-    assert "C1" not in report_page.open_comments(agent / "retro/report.md", {"comments": [comment]})
-    assert rendered(agent)[1]["answered"] == ["C1"]
+    assert "C1" not in report_page.open_comments(report.text, report.committed, {"comments": [comment]})
+    assert rendered(report)[1]["answered"] == ["C1"]
 
 
-def test_a_row_names_every_state_its_state_field_names(agent: Path) -> None:
+def test_a_row_names_every_state_its_state_field_names(report: Report) -> None:
     """max asked what a "+" after a state meant: the further states it hid show on the row."""
-    (agent / "retro/report.md").write_text(SECOND.replace("- **State**: live\n- **Cause**: `mx/skills/tracker",
-                                                          "- **State**: back since 2026-10-17, after a fix landed 1234abc\n- **Cause**: `mx/skills/tracker"))
-    page, _ = rendered(agent)
+    report.text = SECOND.replace("- **State**: live\n- **Cause**: `mx/skills/tracker",
+                                                          "- **State**: back since 2026-10-17, after a fix landed 1234abc\n- **Cause**: `mx/skills/tracker")
+    page, _ = rendered(report)
     (state,) = re.findall(r'<a class="row" id="f3".*?(<span class="st [^"]*"[^>]*>.*?</span>(?:<span class="more">[^<]*</span>)?)', page, re.S)
     assert re.sub(r"<[^>]+>", " ", state).split() == ["back", "fix", "landed"]
 
 
-def test_what_changed_prints_as_text_entry_by_entry(agent: Path) -> None:
-    text = report_page.changes_text(agent / "retro/report.md")
+def test_what_changed_prints_as_text_entry_by_entry(report: Report) -> None:
+    text = report_page.changes_text(report.text, report.committed)
     assert text.splitlines() == ["Since 2026-10-12:", "- New: F3 Jarvis loses messages",
                                  "- State moved: F1 The suite is slow (live → taken up as faster-suite)",
                                  "- Reworked: A1 Fold the hub's two servers into one",
                                  "- Dropped: F2 Pages lose comments (was live)", "- Unchanged: A2 Name the area beside every id"]
 
 
-def test_an_artefact_an_entry_names_is_embedded_where_it_is_an_image_or_a_page_and_linked_otherwise(agent: Path) -> None:
-    (agent / "retro/report.md").write_text(SECOND.replace(
+def test_an_artefact_an_entry_names_is_embedded_where_it_is_an_image_or_a_page_and_linked_otherwise(report: Report) -> None:
+    report.text = SECOND.replace(
         "- **Code lens**: architecture\n",
-        "- **Code lens**: architecture\n- **Artefacts**: `show/hub/before-after.svg`, `show/hub/index.html`, `research/01-hub.md`, `https://example.org/a.png`\n", 1))
-    _, data = rendered(agent)
+        "- **Code lens**: architecture\n- **Artefacts**: `show/hub/before-after.svg`, `show/hub/index.html`, `research/01-hub.md`, `https://example.org/a.png`\n", 1)
+    _, data = rendered(report)
     assert data["entries"]["a1"]["art"] == [
         {"href": "../show/hub/before-after.svg", "name": "show/hub/before-after.svg", "how": "img"},
         {"href": "../show/hub/index.html", "name": "show/hub/index.html", "how": "frame"},
@@ -273,14 +286,14 @@ def test_an_artefact_an_entry_names_is_embedded_where_it_is_an_image_or_a_page_a
         {"href": "https://example.org/a.png", "name": "https://example.org/a.png", "how": "img"}]
 
 
-def test_an_entry_opens_on_its_plain_top_with_its_evidence_and_references_folded_under_it(agent: Path) -> None:
-    (agent / "retro/report.md").write_text(SECOND.replace(
+def test_an_entry_opens_on_its_plain_top_with_its_evidence_and_references_folded_under_it(report: Report) -> None:
+    report.text = SECOND.replace(
         "### F3 Jarvis loses messages\n\n- **Lens**: max\n- **Area**: jarvis\n- **State**: live\n",
         "### F3 Jarvis loses messages\n\n**Problem**: a message sent at night never arrives.\n\n"
         "**Suggestion**: retry once.\n\n#### Evidence and references\n\n"
         "- **Lens**: max\n- **Area**: jarvis\n- **State**: taken up as jarvis-retries\n"
-        "- **Artefacts**: `show/jarvis/lost.svg`\n", 1))
-    page, data = rendered(agent)
+        "- **Artefacts**: `show/jarvis/lost.svg`\n", 1)
+    page, data = rendered(report)
     entry = re.search(r'<section class="entry" id="full-f3">(.*?)</section>', page, re.S).group(1)
     top, _, folded = entry.partition('<details class="rec">')
     assert "never arrives" in top and "retry once" in top and "taken up" not in top
@@ -288,10 +301,9 @@ def test_an_entry_opens_on_its_plain_top_with_its_evidence_and_references_folded
     assert re.search(r'data-a="f3" data-area="jarvis" data-state="taken up"', page)
     assert data["entries"]["f3"]["art"][0]["name"] == "show/jarvis/lost.svg"
 
-    commit(agent, {"retro/report.md": (agent / "retro/report.md").read_text()}, "retro: the second run",
-           datetime(2026, 10, 19, 3, tzinfo=UTC))
-    (agent / "retro/report.md").write_text(SECOND.split("### F3")[0])
-    _, data = rendered(agent)
+    report.commit()
+    report.text = SECOND.split("### F3")[0]
+    _, data = rendered(report)
     assert data["entries"]["f3"]["kind"] == "dropped", "a dropped entry's sheet folds its record as a standing one's does"
     assert re.search(r'never arrives.*<details class="rec">.*taken up as jarvis-retries', data["entries"]["f3"]["prev"], re.S)
 
@@ -347,14 +359,9 @@ GROUPED_SECOND = GROUPED_FIRST.replace("Run 2026-10-12", "Run 2026-10-19").repla
 
 
 @pytest.fixture
-def grouped(tmp_path: Path) -> Path:
-    """An agent repo whose report was committed at GROUPED_FIRST and is rewritten as GROUPED_SECOND."""
-    agent = tmp_path / "agent"
-    agent.mkdir()
-    git(agent, "init", "-q")
-    commit(agent, {"retro/report.md": GROUPED_FIRST}, "retro: the first run", datetime(2026, 10, 12, 3, tzinfo=UTC))
-    (agent / "retro/report.md").write_text(GROUPED_SECOND)
-    return agent
+def grouped() -> Report:
+    """A report committed at GROUPED_FIRST and rewritten as GROUPED_SECOND."""
+    return Report(GROUPED_SECOND, [Version("2026-10-12", "retro: the first run", GROUPED_FIRST)])
 
 
 def rows(page: str) -> dict[str, dict[str, str]]:
@@ -367,8 +374,8 @@ def rows(page: str) -> dict[str, dict[str, str]]:
     return out
 
 
-def test_a_grouped_bullet_is_an_entry_per_id_it_names_under_its_headings_state(grouped: Path) -> None:
-    (grouped / "retro/report.md").write_text(GROUPED_FIRST)
+def test_a_grouped_bullet_is_an_entry_per_id_it_names_under_its_headings_state(grouped: Report) -> None:
+    grouped.text = GROUPED_FIRST
     page, data = rendered(grouped)
     got = rows(page)
     assert {a: (r["title"], r["state"]) for a, r in got.items() if a.startswith("a")} == {
@@ -381,26 +388,26 @@ def test_a_grouped_bullet_is_an_entry_per_id_it_names_under_its_headings_state(g
     assert "<li><div class=\"eb\">a note that names no entry</div></li>" in page
 
 
-def test_a_dismissed_line_with_no_id_is_known_by_its_words_and_a_repeat_by_its_rank(grouped: Path) -> None:
+def test_a_dismissed_line_with_no_id_is_known_by_its_words_and_a_repeat_by_its_rank(grouped: Report) -> None:
     """A9 ranks first, so the repeat is third in its section and second of its words."""
-    (grouped / "retro/report.md").write_text(GROUPED_FIRST)
+    grouped.text = GROUPED_FIRST
     page, _ = rendered(grouped)
     assert [a for a in rows(page) if a.startswith("d-")] == ["d-pages-that-explain-themselves", "d-pages-that-explain-themselves-3"]
 
 
-def test_an_entry_named_in_the_top_recommendation_is_marked_on_its_row(grouped: Path) -> None:
-    (grouped / "retro/report.md").write_text(GROUPED_FIRST)
+def test_an_entry_named_in_the_top_recommendation_is_marked_on_its_row(grouped: Report) -> None:
+    grouped.text = GROUPED_FIRST
     page, _ = rendered(grouped)
     assert re.findall(r'<a class="row" id="([^"]+)"[^>]*>(?:(?!</a>).)*class="top"', page, re.S) == ["a3"]
     assert '<h2 id="full-top-recommendation">Top recommendation</h2>' in page
 
 
-def test_a_state_that_names_no_known_state_shows_its_own_first_words(grouped: Path) -> None:
+def test_a_state_that_names_no_known_state_shows_its_own_first_words(grouped: Report) -> None:
     page, _ = rendered(grouped)
     assert (rows(page)["f7"]["state"], rows(page)["f8"]["state"]) == ("parked until", "no state")
 
 
-def test_a_grouped_bullet_with_no_state_of_its_own_moves_by_its_headings_state_or_else_its_words(grouped: Path) -> None:
+def test_a_grouped_bullet_with_no_state_of_its_own_moves_by_its_headings_state_or_else_its_words(grouped: Report) -> None:
     """A4 was live in its words under a heading naming no state, then taken up under its heading's; A5
     names no state in either and is reworked; A3 and A9 left."""
     page, data = rendered(grouped)
@@ -424,29 +431,31 @@ def test_a_cited_path_maps_to_its_area_and_a_bare_line_counts_toward_the_path_be
     assert report_page.areas_cited(cited) == areas
 
 
-def test_a_findings_area_is_read_from_its_cause_and_proposal(grouped: Path) -> None:
+def test_a_findings_area_is_read_from_its_cause_and_proposal(grouped: Report) -> None:
     page, _ = rendered(grouped)
     assert rows(page)["f7"]["area"] == "helferline"
     assert 'title="Area, read from the paths it cites: helferline ×2"' in page
 
 
-def test_a_report_in_no_git_repo_renders_with_no_changes_and_says_so_as_text(tmp_path: Path, monkeypatch) -> None:
-    """A retro's first run: the report has no committed version to compare against, and nothing dismissed."""
-    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
-    (tmp_path / "retro").mkdir()
-    (tmp_path / "retro/report.md").write_text(SECOND.split("## Dismissed")[0])
-    page, data = rendered(tmp_path)
+def test_a_report_with_no_committed_version_renders_with_no_changes_and_says_so_as_text() -> None:
+    """A retro's first run: the report has nothing to compare against, and nothing dismissed."""
+    first = Report(SECOND.split("## Dismissed")[0], [])
+    page, data = rendered(first)
     assert 'class="changes"' not in page and '<h2 class="sec">Dismissed' not in page and data["entries"]["f1"]["line"] == [["2026-10-19", "taken up as faster-suite"]]
-    assert report_page.changes_text(tmp_path / "retro/report.md") == "No earlier committed version of the report differs from it.\n"
+    assert report_page.changes_text(first.text, []) == "No earlier committed version of the report differs from it.\n"
 
 
 def test_the_script_prints_what_changed_or_given_a_page_writes_it(agent: Path) -> None:
+    """The page's own comments and artefacts are read from beside it and from the repo's root."""
+    (agent / "retro/page.html.state.json").write_text('{"comments": [{"id": "C7", "entry": "F3", "text": "SAVED"}]}')
+    (agent / "retro/report.md").write_text(SECOND.replace("- **Area**: jarvis\n", "- **Area**: jarvis\n- **Artefacts**: `show/a.svg`\n"))
     script = Path(report_page.__file__)
     printed = subprocess.run([str(script), str(agent / "retro/report.md")], capture_output=True, text=True, timeout=120)
     assert printed.returncode == 0 and printed.stdout.startswith("Since 2026-10-12:\n- New: F3")
     page = agent / "retro/page.html"
     wrote = subprocess.run([str(script), str(agent / "retro/report.md"), str(page)], capture_output=True, text=True, timeout=120)
     assert wrote.returncode == 0 and '<a class="row" id="f3"' in page.read_text()
+    assert "SAVED" in page.read_text() and '"../show/a.svg"' in page.read_text()
 
 
 # The page in headless Chromium, served as the container hub serves it: `/.health` says it saves, and a
@@ -525,7 +534,7 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     (agent / "show/hub/before-after.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
     (agent / "retro/report.md").write_text(SECOND.replace(
         "- **Code lens**: architecture\n", "- **Code lens**: architecture\n- **Artefacts**: `show/hub/before-after.svg`\n", 1))
-    rendered(agent)
+    report_page.render(agent / "retro/report.md", agent / "retro/report.html")
     done = subprocess.run(["uv", "run", "--quiet", "--with", "playwright", "python", "-", str(agent), "retro/report.html"],
                           input=PROBE, capture_output=True, text=True, timeout=180, env=os.environ)
     assert done.returncode == 0, done.stderr[-2000:]
@@ -547,7 +556,7 @@ SHOWN_AS = {"Escape": "Esc", "ArrowDown": "↓", "ArrowUp": "↑", "ArrowLeft": 
             "Enter": "Ctrl+Enter", "Control": "Ctrl+Alt", "Alt": "Ctrl+Alt"}
 
 
-def test_every_key_the_page_handles_is_in_its_page_keys_which_its_list_and_the_hub_read(agent: Path) -> None:
+def test_every_key_the_page_handles_is_in_its_page_keys_which_its_list_and_the_hub_read(report: Report) -> None:
     """hub-lists-the-framed-pages-keys reads the page-keys block to list a framed page's keys; the page's
     own `?` list renders from it, so a key missing there is missing from both."""
     script = (Path(report_page.__file__).with_name("report_page.html")).read_text()
@@ -557,7 +566,7 @@ def test_every_key_the_page_handles_is_in_its_page_keys_which_its_list_and_the_h
     handled |= set(re.findall(r"\b(Arrow\w+):", script))
     if "/^[1-5]$/.test(e.key)" in script:
         handled |= set("12345")
-    page, _ = rendered(agent)
+    page, _ = rendered(report)
     block = json.loads(re.search(r'<script type="application/json" id="page-keys">(.*?)</script>', page, re.S).group(1))
     assert block["title"] == "Workflow retro: agents"
     listed = {k for entry in block["keys"] for k in entry["keys"].split()}
@@ -566,8 +575,8 @@ def test_every_key_the_page_handles_is_in_its_page_keys_which_its_list_and_the_h
     assert {SHOWN_AS.get(k, k) for k in handled} <= listed, {SHOWN_AS.get(k, k) for k in handled} - listed
 
 
-def test_the_rendered_page_holds_no_em_dash(agent: Path) -> None:
+def test_the_rendered_page_holds_no_em_dash(report: Report) -> None:
     """max: "no em dashes in the copy". The fixture's report holds none, so any the page shows are its own."""
-    (agent / "retro/report.html.state.json").write_text(json.dumps({"comments": []}))
-    page, _ = rendered(agent)
+    report.saved = {"comments": []}
+    page, _ = rendered(report)
     assert "—" not in page and "&mdash;" not in page and "\\u2014" not in page

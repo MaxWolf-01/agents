@@ -581,7 +581,7 @@ def write_previous(run: Path, agent: Path, runs: list[tuple[str, datetime]], see
         (previous / "current.md").write_text(git(agent, "show", f"HEAD:{REPORT_PATH}"))
         comments = agent / COMMENTS_PATH
         state = json.loads(comments.read_text()) if comments.is_file() else None
-        (previous / "comments.md").write_text(report_page.open_comments(agent / REPORT_PATH, state))
+        (previous / "comments.md").write_text(report_page.open_comments((agent / REPORT_PATH).read_text(), report_page.versions(agent / REPORT_PATH), state))
     for sha, until in runs[:3]:
         (previous / f"{dirname(until)}.md").write_text(git(agent, "show", f"{sha}:{REPORT_PATH}"))
     if seed:
