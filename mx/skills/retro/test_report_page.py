@@ -416,6 +416,7 @@ def test_a_grouped_bullet_with_no_state_of_its_own_moves_by_its_headings_state_o
     ("helferline `app/board.py:12`, `:40`", ["helferline", "helferline"]),
     ("dotfiles `nix/home/tmux-save.sh:76` and dotfiles `bin/container-hub:167`", ["dotfiles", "hub"]),
     ("`dispatch/SKILL.md:3` and `tracker.py`", ["dispatch", "tracker"]),
+    ("`mx/services/workflow-retro:12`, `mx/bin/job:3` and `job.test`", ["workflow-retro", "job", "job"]),
     ("`deep/notes.md`, `/etc/hosts`, `README.md`", []),
     ("`elsewhere/notes.txt` `:3` and `:4`", []),
     ("`dispatch/SKILL.md:3`, `make`, `:9`", ["dispatch", "dispatch"]),

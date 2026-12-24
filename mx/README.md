@@ -43,7 +43,8 @@ The [reading list](../resources/README.md) has everything collected in December 
 - [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json): the version every machine installs by; `make release-patch` in the repo root bumps it.
 - [`.antigravity-plugin/plugin.json`](.antigravity-plugin/plugin.json): the same plugin to Antigravity, which reads the same `skills/`; the release writes its version too.
 - [`CHANGELOG.md`](CHANGELOG.md): one section per release; a session moved to a newer mx reads the sections it skipped.
-- [`bin/`](bin/): the commands skills call, on PATH in every Claude Code session with the plugin enabled (Antigravity puts no plugin's commands there, so its shell's own PATH has to), each running the script in its skill and answering `--help`.
+- [`bin/`](bin/): the commands skills call, on PATH in every Claude Code session with the plugin enabled (Antigravity puts no plugin's commands there, so its shell's own PATH has to), each answering `--help`: a script of its own, or the way to one in its skill.
+- [`services/`](services/): the scripts a timer or a service runs by path, on no PATH: `session-copies` pulls other hosts' sessions to this one, `workflow-retro` runs the retros that are due.
 - [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to Claude Code's session events, and the few hooks no skill holds.
 - [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
@@ -67,6 +68,16 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
 - `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
+- `job`: run a long command in tmux and be told how it ended (`/mx:tmux`).
+- `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
+- `diffview`: render a diff as one review page.
+- `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
+- `ratings`: rate a folder of files or texts one at a time in the browser.
+- `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
+- `session-index`: name, tag and search past Claude Code sessions.
+- `ccx`, short for `extract-conversation.py`: a Claude Code session's conversation as text, without its tool calls.
+- `gh-asset`: upload an image for a GitHub PR or issue.
+- `tre`: print a directory tree without what git ignores.
 
 </details>
 

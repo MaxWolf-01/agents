@@ -16,7 +16,8 @@ shows the links.
 
 The site is a Cloudflare Worker named hub with static assets only, on the custom domain hub.mwolf.dev, which
 Cloudflare puts in the mwolf.dev zone on the first deploy. Deploying needs the Cloudflare token, so it runs
-wrangler under with-secrets cloudflare-mwolf-dev-workers. MACHINES_FILE names another machines list; `hosts --help` has its shape.
+wrangler under with-secrets cloudflare-mwolf-dev-workers. MACHINES_FILE names another machines list;
+`hosts --help` has its shape, and `sessions` is true there on a machine that runs a hub.
 
 Examples:
 
@@ -95,7 +96,7 @@ def deploy() -> None:
 def hosts() -> list[dict]:
     """The machines that run max's sessions, in the list's order."""
     try:
-        return [m for m in json.loads(MACHINES.read_text()) if m["sessions"]]
+        return [m for m in json.loads(MACHINES.read_text()) if m.get("sessions")]
     except FileNotFoundError:
         raise Failed(f"no machines list at {MACHINES}; Home Manager writes it on max's machines.")
 

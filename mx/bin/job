@@ -30,7 +30,7 @@
 #          also what shows up in `tmux ls`. The command runs in the caller's
 #          environment, so `FOO=1 job run ...` and a `nix develop` shell's
 #          PATH reach it as they would a command run in place.
-#          --awake wraps the command in `nosleep`, for a finite job that has
+#          --awake wraps the command in `nosleep`, where that is on PATH, for a finite job that has
 #          to survive a closed lid: a laptop measures idleness as no keyboard
 #          input, so a detached pane crunching for an hour gets suspended on
 #          schedule. It is opt-in because the hold lasts as long as the
@@ -264,6 +264,8 @@ cmd_run() {
         esac
     done
     [ $# -ge 1 ] || die "run needs a command after --"
+    [ "$awake" = 0 ] || command -v nosleep >/dev/null ||
+        echo "job: no \`nosleep\` on PATH, so --awake holds nothing: the machine may suspend under $name" >&2
     start "$@"
     # A command that dies at once, as a server on a taken port does, is a
     # failed start, not a started job: the caller would otherwise go on to

@@ -53,7 +53,7 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the fixtures a hub's world is written with)
-from check import BIN, Skip, check, chromium, fail, finish, free_port, needs, settles, skip, skipped, until  # noqa: E402
+from check import BIN, Skip, check, chromium, fail, finish, free_port, needs, settles, skip, until  # noqa: E402
 from fakes import SELF_STARTED, started  # noqa: E402
 
 sys.path.insert(0, fakes.ADAPTERS)

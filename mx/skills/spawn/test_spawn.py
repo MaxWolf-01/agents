@@ -220,8 +220,7 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
 
 
 
-# Full-path checks: a real `claude` and the `job` on PATH, which has to be one that messages its agent (`job --help`,
-# Messages), from a dotfiles bin/ that holds Claude Code's shell beside it.
+# Full-path checks: a real `claude` with this checkout's `job` and Claude Code's shell, which the dotfiles hold.
 
 from plugin_session_checks import Session, claude_shell, job_directory, notice_in  # noqa: E402
 

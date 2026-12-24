@@ -29,7 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
-from check import BIN, check, finish, skipped  # noqa: E402
+from check import BIN, check, finish  # noqa: E402
 from fakes import SELF_STARTED, page, served, ticket  # noqa: E402
 
 ORCHESTRATOR = "aaaaaaaa-0000-4000-8000-000000000001"

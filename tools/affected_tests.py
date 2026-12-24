@@ -9,8 +9,8 @@ an ambiguous name runs more tests, never fewer. A change to what runs the tests 
 test reaches every test (`reaches_every_test` says which files those are). The hypervisor's
 extension is a TypeScript package that `hypervisor/hv` starts: a change anywhere under
 `hypervisor/` reaches all of the extension's tests, and one under `mx/cli/` all of the bun tests.
-A `.test` file under `tests/` is reached by a change to itself, to a script in the root `bin/`, and to what the
-`.test` files share.
+A `.test` file under `tests/` runs whole scripts, so it is reached by a change to itself and by one to any code
+under `mx/` or `bin/` or to what the `.test` files share.
 
 Prints one test path per line, nothing when no test is reached.
 """
@@ -108,7 +108,8 @@ def main() -> None:
             if f.is_file() and "__pycache__" not in f.parts:
                 by_name[f.name].append(f)
         hit = [t for t in tests if reach(t, by_name) & changes]
-        shared = any(c.is_relative_to(ROOT / "bin") or c.is_relative_to(SCRIPT_TESTS) and c.suffix != ".test" for c in changes)
+        shared = any(c.suffix != ".md" and (c.is_relative_to(MX) or c.is_relative_to(ROOT / "bin"))
+                     or c.is_relative_to(SCRIPT_TESTS) and c.suffix != ".test" for c in changes)
         hit += [t for t in script_tests if shared or t in changes]
         if any(c.is_relative_to(HYPERVISOR) and "node_modules" not in c.parts for c in changes):
             hit += extension_tests

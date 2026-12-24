@@ -781,7 +781,7 @@
     <div class="body">
       <div class="rows"><div class="pick" data-k="profile" tabindex="0" role="radiogroup" aria-label="profile"></div><div id="start-profiles" hidden>
         <p class="v-meta"><span class="where"></span> A project starts under the shown profile owning the longest prefix of its path, else the
-          default. They are declared in the dotfiles' <code>nix/home/container-hub.nix</code>: a change is a commit and a switch.</p>
+          default. They are declared in <code>~/.config/container-hub/profiles.json</code> (<code>container-hub --help</code>).</p>
         <div class="list"></div></div><div class="pick" data-k="host" tabindex="0"
         role="radiogroup" aria-label="host"></div><div class="pick" data-k="model" tabindex="0" role="radiogroup" aria-label="model"></div><div class="pick"
         data-k="effort" tabindex="0" role="radiogroup" aria-label="effort"></div><div class="pick" data-k="mode" tabindex="0" role="radiogroup"
@@ -1780,7 +1780,7 @@ const KEYS = [
   { keys: "tab, enter", words: "in the start form's line: take the @ or # completion offered; enter takes the project and goes to the first prompt, ↓ then to the rows" },
   { keys: "a letter, 1…9", words: "in a row of the start form: the option with that letter underlined, or that number; ↑ ↓ to the row above, below, enter to the first prompt, whose ↑ at its start goes back to the rows" },
   { keys: "ctrl+enter", words: "in the start form: start" },
-  { acts: { m: toggleProfiles }, words: "the profiles the start form offers, as the dotfiles declare them, hidden ones too, folded open under its profile row, as a click on that row's label does; again, or esc, folds them away" },
+  { acts: { m: toggleProfiles }, words: "the profiles the start form offers, hidden ones too, folded open under its profile row, as a click on that row's label does; again, or esc, folds them away" },
   { acts: { b: toggleBoard }, words: "board, over everything" },
   { acts: { a: () => toggleRail() }, words: "fold the rail" },
   { keys: "ctrl+alt+?", words: "fold this list open and shut; a focused page that lists its own keys adds them at its foot" },
@@ -3044,7 +3044,7 @@ function numbers(h) {
   return d;
 }
 
-// ---- the agent hours by week, as `agent-hours --help` counts them: the figures it marks for it a line each, a point a
+// ---- the agent hours by week, as the hub's --agent-hours counts them (`container-hub --help`): the figures it marks for it a line each, a point a
 // week, or every figure as a table; and the tickets that took the most of them. What the figures are, and the kinds the
 // hours split into, is its to say.
 
@@ -5274,7 +5274,7 @@ async function startAgain(s) {
   render();
 }
 
-// ---- the profiles: as the dotfiles declare them for the form's host, hidden ones too, which the form never offers,
+// ---- the profiles: as profiles.json declares them on the form's host, hidden ones too, which the form never offers,
 // folded open under the profile row by its label or ctrl+alt+m, and away by either again or esc
 function profilesLabel() {
   const open = !$("start-profiles").hidden;

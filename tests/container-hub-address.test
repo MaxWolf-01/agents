@@ -85,6 +85,14 @@ def added_host(tmp: Path) -> None:
            f"the list holds zephylux, pc, athena with sessions; the page {built}")
 
 
+@prop("build: the page has the house tokens, and its links are underlined over them")
+def house_style(tmp: Path) -> None:
+    build(tmp / "styled")
+    page = (tmp / "styled/public/index.html").read_text()
+    expect("--ground:" in page and "__TOKENS__" not in page, "the page holds no house tokens")
+    expect(re.search(r"^  a \{[^}]*text-decoration: underline", page, re.M) is not None, "the tokens take the links' underline")
+
+
 # --- site
 
 

@@ -33,6 +33,7 @@ import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -86,6 +87,8 @@ class Skipped(Exception):
 
 
 def main(args: Args) -> int:
+    if args.run_log and not shutil.which(args.run_log.expanduser()):
+        sys.exit(f"{UNIT}: no command {args.run_log} to log to")
     root = args.root.expanduser()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(root / ".lock", "w") as lock:

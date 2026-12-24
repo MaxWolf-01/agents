@@ -336,6 +336,11 @@ of run, as the host that reads the most homes last counted them, each hour anew.
 the most work in the last 7 days, each a link to its file on that host. Ctrl+alt+y, or a click on "table", turns the
 charts into a table that copies as text with the tickets.
 
+The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
+{"dir": its account directory, "paths": [the directories whose projects start under it], "colour": blue, violet, cyan,
+rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory. Without that file, each account
+directory with sessions is a profile.
+
 Examples:
 
     container-hub --port 8377
@@ -497,7 +502,11 @@ class Args:
     peer has released sessions to it; with none, they move here at the copies' next pull."""
     agent_hours: str = ""
     """The command, as a shell would split it, that prints the agent hours by week as JSON, which the homepage draws; with
-    none, it draws none."""
+    none, it draws none. The JSON: {"at": epoch seconds, "read": ["<machine>/<user>", ...], "note": how they are counted,
+    "figures": [{"key", "head", "label", "says", "chart": whether to draw it over time, "band": [low key, high key] or
+    null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "split": {"label", "says", "of": the keys of the
+    figures it adds up from}, "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK
+    {"from": epoch, "to": epoch, and each figure's number under its key}, "agent_hours" among them."""
 
 
 # --------------------------------------------------------------------------
@@ -3595,10 +3604,9 @@ right behind another goes ahead once that one waits on its window."""
 
 
 PROFILES = Path("~/.config/container-hub/profiles.json").expanduser()
-"""The profiles the start form offers, as the dotfiles' nix/home/container-hub.nix declares and writes them. Read at each opening of
-the form."""
+"""The profiles the start form offers (--help). Read at each opening of the form."""
 COLOURS = ("blue", "violet", "cyan", "rose", "olive")
-"""The colours of the profiles where none is declared, in turn: the dotfiles' nix/home/container-hub.nix's, which the hub tab draws."""
+"""The colours of the profiles where none is declared, in turn: those the hub tab draws."""
 
 
 def start_form() -> dict:
@@ -5184,7 +5192,7 @@ ROUTES = (
           "last"?}], "profiles", "hidden", "name", "accounts", "models", "efforts", "modes", "others", "last", "home"}, a
           project's "at" when a session last ran in it, its "last" what its last start here picked
           ({"account", "model", "effort", "mode", "at"}); "profiles" those a start is offered under
-          (~/.config/container-hub/profiles.json, from the dotfiles' nix/home/container-hub.nix), each {"name",
+          (~/.config/container-hub/profiles.json), each {"name",
           "dir", "paths", "colour", "default"}, and "hidden" those it is not; "name" to "modes"
           the default base harness and what it takes, "accounts" whether a profile is picked for it,
           and "others" the same of each other one, with "claims", the patterns of the models it

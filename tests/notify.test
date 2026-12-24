@@ -142,6 +142,14 @@ check "with no client attached, the button opens a ghostty attached to the targe
 check "and nothing of it is left running" yes "$(ended "$held")"
 exec {ghostty}<&-
 unset TMUX
+"$notify" raise nt-ghostty --tmux job-build "job build waits for you"
+exec {ghostty}<>"$scratch/ghostty.fifo"
+"$notify" go
+read -r -t 5 -u "$ghostty" opened
+check "...and on tmux's own socket where \$TMUX is unset, as in GNOME" "-e tmux attach-session -t job-build TMUX=unset" "${opened:-}"
+exec {ghostty}<&-
+"$notify" withdraw nt-ghostty
+await_shown 0 5 || fail "the last one is withdrawn"
 rm "$scratch/no-clients"
 
 "$notify" raise nt-dismiss "blocked on max"
