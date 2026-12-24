@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-REVIEW = Path(__file__).parent / "review"
+REVIEW = Path(__file__).parent / "review.py"
 
 FAKE_CLAUDE = r"""#!/usr/bin/env bash
 prompt=$(cat)

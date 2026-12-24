@@ -218,7 +218,7 @@ FINDING = re.compile(r"#{2,4} ([A-Z]\d+)\b[.:]?\s*(.*)")
 def findings(span: str) -> dict[str, tuple[str, str]]:
     """Every finding in the reports of the review of `span`, by id: its report and its claim. A
     review's reports are kept in this machine's state directory, under the repo it reviewed
-    (code-review/review); a citation names no repo, and its range is one repo's alone. Empty where
+    (code-review/review.py); a citation names no repo, and its range is one repo's alone. Empty where
     this machine holds no report of that range."""
     found: dict[str, tuple[str, str]] = {}
     reviews = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "mx" / "reviews"
