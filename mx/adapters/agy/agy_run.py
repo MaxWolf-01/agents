@@ -86,11 +86,11 @@ Give one command per call, with no pipe, chain, redirection or `cd`. Each runs i
 # ---- what it printed ----------------------------------------------------------
 
 
-def read_run(output: Path) -> Reading:
+def read_run(stdout: str) -> Reading:
     """agy exits 0 on runs that gave no whole answer, so the status is read off its result. Text that is no event stays
     where no result came. Tokens and turns are summed over this run's steps: on a resumed conversation agy's result
     holds the conversation's running totals."""
-    lines = [event(line) for line in output.read_text(errors="replace").removesuffix("\n").split("\n")]
+    lines = [event(line) for line in stdout.removesuffix("\n").split("\n")]
     events = [line for line in lines if isinstance(line, dict)]
     init = next((e for e in events if e["event"] == "init"), {})
     result = next((e["result"] for e in reversed(events) if e["event"] == "result"), None)
@@ -110,9 +110,9 @@ def read_run(output: Path) -> Reading:
         said.append({"type": "result", "subtype": end, "is_error": end != "success", "session_id": result.get("conversation_id") or None,
                      "num_turns": len(calls), "result": result.get("response"), "error": result.get("error"), "usage": tokens(calls)})
     text = [line for line in lines if isinstance(line, str)] if result is None else []
-    output.write_text("".join(f"{line}\n" for line in [*text, *(json.dumps(e, separators=(",", ":")) for e in said)]))
     named = {name: found for name, found in (("denied", denied), ("blocked", blocked)) if found}
-    return Reading(1 if end != "success" else 4 if denied else 0, tuple(says), named | {"tokens": {"cache_write": None}})
+    return Reading(1 if end != "success" else 4 if denied else 0, tuple(says), named | {"tokens": {"cache_write": None}},
+                   "".join(f"{line}\n" for line in [*text, *(json.dumps(e, separators=(",", ":")) for e in said)]))
 
 
 def event(line: str) -> dict | str:

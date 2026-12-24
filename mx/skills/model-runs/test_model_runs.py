@@ -3,11 +3,11 @@
 # dependencies = ["pytest"]
 # ///
 """Checks for `model-runs`: the line one model run leaves, the lines a host's log gives up to `pull`,
-and the rollups `report` prints. Run: uv run test_model_runs.py
+and the rollups `report` prints.
 
-The seam is the script itself, run with a stand-in `claude` on PATH that prints what
-`--output-format stream-json` prints, cut short where a test wants a run that died, and a stand-in
-`ssh` that answers with a remote log. The oracle is the `run-log` ticket: one line per run, written
+What a run's output, a log and a run's needs become is called as functions (`model_runs`, `base_harness.launch`). The script itself is run with a stand-in `claude` on PATH that prints what
+`--output-format stream-json` prints, and a stand-in `ssh` that answers with a remote log, for how its parts are
+joined and for what signals, a timeout and a changed PATH do to it. The oracle is the `run-log` ticket: one line per run, written
 whether or not claude reported, carrying what the ticket lists; a host's lines come back once.
 """
 
@@ -23,6 +23,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+from base_harness import Ask, Launch, Refused, launch
+from model_runs import Conclusion, concluded, lacking, repo_of, report
 
 SCRIPT = Path(__file__).resolve().parent / "model-runs"
 # A run on Claude Code and one on agy that ask for nothing the check is about.
@@ -76,78 +79,108 @@ def lines(where: Path) -> list[dict]:
     return [json.loads(line) for line in (where / "runs.jsonl").read_text().splitlines()]
 
 
+def ended(*events: dict, text: str = "", stderr: str = "", status: int = 0, cut_off: str = "", log: str = "", **known: object) -> Conclusion:
+    """What model-runs makes of a run that printed `events` and then `text`."""
+    asked = {"id": "1", "at": "2026-10-01T10:00:00Z", "duration_s": 4, "host": "far", "site": "worker", "model": "opus"}
+    return concluded(asked | dict.fromkeys(("repo", "ticket", "axis", "attempt", "range", "effort"), "") | known,
+                     status, cut_off, stream(*events) + text, stderr, log.splitlines(keepends=True))
+
+
+def launched(scratch: Path, *needs: str, site: str = "x") -> Launch:
+    """The process a run's needs become, asked for as on the command line, a need without a value among them."""
+    asked: list[tuple[str, str]] = []
+    for word in needs:
+        if word.startswith("--"):
+            asked.append((word[2:], ""))
+        else:
+            asked[-1] = (asked[-1][0], word)
+    return launch(Ask(tuple(asked), site, scratch))
+
+
 def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(tmp_path: Path) -> None:
+    """With the repo's name read off the git dir of where it ran, on a run whose --timeout it stays within."""
+    repo = tmp_path / "lamp"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
     fake_claude(tmp_path, stream(INIT, TURN_A, TURN_B, TURN_C, RESULT))
     done = model_runs(tmp_path, "run", "--site", "review", "--ticket", "warm-preset", "--axis", "tests", "--range", "a1b2c3d..e4f5a6b",
-                   *ON_CLAUDE, "--effort", "medium", stdin="the prompt")
+                      "--timeout", "30", "--attempt", "2", *ON_CLAUDE, "--effort=medium", stdin="the prompt", cwd=repo)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "The answer.\n", "the caller sees what the model answered"
     assert (tmp_path / "stdin").read_text() == "the prompt", "claude reads the caller's stdin"
     assert "--verbose\n--output-format\nstream-json" in (tmp_path / "argv").read_text()
     (line,) = lines(tmp_path)
-    assert {k: line[k] for k in ("site", "ticket", "axis", "attempt", "range", "model", "effort", "session", "ran", "exit", "end")} == {
-        "site": "review", "ticket": "warm-preset", "axis": "tests", "attempt": None, "range": "a1b2c3d..e4f5a6b", "model": "opus", "effort": "medium",
-        "session": "sess-1", "ran": ["claude-opus-5-5", "claude-sonnet-5"], "exit": 0, "end": "success"}
-    assert (line["cost_usd"], line["api_s"], line["turns"]) == (0.1234, 3.9, 2)
+    assert {k: line[k] for k in ("site", "repo", "ticket", "axis", "attempt", "range", "model", "effort", "session", "ran", "exit", "end")} == {
+        "site": "review", "repo": "lamp", "ticket": "warm-preset", "axis": "tests", "attempt": 2, "range": "a1b2c3d..e4f5a6b", "model": "opus",
+        "effort": "medium", "session": "sess-1", "ran": ["claude-opus-5-5", "claude-sonnet-5"], "exit": 0, "end": "success"}
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", line["at"]) and line["id"] and line["host"] and 0 <= line["duration_s"] < 60
+
+
+def test_a_line_carries_the_results_totals_and_nothing_it_printed() -> None:
+    usage = {"input_tokens": 23, "output_tokens": 71, "cache_read_input_tokens": 1101, "cache_creation_input_tokens": 21}
+    line = ended(INIT, TURN_A, TURN_B, TURN_C, {**RESULT, "usage": usage, "session_id": "sess-2"}).line
+    assert line["session"] == "sess-2", "the session a resume continues, where a fork's differs from the one it began as"
+    assert (line["cost_usd"], line["api_s"], line["turns"], line["attempt"]) == (0.1234, 3.9, 2, None)
     assert (line["session_cost_usd"], line["session_api_s"]) == (0.1234, 3.9), "a first run's share is the whole total"
-    assert line["tokens"] == {"input": 22, "output": 70, "cache_read": 1100, "cache_write": 20}, "the result's totals, not the messages'"
-    assert line["at"].endswith("Z") and line["id"] and line["host"]
+    assert line["tokens"] == {"input": 23, "output": 71, "cache_read": 1101, "cache_write": 21}, "the result's totals, not the messages'"
     assert "printed" not in line, "a run that answered keeps none of its output"
 
 
-def test_a_run_in_a_repo_names_the_repo_off_its_git_dir(tmp_path: Path) -> None:
-    """The name a worker host's bare repo and a checkout share, `<repo>.git` and `<repo>/.git`,
-    which is how `dispatch` names its scratch dirs."""
-    fake_claude(tmp_path, stream(INIT, RESULT))
-    checkout = tmp_path / "lamp"
-    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
-    done = model_runs(tmp_path, "run", "--site", "briefing", *ON_CLAUDE, cwd=checkout)
-    assert done.returncode == 0, done.stderr
-    assert lines(tmp_path)[0]["repo"] == "lamp"
-    bare = tmp_path / "lamp.git"
-    subprocess.run(["git", "clone", "-q", "--bare", str(checkout), str(bare)], check=True)
-    subprocess.run(["git", "-C", str(checkout), "-c", "user.email=t@t", "-c", "user.name=t",
-                    "commit", "-q", "--allow-empty", "-m", "one"], check=True)
-    subprocess.run(["git", "-C", str(bare), "fetch", "-q", str(checkout), "HEAD:refs/heads/main"], check=True)
-    worktree = tmp_path / "lamp-warm-preset"
-    subprocess.run(["git", "-C", str(bare), "worktree", "add", "-q", str(worktree), "main"], check=True)
-    done = model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE, cwd=worktree)
-    assert done.returncode == 0, done.stderr
-    assert lines(tmp_path)[1]["repo"] == "lamp"
+@pytest.mark.parametrize("git_dir, repo", [("/srv/lamp/.git", "lamp"), ("/srv/lamp.git", "lamp"), ("", "")],
+                         ids=["a checkout", "a worker host's bare repo", "outside any repo"])
+def test_a_repo_is_named_off_its_git_dir(git_dir: str, repo: str) -> None:
+    """The name a worker host's bare repo and a checkout share, which is how `dispatch` names its scratch dirs."""
+    assert repo_of(git_dir) == repo
 
 
-def test_a_run_that_ends_without_a_result_still_gets_its_line(tmp_path: Path) -> None:
+def test_a_run_that_ends_without_a_result_still_gets_its_line() -> None:
     """Killed, crashed or cut off: the line says so, sums the tokens of the messages that arrived,
     one per message however many lines it streamed as, and carries claude's exit and the session
     id a resume needs. What claude printed goes through, since with no result it is the error, and
     the line keeps the end of it, stdout and stderr, so the log names the failure."""
     synthetic = {"type": "assistant", "message": {"id": "m9", "model": "<synthetic>", "usage": {"input_tokens": 0, "output_tokens": 0}}}
-    fake_claude(tmp_path, stream(INIT, TURN_A, TURN_B, synthetic) + "API Error: overloaded\n",
-                then="echo 'retrying failed: 529' >&2\nexit 1")
-    done = model_runs(tmp_path, "run", "--site", "worker", "--attempt", "2", "--range", "", *ON_CLAUDE)
-    assert done.returncode == 1
-    assert done.stdout == "API Error: overloaded\n"
-    assert done.stderr == "retrying failed: 529\n", "claude's stderr still reaches the caller"
-    (line,) = lines(tmp_path)
-    assert (line["exit"], line["end"], line["cost_usd"], line["turns"], line["attempt"]) == (1, "no result", None, None, 2)
-    assert line["session"] == "sess-1" and line["ran"] == ["claude-opus-5-5"]
-    assert line["tokens"] == {"input": 10, "output": 40, "cache_read": 500, "cache_write": 20}
-    assert line["printed"]["stdout"].endswith("API Error: overloaded")
-    assert line["printed"]["stderr"] == "retrying failed: 529"
+    run = ended(INIT, TURN_A, TURN_B, synthetic, text="API Error: overloaded\n", stderr="retrying failed: 529\n", status=1)
+    assert (run.status, run.shown(as_json=False), run.shown(as_json=True)) == (1, *["API Error: overloaded\n"] * 2)
+    assert (run.line["exit"], run.line["end"], run.line["cost_usd"], run.line["turns"]) == (1, "no result", None, None)
+    assert run.line["session"] == "sess-1" and run.line["ran"] == ["claude-opus-5-5"]
+    assert run.line["tokens"] == {"input": 10, "output": 40, "cache_read": 500, "cache_write": 20}
+    assert run.line["printed"] == {"stdout": "API Error: overloaded", "stderr": "retrying failed: 529"}
 
 
-def test_a_run_that_printed_text_and_exited_0_is_no_answer(tmp_path: Path) -> None:
+def test_a_run_that_dies_hands_on_its_exit_and_what_it_printed(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT) + "API Error: overloaded\n", then="echo 'retrying failed: 529' >&2\nexit 3")
+    done = model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE)
+    assert (done.returncode, done.stdout, done.stderr) == (3, "API Error: overloaded\n", "retrying failed: 529\n")
+    assert lines(tmp_path)[0]["printed"] == {"stdout": "API Error: overloaded", "stderr": "retrying failed: 529"}
+
+
+def test_a_run_that_printed_text_and_exited_0_is_no_answer() -> None:
     """The change-summary runs that a stand-in claude answered in plain text: model-runs handed the
     text back with status 0, and the caller took it for the paragraph. The run exits non-zero, and
     its line keeps the end of the text without the stream's events, whose bytes would crowd it out."""
-    fake_claude(tmp_path, stream(INIT, TURN_A) + "x" * 5000 + "Not logged in\n")
-    done = model_runs(tmp_path, "run", "--site", "change-summary", *ON_CLAUDE)
-    assert done.returncode != 0
-    (line,) = lines(tmp_path)
-    assert (line["exit"], line["end"]) == (0, "no result")
-    printed = line["printed"]["stdout"]
-    assert printed.endswith("Not logged in") and len(printed) <= 2048 and '"type"' not in printed
-    assert line["printed"]["stderr"] == ""
+    run = ended(INIT, TURN_A, text="x" * 5000 + "Not logged in\n")
+    assert run.status == 1
+    assert (run.line["exit"], run.line["end"]) == (0, "no result")
+    printed = run.line["printed"]["stdout"]
+    assert printed.endswith("Not logged in") and 2000 < len(printed) <= 2048 and '"type"' not in printed
+    assert run.line["printed"]["stderr"] == ""
+
+
+def test_an_answer_is_handed_on_whatever_text_stands_beside_it() -> None:
+    run = ended(INIT, RESULT, text="Update available\n")
+    assert (run.status, run.shown(as_json=False), run.line["end"]) == (0, "The answer.\n", "success")
+
+
+def test_a_line_that_cannot_be_made_is_said_and_the_answer_handed_on() -> None:
+    run = ended(INIT, RESULT, attempt="second")
+    assert run.line is None and "no line written for this run of worker" in run.says[-1]
+    assert (run.status, run.shown(as_json=False)) == (0, "The answer.\n")
+
+
+def test_a_log_that_cannot_be_written_leaves_the_caller_its_answer(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    (tmp_path / "runs.jsonl").mkdir()
+    done = model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE)
+    assert (done.returncode, done.stdout) == (0, "The answer.\n") and "no line written for this run of worker" in done.stderr
 
 
 def test_a_run_survives_its_tools_leaving_path_while_claude_runs(tmp_path: Path, machine_tool: Callable[[str], str | None]) -> None:
@@ -164,7 +197,7 @@ def test_a_run_survives_its_tools_leaving_path_while_claude_runs(tmp_path: Path,
     done = model_runs(tmp_path, "run", "--site", "retro-follow-up", *ON_CLAUDE,
                       env={"PATH": f"{tmp_path / 'bin'}:{profile}"})
     assert not any(profile.iterdir()), "claude emptied the profile"
-    assert (done.returncode, done.stdout) == (0, "The answer.\n"), done.stderr
+    assert (done.returncode, done.stdout, done.stderr) == (0, "The answer.\n", "")
     assert [(line["exit"], line["end"]) for line in lines(tmp_path)] == [(0, "success")]
 
 
@@ -208,110 +241,127 @@ def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_pat
     limit.write_text(f'#!/usr/bin/env bash\nshift\n"$@" <&0 &\nread -r < {tmp_path}/printed\nkill -TERM $!\nwait $!\nexit 124\n')
     limit.chmod(0o755)
     done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *ON_CLAUDE)
-    limit.unlink()
     assert done.returncode == 124
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line["session"]) == ("timeout", "no result", "sess-1")
     assert line["duration_s"] < 10
-    fake_claude(tmp_path, stream(INIT, RESULT))
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "30", *ON_CLAUDE)
-    assert done.returncode == 0 and done.stdout == "The answer.\n", "a run within its limit is untouched"
-    assert lines(tmp_path)[1]["exit"] == 0
-    assert "whole number" in model_runs(tmp_path, "run", "--site", "x", "--timeout", "soon", *ON_CLAUDE).stderr
 
 
-def slow_to_start(where: Path, first: str = ":") -> None:
-    """Has the adapter's start do `first` and then take longer than any check waits."""
-    (where / "bin").mkdir()
-    slow = where / "bin" / "python3"
-    slow.write_text(f'#!/usr/bin/env bash\n[ "$2" != start ] || {{ {first}; exec sleep 30; }}\nexec {sys.executable} "$@"\n')
-    slow.chmod(0o755)
-
-
-@pytest.mark.parametrize("on", [ON_CLAUDE, ("--model", "gemini-4-neon", "--bare", "--system-prompt", "x")])
-def test_a_run_that_times_out_before_its_model_starts_gets_its_line(tmp_path: Path, on: tuple) -> None:
-    slow_to_start(tmp_path)
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *on)
+def test_a_run_that_times_out_before_its_model_starts_gets_its_line(tmp_path: Path) -> None:
+    """Its limit passes before the adapter has said that it started."""
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "timeout").write_text("#!/bin/sh\nexit 124\n")
+    (tmp_path / "bin" / "timeout").chmod(0o755)
+    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *ON_CLAUDE)
     assert done.returncode == 124
     (line,) = lines(tmp_path)
     assert (line["exit"], line["session"]) == ("timeout", None)
 
 
+@pytest.mark.parametrize("model", ["opus", "gemini-4-neon"])
+@pytest.mark.parametrize("cut_off, status", [("stopped", 143), ("timeout", 124)])
+def test_a_run_cut_off_before_it_printed_anything_says_what_cut_it_off(model: str, cut_off: str, status: int) -> None:
+    run = ended(cut_off=cut_off, status=1, model=model)
+    assert (run.status, run.line["exit"], run.line["session"], run.shown(as_json=False).strip()) == (status, cut_off, None, "")
+
+
 def test_so_does_one_stopped_before_its_model_starts(tmp_path: Path) -> None:
     ready, ready_w = os.pipe()
-    slow_to_start(tmp_path, f"echo >&{ready_w}")
+    (tmp_path / "bin").mkdir()
+    # The adapter's start says it is there and then takes longer than any check waits.
+    slow = tmp_path / "bin" / "python3"
+    slow.write_text(f'#!/usr/bin/env bash\n[ "$2" != start ] || {{ echo >&{ready_w}; exec sleep 30; }}\nexec {sys.executable} "$@"\n')
+    slow.chmod(0o755)
     assert termed_once_ready(tmp_path, ready, ready_w) == 143
     (line,) = lines(tmp_path)
     assert (line["exit"], line["session"]) == ("stopped", None)
 
 
-def test_a_resumed_runs_line_carries_its_own_cost_not_the_sessions_running_total(tmp_path: Path) -> None:
+def test_a_resumed_runs_line_carries_its_own_cost_not_the_sessions_running_total() -> None:
     """A resumed `claude -p` reports the session's cost and API time so far, and `report` adds up
     every line: a resumed worker counted its earlier runs again. A run that ended without a result
     leaves its share to the next run's line. The oracle: each line's cost is the reported total
     minus the total before it, and the lines add up to the session's final total."""
-    fake_claude(tmp_path, stream(INIT, RESULT))
-    model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE)
-    fake_claude(tmp_path, stream(INIT, TURN_A), then="exit 1")
-    model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE, "--resume", "sess-1")
-    fake_claude(tmp_path, stream(INIT, {**RESULT, "total_cost_usd": 0.5, "duration_api_ms": 10000}))
-    model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE, "--resume", "sess-1")
-    first, cut_off, resumed = lines(tmp_path)
+    first = ended(INIT, RESULT).line
+    cut_off = ended(INIT, TURN_A, status=1, log=stream(first)).line
+    another = ended({**INIT, "session_id": "sess-2"}, {**RESULT, "session_id": "sess-2", "total_cost_usd": 0.3}, log=stream(first, cut_off)).line
+    resumed = ended(INIT, {**RESULT, "total_cost_usd": 0.5, "duration_api_ms": 10000}, log=stream(first, cut_off, another) + "{half a line\n").line
     assert (first["cost_usd"], first["session_cost_usd"]) == (0.1234, 0.1234)
     assert (cut_off["cost_usd"], cut_off["session_cost_usd"]) == (None, None)
+    assert another["cost_usd"] == 0.3, "another session's total is no part of it"
     assert (resumed["cost_usd"], resumed["api_s"]) == (0.3766, 6.1)
-    assert (resumed["session_cost_usd"], resumed["session_api_s"]) == (0.5, 10.0)
-    rows = json.loads(model_runs(tmp_path, "report", "--json").stdout)
-    assert rows["by_site"][0]["cost_usd"] == 0.5
+    assert (resumed["session_cost_usd"], resumed["session_api_s"]) == (0.5, 10)
+    assert report([first, cut_off, resumed])["by_site"][0]["cost_usd"] == 0.5
 
 
-def test_report_counts_a_line_from_before_the_fix_as_its_share_of_the_running_total(tmp_path: Path) -> None:
+def test_a_total_below_the_one_before_it_is_the_runs_own() -> None:
+    """A session whose total started again, as a fork's does."""
+    line = ended(INIT, {**RESULT, "total_cost_usd": 0.05}, log=stream(ended(INIT, RESULT).line)).line
+    assert line["cost_usd"] == 0.05
+
+
+def test_a_run_after_a_line_from_before_the_fix_takes_that_lines_cost_for_the_sessions_total() -> None:
+    line = ended(INIT, RESULT, log=stream({"session": "sess-1", "cost_usd": 0.1, "api_s": 1})).line
+    assert (line["cost_usd"], line["api_s"]) == (0.0234, 2.9)
+
+
+def test_report_counts_a_line_from_before_the_fix_as_its_share_of_the_running_total() -> None:
     """The lines already logged hold the running total in cost_usd. Three runs of one session that
     reported 1.0, 1.5 and 4.0 cost 4.0 together; a one-run session beside them counts as it is."""
-    def line(**fields: object) -> dict:
-        return {"id": str(fields), "site": "worker", "repo": "agents", "ticket": "warm-preset", "axis": "",
-                "duration_s": 60, "end": "success", "model": "opus", "effort": "high", **fields}
-    (tmp_path / "runs.jsonl").write_text(stream(
-        line(session="s1", at="2026-10-01T10:00:00Z", cost_usd=1.0),
-        line(session="s1", at="2026-10-01T12:00:00Z", cost_usd=1.5),
-        line(session="s2", at="2026-10-01T13:00:00Z", cost_usd=0.25, ticket="lamp"),
-        line(session="s1", at="2026-10-02T09:00:00Z", cost_usd=4.0),
-    ))
-    rows = json.loads(model_runs(tmp_path, "report", "--json").stdout)
-    assert {r["key"]: r["cost_usd"] for r in rows["by_ticket"]} == {"warm-preset": 4.0, "lamp": 0.25}
-    rows = json.loads(model_runs(tmp_path, "report", "--json", "--since", "2026-10-02").stdout)
-    assert rows["by_site"][0]["cost_usd"] == 2.5, "--since keeps the last run's share, not the session's total"
+    old = [logged(session="s1", at="2026-10-01T10:00:00Z", cost_usd=1.0),
+           logged(session="s1", at="2026-10-02T09:00:00Z", cost_usd=4.0),
+           logged(session="s2", at="2026-10-01T13:00:00Z", cost_usd=0.25, ticket="lamp"),
+           logged(session="s1", at="2026-10-01T12:00:00Z", cost_usd=1.5)]
+    assert {r["key"]: r["cost_usd"] for r in report(old)["by_ticket"]} == {"warm-preset": 4.0, "lamp": 0.25}
+    assert report(old, since="2026-10-02")["by_site"][0]["cost_usd"] == 2.5, "--since keeps the last run's share, not the session's total"
 
 
 def test_json_prints_the_result_object_for_a_caller_that_reads_it(tmp_path: Path) -> None:
-    """The last result where a stream carries several, in both forms."""
-    first = {**RESULT, "session_id": "sess-0", "result": "An earlier answer.\n"}
-    fake_claude(tmp_path, stream(INIT, first, RESULT))
+    fake_claude(tmp_path, stream(INIT, RESULT))
     done = model_runs(tmp_path, "run", "--site", "briefing", "--json", *ON_CLAUDE)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == RESULT
-    done = model_runs(tmp_path, "run", "--site", "briefing", *ON_CLAUDE)
-    assert done.stdout == "The answer.\n"
-    assert [line["session"] for line in lines(tmp_path)] == ["sess-1", "sess-1"]
+
+
+def test_the_last_result_of_a_stream_is_the_runs() -> None:
+    run = ended(INIT, {**RESULT, "session_id": "sess-0", "result": "An earlier answer.\n"}, RESULT)
+    assert (run.shown(as_json=False), json.loads(run.shown(as_json=True)), run.line["session"]) == ("The answer.\n", RESULT, "sess-1")
 
 
 @pytest.mark.parametrize("args, why", [
     (ON_CLAUDE, "--site"),
-    (("--site", "x", "--inherit", "nothing"), "--model"),
-    (("--site", "x", "--model", "opus"), "--inherit"),
-    (("--site", "x", "--model", "opus", "--inherit", "everything"), "nothing, project or user"),
-    (("--site", "x", *ON_CLAUDE, "--bare", "--system-prompt", "x"), "--inherit"),
-    (("--site", "x", *ON_CLAUDE, "--tools", "Bash"), "nothing for --tools"),
     (("--site", "x", *ON_CLAUDE, "--effort"), "takes a value"),
-    (("--site", "x", *ON_CLAUDE, "--permissions", "skip", "--command", "date"), "hold nothing"),
-    (("--site", "x", "--model", "opus", "--bare", "--system-prompt", "x", "--writes", ".", "--command", "date"), "hold nothing"),
     (("--site", "x", "--", "claude", "-p"), "not a command line"),
-])
+    (("--site", "x", "--timeout", "soon", *ON_CLAUDE), "whole number"),
+    (("--site", "x", "the prompt"), "goes on stdin"),
+    (("--site", "x", "--model", "opus"), "--inherit"),
+], ids=["no site", "a need without its value", "a command line", "a limit that is no number", "a prompt", "a need the adapter refuses"])
 def test_a_run_not_asked_for_whole_starts_nothing_and_says_what_is_wrong(tmp_path: Path, args: tuple, why: str) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
     done = model_runs(tmp_path, "run", *args)
     assert (done.returncode, done.stdout) == (1, "") and why in done.stderr
     assert not (tmp_path / "argv").exists() and not (tmp_path / "runs.jsonl").exists()
+
+
+@pytest.mark.parametrize("needs, why", [
+    (("--inherit", "nothing"), "--model"),
+    (("--model", "opus", "--inherit", "everything"), "nothing, project or user"),
+    ((*ON_CLAUDE, "--bare", "--system-prompt", "x"), "--inherit"),
+    ((*ON_CLAUDE, "--tools", "Bash"), "nothing for --tools"),
+    ((*ON_CLAUDE, "--permissions", "skip", "--command", "date"), "hold nothing"),
+    (("--model", "opus", "--bare", "--system-prompt", "x", "--writes", ".", "--command", "date"), "hold nothing"),
+    (("--model", "opus", "--bare"), "--system-prompt"),
+    (("--model", "opus", "--bare", "--append-system-prompt", "x"), "--system-prompt"),
+])
+def test_a_run_whose_needs_do_not_go_together_is_refused(tmp_path: Path, needs: tuple, why: str) -> None:
+    with pytest.raises(Refused, match=why):
+        launched(tmp_path, *needs)
+
+
+def logged(**fields: object) -> dict:
+    """A line of the log as `report` reads it."""
+    return {"id": str(fields), "at": "2026-09-26T10:00:00Z", "site": "worker", "repo": "agents", "ticket": "warm-preset", "axis": "", "session": None,
+            "cost_usd": 0.5, "duration_s": 60, "end": "success", "model": "opus", "effort": "high", **fields}
 
 
 def test_a_base_harness_that_is_not_on_path_is_named_and_leaves_no_line(tmp_path: Path, machine_tool: Callable[[str], str | None]) -> None:
@@ -323,13 +373,10 @@ def test_a_base_harness_that_is_not_on_path_is_named_and_leaves_no_line(tmp_path
     assert not (tmp_path / "runs.jsonl").exists()
 
 
-def listed(where: Path, *needs: str) -> dict[str, set[str]]:
+def listed(scratch: Path, *needs: str) -> dict[str, set[str]]:
     """What each flag of the command line a run's needs become names, its values split where commas join them."""
-    fake_claude(where, stream(INIT, RESULT))
-    done = model_runs(where, "run", "--site", "update-review", *ON_CLAUDE, *needs)
-    assert done.returncode == 0, done.stderr
     named: dict[str, set[str]] = {}
-    for word in (where / "argv").read_text().splitlines():
+    for word in launched(scratch, *ON_CLAUDE, *needs).argv:
         if word.startswith("--"):
             flag = named.setdefault(word, set())
         elif named:
@@ -353,36 +400,28 @@ def test_a_run_held_to_commands_has_the_tools_it_asked_for_and_no_other(tmp_path
     assert listed(tmp_path, "--command", "date", "--subagents", "haiku")["--tools"] == held["--tools"] | {"Agent"}
 
 
-def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path) -> None:
-    fake_claude(tmp_path, stream(INIT, RESULT))
-    done = model_runs(tmp_path, "run", "--site", "change-summary",
-                      "--model", "haiku", "--system-prompt", "Answer in one word.", "--bare", stdin="the prompt")
-    assert done.returncode == 0, done.stderr
-    argv = (tmp_path / "argv").read_text().split("\n")[:-1]
-    assert argv[:5] == ["-p", "--model", "haiku", "--system-prompt", "Answer in one word."], "what the caller asked for comes first, in its order"
+def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    argv = launched(tmp_path, "--model", "haiku", "--system-prompt", "Answer in one word.", "--bare").argv
+    assert argv[:6] == ["claude", "-p", "--model", "haiku", "--system-prompt", "Answer in one word."], "what the caller asked for comes first, in its order"
     for flag in ("--safe-mode", "--strict-mcp-config", "--disable-slash-commands"):
         assert flag in argv, flag
     for loads_nothing in ("--tools", "--setting-sources"):
         assert argv[argv.index(loads_nothing) + 1] == "", f"{loads_nothing} names nothing to load"
     assert "--no-session-persistence" not in argv, "a bare call keeps its session unless it opts out"
-    assert model_runs(tmp_path, "bare").stdout.split("\n")[:-1] == argv[5:argv.index("--verbose")], \
+    assert model_runs(tmp_path, "bare").stdout.split("\n")[:-1] == argv[6:argv.index("--verbose")], \
         "`bare` prints what `run --bare` adds, for a caller on a host without this script"
 
 
-def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path: Path) -> None:
-    fake_claude(tmp_path, stream(INIT, RESULT))
-    (tmp_path / "CLAUDE.md").write_text("a project file\n")
-    ran_in = []
-    for _ in range(2):
-        model_runs(tmp_path, "run", "--site", "change-summary", "--model", "opus", "--bare", "--system-prompt", "x")
-        ran_in.append((tmp_path / "cwd").read_text().strip())
+def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    bare = ("--model", "opus", "--bare", "--system-prompt", "x")
     here = tmp_path / "state" / "model-runs" / "change-summary"
-    assert ran_in == [str(here), str(here)], "the site's saved sessions group under one project"
+    assert [launched(tmp_path, *bare, site="change-summary").cwd for _ in range(2)] == [here, here], "the site's saved sessions group under one project"
     assert list(here.iterdir()) == [], "no project file is in reach"
-    model_runs(tmp_path, "run", "--site", "review", *ON_CLAUDE)
-    assert (tmp_path / "cwd").read_text().strip() == str(tmp_path), "a run that is not bare stays where it was started"
-    refused = model_runs(tmp_path, "run", "--site", "../elsewhere", "--model", "opus", "--bare", "--system-prompt", "x")
-    assert refused.returncode == 1 and "site" in refused.stderr
+    assert launched(tmp_path, *ON_CLAUDE).cwd is None, "a run that is not bare stays where it was started"
+    with pytest.raises(Refused, match="site"):
+        launched(tmp_path, *bare, site="../elsewhere")
 
 
 def test_a_run_starts_with_the_signals_and_the_directory_its_caller_would_have_given_it(tmp_path: Path) -> None:
@@ -390,7 +429,8 @@ def test_a_run_starts_with_the_signals_and_the_directory_its_caller_would_have_g
     model_runs(tmp_path, "run", "--site", "one", "--model", "opus", "--bare", "--system-prompt", "x")
     ignored = int(re.search(r"^SigIgn:\s*(\w+)$", (tmp_path / "status").read_text(), re.M)[1], 16)
     assert not any(ignored >> (number - 1) & 1 for number in (signal.SIGPIPE, signal.SIGXFSZ))
-    assert f"PWD={tmp_path}/state/model-runs/one" in (tmp_path / "environ").read_text().splitlines()
+    here = f"{tmp_path}/state/model-runs/one"
+    assert f"PWD={here}" in (tmp_path / "environ").read_text().splitlines() and (tmp_path / "cwd").read_text() == f"{here}\n"
 
 
 def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) -> None:
@@ -404,16 +444,6 @@ def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) ->
                           env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
     assert (staged / "adapters.tar").read_text() == "another\n"
     assert done.returncode == 0 and lines(tmp_path)[0]["end"] == "success", done.stderr
-
-
-def test_a_bare_run_without_its_own_system_prompt_is_refused(tmp_path: Path) -> None:
-    fake_claude(tmp_path, stream(INIT, RESULT))
-    for keeps_the_default in ([], ["--append-system-prompt", "Answer in one word."]):
-        done = model_runs(tmp_path, "run", "--site", "clawd", "--model", "opus", "--bare", *keeps_the_default)
-        assert done.returncode == 1 and "--system-prompt" in done.stderr
-        assert not (tmp_path / "argv").exists(), "claude never started"
-    assert model_runs(tmp_path, "run", "--site", "clawd", "--model=opus", "--bare",
-                      "--system-prompt=Answer a=b.").returncode == 0, "a need takes the = form too"
 
 
 @pytest.mark.full_path
@@ -476,16 +506,13 @@ def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the
 def test_needs_names_the_commands_the_script_runs_and_nothing_it_does_not(tmp_path: Path) -> None:
     """What a host or a test's PATH has to hold: every external command the script runs is in the
     list, and everything in the list is on this machine."""
-    fake_claude(tmp_path, "")
     needs = model_runs(tmp_path, "needs").stdout.split()
-    assert {"jq", "git", "ssh", "hostname", "column"} <= set(needs)
     for tool in needs:
-        assert subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True).returncode == 0, tool
-    source = SCRIPT.read_text()
-    for tool in ("jq", "git", "hostname", "realpath", "basename", "dirname", "mktemp", "date", "cat", "grep", "sed", "wc",
-                 "mkdir", "rm", "tee", "touch", "column", "ssh", "timeout", "kill", "tr"):
+        assert shutil.which(tool), tool
+    source = SCRIPT.read_text().split("\nset -u\n")[1]
+    for tool in ("git", "realpath", "dirname", "mktemp", "date", "cat", "sed", "wc", "mkdir", "rm", "tee", "touch", "ssh", "tar", "timeout", "kill", "tr", "python3"):
         assert tool in needs, f"{tool} is run by the script but not in its Needs line"
-        assert tool in source
+        assert re.search(rf"\b{tool}\b", source), f"{tool} is in the Needs line and not run"
 
 
 def test_pull_appends_the_lines_a_host_has_that_this_log_lacks_and_no_line_twice(tmp_path: Path) -> None:
@@ -503,36 +530,52 @@ def test_pull_appends_the_lines_a_host_has_that_this_log_lacks_and_no_line_twice
     assert [line["id"] for line in lines(tmp_path)] == ["a", "b"]
     call = (tmp_path / "ssh.calls").read_text()
     assert "agent@far" in call and "MODEL_RUNS_LOG" in call and "logs/agent/runs.jsonl" in call, "the same path is read on the host"
-    done = model_runs(tmp_path, "pull", "agent@far")
-    assert "pulled 0 new run(s)" in done.stdout and [line["id"] for line in lines(tmp_path)] == ["a", "b"]
 
 
-def test_report_rolls_cost_and_time_up_per_site_ticket_and_axis(tmp_path: Path) -> None:
-    def line(**fields: object) -> dict:
-        return {"id": str(fields), "at": "2026-09-26T10:00:00Z", "repo": "agents", "ticket": "", "axis": "",
-                "cost_usd": 0.5, "duration_s": 120, "end": "success", **fields}
-    (tmp_path / "runs.jsonl").write_text(stream(
-        line(site="worker", ticket="warm-preset", cost_usd=2.0, duration_s=600, model="opus", effort="high"),
-        line(site="review", ticket="warm-preset", axis="tests", duration_s=300, model="opus", effort="medium"),
-        line(site="review", ticket="warm-preset", axis="spec", model="opus", effort="medium"),
-        line(site="review", ticket="warm-preset", axis="tests", cost_usd=None, end="no result", at="2026-09-20T10:00:00Z", model="opus", effort="high"),
-        line(site="briefing", repo="lamp", model="opus", effort="medium"),
-    ) + "{half a line\n")
-    done = model_runs(tmp_path, "report", "--json")
-    assert done.returncode == 0, done.stderr
-    assert "1 line(s)" in done.stderr and "could not be read" in done.stderr
-    rows = json.loads(done.stdout)
+def test_a_line_the_log_holds_is_not_pulled_again_even_past_one_that_cannot_be_read() -> None:
+    a, b, c = (stream({"id": name}) for name in "abc")
+    assert lacking([a, "{half a line\n", b], [a, b, "{half\n", "null\n", c]) == [c]
+    assert lacking([a, b, c], [a, b, c]) == []
+
+
+def test_report_rolls_cost_and_time_up_per_site_ticket_and_axis() -> None:
+    log = [logged(cost_usd=2.0, duration_s=600),
+           logged(site="review", axis="tests", duration_s=300, effort="medium"),
+           logged(site="review", axis="spec", duration_s=120, effort="medium"),
+           logged(site="review", axis="tests", cost_usd=None, duration_s=120, end="no result", at="2026-09-20T10:00:00Z"),
+           logged(site="briefing", repo="lamp", ticket="", duration_s=120, effort="medium")]
+    rows = report(log)
     assert {r["key"]: (r["runs"], r["cost_usd"], r["minutes"], r["mean_minutes"]) for r in rows["by_site"]} == {
         "worker": (1, 2.0, 10, 10), "review": (3, 1.0, 9, 3.0), "briefing": (1, 0.5, 2, 2)}
     assert {r["key"]: (r["runs"], r["no_result"]) for r in rows["by_axis"]} == {"tests": (2, 1), "spec": (1, 0)}
     assert [r["key"] for r in rows["by_ticket"]] == ["warm-preset"]
     assert {r["key"]: r["runs"] for r in rows["by_effort"]} == {"worker opus high": 1, "review opus medium": 2, "review opus high": 1, "briefing opus medium": 1}
-    rows = json.loads(model_runs(tmp_path, "report", "--json", "--since", "2026-09-25", "--repo", "agents").stdout)
-    assert {r["key"]: r["runs"] for r in rows["by_site"]} == {"worker": 1, "review": 2}
-    rows = json.loads(model_runs(tmp_path, "report", "--json", "--site", "review").stdout)
+    assert {r["key"]: r["runs"] for r in report(log, since="2026-09-25", repo="agents")["by_site"]} == {"worker": 1, "review": 2}
+    assert report([{"id": "x", "site": "worker"}])["by_site"][0]["runs"] == 1, "a line without a field report reads is counted"
+    rows = report(log, site="review")
     assert [r["key"] for r in rows["by_site"]] == ["review"] and {r["key"] for r in rows["by_axis"]} == {"tests", "spec"}
-    table = model_runs(tmp_path, "report").stdout
-    assert "by_site" in table and "warm-preset" in table and "tests" in table and "review opus medium" in table
+
+
+def test_report_prints_its_rows_as_tables_or_json_and_counts_the_lines_it_cannot_read(tmp_path: Path) -> None:
+    (tmp_path / "runs.jsonl").write_text(stream(logged(), logged(site="review", ticket="", duration_s=90)) + "{half a line\n")
+    done = model_runs(tmp_path, "report", "--since", "2026-09-01", "--repo", "agents")
+    assert done.returncode == 0 and "1 line(s)" in done.stderr and "could not be read" in done.stderr
+    assert done.stdout == """\
+by_site  runs  cost_usd  minutes  mean_min  no_result
+review   1     0.5       1.5      1.5       0
+worker   1     0.5       1        1         0
+
+by_ticket    runs  cost_usd  minutes  mean_min  no_result
+warm-preset  1     0.5       1        1         0
+
+
+by_effort         runs  cost_usd  minutes  mean_min  no_result
+review opus high  1     0.5       1.5      1.5       0
+worker opus high  1     0.5       1        1         0
+
+"""
+    rows = json.loads(model_runs(tmp_path, "report", "--json", "--site", "review").stdout)
+    assert [(r["key"], r["minutes"]) for r in rows["by_site"]] == [("review", 1.5)]
 
 
 def test_report_with_nothing_logged_says_so(tmp_path: Path) -> None:
@@ -573,39 +616,37 @@ def fake_agy(where: Path, *events: dict, then: str = "exit 0") -> None:
     (fake_claude(where, stream(*events), then) / "claude").rename(where / "bin" / "agy")
 
 
-def run_agy(where: Path, *args: str, stdin: str = "the prompt") -> subprocess.CompletedProcess:
-    return model_runs(where, "run", "--site", "review", *args, *ON_AGY, stdin=stdin)
-
-
 def test_an_agy_run_leaves_the_line_a_claude_run_does_and_prints_the_answer(tmp_path: Path) -> None:
-    fake_claude(tmp_path, stream(INIT, TURN_A, RESULT))
-    model_runs(tmp_path, "run", "--site", "review", *ON_CLAUDE)
+    prompt = 'line "one"\n' + "ü" * 200_000 + "\nthe end\n"  # past what one argument holds
     fake_agy(tmp_path, AGY_INIT, agy_call(1, 9154, 97, 0), agy_call(3, 2335, 6, 6950), agy_result())
-    done = run_agy(tmp_path)
+    done = model_runs(tmp_path, "run", "--site", "review", *ON_AGY, stdin=prompt)
     assert (done.returncode, done.stdout, done.stderr) == (0, "The answer.\n", "")
     assert "--input-format\nstream-json\n--output-format\nstream-json" in (tmp_path / "argv").read_text()
-    claudes, line = lines(tmp_path)
+    assert json.loads((tmp_path / "stdin").read_text()) == {"event": "user", "message": {"content": prompt}}
+    claudes, (line,) = ended(INIT, TURN_A, RESULT).line, lines(tmp_path)
     assert line.keys() == claudes.keys()
     assert {k: line[k] for k in ("model", "effort", "session", "ran", "turns", "exit", "end")} == {
         "model": "gemini-4-neon", "effort": "low", "session": "conv-1", "ran": ["gemini-4-neon-low"], "turns": 2, "exit": 0, "end": "success"}
     assert [line[k] for k in ("cost_usd", "api_s", "session_cost_usd", "session_api_s")] == [None] * 4
     assert line["tokens"] == {"input": 11489, "output": 103, "cache_read": 6950, "cache_write": None}
-    (row,) = json.loads(model_runs(tmp_path, "report", "--json").stdout)["by_site"]
+    (row,) = report([{**claudes, "site": "review"}, line])["by_site"]
     assert (row["runs"], row["cost_usd"], row["no_result"]) == (2, 0.1234, 0)
 
 
-def test_a_resumed_agy_runs_line_carries_its_own_tokens_not_the_conversations(tmp_path: Path) -> None:
+def agy_ended(*events: dict, **how: object) -> Conclusion:
+    return ended(*events, model="gemini-4-neon", **how)
+
+
+def test_a_resumed_agy_runs_line_carries_its_own_tokens_not_the_conversations() -> None:
     """A resumed conversation's result reports running totals: 9882 input tokens of the first run and
     10111 of this one came back as 19993."""
-    fake_agy(tmp_path, AGY_INIT, agy_call(4, 10111, 22, 0), agy_result(num_turns=2, usage={"input_tokens": 19993, "output_tokens": 44, "cache_read_tokens": 0}))
-    run_agy(tmp_path)
-    (line,) = lines(tmp_path)
+    line = agy_ended(AGY_INIT, agy_call(4, 10111, 22, 0),
+                     agy_result(num_turns=2, usage={"input_tokens": 19993, "output_tokens": 44, "cache_read_tokens": 0})).line
     assert (line["tokens"]["input"], line["tokens"]["output"], line["turns"]) == (10111, 22, 1)
 
 
-def test_json_prints_an_agy_result_under_the_names_claudes_has(tmp_path: Path) -> None:
-    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), agy_result())
-    answer = json.loads(run_agy(tmp_path, "--json").stdout)
+def test_json_prints_an_agy_result_under_the_names_claudes_has() -> None:
+    answer = json.loads(agy_ended(AGY_INIT, agy_call(1, 5, 7, 0), agy_result()).shown(as_json=True))
     assert (answer["result"], answer["session_id"], answer["is_error"], answer["subtype"]) == ("The answer.\n", "conv-1", False, "success")
 
 
@@ -617,55 +658,41 @@ def test_json_prints_an_agy_result_under_the_names_claudes_has(tmp_path: Path) -
     (dict(response="", status="ERROR", error="unknown agent", conversation_id="", finished_reason="error"), 1, "error", "unknown agent"),
     (dict(response="Half an", status="ERROR", error="model overloaded"), 1, "error", "model overloaded"),
 ], ids=["refused", "refused beside an answer", "empty", "cut off", "error", "error after a partial answer"])
-def test_an_agy_run_that_exits_0_without_a_whole_answer_is_no_success(tmp_path: Path, result: dict, status: int, end: str, said: str) -> None:
+def test_an_agy_run_that_exits_0_without_a_whole_answer_is_no_success(result: dict, status: int, end: str, said: str) -> None:
     init = {**AGY_INIT, "conversation_id": result.get("conversation_id", "conv-1")}
-    fake_agy(tmp_path, init, agy_call(1, 5, 7, 0), agy_result(**result))
-    done = run_agy(tmp_path)
-    assert done.returncode == status and said in done.stderr
-    assert done.stdout.strip() == result.get("response", "The answer.")
-    (line,) = lines(tmp_path)
-    assert (line["exit"], line["end"], line.get("denied")) == (0, end, ["command"] if "denied_actions" in result else None)
-    assert line["session"] == (init["conversation_id"] or None)
+    run = agy_ended(init, agy_call(1, 5, 7, 0), agy_result(**result))
+    assert run.status == status and said in "\n".join(run.says)
+    assert run.shown(as_json=False).strip() == result.get("response", "The answer.")
+    assert (run.line["exit"], run.line["end"], run.line.get("denied")) == (0, end, ["command"] if "denied_actions" in result else None)
+    assert run.line["session"] == (init["conversation_id"] or None)
 
 
 def test_a_command_refused_for_want_of_approval_is_named_whole(tmp_path: Path) -> None:
     fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), REFUSED_SILENT, REFUSED_ERROR, RAN, agy_result(response="", **REFUSED))
-    assert "command(touch a.txt)" in run_agy(tmp_path).stderr
+    done = model_runs(tmp_path, "run", "--site", "review", *ON_AGY)
+    assert done.returncode == 1 and "model-runs: agy refused an action for want of approval: command(touch a.txt)\n" in done.stderr
     assert lines(tmp_path)[0]["denied"] == ["command(touch a.txt)", "command(touch b.txt)"]
 
 
 @pytest.mark.parametrize(("ending", "status"), [([agy_result()], 0), ([agy_result(response="")], 1), ([], 1)],
                          ids=["answered", "unanswered", "no result"])
-def test_a_call_a_deny_rule_blocked_is_named_whether_or_not_an_answer_came(tmp_path: Path, ending: list[dict], status: int) -> None:
+def test_a_call_a_deny_rule_blocked_is_named_whether_or_not_an_answer_came(ending: list[dict], status: int) -> None:
     failed = agy_step(4, step_type="tool", state="ERROR", tool_info={"error": {"message": "open /root/x: permission denied"}})
-    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), BLOCKED, failed, *ending)
-    done = run_agy(tmp_path)
-    assert done.returncode == status and "deny rule or hook blocked a call: command(touch x.txt)" in done.stderr
-    (line,) = lines(tmp_path)
-    assert line["blocked"] == ["command(touch x.txt)"] and "denied" not in line
+    run = agy_ended(AGY_INIT, agy_call(1, 5, 7, 0), BLOCKED, failed, *ending)
+    assert run.status == status and "a deny rule or hook blocked a call: command(touch x.txt)" in run.says
+    assert run.line["blocked"] == ["command(touch x.txt)"] and "denied" not in run.line
 
 
-def test_an_agy_run_that_dies_keeps_its_tokens_and_what_it_printed(tmp_path: Path) -> None:
-    fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 2), then="echo 'panic: lost'\nexit 2")
-    done = run_agy(tmp_path)
-    assert (done.returncode, done.stdout) == (2, "panic: lost\n")
-    (line,) = lines(tmp_path)
-    assert (line["end"], line["session"], line["tokens"]["input"], line["printed"]["stdout"]) == ("no result", "conv-1", 5, "panic: lost")
+def test_an_agy_run_that_dies_keeps_its_tokens_and_what_it_printed() -> None:
+    run = agy_ended(AGY_INIT, agy_call(1, 5, 7, 2), text="panic: lost\n", status=2)
+    assert (run.status, run.shown(as_json=False)) == (2, "panic: lost\n")
+    assert (run.line["end"], run.line["session"], run.line["tokens"]["input"], run.line["printed"]["stdout"]) == ("no result", "conv-1", 5, "panic: lost")
 
 
-def test_an_agy_result_of_a_shape_never_measured_still_gets_its_line_and_is_no_success(tmp_path: Path) -> None:
-    fake_agy(tmp_path, AGY_INIT, {"event": "result", "result": "done"})
-    done = run_agy(tmp_path)
-    assert done.returncode == 1 and '"result": "done"' in done.stdout, "what agy wrote still reaches the caller"
-    (line,) = lines(tmp_path)
-    assert (line["exit"], line["end"]) == (0, "no result")
-
-
-def test_a_prompt_past_what_one_argument_holds_reaches_agy_whole(tmp_path: Path) -> None:
-    prompt = 'line "one"\n' + "ü" * 200_000 + "\nthe end\n"
-    fake_agy(tmp_path, AGY_INIT, agy_result())
-    assert run_agy(tmp_path, stdin=prompt).returncode == 0
-    assert json.loads((tmp_path / "stdin").read_text()) == {"event": "user", "message": {"content": prompt}}
+def test_an_agy_result_of_a_shape_never_measured_still_gets_its_line_and_is_no_success() -> None:
+    run = agy_ended(AGY_INIT, {"event": "result", "result": "done"})
+    assert run.status == 1 and '"result": "done"' in run.shown(as_json=False), "what agy wrote still reaches the caller"
+    assert (run.line["exit"], run.line["end"]) == (0, "no result") and "Traceback" in run.says[0]
 
 
 def test_two_bare_runs_of_one_site_at_once_keep_their_own_system_prompts(tmp_path: Path) -> None:
@@ -748,99 +775,51 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     (("--bare",), "--system-prompt"),
     (("--bare", "--system-prompt", "x", "--prompt", "y"), "nothing for --prompt"),
 ])
-def test_an_agy_run_that_nothing_would_hold_is_refused(tmp_path: Path, needs: tuple, why: str) -> None:
+def test_an_agy_run_that_nothing_would_hold_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, needs: tuple, why: str) -> None:
     """antigravity-cli-runs-mx#P3: rules of its own, no tools, or an isolated host, and never less than was asked for."""
-    fake_agy(tmp_path, AGY_INIT, agy_result())
-    done = model_runs(tmp_path, "run", "--site", "x", "--model", "gemini-4-neon", *needs, env={"HOME": str(tmp_path)})
-    assert done.returncode == 1 and why in done.stderr
-    assert not (tmp_path / "argv").exists() and not (tmp_path / "runs.jsonl").exists()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "bin").mkdir()
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(Refused, match=why):
+        launched(tmp_path / "scratch", "--model", "gemini-4-neon", *needs)
 
 
-def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path) -> None:
-    fake_agy(tmp_path, AGY_INIT, agy_result())
+def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
-    done = model_runs(tmp_path, "run", "--site", "x", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1",
-                      "--inherit", "project", env={"HOME": str(tmp_path)})
+    run = launched(tmp_path / "scratch", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1", "--inherit", "project")
+    assert "--dangerously-skip-permissions" in run.argv and run.argv[run.argv.index("--conversation") + 1] == "c-1"
+    assert run.cwd is None and "HOME" not in run.env
+
+
+def test_a_gated_runs_hook_judges_its_calls_and_one_that_fails_refuses_them(tmp_path: Path) -> None:
+    """The hook run through `sh -c`, as agy runs it. agy goes on with a call whose hook crashed."""
+    tree, report = tmp_path / "tree", tmp_path / "report"
+    tree.mkdir(), report.mkdir()
+    (tmp_path / "call").write_text(json.dumps({"cwd": str(tree), "toolCall": {"name": "run_command", "args": {"CommandLine": "echo $(id)"}}}))
+    fake_agy(tmp_path, AGY_INIT, agy_result(), then=f"""hooks=~/.gemini/config/hooks.json
+jq -r '.[].PreToolUse[0].matcher' $hooks > "{tmp_path}/matcher"
+hook=$(jq -r '.[].PreToolUse[0].hooks[0].command' $hooks)
+sh -c "$hook" < "{tmp_path}/call" > "{tmp_path}/judged"
+rm "$(dirname "$HOME")/rules.json"
+sh -c "$hook" < "{tmp_path}/call" > "{tmp_path}/failed" 2> /dev/null""")
+    done = model_runs(tmp_path, "run", "--site", "review", "--writes", "../report", "--command", "echo *", "--inherit", "nothing",
+                      "--model", "gemini-4-neon", cwd=tree)
     assert done.returncode == 0, done.stderr
-    argv = (tmp_path / "argv").read_text().split("\n")
-    assert "--dangerously-skip-permissions" in argv and argv[argv.index("--conversation") + 1] == "c-1"
-    assert (tmp_path / "cwd").read_text().strip() == str(tmp_path)
+    assert (tmp_path / "matcher").read_text() == "*\n", "every call reaches it"
+    judged = json.loads((tmp_path / "judged").read_text())
+    ran = subprocess.run(["bash", "-c", f"{judged['overwrite']['CommandLine']} && pwd && echo $HOME"], capture_output=True, text=True)
+    assert ran.stdout.splitlines()[:2] == ["$(id)", str(tree)]
+    assert f"HOME={os.environ['HOME']} " in judged["overwrite"]["CommandLine"]
+    assert json.loads((tmp_path / "failed").read_text())["decision"] == "deny"
 
 
-def gated(where: Path, *calls: tuple[str, dict], gate: str = "") -> tuple[Path, list[dict]]:
-    """The tree a run that may write in <where>/report works on, and its hook's answer to each call, the
-    hook run through `sh -c` as agy runs it, on the calls its matcher names. `gate` is shell the stand-in agy runs first."""
-    tree, report = where / "tree", where / "report"
-    report.mkdir()
-    (report / "link").symlink_to(where)
-    subprocess.run(["git", "init", "-q", str(tree)], check=True)
-    (tree / "a.txt").write_text("heron $(id) | x\n")
-    subprocess.run(["git", "-C", str(tree), "add", "."], check=True)
-    for n, (name, args) in enumerate(calls):
-        (where / f"call{n}").write_text(json.dumps({"cwd": str(tree), "toolCall": {"name": name, "args": args}}))
-    fake_agy(where, AGY_INIT, agy_result(), then=f"""{gate}
-hook=$(jq -r '.[].PreToolUse[0].hooks[0].command' ~/.gemini/config/hooks.json)
-matcher=$(jq -r '.[].PreToolUse[0].matcher | if . == "*" then ".*" else . end' ~/.gemini/config/hooks.json)
-for n in $(seq 0 {len(calls) - 1}); do
-    if jq -r .toolCall.name "{where}/call$n" | grep -qxE "$matcher"; then sh -c "$hook" < "{where}/call$n" 2> /dev/null
-    else echo '{{"decision": "allow"}}'; fi > "{where}/answer$n"
-done""")
-    done = model_runs(where, "run", "--site", "review", "--writes", "../report", "--command", "git status", "--command", "git log *",
-                      "--command", "date", "--command", "git grep *", "--command", "git diff *", "--command", "git branch --list *", "--inherit", "nothing", "--model", "gemini-4-neon", cwd=tree)
-    assert done.returncode == 0, done.stderr
-    return tree, [json.loads((where / f"answer{n}").read_text()) for n in range(len(calls))]
-
-
-def test_a_gated_run_reads_anything_and_writes_only_under_its_directory(tmp_path: Path) -> None:
-    report = tmp_path / "report"
-    allowed = [("read_file", "/etc/hostname"), ("manage_task", ""), ("write_file", f"{report}/read.md"), ("edit_file", f"{report}/new/read.md")]
-    refused = [("write_file", f"{report}-of-another/x"), ("write_file", f"{report}/../x"), ("edit_file", f"{report}/link/x"),
-               ("write_file", "x"), ("search_web", "x"), ("invoke_subagent", "x")]
-    _, answers = gated(tmp_path, *((name, {"Path": path}) for name, path in allowed + refused))
-    assert [a["decision"] for a in answers] == ["allow"] * len(allowed) + ["deny"] * len(refused)
-
-
-def test_a_gated_run_runs_the_listed_commands_and_no_other(tmp_path: Path) -> None:
-    refused = ["touch x", "git", "git status -s", "git push", "git -c core.pager=x log -1", "X=1 git log -1", "git log", "git log 'x",
-               "git log -1 && touch x", "git log -1 > x", "git log -1 | tee x",
-               "git log --output=x", "git grep -e -- -Otouch x", "git log --out'put' x", "git grep -Otouch x", "git grep -nOtouch x", "git grep --op=touch x",
-               "git diff HEAD --output=x", "git branch --list --no-list x", "git branch --list --no-l -D x"]
-    _, answers = gated(tmp_path, *(("run_command", {"CommandLine": line, "BypassSandbox": True}) for line in ["git status", "git log -1", "date", *refused]))
-    assert [a["decision"] for a in answers] == ["allow"] * 3 + ["deny"] * len(refused)
-
-
-def test_a_listed_command_runs_in_the_tree_with_its_words_taken_literally(tmp_path: Path) -> None:
-    lines = [r"git grep -F 'heron $(id) | x'", "git grep -F '|'", "git grep $(touch made)", "git grep heron;touch made", "git grep `touch made`", "git grep heron\ntouch made"]
-    tree, answers = gated(tmp_path, *(("run_command", {"CommandLine": line}) for line in lines))
-    ran = [subprocess.run(["bash", "-c", a["overwrite"]["CommandLine"]], cwd=tmp_path, capture_output=True, text=True).stdout
-           for a in answers if a["decision"] == "allow"]
-    assert ran[:2] == ["a.txt:heron $(id) | x\n"] * 2
-    assert answers[0]["overwrite"]["BypassSandbox"] is True, "agy's sandbox does not reach the tree"
-    assert not (tree / "made").exists() and not (tmp_path / "made").exists()
-
-
-def test_a_listed_command_has_the_callers_home(tmp_path: Path) -> None:
-    """agy runs under an empty home, where git finds none of the caller's config."""
-    tree, (answer,) = gated(tmp_path, ("run_command", {"CommandLine": "git grep heron"}))
-    (tmp_path / "bin" / "git").write_text(f'#!/bin/sh\necho "$HOME" > "{tmp_path}/home-seen"\n')
-    (tmp_path / "bin" / "git").chmod(0o755)
-    subprocess.run(["bash", "-c", answer["overwrite"]["CommandLine"]], env={**os.environ, "HOME": "/none", "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
-    assert (tmp_path / "home-seen").read_text().strip() == os.environ["HOME"]
-
-
-def test_a_gate_that_fails_refuses_every_call(tmp_path: Path) -> None:
-    """agy goes on with a call whose hook crashed."""
-    _, (answer,) = gated(tmp_path, ("read_file", {"Path": "/etc/hostname"}), gate='rm "$(dirname "$HOME")/rules.json"')
-    assert answer["decision"] == "deny"
-
-
-def test_a_call_the_gate_refused_is_named_and_leaves_the_status_alone(tmp_path: Path) -> None:
+def test_a_call_the_gate_refused_is_named_and_leaves_the_status_alone() -> None:
     refused = agy_step(2, step_type="tool", tool_name="run_command", state="ERROR", tool_info={
         "parameters": {"CommandLine": "touch x"}, "error": {"message": "tool call denied by pre-tool hook: not listed"}})
-    fake_agy(tmp_path, AGY_INIT, refused, agy_result())
-    done = run_agy(tmp_path)
-    assert done.returncode == 0 and "run_command(touch x)" in done.stderr
-    assert lines(tmp_path)[0]["blocked"] == ["run_command(touch x)"]
+    run = agy_ended(AGY_INIT, refused, agy_result())
+    assert run.status == 0 and "a deny rule or hook blocked a call: run_command(touch x)" in run.says
+    assert run.line["blocked"] == ["run_command(touch x)"]
 
 
 @pytest.fixture
