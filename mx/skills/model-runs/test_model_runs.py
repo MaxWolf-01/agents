@@ -220,7 +220,7 @@ def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_pat
     assert "whole number" in model_runs(tmp_path, "run", "--site", "x", "--timeout", "soon", *ON_CLAUDE).stderr
 
 
-@pytest.mark.parametrize(("on", "at_term"), [(ON_CLAUDE, "exit 143"), (ON_AGY, "")], ids=["claude ends on TERM", "agy ignores TERM"])
+@pytest.mark.parametrize(("on", "at_term"), [(ON_CLAUDE, "exit 143"), (ON_AGY, LIMIT_PASSES)], ids=["claude ends on TERM", "agy ignores TERM"])
 def test_a_timed_out_run_is_gone_with_a_child_that_ignores_term_in_a_session_of_its_own(tmp_path: Path, on: tuple, at_term: str) -> None:
     """An agy that asked for a sign-in outlived its limit by minutes and took a KILL. Both base harnesses give each
     shell command a session of its own, and one whose base harness has ended is nobody's child."""
@@ -256,19 +256,24 @@ def test_a_run_started_from_a_terminal_has_none(tmp_path: Path) -> None:
     assert not (tmp_path / "terminal").exists()
 
 
-def test_a_run_whose_model_runs_was_killed_ends(tmp_path: Path) -> None:
-    """A closed terminal or a kill takes model-runs, and the run is in no session or group they reach."""
-    ready, ready_w = os.pipe()
-    fake_claude(tmp_path, "", then=f"echo >&{ready_w}\nsleep 600")
-    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", *ON_CLAUDE], cwd=tmp_path, stdin=subprocess.DEVNULL,
+def killed_once_ready(where: Path, ready: int, ready_w: int) -> None:
+    """Kills model-runs once what it started had written to `ready_w`, and waits until nothing of the run holds that."""
+    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", *ON_CLAUDE], cwd=where, stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ready_w,),
-                            env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
+                            env={**os.environ, "MODEL_RUNS_LOG": str(where / "runs.jsonl"), "PATH": f"{where / 'bin'}:{os.environ['PATH']}"})
     os.close(ready_w)
-    assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "claude never started"
+    assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "nothing the run started got as far as saying so"
     proc.kill()
     proc.wait()
     assert select.select([ready], [], [], 60)[0] and not os.read(ready, 1), "a process of the run still holds the pipe"
     os.close(ready)
+
+
+def test_a_run_whose_model_runs_was_killed_ends(tmp_path: Path) -> None:
+    """A closed terminal or a kill takes model-runs, and the run is in no session or group they reach."""
+    ready, ready_w = os.pipe()
+    fake_claude(tmp_path, "", then=f"echo >&{ready_w}\nsleep 600")
+    killed_once_ready(tmp_path, ready, ready_w)
 
 
 def test_a_run_whose_model_runs_was_killed_before_its_holder_was_up_never_starts(tmp_path: Path) -> None:
@@ -277,15 +282,7 @@ def test_a_run_whose_model_runs_was_killed_before_its_holder_was_up_never_starts
     slow = tmp_path / "bin" / "python3"
     slow.write_text(f'#!/usr/bin/env bash\ncase $1 in *hold.py) echo >&{ready_w}; tail --pid=$PPID -f /dev/null;; esac\nexec {sys.executable} "$@"\n')
     slow.chmod(0o755)
-    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", *ON_CLAUDE], cwd=tmp_path, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ready_w,),
-                            env={**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
-    os.close(ready_w)
-    assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "the holder never started"
-    proc.kill()
-    proc.wait()
-    assert select.select([ready], [], [], 60)[0] and not os.read(ready, 1), "a process of the run still holds the pipe"
-    os.close(ready)
+    killed_once_ready(tmp_path, ready, ready_w)
     assert not (tmp_path / "argv").exists()
 
 

@@ -4,8 +4,8 @@ Usage: hold.py <caller's pid> <secs> <program> [<argument>...]
 
 The program runs in a session with no terminal, on the caller's stdin, stdout and stderr, and its exit status is this
 one's. After <secs> (0 is no limit), on TERM, or once the caller has died, every process the program started gets TERM,
-and what is left GRACE seconds later gets KILL: a session or process group of its own keeps none of them out. The status
-is then 124 at the limit and 143 otherwise. What a program that ended by itself left running stays.
+and what is left after its GRACE gets KILL: a session or process group of its own keeps none of them out. The status is
+then 124 at the limit and 143 otherwise. What a program that ended by itself left running stays.
 
 Linux only, and only the standard library.
 """
@@ -19,7 +19,10 @@ from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
 
-GRACE = 3  # seconds
+# Seconds from TERM to KILL. At the limit, `model-runs` has 5 to end the run and write its line (GRACE_S in
+# session-page/model_call.py). A stop leaves an mq the run started time to end its check and finish its move, within the
+# 30 that `dispatch-ctl stop` and `job stop` wait.
+GRACE = {signal.SIGALRM: 2, signal.SIGTERM: 20}
 PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36  # linux/prctl.h
 HEARD = (signal.SIGCHLD, signal.SIGALRM, signal.SIGTERM)
 
@@ -42,7 +45,9 @@ def hold(caller: str, limit: str, program: str, *arguments: str) -> int:
                 code = os.waitstatus_to_exitcode(status)
                 return code if code >= 0 else 128 - code
     # KILL twice: a process forked while the first went round is missed by it.
-    any(emptied(by) for by in (signal.SIGTERM, signal.SIGKILL, signal.SIGKILL))
+    for by, grace in ((signal.SIGTERM, GRACE[heard]), (signal.SIGKILL, 1), (signal.SIGKILL, 1)):
+        if ends(by, grace):
+            break
     return 124 if heard == signal.SIGALRM else 143
 
 
@@ -52,9 +57,9 @@ def ended() -> Iterator[tuple[int, int]]:
         yield found
 
 
-def emptied(by: signal.Signals) -> bool:
-    """Signals every process of the run; whether all are gone within GRACE seconds."""
-    signal.alarm(GRACE)
+def ends(by: signal.Signals, grace: int) -> bool:
+    """Signals every process of the run; whether all are gone within `grace` seconds."""
+    signal.alarm(grace)
     for pid in descendants():
         with suppress(OSError):  # it has ended, or is another user's
             os.kill(pid, by)

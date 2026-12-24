@@ -15,8 +15,8 @@
 #           review or narrator; the repo is read off the working directory's
 #           git dir. --range is the commit range a review ran over.
 #           --timeout ends the run after that many seconds as TERM does:
-#           every process of it gets TERM, what is left 3 seconds later gets
-#           KILL, and the line is still written. The run has no terminal, so
+#           every process of it gets TERM, what is left 2 seconds later (20
+#           after a TERM) gets KILL, and the line is still written. The run has no terminal, so
 #           nothing in it can ask there: an agy that is not signed in fails.
 #           --json prints the run's result object instead of the answer text,
 #           for a caller that reads the session id or the cost itself: result,
