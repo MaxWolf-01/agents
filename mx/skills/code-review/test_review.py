@@ -35,7 +35,7 @@ from pathlib import Path
 import pytest
 
 import review
-from review import Args, Candidate, Refused, Review, Run
+from review import Args, Refused, Review, Run
 
 REVIEW = Path(__file__).parent / "review.py"
 TEMPLATES = review.templates()
@@ -94,17 +94,26 @@ def test_help_names_every_flag(capsys) -> None:
 # The range
 
 
-def test_a_review_runs_since_the_nearest_commit_that_leaves_a_diff() -> None:
-    last_review, upstream, default = Candidate("last", 3, True), Candidate("up", 2, True), Candidate("main", 9, True)
-    assert review.nearest([last_review, upstream, default]) == "up"
-    assert review.nearest([last_review, Candidate("up", 0, False), default]) == "last"
-    assert review.nearest([Candidate("last", 2, True), upstream]) == "last", "of two as near, the last review"
+def read_review(tip: str, **said) -> str:
+    """The run log's line of a finished read reviewer."""
+    return json.dumps({"at": "2026-12-01T10:00:00Z", "site": "review", "axis": "read", "range": f"0000000..{tip}", "exit": 0,
+                       "end": "success", **said})
 
 
-def test_with_nothing_that_leaves_a_diff_the_review_asks_for_a_fixed_point() -> None:
-    with pytest.raises(Refused, match="^no fixed point given, and neither the last review, the upstream nor the default "
-                                      "branch leaves a diff: name one$"):
-        review.nearest([Candidate("main", 0, False)])
+def test_with_no_fixed_point_a_review_runs_since_the_newest_finished_one_behind_head() -> None:
+    log = [read_review("aaaaaaa", at="2026-12-02T10:00:00Z"), read_review("bbbbbbb"), "no JSON",
+           read_review("ccccccc", at="2026-12-05T10:00:00Z")]
+    assert review.last_reviewed(log, {"aaaaaaa", "bbbbbbb"}.__contains__) == "aaaaaaa"
+
+
+@pytest.mark.parametrize("said", [
+    {"site": "worker"}, {"axis": "tests"}, {"range": None}, {"end": "no result"},
+    {"exit": 1},  # a run that died can still end in "success"
+    {"denied": ["write_file"]},  # agy exits 0 on a refused action
+], ids=str)
+def test_a_run_that_is_no_finished_read_of_a_range_is_not_where_the_next_review_starts(said) -> None:
+    with pytest.raises(Refused, match="^no fixed point given, and the run log holds no finished review of a commit behind HEAD: name one$"):
+        review.last_reviewed([read_review("aaaaaaa", **said)], lambda commit: True)
 
 
 # What `review` takes a changed file for, by the conventions of the languages this workflow meets
@@ -836,36 +845,24 @@ def short(repo: Path, ref: str) -> str:
     return git(repo, "rev-parse", "--short=7", ref).strip()
 
 
+@pytest.mark.full_path
 @pytest.mark.starts_process
-def test_with_no_fixed_point_the_review_runs_since_the_nearer_of_the_upstream_and_the_last_review(repo):
-    git(repo, "checkout", "-q", "-b", "feature")
-    commit(repo, "tests/test_two.py", "def test_two(): assert 2 * 2 == 4\n", "fix: a finding\n\nWorkflow-stage: review")
-    reviewed = short(repo, "HEAD")
+def test_with_no_fixed_point_the_review_runs_since_the_last_one_the_log_holds_behind_head(repo):
     commit(repo, "src/two.py", "TWO = 2\n")
-    git(repo, "branch", "pushed")
-    git(repo, "branch", "-q", "--set-upstream-to=pushed")
+    reviewed = short(repo, "HEAD")
     commit(repo, "src/three.py", "THREE = 3\n")
+    git(repo, "checkout", "-q", "-b", "elsewhere")
+    commit(repo, "src/four.py", "FOUR = 4\n")
+    aside = short(repo, "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo.parent / "runs.jsonl").write_text(read_review(reviewed) + "\n" + read_review(aside, at="2026-12-09T10:00:00Z") + "\n")
     (repo / "scratch").write_text("untracked\n")
-
-    since_the_upstream = bare(repo)
-    git(repo, "branch", "-f", "pushed", "HEAD")  # which leaves no diff
-    since_the_review = bare(repo)
-
-    assert reviewed_range(since_the_upstream) == f"{short(repo, 'HEAD~1')}..{short(repo, 'HEAD')}"
-    assert reviewed_range(since_the_review) == f"{reviewed}..{short(repo, 'HEAD')}"
-    assert f"uncommitted changes in {repo} are not part of" in since_the_review.stderr
-
-
-@pytest.mark.starts_process
-def test_with_no_fixed_point_and_no_review_a_branch_is_reviewed_since_the_default_branch(repo):
-    git(repo, "checkout", "-q", "-b", "feature")
-    commit(repo, "tests/test_two.py", "def test_two(): assert 2 * 2 == 4\n")
-    commit(repo, "tests/test_three.py", "def test_three(): assert 3 - 3 == 0\n")
 
     done = bare(repo)
 
     assert done.returncode == 0, done.stderr
-    assert reviewed_range(done) == f"{short(repo, 'main')}..{short(repo, 'HEAD')}"
+    assert reviewed_range(done) == f"{reviewed}..{short(repo, 'HEAD')}"
+    assert f"uncommitted changes in {repo} are not part of" in done.stderr
 
 
 # pick-model-by-the-work: read runs on the family that did not write the branch, tests on Claude
