@@ -9,6 +9,7 @@ short enough for a unix socket. A full-path one that drives what refuses to run 
 `# runs outside the namespace: <why>` among its first five, and is marked `user_systemd`.
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -21,7 +22,12 @@ import pytest
 SKIPPED = 77
 FAST_SECONDS, FULL_PATH_SECONDS = 180, 1800
 KILL_AFTER = 10
-CONTAINED = ["bwrap", "--unshare-pid", "--die-with-parent", "--dev-bind", "/", "/", "--proc", "/proc"]
+# With the user bus in reach, tmux asks systemd to move a pane's process by its number in the namespace, which systemd reads
+# as one of the host's; so the runtime directory is empty here too, for a run the Makefile did not start.
+RUNTIME_DIR = Path(f"/run/user/{os.getuid()}")
+CONTAINED = ["bwrap", "--unshare-pid", "--die-with-parent", "--dev-bind", "/", "/", "--proc", "/proc",
+             *(["--perms", "0700", "--tmpfs", str(RUNTIME_DIR)] if RUNTIME_DIR.is_dir() else []),
+             "--setenv", "DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null"]
 
 
 def pytest_collect_file(file_path: Path, parent: pytest.Collector) -> pytest.Collector | None:
