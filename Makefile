@@ -54,7 +54,7 @@ BASE ?= master
 # runtime directory is empty there too: a process without the bus's address in its environment looks for the socket in it.
 # pytest's full-path checks are offered KEYRING_BUS, for one that drives a program signed in through the keyring.
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
-# marked user_systemd run outside it, in a stage of their own, and under FILE_LIMIT all the same.
+# marked user_systemd, full-path checks all, run outside it, in a stage of their own, and under FILE_LIMIT all the same.
 FILE_LIMIT ?= 2147483648
 LIMITED = prlimit --fsize=$(FILE_LIMIT)
 RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
@@ -69,9 +69,10 @@ UV_RUN = nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypo
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
 # worksteal: neighbouring checks take alike long, and the default scheduler hands a file's slow ones to one process.
 PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist worksteal
-# The full-path checks test-full-path runs: every one, or those in the test files TESTS names on
-# the command line. Never read from the environment, so an exported TESTS cannot narrow a release.
+# The test files a run is held to, where the command line names some: test runs their fast checks, test-full-path their
+# full-path ones. Never read from the environment, so an exported TESTS cannot narrow a release.
 TESTS = mx/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
+NAMED = $(if $(filter command line,$(origin TESTS)),$(strip $(TESTS)))
 
 EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
@@ -93,41 +94,39 @@ BUN_ERRORS := '/^\# Unhandled error/,/^error: /{s/^error: (.*)/ERROR unhandled e
 PYTEST_REPORT := -vv -rfEs --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(WITH_KEYRING_BUS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
-USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
+USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m user_systemd
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test
 
-# The whole fast suite, its stages side by side. A shell starts a background command deaf to Ctrl-C, hence the trap.
+# What the fast suite runs, by the runner of each: the whole of it, or what TESTS names.
+FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/)
+FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
+FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./tools)
+
+# The fast suite, its stages side by side; the type check belongs to the whole suite alone. A shell starts a background
+# command deaf to Ctrl-C, hence the trap.
 # A run that was killed leaves its stages' own logs, which go once they are an hour old: a run under way may hold a newer one.
-test: $(EXTENSION)/node_modules node_modules
+# pytest exits 5 when it ran nothing: every check in the files named was a full-path one.
+test: PYTEST_PASSING = $(if $(NAMED),--passing 5)
+test: $(if $(FAST_NODE),$(EXTENSION)/node_modules) $(if $(FAST_BUN),node_modules)
 	@find $(dir $(TEST_LOG)) -maxdepth 1 -name '$(notdir $(TEST_LOG)).*' -mmin +60 -delete; : >$(TEST_LOG); s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
-	$(USER_SYSTEMD_STAGE) mx/ & beside="$$beside $$!"; \
-	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false & beside="$$beside $$!"; \
-	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" & beside="$$beside $$!"; \
-	$(BUN_STAGE) ./mx/cli ./tools & beside="$$beside $$!"; \
-	$(PYTEST_STAGE) -m 'not full_path and not user_systemd' mx/ || s=1; \
+	$(if $(NAMED),,$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false & beside="$$beside $$!";) \
+	$(if $(FAST_NODE),$(NODE_STAGE) $(FAST_NODE) & beside="$$beside $$!";) \
+	$(if $(FAST_BUN),$(BUN_STAGE) $(FAST_BUN) & beside="$$beside $$!";) \
+	$(if $(FAST_PYTEST),$(PYTEST_STAGE) -m 'not full_path' $(FAST_PYTEST) || s=1;) \
 	for stage in $$beside; do wait $$stage || s=1; done; exit $$s
 
 # The fast tests in the files this tree's changes since BASE reach (tools/affected_tests.py says how).
 # The recipe then prints the test-full-path command that runs those files' full-path checks.
-# pytest exits 5 when it ran nothing: every test it collected was a full-path check.
-test-affected: PYTEST_PASSING = --passing 5
 test-affected:
-	@: >$(TEST_LOG); s=0; tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
+	@s=0; tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
 	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
-	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '^$(EXTENSION)/.*\.ts$$'); \
-	bun=$$(echo "$$tests" | grep -E '^(mx/cli|tools)/.*\.ts$$'); full=; \
-	if [ -n "$$py" ]; then \
-	  $(PYTEST_STAGE) -m 'not full_path and not user_systemd' $$py || s=1; \
-	  $(USER_SYSTEMD_STAGE) $$py || s=1; \
-	  full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); fi; \
-	if [ -n "$$ts" ]; then \
-	  { $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts; } || s=1; \
-	  full="$$full $(EXTENSION_FULL_PATH)"; fi; \
-	if [ -n "$$bun" ]; then \
-	  { $(MAKE) -s node_modules && $(BUN_STAGE) $$(printf './%s ' $$bun); } || s=1; \
-	  full="$$full $(CLI_FULL_PATH)"; fi; \
+	$(MAKE) -s test TESTS="$$(echo $$tests)" || s=1; \
+	py=$$(echo "$$tests" | grep '\.py$$'); full=; \
+	[ -z "$$py" ] || full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); \
+	! echo "$$tests" | grep -q '^$(EXTENSION)/.*\.ts$$' || full="$$full $(EXTENSION_FULL_PATH)"; \
+	! echo "$$tests" | grep -qE '^(mx/cli|tools)/.*\.ts$$' || full="$$full $(CLI_FULL_PATH)"; \
 	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""; \
 	exit $$s
 
@@ -135,7 +134,7 @@ test-affected:
 # environments `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py
 # and a directory holding coverage alone into them. TESTS on the command line names the test files to run instead, and
 # the report then holds no threshold, since a part of the suite runs a part of the code.
-coverage: COVERED = $(if $(filter command line,$(origin TESTS)),$(TESTS) --cov-fail-under=0,mx/)
+coverage: COVERED = $(if $(NAMED),$(NAMED) --cov-fail-under=0,mx/)
 coverage:
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_RUN) --with pytest-cov python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
@@ -147,7 +146,8 @@ test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 test-full-path: $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
 	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/cli/.*\.ts$$'); \
-	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; \
+	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m 'full_path and not user_systemd' $$py; } || s=1; \
+	{ [ -z "$$py" ] || $(USER_SYSTEMD_STAGE) $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; \
 	{ [ -z "$$bun" ] || $(BUN_STAGE) $$(printf './%s ' $$bun); } || s=1; exit $$s
 
 $(EXTENSION)/node_modules: $(EXTENSION)/package-lock.json
