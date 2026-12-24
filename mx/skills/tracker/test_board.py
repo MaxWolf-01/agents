@@ -2055,11 +2055,6 @@ def queries(record: Path) -> list[str]:
     return [r for r in runs(record) if "graphql" in r]
 
 
-def stamp_of(out: Path) -> str:
-    """The stamp the open tab polls against, which moves when anything the page shows moves."""
-    return Path(f"{out}.stamp.js").read_text()
-
-
 def test_a_reference_wears_the_state_github_gives_it_and_says_it_in_words(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
