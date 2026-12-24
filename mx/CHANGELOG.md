@@ -1,3 +1,10 @@
+## 1.0.193
+
+- The real critic's check has its files, and a lasting session is a continual one
+  The check that runs the real critic and narrator links files it now creates; without them the release of the critic failed. The glossary takes max's word for stressing that a session goes on: continual.
+- A critic reads each question before max
+- The log shows images, tables clear the rail
+
 ## 1.0.192
 
 - A narrator writes the page record

@@ -1,6 +1,6 @@
 """What the session page's checks share: a session someone is sitting at whose narrator is
-stubbed, and the worked example the seams read. The stub sits at `narrator.answer`, the one call
-that reaches a model."""
+stubbed, and the worked example the seams read. The stubs sit at `model_call.answer` and
+`earlier.ask`, the two calls that reach a model."""
 
 import json
 import os
@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-import narrator
+import earlier
+import model_call
 import session_log
 from session_checks import ACCOUNT_VARIABLE, BEFORE_IT, SESSION, SPOKEN_AFTER, UNATTENDED, unreachable
 from session_page import AGENT_REPO, pages_directory
@@ -21,11 +22,13 @@ FIXTURES = Path(__file__).parent / "fixtures"
 @pytest.fixture(autouse=True)
 def attended(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Every check is a turn of a session someone is sitting at, and one that
-    reaches the narrator's model without a stand-in of its own fails: no check spends a model call. The
+    reaches a model without a stand-in of its own fails: no check spends a model call. The
     log is the check's own, and handed back."""
     for marker in UNATTENDED:
         monkeypatch.delenv(marker, raising=False)
-    monkeypatch.setattr(narrator, "answer", unreachable)
+    monkeypatch.setattr(model_call, "answer", unreachable)
+    monkeypatch.setattr(earlier, "ask", unreachable)
+    monkeypatch.setattr(earlier, "LOGS", tmp_path / "earlier-sessions")
     monkeypatch.setattr(session_log, "LOG", tmp_path / "session-page.jsonl")
     return session_log.LOG
 

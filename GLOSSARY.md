@@ -197,6 +197,14 @@ _Avoid_: demo (the user's word for a show of the built thing's own output)
 
 ### Sessions
 
+**Session**:
+One persistent agent through time: what the user and other agents know by its name and write to. It goes on while its context is replaced; a "continual session" where that is the point.
+_Avoid_: thread (reads as something branched off a larger one), conversation, persistent agent, project (for a session the user keeps coming back to)
+
+**Context**:
+What a session has in mind at one time, in one context window. A session has one after another, and what one knew reaches the next only as far as it was written down.
+_Avoid_: session (for what ends at a `/clear`), context (bare, where a ticket context could be meant)
+
 **Smart zone**:
 The stretch of a context window within which reasoning stays sharp; the limit is a fraction of the window, not a feeling.
 _Avoid_: context budget, token budget
@@ -212,6 +220,10 @@ _Avoid_: draft, summary, report
 **Narrator**:
 The one that writes a turn of the session page from its turn notes, having read the page as the user has and nothing of the session's own work.
 _Avoid_: writer, summarizer, reviewer
+
+**Critic**:
+The one that reads a design question before the user does, knowing the question and its artefacts and nothing of the session's own work, and names the answers missing from it.
+_Avoid_: reviewer (a diff's), judge
 
 **Session plan**:
 The steps a session keeps of its own work: where it stands, and what waits on what.

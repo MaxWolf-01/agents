@@ -132,11 +132,14 @@ whether session.md is written yet.
 newest notes' record, and prints the record. It takes up to a minute, and up to three where a first
 draft does not parse.
 Where a note is unclear it writes no record: its questions are added to the notes and printed, and
-the next `narrate` writes the record from the notes as they then stand.
+the next `narrate` writes the record from the notes as they then stand. The same goes for what a
+critic, a model that reads one design question and its artefacts, finds missing from it; which
+design questions get one is a coin toss (`critic-report` compares the two halves).
+Where another session asked the user for a permission the notes ask for, that is printed last.
 
 Exits 1, saying why, outside a session, where the session has no directory yet and
 the working directory is in no project with an agent repo, or where `narrate` wrote no record; 3
-where the narrator asked.
+where the narrator or a critic came back to the agent.
 
 Examples:
 
@@ -169,13 +172,23 @@ def main() -> None:
     if (directory := make_session_directory(Path.cwd(), session)) is None:
         sys.exit(f"{Path.cwd()} is in no project with an agent repo")
     if args.do == "narrate":
-        sys.exit(narrate(directory, session))
+        from concurrent.futures import ThreadPoolExecutor
+
+        import earlier  # which imports this module
+
+        with ThreadPoolExecutor(1) as beside:  # the look for the turn's permissions runs beside the narrator
+            asked = beside.submit(earlier.permissions, directory)
+            status = narrate(directory, session)
+            if notice := asked.result():
+                print(f"\n{notice}")
+        sys.exit(status)
     print(f"{directory}\n{where_next(directory)}")
 
 
 def narrate(directory: Path, session: str) -> int:
     """Have the newest notes narrated, say what came of it, and return the command's exit status."""
-    import narrator  # which imports this module
+    import critic  # both import this module
+    import narrator
 
     if (transcript := transcript_of(account(), session)) is None:
         print(f"no transcript of {session} under {account()}", file=sys.stderr)
@@ -187,8 +200,12 @@ def narrate(directory: Path, session: str) -> int:
         print(e, file=sys.stderr)
         return 1
     if n.how == "asked":
-        print(f"The narrator asks, under `{narrator.ASKED}` in {n.notes}:\n\n{n.text}\n\n"
-              "No record is written yet: `session-page narrate` writes it from the notes once they answer.")
+        print(f"No record is written yet. {n.notes} now ends on:\n\n{n.text}\n")
+        if critic.HEADING in n.text:
+            print(critic.TO_WEIGH)
+        if narrator.ASKED in n.text:
+            print("Answer each of the narrator's questions in the notes, indented under it.")
+        print("Then run `session-page narrate` again, which writes the record from the notes as they then stand.")
         return 3
     if n.how == "failed":
         print(f"No record: {n.why}", file=sys.stderr)
@@ -349,7 +366,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     others = successors(directory) | ({previous: d} if previous and (d := located(directory, previous)) else {})
     return Session(
         id=session,
-        name=registered_name(session),
+        name=registered_names().get(session, ""),
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or kept_title(transcript, entries) or f"session {session[:8]}",
         turns=tuple(paired[t.path] for t in turns),
@@ -470,11 +487,11 @@ def neighbourhoods(directory: Path) -> list[Path]:
     return list({place.resolve(): place for place in places}.values())
 
 
-def registered_name(session: str) -> str:
-    """The session's short name (the `agents-46` kind), while a process holds it: of two processes that do, the one
-    updated last names it. Empty where none does."""
-    named = [(s.updated, s.name) for s in live_sessions() if s.id == session and s.name]
-    return max(named)[1] if named else ""
+def registered_names() -> dict[str, str]:
+    """The short name (the `agents-46` kind) of each session a process holds, by id: of two processes that hold one, the
+    one updated last names it."""
+    named = sorted((s.updated, s.name, s.id) for s in live_sessions() if s.name)
+    return {session: name for _, name, session in named}
 
 
 def left_alone() -> str:

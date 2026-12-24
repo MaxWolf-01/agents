@@ -4,40 +4,42 @@ The agent writes `notes/NN.md` in the session's directory (RULES.md, The notes);
 `turns/NN.md` from the newest of them. The model reads the session as its page shows it (`page_so_far`), the notes of
 every turn beside their records, and never a tool call. NARRATOR.md is its system prompt.
 
-`answer` is the one place that knows which model narrates and how it is reached. It takes a system prompt and a prompt
-and gives back text; the base harness follows from the model's name, so another model is a change to MODEL alone.
-
 The model's text is the record or, after a line `ASK`, questions for the agent. Questions are added to the notes under
 ASKED, where the agent answers them, so the notes hold the whole exchange, and a turn gets one round of it.
+Critics (critic.py) read the turn's design questions while the model writes that first answer, and what they find
+missing comes back to the agent in the same round.
 Whatever the model wrote, a record parses, passes the checks a record gets as it is written
 (`session_page.check_written`), asks what the notes ask and links only what the narrator was shown
 (`check_against_notes`). One that fails goes back to the model with the error, ATTEMPTS calls in all.
 """
 
+import os
 import re
-import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+import critic
+import model_call
 import session_log
 from session_page import (
     BLIND, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_links, check_ticket_questions,
-    check_written, held_in_tickets, in_order, numbered, read_frontmatter, read_session, read_transcript, said, sent, settle, settled_in,
+    check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session, read_transcript, said, sent, settle, settled_in,
     tracker, turn_of, turn_starts,
 )
 
 HERE = Path(__file__).resolve().parent
 INSTRUCTIONS = HERE / "NARRATOR.md"
-MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"  # every model run goes through it, one line each in its log
-MODEL, EFFORT = "claude-opus-5-6", "low"
+EFFORT = "low"
 TIMEOUT_S = 90  # for one call
 ATTEMPTS = 2
 ASKED = "## Asked by the narrator"
 CARD_SECTIONS = ("Questions", "To do")
 CARD_ITEM = re.compile(r"- \[([QA]\d+)\]")
+KIND = re.compile(r"Kind:\s*(\S+)")
 OPTION_ITEM = re.compile(r"\s+- \(([a-z])\)")
 LINK_TARGET = re.compile(r"\]\(([^()\s]+)\)")
 
@@ -77,18 +79,22 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     record.parent.mkdir(exist_ok=True)
 
     prompt = page_so_far(session, notes, transcript)
-    asked_before = ASKED in notes.read_text()
+    log_weighed(session, notes)
+    asked_before = any(heading in notes.read_text() for heading in (ASKED, critic.HEADING))
+    found, early, why_none = beside_critics(session, notes, prompt, asked_before)
+    if found:
+        return asked(session, notes, record, critic.section(found), asks(early), why_none)
     draft = why = ""
     for _ in range(ATTEMPTS):
         try:
-            text = unfenced(answer(INSTRUCTIONS.read_text(), prompt + (again(draft, why) if why else "")))
-        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            text = early or drafted(prompt + (again(draft, why) if why else ""), TIMEOUT_S)
+        except model_call.FAILED as e:
             why = str(e)
             break
+        early = ""
         questions = asks(text)
         if questions and not asked_before:
-            notes.write_text(f"{notes.read_text().rstrip()}\n\n{ASKED}\n\n{questions}\n")
-            return logged(session, Narration("asked", notes, record, questions))
+            return asked(session, notes, record, "", questions)
         draft = text
         try:
             if questions:
@@ -104,18 +110,86 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     return logged(session, Narration("failed", notes, record, draft, why))
 
 
-def answer(system: str, prompt: str) -> str:
-    """What the narrating model answers to `prompt` under `system`. Raises RuntimeError with the reason where it
-    gave no whole answer."""
-    done = subprocess.run(
-        [str(MODEL_RUNS), "run", "--site", "narrator", "--timeout", str(TIMEOUT_S), "--model", MODEL, "--effort", EFFORT,
-         "--system-prompt", system, "--bare", "--short-cache"],  # turns come further apart than either cache lasts
-        input=prompt, capture_output=True, text=True, timeout=TIMEOUT_S + 10,
-    )
-    if done.returncode != 0:
-        ended = f"ran past {TIMEOUT_S}s" if done.returncode == 124 else f"exited {done.returncode}"
-        raise RuntimeError(f"the narrator's model {ended}: {(done.stderr.strip() or done.stdout.strip())[:300]}")
-    return done.stdout
+def drafted(prompt: str, timeout_s: int) -> str:
+    """What the narrating model answers to `prompt`."""
+    return unfenced(model_call.answer(INSTRUCTIONS.read_text(), prompt, site="narrator", effort=EFFORT, timeout_s=timeout_s))
+
+
+def asked(session: Session, notes: Path, record: Path, missing: str, questions: str, why: str = "") -> Narration:
+    """Put to the agent, in its notes, the critic's section and the narrator's questions, whichever there are; `why` is
+    why the narrator had no say."""
+    text = "\n\n".join(part for part in (missing, questions and f"{ASKED}\n\n{questions}") if part)
+    notes.write_text(f"{notes.read_text().rstrip()}\n\n{text}\n")
+    return logged(session, Narration("asked", notes, record, text, why))
+
+
+# ---- the critic's part ------------------------------------------------------
+
+
+def beside_critics(session: Session, notes: Path, prompt: str, asked_before: bool) -> tuple[dict[str, critic.Found], str, str]:
+    """What critics find missing from the questions the notes ask anew, by tag, and the narrator's answer to `prompt`
+    given meanwhile, or why there is none. The narrator gets the critics' time and no more, so that the turn never waits
+    longer for the two than for one critic; where there is no critic it is not asked here.
+    Each question gets one line of the log, whatever kept a critic from it."""
+    past = {e["question"]: e["critic"] for e in session_log.entries() if e["session_id"] == session.id and e.get("critic") not in (None, "weighed")}
+    replaced = {new: old for turn in (*session.turns, turn_from(notes, session.root)) for old, new in turn.superseded.items()}
+
+    def kept_from(tag: str, card: Card) -> str:
+        line = asked_as(tag, replaced)
+        if card.blind or card.kind != "design":
+            return "blind" if card.blind else card.kind
+        if any(past.get(earlier) == "ran" for earlier in line):
+            return "criticised before"
+        if asked_before:
+            return "added after the round"
+        return "" if critic.tossed(session.id, line[-1]) else "coin"
+
+    cards = {tag: card for tag, card in cards_of(notes.read_text()).items() if tag.startswith("Q") and tag not in past}
+    why = {tag: kept_from(tag, card) for tag, card in cards.items()}
+    found: dict[str, critic.Found] = {}
+    early = why_none = ""
+    with ThreadPoolExecutor(len(cards) + 1) as pool:
+        calls = {tag: pool.submit(critic.missing, card.text, artefacts_of(card.text, session)) for tag, card in cards.items() if not why[tag]}
+        narrating = pool.submit(drafted, prompt, critic.TIMEOUT_S) if calls else None
+    for tag, card in cards.items():
+        entry = {"critic": "not run", "why": why[tag]}
+        if tag in calls:
+            try:
+                found[tag] = critic.Found(card.options, calls[tag].result())
+                entry = {"critic": "ran", "said": found[tag].answers}
+            except model_call.FAILED as e:
+                entry = {"critic": "failed", "why": str(e)}
+        session_log.log(session.id, **entry, question=tag, notes=str(notes), asked=card.text)
+    if narrating:
+        try:
+            early = narrating.result()
+        except model_call.FAILED as e:
+            why_none = str(e)
+    return found, early, why_none
+
+
+def asked_as(tag: str, replaced: dict[str, str]) -> list[str]:
+    """The tags one question has gone by, newest first: its own, then each it superseded."""
+    line = [tag]
+    while (old := replaced.get(line[-1])) and old not in line:
+        line.append(old)
+    return line
+
+
+def artefacts_of(question: str, session: Session) -> dict[str, Path]:
+    """The files a question's sub-items name, by the path they are named under."""
+    named = {path: local_file(file_part(path), session.root, session.directory)
+             for line in question.split("\n")[1:] if line.strip().startswith("- ") and (path := path_of(line.strip()[2:]))}
+    return {path: file for path, file in named.items() if os.path.isfile(file)}
+
+
+def log_weighed(session: Session, notes: Path) -> None:
+    """What the session made of the critic's answers: its account, and the question as it now stands, empty where it is gone."""
+    text = notes.read_text()
+    cards = cards_of(text)
+    for tag, weighed in critic.weighed_in(text).items():
+        session_log.log(session.id, critic="weighed", question=tag, notes=str(notes), account=weighed.account,
+                        now=cards[tag].text if tag in cards else "")
 
 
 # ---- what the narrator reads ------------------------------------------------
@@ -213,6 +287,9 @@ class Card:
     options: tuple[str, ...] = ()
     ticket: str = ""
     blind: str = ""
+    # the notes' alone: which kind of question it is, and the item as they write it
+    kind: str = field(default="", compare=False, repr=False)
+    text: str = field(default="", compare=False, repr=False)
 
 
 def cards_of(text: str) -> dict[str, Card]:
@@ -224,7 +301,7 @@ def cards_of(text: str) -> dict[str, Card]:
             section, tag = heading.group(1), ""
         elif section in CARD_SECTIONS and (item := CARD_ITEM.match(line)):
             tag = item.group(1)
-            lines[tag] = []
+            lines[tag] = [line]
         elif tag:
             lines[tag].append(line)
 
@@ -232,7 +309,8 @@ def cards_of(text: str) -> dict[str, Card]:
         return next((pick(m) for line in under if (m := pattern.fullmatch(line.strip().removeprefix("- ")))), "")
 
     return {tag: Card(tuple(m.group(1) for line in under if (m := OPTION_ITEM.match(line))),
-                      one(TICKET, under, lambda m: f"{m.group(1)} {m.group(2)}"), one(BLIND, under, lambda m: m.group(1)))
+                      one(TICKET, under, lambda m: f"{m.group(1)} {m.group(2)}"), one(BLIND, under, lambda m: m.group(1)),
+                      one(KIND, under, lambda m: m.group(1)), "\n".join(under).strip())
             for tag, under in lines.items()}
 
 
@@ -240,15 +318,30 @@ def links_in(text: str) -> list[str]:
     """The path or URL of each item under the `## Links` of notes or a record: a markdown link's, or the item's first word."""
     section = re.search(r"^## Links\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
     items = [line[2:] for line in section.group(1).split("\n") if line.startswith("- ")] if section else []
-    return [m.group(1) if (m := LINK_TARGET.search(i)) else i.split()[0].strip("`").rstrip(":").strip("`") for i in items if i.strip()]
+    return [path_of(i) for i in items if i.strip()]
+
+
+def path_of(item: str) -> str:
+    """The path or URL an item of the notes or a record opens with: a markdown link's, or its first word."""
+    return m.group(1) if (m := LINK_TARGET.search(item)) else item.split()[0].strip("`").rstrip(":").strip("`")
 
 
 def check_notes(session: Session, notes: Path) -> None:
     """What a record takes from its notes as they stand holds: its tags, what they settle, its tickets and its artefacts."""
     turn = turn_from(notes, session.root)
-    for tag, card in cards_of(notes.read_text()).items():
-        if tag.startswith("Q") and not card.blind and len(card.options) < 2:
+    cards = cards_of(notes.read_text())
+    for tag, card in cards.items():
+        if not tag.startswith("Q") or card.blind:
+            continue
+        if card.kind not in critic.KINDS:
+            raise RecordError(notes, None, f"{tag} needs a `  - Kind: <kind>` line under it: {', '.join(critic.KINDS)}, which {HERE / 'RULES.md'} tells apart")
+        if len(card.options) < 2:
             raise RecordError(notes, None, f"{tag} needs at least two options, each a `  - (a) …` line under it, or a `  - Blind: <path>` line")
+    for tag, weighed in critic.weighed_in(notes.read_text()).items():
+        if not weighed.account:
+            raise RecordError(notes, None, f"{tag} has nothing after `{critic.WEIGHED[2:]}`. {critic.TO_WEIGH}")
+        if tag in cards and (now := len(cards[tag].options)) > weighed.options:
+            raise RecordError(notes, None, f"{tag} has {now} options and had {weighed.options} before the critic: a new one takes the place of a weaker one")
     settle([*(t for t in session.turns if t.number < turn.number), turn])
     check_ticket_questions(session.root, turn)
     check_links(session.root, session.directory, turn)

@@ -1,6 +1,7 @@
 """Claude Code's transcripts, which are the common shape (`transcripts.py`) but for the keys an adapter adds."""
 
 import re
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from transcripts import flat
@@ -15,8 +16,8 @@ PEER = re.compile(r"<cross-session-message\b([^>]*)>\n?(.*?)(?:\n?</cross-sessio
 FROM_NAME = re.compile(r'\bfrom-name="([^"]+)"')
 
 
-def entries(lines: list[dict], transcript: Path) -> list[dict]:
-    return [line | keys if (keys := added(line)) else line for line in lines]
+def entries(lines: Iterable[dict], transcript: Path) -> Iterator[dict]:
+    return (line | keys if (keys := added(line)) else line for line in lines)
 
 
 def added(line: dict) -> dict:
