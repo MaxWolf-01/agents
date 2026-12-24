@@ -270,10 +270,6 @@ class Review:
     spec: str = ""
     """The file that holds what the work was asked for."""
 
-    @property
-    def diff_command(self) -> str:
-        return f"git diff {self.base} {self.head}"
-
     # The Tests reviewer is the one that runs what it reads, so it gets a
     # checkout of the pinned tip to itself, inside its report directory: it
     # runs the tests there and writes the ones that show a bug, and the tree
@@ -317,7 +313,7 @@ def render(review: Review, name: str, templates: Mapping[str, str], standards: l
     placeholder: a commit message is text under review."""
     parts = {"read": ["preamble", "read", "correctness", *(["spec"] if review.spec else []), "standards", "grug"],
              "tests": ["preamble", "tests", *(["seams"] if review.spec else [])]}[name]
-    values = {"REPORT": review.report(name), "DIFF_COMMAND": review.diff_command, "SPEC": review.spec,
+    values = {"REPORT": review.report(name), "DIFF_COMMAND": f"git diff {review.base} {review.head}", "SPEC": review.spec,
               "STANDARDS": "\n".join(f"- {path}" for path in standards), "CHECKOUT": review.checkout,
               "RUNNERS": ", ".join(f"`{one}`" for one in runners), "MINUTES": review.args.minutes,
               "ID": REVIEWERS[name], "COMMITS": commits}
@@ -444,12 +440,11 @@ def git(*question: str, refusal: str) -> str:
 
 def candidates() -> Iterable[Candidate]:
     """The last review, the upstream and the default branch's merge-base, those there are."""
-    quiet = subprocess.DEVNULL
     default = asked("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD") or (
         "main" if asked("rev-parse", "-q", "--verify", "main") else "master")
     for commit in (asked("log", "--grep=^Workflow-stage: review$", "-1", "--format=%H", "HEAD"),
-                   asked("rev-parse", "-q", "--verify", "@{upstream}", stderr=quiet),
-                   asked("merge-base", "HEAD", default, stderr=quiet)):
+                   asked("rev-parse", "-q", "--verify", "@{upstream}", stderr=subprocess.DEVNULL),
+                   asked("merge-base", "HEAD", default, stderr=subprocess.DEVNULL)):
         if commit and (base := asked("merge-base", commit, "HEAD")):
             yield Candidate(commit, int(asked("rev-list", "--count", f"{base}..HEAD")), asked("diff", "--quiet", base, "HEAD") is None)
 
@@ -465,7 +460,7 @@ def clear_left_checkouts(review: Review) -> None:
     """Removes what killed reviews left. A checkout of this run's own range is a killed run's, since this run holds that
     lock. One of another range is removed only while this run holds that range's lock too, so a review of it cannot start
     meanwhile. A range with no lock file is from a review older than the lock, which this run cannot tell alive from dead."""
-    for left in checkouts(asked("worktree", "list", "--porcelain") or "", review.dir.parent):
+    for left in checkouts(asked("worktree", "list", "--porcelain"), review.dir.parent):
         if left == review.checkout:
             say(f"{left} was left by a review of {review.range} that is no longer running")
             drop(left)
