@@ -745,9 +745,7 @@ with sync_playwright() as pw:
         page.goto(page_url, wait_until="commit")
         page.wait_for_function("document.readyState === 'complete'", timeout=60000)
         out["tasks"] = page.is_visible("#" + args["tasks"])
-        if not page.is_visible("#artefacts"):  # a phone shows the timeline with the turns
-            page.click("#view-toggle")
-        out["timeline"] = page.locator("#artefacts .group").count()
+        out["timeline"] = page.locator("#artefacts .group:visible").count()
         page.keyboard.press("l")
         page.wait_for_selector("#log .stretch", timeout=60000)
         out["faces"] = page.evaluate('''async (faces) => {
