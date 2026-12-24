@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
+import critic
 import end_hook
 import live_hook
-import narrator
+import model_call
 import session_page
 import start_hook
 import stop_hook
@@ -27,7 +28,7 @@ BEFORE = "bef0e000-0000-4000-8000-000000000000"
 HANDOFF = Path(__file__).resolve().parents[1] / "handoff"
 RECORD = "---\ndate: {day}\n---\n\n# The second bank is in\n\n## Questions\n\n- [Q1] **Keep the old bank?** It holds last year's entries.\n  - (a) Keep it.\n  - (b) Drop it.\n\n## Details\n\nBoth banks load.\n"
 
-NOTES = "- both banks load, checked once\n\n## Questions\n\n- [Q1] whether the old bank stays; it holds last year's entries\n  - (a) keep it\n  - (b) drop it\n"
+NOTES = "- both banks load, checked once\n\n## Questions\n\n- [Q1] whether the old bank stays; it holds last year's entries\n  - Kind: design\n  - (a) keep it\n  - (b) drop it\n"
 
 
 class Agy:
@@ -179,7 +180,7 @@ def test_notes_become_the_turns_record_and_the_user_is_shown_it(agy: Agy, monkey
     assert said["terminationBehavior"] == "force_continue" and str(notes) in told(said) and "session-page narrate" in told(said)
     agy.wrote("SYSTEM_MESSAGE", "SYSTEM_SDK", content=f"The following system message was injected by a PostInvocation hook:\n{told(said)}")
     prompts: list[str] = []
-    monkeypatch.setattr(narrator, "answer", lambda system, prompt: prompts.append(prompt) or RECORD.partition("---\n\n")[2])
+    monkeypatch.setattr(model_call, "answer", lambda system, prompt, **call: prompts.append(prompt) or RECORD.partition("---\n\n")[2])
     monkeypatch.setattr(sys, "argv", ["session-page", "narrate"])
     monkeypatch.chdir(agy.project)
     with pytest.raises(SystemExit) as ended:
@@ -190,6 +191,28 @@ def test_notes_become_the_turns_record_and_the_user_is_shown_it(agy: Agy, monkey
     said = agy.turn_ended()
     assert "terminationBehavior" not in said and told(said, "errorMessage", "userMessage").startswith("The second bank is in\n")
     assert "both banks load, checked once" in (agy.directory / "index.html").read_text(), "the notes stay on the page"
+
+
+def test_a_design_question_gets_the_critics_round_before_its_record(agy: Agy, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    notes = agy.directory / "notes" / "01.md"
+    agy.prompted("load the second bank")
+    agy.write(notes, NOTES)
+    sites: list[str] = []
+    monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
+    monkeypatch.setattr(model_call, "answer", lambda system, prompt, *, site, **call: sites.append(site) or (
+        "- Merge the banks." if site == "critic" else RECORD.partition("---\n\n")[2]))
+    monkeypatch.setattr(sys, "argv", ["session-page", "narrate"])
+    monkeypatch.chdir(agy.project)
+    with pytest.raises(SystemExit) as ended:
+        session_page.main()
+    assert ended.value.code == 3 and sorted(sites) == ["critic", "narrator"]
+    assert "- Merge the banks." in notes.read_text() and critic.TO_WEIGH in capsys.readouterr().out
+    agy.write(notes, notes.read_text().replace(critic.WEIGHED, f"{critic.WEIGHED} it stands, the banks differ in shape"))
+    with pytest.raises(SystemExit) as ended:
+        session_page.main()
+    assert ended.value.code == 0 and sites.count("critic") == 1
+    agy.replied(".")
+    assert told(agy.turn_ended(), "errorMessage", "userMessage").startswith("The second bank is in\n")
 
 
 def test_notes_nobody_narrated_send_a_turn_back_once(agy: Agy) -> None:

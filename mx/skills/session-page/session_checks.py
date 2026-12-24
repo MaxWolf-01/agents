@@ -1,5 +1,5 @@
 """What the session page's checks share beside their fixtures: the worked example's session,
-the markers of a session nobody is sitting at, a turn that wrote no record, a narrator's model no check may
+the markers of a session nobody is sitting at, a turn that wrote no record, a model no check may
 reach, sessions drawn as data with the records they are written as, the page as the values it
 formats and its HTML read back by anchor, and the hooks' payloads and cases.
 
@@ -37,9 +37,9 @@ BEFORE_IT = datetime(2026, 9, 23, 1, 31, tzinfo=UTC).timestamp()
 RECORD_05 = "---\ndate: 2026-09-23\n---\n\n# Round 4\n\n## Details\n\nThe second bank.\n"
 
 
-def unreachable(system: str, prompt: str) -> str:
-    """A stand-in for the narrator's model in a check where no model call may be made."""
-    pytest.fail("the narrator's model was called where no model call may be made")
+def unreachable(*prompts: str, **call: object) -> str:
+    """A stand-in for a model in a check where no model call may be made."""
+    pytest.fail("a model was called where no model call may be made")
 
 
 # ---- sessions drawn as data ------------------------------------------------

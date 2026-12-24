@@ -8,6 +8,14 @@ from pathlib import Path
 LOG = Path.home() / "logs" / "session-page" / "log.jsonl"
 
 
+def entries() -> list[dict]:
+    """The log's lines, oldest first; none where there is no log to read."""
+    try:
+        return [json.loads(line) for line in LOG.read_text().splitlines()]
+    except OSError:
+        return []
+
+
 def log(session_id: str | None, **entry: object) -> None:
     """Fails open: a log that cannot be written never holds up the turn it describes."""
     with contextlib.suppress(OSError):

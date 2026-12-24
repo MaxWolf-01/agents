@@ -50,6 +50,12 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/answer_hook.py",
             "async": true
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/first_message_hook.py",
+            "async": true,
+            "timeout": 90
           }
         ]
       }

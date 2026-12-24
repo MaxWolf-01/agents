@@ -2,6 +2,7 @@
 Code gives the same tools."""
 
 import re
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -30,7 +31,7 @@ def owns_line(line: dict) -> bool:
     return "step_index" in line
 
 
-def entries(lines: list[dict], transcript: Path) -> list[dict]:
+def entries(lines: Iterable[dict], transcript: Path) -> list[dict]:
     """The lines translated, each with what agy writes nowhere in them: the directory the session runs in, and, as
     Claude Code marks it, that someone sat at it."""
     known = loaded_json(about(home(), conversation_of(transcript)))
@@ -38,7 +39,7 @@ def entries(lines: list[dict], transcript: Path) -> list[dict]:
     return [entry | keys for entry in translated(lines)]
 
 
-def translated(lines: list[dict]) -> list[dict]:
+def translated(lines: Iterable[dict]) -> list[dict]:
     """An Antigravity transcript's lines as entries. Its results name no call: they follow the reply that made the
     calls, in the calls' order. A call is dated from its result, which holds when it began."""
     entries: list[dict] = []
