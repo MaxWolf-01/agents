@@ -701,7 +701,8 @@ with sync_playwright() as pw:
             return s.querySelector(".detail pre").textContent.length }})()''')
         page.keyboard.press("Escape")
         out["escaped"] = page.evaluate(SHOWN)["open"]
-        page.click("#log-toggle")
+        page.hover("#t04 > summary .hl")
+        page.click("#t04 .turn-log")
         out["clicked"] = page.evaluate(SHOWN)["open"]
         page.keyboard.press("l")
         out["closed_again"] = page.evaluate(SHOWN)["open"]
@@ -713,7 +714,7 @@ with sync_playwright() as pw:
         page.reload()  # so what the page loads of its own accord is asked for in front of the listener
         if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
             page.click("#view-toggle")
-        page.evaluate("document.getElementById('log-toggle').click()")
+        page.keyboard.press("l")
         page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
         out["loaded_closed"] = [url for url in asked if url.endswith(".png")]
         page.click("#log [data-level=steps]")
@@ -786,7 +787,7 @@ with sync_playwright() as pw:
         out["back"] = page.evaluate(SHOWN)
         page.keyboard.press("j")
         out["newest_again"] = page.evaluate(SHOWN)
-        # the now line at the top of the tasks: a click opens the log on the turn under way, though a turn is picked
+        # what it does now, at the top of the timeline: a click opens the log on the turn under way, though a turn is picked
         out["now"] = page.inner_text("#now")
         page.keyboard.press("Escape")
         page.click("#now")
@@ -803,7 +804,7 @@ with sync_playwright() as pw:
         live.write_text(args["second"])
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         page.wait_for_function("window.liveCalls", timeout=60000)
-        page.wait_for_function("document.getElementById('now-line').checkVisibility()", timeout=60000)
+        page.wait_for_function("document.querySelector('#now > .now-line').checkVisibility()", timeout=60000)
         out["begun"] = page.evaluate(SHOWN)["which"]
     elif scenario == "chats":
         # the chat replies folded between two records: which row wears the cursor's mark, and what a reload keeps
@@ -822,19 +823,20 @@ with sync_playwright() as pw:
         page.reload()
         out["rests"] = page.evaluate("[...document.querySelectorAll('.rest')].map((d) => [d.id, d.open])")
     elif scenario == "now":
-        # what the now line says of each live file at a moment, the page's clock set there
+        # what the now line says of each live file at a moment, the page's clock set there, and where it stands
         context, page = open_page(args["width"], 800)
-        out["between"], out["says"], out["over"] = page.inner_text("#now"), [], []
-        if not page.is_visible("#now"):  # a phone opens on the turns or the tasks
-            page.click("#view-toggle")
+        out["between"], out["says"], out["over"] = page.is_visible("#now"), [], []
         for n, (at, doc) in enumerate(args["moments"]):
             page.clock.set_fixed_time(at)
             Path(args["live"]).write_text("window.liveCalls = " + json.dumps(doc | {"n": n}))
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # which looks at once
             page.wait_for_function("(n) => window.liveCalls?.n === n", arg=n, timeout=60000)
             out["says"].append(page.inner_text("#now"))
-            out["over"] += page.evaluate('''(() => { const edge = document.querySelector(".tasks").getBoundingClientRect().right
-              return [...document.querySelectorAll("#now, #now *, .rest, .t-task, .t-when")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge + 1).map((el) => el.outerHTML) })()''')
+            out["over"] += page.evaluate('''(() => { const edge = (el) => (el.closest(".tasks, .column") ?? document.body).getBoundingClientRect().right
+              return [...document.querySelectorAll("#now, #now *, .rest, .t-task, .t-when")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge(el) + 1).map((el) => el.outerHTML) })()''')
+        out["above"] = page.evaluate('''["#now", "#artefacts .group", "#open-questions"].map((s) => document.querySelector(s).getBoundingClientRect().top)''')
+        page.set_viewport_size({"width": 1400, "height": 800})
+        out["widened"] = page.evaluate("document.querySelector('#artefacts > #now') !== null")
     elif scenario == "idle":
         # a page no turn is under way on moves nothing; once one is, its step under way wears the halo
         context, page = open_page(1280, 800)
@@ -855,9 +857,9 @@ with sync_playwright() as pw:
         page = context.new_page()
         page.goto(page_url)
         out["view"] = page.evaluate("document.body.dataset.view")
-        out["between"] = page.inner_text("#now")
+        out["between"] = page.is_visible("#now")
         Path(args["live"]).write_text(args["calls"])
-        page.wait_for_function("document.getElementById('now-line').checkVisibility()", timeout=60000)
+        page.wait_for_function("document.querySelector('#now > .now-line').checkVisibility()", timeout=60000)
         out["now"] = page.inner_text("#now")
         with context.expect_page(timeout=60000) as tab:
             page.tap("#artefacts a.artefact")
@@ -1102,7 +1104,7 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
     for keys in ("N", "n", "t 0 7", "[ ]", "q", "r", "c", "y", "Y", "M", "l", "o", "O", "Ctrl Alt"):
         assert keys in seen["help"], f"the key list has no {keys}: {seen['help']}"
     assert (seen["o"], seen["oo"]) == ([True] * 4, [False] * 4), "o opens every turn, then closes every turn"
-    assert {"l", "?", "N", "r"} <= set(seen["held"]), f"Ctrl+Alt held shows each control's key over it: {seen['held']}"
+    assert {"?", "N", "r"} <= set(seen["held"]), f"Ctrl+Alt held shows each control's key over it: {seen['held']}"
     assert seen["let_go"] == []
 
 
@@ -1424,7 +1426,7 @@ def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple
     shows its command highlighted as shell, an Edit its old and new text as a diff highlighted by
     the file's extension, a long Read is cut short, its line numbers dropped, and shows whole on
     demand. Thinking shows where the transcript kept its text. A call shows the bytes of the request it wrote and of the result it read, their tokens on hover. Esc
-    closes it, the control opens it, l closes it."""
+    closes it, the turn's own button opens it, l closes it."""
     page, _ = rendered
     write_page(read_session(page.parent, worked(transcript, tmp_path / "t.jsonl")), datetime.now())
     seen = probe(page, "log")
@@ -1484,9 +1486,10 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     """With no turn picked, the open log shows the turn under way's calls, a running one's time
     still moving, and a call the live hook adds shows without a reload. A picked turn shows its own; k on the newest
     turn goes on to the turn under way, j back, and the head holds no button for either, nor one to close it; once
-    the turn ends, the log falls back. A click on what the agent does now, at the top of the tasks, opens the log on
+    the turn ends, the log falls back. A click on what the agent does now, at the top of the timeline, opens the log on
     the turn under way, from the tasks' left edge."""
     page, _ = rendered
+    (page.parent / "plan").write_text("doing Measure the page | job a subagent\n")
     write_page(read_session(page.parent, worked(transcript, tmp_path / "t.jsonl")), datetime.now())
     at = datetime.now(UTC).isoformat()
 
@@ -1509,10 +1512,10 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     assert seen["turn"]["which"].startswith("turn 04 ") and seen["turn"]["buttons"] == ["summary", "steps", "everything"]
     assert seen["back"] == seen["second"], "k on the newest turn goes on to the turn under way"
     assert seen["newest_again"]["which"] == seen["turn"]["which"], "and j goes back to the newest turn"
-    assert seen["now"].split("\n") == ["make check", "2 steps"]
+    assert seen["now"] == "make check"
     assert seen["clicked"] == "live · make the log live", "a click on the now line shows the turn under way, a turn picked or not"
     assert seen["edges"][0] == seen["edges"][1], "the open log covers the tasks and the timeline whole"
-    assert not seen["ended"]["which"].startswith("live") and seen["now_after"] == "Waiting on you"
+    assert not seen["ended"]["which"].startswith("live") and seen["now_after"] == "Measure the page"
     assert seen["begun"] == seen["ended"]["which"], "a click there between turns asks for no turn to come"
 
 
@@ -1548,7 +1551,8 @@ def test_a_chat_turn_folded_in_the_timeline_is_marked_on_the_fold(waiting_page: 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("width", (1400, 700, 530))
 def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_can_say(waiting_page: Path, width: int) -> None:
-    """the-page-says-now-and-next-and-loses-the-look-list: between turns it says the agent waits on the user; while a turn runs, the
+    """the-page-says-now-and-next-and-loses-the-look-list: between turns nothing stands there; while a turn runs, first in the
+    timeline, over the tasks where those are over the timeline on a phone, the
     model's line, until a step it did not see is two minutes old; then, and where no line came, the newest step; and
     where nothing has happened for minutes, as in a turn the user interrupted, that. Never more than twelve words, none of
     them the agent's own, and none past the column's edge."""
@@ -1560,29 +1564,31 @@ def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_c
     long = step("00:09", "00:10", subject=" ".join(["word"] * 20))
     edit = step("00:09", "00:10", kind="write", verb="edited", subject="/repo/src/upload.py")
     moments = [
-        ("00:05", doc(), ["Taking up your message"]),
-        ("00:15", doc(edit), ["Edited upload.py", "1 step"]),
-        ("00:15", doc(long), [" ".join(["word"] * 12) + "…", "1 step"]),
-        ("00:30", doc(seen_step, **line), ["Making a failed upload try again", "1 step"]),
-        ("00:30", doc(seen_step, now=line["now"] | {"line": " ".join(["word"] * 13)}), [" ".join(["word"] * 12) + "…", "1 step"]),
-        ("02:50", doc(seen_step, unseen, **line), ["Making a failed upload try again", "2 steps"]),
-        ("03:10", doc(seen_step, unseen, **line), ["Read the retry test", "2 steps"]),
-        ("09:40", doc(step("00:09"), **line), ["Making a failed upload try again", "1 step"]),
-        ("14:09", doc(step("00:09"), **line), ["Running for 14m: Run the suite", "1 step"]),
-        ("04:20", doc(seen_step, **line), ["No new step for 4m, last: Run the suite", "1 step"]),
+        ("00:05", doc(), "Taking up your message"),
+        ("00:15", doc(edit), "Edited upload.py"),
+        ("00:15", doc(long), " ".join(["word"] * 12) + "…"),
+        ("00:30", doc(seen_step, **line), "Making a failed upload try again"),
+        ("00:30", doc(seen_step, now=line["now"] | {"line": " ".join(["word"] * 13)}), " ".join(["word"] * 12) + "…"),
+        ("02:50", doc(seen_step, unseen, **line), "Making a failed upload try again"),
+        ("03:10", doc(seen_step, unseen, **line), "Read the retry test"),
+        ("09:40", doc(step("00:09"), **line), "Making a failed upload try again"),
+        ("14:09", doc(step("00:09"), **line), "Running for 14m: Run the suite"),
+        ("04:20", doc(seen_step, **line), "No new step for 4m, last: Run the suite"),
         # a call whose result never came, then a later one that came back: the first is not running
-        ("32:00", doc(step("00:09"), step("20:00", "21:00", subject="Read the retry test")), ["No new step for 11m, last: Read the retry test", "2 steps"]),
+        ("32:00", doc(step("00:09"), step("20:00", "21:00", subject="Read the retry test")), "No new step for 11m, last: Read the retry test"),
         # one of a batch failed ahead of the other, which runs on
-        ("14:10", doc(step("00:09"), step("00:10", "00:11", failed=True)), ["Running for 13m: Run the suite", "2 steps"]),
-        ("00:15", doc(step("00:09", "00:10"), step("00:12", kind="said", verb="said", subject="Now the retry.")), ["Run the suite", "1 step"]),
+        ("14:10", doc(step("00:09"), step("00:10", "00:11", failed=True)), "Running for 13m: Run the suite"),
+        ("00:15", doc(step("00:09", "00:10"), step("00:12", kind="said", verb="said", subject="Now the retry.")), "Run the suite"),
     ]
     (waiting_page.parent / "plan").write_text(FOLDED_PLAN)
     waiting_page.write_text(render_session(waiting_page.parent, waiting_page.parents[3] / "transcript.jsonl"))
     assert 'id="rest-landed"' in waiting_page.read_text()
     seen = probe(waiting_page, "now", width=width, live=str(waiting_page.parent / LIVE), moments=[[f"2026-12-24T10:{at}Z", d] for at, d, _ in moments])
-    assert seen["between"] == "Waiting on you" and seen["over"] == []
+    assert not seen["between"] and seen["over"] == []
+    now, turns, tasks = seen["above"]
+    assert 0 <= now < min(turns, 200) and (now < tasks) == (width <= 704) and seen["widened"], seen["above"]
     for (at, _, expected), says in zip(moments, seen["says"], strict=True):
-        assert says.split("\n") == expected, at
+        assert says == expected, at
 
 
 @pytest.mark.starts_process
@@ -1805,13 +1811,13 @@ def test_a_sent_item_comes_back_once_a_turn_ended_after_its_send(waiting_page: P
 
 
 @pytest.mark.starts_process
-def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_tasks_say_a_turn_runs(waiting_page: Path) -> None:
+def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_page_says_a_turn_runs(waiting_page: Path) -> None:
     """what-waits-on-you-rethought: no key reaches anything on a phone, so an artefact opens by a tap
-    on it in the timeline and a turn's tool calls by its button; the page opens on the tasks, which say a turn
-    is running while the live hook's file is there."""
+    on it in the timeline and a turn's tool calls by its button; the page opens on the tasks, over which it says
+    what a running turn does while the live hook's file is there."""
     calls = PREFIX + json.dumps({"prompt": "make the log live", "steps": []}) + "\n"
     seen = probe(waiting_page, "phone", live=str(waiting_page.parent / LIVE), calls=calls)
-    assert seen["view"] == "tasks" and seen["between"] == "Waiting on you", seen
+    assert seen["view"] == "tasks" and not seen["between"], seen
     assert seen["now"] == "Taking up your message", seen
     assert seen["opened"].endswith("agent/show/lint/texts.html"), seen
     assert seen["log"].startswith("turn 01"), seen

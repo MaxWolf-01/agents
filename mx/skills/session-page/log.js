@@ -1,8 +1,8 @@
 // The tool-call log: a drawer over the right side, the tasks and the timeline both, showing what the
 // focused turn did (page.js marks that turn's block .cur); with none focused, the turn under way's,
-// else the newest turn's; k on the newest turn goes on to the turn under way. The bar's control or l
-// opens and closes it, and Esc closes it. While a turn is under way, the top of the tasks says what the
-// agent is doing (#now), and a click there opens the log on that turn.
+// else the newest turn's; k on the newest turn goes on to the turn under way. l opens and closes
+// it, a turn's button opens it on that turn, and Esc closes it. While a turn is under way, the top of the timeline
+// says what the agent is doing (#now), and a click there opens the log on that turn.
 // The log shows a turn at one of three levels, one choice for the whole log: a line per stretch of work,
 // named by what the agent said before it; a row per step under each; or everything, each step's
 // request and result open. O goes to the next level. Tab, or a click on a line, hands the keys to the open
@@ -14,7 +14,7 @@
 // way, every IDLE while none is. It runs after page.js
 // in the same page, and uses its `pane`, `blocks` and `typing`.
 (() => {
-  const toggleButton = document.getElementById("log-toggle")
+  const nowRow = document.getElementById("now")
   const HLJS = "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"
   const HLJS_SRI = "sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU"
   const CUT = 1500  // the characters of a request or a result a step shows until "show all"
@@ -62,10 +62,10 @@
     document.head.append(s)
   })
   let loading = null
-  const load = () => (loading ||= Promise.allSettled([script(toggleButton.dataset.src), script(HLJS, HLJS_SRI), loadLive()]))
+  const load = () => (loading ||= Promise.allSettled([script(nowRow.dataset.src), script(HLJS, HLJS_SRI), loadLive()]))
   // the turn under way's calls as the file has them now, null with none under way; no file is none either
   const loadLive = () => {
-    const src = `${toggleButton.dataset.live}?${Date.now()}`
+    const src = `${nowRow.dataset.live}?${Date.now()}`
     return script(src).catch(() => (window.liveCalls = null))
       .finally(() => document.querySelectorAll(`script[src="${src}"]`).forEach((s) => s.remove()))
   }
@@ -319,10 +319,14 @@
   // a click anywhere else hands the keys back to the turns
   document.addEventListener("mousedown", (e) => { if (keyed && !panel.contains(e.target)) steer(false) })
 
-  // ---- what the agent does now, at the top of the tasks: the model's line (now_line.py) while it is a current one,
+  // ---- what the agent does now, at the top of the timeline: the model's line (now_line.py) while it is a current one,
   // else the newest step in the words the log has for it
 
-  const nowRow = document.getElementById("now"), nowLine = document.getElementById("now-line"), nowCount = document.getElementById("now-count")
+  // on a phone the timeline is below the tasks, so its first entry stands over both
+  const side = document.querySelector(".side"), phone = matchMedia("(max-width: 44rem)")
+  const placeNow = () => (phone.matches ? side.prepend(nowRow) : columnHead.after(nowRow))
+  placeNow()
+  phone.addEventListener("change", placeNow)
   const cut = (text) => { const words = text.split(/\s+/).filter(Boolean); return words.slice(0, WORDS).join(" ") + (words.length > WORDS ? "…" : "") }
   const gistOf = (s) => {
     if (s.kind === "thinking") return "Thinking"
@@ -345,9 +349,8 @@
   function drawNow() {
     const live = window.liveCalls
     if (!live) return
-    const says = cut(nowSays(live, Date.now())), n = live.steps.filter((s) => s.kind !== "said").length, count = n ? `${n} step${n === 1 ? "" : "s"}` : ""
-    if (nowLine.textContent !== says) nowLine.textContent = says
-    if (nowCount.textContent !== count) nowCount.textContent = count
+    const says = cut(nowSays(live, Date.now()))
+    document.querySelectorAll(".now-line").forEach((el) => { if (el.textContent !== says) el.textContent = says })
   }
 
   // The page is a file the hub reloads as each turn renders, so nothing tells it a turn began: while it
@@ -369,7 +372,7 @@
     await loadLive()
     root.classList.toggle("live", !!window.liveCalls)
     const live = JSON.stringify(window.liveCalls ?? null)
-    if (nowRow) drawNow()
+    drawNow()
     if (isOpen() && ready && (live !== liveWas || target() !== shownFor)) draw()
     else document.querySelectorAll(".took.running").forEach((el) => (el.textContent = `${took(secs(el.dataset.at, new Date().toISOString()))}…`))
     liveWas = live
@@ -377,16 +380,24 @@
 
   const isOpen = () => panel.classList.contains("open")
   async function toggle(open = !isOpen()) {
-    toggleButton.setAttribute("aria-expanded", String(open))
+    nowRow.setAttribute("aria-expanded", String(open))
     if (!open) { steer(false); return panel.classList.remove("open") }
     if (!ready) { panel.innerHTML = '<p class="log-empty">loading the tool calls…</p>'; panel.classList.add("open"); await load(); ready = true }
-    if (toggleButton.getAttribute("aria-expanded") !== "true") return  // closed while it loaded
+    if (nowRow.getAttribute("aria-expanded") !== "true") return  // closed while it loaded
     place()
     draw()
     panel.classList.add("open")
   }
-  toggleButton.addEventListener("click", () => toggle())
-  nowRow?.addEventListener("click", () => { toLive = !!window.liveCalls; isOpen() ? draw() : toggle(true) })
+  // a turn's own button sits in the summary, which the click would open
+  pane.addEventListener("click", (e) => {
+    const b = e.target.closest(".turn-log")
+    if (!b) return
+    e.preventDefault()
+    const block = b.closest("[data-block]")
+    ;(block.querySelector(":scope > summary") ?? block).focus({ preventScroll: true })
+    if (!isOpen()) toggle(true)
+  })
+  nowRow.addEventListener("click", () => { toLive = !!window.liveCalls; isOpen() ? draw() : toggle(true) })
   poll()
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll() })
   document.addEventListener("keydown", (e) => {

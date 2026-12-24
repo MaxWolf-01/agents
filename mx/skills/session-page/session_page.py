@@ -1807,7 +1807,6 @@ def assemble(v: View, now: datetime) -> str:
 <header class="bar">
   <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.id)}" title="copy the session id: {esc(session.id)}">{esc(session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
   <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
-  <button class="log-toggle v-meta" id="log-toggle" aria-controls="log" aria-expanded="false" aria-keyshortcuts="l" data-src="{LOG}?{now:%Y%m%d%H%M%S%f}" data-live="{LIVE}" title="the focused turn's tool calls" aria-label="the focused turn's tool calls"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
   <button class="icon" id="scheme" aria-label="switch to night">
     <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
@@ -1826,7 +1825,7 @@ def assemble(v: View, now: datetime) -> str:
       </section>
     </div>
   </div>
-  <div class="side">{tasks_column(v)}{column(v.rows, session)}
+  <div class="side">{tasks_column(v)}{column(v.rows, session, now)}
   </div>
 </main>
 {card_dialog(v)}
@@ -1981,12 +1980,12 @@ def handoffs(session: Session) -> str:
     return f'\n      <p class="handoffs" id="handoffs">{"".join(lines)}</p>' if lines else ""
 
 
-def column(rows: tuple[Row, ...], session: Session) -> str:
-    """The timeline: every turn in the order of the turns beside it. A numbered turn sits under its
+def column(rows: tuple[Row, ...], session: Session, now: datetime) -> str:
+    """The timeline: what the agent is doing now (`now_entry`), then every turn in the order of the turns beside it. A numbered turn sits under its
     number with its headline, and under that the artefacts it linked; a chat turn is a quiet row of
     its reply's first line, and several between two numbered turns are folded into one row
-    that counts them. The session that continued this one is at its top, the one it continued
-    at its bottom, each a link to that session's page."""
+    that counts them. The session that continued this one is above the turns, the one it continued
+    below them, each a link to that session's page."""
     record = lambda r: f"""
     <section class="group{'' if r.artefacts else ' bare'}" id="tl{r.key}">
       <a class="v-num turn-ref" href="#t{r.key}">{r.key}</a><div class="tl">{timeline_row(r)}</div>
@@ -2004,20 +2003,33 @@ def column(rows: tuple[Row, ...], session: Session) -> str:
     earlier = timeline_end(session, "previous", session.previous) if session.previous else ""
     return f"""
   <aside class="column" id="{COLUMN}" aria-labelledby="column-title">
-    <div class="column-head"><h2 class="v-meta" id="column-title">timeline</h2><span class="grow"></span>{newest_control(rows)}<button type="button" class="ib fold" id="fold-timeline" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the timeline"{tip("Fold the timeline" + chr(10) + "The turns get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{later}{groups or '<p class="v-meta">no turn yet</p>'}{earlier}
+    <div class="column-head"><h2 class="unseen" id="column-title">Timeline</h2><span class="grow"></span>{newest_control(rows)}<button type="button" class="ib fold" id="fold-timeline" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the timeline"{tip("Fold the timeline" + chr(10) + "The turns get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}{groups or '<p class="v-meta">no turn yet</p>'}{earlier}
   </aside>"""
 
 
+def now_entry(plan: tuple[PlanStep, ...], now: datetime) -> str:
+    """The timeline's first entry, which opens the log: what the agent is doing, which log.js writes while a turn is
+    under way. Between turns it says what runs in the background, and shows only where something does."""
+    background = [step for step in walk(plan) if step.jobs and step.state != "done"]
+    more = f" and {len(background) - 1} more" if len(background) > 1 else ""
+    between = (f'<span class="between"{tip("Runs in the background" + chr(10) + "whether or not a turn does")}>{ICONS["term"]}'
+               f'<span>{strip_links(inline(background[0].text))}{more}</span></span>') if background else ""
+    return (f'\n    <button type="button" class="now{" runs" if between else ""}" id="now" aria-controls="log" aria-expanded="false" '
+            f'aria-keyshortcuts="l" data-src="{LOG}?{now:%Y%m%d%H%M%S%f}" data-live="{LIVE}"{tip("Under way now" + chr(10) + "Opens its log (l).")}>'
+            f'<span class="now-line"></span>{between}</button>')
+
+
 CHEVRONS = {"next": "M3 8.5 7 4.5l4 4", "previous": "M3 5.5l4 4 4-4"}
+TIMELINE_ENDS = {"next": "Continued in", "previous": "Continues"}
 
 
 def timeline_end(session: Session, label: str, other: str) -> str:
     """A link at an end of the timeline to the page of a session this one continued or was continued in."""
     title = session.titles.get(other) or other[:8]
-    return (f'\n    <a class="tl-end {label}" href="{esc((session.others[other] / PAGE).as_uri())}" title="{esc(strip_tags(inline(title)))} · {esc(other)}">'
+    return (f'\n    <a class="tl-end {label}" href="{esc((session.others[other] / PAGE).as_uri())}" title="{TIMELINE_ENDS[label]}: {esc(strip_tags(inline(title)))} · {esc(other)}">'
             f'<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" '
             f'stroke-linejoin="round" aria-hidden="true"><path d="{CHEVRONS[label]}"/></svg>'
-            f'<span class="v-meta">{label}</span> <span class="title">{esc(strip_tags(inline(title)))}</span></a>')
+            f'<span class="title">{esc(strip_tags(inline(title)))}</span></a>')
 
 
 def folded_chats(rows: list[Row]) -> str:
@@ -2154,25 +2166,6 @@ STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "
 NEXT = 3  # the steps to come that the column shows before the rest is asked for
 
 
-def label(text: str) -> str:
-    return f'<div class="t-label v-meta">{text}</div>'
-
-
-def now_row(plan: tuple[PlanStep, ...], count: int) -> str:
-    """What the agent is doing, in a line that opens its log. The render says what holds between turns: that `count`
-    items wait on the user, what runs in the background, or that nothing does. While a turn is under way log.js puts
-    the turn's own line in its place."""
-    background = [step for step in walk(plan) if step.jobs and step.state != "done"]
-    runs = strip_links(inline(background[0].text)) + (f" and {len(background) - 1} more" if len(background) > 1 else "") if background else ""
-    if count:
-        state, says = "needs", "Waiting on you" + (f". In the background: {runs}" if runs else "")
-    else:
-        state, says = ("runs", f"In the background: {runs}") if runs else ("idle", "Waiting for your next message")
-    return (f'<button type="button" class="now {state}" id="now"{tip("Open the log" + chr(10) + "What the agent did, step by step.")}>'
-            f'<span class="now-mark" aria-hidden="true"></span><span class="now-says">{says}</span>'
-            '<span class="now-says" id="now-line"></span><span class="now-count" id="now-count"></span></button>')
-
-
 def rest_of(section: str, says: str, rows: str) -> str:
     """The rows of a section past those it shows, folded."""
     return f'<details class="rest" id="rest-{section}"><summary class="v-meta">{says}</summary>{rows}</details>'
@@ -2181,7 +2174,7 @@ def rest_of(section: str, says: str, rows: str) -> str:
 def landed_steps(landed: list[PlanStep]) -> str:
     """What landed, the newest first: that one shown, the others folded."""
     first, *rest = (step_row(s, 0) for s in landed)
-    return f'<div class="t-gap"></div>{label("landed")}{first}' + (rest_of("landed", f"{len(rest)} more", "".join(rest)) if rest else "")
+    return f'<div class="t-gap"></div>{first}' + (rest_of("landed", f"{len(rest)} more", "".join(rest)) if rest else "")
 
 
 def next_steps(coming: list[str], under_way: list[str]) -> str:
@@ -2189,13 +2182,13 @@ def next_steps(coming: list[str], under_way: list[str]) -> str:
     rest = coming[NEXT:]
     says = " · ".join([f"{len(rest)} more"] * bool(rest) + [f"{len(under_way)} under way"] * bool(under_way))
     folded = rest_of("next", says, "".join(rest) + ('<div class="t-gap"></div>' if rest and under_way else "") + "".join(under_way)) if says else ""
-    return (f'<div class="t-gap"></div>{label("next")}' if coming else "") + "".join(coming[:NEXT]) + folded
+    return ('<div class="t-gap"></div>' if coming or folded else "") + "".join(coming[:NEXT]) + folded
 
 
 def tasks_column(v: View) -> str:
-    """The tasks, in the order the user should look at them: what the agent is doing now (`now_row`);
-    the plan's next steps (`next_steps`); what needs the user, each call and to-do under the plan step
-    it holds up, those no step names first; what landed last (`landed_steps`); what was answered, folded.
+    """The tasks, in the order the user should look at them: what needs them, each call and to-do under the
+    plan step it holds up, those no step names first; the plan's next steps (`next_steps`); what landed last
+    (`landed_steps`); what was answered, folded. Each row's icon or tag says which of them it is.
     The plan's steps are drawn as the plan nests them, a step the user holds up at the top level.
     Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
@@ -2219,13 +2212,12 @@ def tasks_column(v: View) -> str:
         visit(step, None, -1)
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
     count = len(v.waiting) + len(v.todos)
-    body = (label("now") + now_row(v.session.plan, count) + next_steps(sections["next"], sections["doing"])
-            + (f'<div class="t-gap"></div>{label("waiting on you")}{"".join(sections["needs"])}' if sections["needs"] else "")
+    body = ("".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
             + (landed_steps(landed) if landed else "")
             + answered_list(v.session))
     return f"""
     <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
-      <div class="t-head"><h2 class="t-title" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
+      <div class="t-head"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
       <div class="t-list">{body}</div>
     </section>"""
 
@@ -2494,7 +2486,7 @@ def rail(r: Row, key: str) -> str:
     what the user sent it, and what its requests took."""
     when = r.when[11:] or r.when  # a record the transcript has no time for has only its date
     return (f'<span class="rail">{key}<span class="meta v-meta"><span class="when"{tip(r.when)}>{esc(when)}</span>'
-            f'{what_you_sent(r)}{spent(r.spent)}</span>{COPY_TURN}{LOG_TURN}</span>')
+            f'{what_you_sent(r)}{spent(r.spent)}</span><span class="turn-acts">{COPY_TURN}{LOG_TURN}</span></span>')
 
 
 def what_you_sent(r: Row) -> str:
@@ -2701,12 +2693,12 @@ COPY_ICON = (
     '<path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>'
 )
 COPY_CODE = f'<button class="copy-code" type="button" aria-label="copy the code" title="copy">{COPY_ICON}</button>'
-# Under a turn's number: copies the turn's record, as `y` does with the cursor on the turn. Out of the Tab order,
+# Under a turn's number: copies the turn's record, or opens its log, as `y` and `l` do with the cursor on the turn. Out of the Tab order,
 # which goes from turn to turn.
 COPY_TURN = (f'<button class="copy-turn" type="button" tabindex="-1" aria-label="copy the turn\'s markdown" '
              f'aria-keyshortcuts="y" title="copy the turn\'s markdown (y)">{COPY_ICON}</button>')
-# where no key reaches it, on a phone, the turn's tool calls are this button's (page.js)
-LOG_TURN = f'<button class="turn-log" type="button" tabindex="-1" aria-label="this turn\'s tool calls">{ICONS["log"]}</button>'
+LOG_TURN = (f'<button class="turn-log" type="button" tabindex="-1" aria-label="the turn\'s log" '
+            f'aria-keyshortcuts="l" title="the turn\'s log (l)">{ICONS["log"]}</button>')
 
 
 def with_copy(rule: Callable):

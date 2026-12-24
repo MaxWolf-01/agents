@@ -563,17 +563,7 @@ const setView = (view) => {
 }
 setView("tasks")
 viewToggle.addEventListener("click", () => setView(document.body.dataset.view === "turns" ? "tasks" : "turns"))
-// the tool calls of a turn, by a button on it, since l reaches them only from a keyboard
-document.addEventListener("click", (e) => {
-  const b = e.target.closest && e.target.closest(".turn-log")
-  if (!b) return
-  e.preventDefault()
-  e.stopPropagation()
-  const block = b.closest("[data-block]")
-  ;(block.matches("details") ? block.querySelector(":scope > summary") : block).focus({ preventScroll: true })
-  const toggleLog = document.getElementById("log-toggle")
-  if (toggleLog.getAttribute("aria-expanded") !== "true") toggleLog.click()
-}, true)
+
 // ---- links within the page: a turn opens first, a waiting question opens in the band
 
 const reveal = (id, how) => {
@@ -924,7 +914,7 @@ document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
   if (typed !== null && byNumber(e)) { e.preventDefault(); return }
   if (e.key === "?") { toggleHelp(); e.preventDefault(); return }
-  if (nativeKey(e) && e.target.closest(".past-list > summary, .rest > summary, .now")) return
+  if (nativeKey(e) && e.target.closest(".past-list > summary, .rest > summary")) return
   if (earlier && !earlier.hidden && earlierKey(e)) { e.preventDefault(); return }
   if (inBand() && bandKey(e.key)) { e.preventDefault(); return }
   if (e.key === "Escape") { toggleHelp(false); return }

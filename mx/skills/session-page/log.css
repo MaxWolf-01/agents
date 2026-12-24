@@ -1,7 +1,5 @@
 /* The tool-call log (log.js): a drawer over the tasks and the timeline, from the tasks' left edge, which
    log.js sets. */
-.bar .log-toggle { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.15rem 0.35rem; border: none; background: none; color: var(--muted); font: 400 0.78rem var(--font-mono); cursor: pointer; }
-.bar .log-toggle:hover, .bar .log-toggle[aria-expanded="true"] { color: var(--accent); }
 
 .log { position: fixed; z-index: 40; top: var(--bar); left: 0; right: 0; bottom: 0; display: none; flex-direction: column; box-sizing: border-box;
   background: var(--ground); color: var(--body); border-left: 1px solid var(--edge);
