@@ -165,8 +165,6 @@ def ancestry(repo: Repo, sha: str) -> frozenset[str]:
 
 # ---- git -------------------------------------------------------------------
 
-Run = Callable[..., subprocess.CompletedProcess]
-
 
 def run_git(top: Path, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
     """Run in the repo `top` is in, whatever the environment names: git hands a hook fired in a
@@ -183,7 +181,7 @@ class Git:
     message is read once in this object's life, a repo's whole graph in one call; what can move (a
     ref, a prefix) is asked through `run` at every question."""
 
-    def __init__(self, top: Path | str, run: Run = run_git) -> None:
+    def __init__(self, top: Path | str, run: Callable[..., subprocess.CompletedProcess] = run_git) -> None:
         self.top, self.run = Path(top), run
         self.graph: dict[str, Commit] = {}
         self.read: list[str] = []  # the commits whose ancestors `graph` holds

@@ -696,8 +696,8 @@ class Listed:
     def tops(self) -> dict[str, str]:
         return {name: str(repo.top) for name, repo in self.all().items()}
 
-    def history(self) -> landing.Git:
-        return landing.Git(self.tops())
+    def histories(self) -> dict[str, tracker.Repo]:
+        return {name: tracker.git_at(repo.top) for name, repo in self.all().items()}
 
 
 @dataclass(frozen=True)
@@ -739,7 +739,7 @@ def is_merged(repo: Repo, tip: str) -> bool:
 
 
 def landed(name: str, repo: Repo, tip: str) -> bool:
-    return landing.landed(name, tip, repo.onto, landing.Git({name: str(repo.top)}))
+    return landing.landed(name, tip, repo.onto, tracker.git_at(repo.top))
 
 
 # ---- git -------------------------------------------------------------------
@@ -1203,7 +1203,7 @@ def fetched_over(here: Here, host: str, branch: str, names: Sequence[str], liste
             put_back({})
             raise Died(f"fetching {branch} from {host} into {top} failed")
         fetched[name] = tip_of(top, marks[name]) or ""
-    plan = landing.fetch_of(branch, {name: {"fetched": fetched[name], "last": last[name]} for name in names}, listed.history())
+    plan = landing.fetch_of(branch, {name: {"fetched": fetched[name], "last": last[name]} for name in names}, listed.histories())
     for name in plan["ahead"]:
         say(f"{branch} in {tops[name]} is ahead of {host}'s, which lacks what was committed here, so it stays")
     if plan["lost"]:
@@ -1287,7 +1287,7 @@ def render_page(here: Here, slug: str, ticket: dict, written: list[str], shown: 
     out = here.diffviews / slug
     names = list(listed.loaded())
     plan = decided(lambda: landing.page_of(slug, ticket, written, shown, landing.sources_of(f"{out}.html"), listed.tops(),
-                                           names, listed.history()))
+                                           names, listed.histories()))
     if plan["render"] == "none":
         say(f"no round of {slug} carries code, so it gets no review page; its artefacts are on the board")
         return False
@@ -1313,7 +1313,7 @@ def merge_ticket(here: Here, read: dict, slug: str, verify: str, listed: Listed)
         listed.repos()
     repos = listed.all()
     merged: list[str] = []
-    for name in decided(lambda: landing.merges_of(slug, ticket, list(listed.loaded()), repos, listed.history())):
+    for name in decided(lambda: landing.merges_of(slug, ticket, list(listed.loaded()), repos, listed.histories())):
         top, into = repos[name].top, repos[name].into
         check = verify if name == "code" else repos[name].check
         out = git_out(top, "branch", "--show-current")
@@ -1339,9 +1339,8 @@ def land_on_github(here: Here, read: dict, slug: str, unmerged: list[str], liste
         return True
     # The whole tracker: a parent's PR carries its descendants' work, so theirs is recorded too.
     whole = tracked()
-    history = listed.history()
-    plan = decided(lambda: landing.on_github(slug, whole["tickets"], list(listed.loaded()), unmerged, history,
-                                             landing.Gh(history), landing.say))
+    plan = decided(lambda: landing.on_github(slug, whole["tickets"], list(listed.loaded()), unmerged, listed.histories(),
+                                             landing.Gh(listed.tops()), landing.say))
     for one, ranges in plan.diffs.items():
         if not tracker_ran("set", one, f"diff=[{', '.join(ranges)}]", "--message", f"{one}: the ranges that landed on GitHub"):
             raise Died()
