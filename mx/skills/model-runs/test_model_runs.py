@@ -173,10 +173,10 @@ def test_an_answer_is_handed_on_whatever_text_stands_beside_it() -> None:
     assert (run.status, run.shown(as_json=False), run.line["end"]) == (0, "The answer.\n", "success")
 
 
-def test_a_line_that_cannot_be_made_is_said_and_the_answer_handed_on() -> None:
-    run = ended(INIT, RESULT, attempt="second")
-    assert run.line is None and "no line written for this run of worker" in run.says[-1]
-    assert (run.status, run.shown(as_json=False)) == (0, "The answer.\n")
+def test_a_line_that_cannot_be_made_is_said_and_the_answer_handed_on(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    done = model_runs(tmp_path, "run", "--site", "worker", "--attempt", "second", *ON_CLAUDE)
+    assert (done.returncode, done.stdout, lines(tmp_path)) == (0, "The answer.\n", []) and "no line written for this run of worker" in done.stderr
 
 
 def test_a_log_that_cannot_be_written_leaves_the_caller_its_answer(tmp_path: Path) -> None:
@@ -593,8 +593,9 @@ review opus high  1     0.5       1.5      1.5       0
 worker opus high  1     0.5       1        1         0
 
 """
-    rows = json.loads(model_runs(tmp_path, "report", "--json", "--site", "review").stdout)
-    assert [(r["key"], r["minutes"]) for r in rows["by_site"]] == [("review", 1.5)]
+    (tmp_path / "runs.jsonl").write_text(stream(logged(), logged(site="review", ticket="", duration_s=90)))
+    done = model_runs(tmp_path, "report", "--json", "--site", "review")
+    assert [(r["key"], r["minutes"]) for r in json.loads(done.stdout)["by_site"]] == [("review", 1.5)] and done.stderr == ""
 
 
 def test_report_with_nothing_logged_says_so(tmp_path: Path) -> None:

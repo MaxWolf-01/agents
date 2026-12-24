@@ -3,7 +3,6 @@ which base harness a process finds itself in. The transcripts are agy's own (`fi
 expected of them was read off the conversation. Run: pytest test_antigravity.py"""
 
 import fcntl
-import io
 import json
 import os
 import re
@@ -349,14 +348,12 @@ def test_a_subagents_start_is_not_the_sessions() -> None:
     assert not agy_when.WHEN["context-new"](read(payload("SessionStart", conversationId="sub-1")))
 
 
-def test_the_hook_that_runs_is_given_the_event_and_its_status_is_passed_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    hook = ["sh", "-c", f"cat > {tmp_path / 'given'}; exit 3"]
-    monkeypatch.setattr(sys, "argv", ["agy_when.py", "context-new", *hook])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload("SessionStart", conversationId="sub-1"))))
-    agy_when.main()
-    assert not (tmp_path / "given").exists(), "it is not the hook's event"
+def test_the_hook_that_runs_is_given_the_event_and_its_status_is_passed_on(tmp_path: Path) -> None:
     given = json.dumps(payload("SessionStart"))
-    monkeypatch.setattr(sys, "stdin", io.StringIO(given))
-    with pytest.raises(SystemExit) as ended:
-        agy_when.main()
-    assert (ended.value.code, (tmp_path / "given").read_text()) == (3, given)
+    done = subprocess.run([agy_when.__file__, "context-new", "sh", "-c", f"cat > {tmp_path / 'given'}; exit 3"], input=given, text=True)
+    assert (done.returncode, (tmp_path / "given").read_text()) == (3, given)
+
+
+def test_a_hook_is_not_run_on_an_event_that_is_not_its_own(tmp_path: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
+    in_process(agy_when.main, "context-new", "touch", str(tmp_path / "ran"), stdin=json.dumps(payload("SessionStart", conversationId="sub-1")))
+    assert not (tmp_path / "ran").exists()
