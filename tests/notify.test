@@ -13,6 +13,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$repo/tests/check.sh"
 . "$repo/tests/fake-notifications.sh"
 needs jq setsid
+unset TMUX  # the button works from GNOME, which has none
 notify="$repo/mx/bin/notify"
 scratch=$(mktemp -d)
 trap 'fake_notifications_stop; rm -rf "$scratch"' EXIT

@@ -133,7 +133,8 @@ cmd_hold() {
 # The client max touched last is the one in front of him.
 go_to() {
     # shellcheck disable=SC2153 # $TMUX is the one tmux sets, not a misspelt $tmux
-    local client socket=${TMUX%%,*}
+    local client socket=${TMUX:-}
+    socket=${socket%%,*}
     client=$(tmux list-clients -F '#{client_activity} #{client_name}' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
     if [ -n "$client" ]; then
         tmux switch-client -c "$client" -t "$1"
