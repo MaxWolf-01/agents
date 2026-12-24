@@ -585,11 +585,12 @@ def test_the_command_says_so_where_the_session_has_no_transcript(command: Callab
 
 
 @pytest.mark.usefixtures("command")
-def test_the_command_names_an_earlier_record_that_does_not_parse(notes: Path, worked_example: Path) -> None:
+def test_the_command_names_an_earlier_record_that_does_not_parse(notes: Path, worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """In a process of its own, where the command's module is `__main__` and the error it catches is `session_page`'s."""
     broken = worked_example / "turns" / "02.md"
     broken.write_text("no frontmatter\n")
-    done = forked.run([session_page.__file__, "narrate"], timeout=60)
+    monkeypatch.chdir(Path(session_page.__file__).parents[3])  # coverage takes the `source` of a fork from where it was forked
+    done = forked.run([session_page.__file__, "narrate"], cwd=project_of(worked_example), timeout=60)
     assert done.returncode == 1 and str(broken) in done.stderr and "Traceback" not in done.stderr
 
 
