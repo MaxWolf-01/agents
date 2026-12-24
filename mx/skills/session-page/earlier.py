@@ -9,7 +9,7 @@ measured in agent/prototypes/earlier-sessions-on-a-subject-found-in-a-replay/ANS
 questions run the same way and were not measured.
 
 What was found goes to the session, with the rule for what it does with it. A look that fails says nothing to anyone
-but its log. MX_EARLIER_SESSIONS=off turns every look off.
+but its log. A first message is looked at only under MX_EARLIER_SESSIONS=on; =off turns the look for permissions off too.
 
 Each look is one JSON line under LOGS, `first-messages.jsonl` or `permissions.jsonl`, and holds no text of the user's:
 - `key`: the session, or the session and its question; `at`: when it began; `cost` in USD; `secs`.

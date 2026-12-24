@@ -43,7 +43,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The project every session here works in, with a tracker of two live tickets and a done one."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("CONTAINER_HUB_SOCKET", str(tmp_path / "no-hub.sock"))
-    monkeypatch.delenv(earlier.OFF, raising=False)
+    monkeypatch.setenv(earlier.OFF, "on")
     monkeypatch.setattr(earlier, "LEFT_OUT", (tmp_path / "work",))  # /tmp, left out as well, is where the checks run
     tickets = tmp_path / "garden" / "agent" / "tickets"
     tickets.mkdir(parents=True)
@@ -242,7 +242,7 @@ def test_a_first_message_that_names_no_subject_starts_no_look(message: str, held
 
 
 @pytest.mark.parametrize(("variable", "value", "why"), [
-    ("DISPATCH_WORKLOG", "/w", "dispatched worker"), ("CLAUDE_CODE_SESSION_ATTENDED", "0", "print-mode session"), (earlier.OFF, "off", "switched off"),
+    ("DISPATCH_WORKLOG", "/w", "dispatched worker"), ("CLAUDE_CODE_SESSION_ATTENDED", "0", "print-mode session"), (earlier.OFF, "off", "switched off"), (earlier.OFF, "", "switched off"),
 ])
 def test_a_worker_a_run_nobody_attends_and_a_switched_off_look_start_none(variable: str, value: str, why: str, held, opened, monkeypatch) -> None:
     held(PUMP, "the pump rattles")
