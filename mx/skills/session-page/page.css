@@ -260,6 +260,19 @@ button.id:hover { color: var(--accent); }
 }
 .t-task[hidden] { display: none; }
 .t-label { padding: 0.2rem 0 0.15rem; }
+/* what the agent does now: the render's words between turns, log.js's while one is under way */
+.now { display: flex; align-items: baseline; gap: 0.5rem; width: 100%; margin: 0; padding: 0.35rem 0 0.2rem; border: 0; background: none; color: var(--strong); font: 500 1rem/1.35 var(--font-body); text-align: left; cursor: pointer; }
+.now:hover, .now:focus-visible { color: var(--accent); outline: none; }
+.now-says { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.now-count { flex: none; color: var(--muted); font: 400 0.75rem/1.35 var(--font-mono); }
+.now-mark { flex: none; box-sizing: border-box; width: 0.55rem; height: 0.55rem; margin: 0 0.22rem; border-radius: 50%; border: 1.5px solid var(--muted); }
+.now.needs .now-mark { border-color: var(--accent); background: var(--accent); }
+.now.runs .now-mark { border-color: var(--accent-2); }
+.live .now .now-mark { border-color: var(--accent); background: var(--accent); animation: log-pulse 1.6s ease-in-out infinite; }
+.live .now > .now-says:not(#now-line), :root:not(.live) :is(#now-line, .now-count) { display: none; }
+@media (prefers-reduced-motion: reduce) { .live .now .now-mark { animation: none; } }
+.plan-rest > summary { padding: 0.35rem 0 0.15rem; cursor: pointer; }
+.plan-rest > summary:hover { color: var(--accent); }
 .t-row { display: grid; grid-template-columns: 2.9rem minmax(0, 1fr) auto auto; align-items: start; gap: 0.5rem; min-height: 2.6rem; padding: 0.4rem 0.45rem; margin: 0 -0.45rem; border-radius: var(--radius); font-size: 0.93rem; line-height: 1.35; cursor: pointer; }
 .t-row[hidden] { display: none; }
 .t-row:hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
@@ -286,7 +299,6 @@ button.id:hover { color: var(--accent); }
 .t-row.past .t-h { grid-column: 2; -webkit-line-clamp: 2; }
 .t-row.past .t-said { grid-column: 2; min-width: 0; color: var(--muted); font-size: 0.86rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .t-row.past .t-said a { color: var(--accent); }
-.tasks.quiet .t-gap:first-child { display: none; }
 /* a question's or a to-do's card, over the page: one at a time, with the review of the batch in its place */
 .card-dialog { position: fixed; inset: 0; z-index: 8; display: grid; grid-template-columns: minmax(0, 1fr); place-items: start center; padding: 6vh 1rem 1rem; background: color-mix(in srgb, var(--strong) 35%, transparent); overflow-y: auto; }
 .card-dialog[hidden] { display: none; }

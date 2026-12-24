@@ -48,6 +48,11 @@ def live(directory: Path) -> dict | None:
     return json.loads(text.removeprefix(PREFIX))
 
 
+def begun(directory: Path) -> tuple[str, list]:
+    """What the page shows of a turn just begun: its prompt and its steps."""
+    return live(directory)["prompt"], live(directory)["steps"]
+
+
 def lines(directory: Path) -> list[tuple]:
     return [(s["verb"], s["subject"], s["output"], s["failed"], s["done"] is not None) for s in live(directory)["steps"]]
 
@@ -58,7 +63,7 @@ READ = {"file_path": "/repo/page.js"}
 
 def test_a_turns_calls_show_as_they_start_and_as_they_come_back(directory: Path, run: Callable[..., None]) -> None:
     run("UserPromptSubmit", prompt="\nfix the log\nplease")
-    assert live(directory) == {"prompt": "fix the log", "steps": []}
+    assert begun(directory) == ("fix the log", [])
     run("PreToolUse", tool_name="Bash", tool_input=BASH, tool_use_id="a")
     run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
     assert lines(directory) == [("ran", "Run the suite", "", False, False), ("read", "/repo/page.js", "", False, False)]
@@ -98,7 +103,7 @@ def test_a_prompt_after_the_turn_ended_starts_anew(directory: Path, run: Callabl
     run("PostToolBatch", tool_calls=[{"tool_name": "Read", "tool_input": READ, "tool_use_id": "b", "tool_response": "x"}])
     assert live(directory) is None, "a late result starts no turn"
     run("UserPromptSubmit", prompt="next")
-    assert live(directory) == {"prompt": "next", "steps": []}
+    assert begun(directory) == ("next", [])
 
 
 def test_a_result_before_its_calls_own_event_adds_the_call(directory: Path, run: Callable[..., None]) -> None:
@@ -123,6 +128,45 @@ def test_an_event_the_hook_has_no_step_for_leaves_the_file_as_it_was(directory: 
     assert lines(directory) == [("read", "/repo/page.js", "", False, False)]
 
 
+def test_what_was_said_to_the_turn_is_kept_and_a_new_message_drops_the_line_written_without_it(directory: Path, run: Callable[..., None]) -> None:
+    run("UserPromptSubmit", prompt="fix the log\nplease")
+    run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
+    live_hook.write(directory / LIVE, live(directory) | {"now": {"line": "Fixing the log", "asked": "2026-12-24T10:00:00+00:00"}})
+    run("PostToolBatch", tool_calls=[{"tool_name": "Read", "tool_input": READ, "tool_use_id": "b", "tool_response": "x"}])
+    assert live(directory)["now"]["line"] == "Fixing the log", "a call leaves the line standing"
+    run("UserPromptSubmit", prompt="x" * 5000)
+    run("UserPromptSubmit", prompt="<agent-message from='tests'>the suite is done</agent-message>")
+    assert "now" not in live(directory)
+    assert [(len(h["text"]), h["user"]) for h in live(directory)["heard"]][:2] == [(18, True), (2000, True)]
+    assert live(directory)["heard"][2]["user"] is False, "a subagent's report is not the user's word"
+
+
+def test_a_call_asks_for_a_now_line_at_most_once_a_minute_and_nothing_else_does(directory: Path, run: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    """the-page-says-now-and-next-and-loses-the-look-list: started by an event, a new step after the last call ended, at most one a
+    minute, across the turns too."""
+    asked: list[Path] = []
+    clock = [1_000_000.0]
+    monkeypatch.setattr(live_hook, "ask_now_line", asked.append)
+    monkeypatch.setattr(live_hook.time, "time", lambda: clock[0])
+    step = lambda name: run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id=name)
+    run("UserPromptSubmit", prompt="go")
+    assert asked == [], "a prompt is no step"
+    step("a")
+    assert asked == [directory]
+    clock[0] += 59
+    step("b")
+    live_hook.no_turn(directory)
+    step("c")
+    run("UserPromptSubmit", prompt="next")
+    step("d")
+    assert len(asked) == 1, "within the minute, and in the next turn"
+    clock[0] += 1
+    run("PostToolBatch", tool_calls=[{"tool_name": "Read", "tool_input": READ, "tool_use_id": "d", "tool_response": "x"}])
+    assert len(asked) == 1, "a result is no new step"
+    step("e")
+    assert len(asked) == 2
+
+
 @pytest.mark.parametrize("why", ["subagent", "no directory"])
 def test_calls_nobody_reads_live_are_left_alone(why: str, registry: Path, run: Callable[..., None]) -> None:
     directory = pages_directory(registry.parent, SESSION)
@@ -140,7 +184,7 @@ def test_the_hook_as_claude_code_runs_it_starts_the_file_on_a_prompt(directory: 
     hook = {"session_id": SESSION, "hook_event_name": "UserPromptSubmit", "prompt": "fix the log"}
     done = subprocess.run([sys.executable, Path(live_hook.__file__)], input=json.dumps(hook), capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
-    assert live(directory) == {"prompt": "fix the log", "steps": []}
+    assert begun(directory) == ("fix the log", [])
 
 
 if __name__ == "__main__":

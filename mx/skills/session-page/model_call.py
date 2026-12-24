@@ -10,6 +10,7 @@ MODELS = {  # by the site that asks
     "narrator": "claude-opus-5-6",
     "critic": "claude-opus-5-6",
     "critic-report": "claude-opus-5-6",
+    "now-line": "claude-haiku-5-5",
 }
 GRACE_S = 5  # for model-runs to end the call at its limit and write its line
 

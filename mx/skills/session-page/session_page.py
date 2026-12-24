@@ -2132,11 +2132,42 @@ STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "
               "next": "Next\nNothing needed from you yet.", "done": "Landed\nMerged or shipped, at the time under it."}
 
 
+NEXT = 3  # the steps to come that the column shows before the rest is asked for
+
+
+def label(text: str) -> str:
+    return f'<div class="t-label v-meta">{text}</div>'
+
+
+def now_row(plan: tuple[PlanStep, ...], count: int) -> str:
+    """What the agent is doing, in a line that opens its log. The render says what holds between turns: that `count`
+    items wait on the user, what runs in the background, or that nothing does. While a turn is under way log.js puts
+    the turn's own line in its place."""
+    background = [step for step in walk(plan) if step.jobs and step.state != "done"]
+    runs = strip_links(inline(background[0].text)) + (f" and {len(background) - 1} more" if len(background) > 1 else "") if background else ""
+    if count:
+        state, says = "needs", "Waiting on you" + (f". In the background: {runs}" if runs else "")
+    else:
+        state, says = ("runs", f"In the background: {runs}") if runs else ("idle", "Waiting for your next message")
+    return (f'<button type="button" class="now {state}" id="now"{tip("Open the log" + chr(10) + "What the agent did, step by step.")}>'
+            f'<span class="now-mark" aria-hidden="true"></span><span class="now-says">{says}</span>'
+            '<span class="now-says" id="now-line"></span><span class="now-count" id="now-count"></span></button>')
+
+
+def next_steps(coming: list[str], under_way: list[str]) -> str:
+    """The plan's steps to come, the first NEXT of them shown, the others and those under way folded."""
+    rest = coming[NEXT:]
+    says = " · ".join([f"{len(rest)} more"] * bool(rest) + [f"{len(under_way)} under way"] * bool(under_way))
+    folded = (f'<details class="plan-rest"><summary class="v-meta">{says}</summary>{"".join(rest)}'
+              + ('<div class="t-gap"></div>' if rest and under_way else "") + "".join(under_way) + "</details>") if says else ""
+    return (f'<div class="t-gap"></div>{label("next")}' if coming else "") + "".join(coming[:NEXT]) + folded
+
+
 def tasks_column(v: View) -> str:
-    """The tasks, in the order the user should look at them: what needs them, each call and to-do
-    under the plan step it holds up, those no step names first; what is in flight; what comes next;
-    what has landed, newest first; what was answered, folded. The plan's steps are drawn as the plan
-    nests them, a step the user holds up at the top level. Every item's card waits in the page's dialog (`card_dialog`)."""
+    """The tasks, in the order the user should look at them: what the agent is doing now (`now_row`);
+    the plan's next steps (`next_steps`); what needs the user, each call and to-do under the plan step
+    it holds up, those no step names first; what has landed, newest first; what was answered, folded.
+    The plan's steps are drawn as the plan nests them, a step the user holds up at the top level. Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
     named = {tag for step in walk(v.session.plan) if step.state != "done" for tag in step.waits}
     sections: dict[str, list[str]] = {"needs": [row for handle, row in open_rows.items() if handle not in named], "doing": [], "next": []}
@@ -2157,22 +2188,13 @@ def tasks_column(v: View) -> str:
     for step in v.session.plan:
         visit(step, None, -1)
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
-    # the turn under way's newest steps, which log.js draws from the live hook's file while there is one
-    working = ('<button type="button" class="live-log" id="working" hidden>'
-               '<span class="live-head"><span class="pulse" aria-hidden="true"></span><span class="live-name">live</span>'
-               '<span class="live-count"></span></span><span class="live-steps"></span>'
-               '<span class="live-all">open the log</span></button>')
-    label = lambda text: f'<div class="t-label v-meta">{text}</div>'
-    plan = sections["doing"] + sections["next"]
-    body = ((label("waiting on you") + "".join(sections["needs"]) if sections["needs"] else "")
-            + f'<div class="t-gap"></div>{working}'
-            + (label("the agent's plan") + "".join(sections["doing"])
-               + ('<div class="t-gap"></div>' if sections["doing"] and sections["next"] else "") + "".join(sections["next"]) if plan else "")
+    count = len(v.waiting) + len(v.todos)
+    body = (label("now") + now_row(v.session.plan, count) + next_steps(sections["next"], sections["doing"])
+            + (f'<div class="t-gap"></div>{label("waiting on you")}{"".join(sections["needs"])}' if sections["needs"] else "")
             + (f'<div class="t-gap"></div>{label("landed")}{"".join(step_row(s, 0) for s in landed)}' if landed else "")
             + answered_list(v.session))
-    count = len(v.waiting) + len(v.todos)
     return f"""
-    <section class="tasks{'' if count else ' quiet'}" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
+    <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
       <div class="t-head"><h2 class="t-title" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
       <div class="t-list">{body}</div>
     </section>"""

@@ -1174,15 +1174,42 @@ def test_every_icon_in_the_tasks_says_what_it_is_in_the_styled_tooltip(tmp_path:
 
 
 def test_the_tasks_read_in_the_order_the_user_should_look(tmp_path: Path) -> None:
-    """what-waits-on-you-rethought: top to bottom, what needs the user (a call no step names first,
-    then the step a call holds up with it under it), what is in flight, what comes next. A step whose going done will answer a call (`settles`) holds nothing up: it
+    """the-page-says-now-and-next-and-loses-the-look-list: top to bottom, what the agent does now, what comes next with what is in
+    flight folded under it, then what needs the user (a call no step names first, then the step a call
+    holds up with it under it). A step whose going done will answer a call (`settles`) holds nothing up: it
     stays in flight, and the call waits at the top as one no step names."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("next Post the message\ndoing Rebase the stack | settles Q1\nwait Ask about it | waits A3\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ('data-handle="Q1"', "Ask about it", 'data-handle="A3"', "Rebase the stack",
-                                            "Post the message")]
+    order = [tasks.index(mark) for mark in (">now<", "Waiting on you", ">next<", "Post the message", "1 under way", "Rebase the stack",
+                                            ">waiting on you<", 'data-handle="Q1"', "Ask about it", 'data-handle="A3"')]
     assert order == sorted(order), order
+
+
+def test_three_next_steps_show_in_the_plans_order_and_the_rest_one_click_away(tmp_path: Path) -> None:
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    (directory / "plan").write_text("doing Zero\n  next One\nnext Two\ndone Gone\nnext Three\nnext Four\nnext Five\n")
+    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
+    shown, folded = tasks[tasks.index(">next<"):tasks.index("</details>")].split('<details class="plan-rest">')
+    assert re.findall("One|Two|Three|Four|Five|Zero", text_of(shown)) == ["One", "Two", "Three"]
+    assert text_of(folded) == "2 more · 1 under way Four Five Zero"
+    (directory / "plan").write_text("next One\n")
+    tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
+    assert "One" in tasks and "plan-rest" not in tasks
+
+
+@pytest.mark.parametrize("asks, plan, says", [
+    (True, "", "Waiting on you"),
+    (True, "doing Lint | job a subagent\n", "Waiting on you. In the background: Lint"),
+    (False, "doing Lint the `repo` | job a subagent\nnext Measure | job the nightly timer\n", "In the background: Lint the repo and 1 more"),
+    (False, "doing Lint\ndone Old | job a subagent\n", "Waiting for your next message"),
+])
+def test_between_turns_the_now_line_says_what_the_page_waits_on(tmp_path: Path, asks: bool, plan: str, says: str) -> None:
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    (directory / "plan").write_text(plan)
+    if not asks:
+        write_transcript(transcript, ["Lint the repo", "Reword the message", "Q1: a\nA3: done"])
+    assert text_of(elements(render_session(directory, transcript, now=NOW), "now")["now"]) == says
 
 
 def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
@@ -1192,7 +1219,7 @@ def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
     (directory / "plan").write_text("done Read the hook\ndone Merge the board fix | landed 2026-12-21 09:12\n"
                                     "doing Lint | landed 2026-12-20 08:00\n  done Release mx | landed 2026-12-22 14:05 | see agent/show/lint/texts.html\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ("waiting on you", 'data-handle="Q1"', "Lint<", ">landed<", "Release mx",
+    order = [tasks.index(mark) for mark in ("Lint<", ">waiting on you<", 'data-handle="Q1"', ">landed<", "Release mx",
                                             "2026-12-22 14:05", "Merge the board fix", "2026-12-21 09:12")]
     assert order == sorted(order), order
     assert "agent/show/lint/texts.html" in tasks[tasks.index("Release mx"):tasks.index("Merge the board fix")]

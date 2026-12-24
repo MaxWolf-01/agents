@@ -64,7 +64,7 @@ superseded:
 
 ## The plan
 
-The session keeps its plan in `plan`, in the directory `session-page` prints: its steps, one line each, which the page's tasks draw in the order the user should look at them. Write it once the work has more than one step, and update it when a step starts, ends or comes to wait on a question.
+The session keeps its plan in `plan`, in the directory `session-page` prints: its steps, one line each, which the page's tasks draw in the order the user should look at them. Write it once the work has more than one step, and update it when a step starts, ends or comes to wait on a question. The first three `next` lines, in the file's order, stand near the top of the page as what comes next, so each says what it brings to a reader who saw none of the work.
 
 ```
 wait  Prototype the new top of the session page | waits Q12 Q13 | see agent/show/top/index.html

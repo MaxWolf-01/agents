@@ -1,8 +1,8 @@
 // The tool-call log: a drawer over the right side, the tasks and the timeline both, showing what the
 // focused turn did (page.js marks that turn's block .cur); with none focused, the turn under way's,
 // else the newest turn's; k on the newest turn goes on to the turn under way. The bar's control or l
-// opens and closes it, and Esc closes it. While a turn is under way, the tasks show its newest steps
-// (#working), and a click on them opens the log on that turn. O opens or closes all its steps. Tab, or a click on a step, hands
+// opens and closes it, and Esc closes it. While a turn is under way, the top of the tasks says what the
+// agent is doing (#now), and a click there opens the log on that turn. O opens or closes all its steps. Tab, or a click on a step, hands
 // the keys to the open log: j and k walk its steps, o and Enter open one, and Tab hands the keys
 // back to the turns. The steps live beside the
 // page in tool-calls.js, which the first opening loads, with the highlighter; until then the page
@@ -18,7 +18,10 @@
   const CUT = 1500  // the characters of a request or a result a step shows until "show all"
   const POLL = 2000  // ms between two loads of the turn under way's calls
   const IDLE = 10000  // ms between two loads while no turn is under way, which nothing else tells the page has begun
-  const NEWEST = 4  // the steps of the turn under way the tasks show
+  // How long the now line's model may trail the turn: past STANDS after the first step it did not see, its line is an
+  // old one. Past QUIET with no step, or LONGEST with one still running, the turn may be over with no hook to say so.
+  const STANDS = 2 * 60e3, QUIET = 3 * 60e3, LONGEST = 10 * 60e3
+  const WORDS = 12  // the now line's longest
 
   const ICON = {
     command: '<path d="M4 17l6-5-6-5M12 19h8"/>',
@@ -264,23 +267,40 @@
   // a click anywhere else hands the keys back to the turns
   document.addEventListener("mousedown", (e) => { if (keyed && !panel.contains(e.target)) steer(false) })
 
-  // ---- the turn under way's newest steps, in the tasks
-  const working = document.getElementById("working")
-  const brief = (s) => `<span class="live-step${s.done ? "" : " now"}">${kind(s)}` + (s.kind === "thinking"
-    ? `<span class="subject thought">${esc(s.output)}</span>`
-    : `<span class="subject">${esc(s.subject)}</span>${s.done ? `<span class="took">${took(secs(s.at, s.done))}</span>` : running(s)}`) + "</span>"
-  function drawNewest() {
+  // ---- what the agent does now, at the top of the tasks: the model's line (now_line.py) while it is a current one,
+  // else the newest step in the words the log has for it
+
+  const nowRow = document.getElementById("now"), nowLine = document.getElementById("now-line"), nowCount = document.getElementById("now-count")
+  const cut = (text) => { const words = text.split(/\s+/).filter(Boolean); return words.slice(0, WORDS).join(" ") + (words.length > WORDS ? "…" : "") }
+  const gistOf = (s) => {
+    if (s.kind === "thinking") return "Thinking"
+    if (s.kind === "command") return s.subject
+    const subject = /^\S*\/\S+$/.test(s.subject) ? s.subject.split("/").pop() : s.subject
+    return `${s.verb[0].toUpperCase()}${s.verb.slice(1)} ${subject}`
+  }
+  function nowSays(live, now) {
+    const steps = live.steps, last = steps.at(-1), running = steps.findLast((s) => !s.done && s.kind !== "thinking")
+    const events = [...(live.heard || []).map((h) => h.at), ...steps.flatMap((s) => [s.at, s.done])].filter(Boolean).map((at) => Date.parse(at))
+    const quiet = events.length ? now - Math.max(...events) : 0, minutes = `${Math.floor(quiet / 60e3)}m`
+    if (running && quiet > LONGEST) return `Running for ${minutes}: ${gistOf(running)}`
+    if (!running && quiet > QUIET) return `Nothing for ${minutes}${last ? `, last: ${gistOf(last)}` : ""}`
+    if (live.now) {
+      const unseen = steps.find((s) => Date.parse(s.at) > Date.parse(live.now.asked))
+      if (!unseen || now - Date.parse(unseen.at) < STANDS) return live.now.line
+    }
+    return last ? gistOf(last) : "Taking up your message"
+  }
+  function drawNow() {
     const live = window.liveCalls
-    working.hidden = !live
     if (!live) return
-    const n = live.steps.length
-    working.querySelector(".live-count").textContent = `${n} step${n === 1 ? "" : "s"}`
-    working.querySelector(".live-steps").innerHTML = n ? live.steps.slice(-NEWEST).map(brief).reverse().join("") : '<span class="live-none">no tool calls yet</span>'
+    const says = cut(nowSays(live, Date.now())), n = live.steps.length, count = n ? `${n} step${n === 1 ? "" : "s"}` : ""
+    if (nowLine.textContent !== says) nowLine.textContent = says
+    if (nowCount.textContent !== count) nowCount.textContent = count
   }
 
   // The page is a file the hub reloads as each turn renders, so nothing tells it a turn began: while it
-  // is in view, it loads the turn under way's calls again. What changed is drawn again, the
-  // tasks' steps and the open log's; where nothing did, the running calls' times move on.
+  // is in view, it loads the turn under way's calls again. The open log is drawn again
+  // where they changed; where they did not, its running calls' times move on. The now line ages with the clock.
   // A hub tab keeps the session page of each unit it is not showing in a frame it hides, whose document
   // still counts as shown and hears nothing when the tab shows it again: a hidden frame only looks every
   // POLL whether it is shown, and stands still meanwhile.
@@ -297,7 +317,7 @@
     await loadLive()
     root.classList.toggle("live", !!window.liveCalls)
     const live = JSON.stringify(window.liveCalls ?? null)
-    if (live !== liveWas && working) drawNewest()
+    if (nowRow) drawNow()
     if (isOpen() && ready && (live !== liveWas || target() !== shownFor)) draw()
     else document.querySelectorAll(".took.running").forEach((el) => (el.textContent = `${took(secs(el.dataset.at, new Date().toISOString()))}…`))
     liveWas = live
@@ -314,7 +334,7 @@
     panel.classList.add("open")
   }
   toggleButton.addEventListener("click", () => toggle())
-  working?.addEventListener("click", () => { toLive = true; isOpen() ? draw() : toggle(true) })
+  nowRow?.addEventListener("click", () => { toLive = true; isOpen() ? draw() : toggle(true) })
   poll()
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll() })
   document.addEventListener("keydown", (e) => {
