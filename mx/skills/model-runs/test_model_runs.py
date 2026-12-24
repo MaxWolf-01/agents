@@ -20,7 +20,8 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -870,6 +871,8 @@ def test_a_gated_run_reads_anything_and_writes_only_under_its_directory(tmp_path
                ("write_file", "x"), ("search_web", "x"), ("invoke_subagent", "x")]
     _, answers = gated(tmp_path, *((name, {"Path": path}) for name, path in allowed + refused))
     assert [a["decision"] for a in answers] == ["allow"] * len(allowed) + ["deny"] * len(refused)
+    argv = (tmp_path / "argv").read_text().split("\n")
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"permissions": {"allow": [f"write_file({report})"]}}
 
 
 def test_a_gated_run_runs_the_listed_commands_and_no_other(tmp_path: Path) -> None:
@@ -930,11 +933,18 @@ def signed_in() -> dict[str, str]:
     return env
 
 
+@pytest.fixture
+def hidden_in_home() -> Iterator[Path]:
+    with tempfile.TemporaryDirectory(prefix=".model-runs-check-", dir=Path.home()) as where:
+        yield Path(where)
+
+
 @pytest.mark.full_path
-def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hooks(tmp_path: Path, signed_in: dict[str, str]) -> None:
+def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hooks(tmp_path: Path, hidden_in_home: Path, signed_in: dict[str, str]) -> None:
     """agy starts in an empty directory, so `git log` finds the tree only where agy ran the gate and took its
-    rewritten command. A prompt that asks for refused calls is no test: Gemini's content filter stops most such runs."""
-    tree, report = tmp_path / "tree", tmp_path / "report"
+    rewritten command. A prompt that asks for refused calls is no test: Gemini's content filter stops most such runs.
+    The report goes under a hidden directory of the home, as a review's does: agy lets a run write anywhere in /tmp unasked."""
+    tree, report = tmp_path / "tree", hidden_in_home / "report"
     (tree / ".agents").mkdir(parents=True)
     report.mkdir()
     (tree / ".agents/hooks.json").write_text(json.dumps({"own": {"PreToolUse": [{"matcher": "*", "hooks": [
