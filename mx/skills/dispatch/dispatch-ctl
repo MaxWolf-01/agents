@@ -13,8 +13,9 @@
 #                 among its user's workers. A --repo sits at <place> inside
 #                 the worktree, or beside it as <name>-<slug> when <place> is
 #                 empty. Exit 1: no mx plugin here, the setup failed (its tail
-#                 printed), the run still runs, or a listed repo this spawn
-#                 drops carries work; 3: every slot held (`host-slots`).
+#                 printed), the run still runs, a listed repo this spawn
+#                 drops carries work, or another session has the name;
+#                 3: every slot held (`host-slots`).
 # wait <slug> [--stall SECS] [--deadline SECS]
 #                 prints the run's probe line once it ends. Exit 0 exited, 1
 #                 gone, 2 worklog silent for --stall, 5 --deadline passed; the
@@ -31,7 +32,7 @@
 # log <slug> [lines]
 #                 the status line and the worklog's last lines, default 20.
 # cleanup <slug> [--force]
-#                 kills the pane and the worker's `job`s, removes the ticket's
+#                 kills its session and the worker's `job`s, removes the ticket's
 #                 worktrees and bare-repo branches, forgets the run. Exit 1,
 #                 nothing touched: the worktree holds a repo no spawn cut or
 #                 an uncommitted change; --force deletes them.
@@ -99,6 +100,8 @@ names() {
     repos_record=$here/repos-$slug
     # What `deletable` found right after the setup (`foreign`).
     set_up_record=$here/set-up-$slug
+    # The tmux session a spawn made: its pane, then what `session_place` prints.
+    session_record=$here/session-$slug
     # Staged by `dispatch` each round: the message, and the context the worker reads as $DISPATCH_CONTEXT.
     prompt=$here/prompt-$slug.md
     context=$here/context-$slug.md
@@ -132,6 +135,25 @@ state_line() { # <name> <run> <runner>
         gone)    echo "$1 gone  run=$2  (runner dead without a status file)" ;;
     esac
 }
+
+# A tmux format that tells one session from every other of its name, on any server: a server started again on the
+# same socket counts its sessions from 0 again.
+session_place='#{pid} #{start_time} #{session_id} #{socket_path}'
+
+# Sets `own_pane`, `own_session` and `own_socket` from the session record; fails where that session is not up.
+find_session() {
+    local place=
+    [ -f "$session_record" ] || return 1
+    read -r own_pane place < "$session_record"
+    # Empty where tmux made no session, as is its answer about none.
+    [ -n "$place" ] || return 1
+    read -r _ _ own_session own_socket <<< "$place"
+    [ "$(tmux -S "$own_socket" display-message -p -t "$own_session:" "$session_place" 2> /dev/null)" = "$place" ]
+}
+
+# Whether a session of the worker's name is up on the caller's server. `=` makes tmux match the name exactly, never
+# another worker's by prefix; the trailing `:` keeps a `.` in it from being read as a window separator.
+name_taken() { tmux has-session -t "=$name:" 2> /dev/null; }
 
 # Loads <harness>'s side of a worker, the harness_* functions `<harness>_worker.sh` defines in its adapter.
 load_worker() { # <harness>
@@ -319,6 +341,9 @@ spawn() {
     if [ -n "$run_id" ] && [ "$(run_state "$run_id" "$run_runner")" = running ]; then
         die "$name is still running run=$run_id; a line typed into its pane now would launch a second worker when it exits"
     fi
+    if ! find_session && name_taken; then
+        die "a tmux session named $name is up, and $here has no record of a spawn making it; once nothing in it is needed, close or rename it, then spawn or resume again"
+    fi
     take_slot
     # Before the checkout, so a host with no mx fails with nothing to unwind.
     find_plugin
@@ -340,18 +365,20 @@ spawn() {
     while [ -e "$here/$run_id.log" ] || [ -e "$here/$run_id.status" ]; do run_id=$name-$((${run_id##*-} + 1)); done
 
     # A shell the runner is typed into, so the session outlives the worker and keeps its scrollback.
-    tmux has-session -t "=$name:" 2>/dev/null || run tmux new-session -d -s "$name" -c "$worktree"
-    # The pane has the tmux server's environment, not ours, so what the worker needs goes on the
-    # line. `=` makes tmux match the session name exactly, never another worker's by prefix; the
-    # trailing `:` keeps a `.` in the name from being read as a window separator.
-    run tmux send-keys -t "=$name:" -l "${own_env:+$own_env }DISPATCH_HARNESS=$harness DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context bash $runner $prompt $slug $model $run_id $session_id"
-    run tmux send-keys -t "=$name:" Enter
+    if ! find_session; then
+        run tmux new-session -d -s "$name" -c "$worktree" -P -F "#{pane_id} $session_place" > "$session_record" && find_session ||
+            die "could not start the tmux session $name"
+    fi
+    # The pane has the tmux server's environment, not ours, so what the worker needs goes on the line.
+    run tmux -S "$own_socket" send-keys -t "$own_pane" -l "${own_env:+$own_env }DISPATCH_HARNESS=$harness DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context bash $runner $prompt $slug $model $run_id $session_id" &&
+        run tmux -S "$own_socket" send-keys -t "$own_pane" Enter ||
+        die "could not type into the pane the spawn made in $name; where that pane is closed, close the session, then spawn or resume again"
 
     # The runner signals the channel named by its run id once its log is there; no log means the
     # typed line never ran. A runner that writes the log and never signals costs the whole deadline.
-    timeout 15 tmux wait-for "$run_id"
+    timeout 15 tmux -S "$own_socket" wait-for "$run_id"
     if [ ! -f "$here/$run_id.log" ]; then
-        tmux capture-pane -p -J -t "=$name:" -S -15 >&2
+        tmux -S "$own_socket" capture-pane -p -J -t "$own_pane" -S -15 >&2
         die "no $here/$run_id.log after 15s; the pane's last lines are above"
     fi
 
@@ -528,11 +555,14 @@ cleanup() {
 $held
 move each out of the worktree, or commit it and \`dispatch fetch $slug\`, then clean up again; \`dispatch ctl cleanup $slug --force\` deletes them all"
     fi
-    if tmux has-session -t "=$name:" 2>/dev/null; then
-        run tmux kill-session -t "=$name:"
+    if find_session; then
+        run tmux -S "$own_socket" kill-session -t "$own_session"
+    elif name_taken; then
+        echo "a tmux session named $name is up, and $here has no record of a spawn making it, so it stays" >&2
     else
         echo "no session $name" >&2
     fi
+    rm -f "$session_record"
     if [ -f "$manifest" ]; then
         awk -F'\t' -v n="$name" '$1 == n { print $2 }' "$manifest" | while read -r run_id; do
             stop_scopes "$run_id"
