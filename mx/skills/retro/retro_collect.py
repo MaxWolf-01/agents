@@ -187,7 +187,7 @@ def repo_names(repos: list[Path]) -> list[str]:
 def merges(repos: list[Path], since: datetime, trunks: dict[Path, str]) -> int:
     """How many merges the repos' trunks took since `since`. A repo's trunk is the branch `trunks`
     names for it, else the one its origin/HEAD names, else main or master."""
-    return sum(merges_into_trunk(tracker.git_at(repo), trunks.get(repo.resolve()) or tracker.origin_head(repo), since) for repo in repos)
+    return sum(merges_into_trunk(tracker.git_at(repo), trunks.get(repo.resolve()) or tracker.git_at(repo).origin_head(), since) for repo in repos)
 
 
 def merges_into_trunk(repo: Repo, trunk: str | None, since: datetime) -> int:

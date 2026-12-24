@@ -53,11 +53,12 @@ def repos(draw: st.DrawFn) -> tuple[InMemory, Asked]:
     shas = [repo.commit("twin", at=at) for at in (twins() if draw(st.booleans()) else ())]
     for _ in range(draw(st.integers(3, 8))):
         parents = draw(st.lists(st.sampled_from(shas), min_size=draw(st.sampled_from([0, 1, 1, 2])), max_size=3, unique=True)) if len(shas) > 1 else shas[:]
-        files = draw(st.dictionaries(st.sampled_from(["lamp", "src.txt", "src/lamp", "src/deep/lamp"]), st.sampled_from(["warm\n", "cool\n"]), max_size=2))
+        files = draw(st.dictionaries(st.sampled_from(["lamp", "src.txt", "src/lamp", "src/deep/lamp"]), st.sampled_from(["warm\n", "cool\n", None]), max_size=2))
         shas.append(repo.commit(draw(st.sampled_from(SUBJECTS)), *parents, files=files, at=draw(st.integers(0, 9)), authored=draw(st.integers(0, 9)),
                                 tickets=draw(st.lists(st.sampled_from(["lamp", "one-flow"]), max_size=2))))
     repo.tips = draw(st.dictionaries(st.sampled_from(REFS), st.sampled_from(shas), max_size=5))
     repo.head = draw(st.sampled_from(["main", "ticket/lamp", shas[-1]]))
+    repo.trunk = None if "refs/remotes/origin/HEAD" in repo.tips else draw(st.sampled_from([None, "main"]))
     return repo, draw(st.lists(st.tuples(*[st.sampled_from([*NAMED, *shas])] * 3), min_size=2, max_size=2))
 
 
@@ -86,6 +87,17 @@ def shared_prefix() -> tuple[InMemory, Asked]:
     return repo, []
 
 
+def taken_out() -> tuple[InMemory, Asked]:
+    """`lamp` leaves on one side of a merge, tagged `v1`, and comes back after it; `ticket/lamp` keeps it."""
+    repo = InMemory()
+    first = repo.commit("first", files={"lamp": "warm\n"})
+    gone, beside = repo.commit("out", first, files={"lamp": None}, at=1), repo.commit("beside", first, files={"src.txt": "lit\n"}, at=2)
+    merge = repo.commit("merge", gone, beside, files={"src.txt": "lit\n"}, at=3)
+    repo.tips = {"refs/heads/main": repo.commit("back", merge, files={"lamp": "cool\n"}, at=4),
+                 "refs/heads/ticket/lamp": beside, "refs/tags/v1": gone}
+    return repo, [("refs/heads/main", "v1", "v1"), ("v1", "refs/heads/main", "v1"), ("refs/heads/ticket/lamp", "v1", "v1")]
+
+
 @functools.cache  # each example's repo stands still
 def said(at: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(at), *args], capture_output=True, text=True)
@@ -101,6 +113,7 @@ def named_by_git(at: Path, names: list[str]) -> dict[str, str | None]:
 @given(drawn=repos())
 @example(drawn=criss_cross())
 @example(drawn=shared_prefix())
+@example(drawn=taken_out())
 @settings(max_examples=15, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
 def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathFactory, drawn: tuple[InMemory, Asked]) -> None:
     repo, questions = drawn
@@ -108,6 +121,7 @@ def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathF
     whole = Git(at)
     assert whole.refs() == repo.refs()
     assert whole.origin_url() == repo.origin_url()
+    assert whole.origin_head() == repo.origin_head()
     assert dict(whole.commits(*repo.graph)) == repo.graph
     assert dict(whole.messages(repo.graph)) == repo.said
 
@@ -134,6 +148,12 @@ def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathF
         merged = said(at, "log", "--first-parent", "--merges", "--format=%P", of(one)).stdout.splitlines()
         assert [" ".join(merge.parents) for merge in history.merges(git, one)] == merged
         assert history.merges(git, one) == history.merges(repo, one)
+        for path in ("lamp", "src/lamp"):
+            assert git.text(of(one), path) == repo.text(of(one), path)
+            for removed in (False, True):
+                assert git.wrote(of(one), path, removed) == repo.wrote(of(one), path, removed), (one, path, removed)
+        if "gone" not in (of(one), of(other)):
+            assert git.changed(of(one), of(other), "src") == repo.changed(of(one), of(other), "src")
 
 
 def unpicked_by_git(at: Path, upstream: str, head: str) -> bool:
