@@ -1,3 +1,9 @@
+## 1.1.1
+
+- The bare Antigravity check asks for facts, not for its instructions
+  Gemini sometimes declines to quote its instructions, which failed the check at random and stopped a release.
+- What a new session is told of earlier ones
+
 ## 1.1.0
 
 - mx runs on Google's Antigravity CLI beside Claude Code
