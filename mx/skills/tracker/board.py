@@ -77,7 +77,7 @@ import time
 import urllib.parse
 from collections import Counter
 from itertools import takewhile
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, NoReturn
@@ -251,6 +251,9 @@ class Reading:
     log: str  # the project's last commits
     gh: github.Answer = github.NOTHING
     briefing: "briefing.Briefing | None" = None
+    at: datetime.datetime = datetime.datetime.min  # when it was read
+    transcripts: bool = True  # whether this account has any session's here
+    no_model: str = ""  # why this machine has no model to write a briefing, where it has none
 
 
 def read(root: Path, repo: Path, out: Path) -> Reading:
@@ -265,7 +268,8 @@ def read(root: Path, repo: Path, out: Path) -> Reading:
     log = git_log(code)
     out.parent.mkdir(parents=True, exist_ok=True)
     gh = github.resolve(gh_shown(tickets), github.cache_path(out))
-    return Reading(code.name, tickets, log, gh, briefing.Briefing.read(briefing.cache_path(out)))
+    said = briefing.Briefing.read(briefing.cache_path(out))
+    return Reading(code.name, tickets, log, gh, said, datetime.datetime.now(), bool(recorded_here()), "" if said else briefing.missing())
 
 
 def statuses(tickets: list["Ticket"]) -> tuple[tuple[str, str], ...]:
@@ -802,11 +806,11 @@ def href(target: Path, here: Path) -> str:
     return urllib.parse.quote(os.path.relpath(target.resolve(), here.resolve()))
 
 
-def review_page(root: Path, slug: str, here: Path) -> str | None:
+def review_page(root: Path, slug: str, files: Collection[Path], here: Path) -> str | None:
     """The link to a ticket's review page, `agent/diffviews/<slug>.html` beside the tracker, where
     one has been rendered."""
     page = root.parent / "diffviews" / f"{slug}.html"
-    return href(page, here) if page.is_file() else None
+    return href(page, here) if page in files else None
 
 
 @dataclass
@@ -839,28 +843,35 @@ class Ticket:
     retired: tuple[str, ...] = ()  # the blockers retired since the edge was written, which have no row
 
 
+@dataclass(frozen=True)
+class Beside:
+    """What a render reads beside the ticket files."""
+
+    worked: Mapping[str, Sequence["Session"]] = field(default_factory=dict)  # the sessions that committed on each ticket, by its slug
+    files: Mapping[Path, bool] = field(default_factory=dict)  # each review page and each file in a show directory, with whether it runs
+
+
 def load_tickets(root: Path, repo: Path | None, here: Path) -> list[Ticket]:
-    """Every ticket the board shows, read through the one parser of a ticket file.
+    """Every ticket the board shows, as the tracker and what stands beside it are now. `here` is the
+    directory the page is written in, which every link on it is relative to."""
+    read = tracker.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
+    beside = [root.parent / name for name in ("diffviews", "show")]
+    files = {f: runs(f) for directory in beside if directory.is_dir() for f in directory.rglob("*") if f.is_file()}
+    return tickets_of(read, Beside({one.slug: ticket_sessions(one.path, repo) for one in read.tickets.values()}, files), here)
+
+
+def tickets_of(read: "tracker.Tracker", beside: Beside, here: Path) -> list[Ticket]:
+    """Every ticket the board shows, read through the one parser of a ticket file; refused where a
+    file is one no reader can read, with its own file and line.
 
     One directory holds them all: ticket files are written and committed in the tracker's own
-    checkout, claims and review flips included, so nothing of a build in flight is anywhere else.
-    `here` is the directory the page is written in, which every link on it is relative to.
-    """
-    read = parsed(root)
+    checkout, claims and review flips included, so nothing of a build in flight is anywhere else."""
+    tracker.refuse([refusal for one in read.tickets.values() for refusal in tracker.refusals_of(one, read)])
     under = folded(read)
-    tickets = [shown(one, read, repo, here, under.get(one.slug)) for one in read.tickets.values()]
+    tickets = [shown(one, read, beside, here, under.get(one.slug)) for one in read.tickets.values()]
     ids = [slug_id(one.slug) for one in tickets]
     assert len(ids) == len(set(ids)), f"slugs collide as mermaid ids: {sorted(ids)}"
     return sorted(tickets, key=lambda one: one.slug)
-
-
-def parsed(root: Path) -> "tracker.Tracker":
-    """One tracker root as the tracker command reads it, its tickets by slug; a root that does not
-    exist is a tracker with none. A file no reader can read is refused there, with its own file and
-    line."""
-    read = tracker.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
-    tracker.refuse([refusal for one in read.tickets.values() for refusal in tracker.refusals_of(one, read)])
-    return read
 
 
 def folded(read: "tracker.Tracker") -> dict[str, str]:
@@ -888,7 +899,7 @@ def tree_of(slug: str, tickets: dict[str, "tracker.Ticket"]) -> str:
 
 
 def shown(
-    read: "tracker.Ticket", whole: "tracker.Tracker", repo: Path | None, here: Path,
+    read: "tracker.Ticket", whole: "tracker.Tracker", beside: Beside, here: Path,
     under: str | None,
 ) -> Ticket:
     """One ticket as the board shows it: what its file says, plus the status derived from what it
@@ -904,7 +915,6 @@ def shown(
     status = read.status
     if status == "open" and any(state != "done" and ref not in freed for ref, state in blocked_by):
         status = "blocked"
-    worked = ticket_sessions(read.path, repo)
     return Ticket(
         slug=read.slug,
         title=read.title or read.slug.replace("-", " "),
@@ -915,8 +925,8 @@ def shown(
         blocked_by=blocked_by,
         freed=freed,
         gh=[str(ref) for ref in read.meta.get("gh") or []],
-        blocks=ticket_blocks(read, read.questions, path=read.path, status=status, worked=worked, here=here),
-        diffview=review_page(whole.root, read.slug, here),
+        blocks=ticket_blocks(read, read.questions, path=read.path, status=status, beside=beside, here=here),
+        diffview=review_page(whole.root, read.slug, beside.files, here),
         path=read.path,
         priority=read.meta.get("priority"),
         size=read.meta.get("size"),
@@ -1069,6 +1079,7 @@ class Session:
     id: str
     title: str  # the one its base harness keeps for it, else its id
     cwd: str  # the working directory its transcript records
+    there: bool  # whether that directory still is
     first: str  # when it first committed on the ticket
     last: str
     page: Path | None  # its session page, where one has been rendered
@@ -1082,7 +1093,7 @@ class Session:
         session is still there: its command finds it from wherever it is run, so what the
         vanished directory costs is the `cd`, not the resume.
         """
-        if not self.cwd or not Path(self.cwd).is_dir():
+        if not self.there:
             return self.command
         return f"cd {shlex.quote(self.cwd)} && {self.command}"
 
@@ -1100,7 +1111,8 @@ def ticket_sessions(path: Path, repo: Path | None) -> list[Session]:
             # a session resumed in another directory writes a second transcript
             recorded = max(written, key=lambda s: s.transcript.stat().st_mtime)
             title, cwds = told(recorded.transcript, recorded.transcript.stat().st_size)
-            found.append(Session(sid, title or sid, cwds[0] if cwds else "", first, last, page_of(recorded, cwds, path), recorded.resume))
+            cwd = cwds[0] if cwds else ""
+            found.append(Session(sid, title or sid, cwd, bool(cwd) and Path(cwd).is_dir(), first, last, page_of(recorded, cwds, path), recorded.resume))
     return found
 
 
@@ -1130,8 +1142,13 @@ SESSION_LOG = f"--format=%x1e%as %(trailers:key={SESSION_TRAILER},valueonly,sepa
 
 @functools.cache
 def session_log(repo: Path) -> dict[str, dict[str, tuple[str, str]]]:
+    # a commit's own account of which session made it, written by the prepare-commit-msg hook
+    return sessions_by_file(git(repo, "log", "--all", "--reverse", "--name-status", "-M", SESSION_LOG))
+
+
+def sessions_by_file(log: str) -> dict[str, dict[str, tuple[str, str]]]:
     """Which sessions changed which file, and the dates of each session's first and last commit on
-    it, oldest session first: one pass over every branch of the repo.
+    it, oldest session first: one pass over `log`, every branch's commits as SESSION_LOG writes them.
 
     A file that moved is one file: git records the move, so the sessions under its old path are
     carried to the new one as the walk reaches the commit that moved it, through a chain of moves
@@ -1152,9 +1169,7 @@ def session_log(repo: Path) -> dict[str, dict[str, tuple[str, str]]]:
     """
     changed: dict[str, dict[str, tuple[str, str]]] = {}
     vacated: set[str] = set()  # paths a move emptied
-    # a commit's own account of which session made it, written by the prepare-commit-msg hook
-    written = git(repo, "log", "--all", "--reverse", "--name-status", "-M", SESSION_LOG)
-    for record in filter(None, written.split("\x1e")):  # git()'s strip eats the leading separator
+    for record in filter(None, log.split("\x1e")):  # git()'s strip eats the leading separator
         head, _, names = record.partition("\n")
         date, *sessions = head.split()
         for line in filter(None, names.split("\n")):
@@ -1223,7 +1238,7 @@ STALE = "This board is stale since {since}: every pass of its watcher fails, on 
 
 
 def ticket_blocks(
-    read: "tracker.Ticket", asked: Sequence[Question], path: Path, status: str, worked: Sequence[Session],
+    read: "tracker.Ticket", asked: Sequence[Question], path: Path, status: str, beside: Beside,
     here: Path,
 ) -> tuple[Block, ...]:
     """A ticket opened on the board, as blocks: its questions with the detail the row has no room
@@ -1244,7 +1259,8 @@ def ticket_blocks(
         else:
             blocks.append(Block(word or None, prose(heading, text)))
     front = [asked_block(asked, prose(None, "".join(said)), path, status),
-             sessions_block(worked, path.parent.parent, here), artefacts_block(show_dir(path), project(path.parent), here)]
+             sessions_block(beside.worked.get(read.slug, ()), path.parent.parent, here),
+             artefacts_block(show_dir(path), beside.files, project(path.parent), here)]
     comments = "".join(history)
     return tuple(filter(None, front + blocks)) + ((Block("comments", render_body(comments)),) if comments.strip() else ())
 
@@ -1342,26 +1358,24 @@ def worked_on(session: Session) -> str:
 RUN_TIP = "Click to copy the command that runs this file, to paste at the code repo's root."
 
 
-def artefacts_block(show: Path, code: Path, here: Path) -> Block | None:
+def artefacts_block(show: Path, files: Mapping[Path, bool], code: Path, here: Path) -> Block | None:
     """What the ticket produced to look at: every file in its show directory as a link, and each
     one that runs on a button that copies the command running it from the code repo's root."""
-    files = artefacts(show)
-    if not files:
+    found = artefacts(show, files)
+    if not found:
         return None
     return Block("artefacts", artefacts=tuple(
         Artefact(str(file.relative_to(show)), href(file, here),
                  Copy("runcopy", "copy command", RUN_TIP, shlex.quote(str(file.relative_to(code))),
-                      f"the command that runs {file.name}") if runs(file) else None)
-        for file in files
+                      f"the command that runs {file.name}") if files[file] else None)
+        for file in found
     ))
 
 
-def artefacts(show: Path) -> list[Path]:
-    """Every file in a ticket's show directory, out/ aside, which is where a run writes what it
+def artefacts(show: Path, files: Iterable[Path]) -> list[Path]:
+    """Every one of `files` in a ticket's show directory, out/ aside, which is where a run writes what it
     regenerates rather than what the directory was kept for."""
-    if not show.is_dir():
-        return []
-    return sorted(p for p in show.rglob("*") if p.is_file() and "out" not in p.relative_to(show).parts)
+    return sorted(p for p in files if p.is_relative_to(show) and "out" not in p.relative_to(show).parts)
 
 
 def runs(file: Path) -> bool:
@@ -1822,7 +1836,7 @@ def render_page(reading: Reading, stamp: str, stamp_src: str) -> str:
         for line in reading.log.strip().splitlines()
     )
     named = [p.tree for p in board.pills if p.tree != ALONE]
-    footmeta = f"{len(reading.tickets)} tickets · {len(named)} parent ticket{'' if len(named) == 1 else 's'} · rendered {datetime.datetime.now():%Y-%m-%d %H:%M:%S} · refreshes on change"
+    footmeta = f"{len(reading.tickets)} tickets · {len(named)} parent ticket{'' if len(named) == 1 else 's'} · rendered {reading.at:%Y-%m-%d %H:%M:%S} · refreshes on change"
     notes = absences(reading) + [Absence("board-server", UNSERVED, hidden=True), Absence("board-stale", "", hidden=True)]
     return PAGE.substitute(
         overlay=OVERLAY, graphwin=json.dumps(GRAPH_WINDOW).replace("</", "<\\/"), viewjs=VIEW_JS, copycap=COPY_CAP,
@@ -1854,15 +1868,15 @@ def absences(reading: Reading) -> list[Absence]:
             "write on one is not saved. Run board to open it served.",
             hidden=True,
         ))
-    if not recorded_here():
+    if not reading.transcripts:
         said.append(Absence(
             "transcripts",
             "This account has no session transcripts on this machine, so no ticket lists the sessions that worked on it.",
         ))
     if reading.gh.missing:
         said.append(Absence("github", reading.gh.missing))
-    if reading.briefing is None and (why := briefing.missing()):
-        said.append(Absence("model", why))
+    if reading.briefing is None and reading.no_model:
+        said.append(Absence("model", reading.no_model))
     return said
 
 
