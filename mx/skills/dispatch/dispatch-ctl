@@ -10,11 +10,10 @@
 #                 checks out or cuts the ticket's branches, sets a new
 #                 worktree up, starts the worker in the
 #                 tmux session dispatch-<repo>-<slug> on `dispatch prompt`'s
-#                 message. --cpu-weight, 100 to 10000, weighs it
-#                 among its user's workers. --kind (make) and --because
-#                 are `model-runs`'. A --repo sits at <place> inside
-#                 the worktree, or beside it as <name>-<slug> when <place> is
-#                 empty. Exit 1: no mx plugin here, the setup failed (its tail
+#                 message. --cpu-weight, 100 to 10000, weighs it among its
+#                 user's workers. --kind (make) and --because are
+#                 `model-runs`'. A --repo sits at <place> inside the
+#                 worktree, or beside it as <name>-<slug> where that is empty. Exit 1: no mx plugin here, the setup failed (its tail
 #                 printed), the run still runs, a listed repo this spawn
 #                 drops carries work, or another session has the name;
 #                 3: every slot held (`host-slots`).
@@ -22,17 +21,17 @@
 #                 prints the run's probe line at its end. Exit 0 exited, 1
 #                 gone, 2 worklog silent for --stall, 5 --deadline passed; the
 #                 worker runs on.
-# stop <slug>     ends the run, resumably.
+# stop <slug>     ends the run, resumably: worktrees and branches stay.
 # resume <slug> <model> --because <why> [--effort <level>] [--cpu-weight <n>]
 #                 the run's conversation on `dispatch prompt`'s guidance;
-#                 options, exit 3 as at a spawn. Exit 1: still running,
-#                 no session id recorded.
+#                 options and exit 3 as at a spawn. Exit 1: still running,
+#                 or no session id.
 # probe           a line per ticket: `running` with the worklog's last line,
-#                 `exited` with the runner's status line, or `gone`:
-#                 died without one.
+#                 `exited` with the runner's status line, or `gone`: the
+#                 runner died without one.
 #                 report=yes|handoff=yes: this round committed its report|handoff.
 # log <slug> [lines]
-#                 the status line and the worklog's last lines (20).
+#                 the status line and the worklog's last lines, default 20.
 # cleanup <slug> [--force]
 #                 kills its session and the worker's `job`s, removes the ticket's
 #                 worktrees and bare-repo branches, forgets the run. Exit 1,
@@ -509,7 +508,7 @@ stop() {
 resume() {
     take_options "$@"; set -- "${positional[@]}"
     load; names "$1"
-    [ -n "$because" ] || die "a resume says why with --because: findings, comments, checks, unblocked, handoff or cut-off"
+    [ -n "$because" ] && [ "$because" != first ] || die "a resume says why with --because: findings, comments, checks, unblocked, handoff or cut-off"
     current_run "$name"
     [ -n "$run_id" ] || die "no run of $name to resume; spawn it"
     case $(run_state "$run_id" "$run_runner") in

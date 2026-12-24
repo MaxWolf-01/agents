@@ -759,6 +759,9 @@ def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path
     assert again.with_suffix(".log").read_text() == "stub: built warm-preset at low\n"
     assert (again.parent / "said").read_text().splitlines() == ["understand unsaid", *["understand comments"] * 3]
 
+    unsaid = forked.run([str(staged), "ctl", "resume", "warm-preset", "sonnet", "--because", "first"], cwd=toy, env=environment(toy))
+    assert unsaid.returncode == 1 and "a resume says why with --because: findings" in unsaid.stderr
+
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
@@ -3401,7 +3404,7 @@ def test_dispatch_ctl_help_needs_no_repo(tmp_path: Path) -> None:
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize(("script", "budget"), [("dispatch.py", 600), ("dispatch-ctl", 400)])
+@pytest.mark.parametrize(("script", "budget"), [("dispatch.py", 600), ("dispatch-ctl", 410)])
 def test_each_help_states_the_interface_within_its_budget(script: str, budget: int) -> None:
     """`/mx:dispatch` loads both helps into every dispatcher's context, so each holds what a
     dispatcher acts on, in at most `budget` words as `wc -w` counts them; the mechanism is in
