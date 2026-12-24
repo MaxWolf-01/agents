@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 import base_harness
+import forked
 
 MX = Path(__file__).resolve().parents[1]
 STATUS_LINE = MX / "adapters" / "status-line"
@@ -32,7 +33,7 @@ def home(own_home: Path) -> Path:
 
 
 def line(payload: dict) -> str:
-    return subprocess.run([STATUS_LINE], input=json.dumps(payload), capture_output=True, text=True, check=True).stdout
+    return forked.run([STATUS_LINE], input=json.dumps(payload), check=True).stdout
 
 
 def rows(payload: dict) -> list[str]:
@@ -56,6 +57,11 @@ def agy(home: Path, **fields: object) -> dict:
 def bucket(left: float, resets_in: float) -> dict:
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + resets_in))
     return {"remaining_fraction": left, "reset_time": at, "reset_in_seconds": int(resets_in)}
+
+
+def test_it_draws_the_same_started_by_its_path_as_a_base_harness_starts_it(home: Path) -> None:
+    payload = claude(home)
+    assert subprocess.run([STATUS_LINE], input=json.dumps(payload), capture_output=True, text=True, check=True).stdout == line(payload) != ""
 
 
 def test_claude_codes_line_names_the_session_and_draws_its_context_and_its_week(home: Path) -> None:

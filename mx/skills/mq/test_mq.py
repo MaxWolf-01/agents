@@ -5,9 +5,14 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
+import forked
+import mq
 
 SCRIPT = Path(__file__).resolve().parent / "mq.py"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
@@ -31,7 +36,7 @@ def no_call_outlives_its_test():
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """A repo with master out, one commit on it, and its scratch worktrees made under the test's own directory."""
-    repo = tmp_path / "repo"
+    repo = tmp_path / "a:repo"  # a colon, which would split its path in a list joined as PATH is
     repo.mkdir()
     (tmp_path / "scratch").mkdir()
     git(repo, "init", "-q", "-b", "master")
@@ -404,8 +409,179 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
     assert list((repo / ".git/mq/master").glob("*.json")) == [], "the dead caller's request went with the next one"
 
 
+@pytest.mark.parametrize("call", ["status", "merge other --into dev"])
+def test_a_call_from_a_check_or_a_build_is_refused_in_the_repo_whose_queue_runs_it(repo: Path, call: str) -> None:
+    git(repo, "branch", "dev")
+    branch(repo, "feature", "feature.txt")
+    branch(repo, "other", "other.txt")
+    before = git(repo, "rev-parse", "master", "dev")
+
+    checked = queue(repo, "merge", "feature", "--into", "master", "--check", f"echo m | {SCRIPT} {call}")
+    built = queue(repo, "commit", "--into", "master", "--build", f"echo m | {SCRIPT} {call}")
+
+    assert (checked.returncode, built.returncode) == (4, 1)
+    for run in (checked, built):
+        assert "cannot use the queues" in run.stderr
+    assert git(repo, "rev-parse", "master", "dev") == before
+
+
+def test_a_check_uses_the_queues_of_another_repo_whose_checks_cannot_use_the_first_ones(repo: Path, tmp_path: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    git(tmp_path, "clone", "-q", str(repo), "another")
+    calls_back = tmp_path / "calls-back"
+    calls_back.write_text(f"cd {repo} && ! {SCRIPT} status 2> {tmp_path}/said\n")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check",
+                f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check 'sh {calls_back}'")
+
+    assert run.returncode == 0, run.stderr
+    assert git(tmp_path / "another", "rev-parse", "master^2") == git(repo, "rev-parse", "feature")
+    assert "cannot use the queues" in (tmp_path / "said").read_text()
+
+
+def test_a_check_past_its_deadline_is_stopped_and_the_next_request_runs(repo: Path, tmp_path: Path) -> None:
+    tips = [branch(repo, name, f"{name}.txt") for name in ("first", "hangs", "next")]
+    gate = tmp_path / "gate"
+    os.mkfifo(gate)
+    os.mkfifo(tmp_path / "never")
+
+    first = start(repo, "merge", "first", "--into", "master", "--check", f"cat {gate}")
+    until(first, "checking")
+    hangs = start(repo, "merge", "hangs", "--into", "master", "--deadline", "2", "--check", f"echo stuck here; cat {tmp_path}/never")
+    until(hangs, "queued")
+    following = start(repo, "merge", "next", "--into", "master", "--check", "true")
+    until(following, "queued")
+    gate.write_text("")
+    said = hangs.stderr.read()
+
+    assert [finish(run) for run in (first, hangs, following)] == [0, 4, 0]
+    assert "was still running after 2 s and was killed" in said and "stuck here" in said
+    assert git(repo, "rev-parse", "master^1^2", "master^2").split() == [tips[0], tips[2]]
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_a_stopped_check_takes_the_request_it_made_in_another_repo_with_it(repo: Path, tmp_path: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    git(tmp_path, "clone", "-q", str(repo), "another")
+    gate, held = tmp_path / "gate", tmp_path / "held"
+    os.mkfifo(gate)
+    os.mkfifo(held)
+
+    run = start(repo, "merge", "feature", "--into", "master", "--check",
+                f"cd {tmp_path}/another && echo m | {SCRIPT} merge origin/feature --into master --check 'exec cat {gate} > {held}'")
+    with open(held):  # opens once the inner check runs
+        run.send_signal(signal.SIGTERM)
+        assert finish(run) == 143
+
+    for one in (repo, tmp_path / "another"):
+        assert git(one, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+FINISHES = "import signal, sys; signal.signal(signal.SIGTERM, lambda *_: sys.exit((open('gate').close(), open('finished', 'w').close())[1])); open('ready', 'w').close(); signal.pause()"
+IGNORES = "import os, signal; os.closerange(3, 256); signal.signal(signal.SIGTERM, signal.SIG_IGN); open('ready', 'w').close(); open('never')"
+
+
+@pytest.mark.parametrize("command", [
+    "trap '' TERM; echo > ready; cat never",
+    f'exec {sys.executable} -c "{IGNORES}"',
+    f"""{sys.executable} -c 'import subprocess, sys; subprocess.run([sys.executable, "-c", sys.argv[1]])' "{IGNORES}\"""",
+], ids=["a shell", "a program that closed its descriptors", "a child of a program that ends"])
+def test_a_command_that_ignores_being_stopped_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    """The leak check fails this where any of it is left."""
+    monkeypatch.setenv(mq.RUNS_FOR, "a repo")
+    time_stands_in(tmp_path, monkeypatch, takes=1000)
+
+    assert mq.failure(command, tmp_path, tmp_path / "log", deadline=60) == "was still running after 60 s and was killed"
+
+
+@pytest.mark.parametrize(("queues", "finishes"), [("a repo", True), ("another\na repo", False)], ids=["the outer mq's", "an inner mq's"])
+def test_a_stopped_command_has_time_to_finish_and_one_an_inner_mq_runs_has_less(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queues: str, finishes: bool) -> None:
+    """What a stopped check may be finishing is another repo's move, or an inner mq that is ending its own check."""
+    monkeypatch.setenv(mq.RUNS_FOR, queues)
+    time_stands_in(tmp_path, monkeypatch, takes=20)
+
+    mq.failure(f'exec {sys.executable} -c "{FINISHES}"', tmp_path, tmp_path / "log", deadline=60)
+
+    assert (tmp_path / "finished").exists() == finishes
+
+
+SIGNALLED = """import os, signal, subprocess, sys, mq
+when, check = sys.argv[1:]
+hit = lambda: os.kill(os.getpid(), signal.SIGTERM)
+class Popen(subprocess.Popen):
+    def __init__(self, *args, preexec_fn=lambda: None, **rest):
+        self.check = "shell" in rest
+        hits = self.check and when == "as it is forked"
+        super().__init__(*args, preexec_fn=(lambda: (hit(), preexec_fn())) if hits else preexec_fn, **rest)
+        if hits or self.check and when == "as it has started":
+            hit()
+    def wait(self, timeout=None):
+        code = super().wait(timeout)
+        if self.check and when == "as it has ended":
+            hit()
+        return code
+subprocess.Popen = Popen
+sys.exit(mq.main(mq.Merge("feature", "master", check=check)))"""
+
+
+@pytest.mark.parametrize(("when", "check"), [("as it is forked", "exec cat {}"), ("as it has started", "exec cat {}"), ("as it has ended", "true")])
+def test_a_call_signalled_at_an_edge_of_its_check_ends_with_it(repo: Path, tmp_path: Path, when: str, check: str) -> None:
+    """The leak check fails this where the check is left running."""
+    branch(repo, "feature", "feature.txt")
+    before = git(repo, "rev-parse", "master")
+    os.mkfifo(tmp_path / "never")
+
+    run = subprocess.run([sys.executable, "-c", SIGNALLED, when, check.format(tmp_path / "never")], cwd=repo,
+                         env={**env(repo), "PYTHONPATH": os.pathsep.join(filter(None, [str(SCRIPT.parent), os.environ.get("PYTHONPATH")]))},
+                         input="a merge\n", capture_output=True, text=True)
+
+    assert run.returncode == 143, run.stderr
+    assert git(repo, "rev-parse", "master") == before
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_a_check_starts_with_no_signal_held_back(repo: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "grep SigBlk /proc/self/status; grep -q 'SigBlk:[[:space:]]*0*$' /proc/self/status")
+
+    assert run.returncode == 0, run.stderr
+
+
+def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "gate")
+    before = git(repo, "rev-parse", "master")
+
+    run = queue(repo, "commit", "--into", "master", "--deadline", "1", "--build", f"cat {tmp_path}/gate")
+
+    assert (run.returncode, git(repo, "rev-parse", "master")) == (1, before)
+    assert "was still running after 1 s and was killed" in run.stderr
+
+
+def time_stands_in(where: Path, monkeypatch: pytest.MonkeyPatch, takes: float) -> None:
+    """The deadline is reached once the command says it is `ready`, and stopped, it is done after `takes` seconds, by which its `gate` opens. No time passes in between."""
+    for name in ("ready", "gate", "never"):
+        os.mkfifo(where / name)
+    now, waits, really_ended = [0.0], [], mq.ended
+
+    def ended(pid: int, within: float) -> bool:
+        waits.append(within)
+        if len(waits) == 1:
+            (where / "ready").read_text()
+            return False
+        if now[0] < takes:
+            now[0] += min(within, takes)
+            if now[0] < takes:
+                return False
+            (where / "gate").write_text("")
+        return really_ended(pid, 60)
+
+    monkeypatch.setattr(mq, "ended", ended)
+    monkeypatch.setattr(mq, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+
 def queue(repo: Path, *args: str, message: str = "a merge\n") -> subprocess.CompletedProcess[str]:
-    return subprocess.run([str(SCRIPT), *args], cwd=repo, env=env(repo), input=message, capture_output=True, text=True)
+    return forked.run([SCRIPT, *args], cwd=repo, env=env(repo), input=message)
 
 
 def start(repo: Path, *args: str) -> subprocess.Popen[str]:

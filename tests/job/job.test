@@ -19,7 +19,7 @@ scratch=$(mktemp -d)
 # its session taken by another leaves a job with no runner, which a wait then waits on for good.
 # Its panes run the login shell, as the user's server's do, not the dev shell's bash: the pane checks read the
 # output on lines of its own, where bash puts the first one after the prompt of a line typed before it showed.
-unset TMUX JOB_TMUX_SOCKET
+unset TMUX TMUX_PANE JOB_TMUX_SOCKET
 export TMUX_TMPDIR="$scratch/tmux" SHELL
 SHELL=$(getent passwd "$(id -un)" | cut -d: -f7)
 mkdir -p "$TMUX_TMPDIR"

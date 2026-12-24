@@ -5,7 +5,7 @@ A line near its top names its tier, `# tier: fast` or `# tier: full-path (<what 
 It exits 0 when every check passed, and 77 to skip, after a line `skip: <why>`; one that skips some of its cases prints
 `skip <what>: <why>` for each and passes, and each becomes a warning.
 Each file runs in a PID namespace of its own, so nothing it started outlives it, with a TMPDIR of its own whose path is
-short enough for a unix socket. One that drives what refuses to run in a namespace says so on a line
+short enough for a unix socket. A full-path one that drives what refuses to run in a namespace says so on a line
 `# runs outside the namespace: <why>` among its first five, and is marked `user_systemd`.
 """
 

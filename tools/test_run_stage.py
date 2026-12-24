@@ -2,6 +2,8 @@
 greppable `ERROR <test> - <reason>` line per failing test, each stage's sed script and flags read from
 the Makefile."""
 
+import os
+import re
 import shlex
 import subprocess
 import sys
@@ -62,6 +64,24 @@ def test_a_failure_that_names_no_test_ends_with_an_error_line_and_reads_only_its
         "build failed with exit 3, its output from line 3 of log:",
         "ERROR build - exited 3 without naming a failing test; the end of log says why",
     ]
+
+
+def test_stages_running_at_once_each_keep_their_output_whole_in_the_log_they_share(tmp_path: Path) -> None:
+    """Each stage waits for the other to have started, so neither could end before the other began."""
+    for name in ("one", "two"):
+        os.mkfifo(tmp_path / name)
+    meet = "echo {0} opens; {1}; echo {0} breaks; echo ERROR {0} - broke; exit 1"
+    runs = [subprocess.Popen([str(STAGE), name, "log", "/^ERROR /p", "sh", "-c", meet.format(name, how)], cwd=tmp_path,
+                             stdout=subprocess.PIPE, text=True)
+            for name, how in (("one", ": > one; cat two"), ("two", "cat one; : > two"))]
+    said = {name: run.communicate(timeout=60)[0].splitlines() for name, run in zip(("one", "two"), runs)}
+
+    log = (tmp_path / "log").read_text().splitlines()
+    assert sorted((log[:3], log[3:])) == [[f"{name} opens", f"{name} breaks", f"ERROR {name} - broke"] for name in ("one", "two")]
+    for name, lines in said.items():
+        start = int(re.search(r"from line (\d+) of log:", lines[0]).group(1))
+        assert log[start - 1] == f"{name} opens"
+        assert lines[1:] == [f"ERROR {name} - broke"]
 
 
 def test_an_exit_status_named_passing_passes(tmp_path: Path) -> None:
