@@ -2,8 +2,7 @@
 page shows, decided over the tickets as `tracker data` gives them and the repos' history
 (`history.Repo`), each repo by the name a range calls it. The decisions run no command: each takes
 what it reads as an argument, and `Gh` and `sources_of`, at the end, read it off GitHub and diffview
-for `dispatch`. A refused decision
-raises `Refused`, said as `dispatch` says it.
+for `dispatch`. A refused decision raises `Refused`, said as `dispatch` says it.
 """
 
 from __future__ import annotations
