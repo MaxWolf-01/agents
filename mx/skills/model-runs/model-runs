@@ -14,8 +14,10 @@
 #           appends one line to the log. --site names the call site, such as
 #           review or narrator; the repo is read off the working directory's
 #           git dir. --range is the commit range a review ran over.
-#           --timeout ends the run after that many seconds as TERM does, so
-#           the line is still written and nothing is left running.
+#           --timeout ends the run after that many seconds as TERM does:
+#           every process of it gets TERM, what is left 3 seconds later gets
+#           KILL, and the line is still written. The run has no terminal, so
+#           nothing in it can ask there: an agy that is not signed in fails.
 #           --json prints the run's result object instead of the answer text,
 #           for a caller that reads the session id or the cost itself: result,
 #           session_id, num_turns, usage, is_error and subtype on every base
@@ -133,7 +135,7 @@
 # Env:
 #   MODEL_RUNS_LOG   the log file; ~/logs/agent/runs.jsonl unless set. `pull`
 #                    reads the same path on the host.
-# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm tee touch column ssh tar timeout kill tr python3
+# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm tee touch column ssh tar kill tr python3
 set -u
 
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
@@ -225,13 +227,12 @@ run() {
         tar -C "$scratch" -xmf "$here/adapters.tar" || die "the adapters beside this script do not unpack"
         adapters=$scratch/adapters
     fi
-    # The adapter becomes the base harness's process, and `timeout` sends that
-    # TERM at the limit, so nothing of this script's is left holding the
-    # caller's pipes afterwards.
-    set -- "$python" "$adapters/unattended.py" start "$scratch/run" "$site" "${needs[@]}"
-    [ -z "$timeout" ] || set -- timeout "$timeout" "$@"
+    # The adapter becomes the base harness's process, under the holder that
+    # ends it and all it started.
+    set -- "$python" "$adapters/hold.py" "${timeout:-0}" \
+        "$python" "$adapters/unattended.py" start "$scratch/run" "$site" "${needs[@]}"
     # TERM ends the run as `dispatch-ctl stop` does, and an interrupt the same
-    # way: the model's process gets TERM, the line then says `stopped` and
+    # way: the holder gets TERM, the line then says `stopped` and
     # carries the session id a resume needs. `<&0`: a background command in a
     # script reads /dev/null unless its stdin is redirected.
     trap 'ended=stopped; kill -TERM "$child" 2>/dev/null' TERM INT
