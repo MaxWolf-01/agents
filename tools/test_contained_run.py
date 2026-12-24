@@ -186,7 +186,7 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
 def suite_run(tmp_path: Path, beside: str) -> list[str]:
     """`make test` with its node stage running `beside` and its other stages passing at once."""
     log, stage = tmp_path / "test.log", ROOT / "tools" / "run_stage"
-    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", "test",
+    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", "test", "TESTS=",
             f"TEST_LOG={log}", f"STAGE=true {stage}", f"PYTEST_STAGE={stage} pytest {log} /^x/p echo passed",
             f"NODE_STAGE={stage} beside {log} /^x/p {beside}"]
 

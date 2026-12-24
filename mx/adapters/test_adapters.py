@@ -29,9 +29,10 @@ STAYS = {
 
 
 @cache
-def tracked() -> list[Path]:
-    listed = subprocess.run(["git", "ls-files", "-z"], cwd=MX, capture_output=True, text=True, check=True).stdout
-    return [Path(p) for p in listed.split("\0") if p and (MX / p).is_file()]
+def files() -> list[Path]:
+    """Every file under mx but what running or installing it leaves there."""
+    return [path.relative_to(MX) for path in sorted(MX.rglob("*"))
+            if path.is_file() and not {"__pycache__", "node_modules", ".hypothesis"} & set(path.parts)]
 
 
 @cache
@@ -127,7 +128,7 @@ def test_no_two_modules_of_an_adapter_give_a_name_the_interface_asks_for_to_two_
 def test_no_file_outside_an_adapter_but_the_interface_imports_from_it() -> None:
     modules = {path.stem: name for name in NAMES for path in (HERE / name).rglob("*.py")}
     importers = {}
-    for path in (p for p in tracked() if is_python(p)):
+    for path in (p for p in files() if is_python(p)):
         foreign = {m for m in imported(path) & modules.keys() if not path.is_relative_to(own(modules[m]))}
         if foreign and path != Path("adapters/base_harness.py"):
             importers[str(path)] = sorted(foreign)
@@ -138,7 +139,7 @@ def test_no_file_outside_an_adapter_names_what_it_holds() -> None:
     """The interface included: it names no field, flag, path or variable of a base harness."""
     found = {}
     for name in NAMES:
-        for path in tracked():
+        for path in files():
             if is_check(path) or is_record(path) or belongs(path, name):
                 continue
             for word in held(name):
@@ -185,6 +186,7 @@ def test_a_model_runs_on_the_adapter_that_claims_it_and_on_claude_code_where_non
     assert for_model(model) == harness
 
 
+@pytest.mark.starts_process
 def test_the_shell_asks_the_same_function() -> None:
     said = subprocess.run([HERE / "runs-on", "gemini-4-neon"], capture_output=True, text=True, check=True)
     assert said.stdout == "agy\n"
