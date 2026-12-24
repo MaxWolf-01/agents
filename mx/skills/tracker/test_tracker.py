@@ -1582,7 +1582,7 @@ def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
     assert "retired ticket's slug" in refused(tr.refuse_slug, "map-columns", lamp.tracker)
     assert lamp.get("map-columns", "status") == "done", "a retired ticket is read from the commit before its removal"
     assert "parse-rows" in refused(lamp.tracker.found, "parse-rows")
-    assert "no ticket ../map-columns at" in refused(lamp.tracker.found, "../map-columns"), "no slug, so no path is read for it"
+    assert "no ticket ../../notes at" in refused(lamp.tracker.found, "../../notes"), "no slug, so no path outside the agent repo is asked of it"
 
 
 def test_a_retire_names_up_to_three_trees_in_its_subject_and_counts_more() -> None:
