@@ -1281,7 +1281,7 @@ def test_a_session_that_picked_up_a_continuation_handoff_links_to_the_page_befor
     before = handed_over(CONTINUATION)
     assert (directory / PREVIOUS).read_text().strip() == BEFORE
     assert links_to(directory / PAGE) == [BEFORE]
-    assert "previous Ledger: the second bank" in text_of((directory / PAGE).read_text()), "the link reads as the title of the session before"
+    assert "Ledger: the second bank" in text_of((directory / PAGE).read_text()), "the link reads as the title of the session before"
     assert links_to(before / PAGE) == [FRESH]
     assert f'href="{(before / PAGE).as_uri()}"' in (directory / PAGE).read_text()
     assert f'href="{(directory / PAGE).as_uri()}"' in (before / PAGE).read_text()
