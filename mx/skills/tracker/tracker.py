@@ -627,7 +627,12 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     parent = tracker.ticket(slug)
     if not tracker.children(slug):
         return land_round(slug, merge=True, accepting=True)
-    taken = ruled_whole(parent, tracker, merge_agent)
+
+    def merge_own(slug: str) -> Tracker:
+        merge_agent(tracker.agent, slug)
+        return writing()  # what another session wrote while the merge ran is in it
+
+    taken = ruled_whole(parent, tracker, merge_own, noted)
     save(tracker, f"{slug} landed, ruled whole", taken)
     for one in taken:
         tracker = tracker.with_ticket(one)
@@ -635,18 +640,18 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     return 0
 
 
-def ruled_whole(parent: Ticket, tracker: Tracker, merge_agent: Callable[[Repo, str], None]) -> list[Ticket]:
+def ruled_whole(parent: Ticket, tracker: Tracker, merge_own: Callable[[str], Tracker], say: Callable[[str], None]) -> list[Ticket]:
     """The accept of a parent ticket ruled whole: every ticket it writes, as it leaves each, the parent
-    last. `merge_agent` lands the agent branch of a round the parent ran before it had children, once
-    nothing known holds the accept back."""
-    accepting, start = acceptance(parent, tracker), parent
-    if accepting.merging:
-        start = taken_in(parent, tracker)[0]
-        for one in (start, *accepting.ruled):
+    last. `merge_own` lands the agent branch of a round the parent ran before it had children, once
+    nothing known holds the accept back, and answers with the tracker as it then stands."""
+    taking, start = acceptance(parent, tracker), parent
+    if taking.merging:
+        start = taken_in(parent, tracker, say)[0]
+        for one in (start, *taking.ruled):
             refuse_open(one)  # the done this merge brings would be refused, and the merge stand
-        merge_agent(tracker.agent, parent.slug)
-    with standing(tracker.agent if accepting.merging else None, parent.slug):
-        return accepted(start, accepting, tracker)
+        tracker = merge_own(parent.slug)
+    with standing(tracker.agent if taking.merging else None, parent.slug):
+        return accepted(start, replace(taking, ruled=[tracker.ticket(one.slug) for one in taking.ruled]), tracker)
 
 
 @dataclass(frozen=True)
@@ -677,12 +682,12 @@ def acceptance(parent: Ticket, tracker: Tracker) -> Acceptance:
                       f"refs/heads/{own_round}" in agent.refs().at and not reached(agent, own_round, branch_out(agent)))
 
 
-def accepted(start: Ticket, accepting: Acceptance, tracker: Tracker) -> list[Ticket]:
+def accepted(start: Ticket, taking: Acceptance, tracker: Tracker) -> list[Ticket]:
     """Every ticket the accept writes `done`, as it leaves each, `start` being the parent with its own
     round's report in it. Each is checked against the tree as the ones before it leave it, the parent
     last, as its own `done` waits on its children's."""
     taken = []
-    for one, changes in [*((child, {"status": "done"}) for child in accepting.ruled), (start, {"status": "done", **ranged(start, accepting.own)})]:
+    for one, changes in [*((child, {"status": "done"}) for child in taking.ruled), (start, {"status": "done", **ranged(start, taking.own)})]:
         taken.append(written_into(one, changes, tracker))
         tracker = tracker.with_ticket(taken[-1])
     return taken
@@ -703,7 +708,7 @@ def land_round(slug: str, merge: bool = False, dry_run: bool = False, accepting:
     """`land`, and `accept` of a ticket ruled alone, which also refuses what leaves it short of done."""
     tracker = here() if dry_run else writing()
     ticket = tracker.ticket(slug)
-    made = landing(ticket, tracker, merge, accepting, None if dry_run else merge_agent)
+    made = landing(ticket, tracker, noted, merge, accepting, None if dry_run else merge_agent)
     if made.after != ticket and not dry_run:
         save(tracker, made.message, [made.after])
     printed(tracker.with_ticket(made.after), [made.after], merged=all(one.merged for one in made.branches), merging=made.merging,
@@ -719,18 +724,18 @@ class Landing:
     merging: bool  # whether the landing merges the agent branch
 
 
-def landing(ticket: Ticket, tracker: Tracker, merge: bool = False, accepting: bool = False,
+def landing(ticket: Ticket, tracker: Tracker, say: Callable[[str], None], merge: bool = False, accepting: bool = False,
             merge_agent: Callable[[Repo, str], None] | None = None) -> Landing:
     """The ticket's round taken whole. `merge_agent` lands its agent branch, once nothing known holds
     the ticket back; without one, the landing is what it would be with that branch as it stands."""
-    start, message = taken_in(ticket, tracker)
+    start, message = taken_in(ticket, tracker, say)
     found = round_to_land(start, tracker, merge, accepting)
     branches, merges_now = found.branches, found.merging and merge_agent is not None
     if merges_now:
         merge_agent(tracker.agent, start.slug)
         branches = round_of(start, tracker)
     if branches and not any(one.range for one in branches):
-        print(f"tracker: no branch of {start.slug} carries a commit, so this round built nothing to review", file=sys.stderr)
+        say(f"no branch of {start.slug} carries a commit, so this round built nothing to review")
     with standing(tracker.agent if merges_now else None, start.slug):
         after, said = landed_as(start, branches, tracker, accepting)
     return Landing(after, said or message, branches, found.merging)
@@ -1106,7 +1111,7 @@ def ticket_branch_out(root: Path) -> str | None:
     return said if said.startswith("ticket/") else None
 
 
-def beside(root: Path, start: Path) -> tuple[Repo | None, Repo | None]:
+def repos_beside(root: Path, start: Path) -> tuple[Repo | None, Repo | None]:
     """The code repo and the agent repo of the tracker at `root`, each None where it is in no git
     checkout. The code repo is the checkout `start` is in, where that is the code repo, since dispatch
     runs in the worktree a parent ticket is built in and the merge is there; its main checkout otherwise."""
@@ -1195,25 +1200,6 @@ def tables(path: Path, text: str) -> dict[str, dict]:
             said.append(f"{path}: `[{name}]` retro is no boolean; it is `retro = false` to leave the repo out of the project's retro")
     refuse(said)
     return parsed
-
-
-def resolved(tracker: Tracker, name: str) -> Listed:
-    """The listed repo `name`: its absolute path, which is a git repo's root, and its trunk, which the
-    repo has, locally or at `origin`."""
-    listing, file = tracker.listing(), tracker.root.parent / REPO_LIST
-    if name not in listing:
-        raise Refused([f"`{name}` names no repo {file} lists"])
-    table = listing[name]
-    path = listed_path(tracker.root, table)
-    repo = tracker.repo_at(path)
-    if repo is None:
-        raise Refused([f"{file}: `[{name}]` path {path} is no git repo's root"])
-    integration = table.get("integration") or repo.origin_head()
-    if not integration:
-        raise Refused([f"{file}: `[{name}]` names no `integration`, and {path} has no origin/HEAD to read it from; name the branch its tickets merge into"])
-    if not integration_refs(repo, integration):
-        raise Refused([f"{file}: `[{name}]` integration {integration} is no branch of {path}, locally or at origin"])
-    return Listed(name, path, integration, table.get("check", ""), repo)
 
 
 def listed_path(root: Path, table: dict) -> Path:
@@ -1312,7 +1298,7 @@ def import_report(slug: Annotated[str, tyro.conf.Positional]) -> int:
     """
     tracker = writing()
     ticket = tracker.ticket(slug)
-    after, message = taken_in(ticket, tracker)
+    after, message = taken_in(ticket, tracker, noted)
     if after == ticket:
         return 0
     save(tracker, message, [after])
@@ -1321,12 +1307,16 @@ def import_report(slug: Annotated[str, tyro.conf.Positional]) -> int:
     return 0
 
 
-def taken_in(ticket: Ticket, tracker: Tracker) -> tuple[Ticket, str]:
+def taken_in(ticket: Ticket, tracker: Tracker, say: Callable[[str], None]) -> tuple[Ticket, str]:
     """`with_its_report`, saying why where there is none to bring."""
     after, message, why = with_its_report(ticket, tracker)
     if why:
-        print(f"tracker: {why}", file=sys.stderr)
+        say(why)
     return after, message
+
+
+def noted(line: str) -> None:
+    print(f"tracker: {line}", file=sys.stderr)
 
 
 def with_its_report(ticket: Ticket, tracker: Tracker) -> tuple[Ticket, str, str]:
@@ -1343,7 +1333,7 @@ def with_its_report(ticket: Ticket, tracker: Tracker) -> tuple[Ticket, str, str]
     commit, text, called = found
     if ticket.status not in ("claimed", "review"):
         return ticket, "", f"{ticket.slug} is {ticket.status}, so the report on {called} was not imported; a report lands on a build that is claimed or in review"
-    after, broken = landed(ticket, text, called, tracker)
+    after, broken = with_report_in(ticket, text, called, tracker)
     refuse(broken)
     recorded = [str(one) for one in ticket.meta.get("reports") or []]
     message = f"{ticket.slug} for review" if ticket.status != "review" else f"{ticket.slug}: the report of {commit}"
@@ -1375,7 +1365,7 @@ def tickets_written(repo: Repo, tracker: Tracker, tip: str) -> list[str]:
     return repo.changed(fork, tip, str(tracker.root.relative_to(repo.top))) if fork and fork != tip else []
 
 
-def landed(ticket: Ticket, text: str, path: Path, tracker: Tracker) -> tuple[Ticket, list[Refusal | str]]:
+def with_report_in(ticket: Ticket, text: str, path: Path, tracker: Tracker) -> tuple[Ticket, list[Refusal | str]]:
     """The ticket with the report `text` in it, its ids numbered past the ticket's
     (`renumbered`), and what the report says that no reader can read, at its own lines, or else what
     the ticket would then say that no reader can read and did not before, at the ticket's lines,
@@ -1433,7 +1423,7 @@ def report_refusals(path: Path, text: str, tracker: Tracker) -> list[Refusal | s
     ticket = tracker.tickets.get(path.parent.name)
     if read_back.refusals or ticket is None or ticket.status != "claimed":
         return list(read_back.refusals)
-    return landed(ticket, text, path, tracker)[1]
+    return with_report_in(ticket, text, path, tracker)[1]
 
 
 def with_report(text: str, ticket: Ticket, report: Report) -> str:
@@ -2517,7 +2507,22 @@ class Tracker:
         return tables(self.root.parent / REPO_LIST, self.repos_toml)
 
     def listed(self, name: str) -> Listed:
-        return resolved(self, name)
+        """The listed repo `name`: its absolute path, which is a git repo's root, and its trunk, which the
+        repo has, locally or at `origin`."""
+        listing, file = self.listing(), self.root.parent / REPO_LIST
+        if name not in listing:
+            raise Refused([f"`{name}` names no repo {file} lists"])
+        table = listing[name]
+        path = listed_path(self.root, table)
+        repo = self.repo_at(path)
+        if repo is None:
+            raise Refused([f"{file}: `[{name}]` path {path} is no git repo's root"])
+        integration = table.get("integration") or repo.origin_head()
+        if not integration:
+            raise Refused([f"{file}: `[{name}]` names no `integration`, and {path} has no origin/HEAD to read it from; name the branch its tickets merge into"])
+        if not integration_refs(repo, integration):
+            raise Refused([f"{file}: `[{name}]` integration {integration} is no branch of {path}, locally or at origin"])
+        return Listed(name, path, integration, table.get("check", ""), repo)
 
     def ticket(self, slug: str) -> Ticket:
         if slug not in self.tickets:
@@ -2646,9 +2651,9 @@ def project_root(root: Path) -> Path:
 def tracker_of(root: Path, texts: dict[Path, str] | None = None, start: Path | None = None) -> Tracker:
     """The tracker `root` holds, or exactly the files `texts` names: the commit hook reads the
     staged text of every ticket the index has, never the worktree's. `start` is where its code repo is
-    looked for (`beside`), the working directory where none is given."""
+    looked for (`repos_beside`), the working directory where none is given."""
     said = texts if texts is not None else {path: path.read_text() for path in sorted(root.glob("*.md"))}
-    code, agent = beside(root, start or Path.cwd())
+    code, agent = repos_beside(root, start or Path.cwd())
     return replace(indexed(root, said), code=code, agent=agent, repos_toml=listing_text(root), repo_at=rooted_at)
 
 

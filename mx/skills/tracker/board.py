@@ -249,9 +249,9 @@ class Reading:
     project: str  # the code repo's name, which the page is named after
     tickets: list["Ticket"]
     log: str  # the project's last commits
+    at: datetime.datetime  # when it was read
     gh: github.Answer = github.NOTHING
     briefing: "briefing.Briefing | None" = None
-    at: datetime.datetime = datetime.datetime.min  # when it was read
     transcripts: bool = True  # whether this account has any session's here
     no_model: str = ""  # why this machine has no model to write a briefing, where it has none
 
@@ -269,7 +269,7 @@ def read(root: Path, repo: Path, out: Path) -> Reading:
     out.parent.mkdir(parents=True, exist_ok=True)
     gh = github.resolve(gh_shown(tickets), github.cache_path(out))
     said = briefing.Briefing.read(briefing.cache_path(out))
-    return Reading(code.name, tickets, log, gh, said, datetime.datetime.now(), bool(recorded_here()), "" if said else briefing.missing())
+    return Reading(code.name, tickets, log, datetime.datetime.now(), gh, said, bool(recorded_here()), "" if said else briefing.missing())
 
 
 def statuses(tickets: list["Ticket"]) -> tuple[tuple[str, str], ...]:
@@ -847,7 +847,7 @@ class Beside:
 
     worked: Mapping[str, Sequence["Session"]]  # the sessions that committed on each ticket, by its slug
     reviewed: Collection[str]  # the slugs with a review page
-    shows: Mapping[str, Mapping[Path, bool]]  # the files in each ticket's show directory, by its slug, each with whether it runs
+    shows: Mapping[str, Mapping[Path, bool]]  # each ticket's artefacts, by its slug, each with whether it runs
 
 
 def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
@@ -857,7 +857,7 @@ def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
     return tickets_of(read, Beside(
         {slug: ticket_sessions(one.path, repo) for slug, one in read.tickets.items()},
         {slug for slug in read.tickets if review_file(root, slug).is_file()},
-        {slug: {file: runs(file) for file in show_dir(one.path).rglob("*") if file.is_file()} for slug, one in read.tickets.items()},
+        {slug: {file: runs(file) for file in artefacts(show_dir(one.path), show_dir(one.path).rglob("*")) if file.is_file()} for slug, one in read.tickets.items()},
     ), here)
 
 
@@ -1362,14 +1362,13 @@ RUN_TIP = "Click to copy the command that runs this file, to paste at the code r
 def artefacts_block(show: Path, files: Mapping[Path, bool], code: Path, here: Path) -> Block | None:
     """What the ticket produced to look at: every file in its show directory as a link, and each
     one that runs on a button that copies the command running it from the code repo's root."""
-    found = artefacts(show, files)
-    if not found:
+    if not files:
         return None
     return Block("artefacts", artefacts=tuple(
         Artefact(str(file.relative_to(show)), href(file, here),
                  Copy("runcopy", "copy command", RUN_TIP, shlex.quote(str(file.relative_to(code))),
                       f"the command that runs {file.name}") if files[file] else None)
-        for file in found
+        for file in files
     ))
 
 
@@ -1876,7 +1875,7 @@ def absences(reading: Reading) -> list[Absence]:
         ))
     if reading.gh.missing:
         said.append(Absence("github", reading.gh.missing))
-    if reading.briefing is None and reading.no_model:
+    if reading.no_model:
         said.append(Absence("model", reading.no_model))
     return said
 

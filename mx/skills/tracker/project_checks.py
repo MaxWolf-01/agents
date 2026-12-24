@@ -73,6 +73,7 @@ class Project:
     def __init__(self, root: Path = ROOT, one_repo: bool = False) -> None:
         self.root, self.tickets = root, root / tr.TICKETS
         self.texts: dict[Path, str] = {}
+        self.told: list[str] = []  # what a landing or an accept says beside its answer
         self.code = InMemory(top=root)
         self.agent = self.code if one_repo else InMemory(top=root / "agent")
         for repo in {id(one): one for one in (self.code, self.agent)}.values():
@@ -112,7 +113,7 @@ class Project:
         gone = {name: None for name in held if name.endswith(".md") and (self.agent.top / name).parent == self.tickets and name not in at}
         return commit(self.agent, what, {**at, **gone})
 
-    def report(self, slug: str, text: str, **files: str) -> str:
+    def report(self, slug: str, text: str) -> str:
         """`text` committed as the ticket's report on its agent branch, cut where it is new, as a worker's
         next commit there: the SHA."""
         branch = f"ticket/{slug}"
@@ -168,15 +169,20 @@ class Project:
     def land(self, slug: str, merge: bool = False, accepting: bool = False, dry_run: bool = False) -> tr.Landing:
         """The landing, written; it raises its refusal."""
         tracker = self.tracker
-        made = tr.landing(tracker.ticket(slug), tracker, merge, accepting, None if dry_run else merge_agent)
+        made = tr.landing(tracker.ticket(slug), tracker, self.told.append, merge, accepting, None if dry_run else merge_agent)
         if not dry_run:
             self.texts[made.after.path] = made.after.text
         return made
 
-    def accept(self, slug: str) -> list[tr.Ticket]:
-        """The accept of a parent ticket, written; it raises its refusal."""
+    def accept(self, slug: str, meanwhile: Callable[[], object] = lambda: None) -> list[tr.Ticket]:
+        """The accept of a parent ticket, written, `meanwhile` run while its own agent branch merges; it
+        raises its refusal."""
         tracker = self.tracker
-        taken = tr.ruled_whole(tracker.ticket(slug), tracker, merge_agent)
+        def merge_own(own: str) -> tr.Tracker:
+            merge_agent(self.agent, own)
+            meanwhile()
+            return self.tracker
+        taken = tr.ruled_whole(tracker.ticket(slug), tracker, merge_own, self.told.append)
         self.texts |= {one.path: one.text for one in taken}
         return taken
 

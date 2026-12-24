@@ -1288,7 +1288,7 @@ def test_p6_retiring_loses_nothing_git_history_or_the_logs_does_not_keep(
 # cut from the parent's branch and merged back into it or not. A parent's branch is named by its slug
 # alone and a leaf's `ticket/<slug>`, as `/mx:dispatch` cuts them. The branch above the parent is
 # main, or, where `one-flow` is itself a child, its own parent `whole-flow`'s branch, cut from main.
-# The commands run in the checkout of main, or of the parent's branch. Beside the tree sits another
+# The commands run in the checkout of main, or of the parent's branch. HeldUpstream the tree sits another
 # feature's leaf, `other-flow-0`, in review and merged into its own parent's branch: a blocker that
 # is no sibling.
 
@@ -2234,7 +2234,7 @@ def round_told(made: tr.Landing) -> list[tuple[str, bool, str | None]]:
     return [(one.repo, one.merged, one.range) for one in made.branches]
 
 
-def landed_as(ticket: tr.Ticket) -> tuple[str, list[str]]:
+def status_and_ranges(ticket: tr.Ticket) -> tuple[str, list[str]]:
     """Its status, and the ranges it records."""
     return ticket.status, ticket.meta.get("diff", [])
 
@@ -2286,7 +2286,7 @@ def test_a_child_merged_into_its_parents_branch_waits_for_the_parents_ruling(lam
     for repo in (lamp.code, lamp.agent):
         merged(repo, "ticket/map-columns")
     made = lamp.land("map-columns")
-    assert landed_as(made.after) == ("review", ranges)
+    assert status_and_ranges(made.after) == ("review", ranges)
     assert made.message == "map-columns merged into one-flow, for its ruling with it"
 
 
@@ -2297,7 +2297,7 @@ def test_a_child_landed_on_the_branch_above_its_parent_is_done_there(lamp: Proje
     lamp.ticket("map-columns", status="review", parent="one-flow")
     code = built(lamp.code, "ticket/map-columns", "main", "columns")
     merged(lamp.code, "ticket/map-columns")
-    assert landed_as(lamp.land("map-columns").after) == ("done", [f"code@{code}"])
+    assert status_and_ranges(lamp.land("map-columns").after) == ("done", [f"code@{code}"])
 
 
 @pytest.mark.parametrize("held", ["a child not merged", "no report imported"])
@@ -2328,12 +2328,12 @@ def test_a_later_round_is_recorded_beside_the_first_once_it_merges(lamp: Project
     later = f"{first.partition('..')[2]}..{commit(lamp.code, 'columns, amended', branch='ticket/map-columns')}"
 
     made = lamp.land("map-columns")
-    assert round_told(made) == [("code", False, f"code@{later}")] and landed_as(made.after) == ("review", [f"code@{first}"])
+    assert round_told(made) == [("code", False, f"code@{later}")] and status_and_ranges(made.after) == ("review", [f"code@{first}"])
     merged(lamp.code, "ticket/map-columns")
-    assert landed_as(lamp.land("map-columns").after) == ("review", [f"code@{first}", f"code@{later}"])
+    assert status_and_ranges(lamp.land("map-columns").after) == ("review", [f"code@{first}", f"code@{later}"])
 
 
-def test_a_round_that_built_nothing_writes_nothing(lamp: Project, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_round_that_built_nothing_writes_nothing(lamp: Project) -> None:
     """A worker that died before its first commit: both branches are the base, so there is no range,
     and the ticket keeps the claim it had."""
     lamp.ticket("one-flow", status="claimed")
@@ -2341,7 +2341,7 @@ def test_a_round_that_built_nothing_writes_nothing(lamp: Project, capsys: pytest
         repo.tips["refs/heads/ticket/one-flow"] = repo.tips["refs/heads/main"]
     before = lamp.text("one-flow")
     lamp.land("one-flow")
-    assert lamp.text("one-flow") == before and "built nothing to review" in capsys.readouterr().err
+    assert lamp.text("one-flow") == before and "built nothing to review" in lamp.told[-1]
 
 
 def test_a_ticket_merged_into_a_local_trunk_behind_origin_records_only_its_own_commits(listed: Project) -> None:
@@ -2355,7 +2355,7 @@ def test_a_ticket_merged_into_a_local_trunk_behind_origin_records_only_its_own_c
     listed.ticket("nps-tests", status="review", repos="[quartz]")
     assert round_told(listed.land("nps-tests")) == [("quartz", False, own)]
     merged(quartz, "ticket/nps-tests")
-    assert landed_as(listed.land("nps-tests").after) == ("done", [own])
+    assert status_and_ranges(listed.land("nps-tests").after) == ("done", [own])
 
 
 def test_a_parents_accept_takes_in_its_children_in_review_or_none_of_them(lamp: Project) -> None:
@@ -2379,7 +2379,7 @@ def test_a_parents_accept_takes_in_its_children_in_review_or_none_of_them(lamp: 
 
     *children, parent = lamp.accept("one-flow")
     assert [(one.slug, one.status) for one in children] == [("map-columns", "done"), ("saved-views", "done")]
-    assert (parent.slug, *landed_as(parent)) == ("one-flow", "done", [f"code@{first}..{lamp.code.tips['refs/heads/one-flow']}"]), "its branch, against the branch above it"
+    assert (parent.slug, *status_and_ranges(parent)) == ("one-flow", "done", [f"code@{first}..{lamp.code.tips['refs/heads/one-flow']}"]), "its branch, against the branch above it"
 
 
 def test_a_childs_branch_in_a_listed_repo_is_read_against_its_parents_branch_there(listed: Project) -> None:
@@ -2411,7 +2411,7 @@ def test_a_parents_accept_records_its_branch_in_a_listed_repo_a_child_of_it_name
     merged(listed.code, "nps")
     child, parent = listed.accept("nps")
     assert child.status == "done"
-    assert landed_as(parent) == ("done", [f"code@{here}", f"Backend@{there.partition('..')[0]}..{backend.tips['refs/heads/nps']}"])
+    assert status_and_ranges(parent) == ("done", [f"code@{here}", f"Backend@{there.partition('..')[0]}..{backend.tips['refs/heads/nps']}"])
 
 
 def test_a_parents_accept_takes_a_tree_built_only_in_listed_repos_once_every_branch_has_merged(listed: Project) -> None:
@@ -2436,7 +2436,7 @@ def test_a_parents_accept_takes_a_tree_built_only_in_listed_repos_once_every_bra
     merged(backend, "nps")
     assert "nps is not merged into main or origin/main in quartz" in refused(listed.accept, "nps")
     merged(quartz, "nps")
-    taken = {one.slug: landed_as(one) for one in listed.accept("nps")}
+    taken = {one.slug: status_and_ranges(one) for one in listed.accept("nps")}
     assert {slug: status for slug, (status, _) in taken.items()} == {"nps": "done", "nps-shape": "done", "nps-site": "done"}
     assert taken["nps"][1] == [f"Backend@{forks[0]}..{backend.tips['refs/heads/nps']}", f"quartz@{forks[1]}..{quartz.tips['refs/heads/nps']}"]
 
@@ -2568,7 +2568,7 @@ def test_a_ticket_changed_on_both_machines_stops_the_merge_naming_it_and_pushes_
 
 
 @dataclass
-class Beside:
+class HeldUpstream:
     """An upstream held in memory, as the commits each side has: `here`, `there`, and what the last fetch
     `saw` of it. Each step a check names in `answers` answers that instead of moving anything, once a
     round for as many as it names."""
@@ -2621,17 +2621,32 @@ COMMITS = st.sets(st.sampled_from("abcd"))
 @given(here=COMMITS, there=COMMITS)
 def test_a_sync_the_remote_answers_leaves_both_sides_with_every_commit(here: set[str], there: set[str]) -> None:
     shared = {"first"}
-    up = Beside(here | shared, there | shared, set(shared))
+    up = HeldUpstream(here | shared, there | shared, set(shared))
     done = in_step.in_step(up)
     assert up.here == up.there == up.saw and here | there <= up.here
     assert done.outcome == ("pushed" if here - there or (here and here == there) else "pulled" if there else "current")
 
 
 def test_uncommitted_changes_a_merge_would_overwrite_stop_it_before_it_starts() -> None:
-    up = Beside({"mine"}, {"theirs"}, set(), {"merge": [subprocess.CompletedProcess(["merge"], 1, "", "error: Your local changes would be overwritten by merge.")]})
+    up = HeldUpstream({"mine"}, {"theirs"}, set(), {"merge": [subprocess.CompletedProcess(["merge"], 1, "", "error: Your local changes would be overwritten by merge.")]})
     done = in_step.in_step(up)
     assert done.outcome == "refused" and "did not run (error: Your local changes" in done.said and "nothing was pushed" in done.said
     assert (up.here, up.there) == ({"mine"}, {"theirs"})
+
+
+def test_a_ticket_committed_by_path_beside_another_sessions_edit_is_pushed_and_the_edit_kept(machines: tuple[Machine, Machine, Path]) -> None:
+    """How dispatch and the tracker commit: one file named, whatever else the checkout holds."""
+    laptop, pc, origin = machines
+    ticket(laptop.tickets, "from-the-laptop")
+    assert commit_with_hooks(laptop.agent, "file from-the-laptop").returncode == 0
+    ticket(pc.tickets, "shared", "## Comments\n\nhalf written by another session\n")
+    ticket(pc.tickets, "from-pc")
+    said = commit_with_hooks(pc.agent, "file from-pc", "tickets/from-pc.md")
+
+    assert said.returncode == 0, said.stderr
+    assert upstream(origin, "agent") == tip(pc.agent, "main"), said.stderr
+    assert "half written by another session" in (pc.tickets / "shared.md").read_text()
+    assert git(pc.agent, "status", "--porcelain").strip() == "M tickets/shared.md"
 
 
 def test_a_merge_in_the_agent_repo_is_pushed_as_it_is_made(machines: tuple[Machine, Machine, Path]) -> None:
@@ -2711,7 +2726,7 @@ def test_a_sync_that_cannot_read_where_its_branch_stands_says_so_and_exits_1(mac
 
 
 def test_a_remote_that_stops_answering_after_refusing_the_push_leaves_the_commits_waiting() -> None:
-    up = Beside({"mine"}, {"theirs"}, set(), {"fetch": [NO_ANSWER]})
+    up = HeldUpstream({"mine"}, {"theirs"}, set(), {"fetch": [NO_ANSWER]})
     done = in_step.in_step(up)
     assert done.outcome == "offline" and "1 commit(s) of main wait here" in done.said
     assert (up.here, up.there) == ({"mine"}, {"theirs"})
@@ -2719,14 +2734,14 @@ def test_a_remote_that_stops_answering_after_refusing_the_push_leaves_the_commit
 
 
 def test_a_checkout_with_nothing_to_push_says_only_that_the_remote_did_not_answer() -> None:
-    done = in_step.in_step(Beside(set(), set(), set(), {"fetch": [NO_ANSWER]}))
+    done = in_step.in_step(HeldUpstream(set(), set(), set(), {"fetch": [NO_ANSWER]}))
     assert done.outcome == "offline" and done.said.endswith("did not answer (fatal: Could not read from remote repository.)")
 
 
 def test_a_push_that_loses_the_race_every_round_gives_up_for_now() -> None:
     """Three pushes refused because the other checkout pushed first, each to a remote whose fetch then
     shows nothing new, as one that has yet to catch up with itself does."""
-    up = Beside({"mine"}, set(), set(), {"push": [RACED] * 9})
+    up = HeldUpstream({"mine"}, set(), set(), {"push": [RACED] * 9})
     done = in_step.in_step(up)
     assert done.outcome in in_step.FAILS and "moved on before each of" in done.said
     assert up.pushes == 3
@@ -2834,7 +2849,7 @@ def test_a_round_with_no_code_merges_its_agent_branch_only_when_told(lamp: Proje
     made = lamp.land("pick-a-format")
     assert (made.merging, made.after.status) == (False, "review")
     made = lamp.land("pick-a-format", merge=True)
-    assert (made.merging, *landed_as(made.after)) == (True, "done", [f"agent@{notes}"])
+    assert (made.merging, *status_and_ranges(made.after)) == (True, "done", [f"agent@{notes}"])
 
     lamp.ticket("map-columns", status="review")
     built(lamp.code, "ticket/map-columns", "main", "columns")
@@ -2850,7 +2865,7 @@ def test_a_ticket_ruled_alone_is_accepted_in_one_command_as_a_parent_is(lamp: Pr
     assert "not merged in the code repo" in refused(lamp.land, "one-flow", True, True)
     merged(lamp.code, "ticket/one-flow")
     made = lamp.land("one-flow", merge=True, accepting=True)
-    assert (made.message, *landed_as(made.after)) == ("one-flow landed", "done", ranges)
+    assert (made.message, *status_and_ranges(made.after)) == ("one-flow landed", "done", ranges)
 
     lamp.ticket("lamp-ui", status="review")
     lamp.ticket("map-columns", status="review", parent="lamp-ui")
@@ -2879,7 +2894,7 @@ def test_a_round_whose_branches_were_deleted_after_their_merge_lands_from_the_me
     merged(lamp.code, "ticket/one-flow-two")
     made = lamp.land("one-flow")
     assert round_told(made) == [("code", True, ranges[0]), ("agent", True, ranges[1])]
-    assert landed_as(made.after) == ("done", ranges)
+    assert status_and_ranges(made.after) == ("done", ranges)
 
     lamp.ticket("map-columns", status="review")
     assert "fetch it from the worker host first" in refused(lamp.land, "map-columns"), "a round never fetched is said so"
@@ -2906,6 +2921,21 @@ def test_a_parents_accept_merges_the_agent_branch_of_a_round_it_ran_before_it_ha
     assert subjects(agent)[:2] == ["one-flow landed, ruled whole", "Merge branch 'ticket/one-flow'"]
     assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == ["tickets/map-columns.md", "tickets/one-flow.md"]
     assert "The first round's report, from before the cut." in path.read_text()
+
+
+def test_what_another_session_writes_on_a_child_while_the_parents_agent_branch_merges_is_kept(lamp: Project) -> None:
+    lamp.ticket("one-flow", status="review")
+    child = lamp.ticket("map-columns", status="review", parent="one-flow")
+    built(lamp.agent, "ticket/one-flow", "main", "the first round's notes")
+    built(lamp.code, "one-flow", "main", "the flow")
+    built(lamp.code, "ticket/map-columns", "one-flow", "the second pass")
+    lamp.code.head = "one-flow"
+    merged(lamp.code, "ticket/map-columns")
+    lamp.code.head = "main"
+    merged(lamp.code, "one-flow")
+    commented = lamp.texts[child] + "\n## Comments\n\nWritten meanwhile.\n"
+    lamp.accept("one-flow", meanwhile=lambda: lamp.texts.update({child: commented}))
+    assert lamp.get("map-columns", "status") == "done" and "Written meanwhile." in lamp.text("map-columns")
 
 
 def test_a_parents_accept_refuses_an_open_question_before_it_merges_its_own_agent_branch(lamp: Project) -> None:
@@ -3017,12 +3047,12 @@ def test_a_first_rounds_range_stays_beside_a_later_rounds_only_while_a_branch_ho
     lamp.code.head = "one-flow"
     first = built(lamp.code, "ticket/map-columns", "one-flow", "the first round")
     merged(lamp.code, "ticket/map-columns")
-    assert landed_as(lamp.land("map-columns").after) == ("review", [f"code@{first}"])
+    assert status_and_ranges(lamp.land("map-columns").after) == ("review", [f"code@{first}"])
     if reset:
         lamp.code.tips["refs/heads/one-flow"] = before
     second = built(lamp.code, "ticket/map-columns", before, "the second round")
     merged(lamp.code, "ticket/map-columns")
-    assert landed_as(lamp.land("map-columns").after) == ("review", [f"code@{second}"] if reset else [f"code@{first}", f"code@{second}"])
+    assert status_and_ranges(lamp.land("map-columns").after) == ("review", [f"code@{second}"] if reset else [f"code@{first}", f"code@{second}"])
 
 
 @pytest.mark.parametrize("subject, tickets", [
@@ -3041,7 +3071,7 @@ def test_a_round_lands_from_the_merge_that_names_it_once_its_branch_is_gone(lamp
     for slug in ("one-flow", "one-flow-extra"):
         del lamp.code.tips[f"refs/heads/ticket/{slug}"]
     made = lamp.land("one-flow")
-    assert round_told(made) == [("code", True, f"code@{code}")] and landed_as(made.after) == ("done", [f"code@{code}"])
+    assert round_told(made) == [("code", True, f"code@{code}")] and status_and_ranges(made.after) == ("done", [f"code@{code}"])
 
 
 def test_an_empty_assignment_drops_the_field(lamp: Project) -> None:

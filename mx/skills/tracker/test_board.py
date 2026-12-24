@@ -78,6 +78,7 @@ from history import InMemory, must, run_git
 from project_checks import ROOT, Project, built, commit, merged
 from demo_tracker import commit as demo_commit, git as demo_git, transcript as write_transcript
 
+READ_AT = datetime(2026, 9, 21, 9, 30)
 TREE = "lamp-ui"  # a hyphen, so a slugged id and the raw slug can be told apart
 
 
@@ -212,7 +213,7 @@ def demo_view(demo: Demo) -> board.View:
 
 def page_of(held: Project) -> str:
     """The page itself, for the checks that pin its markup."""
-    return render_page(Reading("demo", shown(held), ""), stamp="s", stamp_src="s.js")
+    return render_page(Reading("demo", shown(held), "", READ_AT), stamp="s", stamp_src="s.js")
 
 
 def rows_in(seen: board.View, group: str) -> set[str]:
@@ -943,7 +944,7 @@ def test_the_stamp_the_open_tab_polls_moves_when_a_link_changes_state(lamp: Proj
     """A merge on GitHub moves nothing under the tracker, and the open tab has to hear about it."""
     read = list(load(lamp).values())
     stamps = [
-        content_stamp(Reading("demo", read, "", gh))
+        content_stamp(Reading("demo", read, "", READ_AT, gh))
         for gh in (github.NOTHING,
                    github.Answer({"acme/backend#317": "pr-open"}),
                    github.Answer({"acme/backend#317": "pr-merged"}),
@@ -955,9 +956,9 @@ def test_the_stamp_the_open_tab_polls_moves_when_a_link_changes_state(lamp: Proj
 def test_the_stamp_the_open_tab_polls_moves_when_a_ticket_is_reprioritised(lamp: Project) -> None:
     """An edit the page shows but the ticket's status does not: the open tab reloads on it or it
     never arrives."""
-    before = content_stamp(Reading("demo", list(load(lamp).values()), ""))
+    before = content_stamp(Reading("demo", list(load(lamp).values()), "", READ_AT))
     lamp.texts[at("second")] = ticket_text("second", "open", parent=TREE, priority=1, size="XS", brief="Why it matters, cold.")
-    assert content_stamp(Reading("demo", list(load(lamp).values()), "")) != before
+    assert content_stamp(Reading("demo", list(load(lamp).values()), "", READ_AT)) != before
 
 
 def test_the_stamp_the_open_tab_polls_moves_on_every_mark_a_row_shows(lamp: Project) -> None:
@@ -969,10 +970,10 @@ def test_the_stamp_the_open_tab_polls_moves_on_every_mark_a_row_shows(lamp: Proj
         "title": ticket_text("second", "open", parent=TREE, name="Another name"),
         "blocked-by": ticket_text("second", "open", parent=TREE, blocked_by=["small-chore"]),
     }
-    before = content_stamp(Reading("demo", shown(lamp), ""))
+    before = content_stamp(Reading("demo", shown(lamp), "", READ_AT))
     for field, edited in edits.items():
         lamp.texts[at("second")] = edited
-        assert content_stamp(Reading("demo", shown(lamp), "")) != before, f"{field} moved and the stamp did not"
+        assert content_stamp(Reading("demo", shown(lamp), "", READ_AT)) != before, f"{field} moved and the stamp did not"
 
 
 def test_the_stamp_the_open_tab_polls_moves_when_the_session_rewrites_the_briefing(lamp: Project) -> None:
@@ -981,7 +982,7 @@ def test_the_stamp_the_open_tab_polls_moves_when_the_session_rewrites_the_briefi
     read = list(load(lamp).values())
     when = datetime.fromisoformat("2026-09-21T09:30:00+02:00")
     stamps = [
-        content_stamp(Reading("demo", read, "", github.NOTHING, said))
+        content_stamp(Reading("demo", read, "", READ_AT, github.NOTHING, said))
         for said in (None,
                      Briefing("Two builds wait on your ruling.", when, "abc-123", when, when, 0),
                      Briefing("One build waits on your ruling.", when, "abc-123", when, when, 1),
@@ -1371,13 +1372,9 @@ def test_what_a_show_directory_offers_an_opened_ticket(held: Project) -> None:
     held.texts[at("map-columns")] = ticket_text("map-columns", "review")
     held.texts[at("view-list")] = ticket_text("view-list", "open")
     show = ROOT / "agent" / "show"
+    found = [show / "map-columns" / name for name in ("walkthrough", "render sample", "shots/mapping.svg", "out/frame-01.png")]
     shows = {
-        "map-columns": {
-            show / "map-columns" / "walkthrough": True,
-            show / "map-columns" / "render sample": True,
-            show / "map-columns" / "shots" / "mapping.svg": False,
-            show / "map-columns" / "out" / "frame-01.png": False,
-        },
+        "map-columns": {file: not file.suffix for file in board.artefacts(show / "map-columns", found)},
         "view-list": {show / "view-list" / "layouts.svg": False},
     }
     rows = view_of(held, shows=shows).rows
@@ -2031,7 +2028,7 @@ def referenced(lamp: Project) -> Project:
 def asked_github(held: Project, out: Path) -> Reading:
     """What a render of the page `out` reads, GitHub's answer in it."""
     tickets = shown(held)
-    return Reading("demo", tickets, "", github.resolve(board.gh_shown(tickets), github.cache_path(out)))
+    return Reading("demo", tickets, "", READ_AT, github.resolve(board.gh_shown(tickets), github.cache_path(out)))
 
 
 def gh_answering(path_with: Callable[..., Path], answer: dict, said: str = "") -> Path:
@@ -3147,7 +3144,7 @@ def test_a_board_linking_a_review_page_carries_the_note_it_shows_when_opened_as_
     """Whether the review pages save is a matter of how the board was opened, which only the open
     page knows: the render writes the note hidden, once, and the page shows it as a file."""
     tickets = shown(lamp, reviewed=("quoted",))
-    assert [(a.source, a.hidden) for a in board.absences(Reading("demo", tickets, ""))] == [("review-page-server", True)]
+    assert [(a.source, a.hidden) for a in board.absences(Reading("demo", tickets, "", READ_AT))] == [("review-page-server", True)]
 
 
 def test_a_done_blocker_is_the_same_dashed_context_in_a_tree_and_out_of_one(held: Project) -> None:
