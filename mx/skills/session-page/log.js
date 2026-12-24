@@ -7,8 +7,7 @@
 // named by what the agent said before it; a row per step under each; or everything, each step's
 // request and result open. O goes to the next level. Tab, or a click on a line, hands the keys to the open
 // log: j and k walk its lines, o and Enter open one, and Tab hands the keys back to the turns. The steps live beside the
-// page in tool-calls.js, which the first opening loads, with the highlighter; until then the page
-// holds none of them. An image a result held is a file of its own, loaded as its step is opened.
+// page in tool-calls.js, which the first opening loads; until then the page holds none of them. An image a result held is a file of its own, loaded as its step is opened.
 // The turn under way's are in live-calls.js, which the live hook rewrites as
 // each call starts and ends, and which the page loads again while it is in view: every POLL while a turn is under
 // way, every IDLE while none is. It runs after page.js
@@ -46,23 +45,28 @@
   const secs = (a, b) => (a && b ? Math.max(0, (Date.parse(b) - Date.parse(a)) / 1000) : null)
   // sizes as session_page.py's `size`, `about_tokens` and `amount` write them: bytes in decimal units after the glyph
   // that says whether the model read or wrote them, tokens estimated at four characters each
-  const bytes = (text) => new TextEncoder().encode(text).length
+  const encoder = new TextEncoder(), bytes = (text) => encoder.encode(text).length
   const size = (n) => (n < 1000 ? `${n} B` : n < 999950 ? `${(n / 1000).toFixed(1)} kB` : `${(n / 1e6).toFixed(1)} MB`)
-  const guess = (text) => Math.ceil([...text].length / 4)
+  const guess = (text) => Math.ceil((text.length - (text.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length ?? 0)) / 4)
   const about = (text) => `≈${guess(text).toLocaleString("en")} tokens`
   const amount = (glyph, count) => `<span class="amount"><svg class="glyph" aria-hidden="true"><use href="#g-${glyph}"/></svg>${count}</span>`
   const took = (s) => (s == null ? "" : s < 1 ? "<1s" : s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
     : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`)
 
-  // ---- loading, once: the steps and the highlighter, each a script; a highlighter that fails to load leaves the code plain
+  // ---- loading, once, at the first opening: the steps, and the highlighter, which nothing waits for
 
   const script = (src, integrity) => new Promise((done, fail) => {
     const s = Object.assign(document.createElement("script"), { src, onload: done, onerror: fail })
     if (integrity) Object.assign(s, { integrity, crossOrigin: "anonymous" })
     document.head.append(s)
   })
-  let loading = null
-  const load = () => (loading ||= Promise.allSettled([script(nowRow.dataset.src), script(HLJS, HLJS_SRI), loadLive()]))
+  let loading = false, settled = false  // whether tool-calls.js was asked for, and whether it came or failed
+  const load = () => {
+    if (loading) return
+    loading = true
+    script(nowRow.dataset.src).catch(() => {}).finally(() => { settled = true; if (isOpen() && shownFor !== LIVE) draw() })
+    script(HLJS, HLJS_SRI).then(() => panel.querySelectorAll("pre.code").forEach(colourOnSight), () => {})
+  }
   // the turn under way's calls as the file has them now, null with none under way; no file is none either
   const loadLive = () => {
     const src = `${nowRow.dataset.live}?${Date.now()}`
@@ -70,7 +74,8 @@
       .finally(() => document.querySelectorAll(`script[src="${src}"]`).forEach((s) => s.remove()))
   }
 
-  // ---- highlighting: a language by the file's extension, JSON pretty-printed
+  // ---- the text of a request or a result, as the model wrote or read it, and its colours
+  // The text goes in first; the highlighter only wraps it in spans, a block at a time as it comes into view.
 
   const EXT = { py: "python", ts: "typescript", tsx: "typescript", js: "javascript", mjs: "javascript", jsx: "javascript", sh: "bash", bash: "bash",
     zsh: "bash", json: "json", jsonl: "json", md: "markdown", html: "xml", xml: "xml", svg: "xml", css: "css", scss: "scss", yaml: "yaml", yml: "yaml",
@@ -81,53 +86,75 @@
     if (name === "Makefile") return "makefile"
     return EXT[name.includes(".") ? name.split(".").pop().toLowerCase() : ""] || ""
   }
-  const lit = (code, lang) => {
-    if (lang && window.hljs && hljs.getLanguage(lang)) {
-      try { return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value } catch {}
-    }
-    return esc(code)
+  // a language by a text's own shape: JSON, or JSON a line; a diff; a script that names its interpreter
+  const INTERPRETER = { python: "python", bash: "bash", sh: "bash", zsh: "bash", node: "javascript", bun: "typescript", ruby: "ruby" }
+  const parses = (text) => { try { JSON.parse(text); return true } catch { return false } }
+  const langBy = (text) => {
+    if (/^\s*[[{]/.test(text) && (parses(text) || text.trim().split("\n").every(parses))) return "json"
+    if (/^(diff --git |@@ -\d+(,\d+)? \+\d)/m.test(text)) return "diff"
+    return INTERPRETER[text.match(/^#!.*?\b(python|bash|zsh|sh|node|bun|ruby)/)?.[1]] || ""
   }
-  const asJson = (text) => {
-    const t = String(text).trim()
-    if (!/^[[{]/.test(t)) return null
-    try { return JSON.stringify(JSON.parse(t), null, 2) } catch { return null }
+  // a command that only prints files of one kind prints that kind
+  const langPrinted = (command) => {
+    if (!/^\s*(cat|head|tail|sed -n)\s[^|;&<>`$()\n]*$/.test(command)) return ""
+    const langs = new Set(command.split(/\s+/).map((word) => langOf(word.replace(/['"]/g, ""))).filter(Boolean))
+    return langs.size === 1 ? [...langs][0] : ""
   }
-  // a block cut at CUT keeps the whole in the step's data and shows it on "show all"
-  let shownSteps = []
-  const block = (code, lang, cls = "", whole = null) => {
-    code = String(code)
-    const long = code.length > CUT
-    return `<pre class="code ${cls}" data-lang="${lang}"${long ? ` data-whole="${whole}"` : ""}><code>${lit(long ? code.slice(0, CUT) + "\n…" : code, lang)}</code></pre>` +
-      (long ? `<button class="more" type="button">show all ${code.length.toLocaleString()} characters</button>` : "")
+  // the number and mark a Read result carries at the front of each line, which the highlighter is spared
+  const NUMBER = /^ *\d+[→\t]/
+  const highlighted = (text, lang) => hljs.highlight(text, { language: lang, ignoreIllegals: true }).value
+  const coloured = (text, lang, numbered) => {
+    if (!numbered) return highlighted(text, lang)
+    const lines = text.split("\n"), numbers = lines.map((line) => line.match(NUMBER)?.[0] ?? "")
+    return highlighted(lines.map((line, k) => line.slice(numbers[k].length)).join("\n"), lang).split("\n")
+      .map((line, k) => (numbers[k] ? `<span class="line-number">${numbers[k]}</span>` : "") + line).join("\n")
   }
-  // a Read result's lines carry `   12→` in front, which the highlighter is spared
-  const unnumbered = (text) => String(text).replace(/^ *\d+→/gm, "")
+  const colours = new Map()  // a block's coloured HTML by its language and text, so a log drawn again is not plain first
+  const colour = (pre) => {
+    const code = pre.firstElementChild, text = code.textContent, { lang, numbered } = pre.dataset, key = `${lang} ${text}`
+    if (!colours.has(key)) try { colours.set(key, coloured(text, lang, numbered).replace(/\r/g, "&#13;")) } catch { return }
+    code.innerHTML = colours.get(key)
+    // a character HTML cannot hold, such as NUL, keeps the block plain
+    if (code.textContent !== text) { colours.delete(key); code.textContent = text }
+  }
+  const sight = new IntersectionObserver((seen) => seen.forEach((s) => { if (s.isIntersecting) { sight.unobserve(s.target); colour(s.target) } }), { scrollMargin: "600px" })
+  const colourOnSight = (pre) => {
+    if (!window.hljs || !hljs.getLanguage(pre.dataset.lang)) return
+    colours.has(`${pre.dataset.lang} ${pre.textContent}`) ? colour(pre) : sight.observe(pre)
+  }
 
-  // what a step asked for and what came back, each block named by a path into the step for "show all"
+  // what a step asked for and what came back, each a block: whether it is the result, its text, language and class
   const pieces = (s) => {
-    const i = s.input, lang = langOf(i.file_path || i.notebook_path)
-    const out = []
-    if (s.tool === "Bash") out.push(["request", i.command || "", "bash", ""])
-    else if (s.tool === "Edit") out.push(["old", i.old_string || "", lang, "del"], ["new", i.new_string || "", lang, "add"])
-    else if (s.tool === "MultiEdit") (i.edits || []).forEach((e) => out.push(["old", e.old_string || "", lang, "del"], ["new", e.new_string || "", lang, "add"]))
-    else if (s.tool === "Write") out.push(["request", i.content || "", lang, "add"])
-    else if (s.tool !== "Read") out.push(["request", JSON.stringify(i, null, 2), "json", ""])
+    const i = s.input, lang = langOf(i.file_path || i.notebook_path), out = []
+    const asked = (text, lang, cls = "") => out.push({ text: String(text || ""), lang, cls })
+    if (s.tool === "Bash") asked(i.command, "bash")
+    else if (s.tool === "Edit" || s.tool === "MultiEdit") (i.edits || [i]).forEach((e) => { asked(e.old_string, lang, "del"); asked(e.new_string, lang, "add") })
+    else if (s.tool === "Write") asked(i.content, lang || langBy(String(i.content || "")), "add")
+    else if (s.tool !== "Read") asked(JSON.stringify(i), "json")
     // where a result's images show, the lines standing in for them in its text do not
-    const result = s.images?.length ? s.output.split("\n").filter((line) => line !== "[image]").join("\n") : s.output || ""
-    if (result) {
-      const json = asJson(result)
-      out.push(["result", json || (s.tool === "Read" ? unnumbered(result) : result), json ? "json" : s.tool === "Read" ? lang : "", s.failed ? "failed" : ""])
-    }
+    const text = s.images?.length ? s.output.split("\n").filter((line) => line !== "[image]").join("\n") : s.output || ""
+    if (!text) return out
+    const numbered = s.tool === "Read" && NUMBER.test(text), bare = numbered ? text.replace(new RegExp(NUMBER, "gm"), "") : text
+    const read = s.failed ? "" : s.tool === "Read" ? lang : s.tool === "Bash" ? langPrinted(i.command || "") : ""
+    out.push({ result: true, text, lang: read || langBy(bare), cls: s.failed ? "failed" : "", numbered })
     return out
   }
+  // a block's text is cut at CUT until "show all"
+  const block = ({ text, lang, cls, numbered }) => `<pre class="code ${cls}" data-lang="${lang}"${numbered ? " data-numbered=1" : ""}><code></code></pre>` +
+    (text.length > CUT ? `<button class="more" type="button">show all ${text.length.toLocaleString()} characters</button>` : "")
+  const fill = (pre, text) => { pre.firstElementChild.textContent = text; colourOnSight(pre) }
   // the step's line names the file; a Read of part of one says which part
   const where = (s) => {
     const i = s.input
     if (s.tool !== "Read" || !(i.offset || i.limit)) return ""
     return `<p class="path">${i.offset ? `from line ${i.offset}` : "from the top"}${i.limit ? ` · ${i.limit} lines` : ""}</p>`
   }
-  const detail = (s, n) => where(s) + pieces(s).map(([label, code, lang, cls], k) =>
-    (label === "result" ? `<p class="label">${s.failed ? "error" : "result"}</p>` : "") + block(code, lang, cls, `${n}.${k}`)).join("") + images(s)
+  const detail = (s) => {
+    const shown = pieces(s), el = Object.assign(document.createElement("div"), { className: "detail" })
+    el.innerHTML = where(s) + shown.map((p) => (p.result ? `<p class="label">${s.failed ? "error" : "result"}</p>` : "") + block(p)).join("") + images(s)
+    el.querySelectorAll("pre.code").forEach((pre, k) => fill(pre, shown[k].text.slice(0, CUT)))
+    return el
+  }
   // the images a result holds, small, each a link to the whole one
   const images = (s) => (s.images || []).map((src) =>
     `<a class="image" href="${esc(src)}" target="_blank" rel="noopener" data-tip="open the whole image"><img src="${esc(src)}" alt="an image the model saw"></a>`).join("")
@@ -168,7 +195,8 @@
   }
   const running = (s) => `<span class="took running" data-at="${esc(s.at)}">${took(secs(s.at, new Date().toISOString()))}…</span>`
   // when a step started, on the clock
-  const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }) : "")
+  const hours = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+  const clock = (iso) => (iso ? hours.format(new Date(iso)) : "")
   // a step's icon, its verb (ran, read, …) in the icon's tooltip
   const kind = (s) => `<span class="kind" data-tip="${esc(s.kind === "thinking" ? "thought" : s.verb)}">${icon(s.kind)}</span>`
   // a step's row: its icon, what it acted on, then in columns of their own whether it failed, its sizes, how long it took and when it started
@@ -229,7 +257,8 @@
   function draw() {
     const was = panel.querySelector(".log-steps"), now = target(), same = now === shownFor && was
     const kept = same && { top: was.scrollTop, line: lines()[at]?.dataset.line }
-    if (!same) turned = new Set()
+    sight.disconnect()
+    if (!same) { turned = new Set(); colours.clear() }
     shownFor = now
     panel.dataset.level = level
     const steps = (shownFor === LIVE ? window.liveCalls.steps : window.toolCalls && shownFor && window.toolCalls[shownFor.id]) || []
@@ -239,6 +268,7 @@
     const span = !first ? "" : shownFor === LIVE ? running(first) : `<span class="took">${took(secs(first.at, last.done || last.at))}</span>`
     const work = stretches(steps, shownFor === LIVE)
     const empty = shownFor === LIVE ? "no tool calls yet"
+      : !settled ? "loading the tool calls…"
       : !window.toolCalls ? "the tool calls are not beside this page: the next turn's render writes them"
       : "no tool calls for this turn"
     panel.innerHTML = `
@@ -263,7 +293,7 @@
     el.classList.toggle("open", open)
     if (!isStep || shownSteps[+el.dataset.n].kind === "thinking") return
     if (!open) return el.querySelector(".detail")?.remove()
-    if (!el.querySelector(".detail")) el.insertAdjacentHTML("beforeend", `<div class="detail">${detail(shownSteps[+el.dataset.n], +el.dataset.n)}</div>`)
+    if (!el.querySelector(".detail")) el.append(detail(shownSteps[+el.dataset.n]))
   }
   function flip(el) {
     if (!el) return
@@ -305,9 +335,8 @@
     if (to) return setLevel(to.dataset.level)
     const more = e.target.closest(".more")
     if (more) {
-      const pre = more.previousElementSibling, [n, k] = pre.dataset.whole.split(".").map(Number)
-      const [, code, lang] = pieces(shownSteps[n])[k]
-      pre.querySelector("code").innerHTML = lit(code, lang)
+      const pre = more.previousElementSibling, step = more.closest(".step")
+      fill(pre, pieces(shownSteps[+step.dataset.n])[[...step.querySelectorAll("pre.code")].indexOf(pre)].text)
       return more.remove()
     }
     const head = e.target.closest(".stretch-head, .step > button")
@@ -361,7 +390,7 @@
   // still counts as shown and hears nothing when the tab shows it again: a hidden frame only looks every
   // POLL whether it is shown, and stands still meanwhile.
   const shown = () => !document.hidden && (!window.frameElement || window.frameElement.checkVisibility({ visibilityProperty: true }))
-  let liveWas, ready = false, next = null
+  let liveWas, next = null
   const poll = async () => {
     const seen = shown()
     if (seen) await tick()
@@ -374,20 +403,20 @@
     root.classList.toggle("live", !!window.liveCalls)
     const live = JSON.stringify(window.liveCalls ?? null)
     drawNow()
-    if (isOpen() && ready && (live !== liveWas || target() !== shownFor)) draw()
+    if (isOpen() && (target() !== shownFor || (shownFor === LIVE && live !== liveWas))) draw()
     else document.querySelectorAll(".took.running").forEach((el) => (el.textContent = `${took(secs(el.dataset.at, new Date().toISOString()))}…`))
     liveWas = live
   }
 
   const isOpen = () => panel.classList.contains("open")
-  async function toggle(open = !isOpen()) {
+  function toggle(open = !isOpen()) {
     nowRow.setAttribute("aria-expanded", String(open))
-    if (!open) { steer(false); return panel.classList.remove("open") }
-    if (!ready) { panel.innerHTML = '<p class="log-empty">loading the tool calls…</p>'; panel.classList.add("open"); await load(); ready = true }
-    if (nowRow.getAttribute("aria-expanded") !== "true") return  // closed while it loaded
+    panel.classList.toggle("open", open)
+    if (!open) return steer(false)
+    load()
     place()
     draw()
-    panel.classList.add("open")
+    poll()  // a turn may have begun since the last look
   }
   // a turn's own button sits in the summary, which the click would open
   pane.addEventListener("click", (e) => {
@@ -428,7 +457,7 @@
   // whatever moves the page's focus (j, k, a click, n, t) moves the open log with it, off the turn under way
   new MutationObserver(() => {
     if (cursor() !== cursorWas) { cursorWas = cursor(); toLive = false }
-    if (isOpen() && window.toolCalls && target() !== shownFor) draw()
+    if (isOpen() && target() !== shownFor) draw()
   })
     .observe(pane, { subtree: true, attributes: true, attributeFilter: ["class"] })
 })()

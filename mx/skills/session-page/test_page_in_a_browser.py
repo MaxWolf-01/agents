@@ -686,6 +686,7 @@ with sync_playwright() as pw:
 
         def opened(verb):
             page.evaluate(f"(verb) => ({STEP})(verb).querySelector('button').click()", verb)
+            page.wait_for_function(f"(verb) => ({STEP})(verb).querySelector('.detail [class^=hljs-]')", arg=verb, timeout=10000)
             return page.evaluate(f'''(verb) => [...({STEP})(verb).querySelectorAll(".detail pre")].map((p) => ({{lang: p.dataset.lang,
                 cls: p.className, text: p.textContent, lit: !!p.querySelector("[class^=hljs-]"), more: !!p.nextElementSibling?.matches(".more")}}))''', verb)
         out["bash_size"] = page.evaluate(f'''[...({STEP})('ran').querySelectorAll('.size .amount')]
@@ -706,6 +707,33 @@ with sync_playwright() as pw:
         out["clicked"] = page.evaluate(SHOWN)["open"]
         page.keyboard.press("l")
         out["closed_again"] = page.evaluate(SHOWN)["open"]
+    elif scenario == "log_text":
+        # the log at everything, with the highlighter's request held, then answered: each block's text, place and colours
+        context, page = open_page(1280, 800)
+        page.add_init_script('''const append = Element.prototype.append
+          Element.prototype.append = function (...nodes) {
+            if (!nodes.some((n) => n.src?.includes("highlight"))) return append.apply(this, nodes)
+            window.release = () => append.apply(this, nodes) }''')
+        page.reload()
+        BLOCKS = '''[...document.querySelectorAll("#log .step")].map((s) => [s.querySelector(".subject").textContent,
+          [...s.querySelectorAll("pre.code")].map((p) => ({text: p.textContent, lang: p.dataset.lang, lit: !!p.querySelector("[class^=hljs-]"), box: [p.getBoundingClientRect().top, p.getBoundingClientRect().height]}))])'''
+        page.keyboard.press("l")
+        page.wait_for_function("document.querySelector('#log .stretch')", timeout=10000)
+        page.click("#log [data-level=everything]")
+        for more in page.query_selector_all("#log .more"):
+            more.click()
+        box = "document.querySelector('#log .log-steps')"
+        page.evaluate(f"{box}.scrollTop = 120")
+        out["held"], out["scrolled"] = page.evaluate(BLOCKS), [page.evaluate(f"{box}.scrollTop")]
+        page.evaluate("release()")
+        for step in page.query_selector_all("#log .step"):
+            if step.query_selector(".subject").text_content() in args["named"]:
+                for pre in step.query_selector_all("pre.code:not([data-lang=''])"):
+                    pre.scroll_into_view_if_needed()
+                    page.wait_for_function("(p) => p.querySelector('[class^=hljs-]')", arg=pre, timeout=10000)
+        page.evaluate(f"{box}.scrollTop = 120")
+        out["answered"] = page.evaluate(BLOCKS)
+        out["scrolled"].append(page.evaluate(f"{box}.scrollTop"))
     elif scenario == "log_image":
         # an image a step's result held: what is loaded of it before its step opens, how it shows, and what a click on it opens
         context, page = open_page(args["width"], 800)
@@ -1425,7 +1453,7 @@ def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple
     """show-a-turns-tool-calls-on-demand: closed, the page shows no log and has loaded none of it. l
     opens the newest turn's calls in order, one line each, and the log follows j and k. A Bash call
     shows its command highlighted as shell, an Edit its old and new text as a diff highlighted by
-    the file's extension, a long Read is cut short, its line numbers dropped, and shows whole on
+    the file's extension, a long Read is cut short, and shows whole on
     demand. Thinking shows where the transcript kept its text. A call shows the bytes of the request it wrote and of the result it read, their tokens on hover. Esc
     closes it, the turn's own button opens it, l closes it."""
     page, _ = rendered
@@ -1446,10 +1474,49 @@ def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple
     assert (old["cls"], old["lang"], old["text"], old["lit"]) == ("code del", "css", ".bar { color: red; }", True)
     assert (new["cls"], new["lang"], new["text"], new["lit"]) == ("code add", "css", ".bar { color: green; }", True)
     [read] = seen["read"]
-    assert (read["lang"], read["more"]) == ("python", True) and read["text"].startswith(READ_LINES[0])
+    assert (read["lang"], read["more"]) == ("python", True) and read["text"].startswith("     1→" + READ_LINES[0])
     assert len(read["text"]) < len("".join(READ_LINES)) / 2
-    assert seen["read_whole"] == len("".join(READ_LINES))
+    assert seen["read_whole"] == len("".join(READ_LINES)) + 7 * len(READ_LINES)
     assert (seen["escaped"], seen["clicked"], seen["closed_again"]) == (False, True, False)
+
+
+# what the model wrote and read, by the line its step shows: the tool, its request, its result, and the language each is coloured as
+SEEN = {
+    "compact JSON": ("Bash", {"command": "curl  -s 'x' | jq -c .\n", "description": "compact JSON"}, '{"a":1,"b":[true,null],"c":"\\u00e9 <b>&amp;"}\n', ["bash", "json"]),
+    "JSON a line": ("Bash", {"command": "tail 'x'", "description": "JSON a line"}, '{"a": 1}\n{"a":   2}', ["bash", "json"]),
+    "a diff": ("Bash", {"command": "git diff 'x'", "description": "a diff"}, "diff --git a/x b/x\n@@ -1 +1 @@\n-old\t \n+new  \n", ["bash", "diff"]),
+    "a file printed": ("Bash", {"command": "sed -n '1,20p' x.py", "description": "a file printed"}, "\n\ndef f():\r\n    return '😀'  \n", ["bash", "python"]),
+    "plain words": ("Bash", {"command": "make 'x'", "description": "plain words"}, "  <pre>12 passed</pre> &lt;\r\nin 3s \n\n", ["bash", ""]),
+    "/r/numbered.py": ("Read", {"file_path": "/r/numbered.py"}, "".join(f"{n:6}\t{line}\n" for n, line in enumerate(['s = """one', "two <i>", '"""', "  return 1"] * 200, start=1)), ["python"]),
+    "/r/tool": ("Read", {"file_path": "/r/tool"}, "     1→#!/usr/bin/env -S uv run python\n     2→import os", ["python"]),
+    "a table": ("mcp__x__query", {"q": "a table", "deep": {"n": [1, 2]}}, '[ {"n":1} ]', ["json", "json"]),
+}
+
+
+def test_the_log_shows_each_text_as_received_and_colours_it_when_the_highlighter_comes(
+    rendered: tuple[Path, Path], transcript: Path, tmp_path: Path
+) -> None:
+    """Colour changes no character of a request or a result: numbers, spacing, line ends and entities stay as the model
+    saw them, whatever the language. The log shows them with the highlighter's request unanswered, and its answer
+    moves nothing, closes nothing and colours each by its file's extension or its own shape."""
+    page, _ = rendered
+    spoken, entries = tmp_path / "t.jsonl", []
+    for n, (tool, asked, result, _) in enumerate(SEEN.values()):
+        entry = lambda kind, block: json.dumps({"type": kind, "timestamp": f"2026-09-23T01:2{n}:00Z", "message": {"content": [block]}}) + "\n"
+        entries += [entry("assistant", {"type": "tool_use", "id": f"s{n}", "name": tool, "input": asked}),
+                    entry("user", {"type": "tool_result", "tool_use_id": f"s{n}", "content": result})]
+    spoken.write_text(transcript.read_text() + "".join(entries))
+    write_page(read_session(page.parent, spoken), datetime.now())
+    seen = probe(page, "log_text", named=list(SEEN))
+    held, answered = ({name: blocks for name, blocks in seen[when] if name in SEEN} for when in ("held", "answered"))
+    assert set(held) == set(answered) == set(SEEN)
+    for name, (tool, asked, result, langs) in SEEN.items():
+        request = [] if tool == "Read" else [asked["command"] if tool == "Bash" else json.dumps(asked, separators=(",", ":"))]
+        assert [b["text"] for b in held[name]] == [b["text"] for b in answered[name]] == [*request, result], name
+        assert [b["lang"] for b in answered[name]] == langs, name
+        assert [b["lit"] for b in answered[name]] == [bool(lang) for lang in langs] and not any(b["lit"] for b in held[name]), name
+        assert [b["box"] for b in held[name]] == [b["box"] for b in answered[name]], f"{name} moved as its colours came"
+    assert seen["scrolled"] == [120, 120]
 
 
 def png(width: int, height: int) -> bytes:

@@ -52,7 +52,7 @@ def live(directory: Path) -> dict | None:
 
 def begun(directory: Path) -> tuple[str, list]:
     """What the page shows of a turn just begun: its prompt and its steps."""
-    return live(directory)["prompt"], live(directory)["steps"]
+    return live(directory)["heard"][0]["text"], live(directory)["steps"]
 
 
 def lines(directory: Path) -> list[tuple]:
@@ -65,7 +65,7 @@ READ = {"file_path": "/repo/page.js"}
 
 def test_a_turns_calls_show_as_they_start_and_as_they_come_back(directory: Path, run: Callable[..., None]) -> None:
     run("UserPromptSubmit", prompt="\nfix the log\nplease")
-    assert begun(directory) == ("fix the log", [])
+    assert begun(directory) == ("\nfix the log\nplease", [])
     run("PreToolUse", tool_name="Bash", tool_input=BASH, tool_use_id="a")
     run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
     assert lines(directory) == [("ran", "Run the suite", "", False, False), ("read", "/repo/page.js", "", False, False)]
@@ -94,7 +94,7 @@ def test_a_prompt_before_the_turn_ended_keeps_its_calls(directory: Path, run: Ca
     run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
     run("UserPromptSubmit", prompt="also the tests")
     run("PreToolUse", tool_name="Bash", tool_input=BASH, tool_use_id="a")
-    assert live(directory)["prompt"] == "fix the log"
+    assert live(directory)["heard"][0]["text"] == "fix the log"
     assert lines(directory) == [("read", "/repo/page.js", "", False, False), ("ran", "Run the suite", "", False, False)]
 
 
@@ -170,7 +170,7 @@ def test_what_the_agent_says_stands_ahead_of_the_calls_it_said_it_before(directo
 
 def test_a_turn_begun_under_the_version_before_goes_on_with_its_calls(directory: Path, run: Callable[..., None]) -> None:
     """A release updates the plugin under turns that run: their live file says nothing of what was heard."""
-    live_hook.write(directory / LIVE, {"prompt": "fix the log", "steps": []})
+    live_hook.write(directory / LIVE, {"heard": [], "steps": []})
     run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="a")
     assert [s["id"] for s in live(directory)["steps"]] == ["a"]
 

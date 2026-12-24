@@ -49,7 +49,7 @@ from base_harness import Call, Event, home, read as event_of, said_since  # noqa
 from steps import Step, images_of, keep_images, result_text, shown  # noqa: E402
 
 # Beside the page, as a script setting `window.liveCalls` to an object, or to null with no turn under
-# way: `prompt`, the first line of what started the turn; `heard`, all that was said to it, each
+# way: `heard`, all that was said to it, each
 # {"at", "text", "user"}, `user` false where another session or a subagent said it; `steps`, a list of
 # `steps.shown` by when each began, each with its call's id, or one of its own for a text; and `now`,
 # {"line", "asked"}, once now_line.py wrote it.
@@ -111,7 +111,7 @@ def update(path: Path, event: Event, now: datetime) -> None:
     live = read(path)
     if event.kind == "prompt":
         said = {"at": now.isoformat(), "text": event.prompt[:HEARD], "user": not event.from_session}
-        live = live or {"prompt": first_line(event.prompt), "steps": []}
+        live = live or {"steps": []}
         return write(path, {k: v for k, v in live.items() if k != "now"} | {"heard": [*live.get("heard", []), said]})
     if live is None or event.kind not in ("call", "calls done"):
         return
@@ -139,10 +139,6 @@ def update(path: Path, event: Event, now: datetime) -> None:
                           for at, text in said_since(event.transcript, datetime.fromisoformat(since[-1]))]
         live["steps"].sort(key=lambda s: datetime.fromisoformat(s["at"]))
     write(path, live)
-
-
-def first_line(text: str) -> str:
-    return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
 def read(path: Path) -> dict | None:

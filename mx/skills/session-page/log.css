@@ -80,4 +80,5 @@
 .log .hljs-params, .log .hljs-punctuation, .log .hljs-operator { color: var(--body); }
 .log .hljs-addition { color: var(--accent); }
 .log .hljs-deletion { color: light-dark(#9c3d22, #d98a6c); }
+.log .line-number { color: var(--muted); font-style: normal; font-weight: 400; }
 .log .detail pre.failed { border-left-color: light-dark(#a4523a, #c97a5c); }
