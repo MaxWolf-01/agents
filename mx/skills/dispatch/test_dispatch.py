@@ -1860,6 +1860,68 @@ def test_a_worker_of_a_repo_with_a_dot_in_its_name_is_found_by_its_session_name(
     assert sessions() == ["dispatch-.lamp-warm-preset"]
 
 
+WORKER_SESSION = "dispatch-lamp-warm-preset"
+
+
+def bystander(env: dict[str, str]) -> None:
+    """A session with the worker's name that no spawn made, on the server `env` names; whatever is typed into its
+    pane ends it."""
+    subprocess.run(["tmux", "new-session", "-d", "-s", WORKER_SESSION, "read -r typed"], env=env, check=True)
+
+
+def sessions_on(env: dict[str, str]) -> list[str]:
+    return subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env).stdout.split()
+
+
+@pytest.mark.full_path
+def test_a_respawn_and_a_cleanup_reach_the_spawns_own_session_from_another_tmux_server(
+        toy: Path, staged: Path, awaited: Callable[..., None]) -> None:
+    """A `job` that closed a session by its name closed 44 of max's on the server its environment named."""
+    own = environment(toy)
+    other_dir = tmux_dir(toy) / "other"
+    other_dir.mkdir()
+    other = {**own, "TMUX_TMPDIR": str(other_dir)}
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", env=own).returncode == 0
+    first = waited(toy)
+    bystander(other)
+    try:
+        said = spawn(toy, staged, "warm-preset", "Work it.\n", env=other)
+        assert said.returncode == 0, said.stderr
+        ended(toy, lambda: next(iter(set(first.parent.glob("*.status")) - {first}), None))
+        assert sessions_on(own) == sessions_on(other) == [WORKER_SESSION]
+
+        cleaned = dispatched(toy, staged, other, "ctl", "cleanup", "warm-preset")
+
+        assert cleaned.returncode == 0, cleaned.stderr
+        assert sessions_on(own) == []
+        assert sessions_on(other) == [WORKER_SESSION]
+    finally:
+        subprocess.run(["tmux", "-S", str(other_dir / f"tmux-{os.getuid()}" / "default"), "kill-server"], capture_output=True)
+        awaited("read -r typed")
+
+
+@pytest.mark.full_path
+def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_typed_into_nor_closed(
+        toy: Path, staged: Path, awaited: Callable[..., None]) -> None:
+    """A tmux server started again on the same socket numbers its sessions and panes from 0 again."""
+    env = environment(toy)
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", env=env).returncode == 0
+    waited(toy)
+    subprocess.run(["tmux", "-S", str(tmux_dir(toy) / f"tmux-{os.getuid()}" / "default"), "kill-server"], check=True)
+    awaited("tmux new-session")
+    bystander(env)
+
+    refused = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
+    assert refused.returncode == 1
+    assert f"a tmux session named {WORKER_SESSION} is up that no spawn here made" in refused.stderr, refused.stderr
+    cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset")
+
+    assert cleaned.returncode == 0, cleaned.stderr
+    assert sessions_on(env) == [WORKER_SESSION]
+
+
 @pytest.mark.full_path
 def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others(toy: Path, staged: Path) -> None:
     """Workers rarely `job rm` their builds and test runs, so the cleanup does: every job whose cwd
@@ -4126,11 +4188,11 @@ def test_a_respawn_starts_the_worker_on_the_tickets_branches_here_in_every_repo(
     tips = [git(top, "rev-parse", "ticket/warm-preset").strip() for top in tops]
 
     host = "agent@far"
+    # The fake hosts share this check's tmux server: near has no such session, and a host that lost its home restarted.
+    subprocess.run(["tmux", "kill-session", "-t", "=dispatch-lamp-warm-preset:"], env=env, check=True)
     if respawn == "on another host":
         host, remote = "agent@near", toy.parent / "near"
         remote.mkdir()
-        # The two fake hosts share this check's tmux server, where far's pane would take near's worker.
-        subprocess.run(["tmux", "kill-session", "-t", "=dispatch-lamp-warm-preset:"], env=env, check=True)
         env = {**env, "REMOTE_HOME": str(remote)}
     else:
         shutil.rmtree(remote)
