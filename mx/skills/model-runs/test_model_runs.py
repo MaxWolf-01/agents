@@ -871,6 +871,8 @@ def test_a_gated_run_reads_anything_and_writes_only_under_its_directory(tmp_path
                ("write_file", "x"), ("search_web", "x"), ("invoke_subagent", "x")]
     _, answers = gated(tmp_path, *((name, {"Path": path}) for name, path in allowed + refused))
     assert [a["decision"] for a in answers] == ["allow"] * len(allowed) + ["deny"] * len(refused)
+    argv = (tmp_path / "argv").read_text().split("\n")
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"permissions": {"allow": [f"write_file({report})"]}}
 
 
 def test_a_gated_run_runs_the_listed_commands_and_no_other(tmp_path: Path) -> None:
