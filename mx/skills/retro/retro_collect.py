@@ -174,7 +174,7 @@ def merges(repos: list[Path], since: datetime, trunks: dict[Path, str]) -> int:
     the one its origin/HEAD names, else main or master; exits naming a repo that has none."""
     count = 0
     for repo in repos:
-        branch = (trunks.get(repo.resolve()) or tracker.origin_head(repo)
+        branch = (trunks.get(repo.resolve()) or tracker.git_at(repo).origin_head()
                   or next((b for b in ("main", "master") if tracker.integration_refs(tracker.git_at(repo), b)), None))
         if not branch or not (refs := tracker.integration_refs(tracker.git_at(repo), branch)):
             sys.exit(f"{repo} has no trunk to count merges on: name its `integration` in the repo list, "

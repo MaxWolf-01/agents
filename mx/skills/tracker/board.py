@@ -858,7 +858,7 @@ def parsed(root: Path) -> "tracker.Tracker":
     """One tracker root as the tracker command reads it, its tickets by slug; a root that does not
     exist is a tracker with none. A file no reader can read is refused there, with its own file and
     line."""
-    read = tracker.tracker_of(root)
+    read = tracker.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
     tracker.refuse([refusal for one in read.tickets.values() for refusal in tracker.refusals_of(one, read)])
     return read
 
@@ -867,13 +867,11 @@ def folded(read: "tracker.Tracker") -> dict[str, str]:
     """The rows that fold under their parent ticket's row, each to that parent's slug. Every child
     of a parent at its close-out does, since the user rules on the parent whole with them. Under a
     parent still being built, each child in review that is merged into the parent's branch does,
-    since it waits for that close-out, not on the user. Whether it merged is read in the code repo
-    the tracker plans, wherever the board runs from."""
-    code = project(read.root)
+    since it waits for that close-out, not on the user."""
     return {
         one.slug: one.parent for one in read.tickets.values()
         if one.parent in read.tickets
-        and (read.tickets[one.parent].status == "review" or tracker.merged_under_parent(one, read, code))
+        and (read.tickets[one.parent].status == "review" or tracker.merged_under_parent(one, read))
     }
 
 
@@ -895,14 +893,13 @@ def shown(
 ) -> Ticket:
     """One ticket as the board shows it: what its file says, plus the status derived from what it
     waits on, and the review page and sessions beside it. An open ticket is blocked while a
-    blocker the board can see holds it back, as the frontier reads it (tracker.frees), with what
-    merged read in the code repo the tracker plans, wherever the board runs from."""
+    blocker the board can see holds it back, as the frontier reads it (tracker.frees)."""
     assert_safe_name(read.slug)
     tickets = whole.tickets
     blocked_by = [(ref, ref_status(ref, tickets)) for ref in read.blocked_by]
     freed = [
         ref for ref, state in blocked_by if state != "done" and ref in tickets
-        and tracker.frees(tickets[ref], read, whole, project(whole.root))
+        and tracker.frees(tickets[ref], read, whole)
     ]
     status = read.status
     if status == "open" and any(state != "done" and ref not in freed for ref, state in blocked_by):
