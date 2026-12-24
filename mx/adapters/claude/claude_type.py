@@ -8,7 +8,7 @@ import re
 import time
 from collections.abc import Callable
 
-from base_harness import NotTaken, Tmux, Typist, began, holds, own_tmux
+from base_harness import STYLE, NotTaken, Tmux, Typist, began, holds, own_tmux
 from claude import homes
 from claude_sessions import pane_of, registry_entries
 
@@ -18,7 +18,6 @@ def terminal(tmux: Tmux | None = None) -> "Terminal":
 
 
 DIM = re.compile(r"\x1b\[2m.*?(?:\x1b\[(?:0|22)?m|$)")
-STYLE = re.compile(r"\x1b\[[0-9;]*m")
 IMAGE_PATH = re.compile(r"((?<!\S)/\S+\.(?:png|jpe?g|gif|webp)(?!\S))", re.IGNORECASE)
 """A path Claude Code reads a paste of as an image to attach: an absolute one, set apart by whitespace, whose name ends
 as an image's does."""
