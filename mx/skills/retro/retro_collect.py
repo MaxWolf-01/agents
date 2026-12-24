@@ -348,11 +348,8 @@ class Worked:
 
 def worktrees(repo: Path) -> list[Path]:
     """The repo's main checkout and every worktree of it, resolved."""
-    return [path.resolve() for path in worktree_paths(git(repo, "worktree", "list", "--porcelain"))]
-
-
-def worktree_paths(listed: str) -> list[Path]:
-    return [Path(line.split(" ", 1)[1]) for line in listed.splitlines() if line.startswith("worktree ")]
+    listed = git(repo, "worktree", "list", "--porcelain").splitlines()
+    return [Path(line.split(" ", 1)[1]).resolve() for line in listed if line.startswith("worktree ")]
 
 
 def weighted_sample(digests: list[Digest], k: int, rng: random.Random) -> list[Digest]:

@@ -96,10 +96,11 @@ def checked_out(repo: InMemory, where: Path) -> Path:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    """The agents repo, holding the mx plugin, released in the period, and its agent repo with
+    """The agents repo, holding the mx plugin, released before the period and in it, and its agent repo with
     `retro/repos` and a staged ticket."""
     code, agent = InMemory(), InMemory()
-    code.tips["refs/heads/main"] = code.commit("mx v1.0.0", files={"mx/.claude-plugin/plugin.json": '{"version": "1.0.0"}'}, at=at(SINCE + DAY))
+    before = code.commit("mx v0.9.0", files={"mx/.claude-plugin/plugin.json": '{"version": "0.9.0"}'}, at=at(SINCE - DAY))
+    code.tips["refs/heads/main"] = code.commit("mx v1.0.0", before, files={"mx/.claude-plugin/plugin.json": '{"version": "1.0.0"}'}, at=at(SINCE + DAY))
     repo = checked_out(code, tmp_path / "agents")
     agent.tips["refs/heads/main"] = agent.commit("tracker", at=at(SINCE - DAY), files={
         "retro/repos": f"# the repos\n{repo}\n", "tickets/a.md": ticket("proposed")})
@@ -199,7 +200,8 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
 
     assert [b["digests"] for b in json.loads((run / "batches.json").read_text())] == [[f"sessions/{read.sid}.md"]]
     assert json.loads((run / "run.json").read_text())["code"] == {"agents-ticket": str(worktree)}, "not that of the repo `retro/repos` lists"
-    assert "- 1.0.0 " in (run / "versions.md").read_text() and (run / "permissions/claude/auto-mode.json").is_file()
+    assert set(re.findall(r"^- ([\d.]+) \w{10} \(.*\): (.*)$", (run / "versions.md").read_text(), re.M)) == {("1.0.0", "mx v1.0.0")}
+    assert (run / "permissions/claude/auto-mode.json").is_file()
     fresh = (stub / "read fresh.argv").read_text().splitlines()
     assert "--restricted" in fresh and "--add-dir" not in fresh and "Bash" not in fresh[fresh.index("--tools") + 1]
     args, denied, allowed = rules(stub, "lens pass")
@@ -207,7 +209,8 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     assert f"Bash({retro_run.HERE / 'probe.py'} {run})" in allowed and f"Bash(git -C {repo} * --output*)" in denied
     assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{run}/**)"]
     env = (stub / "lens pass.env").read_text().splitlines()
-    assert {f"CLAUDE_CODE_SUBAGENT_MODEL={WORKFLOW.stages[3].model}", "BASH_DEFAULT_TIMEOUT_MS=14400000", "GIT_OPTIONAL_LOCKS=0"} <= set(env)
+    assert {f"CLAUDE_CODE_SUBAGENT_MODEL={WORKFLOW.stages[3].model}", "BASH_DEFAULT_TIMEOUT_MS=14400000",
+            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0", "GIT_OPTIONAL_LOCKS=0"} <= set(env)
 
 
 def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_names_and_the_hypervisor_is_told(
@@ -230,7 +233,7 @@ def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_n
     assert git(agent, "log", "-2", "--format=%s").splitlines() == [
         "retro: the workflow retro of 2026-10-12 to 2026-10-19", "file parallel-suite: max took up the retro's F1 in C1"]
     told = (stub / "hv.argv").read_text().splitlines()
-    assert told[:2] == ["tell", "--ping"] and "parallel-suite (F1, C1)" in told[2]
+    assert told[:2] == ["tell", "--ping"] and "parallel-suite (F1, C1)" in told[2] and f"workflow retro of {repo} filed tickets in {agent / 'tickets'}," in told[2]
     assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
     assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == [
         "retro/report.html", "retro/report.html.state.json", "retro/report.md"]
@@ -247,13 +250,13 @@ def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_n
 @pytest.fixture
 def code(tmp_path: Path) -> Path:
     """The dotfiles, whose tracker plans two repos beside them, quartz, which took a merge in the
-    period, and jarvis, which has an agent repo of its own; a session's edit of a ticket is staged."""
+    period, and jarvis, which has an agent repo of its own, and leaves out one inside them, secrets; a session's edit of a ticket is staged."""
     code, quartz, agent = InMemory(), InMemory("v4"), InMemory()
     code.tips["refs/heads/main"] = code.commit("backup: retry once", files={".gitignore": "agent/\n", "backup.sh": "1"}, at=at(SINCE + DAY))
     base = quartz.commit("quartz: dark mode", files={"quartz.config.ts": "1"}, at=at(SINCE + DAY))
     quartz.tips["refs/heads/v4"] = quartz.commit("Merge branch 'dark'", base, quartz.commit("dark", base, at=at(SINCE + DAY)), at=at(SINCE + DAY))
     agent.tips["refs/heads/main"] = agent.commit("plan quartz", at=at(SINCE + DAY), files={
-        "repos.toml": '[quartz]\npath = "../quartz"\nintegration = "v4"\n\n[jarvis]\npath = "../jarvis"\n',
+        "repos.toml": '[quartz]\npath = "../quartz"\nintegration = "v4"\n\n[jarvis]\npath = "../jarvis"\n\n[secrets]\npath = "secrets"\nretro = false\n',
         "tickets/flaky-backup.md": ticket("proposed"), "tickets/theme-toggle.md": ticket("open", ("quartz",)),
         "tickets/backup-timer.md": ticket("claimed"), "tickets/old.md": ticket("done"),
         "show/theme-toggle/report.md": "status: proposed\n\nTHEME-TOGGLE-REPORT\n"})
@@ -268,8 +271,10 @@ def test_a_repo_retro_reads_every_repo_its_tracker_plans_and_keeps_one_report(tm
     projects, agent, quartz, jarvis = tmp_path / ".claude/projects", code / "agent", tmp_path / "quartz", tmp_path / "jarvis"
     (agent / "tickets/backup-timer.md").write_text(ticket("review"))
     git(agent, "add", "tickets/backup-timer.md")
-    in_quartz = Transcript(projects, str(quartz), SINCE + 2 * DAY).says("the graph is wrong")
-    for elsewhere in (jarvis, tmp_path / "kb"):
+    worktree = tmp_path / "live worktrees/graph"
+    git(quartz, "worktree", "add", "-q", "--detach", str(worktree))
+    counted = [Transcript(projects, str(cwd), SINCE + 2 * DAY).says("the graph is wrong") for cwd in (quartz, worktree)]
+    for elsewhere in (jarvis, code / "secrets"):
         Transcript(projects, str(elsewhere), SINCE + 2 * DAY).says("SOMEWHERE-ELSE")
 
     run = retro_run.run_retro(code, tmp_path / "data", [projects.parent], until=FIRST, after_merges=1, first_weeks=1)
@@ -277,7 +282,7 @@ def test_a_repo_retro_reads_every_repo_its_tracker_plans_and_keeps_one_report(tm
     assert ran(stub) == ["read fresh", "follow up", "lens pass", "synthesize"]
     log = (tmp_path / "data/dotfiles/runs.log").read_text()
     assert "started: repo retro of " in log and "; due: 1 merges into its trunks since 2026-10-05T02:00:00Z\n" in log
-    assert [p.stem for p in (run / "sessions").glob("*.md")] == [in_quartz.sid]
+    assert {p.stem for p in (run / "sessions").glob("*.md")} == {t.sid for t in counted}
     assert not (run / "permissions").exists(), "the permission data is the workflow retro's"
     assert sorted(p.name for p in (run / "git").glob("*.md")) == ["dotfiles.md", "quartz.md"]
     assert "backup: retry once" in (run / "git/dotfiles.md").read_text() and "THEME-TOGGLE-REPORT" in (run / "git/dotfiles.md").read_text()
@@ -309,14 +314,14 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
     (stub / "order").unlink()
 
     def resume() -> Path:
-        return retro_run.run_retro(repo, tmp_path / "data", [], resume=run, model="claude-sonnet-5-5")
+        return retro_run.run_retro(repo, tmp_path / "data", [], resume=run, model="claude-sonnet-5-5", effort="medium")
 
     assert resume() == run
     assert ran(stub) == ["follow up", "go deep", "lens pass", "synthesize"], "the stage that wrote what it owes ran once"
     message = git(repo / "agent", "log", "-1", "--format=%B")
     assert f"Retro-since: {retro_run.stamp(SINCE)}\nRetro-until: {retro_run.stamp(FIRST)}" in message
     args = (stub / "synthesize.argv").read_text().splitlines()
-    assert args[args.index("--model") + 1] == "claude-sonnet-5-5"
+    assert args[args.index("--model") + 1] == "claude-sonnet-5-5" and args[args.index("--effort") + 1] == "medium"
     with pytest.raises(SystemExit, match="was committed to since"):
         resume()
 
@@ -492,14 +497,20 @@ def test_a_commit_git_cannot_make_logs_the_command_and_what_git_printed_and_the_
 
 
 def test_mid_rebase_or_merge_nothing_is_committed_and_the_run_log_says_why(tmp_path: Path, stub: Path, repo: Path) -> None:
-    agent = repo / "agent"
-    head = git(agent, "rev-parse", "HEAD")
-    (agent / ".git/MERGE_HEAD").write_text(head)
-    with pytest.raises(SystemExit) as failed:
-        land(tmp_path, repo)
-    assert failed.value.code == 1 and git(agent, "rev-parse", "HEAD") == head and not (agent / "retro/report.md").exists()
-    assert last_logged(tmp_path) == (
-        f"not committed: {agent} is mid-merge; the report stays in {tmp_path / 'data/agents/runs' / dirname(FIRST + WEEK)}")
+    """Each stopped by git on a conflict of its own."""
+    agent, held = repo / "agent", InMemory()
+    base = held.commit("base", files={"notes.md": "1"})
+    held.tips |= {f"refs/heads/{name}": held.commit(name, base, files={"notes.md": name}) for name in ("main", "other")}
+    checked_out(held, agent)
+    for operation in ("rebase", "merge"):
+        assert subprocess.run(["git", "-C", str(agent), operation, "other"], capture_output=True).returncode == 1
+        head = git(agent, "rev-parse", "HEAD")
+        with pytest.raises(SystemExit) as failed:
+            land(tmp_path, repo)
+        assert failed.value.code == 1 and git(agent, "rev-parse", "HEAD") == head and not (agent / "retro/report.md").exists()
+        assert last_logged(tmp_path) == (
+            f"not committed: {agent} is mid-{operation}; the report stays in {tmp_path / 'data/agents/runs' / dirname(FIRST + WEEK)}")
+        git(agent, operation, "--abort")
 
 
 @pytest.mark.parametrize("verdict", ["committed while the run ran", "staged"])
@@ -533,6 +544,17 @@ def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_t
         log.write(f"2026-10-12T02:00:00Z {dirname(FIRST)} started: repo retro of {code}\n")
     assert gated(1).endswith("but 1 run started today, the most it takes")
     assert ran(stub) == []
+
+
+def test_a_gated_workflow_retro_counts_the_merges_into_the_agents_repos_trunk_alone(tmp_path: Path, stub: Path, repo: Path) -> None:
+    """The repos `retro/repos` lists are read for their git; their code, and so their merges, are not."""
+    dotfiles = InMemory()
+    base = dotfiles.commit("start", at=at(SINCE + DAY))
+    dotfiles.tips["refs/heads/main"] = dotfiles.commit("Merge branch", base, dotfiles.commit("step", base, at=at(SINCE + DAY)), at=at(SINCE + DAY))
+    (repo / "agent/retro/repos").write_text(f"{dotfiles.write(tmp_path / 'dotfiles')}\n")
+    with pytest.raises(SystemExit) as skipped:
+        retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST, after_merges=1)
+    assert skipped.value.code == retro_run.SKIPPED and last_logged(tmp_path).startswith("skipped: 0 of 1 merges into its trunks ")
 
 
 def test_a_run_that_fails_before_its_stages_says_why_as_its_last_line(tmp_path: Path, stub: Path, repo: Path) -> None:

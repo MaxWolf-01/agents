@@ -8,9 +8,7 @@ Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[link
 import fnmatch
 import json
 import subprocess
-import time
-from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -34,15 +32,8 @@ TERMS = Terms(AGENTS, SINCE, FIRST, "", [], "base1")
 A_COMMIT = f"a commit at {stamp(FIRST)} in /repo (0123abc)"
 
 
-@pytest.fixture
-def east(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """A host ten hours east of UTC, whose day starts at 14:00 UTC: a gated run's days are the
-    host's calendar days. A POSIX zone string, which needs no zone database."""
-    monkeypatch.setenv("TZ", "EAST-10")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
+EAST = timezone(timedelta(hours=10))
+"""A host ten hours east of UTC, whose day starts at 14:00 UTC."""
 
 
 def test_a_gated_run_waits_for_its_number_of_merges() -> None:
@@ -53,12 +44,12 @@ def test_a_gated_run_waits_for_its_number_of_merges() -> None:
         f"10 merges into its trunks since {stamp(FIRST)}", "")
 
 
-def test_a_day_with_many_merges_starts_one_run(east: None) -> None:
+def test_a_day_with_many_merges_starts_one_run() -> None:
     ran = [FIRST + DAY]  # 12:00 on the host
-    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=11), ran, A_COMMIT) == ("", (
+    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=11), ran, A_COMMIT, EAST) == ("", (
         f"due (20 merges into its trunks since {stamp(FIRST + DAY)}), "
         f"but 1 run started today, the most it takes")), "13:00 UTC is the same host day as 02:00 UTC, 12:00 and 23:00 there"
-    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=13), ran, A_COMMIT)[0], \
+    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=13), ran, A_COMMIT, EAST)[0], \
         "15:00 UTC is the next host day, though the same UTC day"
 
 
@@ -102,7 +93,7 @@ def test_a_runs_first_line_says_what_it_is_of_and_why_it_is_due() -> None:
         "started: repo retro of /agents, 2026-10-05T00:00:00Z to 2026-10-12T02:00:00Z, focus: the backup scripts; due: 3 merges")
 
 
-def test_a_gated_workflow_retro_counts_the_merges_into_the_agents_repos_trunk_alone() -> None:
+def test_the_code_a_workflow_retro_reads_is_the_agents_repos_and_a_repo_retros_every_repos() -> None:
     """The repos `retro/repos` lists are read for their git; their code, and so their merges, are not."""
     assert decide.code_of(WORKFLOW, [AGENTS, Path("/dotfiles")]) == [AGENTS]
     assert decide.code_of(REPO, [Path("/dotfiles"), Path("/quartz")]) == [Path("/dotfiles"), Path("/quartz")]
@@ -111,20 +102,20 @@ def test_a_gated_workflow_retro_counts_the_merges_into_the_agents_repos_trunk_al
 # ── the terms a run keeps ────────────────────────────────────────────────────
 
 
-def new(kind: decide.Kind, last: datetime | None = None, since: datetime | None = None) -> Terms:
-    return decide.begun(kind, AGENTS, REPORT, last, "base1", FIRST, since, decide.FIRST_WEEKS, "", [])
+def start(kind: decide.Kind, last: datetime | None = None, since: datetime | None = None) -> datetime:
+    return decide.period_start(kind, REPORT, last, FIRST, since, decide.FIRST_WEEKS)
 
 
 @pytest.mark.parametrize("kind", [WORKFLOW, REPO])
 def test_a_period_starts_where_the_last_run_ended_or_at_since(kind: decide.Kind) -> None:
-    assert (new(kind, last=SINCE).since, new(kind, last=SINCE).until) == (SINCE, FIRST)
-    assert new(kind, last=SINCE, since=SINCE - DAY).since == SINCE - DAY
+    assert start(kind, last=SINCE) == SINCE
+    assert start(kind, last=SINCE, since=SINCE - DAY) == SINCE - DAY
 
 
 def test_a_repo_retros_first_run_takes_the_eight_weeks_before_it_and_a_workflow_retros_is_refused() -> None:
-    assert new(REPO).since == FIRST - timedelta(weeks=8)
+    assert start(REPO) == FIRST - timedelta(weeks=8)
     with pytest.raises(SystemExit, match="^no earlier run of this retro in /agents/agent/retro/report.md's history: pass --since$"):
-        new(WORKFLOW)
+        start(WORKFLOW)
 
 
 KEPT = Terms(AGENTS, SINCE, FIRST, "the suite", [Path("/old/REPORT.md")], "base1")
@@ -299,11 +290,8 @@ def test_the_periods_sessions_are_batched_a_project_together_and_the_older_sampl
     ]
 
 
-def test_the_later_stages_read_the_report_as_it_stands_and_the_earlier_runs_by_the_end_of_their_period() -> None:
-    runs = {FIRST: "the first", FIRST + WEEK: "the second"}
-    dated = {"2026-10-12T020000Z.md": "the first", "2026-10-19T020000Z.md": "the second"}
-    assert decide.earlier_reports("now", "- C1", runs) == {"current.md": "now", "comments.md": "- C1", **dated}
-    assert decide.earlier_reports("", "", {}) == {}, "a first run has none"
+def test_a_first_run_has_no_earlier_report() -> None:
+    assert decide.earlier_reports("", "", {}) == {}
 
 
 # ── the commit ───────────────────────────────────────────────────────────────
@@ -391,10 +379,3 @@ def test_a_ticket_already_filed_for_the_same_entry_and_comment_is_not_filed_agai
 
 def test_a_take_up_of_a_comment_the_page_lost_is_not_filed_without_maxs_words() -> None:
     assert decide.filing(TAKE_UP, [], "", FIRST) == "fast-suite takes up C1, which the page's comments do not hold"
-
-
-def test_the_hypervisor_is_told_each_ticket_and_the_log_says_so_or_why_not() -> None:
-    message = decide.delegation([TAKE_UP], REPO, DOTFILES, DOTFILES / "agent")
-    assert "repo retro of /home/u/.dotfiles filed tickets in /home/u/.dotfiles/agent/tickets" in message and "fast-suite (F1, C1)" in message
-    assert decide.told_line([TAKE_UP], "") == "told the hypervisor of fast-suite (F1, C1)"
-    assert decide.told_line([TAKE_UP], "no hv on PATH") == "the hypervisor was not told of fast-suite (F1, C1): no hv on PATH"

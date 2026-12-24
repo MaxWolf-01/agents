@@ -101,7 +101,7 @@ from base_harness import recording_homes  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
     BACKSTOP, CAPS, FIRST_WEEKS, IN_PROGRESS, REPO, REPORT_PATH, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
-    batches, begun, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, launch, prompt_values,
+    batches, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, launch, period_start, prompt_values,
     reach, render, resumed, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted, went_wrong)
 
 SKIPPED = 3  # the exit status of an --after-merges run that was not due, or was held
@@ -154,8 +154,9 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
         terms = resumed(run, reads(run)("run.json"), repo, agent / REPORT_PATH, head, since, focus, seed)
         home = run.parent.parent
     else:
-        terms = begun(kind, repo, agent / REPORT_PATH, runs[0][1] if runs else None, head, until or datetime.now(UTC),
-                      since, first_weeks, focus, seed)
+        until = until or datetime.now(UTC)
+        start = period_start(kind, agent / REPORT_PATH, runs[0][1] if runs else None, until, since, first_weeks)
+        terms = Terms(repo, start, until, focus, seed, head)
         home = data.expanduser() / repo.name.lstrip(".")
         run = home / "runs" / dirname(terms.until)
     retro_collect.refuse_inside_git(home)
@@ -355,11 +356,9 @@ def run_commits(agent: Path) -> list[tuple[str, datetime]]:
 
 
 def write_previous(run: Path, agent: Path, runs: list[tuple[str, datetime]], seed: list[Path]) -> None:
-    """`previous/`: the report as it stands now, verdicts since the last run included, as
-    `current.md`, with the comments of max's on its page that it has not answered as `comments.md`;
-    the last three runs' reports, each named for the end of its period; and the seed, the reports a
-    first run takes as its previous ones, under `seed/`. Built beside it and renamed into place, so a
-    `previous/` a stopped run left is whole."""
+    """`previous/`: what `earlier_reports` puts there, of the report and the last three runs, and the
+    seed, the reports a first run takes as its previous ones, under `seed/`. Built beside it and renamed
+    into place, so a `previous/` a stopped run left is whole."""
     previous = run / "previous.partial"
     shutil.rmtree(previous, ignore_errors=True)
     previous.mkdir()
@@ -503,7 +502,7 @@ class Args:
     resume: Path | None = None
     """An earlier run's directory: the run keeps its period, focus and seed, and picks up at the first stage that left out a file it owes."""
     model: str = ""
-    """The model every stage of this run runs on, in place of each stage's own (`Stage.model`, in this file's stage table); a try on a cheaper model is `--model claude-sonnet-5-5`."""
+    """The model every stage of this run runs on, in place of each stage's own (`Stage.model`, in the stage table of `retro_decisions.py`); a try on a cheaper model is `--model claude-sonnet-5-5`."""
     effort: str = ""
     """The effort every stage of this run runs at, in place of each stage's own."""
 

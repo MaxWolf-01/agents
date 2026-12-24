@@ -210,12 +210,16 @@ def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, project
     mine = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=2)).says("ship it")
     worker = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=2), entrypoint="sdk-cli").says("WORKER")
     before = Transcript(projects, "/home/u/repos/agents", SINCE - timedelta(days=1)).says("last week")
+    older = Transcript(projects, "/home/u/repos/agents", UNTIL - timedelta(weeks=4)).says("a month ago")
     untimed = projects / "-home-u-repos-agents" / "0badc0de-untimed.jsonl"  # a session that never got a timed entry
     untimed.write_text('{"type":"ai-title","aiTitle":"UNTIMED"}\n')
 
     run = collect(tmp_path)
 
     assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid}
+    assert "MAX: a month ago" in (run / "sample" / f"{older.sid}.md").read_text()
+    rows = [json.loads(line) for line in (run / "sessions.jsonl").read_text().splitlines()]
+    assert {(r["id"], r["set"]) for r in rows} == {(mine.sid, "sessions"), (older.sid, "sample")}
     assert "UNTIMED" not in everything(run)
     assert not any(s in everything(run) for s in ("WORKER", worker.sid, before.sid))
 
@@ -247,7 +251,7 @@ def test_the_cache_keeps_a_sessions_earlier_days_for_a_run_with_an_earlier_start
     t = Transcript(projects, "/home/u/repos/agents", SINCE - 3 * DAY).says("before")
     t.at = SINCE + timedelta(hours=1)
     t.says("after")
-    collect(tmp_path)
+    assert "MAX: before" not in (collect(tmp_path) / "sessions" / f"{t.sid}.md").read_text()
     marked(tmp_path, t)
 
     digest = (collect(tmp_path, since=SINCE - 4 * DAY) / "sessions" / f"{t.sid}.md").read_text()
@@ -527,12 +531,6 @@ def test_an_agent_repo_whose_commit_git_cannot_read_fails_the_collect_rather_tha
     assert not (tmp_path / "proposed.md").exists()
 
 
-def test_the_versions_name_each_mx_release_of_the_period_with_its_commit() -> None:
-    versions = retro_collect.versions_record(SINCE, UNTIL, [], [("1.0.1", a_commit("mx v1.0.1"))])
-
-    assert f"- 1.0.1 0123456789 ({(SINCE + DAY).isoformat()}): mx v1.0.1\n" in versions
-
-
 def test_touched_names_per_repo_the_files_the_periods_commits_touched_that_it_still_tracks_most_touched_first() -> None:
     touched = retro_collect.touched(SINCE, UNTIL, {
         Path("/proj"): (["b.py", "z.py", "gone.py", "z.py", "a.py", "gone.py"], ["a.py", "b.py", "z.py", "untouched.py"]),
@@ -619,11 +617,6 @@ def test_a_path_is_taken_from_the_home_and_where_its_symlinks_lead(tmp_path: Pat
     (tmp_path / "api").mkdir()
     (tmp_path / "api-link").symlink_to(tmp_path / "api")
     assert retro_collect.real_path("~/api-link/login.py") == (tmp_path / "api/login.py").resolve()
-
-
-def test_every_worktree_git_lists_is_one_the_repo_is_worked_in() -> None:
-    listed = "worktree /home/u/api\nHEAD 0123\nbranch refs/heads/main\n\nworktree /home/u/my work/api-login\nHEAD 4567\ndetached\n\n"
-    assert retro_collect.worktree_paths(listed) == [Path("/home/u/api"), Path("/home/u/my work/api-login")]
 
 
 # ── the repos a tracker plans, and the merges their trunks took ──────────────

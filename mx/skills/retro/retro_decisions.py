@@ -12,7 +12,7 @@ import re
 import subprocess
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 
 import report_page
@@ -107,13 +107,13 @@ class Terms:
                                code={name: str(path) for name, path in code.items()})) + "\n"
 
 
-def begun(kind: Kind, repo: Path, report: Path, last: datetime | None, base: str | None, until: datetime,
-          since: datetime | None, first_weeks: int, focus: str, seed: list[Path]) -> Terms:
-    """A new run's terms. `last` is the end of the last run committed to `report`; exits where there
-    is none, no --since, and no first period to fall back on, as a workflow retro has none."""
+def period_start(kind: Kind, report: Path, last: datetime | None, until: datetime, since: datetime | None,
+                 first_weeks: int) -> datetime:
+    """Where a new run's period starts. `last` is the end of the last run committed to `report`; exits
+    where there is none, no --since, and no first period to fall back on, as a workflow retro has none."""
     if since is None and last is None and kind is WORKFLOW:
         raise SystemExit(f"no earlier run of this retro in {report}'s history: pass --since")
-    return Terms(repo, since or last or until - timedelta(weeks=first_weeks), until, focus, seed, base)
+    return since or last or until - timedelta(weeks=first_weeks)
 
 
 def resumed(run: Path, kept: str | None, repo: Path, report: Path, base: str | None, since: datetime | None,
@@ -139,11 +139,11 @@ def dirname(until: datetime) -> str:
 
 
 def gate(needed: int, merged: int, since: datetime, now: datetime, starts: list[datetime],
-         commit: str) -> tuple[str, str]:
+         commit: str, zone: tzinfo | None = None) -> tuple[str, str]:
     """Whether a run given --after-merges runs: why it is due and "", or "" and why it skips.
     `merged` is the merges its trunks took since `since`, `starts` when its earlier runs started,
-    and `commit` the newest commit since `since` on a branch of its repos, "" for none. Days are the
-    host's calendar days."""
+    and `commit` the newest commit since `since` on a branch of its repos, "" for none. Days are
+    calendar days in `zone`, None for the host's."""
     if merged >= needed:
         due = f"{merged} merges into its trunks since {stamp(since)}"
     elif commit and now - since >= BACKSTOP:
@@ -152,9 +152,9 @@ def gate(needed: int, merged: int, since: datetime, now: datetime, starts: list[
         backstop = (f"its {BACKSTOP.days}-day backstop falls due at {stamp(since + BACKSTOP)}" if commit
                     else "with no commit since then, no backstop either")
         return "", f"{merged} of {needed} merges into its trunks since {stamp(since)}, and {backstop}"
-    today = now.astimezone().date()
+    today = now.astimezone(zone).date()
     for most, days in CAPS:
-        recent = [s for s in starts if (today - s.astimezone().date()).days < days]
+        recent = [s for s in starts if (today - s.astimezone(zone).date()).days < days]
         if len(recent) >= most:
             window = "today" if days == 1 else f"in the {days} days to today"
             return "", f"due ({due}), but {len(recent)} run{'s' * (len(recent) > 1)} started {window}, the most it takes"
