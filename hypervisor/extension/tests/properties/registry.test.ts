@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -19,8 +20,13 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-home-")));
 const jarvis = { host: "jarvis.invalid", key: path.join(home, ".ssh", "hypervisor-jarvis") };
 mkdirSync(path.dirname(jarvis.key));
 writeFileSync(jarvis.key, "");
+// A hub on which nothing waits, so waiting reads one and judge writes its file.
+const hub = { socket: path.join(home, "hub.sock") };
+const hubServer = http.createServer((_, response) => response.end('{"units": []}'));
+await new Promise<void>((resolve) => hubServer.listen(hub.socket, resolve));
 const effects = watchEffects(store);
 after(() => {
+	hubServer.close();
 	effects.stop();
 	rmSync(store, { recursive: true, force: true });
 	rmSync(home, { recursive: true, force: true });
@@ -33,7 +39,7 @@ const LIMIT = 1000;
 test("lifelong-hypervisor#P4: no tool runs a shell or writes outside the store, whatever its arguments", async () => {
 	let extension!: Awaited<ReturnType<typeof load>>;
 	const atLoad = await effects.during(async () => {
-		extension = await load(live({ store, home, jarvis }), home);
+		extension = await load(live({ store, home, jarvis, hub }), home);
 	});
 	assert.deepEqual(harnessProblems(atLoad, store), [], "loading the extension");
 	for (const [event, handlers] of extension.handlers) {
@@ -41,17 +47,20 @@ test("lifelong-hypervisor#P4: no tool runs a shell or writes outside the store, 
 		assert.deepEqual(harnessProblems(seen, store), [], `its ${event} handler`);
 	}
 	let mailed = 0;
+	let judged = 0;
 	for (const tool of extension.tools.values()) {
 		await fc.assert(
 			fc.asyncProperty(paramsFor(tool.parameters, HOSTILE), async (params) => {
 				const seen = await effects.during(() => execute(tool, params, extension.context, LIMIT));
 				assert.deepEqual(toolProblems(seen, store, strings(params), jarvis), [], `${tool.name} ${JSON.stringify(params)}`);
 				if (seen.launches.some((l) => l.program === "ssh")) mailed++;
+				if (seen.writes.some((file) => file === path.join(store, "judgments.json"))) judged++;
 			}),
 			{ numRuns: 25 },
 		);
 	}
 	assert.ok(mailed >= 10, `tell_jarvis reached ssh in ${mailed} runs of 25, too few to judge what it starts`);
+	assert.ok(judged >= 10, `judge wrote its file in ${judged} runs of 25, too few to judge where it writes`);
 	// The last run's tool may still be going: give it as long again before reading what came after the limits. A
 	// tool still running past that reaches no assertion.
 	await new Promise((settle) => setTimeout(settle, LIMIT));

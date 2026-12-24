@@ -3,9 +3,11 @@ import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Inbox } from "./inbox.ts";
 import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
+import { type HubConfig, judge, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
 import { EFFORTS, FAMILIES, KINDS, MODELS } from "./place.ts";
+import { age } from "./time.ts";
 
 /** A tool's answer: the text it printed, or `(nothing)`. */
 export const answer = (text: string) => ({ content: [{ type: "text" as const, text: text.trimEnd() || "(nothing)" }], details: undefined });
@@ -43,6 +45,54 @@ export function jarvisTool(config: JarvisConfig): ToolDefinition {
 		parameters: Type.Object({ message: Type.String({ description: "The message, as Jarvis reads it." }) }),
 		execute: async (_id, { message }) => answer(await tellJarvis(config, message)),
 	}) as ToolDefinition;
+}
+
+/** The tools for what waits on max: `waiting` lists it as the hub `config` names has it, and `judge` ranks it, in `store`'s judgments. */
+export function queueTools(config: HubConfig, store: string): ToolDefinition[] {
+	const grade = (what: string) => Type.Integer({ minimum: 0, maximum: 3, description: `${what}: 0 not at all, 1 a little, 2 much, 3 most.` });
+	return [
+		defineTool({
+			name: "waiting",
+			label: "Waiting on max",
+			description:
+				"What waits on max, in his hub's queue: the open questions and to-dos of his sessions and the things of his life with a deadline. Without an id, list everything, what is not judged first, each with its id, what an answer unblocks as the session that asks says it, and your judgment of it. With an id, that item whole, with what it rests on.",
+			parameters: Type.Object({ id: Type.Optional(Type.String({ description: "An item's id, as the list gives it." })) }),
+			execute: async (_id, { id }) => {
+				const { items, silent } = await waiting(config, store);
+				const missing = silent.length ? [`No answer from ${silent.join(", ")}: what waits there is missing here.`] : [];
+				if (id === undefined) {
+					const listed = [...items.filter((item) => !item.judged), ...items.filter((item) => item.judged)].map((item) => shownItem(item, Date.now(), age));
+					return answer([...(listed.length ? listed : ["Nothing waits on max."]), ...missing].join("\n\n"));
+				}
+				const item = items.find((item) => item.id === id);
+				return answer([item ? shownItem(item, Date.now(), age, true) : `Nothing with the id ${id} waits on max; waiting lists what does.`, ...missing].join("\n\n"));
+			},
+		}),
+		defineTool({
+			name: "judge",
+			label: "Judge",
+			description: "Place things that wait on max in his hub's queue, which shows them in the order your grades give, each with its why and its step. A judgment replaces the item's earlier one. Answers with how many are still not judged.",
+			parameters: Type.Object({
+				judgments: Type.Array(
+					Type.Object({
+						id: Type.String({ description: "The item's id, as waiting gives it." }),
+						urgent: grade("How much is lost by his answering later"),
+						important: grade("How much his answer is worth"),
+						why: Type.String({ minLength: 1, description: "One line max reads: why it sits where it does, from facts he can check." }),
+						step: Type.String({ minLength: 1, description: "One line max reads: the first thing he does for it, done in a few minutes." }),
+					}),
+					{ minItems: 1 },
+				),
+			}),
+			execute: async (_id, { judgments }) => {
+				const queue = await waiting(config, store);
+				const gone = judge(store, queue, judgments);
+				const given = new Set(judgments.map(({ id }) => id));
+				const left = queue.items.filter((item) => !item.judged && !given.has(item.id)).map((item) => item.id);
+				return answer([`Judged ${given.size - new Set(gone).size}.`, ...(gone.length ? [`These wait no longer: ${gone.join(", ")}.`] : []), left.length ? `Still not judged: ${left.join(", ")}.` : "Everything that waits is judged."].join(" "));
+			},
+		}),
+	] as ToolDefinition[];
 }
 
 /**
