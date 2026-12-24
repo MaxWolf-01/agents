@@ -65,6 +65,19 @@ class Repo(Protocol):
 
     def origin_url(self) -> str | None: ...
 
+    def origin_head(self) -> str | None:
+        """The branch `origin/HEAD` names, by its short name; None where it names none."""
+
+    def text(self, commit: str, path: str) -> str | None:
+        """The file at `path` in `commit`, `path` from the top; None where either is none."""
+
+    def changed(self, one: str, other: str, under: str) -> list[str]:
+        """The files at or below `under` that differ between two commits, sorted, a renamed one by both its names."""
+
+    def wrote(self, tip: str, path: str, removed: bool = False) -> str | None:
+        """The newest commit in `tip`'s history that changed the file at `path`, as `git log -- <path>`
+        walks it; with `removed`, the newest that took it out."""
+
 
 # ---- the questions ---------------------------------------------------------
 
@@ -240,6 +253,21 @@ class Git:
     def origin_url(self) -> str | None:
         return self.run(self.top, "config", "--get", "remote.origin.url").stdout.strip() or None
 
+    def origin_head(self) -> str | None:
+        said = self.run(self.top, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout.strip()
+        return said.removeprefix("origin/") or None
+
+    def text(self, commit: str, path: str) -> str | None:
+        said = self.run(self.top, "cat-file", "blob", f"{commit}:{path}")
+        return said.stdout if said.returncode == 0 else None
+
+    def changed(self, one: str, other: str, under: str) -> list[str]:
+        return must(self.run(self.top, "diff", "--name-only", "--no-renames", one, other, "--", under)).splitlines()
+
+    def wrote(self, tip: str, path: str, removed: bool = False) -> str | None:
+        only = ("--diff-filter=D",) if removed else ()
+        return self.run(self.top, "log", "-1", *only, "--format=%H", tip, "--", path).stdout.strip() or None
+
 
 def must(done: subprocess.CompletedProcess) -> str:
     if done.returncode != 0:
@@ -258,16 +286,19 @@ class InMemory:
     head: str = "main"  # the branch checked out, by its short name, or the commit where HEAD is detached
     tips: dict[str, str] = field(default_factory=dict)  # each ref's commit, by the ref's full name
     url: str | None = None  # origin's
+    trunk: str | None = None  # the branch `origin/HEAD` names, where it names one
     top: Path = Path()
     graph: dict[str, Commit] = field(default_factory=dict)
     said: dict[str, Message] = field(default_factory=dict)
     trees: dict[str, dict[str, str]] = field(default_factory=dict)  # each commit's files, text by path
 
-    def commit(self, subject: str, *parents: str, files: Mapping[str, str] | None = None, at: int = 0,
+    def commit(self, subject: str, *parents: str, files: Mapping[str, str | None] | None = None, at: int = 0,
                authored: int | None = None, tickets: Sequence[str] = (), id: str | None = None) -> str:
-        """A new commit, reached by no ref yet: its first parent's files with `files` written over them."""
+        """A new commit, reached by no ref yet: its first parent's files with `files` written over them,
+        one that is None taken out."""
         authored = at if authored is None else authored
         tree = {**(self.trees[parents[0]] if parents else {}), **(files or {})}
+        tree = {path: text for path, text in tree.items() if text is not None}
         lines = [f"tree {tree_id(tree)}", *(f"parent {one}" for one in parents), f"author {WHO} {authored} +0000",
                  f"committer {WHO} {at} +0000", "", message(subject, tickets)]
         sha = id or object_id("commit", "\n".join(lines).encode())
@@ -276,10 +307,12 @@ class InMemory:
         return sha
 
     def refs(self) -> Refs:
-        branch = f"refs/heads/{self.head}"
+        branch, at = f"refs/heads/{self.head}", dict(self.tips)
+        if named := self.tips.get(f"refs/remotes/origin/{self.trunk}"):
+            at["refs/remotes/origin/HEAD"] = named
         if branch in self.tips:
-            return Refs(self.head, {**self.tips, "HEAD": self.tips[branch]})
-        return Refs(None, {**self.tips, "HEAD": self.head} if self.head in self.graph else dict(self.tips))
+            return Refs(self.head, {**at, "HEAD": self.tips[branch]})
+        return Refs(None, {**at, "HEAD": self.head} if self.head in self.graph else at)
 
     def commits(self, *shas: str) -> Mapping[str, Commit]:
         return self.graph
@@ -303,10 +336,36 @@ class InMemory:
     def origin_url(self) -> str | None:
         return self.url
 
-    def patch(self, sha: str) -> frozenset[tuple[str, str | None, str]]:
+    def origin_head(self) -> str | None:
+        return self.trunk
+
+    def text(self, commit: str, path: str) -> str | None:
+        return self.trees.get(commit_of(self, commit), {}).get(path)
+
+    def changed(self, one: str, other: str, under: str) -> list[str]:
+        before, after = (self.trees[commit_of(self, name)] for name in (one, other))
+        return sorted(path for path in before.keys() | after.keys()
+                      if before.get(path) != after.get(path) and (path == under or path.startswith(f"{under}/")))
+
+    def wrote(self, tip: str, path: str, removed: bool = False) -> str | None:
+        start = commit_of(self, tip)
+        queued, seen = [(0, 0, start)] if start else [], {start}
+        while queued:
+            sha = heapq.heappop(queued)[-1]
+            text, parents = self.trees[sha].get(path), self.graph[sha].parents
+            alike = [one for one in parents if self.trees[one].get(path) == text][:1]  # git follows one parent that has the file as it is
+            if not alike and (parents or text is not None) and (not removed or (text is None and len(parents) == 1)):
+                return sha
+            for one in alike or parents:
+                if one not in seen:
+                    seen.add(one)
+                    heapq.heappush(queued, (-self.graph[one].committed, len(seen), one))
+        return None
+
+    def patch(self, sha: str) -> frozenset[tuple[str, str | None, str | None]]:
         """What the commit changes from its first parent: each path, its text before and its text after."""
-        before = self.trees[self.graph[sha].parents[0]] if self.graph[sha].parents else {}
-        return frozenset((path, before.get(path), text) for path, text in self.trees[sha].items() if before.get(path) != text)
+        before, after = self.trees[self.graph[sha].parents[0]] if self.graph[sha].parents else {}, self.trees[sha]
+        return frozenset((path, before.get(path), after.get(path)) for path in before.keys() | after.keys() if before.get(path) != after.get(path))
 
     def write(self, at: Path) -> Path:
         """This repo in git at `at`, by one `git fast-import`: its commits, those no ref reaches among
@@ -318,6 +377,10 @@ class InMemory:
         if self.url:
             with open(at / ".git" / "config", "a") as config:
                 config.write(f'[remote "origin"]\n\turl = {self.url}\n')
+        if self.trunk:
+            named = at / ".git" / "refs" / "remotes" / "origin" / "HEAD"
+            named.parent.mkdir(parents=True, exist_ok=True)
+            named.write_text(f"ref: refs/remotes/origin/{self.trunk}\n")
         mark = {sha: f":{n}" for n, sha in enumerate(self.graph, start=1)}
         stream = []
         for sha, one in self.graph.items():
@@ -325,7 +388,8 @@ class InMemory:
             stream += [f"reset {SCRATCH}", "", f"commit {SCRATCH}", f"mark {mark[sha]}", f"author {WHO} {said.authored} +0000",
                        f"committer {WHO} {one.committed} +0000", data(message(said.subject, said.tickets)),
                        *(f"{'merge' if n else 'from'} {mark[parent]}" for n, parent in enumerate(one.parents)),
-                       *(f"M 100644 inline {path}\n{data(text)}" for path, _, text in sorted(self.patch(sha), key=lambda change: change[0])),
+                       *(f"D {path}" if text is None else f"M 100644 inline {path}\n{data(text)}"
+                         for path, _, text in sorted(self.patch(sha), key=lambda change: (change[2] is not None, change[0]))),
                        "", f"get-mark {mark[sha]}"]
         stream += [f"reset {SCRATCH}", ""]  # a branch reset to nothing is not written
         for ref, sha in self.tips.items():

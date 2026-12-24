@@ -13,13 +13,15 @@ whether or not claude reported, carrying what the ticket lists; a host's lines c
 
 import json
 import os
+import pty
 import re
 import select
 import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -97,7 +99,6 @@ def launched(scratch: Path, *needs: str, site: str = "x") -> Launch:
     return launch(Ask(tuple(asked), site, scratch))
 
 
-@pytest.mark.starts_process
 def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(tmp_path: Path) -> None:
     """In a worktree of a worker host's bare repo, whose name the line carries, on a run that resumes a session the log
     holds and stays within its --timeout."""
@@ -150,7 +151,6 @@ def test_a_run_that_ends_without_a_result_still_gets_its_line() -> None:
     assert run.line["printed"] == {"stdout": "API Error: overloaded", "stderr": "retrying failed: 529"}
 
 
-@pytest.mark.starts_process
 def test_a_run_that_dies_hands_on_its_exit_and_what_it_printed(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT) + "API Error: overloaded\n", then="echo 'retrying failed: 529' >&2\nexit 3")
     done = model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE)
@@ -175,14 +175,12 @@ def test_an_answer_is_handed_on_whatever_text_stands_beside_it() -> None:
     assert (run.status, run.shown(as_json=False), run.line["end"]) == (0, "The answer.\n", "success")
 
 
-@pytest.mark.starts_process
 def test_a_line_that_cannot_be_made_is_said_and_the_answer_handed_on(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
     done = model_runs(tmp_path, "run", "--site", "worker", "--attempt", "second", *ON_CLAUDE)
     assert (done.returncode, done.stdout, lines(tmp_path)) == (0, "The answer.\n", []) and "no line written for this run of worker" in done.stderr
 
 
-@pytest.mark.starts_process
 def test_a_log_that_cannot_be_written_leaves_the_caller_its_answer(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
     (tmp_path / "runs.jsonl").mkdir()
@@ -190,7 +188,6 @@ def test_a_log_that_cannot_be_written_leaves_the_caller_its_answer(tmp_path: Pat
     assert (done.returncode, done.stdout) == (0, "The answer.\n") and "no line written for this run of worker" in done.stderr
 
 
-@pytest.mark.starts_process
 def test_a_run_survives_its_tools_leaving_path_while_claude_runs(tmp_path: Path, machine_tool: Callable[[str], str | None]) -> None:
     """A home-manager switch removes the profile's packages before it installs the new set, and the
     retro's follow-up stage of 2026-11-13 left what a run ending in that gap leaves: claude answered
@@ -222,7 +219,6 @@ def termed_once_ready(where: Path, ready: int, ready_w: int) -> int:
     return proc.wait(timeout=20)
 
 
-@pytest.mark.starts_process
 def test_a_term_ends_the_run_and_the_line_says_stopped(tmp_path: Path) -> None:
     """What `dispatch-ctl stop` sends: claude gets it, the line is written, the exit is TERM's."""
     # a claude that writes one more message on its way out, which the line has to carry
@@ -239,31 +235,107 @@ def test_a_term_ends_the_run_and_the_line_says_stopped(tmp_path: Path) -> None:
     assert line["tokens"] == {"input": 11, "output": 3, "cache_read": 501, "cache_write": 21}, "what claude wrote after TERM is in the line"
 
 
-@pytest.mark.starts_process
+# What a stand-in base harness does to have its limit pass now: the clock model-runs holds a run by is its parent's alarm.
+LIMIT_PASSES = "kill -ALRM $PPID"
+
+
 def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_path: Path) -> None:
     """The callers with a limit of their own (the briefing, change-summary) give it to model-runs,
     which is what can still write the line and stop claude; a kill from above would leave claude
     running and the line unwritten."""
-    # A `timeout` whose limit passes once claude has printed, however slow the host.
-    os.mkfifo(tmp_path / "printed")
-    fake_claude(tmp_path, stream(INIT, TURN_A), then=f"trap 'kill $!; exit 143' TERM\necho > {tmp_path}/printed\nsleep 30 & wait $!")
-    limit = tmp_path / "bin" / "timeout"
-    limit.write_text(f'#!/usr/bin/env bash\nshift\n"$@" <&0 &\nread -r < {tmp_path}/printed\nkill -TERM $!\nwait $!\nexit 124\n')
-    limit.chmod(0o755)
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *ON_CLAUDE)
+    # The limit passes once claude has printed, however slow the host.
+    fake_claude(tmp_path, stream(INIT, TURN_A), then=f"trap 'kill $!; exit 143' TERM\n{LIMIT_PASSES}\nsleep 30 & wait $!")
+    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "600", *ON_CLAUDE)
     assert done.returncode == 124
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line["session"]) == ("timeout", "no result", "sess-1")
     assert line["duration_s"] < 10
 
 
-@pytest.mark.starts_process
-def test_a_run_that_times_out_before_its_model_starts_gets_its_line(tmp_path: Path) -> None:
-    """Its limit passes before the adapter has said that it started."""
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "timeout").write_text("#!/bin/sh\nexit 124\n")
-    (tmp_path / "bin" / "timeout").chmod(0o755)
-    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *ON_CLAUDE)
+@pytest.mark.parametrize(("on", "at_term"), [(ON_CLAUDE, "exit 143"), (ON_AGY, LIMIT_PASSES)], ids=["claude ends on TERM", "agy ignores TERM"])
+def test_a_timed_out_run_is_gone_with_a_child_that_ignores_term_in_a_session_of_its_own(tmp_path: Path, on: tuple, at_term: str) -> None:
+    """An agy that asked for a sign-in outlived its limit by minutes and took a KILL. Both base harnesses give each
+    shell command a session of its own, and one whose base harness has ended is nobody's child."""
+    os.mkfifo(tmp_path / "ready")
+    deaf = f"trap '' TERM; echo $$ > {tmp_path}/ready; while :; do sleep 600; done"
+    fake_claude(tmp_path, "", then=f"trap '{at_term}' TERM\nsetsid bash -c \"{deaf.replace('$', chr(92) + '$')}\" &\n"
+                f"read -r child < {tmp_path}/ready\necho $$ $child > {tmp_path}/pids\n{LIMIT_PASSES}\nwhile :; do sleep 600 & wait $!; done")
+    (tmp_path / "bin/agy").symlink_to("claude")
+    done = model_runs(tmp_path, "run", "--site", "review", "--timeout", "600", *on, limit=30)
+    assert done.returncode == 124, done.stderr
+    assert [line["exit"] for line in lines(tmp_path)] == ["timeout"]
+    left = [pid for pid in (tmp_path / "pids").read_text().split() if Path("/proc", pid).exists()]
+    assert not left
+
+
+def on_a_terminal(*args: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+    """A run started in a session with a terminal, as `job` starts one."""
+    controller, terminal = pty.openpty()
+    try:
+        return subprocess.run(["setsid", "--ctty", "--wait", "sh", "-c", 'exec "$0" run "$@" < /dev/null', str(SCRIPT), *args], cwd=cwd, stdin=terminal,
+                              capture_output=True, text=True, timeout=60, env={**env, "MODEL_RUNS_LOG": str(cwd / "runs.jsonl")})
+    finally:
+        os.close(controller)
+        os.close(terminal)
+
+
+def test_a_run_started_from_a_terminal_has_none(tmp_path: Path) -> None:
+    """What keeps agy from starting a sign-in, which it does only where it has a terminal to ask on."""
+    fake_claude(tmp_path, stream(INIT, RESULT), then=f"(: < /dev/tty) 2> /dev/null && touch {tmp_path}/terminal; exit 0")
+    path = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    done = on_a_terminal("--site", "review", *ON_CLAUDE, cwd=tmp_path, env={**os.environ, "PATH": path})
+    assert (done.returncode, done.stdout) == (0, "The answer.\n"), done.stderr
+    assert not (tmp_path / "terminal").exists()
+
+
+def test_a_run_goes_on_as_what_it_left_to_itself_ends(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT), then=f"(sleep 0 & echo $! > {tmp_path}/orphan)\ntail -s 0.01 --pid=$(cat {tmp_path}/orphan) -f /dev/null\nexit 3")
+    done = model_runs(tmp_path, "run", "--site", "review", *ON_CLAUDE)
+    assert (done.returncode, done.stdout) == (3, "The answer.\n"), done.stderr
+
+
+def killed_once_ready(where: Path, ready: int, ready_w: int) -> None:
+    """Kills model-runs once what it started had written to `ready_w`, and waits until nothing of the run holds that."""
+    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", *ON_CLAUDE], cwd=where, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ready_w,),
+                            env={**os.environ, "MODEL_RUNS_LOG": str(where / "runs.jsonl"), "PATH": f"{where / 'bin'}:{os.environ['PATH']}"})
+    os.close(ready_w)
+    assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "nothing the run started got as far as saying so"
+    proc.kill()
+    proc.wait()
+    assert select.select([ready], [], [], 60)[0] and not os.read(ready, 1), "a process of the run still holds the pipe"
+    os.close(ready)
+
+
+def test_a_run_whose_model_runs_was_killed_ends(tmp_path: Path) -> None:
+    """A closed terminal or a kill takes model-runs, and the run is in no session or group they reach."""
+    ready, ready_w = os.pipe()
+    fake_claude(tmp_path, "", then=f"echo >&{ready_w}\nsleep 600")
+    killed_once_ready(tmp_path, ready, ready_w)
+
+
+def test_a_run_whose_model_runs_was_killed_before_its_holder_was_up_never_starts(tmp_path: Path) -> None:
+    fake_claude(tmp_path, "")
+    ready, ready_w = os.pipe()
+    slow = tmp_path / "bin" / "python3"
+    slow.write_text(f'#!/usr/bin/env bash\ncase $1 in *hold.py) echo >&{ready_w}; tail --pid=$PPID -f /dev/null;; esac\nexec {sys.executable} "$@"\n')
+    slow.chmod(0o755)
+    killed_once_ready(tmp_path, ready, ready_w)
+    assert not (tmp_path / "argv").exists()
+
+
+def slow_to_start(where: Path, first: str = ":") -> None:
+    """Has the adapter's start do `first` and then take longer than any check waits."""
+    (where / "bin").mkdir()
+    slow = where / "bin" / "python3"
+    slow.write_text(f'#!/usr/bin/env bash\n[ "$2" != start ] || {{ {first}; exec sleep 30; }}\nexec {sys.executable} "$@"\n')
+    slow.chmod(0o755)
+
+
+@pytest.mark.parametrize("on", [ON_CLAUDE, ("--model", "gemini-4-neon", "--bare", "--system-prompt", "x")])
+def test_a_run_that_times_out_before_its_model_starts_gets_its_line(tmp_path: Path, on: tuple) -> None:
+    slow_to_start(tmp_path)
+    done = model_runs(tmp_path, "run", "--site", "briefing", "--timeout", "1", *on)
     assert done.returncode == 124
     (line,) = lines(tmp_path)
     assert (line["exit"], line["session"]) == ("timeout", None)
@@ -276,7 +348,6 @@ def test_a_run_cut_off_before_it_printed_anything_says_what_cut_it_off(model: st
     assert (run.status, run.line["exit"], run.line["session"], run.shown(as_json=False).strip()) == (status, cut_off, None, "")
 
 
-@pytest.mark.starts_process
 def test_so_does_one_stopped_before_its_model_starts(tmp_path: Path) -> None:
     ready, ready_w = os.pipe()
     (tmp_path / "bin").mkdir()
@@ -328,7 +399,6 @@ def test_report_counts_a_line_from_before_the_fix_as_its_share_of_the_running_to
     assert report(old, since="2026-10-02")["by_site"][0]["cost_usd"] == 2.5, "--since keeps the last run's share, not the session's total"
 
 
-@pytest.mark.starts_process
 def test_json_prints_the_result_object_for_a_caller_that_reads_it(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
     done = model_runs(tmp_path, "run", "--site", "briefing", "--json", *ON_CLAUDE)
@@ -341,7 +411,6 @@ def test_the_last_result_of_a_stream_is_the_runs() -> None:
     assert (run.shown(as_json=False), json.loads(run.shown(as_json=True)), run.line["session"]) == ("The answer.\n", RESULT, "sess-1")
 
 
-@pytest.mark.starts_process
 @pytest.mark.parametrize("args, why", [
     (ON_CLAUDE, "--site"),
     (("--site", "x", *ON_CLAUDE, "--effort"), "takes a value"),
@@ -378,7 +447,6 @@ def logged(**fields: object) -> dict:
             "cost_usd": 0.5, "duration_s": 60, "end": "success", "model": "opus", "effort": "high", **fields}
 
 
-@pytest.mark.starts_process
 def test_a_base_harness_that_is_not_on_path_is_named_and_leaves_no_line(tmp_path: Path, machine_tool: Callable[[str], str | None]) -> None:
     (tmp_path / "bin").mkdir()
     for tool in model_runs(tmp_path, "needs").stdout.split():
@@ -415,7 +483,6 @@ def test_a_run_held_to_commands_has_the_tools_it_asked_for_and_no_other(tmp_path
     assert listed(tmp_path, "--command", "date", "--subagents", "haiku")["--tools"] == held["--tools"] | {"Agent"}
 
 
-@pytest.mark.starts_process
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     argv = launched(tmp_path, "--model", "haiku", "--system-prompt", "Answer in one word.", "--bare").argv
@@ -440,7 +507,6 @@ def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path:
         launched(tmp_path, *bare, site="../elsewhere")
 
 
-@pytest.mark.starts_process
 def test_a_run_starts_with_the_signals_and_the_directory_its_caller_would_have_given_it(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT), f'cp /proc/$$/status "{tmp_path}/status"; tr "\\0" "\\n" < /proc/$$/environ > "{tmp_path}/environ"')
     model_runs(tmp_path, "run", "--site", "one", "--model", "opus", "--bare", "--system-prompt", "x")
@@ -450,7 +516,6 @@ def test_a_run_starts_with_the_signals_and_the_directory_its_caller_would_have_g
     assert f"PWD={here}" in (tmp_path / "environ").read_text().splitlines() and (tmp_path / "cwd").read_text() == f"{here}\n"
 
 
-@pytest.mark.starts_process
 def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) -> None:
     """On a host `dispatch` staged, where the next spawn may stage another version while the run goes on."""
     staged = tmp_path / "staged"
@@ -464,7 +529,6 @@ def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) ->
     assert done.returncode == 0 and lines(tmp_path)[0]["end"] == "success", done.stderr
 
 
-@pytest.mark.starts_process
 def test_a_staged_copy_reports_and_pulls_with_the_adapters_beside_it(tmp_path: Path) -> None:
     staged, scratch = tmp_path / "staged", tmp_path / "scratch"
     staged.mkdir(), scratch.mkdir()
@@ -481,7 +545,6 @@ def test_a_staged_copy_reports_and_pulls_with_the_adapters_beside_it(tmp_path: P
     assert not list(scratch.iterdir())
 
 
-@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_unless_it_opts_out(tmp_path: Path) -> None:
     """P1 of bare-model-calls-strip-claude-in-one-place, against the claude on PATH, which costs two haiku calls.
@@ -525,7 +588,6 @@ def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_
             shutil.rmtree(session.parent)
 
 
-@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("asked, reads_it", [((), False), (("--subagents", "haiku"), False), (("--web",), True)])
 def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the_web(tmp_path: Path, asked: tuple, reads_it: bool) -> None:
@@ -540,7 +602,6 @@ def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the
     assert ("topologically" in done.stdout) == reads_it, done.stdout
 
 
-@pytest.mark.starts_process
 def test_needs_names_the_commands_the_script_runs_and_nothing_it_does_not(tmp_path: Path) -> None:
     """What a host or a test's PATH has to hold: every external command the script runs is in the
     list, and everything in the list is on this machine."""
@@ -548,12 +609,11 @@ def test_needs_names_the_commands_the_script_runs_and_nothing_it_does_not(tmp_pa
     for tool in needs:
         assert shutil.which(tool), tool
     source = SCRIPT.read_text().split("\nset -u\n")[1]
-    for tool in ("git", "realpath", "dirname", "mktemp", "date", "cat", "sed", "wc", "mkdir", "rm", "tee", "touch", "ssh", "tar", "timeout", "kill", "tr", "python3"):
+    for tool in ("git", "realpath", "dirname", "mktemp", "date", "cat", "sed", "wc", "mkdir", "rm", "tee", "touch", "ssh", "tar", "kill", "tr", "python3"):
         assert tool in needs, f"{tool} is run by the script but not in its Needs line"
         assert re.search(rf"\b{tool}\b", source), f"{tool} is in the Needs line and not run"
 
 
-@pytest.mark.starts_process
 def test_pull_appends_the_lines_a_host_has_that_this_log_lacks_and_no_line_twice(tmp_path: Path) -> None:
     here = [{"id": "a", "at": "2026-09-26T10:00:00Z", "site": "worker"}]
     there = here + [{"id": "b", "at": "2026-09-26T11:00:00Z", "site": "review"}]
@@ -595,7 +655,6 @@ def test_report_rolls_cost_and_time_up_per_site_ticket_and_axis() -> None:
     assert [r["key"] for r in rows["by_site"]] == ["review"] and {r["key"] for r in rows["by_axis"]} == {"tests", "spec"}
 
 
-@pytest.mark.starts_process
 def test_report_prints_its_rows_as_tables_or_json_and_counts_the_lines_it_cannot_read(tmp_path: Path) -> None:
     (tmp_path / "runs.jsonl").write_text(stream(logged(), logged(site="review", ticket="", duration_s=90)) + "{half a line\n")
     done = model_runs(tmp_path, "report", "--since", "2026-09-01", "--repo", "agents")
@@ -619,7 +678,6 @@ worker opus high  1     0.5       1        1         0
     assert [(r["key"], r["minutes"]) for r in json.loads(done.stdout)["by_site"]] == [("review", 1.5)] and done.stderr == ""
 
 
-@pytest.mark.starts_process
 def test_report_with_nothing_logged_says_so(tmp_path: Path) -> None:
     done = model_runs(tmp_path, "report")
     assert done.returncode == 1 and "no runs logged" in done.stderr
@@ -658,7 +716,6 @@ def fake_agy(where: Path, *events: dict, then: str = "exit 0") -> None:
     (fake_claude(where, stream(*events), then) / "claude").rename(where / "bin" / "agy")
 
 
-@pytest.mark.starts_process
 def test_an_agy_run_leaves_the_line_a_claude_run_does_and_prints_the_answer(tmp_path: Path) -> None:
     prompt = 'line "one"\n' + "ü" * 200_000 + "\nthe end\n"  # past what one argument holds
     fake_agy(tmp_path, AGY_INIT, agy_call(1, 9154, 97, 0), agy_call(3, 2335, 6, 6950), agy_result())
@@ -710,7 +767,6 @@ def test_an_agy_run_that_exits_0_without_a_whole_answer_is_no_success(result: di
     assert run.line["session"] == (init["conversation_id"] or None)
 
 
-@pytest.mark.starts_process
 def test_a_command_refused_for_want_of_approval_is_named_whole(tmp_path: Path) -> None:
     fake_agy(tmp_path, AGY_INIT, agy_call(1, 5, 7, 0), REFUSED_SILENT, REFUSED_ERROR, RAN, agy_result(response="", **REFUSED))
     done = model_runs(tmp_path, "run", "--site", "review", *ON_AGY)
@@ -739,7 +795,6 @@ def test_an_agy_result_of_a_shape_never_measured_still_gets_its_line_and_is_no_s
     assert (run.line["exit"], run.line["end"]) == (0, "no result") and "Traceback" in run.says[0]
 
 
-@pytest.mark.starts_process
 def test_two_bare_runs_of_one_site_at_once_keep_their_own_system_prompts(tmp_path: Path) -> None:
     """The first run's agy holds until the second run has come and gone, then reads its agent file."""
     ready, ready_w = os.pipe()
@@ -766,7 +821,6 @@ jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c
     assert "ibis" in second.stdout and "heron" not in second.stdout
 
 
-@pytest.mark.starts_process
 def test_a_bare_run_sees_the_users_login_and_none_of_their_config_and_leaves_nothing(tmp_path: Path) -> None:
     home, scratch = tmp_path / "home", tmp_path / "scratch"
     scratch.mkdir()
@@ -786,7 +840,6 @@ def test_a_bare_run_sees_the_users_login_and_none_of_their_config_and_leaves_not
     assert (home / ".gemini/antigravity-cli/login").exists(), "the cleanup follows no link into the user's home"
 
 
-@pytest.mark.starts_process
 def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -> None:
     ready, ready_w = os.pipe()
     scratch = tmp_path / "scratch"
@@ -839,7 +892,6 @@ def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path, mo
     assert run.cwd is None and "HOME" not in run.env
 
 
-@pytest.mark.starts_process
 def test_a_gated_runs_hook_judges_its_calls_and_one_that_fails_refuses_them(tmp_path: Path) -> None:
     """The hook run through `sh -c`, as agy runs it. agy goes on with a call whose hook crashed."""
     tree, report = tmp_path / "tree", tmp_path / "report"
@@ -860,6 +912,8 @@ sh -c "$hook" < "{tmp_path}/call" > "{tmp_path}/failed" 2> /dev/null""")
     assert ran.stdout.splitlines()[:2] == ["$(id)", str(tree)]
     assert f"HOME={os.environ['HOME']} " in judged["overwrite"]["CommandLine"]
     assert json.loads((tmp_path / "failed").read_text())["decision"] == "deny"
+    argv = (tmp_path / "argv").read_text().split("\n")
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"permissions": {"allow": [f"write_file({report})"]}}, "agy asks about a write a hook allowed"
 
 
 def test_a_call_the_gate_refused_is_named_and_leaves_the_status_alone() -> None:
@@ -885,12 +939,18 @@ def signed_in() -> dict[str, str]:
     return env
 
 
-@pytest.mark.starts_process
+@pytest.fixture
+def hidden_in_home() -> Iterator[Path]:
+    with tempfile.TemporaryDirectory(prefix=".model-runs-check-", dir=Path.home()) as where:
+        yield Path(where)
+
+
 @pytest.mark.full_path
-def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hooks(tmp_path: Path, signed_in: dict[str, str]) -> None:
+def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hooks(tmp_path: Path, hidden_in_home: Path, signed_in: dict[str, str]) -> None:
     """agy starts in an empty directory, so `git log` finds the tree only where agy ran the gate and took its
-    rewritten command. A prompt that asks for refused calls is no test: Gemini's content filter stops most such runs."""
-    tree, report = tmp_path / "tree", tmp_path / "report"
+    rewritten command. A prompt that asks for refused calls is no test: Gemini's content filter stops most such runs.
+    The report goes under a hidden directory of the home, as a review's does: agy lets a run write anywhere in /tmp unasked."""
+    tree, report = tmp_path / "tree", hidden_in_home / "report"
     (tree / ".agents").mkdir(parents=True)
     report.mkdir()
     (tree / ".agents/hooks.json").write_text(json.dumps({"own": {"PreToolUse": [{"matcher": "*", "hooks": [
@@ -906,7 +966,31 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
     assert not (tmp_path / "own-hook").exists()
 
 
-@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("offline", [False, True], ids=["not signed in", "a login it cannot refresh offline"])
+def test_a_real_agy_without_a_working_login_fails_and_opens_no_sign_in(tmp_path: Path, offline: bool) -> None:
+    """From a terminal on a desktop, which is where agy opens the page: over SSH it only prints the address."""
+    if shutil.which("agy") is None:
+        pytest.skip("no agy on PATH")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "xdg-open").write_text(f"#!/bin/sh\ntouch {tmp_path}/opened\n")
+    (bin_dir / "xdg-open").chmod(0o755)
+    log = tmp_path / ".gemini/antigravity-cli/cli.log"
+    log.parent.mkdir(parents=True)
+    if offline:
+        (log.parent / "antigravity-oauth-token").write_text(json.dumps({"auth_method": "consumer", "id_token_email": "t@example.invalid", "token": {
+            "access_token": "a", "token_type": "Bearer", "refresh_token": "r", "expiry": "2026-01-01T00:00:00Z", "expires_in": 3599}}))
+        (bin_dir / "agy").write_text(f'#!/bin/sh\nexec bwrap --unshare-net --dev-bind / / {shutil.which("agy")} "$@"\n')
+        (bin_dir / "agy").chmod(0o755)
+    env = {name: value for name, value in os.environ.items() if not name.startswith("SSH_")} | {
+        "HOME": str(tmp_path), "DISPLAY": ":0", "PATH": f"{bin_dir}:{os.environ['PATH']}", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null"}
+    done = on_a_terminal("--site", "check", "--timeout", "30", *ON_AGY, cwd=tmp_path, env=env)
+    assert done.returncode == 1 and "authentication required" in done.stderr
+    assert ("token refresh failed due to network error" in log.read_text()) == offline
+    assert not (tmp_path / "opened").exists()
+
+
 @pytest.mark.full_path
 def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_path: Path, signed_in: dict[str, str]) -> None:
     """A home with a rule, a plugin and a hook of each, beside this machine's own login. agy started there by
