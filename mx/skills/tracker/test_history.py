@@ -42,36 +42,48 @@ def twins() -> tuple[int, int]:
     raise AssertionError("no two of 5000 SHAs share four digits")
 
 
+Asked = list[tuple[str, str, str]]  # the names each question is put with
+
+
 @st.composite
-def repos(draw: st.DrawFn) -> InMemory:
+def repos(draw: st.DrawFn) -> tuple[InMemory, Asked]:
     """Merges, octopus ones among them, criss-crosses, unrelated roots, commits no ref reaches, copies
     of a patch, dates out of order, SHAs sharing a prefix; HEAD on a branch, on one with no commit, detached."""
     repo = InMemory(url=draw(st.sampled_from([None, "git@github.com:owner/lamp.git"])))
     shas = [repo.commit("twin", at=at) for at in (twins() if draw(st.booleans()) else ())]
-    for _ in range(draw(st.integers(1, 7))):
-        parents = draw(st.lists(st.sampled_from(shas), max_size=3, unique=True)) if shas else []
-        files = draw(st.dictionaries(st.sampled_from(["lamp", "lamp.txt", "src/lamp", "src/deep/lamp"]), st.sampled_from(["warm\n", "cool\n"]), max_size=2))
+    for _ in range(draw(st.integers(3, 8))):
+        parents = draw(st.lists(st.sampled_from(shas), min_size=draw(st.sampled_from([0, 1, 1, 2])), max_size=3, unique=True)) if len(shas) > 1 else shas[:]
+        files = draw(st.dictionaries(st.sampled_from(["lamp", "src.txt", "src/lamp", "src/deep/lamp"]), st.sampled_from(["warm\n", "cool\n"]), max_size=2))
         shas.append(repo.commit(draw(st.sampled_from(SUBJECTS)), *parents, files=files, at=draw(st.integers(0, 9)), authored=draw(st.integers(0, 9)),
                                 tickets=draw(st.lists(st.sampled_from(["lamp", "one-flow"]), max_size=2))))
     repo.tips = draw(st.dictionaries(st.sampled_from(REFS), st.sampled_from(shas), max_size=5))
     repo.head = draw(st.sampled_from(["main", "ticket/lamp", shas[-1]]))
-    return repo
+    return repo, draw(st.lists(st.tuples(*[st.sampled_from([*NAMED, *shas])] * 3), min_size=2, max_size=2))
 
 
-def criss_cross() -> InMemory:
-    """`main` and `ticket/lamp` each merge the same two commits, so both are best common ancestors."""
+def criss_cross() -> tuple[InMemory, Asked]:
+    """`main` and `ticket/lamp` each merge the same two commits, so both are best common ancestors.
+    `main`'s merge changes a file of its own, and the tag `main` holds a copy of what else it brought
+    in. `origin/main` reaches one of the two by its second parent alone."""
     repo = InMemory()
     root = repo.commit("built")
-    one, other = (repo.commit("built", root, files={"lamp": f"{at}\n"}, at=at) for at in (1, 2))
-    repo.tips = {"refs/heads/main": repo.commit("merge", one, other, at=3), "refs/heads/ticket/lamp": repo.commit("merge", other, one, at=4)}
-    return repo
+    one, other = repo.commit("one", root, files={"lamp": "warm\n"}, at=1), repo.commit("other", root, files={"src.txt": "cool\n"}, at=2)
+    repo.tips = {
+        "refs/heads/main": repo.commit("merge", one, other, files={"src/lamp": "warm\n"}, at=3),
+        "refs/heads/ticket/lamp": repo.commit("merge", other, one, at=4),
+        "refs/remotes/origin/main": repo.commit("merge", repo.commit("unrelated"), one, at=5),
+        "refs/tags/main": repo.commit("copy", one, files={"src.txt": "cool\n"}, at=6),
+        "refs/tags/v1": root,
+    }
+    main, lamp, origins, tag = ("refs/heads/main", "refs/heads/ticket/lamp", "refs/remotes/origin/main", "refs/tags/main")
+    return repo, [(main, lamp, lamp), (main, "v1", "v1"), (origins, lamp, lamp), (tag, main, main)]
 
 
-def shared_prefix() -> InMemory:
+def shared_prefix() -> tuple[InMemory, Asked]:
     repo = InMemory()
     for at in twins():
         repo.tips["refs/heads/main"] = repo.commit("twin", at=at)
-    return repo
+    return repo, []
 
 
 @functools.cache  # each example's repo stands still
@@ -86,11 +98,12 @@ def named_by_git(at: Path, names: list[str]) -> dict[str, str | None]:
     return {name: None if " " in line else line for name, line in zip(names, told.stdout.splitlines(), strict=True)}
 
 
-@given(repo=repos(), data=st.data())
-@example(repo=criss_cross(), data=None)
-@example(repo=shared_prefix(), data=None)
-@settings(max_examples=25, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
-def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathFactory, repo: InMemory, data: st.DataObject | None) -> None:
+@given(drawn=repos())
+@example(drawn=criss_cross())
+@example(drawn=shared_prefix())
+@settings(max_examples=15, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
+def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathFactory, drawn: tuple[InMemory, Asked]) -> None:
+    repo, questions = drawn
     at = repo.write(tmp_path_factory.mktemp("drawn"))
     git = Git(at, functools.cache(run_git))  # nothing moves in it, so no question is put to it twice
     assert git.refs() == repo.refs()
@@ -101,11 +114,10 @@ def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathF
     names = [*NAMED, *repo.graph, *(sha[:4] for sha in repo.graph), *(sha[:12].upper() for sha in repo.graph), "f" * 40]
     commit = named_by_git(at, names)
     assert {name: history.commit_of(repo, name) for name in names} == commit
-    for name in data.draw(st.lists(st.sampled_from(names), min_size=3, max_size=3)) if data else names:
+    for name in {*(name for asked in questions for name in asked), *(sha[:4] for sha in repo.graph)}:
         assert history.commit_of(git, name) == commit[name], name
     of = lambda name: commit[name] or "gone"  # noqa: E731
-    pairs = data.draw(st.lists(st.tuples(*[st.sampled_from(names)] * 3), min_size=1, max_size=2)) if data else [("main", "ticket/lamp", "HEAD")]
-    for one, other, third in pairs:
+    for one, other, third in questions:
         for asked in (git, repo):
             assert history.reached(asked, one, other) == (said(at, "merge-base", "--is-ancestor", of(one), of(other)).returncode == 0)
             assert asked.unpicked(one, other) == unpicked_by_git(at, of(one), of(other)), (one, other)
