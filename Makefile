@@ -139,7 +139,7 @@ coverage: COVERED = $(if $(filter command line,$(origin TESTS)),$(TESTS) --cov-f
 coverage:
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_RUN) --with pytest-cov python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
-	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
+	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) --dist worksteal \
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/cli/; the rest go to pytest.
