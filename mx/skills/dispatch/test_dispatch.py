@@ -1544,6 +1544,17 @@ def test_an_agy_worker_resumed_by_id_continues_that_conversation(tmp_path: Path,
     assert (runner / "run-1.status").read_text().split()[-2:] == ["session=conv-7", "models=gemini-4-neon-high"]
 
 
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_an_agy_worker_finds_mx_to_name_the_session_its_commits_are_made_in(tmp_path: Path, runner: Path) -> None:
+    """The commit hook asks mx's `live-sessions`, and agy puts nothing of a plugin on PATH."""
+    metadata = json.dumps({"rootConversationId": "conv-9"})
+    agy = (f"#!/bin/sh\nunset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_PID\nexport ANTIGRAVITY_CONVERSATION_ID=a-subagents ANTIGRAVITY_SOURCE_METADATA='{metadata}'\n"
+           f'python3 "$MX_ADAPTERS/live-sessions" --here > {tmp_path}/here\n')
+    run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(SKILL.parents[1]))
+    assert [session["id"] for session in json.loads((tmp_path / "here").read_text())] == ["conv-9"]
+
+
 @pytest.mark.starts_process
 def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules(tmp_path: Path, runner: Path) -> None:
     """The worker reads the worker prompt and the asking rule as its system prompt, the skills
