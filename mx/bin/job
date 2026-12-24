@@ -652,11 +652,14 @@ span() { # <secs>: 41 s, 12 min, 4 h
 }
 
 # The reminder's sleep or its `session-message send` go with it, not on to type a
-# reminder for a job that has ended.
+# reminder for a job that has ended. Each is stopped before its children are
+# listed, so it starts none in between that would be missed.
 kill_tree() {
     local kids kid
+    kill -STOP "$1" 2>/dev/null
     kids=$(pgrep -P "$1")
     kill "$1" 2>/dev/null
+    kill -CONT "$1" 2>/dev/null
     for kid in $kids; do kill_tree "$kid"; done
 }
 
