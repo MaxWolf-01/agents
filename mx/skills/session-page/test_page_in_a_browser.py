@@ -801,7 +801,7 @@ with sync_playwright() as pw:
         page.wait_for_function("document.getElementById('now-line').checkVisibility()", timeout=60000)
         out["begun"] = page.evaluate(SHOWN)["which"]
     elif scenario == "chats":
-        # the short chat replies folded between two records: which row wears the cursor's mark, and what a reload keeps
+        # the chat replies folded between two records: which row wears the cursor's mark, and what a reload keeps
         context, page = open_page(1400, 800)
         MARKED = '''(() => { const fold = document.querySelector("#artefacts .chats")
           return {open: fold.open, marked: [...document.querySelectorAll("#artefacts .group.cur")].map((g) => g.id || g.textContent), turn: document.querySelector(".blk.cur")?.id} })()'''
@@ -826,7 +826,7 @@ with sync_playwright() as pw:
             page.wait_for_function("(n) => window.liveCalls?.n === n", arg=n, timeout=60000)
             out["says"].append(page.inner_text("#now"))
             out["over"] += page.evaluate('''(() => { const edge = document.querySelector(".tasks").getBoundingClientRect().right
-              return [...document.querySelectorAll("#now, #now *, .plan-rest")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge + 1).map((el) => el.outerHTML) })()''')
+              return [...document.querySelectorAll("#now, #now *, .rest")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge + 1).map((el) => el.outerHTML) })()''')
     elif scenario == "idle":
         # a page no turn is under way on moves nothing; once one is, its step under way wears the halo
         context, page = open_page(1280, 800)
@@ -1524,7 +1524,7 @@ def test_a_chat_turn_folded_in_the_timeline_is_marked_on_the_fold(waiting_page: 
         ids.append(path.stem)
     waiting_page.write_text(render_session(waiting_page.parent, transcript))
     seen = probe(waiting_page, "chats")
-    assert seen["folded"] == {"open": False, "marked": ["2 short chat replies"], "turn": ids[1]}
+    assert seen["folded"] == {"open": False, "marked": ["2 chat replies"], "turn": ids[1]}
     assert seen["opened"] == seen["reloaded"] == {"open": True, "marked": [f"tl-{ids[1]}"], "turn": ids[1]}
 
 

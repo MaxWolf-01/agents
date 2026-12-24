@@ -131,7 +131,7 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 .column .group.chat .tl::before { left: -3px; width: 5px; height: 5px; top: 0.5em; }
 .column .group.chat .hl { font-size: 0.8rem; color: var(--muted); -webkit-line-clamp: 1; }
 .column .group.chat.cur .hl { color: var(--body); }
-/* several short ones between two numbered turns, folded */
+/* several between two numbered turns, folded */
 .column .chats > summary { cursor: pointer; list-style: none; }
 .column .chats > summary::-webkit-details-marker { display: none; }
 .column .chats > summary .hl::after { content: " ▸"; }
@@ -214,6 +214,7 @@ button.id:hover { color: var(--accent); }
 .t-task.next { color: var(--body); }
 .t-task .t-txt { flex: 1; min-width: 0; }
 .t-task .t-job { display: flex; align-items: baseline; gap: 0.25rem; margin-top: 0.15rem; overflow-wrap: anywhere; }
+.t-task .t-when { margin-left: 0.35rem; white-space: nowrap; }
 .t-task .t-job svg { flex: none; align-self: center; }
 .t-task .ib { align-self: center; width: 1.4rem; height: 1.4rem; }
 /* a step under way: the hub rail's busy mark, a hollow ring, with its halo while a turn is (log.js marks the page live) */
@@ -277,8 +278,8 @@ button.id:hover { color: var(--accent); }
 .live .now .now-mark { border-color: var(--accent); background: var(--accent); animation: log-pulse 1.6s ease-in-out infinite; }
 .live .now > .now-says:not(#now-line), :root:not(.live) :is(#now-line, .now-count) { display: none; }
 @media (prefers-reduced-motion: reduce) { .live .now .now-mark { animation: none; } }
-.plan-rest > summary { padding: 0.35rem 0 0.15rem; cursor: pointer; }
-.plan-rest > summary:hover { color: var(--accent); }
+.rest > summary { padding: 0.35rem 0 0.15rem; cursor: pointer; }
+.rest > summary:hover { color: var(--accent); }
 .t-row { display: grid; grid-template-columns: 2.9rem minmax(0, 1fr) auto auto; align-items: start; gap: 0.5rem; min-height: 2.6rem; padding: 0.4rem 0.45rem; margin: 0 -0.45rem; border-radius: var(--radius); font-size: 0.93rem; line-height: 1.35; cursor: pointer; }
 .t-row[hidden] { display: none; }
 .t-row:hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }

@@ -1190,12 +1190,12 @@ def test_three_next_steps_show_in_the_plans_order_and_the_rest_one_click_away(tm
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("doing Zero\n  next One\nnext Two\ndone Gone\nnext Three\nnext Four\nnext Five\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    shown, folded = tasks[tasks.index(">next<"):tasks.index("</details>")].split('<details class="plan-rest">')
+    shown, folded = tasks[tasks.index(">next<"):tasks.index("</details>")].split('<details class="rest" id="rest-next">')
     assert re.findall("One|Two|Three|Four|Five|Zero", text_of(shown)) == ["One", "Two", "Three"]
     assert text_of(folded) == "2 more · 1 under way Four Five Zero"
     (directory / "plan").write_text("next One\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    assert "One" in tasks and "plan-rest" not in tasks
+    assert "One" in tasks and "rest-next" not in tasks
 
 
 @pytest.mark.parametrize("asks, plan, says", [
@@ -1214,16 +1214,21 @@ def test_between_turns_the_now_line_says_what_the_page_waits_on(tmp_path: Path, 
 
 def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
     """max, 2026-11-29, Q21: what has landed or shipped, with when, apart from what waits on him.
-    A done step that landed nothing is drawn nowhere."""
+    A done step that landed nothing is drawn nowhere. Only the newest shows, the others folded behind their count."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("done Read the hook\ndone Merge the board fix | landed 2026-12-21 09:12\n"
                                     "doing Lint | landed 2026-12-20 08:00\n  done Release mx | landed 2026-12-22 14:05 | see agent/show/lint/texts.html\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ("Lint<", ">waiting on you<", 'data-handle="Q1"', ">landed<", "Release mx",
+    order = [tasks.index(mark) for mark in ("Lint ", ">waiting on you<", 'data-handle="Q1"', ">landed<", "Release mx",
                                             "2026-12-22 14:05", "Merge the board fix", "2026-12-21 09:12")]
     assert order == sorted(order), order
     assert "agent/show/lint/texts.html" in tasks[tasks.index("Release mx"):tasks.index("Merge the board fix")]
-    assert "Read the hook" not in tasks and tasks.count("Lint<") == 1
+    assert "Read the hook" not in tasks and tasks.count("Lint ") == 1
+    [folded] = re.findall(r'<details class="rest" id="rest-landed">(.*?)</details>', tasks, re.S)
+    assert text_of(folded) == "1 more Merge the board fix 2026-12-21 09:12"
+    (directory / "plan").write_text("done Release mx | landed 2026-12-22 14:05\n")
+    alone = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
+    assert "Release mx" in alone and "rest-landed" not in alone, "nothing to fold"
 
 
 def test_a_question_lays_out_its_options_as_what_each_gives_and_costs(tmp_path: Path) -> None:
@@ -1249,21 +1254,24 @@ def test_an_artefact_is_found_under_its_turn_and_never_in_a_list_of_its_own(tmp_
     assert "The six PR texts" in older and "The six PR texts, reworded" in newest and "devops#2" in newest
 
 
-def test_short_chat_replies_between_two_records_fold_into_one_row_that_counts_them(tmp_path: Path) -> None:
-    """the-page-says-now-and-next-and-loses-the-look-list: a long reply stands alone and parts the short ones on its sides; the
-    chat after the newest record, the one under way, stays unfolded, and so does one short reply alone."""
+def test_chat_replies_between_two_records_fold_into_one_row_that_counts_them(tmp_path: Path) -> None:
+    """the-page-says-now-and-next-and-loses-the-look-list: whatever their length; those
+    after the newest record, the ones under way, stay unfolded, and so does one alone between two records."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     stamps = sorted(datetime.fromtimestamp(0, UTC) if t.written is None else t.written for t in view_of(directory, transcript).session.turns)
-    between = [stamps[0] + (stamps[1] - stamps[0]) * n / 10 for n in range(1, 9)]
+    between = [stamps[0] + (stamps[1] - stamps[0]) * n / 10 for n in range(1, 4)]
     after = [stamps[1] + timedelta(minutes=n) for n in (1, 2)]
-    replies = ["one", "two", "three", "long " * 100, "four", "five", "longer " * 100, "alone"]
-    for at, reply in zip([*between, *after], [*replies, "six", "seven"], strict=True):
+    for at, reply in zip([*between, *after], ["one", "long " * 1000, "three", "six", "seven"], strict=True):
         chat_path(directory / "turns", at).write_text(chat_record(reply, at))
     timeline = elements(render_session(directory, transcript, now=NOW), "artefacts")["artefacts"]
     folds = re.findall(r'<details class="chats">(.*?)</details>', timeline, re.S)
-    assert [text_of(fold) for fold in folds] == ["2 short chat replies five four", "3 short chat replies three two one"]
+    [fold] = map(text_of, folds)
+    assert fold.startswith("3 chat replies three long") and fold.endswith("long one")
     outside = text_of(re.sub(r'<details class="chats">.*?</details>', "", timeline, flags=re.S))
-    assert outside.index("seven") < outside.index("six") < outside.index("02") < outside.index("alone") < outside.index("longer longer") < outside.index("long long") < outside.index("01")
+    assert outside.index("seven") < outside.index("six") < outside.index("02") < outside.index("01")
+    for at in between[1:]:
+        chat_path(directory / "turns", at).unlink()
+    assert '<details class="chats">' not in render_session(directory, transcript, now=NOW), "one reply alone"
     (directory / "turns" / "02.md").unlink()
     assert '<details class="chats">' not in render_session(directory, transcript, now=NOW), "chats with a record on one side alone"
 

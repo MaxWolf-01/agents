@@ -178,7 +178,7 @@ const dialog = document.getElementById("card-dialog"), review = document.getElem
 const rows = waiting ? [...waiting.querySelectorAll(".t-row[data-handle]:not(.past)")] : []
 const pastRows = waiting ? [...waiting.querySelectorAll(".t-row.past")] : []
 const pastList = waiting && waiting.querySelector(".past-list")
-const planRest = waiting && waiting.querySelector(".plan-rest")
+const rests = waiting ? [...waiting.querySelectorAll(".rest")] : []  // what a section folds past the rows it shows
 const isPast = (row) => row.matches(".past")
 const cardOf = (row) => (row && row.dataset.card ? document.getElementById(row.dataset.card) : null)
 const hub = (() => { try { return parent !== window && parent.hubWaiting && parent.hubWaiting.holds(window) ? parent.hubWaiting : null } catch { return null } })()
@@ -627,7 +627,7 @@ const place = () => {
     seen,
     card: open && current() ? current().dataset.card : null,
     pastOpen: !!pastList && pastList.open,
-    planOpen: !!planRest && planRest.open,
+    rests: rests.filter((d) => d.open).map((d) => d.id),
     folded: !!waiting && waiting.classList.contains("folded"),
     timelineFolded: !!column && column.classList.contains("folded"),
     earlier: !!earlier && !earlier.hidden && entryAt,
@@ -648,7 +648,7 @@ const restore = (s) => {
   mark()
   if (waiting) { pending = s.card; fold(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
-  if (planRest) planRest.open = !!s.planOpen
+  rests.forEach((d) => { d.open = (s.rests || []).includes(d.id) })
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into; reach() }
@@ -924,7 +924,7 @@ document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
   if (typed !== null && byNumber(e)) { e.preventDefault(); return }
   if (e.key === "?") { toggleHelp(); e.preventDefault(); return }
-  if (nativeKey(e) && e.target.closest(".past-list > summary, .plan-rest > summary, .now")) return
+  if (nativeKey(e) && e.target.closest(".past-list > summary, .rest > summary, .now")) return
   if (earlier && !earlier.hidden && earlierKey(e)) { e.preventDefault(); return }
   if (inBand() && bandKey(e.key)) { e.preventDefault(); return }
   if (e.key === "Escape") { toggleHelp(false); return }

@@ -1984,7 +1984,7 @@ def handoffs(session: Session) -> str:
 def column(rows: tuple[Row, ...], session: Session) -> str:
     """The timeline: every turn in the order of the turns beside it. A numbered turn sits under its
     number with its headline, and under that the artefacts it linked; a chat turn is a quiet row of
-    its reply's first line, and several short ones between two numbered turns are folded into one row
+    its reply's first line, and several between two numbered turns are folded into one row
     that counts them. The session that continued this one is at its top, the one it continued
     at its bottom, each a link to that session's page."""
     record = lambda r: f"""
@@ -1993,13 +1993,13 @@ def column(rows: tuple[Row, ...], session: Session) -> str:
     </section>"""
     numbered = [n for n, r in enumerate(rows) if isinstance(r.turn, Turn)]
     between = range(numbered[0], numbered[-1]) if numbered else range(0)
-    groups, short = "", []  # `short`: the short chats met since the last other row
+    groups, chats = "", []  # `chats`: those met since the last numbered turn
     for n, r in enumerate(rows):
-        if n in between and short_chat(r):
-            short.append(r)
+        if n in between and isinstance(r.turn, Chat):
+            chats.append(r)
             continue
-        groups += folded_chats(short) + (chat_group(r) if isinstance(r.turn, Chat) else record(r))
-        short = []
+        groups += folded_chats(chats) + (chat_group(r) if isinstance(r.turn, Chat) else record(r))
+        chats = []
     later = "".join(timeline_end(session, "next", s) for s in session.following)
     earlier = timeline_end(session, "previous", session.previous) if session.previous else ""
     return f"""
@@ -2020,19 +2020,12 @@ def timeline_end(session: Session, label: str, other: str) -> str:
             f'<span class="v-meta">{label}</span> <span class="title">{esc(strip_tags(inline(title)))}</span></a>')
 
 
-SHORT_REPLY = 400  # characters
-
-
-def short_chat(r: Row) -> bool:
-    return isinstance(r.turn, Chat) and len(r.turn.reply) <= SHORT_REPLY
-
-
 def folded_chats(rows: list[Row]) -> str:
-    """Short chats that follow each other, in one row that counts them; one alone is its own row."""
+    """Chat turns that follow each other, in one row that counts them; one alone is its own row."""
     if len(rows) < 2:
         return "".join(map(chat_group, rows))
     return f"""
-    <details class="chats"><summary class="group chat"><span class="turn-ref"></span><span class="tl"><span class="hl">{len(rows)} short chat replies</span></span></summary>{"".join(map(chat_group, rows))}
+    <details class="chats"><summary class="group chat"><span class="turn-ref"></span><span class="tl"><span class="hl">{len(rows)} chat replies</span></span></summary>{"".join(map(chat_group, rows))}
     </details>"""
 
 
@@ -2155,7 +2148,7 @@ def button(icon: str, key: str, act: str, says: str, cls: str = "") -> str:
 
 
 STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "In flight\nUnder way now.",
-              "next": "Next\nNothing needed from you yet.", "done": "Landed\nMerged or shipped, at the time under it."}
+              "next": "Next\nNothing needed from you yet.", "done": "Landed\nMerged or shipped, at the time beside it."}
 
 
 NEXT = 3  # the steps to come that the column shows before the rest is asked for
@@ -2180,19 +2173,29 @@ def now_row(plan: tuple[PlanStep, ...], count: int) -> str:
             '<span class="now-says" id="now-line"></span><span class="now-count" id="now-count"></span></button>')
 
 
+def rest_of(section: str, says: str, rows: str) -> str:
+    """The rows of a section past those it shows, folded."""
+    return f'<details class="rest" id="rest-{section}"><summary class="v-meta">{says}</summary>{rows}</details>'
+
+
+def landed_steps(landed: list[PlanStep]) -> str:
+    """What landed, the newest first: that one shown, the others folded."""
+    first, *rest = (step_row(s, 0) for s in landed)
+    return f'<div class="t-gap"></div>{label("landed")}{first}' + (rest_of("landed", f"{len(rest)} more", "".join(rest)) if rest else "")
+
+
 def next_steps(coming: list[str], under_way: list[str]) -> str:
     """The plan's steps to come, the first NEXT of them shown, the others and those under way folded."""
     rest = coming[NEXT:]
     says = " · ".join([f"{len(rest)} more"] * bool(rest) + [f"{len(under_way)} under way"] * bool(under_way))
-    folded = (f'<details class="plan-rest"><summary class="v-meta">{says}</summary>{"".join(rest)}'
-              + ('<div class="t-gap"></div>' if rest and under_way else "") + "".join(under_way) + "</details>") if says else ""
+    folded = rest_of("next", says, "".join(rest) + ('<div class="t-gap"></div>' if rest and under_way else "") + "".join(under_way)) if says else ""
     return (f'<div class="t-gap"></div>{label("next")}' if coming else "") + "".join(coming[:NEXT]) + folded
 
 
 def tasks_column(v: View) -> str:
     """The tasks, in the order the user should look at them: what the agent is doing now (`now_row`);
     the plan's next steps (`next_steps`); what needs the user, each call and to-do under the plan step
-    it holds up, those no step names first; what has landed, newest first; what was answered, folded.
+    it holds up, those no step names first; what landed last (`landed_steps`); what was answered, folded.
     The plan's steps are drawn as the plan nests them, a step the user holds up at the top level.
     Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
@@ -2218,7 +2221,7 @@ def tasks_column(v: View) -> str:
     count = len(v.waiting) + len(v.todos)
     body = (label("now") + now_row(v.session.plan, count) + next_steps(sections["next"], sections["doing"])
             + (f'<div class="t-gap"></div>{label("waiting on you")}{"".join(sections["needs"])}' if sections["needs"] else "")
-            + (f'<div class="t-gap"></div>{label("landed")}{"".join(step_row(s, 0) for s in landed)}' if landed else "")
+            + (landed_steps(landed) if landed else "")
             + answered_list(v.session))
     return f"""
     <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
@@ -2264,7 +2267,7 @@ def card_anchor(item: Question | TicketQuestion | ToDo) -> str:
 
 def step_row(step: PlanStep, depth: int) -> str:
     """A plan step: its state's icon, its words, when it landed, what runs it and what to look at for it."""
-    when = f'<span class="t-job v-meta">{esc(step.landed)}</span>' if step.landed else ""
+    when = f' <span class="t-when v-meta">{esc(step.landed)}</span>' if step.landed else ""
     jobs = "".join(f'<span class="t-job v-meta"{tip("Runs in the background" + chr(10) + "whether or not a turn does")}>{ICONS["term"]}{esc(j)}</span>'
                    for j in step.jobs)
     see = "".join(f'<a class="ib" href="{esc(href(path))}" target="_blank" rel="noopener" {ARTEFACT}="{esc(resolved(path, ROOT.get(), DIRECTORY.get()))}"'
