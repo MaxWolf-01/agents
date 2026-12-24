@@ -170,3 +170,53 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
             daemon.terminate()
     assert done.returncode == 0, (tmp_path / "test.log").read_text()
     assert [path.name for path in called.iterdir()] == ["org.freedesktop.secrets"]
+
+
+def suite_run(tmp_path: Path, beside: str) -> list[str]:
+    """`make test` with its node stage running `beside` and its other stages passing at once."""
+    log, stage = tmp_path / "test.log", ROOT / "tools" / "run_stage"
+    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", "test",
+            f"TEST_LOG={log}", f"STAGE=true {stage}", f"PYTEST_STAGE={stage} pytest {log} /^x/p echo passed",
+            f"NODE_STAGE={stage} beside {log} /^x/p {beside}"]
+
+
+def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Path) -> None:
+    (tmp_path / "fails").write_text("exit 4\n")
+    run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}"), cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert run.returncode != 0
+    assert "pytest: passed" in run.stdout and "ERROR beside - exited 4" in run.stdout
+
+
+def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awaited: Callable[..., None]) -> None:
+    """Ctrl-C reaches every process of the terminal's group but those a shell started in the background, which ignore it."""
+    ready, tag = tmp_path / "ready", f"600.{random.randrange(10**9)}"
+    os.mkfifo(ready)
+    (tmp_path / "hangs").write_text(f"echo > {ready}\nexec sleep {tag}\n")
+    run = subprocess.Popen(suite_run(tmp_path, f"sh {tmp_path / 'hangs'}"), cwd=ROOT, start_new_session=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        # The write end held here makes the fifo read as empty, not as closed, until the stage writes.
+        said, held = os.open(ready, os.O_RDONLY | os.O_NONBLOCK), os.open(ready, os.O_WRONLY)
+        assert select.select([said], [], [], 60)[0], "the stage beside pytest never started"
+        os.close(said)
+        os.close(held)
+    finally:
+        os.killpg(run.pid, signal.SIGINT)
+        run.wait(timeout=60)
+    awaited(f"sleep {tag}", within=30)
+
+
+@pytest.mark.parametrize(("named", "installs"), [("{tmp}/test_kinds.py", False), ("tools/none.test.ts", True),
+                                                 ("hypervisor/extension/none.test.ts", True)])
+def test_the_suite_held_to_named_files_runs_their_fast_checks_and_installs_node_modules_for_a_ts_file_alone(
+        tmp_path: Path, named: str, installs: bool) -> None:
+    """Every node_modules is out of date here, and the npm that would install it is a stand-in that fails."""
+    (tmp_path / "test_kinds.py").write_text("import pytest\n\ndef test_fast(): pass\n\n@pytest.mark.full_path\ndef test_full(): assert False\n")
+    (tmp_path / "npm").write_text(f"#!/bin/sh\necho asked >> {tmp_path}/npm-asked\nexit 1\n")
+    (tmp_path / "npm").chmod(0o755)
+    run = subprocess.run(["make", "-s", "-W", "package-lock.json", "-W", "hypervisor/extension/package-lock.json", "test", "JOBS=0",
+                          f"TEST_LOG={tmp_path / 'test.log'}", f"TESTS={named.format(tmp=tmp_path)}"], cwd=ROOT, capture_output=True,
+                         text=True, timeout=120, env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert (tmp_path / "npm-asked").exists() == installs, run.stderr
+    assert (run.returncode == 0) != installs, run.stdout + run.stderr
+    assert installs or run.stdout.startswith("pytest: 1 passed, 1 deselected"), run.stdout

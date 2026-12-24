@@ -206,10 +206,11 @@ run() {
     # (installPackages). Each tool is held to the file it resolves to now;
     # bash still passes the command's name as argv[0], which a multi-call
     # coreutils reads.
-    local tool path
-    for tool in $(needs); do
-        path=$(type -P "$tool") && path=$(realpath "$path") && hash -p "$path" "$tool"
-    done
+    local i tools paths
+    hash $(needs) 2>/dev/null
+    tools=("${!BASH_CMDS[@]}")
+    mapfile -t paths < <(realpath -m "${BASH_CMDS[@]}")
+    [ ${#paths[@]} -ne ${#tools[@]} ] || for i in "${!tools[@]}"; do hash -p "${paths[$i]}" "${tools[$i]}"; done
 
     local id at t0 scratch raw err rc ended= child
     id=$(cat /proc/sys/kernel/random/uuid)
@@ -252,8 +253,8 @@ run() {
     fi
 
     # Nothing where the adapter could not read the output, which then stays as it was printed.
-    local reading added={}
-    reading=$(adapter read "$model" "$raw")
+    local reading= added={}
+    [ -e "$scratch/run/events" ] || reading=$(adapter read "$model" "$raw")
     if [ -n "$reading" ]; then
         added=$(jq -c .logged <<< "$reading")
         jq -r '.says[] | "model-runs: \(.)"' <<< "$reading" >&2

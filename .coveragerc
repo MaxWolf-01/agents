@@ -4,6 +4,9 @@ patch =
     subprocess
     # mx/adapters/unattended.py ends by becoming the program it starts, and a measurement is otherwise lost there.
     execv
+    # tools/forked.py runs a script on a fork of the test process and ends it with os._exit.
+    fork
+    _exit
 parallel = true
 branch = true
 # coverage's default core on Python 3.14, sysmon, takes a lock in Python code that a signal handler which raises, as mq's does, can leave held: the process then waits on it for good.

@@ -56,7 +56,7 @@ def launch(ask: Ask) -> Launch:
         raise Refused(f"{', '.join(f'--{need}' for need in HOLDS_TO)} hold nothing on a --{min(free)} run")
     flags = [flag for need, value in asked.items() for flag in written[need](value)]
     return Launch(["claude", "-p", *flags, "--verbose", "--output-format", "stream-json"], environment(ask),
-                  sites_directory(ask.site) if "bare" in ask else None)
+                  sites_directory(ask.site) if "bare" in ask else None, events=True)
 
 
 def read_run(output: Path) -> Reading:
