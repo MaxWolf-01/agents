@@ -10,10 +10,11 @@ A group of probes is a directory, `lens-pass/probes/<repo>/<group>/`, `<repo>` a
 directory's `run.json`. It holds the patches, `*.patch`, in the form `mutate --help` describes, and `tests`, the
 test files they are put to, by path from the repo's root. Each patch's copy runs
 
-    make -s test-contained JOBS=1 TESTS="<those files>"
+    make -s test JOBS=1 TESTS="<those files>"
 
-`test-contained` being the repo's own target for tests that touch nothing outside the checkout. In a repo without
-one the group's baseline fails, and says so.
+which runs those files' fast checks. In a repo whose recipe for `test` names no TESTS the group's baseline fails, and says so.
+A file that holds no fast check leaves nothing to run, and the baseline passes all the same: its log then shows no test
+that ran, and the group's verdicts say nothing.
 
 A group's verdicts are printed, and written to its `verdicts.txt` as `mutate` prints them, beside the last
 {log} KiB of each run's output. A group with a `verdicts.txt` is not run again. No group is started once the run
@@ -57,6 +58,9 @@ import tyro
 SKILLS = Path(__file__).resolve().parent.parent
 MUTATE = ("retro/mutate", "code-review/link-installs")  # the second is called by the first, from there
 PROBES = Path("lens-pass/probes")
+# Runs in each copy, its arguments the test files. make passes over a TESTS that no rule reads, so the recipe is asked first.
+TEST = """make -n test JOBS=1 TESTS=any-TESTS | grep -q TESTS || { echo "FAILED: the recipe of make test names no TESTS"; exit 1; }
+exec make -s test JOBS=1 TESTS="$*\""""
 VERDICTS = "verdicts.txt"
 SPENT = "seconds-spent"  # beside the groups: how long each group that ran took, a line each
 BUDGET = 60 * 60  # seconds; the lens pass has retro_run.STAGE_TIMEOUT for all its code lenses
@@ -126,7 +130,7 @@ def run_group(repo: Path, group: Path) -> str:
         out, code = piped([*scope(seconds), *sandbox(given, repo), "bash", "-c", RECORD, "record",
                            f"/given/{MUTATE[0]}", "--jobs", str(jobs), "--timeout", str(RUN_TIMEOUT),
                            *(f"/tmp/group/{p}" for p in patches), "--",
-                           "make", "-s", "test-contained", "JOBS=1", f"TESTS={' '.join(tests)}"],
+                           "bash", "-c", TEST, "test", *tests],
                           (len(logs) + 1) * (LOG_BYTES + 4096) + 10240)
     if not (kept := unpacked(out, [VERDICTS, *logs])).get(VERDICTS):
         said = out[:2000].decode(errors="replace").strip()

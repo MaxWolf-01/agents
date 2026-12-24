@@ -2,15 +2,17 @@
 
 The seam is the script itself, given a run directory whose groups hold patches to a scratch repo, and `probe.probe` for
 the budget and the bounds, which no flag sets. The oracle is the ticket
-`agent/tickets/retro-tests-lens-runs-mutation-and-a-property-hunt.md`: a repo's tests run through its own contained target
+`agent/tickets/retro-tests-lens-runs-mutation-and-a-property-hunt.md`: a repo's tests run through its own `make test`
 alone, and the review of 2026-12-22 it quotes, whose six findings are what a run must not reach.
 
-A sandbox starts in a scope of the user's systemd, which a caller in another PID namespace is refused.
+The checks of what the scope holds, and of a whole sandbox, start a scope of the user's systemd and are full-path checks.
+The rest run the sandbox without its scope.
 """
 
 import json
 import os
 import random
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,10 +23,8 @@ import pytest
 
 import probe
 
-pytestmark = pytest.mark.user_systemd
-
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-MAKEFILE = "test-contained:\n\t@for t in $(TESTS); do sh $$t || { echo \"FAILED $$t\"; exit 1; }; done\n"
+MAKEFILE = "test:\n\t@for t in $(TESTS); do sh $$t || { echo \"FAILED $$t\"; exit 1; }; done\n"
 
 
 @pytest.fixture
@@ -64,23 +64,37 @@ def probed(run: Path, **env: str) -> subprocess.CompletedProcess:
                           env={**os.environ, **env})
 
 
+@pytest.fixture(scope="session")
+def user_systemd() -> None:
+    """Whether this host has a user systemd manager that starts a scope."""
+    if not shutil.which("systemd-run") or subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true"],
+                                                         capture_output=True).returncode:
+        pytest.skip("no user systemd manager here, without which probe.py runs nothing")
+
+
+@pytest.fixture
+def unscoped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(probe, "scope", lambda seconds: [])
+
+
 def verdicts(at: Path) -> dict[str, str]:
     return {Path(p).stem: v for p, v in (line.split(": ", 1) for line in (at / "verdicts.txt").read_text().splitlines())}
 
 
-def test_each_patch_is_put_to_the_repos_contained_target_and_the_group_keeps_its_verdicts(tmp_path, run, repo):
+def test_each_patch_is_put_to_the_repos_make_test_and_the_group_keeps_its_verdicts(run, repo, unscoped, capsys):
     at = group(run, "backup/retries", fewer=("retries", "-3\n+2"), none=("retries", "-3\n+0"), word=("retries", "-3\n+9"))
     (at / "tests").write_text("test_retries.sh\ntest_one_digit_below_nine.sh\n")
 
-    done = probed(run)
+    assert probe.probe(run) == 0
 
     assert verdicts(at) == {"fewer": "survived", "none": "killed: FAILED test_retries.sh",
                             "word": "killed: FAILED test_one_digit_below_nine.sh"}
-    assert done.returncode == 0, done.stderr
     assert (repo / "retries").read_text() == "3\n"
 
     (at / "verdicts.txt").write_text("kept")
-    assert probed(run).stdout == "", "a group with its verdicts is not run again"
+    capsys.readouterr()
+    assert probe.probe(run) == 0
+    assert capsys.readouterr().out == "", "a group with its verdicts is not run again"
 
 
 # What a run can reach, as JSON; argv holds the sockets of the host to try and the paths that are software.
@@ -139,6 +153,9 @@ def host_sockets() -> list[str]:
                    "/run/pcscd/pcscd.comm", f"/run/user/{os.getuid()}/bus"})
 
 
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
 def test_a_run_reaches_nothing_of_the_host_but_what_it_is_given(run, repo, tmp_path, monkeypatch):
     """On this host's own home, environment and sockets, whatever they hold, and on a socket, keys and a secret put beside the repo."""
     (repo / ".env").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\n")
@@ -184,6 +201,9 @@ def test_a_run_reaches_nothing_of_the_host_but_what_it_is_given(run, repo, tmp_p
     assert "written-by-a-probe" not in set(os.listdir(cache)) - before, "uv's cache is the run's own to write, and the host's stays as it was"
 
 
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
 def test_uv_takes_the_python_the_hosts_pin_names_and_not_the_newest_installed(run, repo, tmp_path):
     """The pin lies in uv's configuration in the home, which a run does not see."""
     found, managed = (subprocess.run(["uv", "python", *args], capture_output=True, text=True, check=True).stdout.strip()
@@ -206,6 +226,9 @@ def test_uv_takes_the_python_the_hosts_pin_names_and_not_the_newest_installed(ru
     assert f"TOOK {pinned}\n" in (at / "fewer.patch.log").read_text()
 
 
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
 def test_a_run_that_prints_without_end_leaves_the_end_of_it_and_nothing_else_on_the_disk(run):
     at = group(run, "backup/prints", prints=("test_retries.sh", '-[ "$(cat retries)" -gt 1 ]\n+yes | head -c 5M; echo x > /tmp/group/left; echo last'))
 
@@ -216,6 +239,9 @@ def test_a_run_that_prints_without_end_leaves_the_end_of_it_and_nothing_else_on_
     assert sorted(p.name for p in at.iterdir()) == ["prints.patch", "prints.patch.baseline.log", "prints.patch.log", "tests", "verdicts.txt"]
 
 
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
 def test_a_run_past_the_groups_memory_ends_the_group_with_no_verdicts(run, monkeypatch, capsys):
     """Files count, in /tmp and over uv's cache alike: all a sandbox writes is memory."""
     monkeypatch.setattr(probe, "MEMORY", 256 << 20)
@@ -227,6 +253,9 @@ def test_a_run_past_the_groups_memory_ends_the_group_with_no_verdicts(run, monke
     assert not (at / "verdicts.txt").exists()
 
 
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
 def test_a_run_starts_no_more_tasks_than_the_groups_bound(run, monkeypatch):
     monkeypatch.setattr(probe, "TASKS", 100)
     bomb = """import os, signal
@@ -249,6 +278,9 @@ for pid in started:
     assert 0 < started < 100
 
 
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
 def test_nothing_starts_where_the_scopes_bounds_are_not_in_force():
     done = subprocess.run([*probe.scope(60)[:-1], f"{probe.MEMORY} 0 1 7", "echo", "started"], capture_output=True, text=True)
 
@@ -256,6 +288,9 @@ def test_nothing_starts_where_the_scopes_bounds_are_not_in_force():
     assert done.stdout == f"the scope's bounds are '{probe.MEMORY} 0 1 {probe.TASKS}', not '{probe.MEMORY} 0 1 7'\n"
 
 
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
 def test_the_hosts_other_work_goes_first_on_the_cpu():
     weight = "cat /sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/cpu.weight"
     done = subprocess.run([*probe.scope(60), "bash", "-c", weight], capture_output=True, text=True, check=True)
@@ -270,17 +305,19 @@ def test_a_sandbox_that_prints_without_end_is_stopped_and_what_is_no_archive_hol
     assert probe.unpacked(out, ["verdicts.txt"]) == {}
 
 
-def test_a_repo_without_the_target_reads_as_a_baseline_that_failed_for_it(tmp_path, run, repo):
-    subprocess.run([*GIT, "rm", "-q", "Makefile"], cwd=repo, check=True)
-    subprocess.run([*GIT, "commit", "-qm", "no target"], cwd=repo, check=True)
-    at = group(run, "backup/retries", none=("retries", "-3\n+0"))
+@pytest.mark.parametrize("makefile", ["test:\n\t@sh test_retries.sh\n", "check:\n\t@true\n"], ids=["TESTS ignored", "no test target"])
+def test_a_repo_whose_make_test_names_no_TESTS_reads_as_a_baseline_that_failed_for_it(run, repo, unscoped, makefile):
+    """make itself passes over a TESTS that no rule reads and runs whatever the target runs."""
+    (repo / "Makefile").write_text(makefile)
+    subprocess.run([*GIT, "commit", "-qam", "takes no TESTS"], cwd=repo, check=True)
+    at = group(run, "backup/retries", fewer=("retries", "-3\n+2"))
 
-    probed(run)
+    probe.probe(run)
 
-    assert verdicts(at)["baseline"].startswith("HEAD unmutated failed: make: *** No rule to make target 'test-contained'")
+    assert verdicts(at)["baseline"].startswith("HEAD unmutated failed: FAILED: the recipe of make test names no TESTS")
 
 
-def test_a_group_that_cannot_run_is_named_with_why_and_the_rest_still_run(tmp_path, run, repo):
+def test_a_group_that_cannot_run_is_named_with_why_and_the_rest_still_run(tmp_path, run, repo, unscoped, capsys):
     group(run, "backup/no-patch")
     (group(run, "backup/no-tests", none=("retries", "-3\n+0")) / "tests").unlink()
     group(run, "elsewhere/retries", none=("retries", "-3\n+0"))
@@ -288,19 +325,17 @@ def test_a_group_that_cannot_run_is_named_with_why_and_the_rest_still_run(tmp_pa
     (run / "run.json").write_text(json.dumps({"code": {"backup": str(repo), "gone": str(tmp_path / "gone")}}))
     runs = group(run, "backup/retries", none=("retries", "-3\n+0"))
 
-    done = probed(run)
+    assert probe.probe(run) == 1
 
-    assert done.stdout, done.stderr
-    said = done.stdout.splitlines()
+    said = capsys.readouterr().out.splitlines()
     assert said[said.index("## backup/no-patch") + 1] == "not run: it holds no *.patch"
     assert said[said.index("## backup/no-tests") + 1] == "not run: its `tests` names no test file"
     assert said[said.index("## elsewhere/retries") + 1] == "not run: elsewhere is none of backup, gone"
     assert said[said.index("## gone/retries") + 1].startswith("not run: its repo cannot be cloned: fatal:")
-    assert done.returncode == 1
     assert "none" in verdicts(runs)
 
 
-def test_no_group_starts_once_the_runs_of_every_call_have_spent_the_budget(tmp_path, run, capsys):
+def test_no_group_starts_once_the_runs_of_every_call_have_spent_the_budget(run, unscoped, capsys):
     first = group(run, "backup/first", none=("retries", "-3\n+0"))
     assert probe.probe(run, budget=0.001) == 0
     assert (first / "verdicts.txt").is_file()
@@ -312,6 +347,9 @@ def test_no_group_starts_once_the_runs_of_every_call_have_spent_the_budget(tmp_p
     assert not (second / "verdicts.txt").exists()
 
 
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
 def test_a_probe_killed_outright_leaves_none_of_its_runs_going(run, tmp_path):
     """The retro ends whatever its stage started; a SIGKILL leaves probe.py no cleanup of its own."""
     seconds = f"600.{random.randrange(10**9)}"

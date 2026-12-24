@@ -59,7 +59,7 @@ What the suite holds the code to, against the three jobs a test does in `{{skill
 Beside reading, it probes the suite: it writes probes, runs them with `{{probe}}`, and reads each verdict against the code.
 The heads of `{{skills}}/retro/probe.py` and `{{skills}}/retro/mutate` say how a probe is laid out, what a patch may look like and what the verdicts mean; `<repo>` is the name `git/` gives it.
 The whole pass has an hour of runs, so the probes go where the period's commits touched most and a defect would cost most, and tests that take minutes get few of them.
-Every group's baseline has to pass before its other verdicts mean anything.
+Every group's baseline has to pass, with a log that shows tests ran, before its other verdicts mean anything.
 
 **Mutations.** For each module picked, a group whose `tests` are the test files that reach it, and about ten patches, each one change to a behaviour a caller relies on: a condition or half of one, a boundary, a dropped step, the wrong one of two values, an error swallowed.
 Wording is left alone.
@@ -67,7 +67,8 @@ A survivor counts once you can name a caller's input that tells the mutant apart
 
 **The property hunt.** Infer from names, types, docs and callers what a function should always hold: a round trip, an invariant, an order that should not matter, two ways to one answer, no crash on a valid input.
 Take only a property the code or its callers claim, and generate only inputs a caller can pass.
-Each is a patch that appends a property test to a test file already there, in the property-testing library the suite has, so `killed` means an input broke it and the log holds the input, and `survived` that none was found.
+Each is a patch that appends a property test to a test file already there, in the property-testing library the suite has, so `killed` means an input broke it, and `survived` that none was found.
+The log may hold one line per failure, so the test's own failure message carries the input and what came back, a crash included.
 Then doubt each break: can that input reach the code, does the code claim the property, would its maintainer call this intended?
 One that stands is written again as a plain test of that one input, in a new group, and is a finding only when that run fails too.
 
@@ -77,7 +78,7 @@ One that stands is written again as a plain test of that one input, in a new gro
 A module's survivors make one candidate at most, where the behaviour matters enough to pin.
 - **Broken properties**, the surest first: the property and where the code claims it, the input, what came back, and the log of the plain test that reproduces it.
 Each is a candidate too.
-- **Not run**: each module picked or touched whose tests could not be run, with why: a repo with no `test-contained` target, a suite with no property-testing library to hunt with, a baseline that failed, a group killed at its bound on memory or time, checks marked for tmux, a browser or the user's systemd, which that target leaves out, by file; and what the hour did not reach.
+- **Not run**: each module picked or touched whose tests could not be run, with why: a repo whose `make test` takes no TESTS, a suite with no property-testing library to hunt with, a baseline that failed, a group killed at its bound on memory or time, checks that `make test` leaves out, as it does those that drive a browser or the user's systemd, by file; and what the hour did not reach.
 
 ### footguns
 

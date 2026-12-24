@@ -249,3 +249,10 @@ def test_a_run_is_handed_no_path_into_the_hidden_runtime_directory_nor_to_the_ca
     assert not dropped.keys() & handed.keys()
     assert [name for name, value in handed.items() if f"{runtime}/" in value] == ["PATH"]
     assert kept.items() <= handed.items()
+
+
+def test_a_file_whose_full_path_checks_all_drive_systemd_passes_when_named(tmp_path: Path) -> None:
+    (tmp_path / "test_scope.py").write_text("import pytest\n\n@pytest.mark.full_path\n@pytest.mark.user_systemd\ndef test_scope(): pass\n")
+    done = subprocess.run(full_path_run(tmp_path, tmp_path / "test_scope.py"), cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout
+    assert "pytest-user-systemd: 1 passed" in done.stdout

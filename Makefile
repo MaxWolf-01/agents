@@ -8,7 +8,7 @@ AGY_HOOKS := mx/hooks.json
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
 
-.PHONY: install check test test-affected test-contained test-full-path coverage version release-patch release-minor release-major release-commit
+.PHONY: install check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit
 
 # Puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
 install:
@@ -134,12 +134,6 @@ test-affected:
 	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""; \
 	exit $$s
 
-# The fast checks in the test files TESTS names on the command line that touch nothing outside the checkout, which
-# leaves out the user_systemd ones too: what a retro's probes run (mx/skills/retro/probe.py).
-test-contained:
-	$(if $(filter command line,$(origin TESTS)),,$(error test-contained takes TESTS="<test file>..."))
-	@$(PYTEST) -q -rfE --tb=short -m 'not full_path and not user_systemd' $(TESTS)
-
 # The fast suite's line and branch coverage of mx's Python, against .coveragerc. The scripts the tests start run in
 # environments `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py
 # and a directory holding coverage alone into them. TESTS on the command line names the test files to run instead, and
@@ -152,6 +146,8 @@ coverage:
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/cli/; the rest go to pytest.
+# A named file's full-path checks may all be marked user_systemd, which leaves the first stage none.
+test-full-path: PYTEST_PASSING = $(if $(NAMED),--passing 5)
 test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 test-full-path: $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
