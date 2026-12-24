@@ -508,6 +508,7 @@ def test_the_command_prints_the_record_or_the_questions_and_its_status_tells_whi
         assert str(narrator.INSTRUCTIONS) in out, "it says how to write the record by hand"
 
 
+@pytest.mark.starts_process
 def test_the_command_says_why_no_model_wrote_the_record(
     notes: Path, worked_example: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: Callable,
 ) -> None:
@@ -537,6 +538,7 @@ PRINTS = {
 }
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("model_named, program, events", [(m, *p) for m, p in PRINTS.items()], ids=PRINTS)
 def test_a_sites_model_is_the_one_line_that_names_it(
     model_named: str, program: str, events: list[dict], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
@@ -566,6 +568,7 @@ def test_the_command_says_what_to_do_with_a_critics_answers(notes: Path, models:
     assert asked.keys() == {"narrator", "critic"}
 
 
+@pytest.mark.starts_process
 def test_a_model_run_that_never_ends_is_cut_off_and_its_reason_leaves_the_prompt_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The reason reaches the session and its log."""
     monkeypatch.undo()  # the stand-in for the model
@@ -584,6 +587,7 @@ def test_the_command_says_so_where_the_session_has_no_transcript(command: Callab
     assert code == 1 and f"no transcript of {SESSION}" in err
 
 
+@pytest.mark.starts_process
 @pytest.mark.usefixtures("command")
 def test_the_command_names_an_earlier_record_that_does_not_parse(notes: Path, worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """In a process of its own, where the command's module is `__main__` and the error it catches is `session_page`'s."""
@@ -598,6 +602,7 @@ LOGIN_CONFIG = os.environ.get("CLAUDE_CONFIG_DIR")
 """The Claude config dir this run started under, read before any fixture replaces it."""
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_that_holds(
     notes: Path, worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,

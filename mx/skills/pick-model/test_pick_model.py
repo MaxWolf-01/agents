@@ -199,6 +199,7 @@ OPEN = {"windows": {"5h": {"used": 36.2, "resets": "2099-01-01T03:00:00Z"}, "wee
 SPENT = {"windows": {"week": {"used": 97, "resets": "2099-01-02T00:00:00Z"}}}
 
 
+@pytest.mark.starts_process
 def test_the_answer_says_why_and_the_readings_it_was_decided_on(laptop) -> None:
     clawd(laptop, report(OPEN, SPENT))
     done = pick(laptop, "ml", "--runs", "worker", "--json")
@@ -215,6 +216,7 @@ def test_the_answer_says_why_and_the_readings_it_was_decided_on(laptop) -> None:
         assert part in text
 
 
+@pytest.mark.starts_process
 def test_full_work_says_when_it_resets_and_exits_3(laptop) -> None:
     clawd(laptop, report(SPENT, OPEN))
     done = pick(laptop, "code", "--json")
@@ -223,18 +225,21 @@ def test_full_work_says_when_it_resets_and_exits_3(laptop) -> None:
     assert "until 2099-01-02T00:00:00Z" in pick(laptop, "code").stdout
 
 
+@pytest.mark.starts_process
 def test_a_refusal_says_why_and_exits_1(laptop) -> None:
     clawd(laptop, report(OPEN, OPEN))
     done = pick(laptop, "code", "--drain", "agy/gemini")
     assert done.returncode == 1 and "refused" in done.stdout and "agy/gemini" in done.stdout
 
 
+@pytest.mark.starts_process
 def test_a_default_says_when_another_effort_fits_and_a_model_asked_for_does_not(laptop) -> None:
     clawd(laptop, report(OPEN, OPEN))
     assert "effort: medium where it is more sophisticated" in pick(laptop, "code").stdout
     assert "effort:" not in pick(laptop, "code", "--runs", "worker", "--model", NEON).stdout
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("text, why", [
     ("echo 'clawd: no agents checkout' >&2; exit 2", "clawd: no agents checkout"),
     ("exit 4", "exit 4"),
@@ -250,6 +255,7 @@ def test_a_subscription_that_cannot_be_read_is_named_as_unread_with_why(laptop, 
     assert done.returncode == 0 and reading["standing"] == "unread" and why in reading["why"]
 
 
+@pytest.mark.starts_process
 def test_no_clawd_and_one_that_never_answers_read_as_unread(laptop, monkeypatch) -> None:
     assert pick_model.read_subscriptions() == ({}, "clawd is not on PATH here")
     clawd(laptop, "read never < /dev/zero")
@@ -257,6 +263,7 @@ def test_no_clawd_and_one_that_never_answers_read_as_unread(laptop, monkeypatch)
     assert "did not answer within" in pick_model.read_subscriptions()[1]
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("args, env, subscription", [
     (["window"], {}, "agy/gemini"),
     (["window"], {"CLAUDE_ACCOUNT": "work"}, "claude/work"),
@@ -270,6 +277,7 @@ def test_the_account_is_the_one_given_else_the_one_the_run_would_be_on(laptop, a
     assert json.loads(pick(laptop, "light", "--json", "--runs", *args, **env).stdout)["subscription"] == subscription
 
 
+@pytest.mark.starts_process
 def test_the_answer_names_the_account_to_start_on_where_there_is_one_to_choose(laptop) -> None:
     clawd(laptop, report(OPEN, OPEN))
     account = lambda *args: json.loads(pick(laptop, *args, "--json").stdout)["account"]
@@ -279,6 +287,7 @@ def test_the_answer_names_the_account_to_start_on_where_there_is_one_to_choose(l
     assert account("light") is None, "agy has one sign-in"
 
 
+@pytest.mark.starts_process
 def test_without_a_kind_it_says_what_each_subscription_has_left(laptop) -> None:
     clawd(laptop, report(OPEN, SPENT))
     left = json.loads(pick(laptop, "--json").stdout)
@@ -291,12 +300,14 @@ def test_without_a_kind_it_says_what_each_subscription_has_left(laptop) -> None:
     assert pick(laptop).stdout == "unread: clawd: no agents checkout\n"
 
 
+@pytest.mark.starts_process
 def test_a_model_asked_for_takes_the_defaults_place(laptop) -> None:
     clawd(laptop, report(OPEN, OPEN))
     answer = json.loads(pick(laptop, "code", "--runs", "worker", "--model", NEON, "--json").stdout)
     assert (answer["model"], answer["effort"]) == (NEON, "high"), "code lists no Gemini model"
 
 
+@pytest.mark.starts_process
 def test_a_review_goes_to_the_family_this_session_is_not(laptop) -> None:
     clawd(laptop, report(OPEN, OPEN))
     model = lambda **env: json.loads(pick(laptop, "review", "--runs", "gated", "--json", **env).stdout)["model"]

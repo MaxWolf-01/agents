@@ -111,6 +111,7 @@ def git(where: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
 
 
+@pytest.mark.starts_process
 def test_a_session_keeps_its_page_in_one_directory_whichever_worktree_it_ran_in(
     worked_example: Path, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, transcript: Path,
     run: Callable[[dict], None], monkeypatch: pytest.MonkeyPatch,
@@ -176,6 +177,7 @@ def first_turn(tmp_path: Path) -> tuple[Path, Path]:
 FIRST_REPLIES = {"a one-line reply": "On it: reading the handoff.", "twenty lines": TWENTY_LINES}
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("reply", FIRST_REPLIES.values(), ids=FIRST_REPLIES)
 def test_a_sessions_first_turn_that_ends_on_a_reply_starts_its_page_with_that_reply(
     reply: str, first_turn: tuple[Path, Path], opened: list[str], capsys: pytest.CaptureFixture,
@@ -196,6 +198,7 @@ def test_a_sessions_first_turn_that_ends_on_a_reply_starts_its_page_with_that_re
     assert opened == [str(directory / PAGE)]
 
 
+@pytest.mark.starts_process
 def test_the_end_of_a_sessions_first_turn_alone_starts_the_look_for_earlier_sessions(
     first_turn: tuple[Path, Path], run: Callable[[dict], None], looked_back: list,
 ) -> None:
@@ -216,6 +219,7 @@ def test_a_session_of_several_turns_starts_no_look(worked_example: Path, transcr
 SAID_NOTHING = {"no text": "", "only blank lines": "\n  \n"}
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("reply", SAID_NOTHING.values(), ids=SAID_NOTHING)
 def test_a_first_turn_that_ends_on_no_text_creates_nothing(
     reply: str, first_turn: tuple[Path, Path], capsys: pytest.CaptureFixture, run: Callable[[dict], None],
@@ -226,6 +230,7 @@ def test_a_first_turn_that_ends_on_no_text_creates_nothing(
     assert capsys.readouterr().out == ""
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("marker, value", LEFT_ALONE.values(), ids=LEFT_ALONE)
 def test_a_session_nobody_reads_the_page_of_never_gets_a_directory(
     marker: str, value: str, first_turn: tuple[Path, Path], capsys: pytest.CaptureFixture,
@@ -497,6 +502,7 @@ def test_a_hub_socket_that_cannot_be_asked_is_no_hub(
 # ---- the records kept out of every checkout ----------------------------------
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("reply", ["Still on the ledger.", ""], ids=["ending on a reply", "ending on no text"])
 def test_a_session_whose_records_sit_in_the_agent_repo_keeps_its_turns_on_its_next_page(
     reply: str, worked_example: Path, transcript: Path, run: Callable[[dict], None], capsys: pytest.CaptureFixture, opened: list[str],
@@ -551,6 +557,7 @@ def test_a_session_with_a_directory_keeps_it_tied_to_its_project_wherever_it_wor
         assert (worked_example / AGENT_REPO).read_text() == f"{tmp_path / 'agent'}\n", cwd
 
 
+@pytest.mark.starts_process
 def test_a_running_sessions_records_and_page_stay_out_of_every_checkout(
     first_turn: tuple[Path, Path], run: Callable[[dict], None],
 ) -> None:
@@ -578,6 +585,7 @@ OPENERS = {
 }
 
 
+@pytest.mark.starts_process(cases=["an xdg-open that cannot start", "an xdg-open that never ends", "an xdg-open that opens the page"])
 @pytest.mark.parametrize("script, said", OPENERS.values(), ids=OPENERS)
 def test_opening_a_page_says_what_came_of_it_and_waits_on_no_browser(
     script: str | None, said: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, awaited: Callable[..., None],
@@ -1137,6 +1145,7 @@ PATHS = {
 }
 
 
+@pytest.mark.starts_process(cases=["a directory in no project", "a session with no directory that said nothing", "a session's first reply"])
 @pytest.mark.parametrize("arrange, verb, why, resolved", PATHS.values(), ids=PATHS)
 def test_every_decision_is_one_line_in_the_session_pages_log(
     arrange: Callable, verb: str, why: str, resolved: bool, worked_example: Path, transcript: Path,
@@ -1183,6 +1192,7 @@ def test_a_log_that_cannot_be_written_leaves_the_turn_as_it_would_have_been(
     assert (worked_example / PAGE).read_text() != stale_page
 
 
+@pytest.mark.starts_process
 def test_the_hook_as_claude_code_runs_it_opens_a_first_turns_page_and_starts_its_look(
     first_turn: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None],
 ) -> None:

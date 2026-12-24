@@ -74,6 +74,7 @@ def picked_up(in_process: Callable[..., subprocess.CompletedProcess]) -> Callabl
     return lambda path: in_process(pickup.main, str(path))
 
 
+@pytest.mark.starts_process
 def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(agent: Path, handoff: Path, pages: Path) -> None:
     """The script itself, run as the agent runs it."""
     (agent / "tickets" / "ledger.md").write_text("# Ledger, staged by someone else\n")
@@ -89,6 +90,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(agent: Path, 
     assert subprocess.run(again, shell=True, capture_output=True, text=True).stdout == HANDOFF, "git still has what the Bash tool may have cut short"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("marker, value", [("DISPATCH_WORKLOG", "/tmp/log"), ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
                                            ("CLAUDE_CODE_SESSION_ID", "")], ids=["a worker", "a print-mode session", "no session"])
 def test_a_worker_a_print_mode_session_or_no_session_links_nothing(agent: Path, pages: Path, monkeypatch: pytest.MonkeyPatch, marker: str, value: str) -> None:
@@ -100,6 +102,7 @@ def test_a_worker_a_print_mode_session_or_no_session_links_nothing(agent: Path, 
     assert not pages.exists()
 
 
+@pytest.mark.starts_process
 def test_a_pickup_from_outside_any_project_prints_and_retires_the_handoff_and_links_nothing(
         handoff: Path, pages: Path, tmp_path: Path, picked_up: Callable[[Path], subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
     """A fresh session may start anywhere; the handoff it is pointed at is still read and retired,
@@ -112,6 +115,7 @@ def test_a_pickup_from_outside_any_project_prints_and_retires_the_handoff_and_li
     assert not pages.exists()
 
 
+@pytest.mark.starts_process
 def test_a_page_before_that_cannot_be_rendered_is_linked_to_and_left_as_it_was(agent: Path, pages: Path, tmp_path: Path) -> None:
     """The page of the session that wrote the handoff is rendered again so it links forward; a
     record of that session's that does not parse leaves that page as it was and says why."""
@@ -127,6 +131,7 @@ def test_a_page_before_that_cannot_be_rendered_is_linked_to_and_left_as_it_was(a
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("path", ["tickets/ledger.md", "handoffs/none.md"], ids=["a file outside a handoffs directory", "no file"])
 def test_what_is_no_handoff_is_refused_untouched(agent: Path, picked_up: Callable[[Path], subprocess.CompletedProcess], path: str) -> None:
     there = (agent / path).exists()
@@ -150,6 +155,7 @@ REFUSED = {"a handoff never committed": (never_committed, "was never committed i
            "a handoff edited since it was committed": (edited_since, "has changes not committed in")}
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("change, why", REFUSED.values(), ids=REFUSED)
 def test_a_handoff_git_would_refuse_to_remove_is_refused_before_anything_is_done(
         agent: Path, handoff: Path, pages: Path, picked_up: Callable[[Path], subprocess.CompletedProcess], change: Callable[[Path], Path], why: str) -> None:
@@ -162,6 +168,7 @@ def test_a_handoff_git_would_refuse_to_remove_is_refused_before_anything_is_done
     assert git(agent, "log", "--format=%s").splitlines() == ["hand off"]
 
 
+@pytest.mark.starts_process
 def test_a_commit_git_refuses_anyway_fails_after_the_handoff_is_printed_and_linked(
         agent: Path, handoff: Path, pages: Path, picked_up: Callable[[Path], subprocess.CompletedProcess]) -> None:
     """A pre-commit hook that says no: the session has read the handoff all the same."""

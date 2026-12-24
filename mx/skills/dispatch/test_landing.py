@@ -525,6 +525,7 @@ def failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *commands: str) -> 
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
 
 
+@pytest.mark.starts_process
 def test_github_that_does_not_answer_and_origin_that_gives_nothing_are_answers_not_crashes(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     failing(tmp_path, monkeypatch, "gh", "git")
@@ -533,6 +534,7 @@ def test_github_that_does_not_answer_and_origin_that_gives_nothing_are_answers_n
     assert github.fetch("Backend", "development") is False
 
 
+@pytest.mark.starts_process
 def test_a_landing_goes_on_without_the_commands_mx_does_not_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`diffview` renders the page after the ticket is written, so one that is missing costs the page
     and never the retiring after it."""

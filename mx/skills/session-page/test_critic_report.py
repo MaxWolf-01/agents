@@ -114,6 +114,7 @@ def test_the_command_prints_the_two_shares_for_a_person_and_the_whole_report_as_
     assert report["questions"][0] == {"session": DRAWN, "question": "Q2", "critic": True, "typed": "a better way has to exist", "picked": "other"}
 
 
+@pytest.mark.starts_process
 def test_the_command_is_on_path() -> None:
     """Session tools reach it as `critic-report`."""
     command = Path(critic_report.__file__).parents[2] / "bin" / "critic-report"

@@ -254,6 +254,7 @@ def test_the_continuation_a_session_left_is_the_last_it_wrote_and_no_other_sessi
     assert checkpoint.continuation(handoffs, "old-1") == mine.resolve()
 
 
+@pytest.mark.starts_process
 def test_after_clear_the_fresh_session_of_the_same_process_is_handed_the_pickup_line_once(repo: Path, tmp_path: Path, hook: Callable[..., dict]) -> None:
     mine = handoff(repo, "2026-09-26-effort.md", "old-1")
     assert hook("ended", {"session_id": "old-1", "reason": "clear"}, "4242") == {}
@@ -265,6 +266,7 @@ def test_after_clear_the_fresh_session_of_the_same_process_is_handed_the_pickup_
     assert [(l["hook"], l["decision"]) for l in logged(tmp_path)] == [("ended", "recorded"), ("started", "quiet"), ("started", "said"), ("started", "quiet")]
 
 
+@pytest.mark.starts_process
 def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_path: Path, repo: Path) -> None:
     """What hooks.json says, and what its commands do run from one shell, which is what Claude
     Code is to the two /clear hooks: the pid they pass is the same, so the pair meets."""
@@ -288,6 +290,7 @@ def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_pat
     assert json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] == pickup_line(mine.resolve())
 
 
+@pytest.mark.starts_process
 def test_a_clear_with_no_continuation_or_no_project_hands_the_fresh_session_nothing(
         repo: Path, tmp_path: Path, hook: Callable[..., dict]) -> None:
     handoff(repo, "2026-09-26-other.md", "someone-else")

@@ -266,6 +266,7 @@ def test_a_turn_shows_its_lines_and_keeps_its_details_and_notes_behind_one_click
     assert shown()[1] == ""
 
 
+@pytest.mark.starts_process
 def test_a_ticket_question_put_to_the_user_waits_at_the_top_until_its_ticket_records_the_ruling(tmp_path: Path) -> None:
     """ticket-questions-at-the-top-of-the-session-page, its criterion: the question waits among the
     session's own, by the handle `<ticket> D5`, a link to its ticket with the question as its hover
@@ -366,6 +367,7 @@ def test_a_question_put_for_a_ticket_that_no_longer_holds_it_shows_its_handle_al
     assert [text for _, text in anchors(card) if TWO_MAIN in text] == [], "a handle the ticket holds no longer links nowhere"
 
 
+@pytest.mark.starts_process
 def test_a_qualified_tag_in_a_records_prose_links_what_it_names(tmp_path: Path) -> None:
     """`fewer-workflow-concepts`' tag rule: a ticket's question, detail entry, property and
     assumption, a retro entry, and another session's question, named in prose by their qualified

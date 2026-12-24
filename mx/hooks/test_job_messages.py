@@ -33,6 +33,7 @@ def jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited):
     yield from job_directory(tmp_path, monkeypatch, awaited)
 
 
+@pytest.mark.starts_process
 def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_and_resumed_in_another_pane(
         tmp_path: Path, jobs: Path) -> None:
     s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash")
@@ -78,6 +79,7 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_and_resumed_in
         s.close()
 
 
+@pytest.mark.starts_process
 def test_a_session_whose_every_line_moves_to_job_starts_as_in_place(tmp_path: Path, jobs: Path) -> None:
     """Claude Code's own lines run under `job call` too: its shell snapshot is built, its environment reads give the
     session its own pane, and a `cd` carries to the next call."""
@@ -94,6 +96,7 @@ def test_a_session_whose_every_line_moves_to_job_starts_as_in_place(tmp_path: Pa
         s.close()
 
 
+@pytest.mark.starts_process
 def test_a_draft_in_the_box_or_an_open_dialog_holds_the_notice_back_until_it_clears(tmp_path: Path, jobs: Path) -> None:
     # The permission rule matches `job run` as the agent writes it, though Claude Code's shell runs it under `job call`.
     s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash(job run:*)")

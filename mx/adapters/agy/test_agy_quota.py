@@ -47,6 +47,7 @@ def recorded(**fields: object) -> dict:
     return answer
 
 
+@pytest.mark.starts_process
 def test_each_group_of_models_is_a_plan_with_its_two_windows_and_one_nothing_was_used_of_has_no_reset(home: Path) -> None:
     before = time.time()
     (home / "said").write_text(RECORDED)
@@ -86,6 +87,7 @@ def test_plans_agy_does_not_say_the_use_of_each_carry_why(answer: dict, error: s
     assert [(plan.account, plan.error, plan.limits) for plan in said(answer)] == [("gemini", error, ()), ("3p", error, ())]
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("script, error", [
     ("echo warned >&2; echo 'Error: Please sign in to view account usage.' >&2; exit 1", "Error: Please sign in to view account usage."),
     ("exit 3", "`agy usage` failed (exit 3)"),
@@ -95,6 +97,7 @@ def test_an_agy_that_fails_says_why(home: Path, script: str, error: str) -> None
     assert [(plan.account, plan.error) for plan in listed()] == [("gemini", error), ("3p", error)]
 
 
+@pytest.mark.starts_process
 def test_an_agy_that_never_answers_is_not_waited_for(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(agy_quota, "USAGE_WITHIN", 0)
     stands_in(home, "exit 0")

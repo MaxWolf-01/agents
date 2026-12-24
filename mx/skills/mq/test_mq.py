@@ -44,6 +44,7 @@ def repo(tmp_path: Path) -> Path:
     return repo
 
 
+@pytest.mark.starts_process
 def test_a_merge_lands_as_a_merge_commit_with_the_callers_message(repo: Path) -> None:
     tip = branch(repo, "feature", "feature.txt")
     before = git(repo, "rev-parse", "master")
@@ -57,6 +58,7 @@ def test_a_merge_lands_as_a_merge_commit_with_the_callers_message(repo: Path) ->
     assert git(repo, "reflog", "-1", "--format=%gs", "master") == "mq: feature"
 
 
+@pytest.mark.starts_process
 def test_a_conflict_leaves_the_target_where_it_was_and_names_the_paths(repo: Path) -> None:
     branch(repo, "feature", "base file.txt")
     before = write(repo, "base file.txt", "master's own line\n")
@@ -70,6 +72,7 @@ def test_a_conflict_leaves_the_target_where_it_was_and_names_the_paths(repo: Pat
     assert "conflict" in run.stderr and "base file.txt" in run.stderr
 
 
+@pytest.mark.starts_process
 def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(repo: Path) -> None:
     branch(repo, "feature", "feature.txt")
     before = git(repo, "rev-parse", "master")
@@ -84,6 +87,7 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     assert "the suite says no" in run.stderr
 
 
+@pytest.mark.starts_process
 def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(repo: Path) -> None:
     write(repo, "Makefile", "test:\n\t@echo ran test; exit 1\n")
     branch(repo, "feature", "feature.txt")
@@ -93,6 +97,7 @@ def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(r
     assert "ran check" in queue(repo, "merge", "feature", "--into", "master").stderr
 
 
+@pytest.mark.starts_process
 def test_a_repo_with_no_check_lands_the_merge_and_says_it_went_unchecked(repo: Path) -> None:
     tip = branch(repo, "feature", "feature.txt")
 
@@ -103,6 +108,7 @@ def test_a_repo_with_no_check_lands_the_merge_and_says_it_went_unchecked(repo: P
     assert "lands unchecked" in run.stderr
 
 
+@pytest.mark.starts_process
 def test_merges_into_one_target_land_in_the_order_queued_each_checked_on_top_of_the_last(repo: Path, tmp_path: Path) -> None:
     tips = [branch(repo, name, f"{name}.txt") for name in ("first", "second", "third")]
     gate = tmp_path / "gate"
@@ -122,6 +128,7 @@ def test_merges_into_one_target_land_in_the_order_queued_each_checked_on_top_of_
     assert git(repo, "log", "--first-parent", "--format=%P", "-3", "master").split()[1::2] == tips[::-1]
 
 
+@pytest.mark.starts_process
 def test_status_lists_each_targets_running_request_and_those_waiting_and_joins_no_queue(repo: Path, tmp_path: Path) -> None:
     git(repo, "branch", "dev")
     for name in ("first", "second", "third", "other"):
@@ -160,12 +167,14 @@ def test_status_lists_each_targets_running_request_and_those_waiting_and_joins_n
     assert queue(repo, "status").stdout == "no request is running or queued in this repo\n"
 
 
+@pytest.mark.starts_process
 def test_status_outside_a_repo_says_so(tmp_path: Path) -> None:
     run = queue(tmp_path, "status")
 
     assert run.returncode == 1 and "is in no git repo" in run.stderr
 
 
+@pytest.mark.starts_process
 def test_merges_into_different_targets_run_at_the_same_time(repo: Path, tmp_path: Path) -> None:
     git(repo, "branch", "dev")
     branch(repo, "slow", "slow.txt")
@@ -183,6 +192,7 @@ def test_merges_into_different_targets_run_at_the_same_time(repo: Path, tmp_path
     assert landed_while_the_other_checked == tip
 
 
+@pytest.mark.starts_process
 def test_a_tip_that_moved_during_the_check_sends_the_merge_round_again_on_the_new_tip(repo: Path, tmp_path: Path) -> None:
     tip = branch(repo, "feature", "feature.txt")
     moves_master_once = tmp_path / "check"
@@ -200,6 +210,7 @@ def test_a_tip_that_moved_during_the_check_sends_the_merge_round_again_on_the_ne
     assert git(repo, "rev-parse", "master^2") == tip
 
 
+@pytest.mark.starts_process
 def test_a_checkout_with_the_target_out_follows_it_and_keeps_its_unrelated_changes(repo: Path, tmp_path: Path) -> None:
     branch(repo, "feature", "feature.txt")
     (repo / "base.txt").write_text("uncommitted\n")
@@ -215,6 +226,7 @@ def test_a_checkout_with_the_target_out_follows_it_and_keeps_its_unrelated_chang
     assert git(repo, "status", "--porcelain", "--branch") == "## master\n M base.txt\n?? notes.txt"
 
 
+@pytest.mark.starts_process
 def test_a_checkout_follows_past_a_file_that_was_rewritten_with_the_content_it_had(repo: Path) -> None:
     """A build or an editor's save leaves a file's content as committed and its timestamp new, which git takes for a
     change until the index is refreshed."""
@@ -227,6 +239,7 @@ def test_a_checkout_follows_past_a_file_that_was_rewritten_with_the_content_it_h
     assert (repo / "base.txt").read_text() == "base.txt on feature\n"
 
 
+@pytest.mark.starts_process
 def test_a_checkout_with_a_change_in_the_merges_way_stays_on_the_old_tip_untouched(repo: Path) -> None:
     branch(repo, "feature", "base.txt")
     before = git(repo, "rev-parse", "master")
@@ -243,6 +256,7 @@ def test_a_checkout_with_a_change_in_the_merges_way_stays_on_the_old_tip_untouch
     assert str(repo) in run.stderr and "base.txt" in run.stderr
 
 
+@pytest.mark.starts_process
 def test_a_call_through_a_git_alias_builds_and_checks_outside_the_checkout_it_was_made_in(repo: Path, tmp_path: Path) -> None:
     """In a linked worktree git runs an alias with GIT_DIR set to that worktree's."""
     branch(repo, "feature", "feature.txt")
@@ -258,6 +272,7 @@ def test_a_call_through_a_git_alias_builds_and_checks_outside_the_checkout_it_wa
     assert git(tmp_path / "linked", "status", "--porcelain", "--branch") == "## dev"
 
 
+@pytest.mark.starts_process
 def test_a_target_that_cannot_move_with_its_checkouts_refuses_the_request(repo: Path) -> None:
     branch(repo, "feature", "feature.txt")
     before = git(repo, "rev-parse", "master")
@@ -271,6 +286,7 @@ def test_a_target_that_cannot_move_with_its_checkouts_refuses_the_request(repo: 
     assert "so master is unchanged" in run.stderr
 
 
+@pytest.mark.starts_process
 def test_another_sessions_merge_in_progress_in_the_shared_checkout_is_still_there_afterwards(repo: Path) -> None:
     theirs = branch(repo, "theirs", "theirs.txt")
     ours = branch(repo, "ours", "ours.txt")
@@ -286,6 +302,7 @@ def test_another_sessions_merge_in_progress_in_the_shared_checkout_is_still_ther
     assert sorted(path.name for path in repo.glob("*.txt")) == ["base.txt", "ours.txt", "theirs.txt"]
 
 
+@pytest.mark.starts_process
 def test_a_command_builds_the_commit_on_the_tip_and_runs_again_on_a_tip_that_moved(repo: Path, tmp_path: Path) -> None:
     """The release's shape: the commit is made from what the tip holds, so it is made again when the tip moves."""
     counts_the_files = "ls *.txt | wc -l > count && touch left-by-the-build.txt && git add count && git commit -q -m count"
@@ -302,6 +319,7 @@ def test_a_command_builds_the_commit_on_the_tip_and_runs_again_on_a_tip_that_mov
     assert (repo / "count").read_text().strip() == "2"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("build", "reason"), [
     ("echo no compiler; exit 1", "no compiler"),
     ("true", "adds no commit to master"),
@@ -316,6 +334,7 @@ def test_a_command_that_fails_or_adds_no_commit_to_the_tip_is_refused(repo: Path
     assert reason in run.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("args", "message", "reason"), [
     (("merge", "feature", "--into", "master"), "", "message comes on stdin"),
     (("merge", "nowhere", "--into", "master"), "m", "nowhere names no commit"),
@@ -336,6 +355,7 @@ def test_a_request_that_cannot_land_is_refused_with_the_reason(repo: Path, args:
     assert reason in run.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
 def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_worktree_with_it(repo: Path, tmp_path: Path, stop: signal.Signals) -> None:
     branch(repo, "stopped", "stopped.txt")
@@ -359,6 +379,7 @@ def test_a_caller_that_is_stopped_gives_up_its_place_and_takes_its_check_and_wor
     assert [path.name for path in (tmp_path / "scratch").glob("mq-*")] == []
 
 
+@pytest.mark.starts_process
 def test_a_caller_stopped_as_its_scratch_worktree_is_made_leaves_none(repo: Path, tmp_path: Path) -> None:
     """Halfway through adding a worktree git creates its HEAD, and runs this hook."""
     branch(repo, "feature", "feature.txt")
@@ -374,6 +395,7 @@ def test_a_caller_stopped_as_its_scratch_worktree_is_made_leaves_none(repo: Path
     assert [path.name for path in (tmp_path / "scratch").glob("mq-*")] == []
 
 
+@pytest.mark.starts_process
 def test_a_call_under_nohup_lives_through_a_hangup(repo: Path) -> None:
     tip = branch(repo, "feature", "feature.txt")
     hangs_up = "kill -s HUP -- -$(ps -o pgid= -p $PPID | tr -d ' ')"
@@ -387,6 +409,7 @@ def test_a_call_under_nohup_lives_through_a_hangup(repo: Path) -> None:
     assert git(repo, "rev-parse", "master^2") == tip
 
 
+@pytest.mark.starts_process
 def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) -> None:
     branch(repo, "killed", "killed.txt")
     tip = branch(repo, "next", "next.txt")
@@ -409,6 +432,7 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
     assert list((repo / ".git/mq/master").glob("*.json")) == [], "the dead caller's request went with the next one"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("call", ["status", "merge other --into dev"])
 def test_a_call_from_a_check_or_a_build_is_refused_in_the_repo_whose_queue_runs_it(repo: Path, call: str) -> None:
     git(repo, "branch", "dev")
@@ -425,6 +449,7 @@ def test_a_call_from_a_check_or_a_build_is_refused_in_the_repo_whose_queue_runs_
     assert git(repo, "rev-parse", "master", "dev") == before
 
 
+@pytest.mark.starts_process
 def test_a_check_uses_the_queues_of_another_repo_whose_checks_cannot_use_the_first_ones(repo: Path, tmp_path: Path) -> None:
     branch(repo, "feature", "feature.txt")
     git(tmp_path, "clone", "-q", str(repo), "another")
@@ -439,6 +464,7 @@ def test_a_check_uses_the_queues_of_another_repo_whose_checks_cannot_use_the_fir
     assert "cannot use the queues" in (tmp_path / "said").read_text()
 
 
+@pytest.mark.starts_process
 def test_a_check_past_its_deadline_is_stopped_and_the_next_request_runs(repo: Path, tmp_path: Path) -> None:
     tips = [branch(repo, name, f"{name}.txt") for name in ("first", "hangs", "next")]
     gate = tmp_path / "gate"
@@ -460,6 +486,7 @@ def test_a_check_past_its_deadline_is_stopped_and_the_next_request_runs(repo: Pa
     assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
+@pytest.mark.starts_process
 def test_a_stopped_check_takes_the_request_it_made_in_another_repo_with_it(repo: Path, tmp_path: Path) -> None:
     branch(repo, "feature", "feature.txt")
     git(tmp_path, "clone", "-q", str(repo), "another")
@@ -481,6 +508,7 @@ FINISHES = "import signal, sys; signal.signal(signal.SIGTERM, lambda *_: sys.exi
 IGNORES = "import os, signal; os.closerange(3, 256); signal.signal(signal.SIGTERM, signal.SIG_IGN); open('ready', 'w').close(); open('never')"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("command", [
     "trap '' TERM; echo > ready; cat never",
     f'exec {sys.executable} -c "{IGNORES}"',
@@ -494,6 +522,7 @@ def test_a_command_that_ignores_being_stopped_is_killed(tmp_path: Path, monkeypa
     assert mq.failure(command, tmp_path, tmp_path / "log", deadline=60) == "was still running after 60 s and was killed"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("queues", "finishes"), [("a repo", True), ("another\na repo", False)], ids=["the outer mq's", "an inner mq's"])
 def test_a_stopped_command_has_time_to_finish_and_one_an_inner_mq_runs_has_less(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queues: str, finishes: bool) -> None:
     """What a stopped check may be finishing is another repo's move, or an inner mq that is ending its own check."""
@@ -524,6 +553,7 @@ subprocess.Popen = Popen
 sys.exit(mq.main(mq.Merge("feature", "master", check=check)))"""
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("when", "check"), [("as it is forked", "exec cat {}"), ("as it has started", "exec cat {}"), ("as it has ended", "true")])
 def test_a_call_signalled_at_an_edge_of_its_check_ends_with_it(repo: Path, tmp_path: Path, when: str, check: str) -> None:
     """The leak check fails this where the check is left running."""
@@ -540,6 +570,7 @@ def test_a_call_signalled_at_an_edge_of_its_check_ends_with_it(repo: Path, tmp_p
     assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
+@pytest.mark.starts_process
 def test_a_check_starts_with_no_signal_held_back(repo: Path) -> None:
     branch(repo, "feature", "feature.txt")
 
@@ -548,6 +579,7 @@ def test_a_check_starts_with_no_signal_held_back(repo: Path) -> None:
     assert run.returncode == 0, run.stderr
 
 
+@pytest.mark.starts_process
 def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "gate")
     before = git(repo, "rev-parse", "master")

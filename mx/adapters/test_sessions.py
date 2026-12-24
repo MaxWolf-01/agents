@@ -36,6 +36,7 @@ def host(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return own_home
 
 
+@pytest.mark.starts_process
 def test_a_process_that_has_ended_is_nowhere() -> None:
     gone = subprocess.Popen(["true"])
     gone.wait()
@@ -49,6 +50,7 @@ def run(host: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> C
     return partial(in_process, sessions.main)
 
 
+@pytest.mark.starts_process
 def test_the_command_reads_text_on_stdin_and_answers_json(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     listed = subprocess.run([SESSIONS, "list"], capture_output=True, text=True, check=True).stdout
     assert json.loads(listed) == [{"harness": "claude", "id": "c-1", "name": "agents-46", "state": "idle", "cwd": "/srv/ledger",
@@ -63,6 +65,7 @@ def test_the_command_reads_text_on_stdin_and_answers_json(host: Path, run: Calla
     assert (opened["held"], opened["env"]) == ("instructions", {})
 
 
+@pytest.mark.starts_process
 def test_a_one_shot_is_a_model_run_with_the_users_own_setup_judged_by_the_classifier(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     (host / ".claude-work").mkdir()
     (host / "bin" / "claude").write_text(f"""#!/bin/sh
@@ -100,6 +103,7 @@ def test_an_account_the_base_harness_lacks_is_refused_by_name(host: Path, run: C
         assert (refused.returncode, refused.stdout) == (1, "") and "agy has no account work on this host" in refused.stderr
 
 
+@pytest.mark.starts_process
 def test_a_failure_is_said_on_stderr_and_answers_nothing(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     unknown = run("tell", "--pid", "1", "--sender", "hypervisor")
     assert (unknown.returncode, unknown.stdout, unknown.stderr) == (1, "", "no session runs as process 1\n")

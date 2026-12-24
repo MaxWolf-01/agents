@@ -89,6 +89,7 @@ def states() -> dict[str, str]:
     return {s.id: s.state for s in base_harness.live_sessions()}
 
 
+@pytest.mark.starts_process
 def test_a_session_runs_from_its_first_prompt_until_its_process_ends(home: Path, start: Callable[..., Agy]) -> None:
     agy, other = start(apart=True), start()
     agy.status("idle", session="")
@@ -124,6 +125,7 @@ def test_the_status_line_says_what_no_hook_does(start: Callable[..., Agy], said:
     assert states() == {FIRST: state}
 
 
+@pytest.mark.starts_process
 def test_what_agy_runs_keeps_its_session_and_draws_its_line(home: Path) -> None:
     """The hooks' commands and the status line's, as agy runs them: by a shell of its own, each with its payload on stdin."""
     hooks = json.loads((MX / "hooks.json").read_text())["sessions"]
@@ -176,6 +178,7 @@ def test_a_subagents_turn_is_not_the_sessions(start: Callable[..., Agy]) -> None
     assert states() == {FIRST: "busy"}
 
 
+@pytest.mark.starts_process
 def test_the_registry_holds_no_file_of_a_process_that_ended_once_another_starts(start: Callable[..., Agy]) -> None:
     gone, agy = start(apart=True), start()
     gone.hook("PreInvocation")
@@ -185,6 +188,7 @@ def test_the_registry_holds_no_file_of_a_process_that_ended_once_another_starts(
     assert [path.name for path in registry.iterdir()] == [f"{agy.pid}.json"]
 
 
+@pytest.mark.starts_process
 def test_a_pid_another_process_was_given_since_is_no_session(start: Callable[..., Agy]) -> None:
     agy = start(apart=True)
     agy.hook("PreInvocation")
@@ -210,6 +214,7 @@ def test_sessions_are_still_recorded_where_agys_database_cannot_be_read(home: Pa
     assert base_harness.title(transcript, []) == ""
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("args, read", [((), True), (("-p", "hi"), False)], ids=["interactive", "one prompt"])
 def test_a_retro_reads_a_session_someone_sat_at_while_it_runs_and_after_it_ended(home: Path, start: Callable[..., Agy], args: tuple, read: bool) -> None:
     transcript = conversation(home, FIRST, "Mend the lamp")
@@ -251,6 +256,7 @@ def test_a_payload_no_agy_hands_over_starts_no_session(home: Path, monkeypatch: 
     assert not list(agy_registry.agy.registry(agy_registry.agy.home()).glob("*"))
 
 
+@pytest.mark.starts_process
 def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
     """Its tmux pane is read off its process, which agy's registry leaves out."""
     registry = home / ".claude" / "sessions"
@@ -287,6 +293,7 @@ def test_a_directory_agy_was_never_trusted_in_may_hold_the_prompt(home: Path, se
     assert ("trust dialog" in base_harness.interactive("x", home / "lamp", "", "gemini-4-neon").warning) == warned
 
 
+@pytest.mark.starts_process
 def test_a_running_session_says_where_it_runs_and_whether_someone_sits_at_it(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TMUX_PANE", "%7")
     sat_at, printed = start(apart=True), start("-p", "hi", apart=True)
@@ -297,6 +304,7 @@ def test_a_running_session_says_where_it_runs_and_whether_someone_sits_at_it(hom
         FIRST: ("%7", home / "lamp", True), SECOND: ("%7", home / "lamp", False)}
 
 
+@pytest.mark.starts_process
 def test_a_run_of_one_prompt_on_a_session_someone_sat_at_is_not_one_to_type_into(start: Callable[..., Agy]) -> None:
     sat_at = start(apart=True)
     sat_at.hook("PreInvocation")
@@ -473,6 +481,7 @@ def test_what_agy_has_none_of_is_shown_as_none_and_never_done(home: Path) -> Non
             undone()
 
 
+@pytest.mark.starts_process
 def test_the_running_sessions_are_listed_for_a_program_with_the_command_that_restores_each(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
     agy = start()
     agy.hook("PreInvocation")

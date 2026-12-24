@@ -25,6 +25,7 @@ def tags(page: Path) -> list[str]:
     return [text_of(row).split()[0] for row in answered_rows(page.read_text())]
 
 
+@pytest.mark.starts_process
 def test_an_answer_is_on_the_page_before_the_turn_that_takes_it_ends(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
     """answered-questions-stay-browsable: Q7, the one question open, is among the answered with the user's words as
     soon as they are sent, however they were sent. The hook runs as hooks.json has Claude Code run it."""

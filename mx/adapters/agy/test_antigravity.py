@@ -230,6 +230,7 @@ def test_a_print_mode_run_is_told_by_agys_own_command_line(args: list[str], prin
     assert base_harness.ADAPTERS["agy"].prints(["agy", *args]) == printed
 
 
+@pytest.mark.starts_process
 def test_a_command_agy_runs_finds_the_agy_above_it(own_home: Path) -> None:
     """Started by a shell that a process called agy started, itself started in a Claude Code session."""
     asks = f"{sys.executable} -c 'import base_harness; print(base_harness.session_id(), base_harness.print_mode())'; :"
@@ -254,6 +255,7 @@ def agy(tmp_path: Path) -> dict:
     return {**clean, **CLAUDE, "ANTIGRAVITY_CONVERSATION_ID": SESSION, "XDG_STATE_HOME": str(tmp_path / "state")}
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("event", ["PreToolUse", "PostToolUse"])
 def test_the_live_hook_decides_nothing_and_returns_before_its_work_is_done(tmp_path: Path, agy: dict, event: str) -> None:
     """agy waits for a hook, and reads what one prints before a call as its decision on the call's permission. The
@@ -325,6 +327,7 @@ def test_a_hook_runs_under_both_base_harnesses_or_says_why_not() -> None:
     assert (claude - agy, agy - claude) == (ONLY["claude"].keys(), ONLY["agy"].keys())
 
 
+@pytest.mark.starts_process
 def test_a_later_agy_given_an_earlier_ones_pid_is_another_process(tmp_path: Path, agy: dict) -> None:
     """agy leaves the record of its last session behind, and the kernel gives a pid again."""
     [ended] = [c for c in registered("Stop") if "checkpoint.py" in c]
@@ -348,6 +351,7 @@ def test_a_subagents_start_is_not_the_sessions() -> None:
     assert not agy_when.WHEN["context-new"](read(payload("SessionStart", conversationId="sub-1")))
 
 
+@pytest.mark.starts_process
 def test_the_hook_that_runs_is_given_the_event_and_its_status_is_passed_on(tmp_path: Path) -> None:
     given = json.dumps(payload("SessionStart"))
     done = subprocess.run([agy_when.__file__, "context-new", "sh", "-c", f"cat > {tmp_path / 'given'}; exit 3"], input=given, text=True)

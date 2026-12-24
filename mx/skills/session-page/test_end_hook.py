@@ -104,6 +104,7 @@ def in_status(repo: Path) -> list[str]:
     return [line for line in git(repo, "status", "--porcelain", "--untracked-files=all").splitlines() if "sessions/" in line]
 
 
+@pytest.mark.starts_process
 def test_a_session_that_ends_commits_its_records_and_nothing_else(
     agent: Path, worked_example: Path, attended: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None],
 ) -> None:
@@ -138,6 +139,7 @@ def test_a_session_that_ends_commits_its_records_and_nothing_else(
     assert git(agent, "status", "--porcelain").splitlines() == ["A  tickets/other.md"]
 
 
+@pytest.mark.starts_process
 def test_a_session_commits_its_artefacts_with_its_records_less_what_a_show_directory_ignores(
     agent: Path, worked_example: Path,
 ) -> None:
@@ -156,6 +158,7 @@ def test_a_session_commits_its_artefacts_with_its_records_less_what_a_show_direc
                                               for path in [*RECORDS, "show/demo/run", "show/figure.html"])
 
 
+@pytest.mark.starts_process
 def test_a_resumed_session_commits_what_changed_when_it_ends_again(agent: Path, worked_example: Path) -> None:
     """What it wrote, revised, renumbered and deleted since, an artefact of its own among them."""
     (worked_example / "show").mkdir()
@@ -178,6 +181,7 @@ def test_a_resumed_session_commits_what_changed_when_it_ends_again(agent: Path, 
     assert in_status(agent) == []
 
 
+@pytest.mark.starts_process
 def test_a_commit_waits_out_another_sessions_index_lock(agent: Path, worked_example: Path) -> None:
     """Several sessions share the agent repo's main checkout, so another's commit may hold the index."""
     lock = agent / ".git" / "index.lock"
@@ -187,6 +191,7 @@ def test_a_commit_waits_out_another_sessions_index_lock(agent: Path, worked_exam
     assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in RECORDS]
 
 
+@pytest.mark.starts_process
 def test_a_commit_that_fails_leaves_nothing_staged_for_another_sessions_commit(agent: Path, worked_example: Path) -> None:
     """P1 holds for the next commit too: the index is shared, so records left staged would land in it."""
     refusing(agent)
@@ -195,6 +200,7 @@ def test_a_commit_that_fails_leaves_nothing_staged_for_another_sessions_commit(a
     assert [p for p in (agent / "sessions").rglob("*") if p.is_file()] == [], "nothing the commit did not hold stays in the checkout"
 
 
+@pytest.mark.starts_process
 def test_a_failed_commit_puts_the_records_it_held_back_as_they_were(agent: Path, worked_example: Path) -> None:
     """A session that ends again after a resume and fails to commit leaves the agent repo's copy as
     its history last had it: the edited record as committed, the removed one back."""
@@ -210,6 +216,7 @@ def test_a_failed_commit_puts_the_records_it_held_back_as_they_were(agent: Path,
     assert (kept / "04.md").read_text() != "revised\n"
 
 
+@pytest.mark.starts_process
 def test_a_failed_commit_puts_back_records_the_agent_repo_held_untracked(agent: Path, worked_example: Path) -> None:
     """A session running since records went in the agent repo has them there, never committed: a
     failed commit leaves them as they were, not as the session's directory has them now."""
@@ -226,6 +233,7 @@ def test_a_directory_that_names_no_agent_repo_commits_nothing(worked_example: Pa
     assert end_hook.commit_records(worked_example) == f"{worked_example} names no agent repo"
 
 
+@pytest.mark.starts_process
 def test_an_agent_directory_inside_the_code_repo_gets_no_commit(worked_example: Path) -> None:
     """The records are the agent repo's history; where the agent directory is no repo of its own, a
     commit would land on the code repo's checked-out branch and reach its remote."""
@@ -237,6 +245,7 @@ def test_an_agent_directory_inside_the_code_repo_gets_no_commit(worked_example: 
     assert git(project, "diff", "--cached", "--name-only") == ""
 
 
+@pytest.mark.starts_process
 def test_a_session_that_ends_in_no_project_commits_nothing(tmp_path_factory: pytest.TempPathFactory, worked_example: Path,
                                                            end: Callable) -> None:
     """SessionEnd fires in every session, wherever it ran: one in no project with an agent repo, and
@@ -258,6 +267,7 @@ def test_a_commit_that_raises_says_so_in_the_log(worked_example: Path, tmp_path:
     assert "Is a directory" in entry["committed"], "the log carries the error, in the words the OS gave it"
 
 
+@pytest.mark.starts_process
 def test_records_are_committed_without_the_artefacts_where_git_cannot_say_which_it_ignores(
     agent: Path, worked_example: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -302,6 +312,7 @@ def test_a_session_with_no_records_commits_nothing(worked_example: Path, end: Ca
     assert (started, entry["why"]) == ([], "no records")
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("forked", [False, True], ids=["a session", "a fork"])
 def test_a_session_whose_turns_directory_is_empty_commits_nothing_and_leaves_what_another_session_staged(
     agent: Path, worked_example: Path, forked: bool,
@@ -392,6 +403,7 @@ def let_commit(agent: Path) -> Iterator[Callable[[], None]]:
     os.close(opened)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("environment", ["new", "emptied"])
 def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_commit(
@@ -411,6 +423,7 @@ def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_com
     assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in RECORDS]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_hook_whose_dependencies_are_not_cached_says_so_without_asking_the_network(
         worked_example: Path, tmp_path: Path, unanswered: str) -> None:

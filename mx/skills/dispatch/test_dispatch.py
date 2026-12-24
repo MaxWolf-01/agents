@@ -401,6 +401,7 @@ def rule_open(toy: Path, slug: str, env: dict[str, str] | None = None) -> None:
         forked.run([tracker_py, "rule", slug, asked.tag, "accepted"], cwd=toy, check=True, env=env or environment(toy))
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_parent_tickets_worktree_finds_the_tracker_and_writes_where_it_is(toy: Path) -> None:
     """The tree flow: the orchestrator holds the branch its child tickets merge into, in a worktree
@@ -554,6 +555,7 @@ def resume(toy: Path, staged: Path, slug: str, message: str, resume_args: Sequen
     return state / ended(toy, lambda: next(iter(set(state.glob("*.status")) - before), None)).stem
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_spawn_starts_the_worker_on_its_tickets_context_with_the_orchestrators_message_under_it(
     toy: Path, staged: Path
@@ -571,6 +573,7 @@ def test_a_spawn_starts_the_worker_on_its_tickets_context_with_the_orchestrators
     assert run_id.with_suffix(".prompt").read_text() == read
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_run_takes_the_next_second_no_run_of_its_ticket_holds(toy: Path, staged: Path) -> None:
     """A run id is the second its run started in, as dispatch-ps reads its age off it; a run of the
@@ -593,6 +596,7 @@ def waited_for(toy: Path, state: Path, held: list[Path]) -> Path:
     return ended(toy, lambda: next(iter(set(state.glob("*.status")) - set(held)), None))
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_resumed_worker_reads_its_ticket_as_amended_since_its_last_round(toy: Path, staged: Path) -> None:
     """`rounds-read-a-staged-context`: a ticket amended between rounds reaches the resumed worker
@@ -624,6 +628,7 @@ def test_a_resumed_worker_reads_its_ticket_as_amended_since_its_last_round(toy: 
     assert unrecorded.endswith("\n\ncontinue\n")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_resume_stages_a_host_another_plugin_version_staged(toy: Path, staged: Path) -> None:
     """A resumed round runs on the contract and the dispatch-ctl of the orchestrator resuming it, as
@@ -642,6 +647,7 @@ def test_a_resume_stages_a_host_another_plugin_version_staged(toy: Path, staged:
     assert (scratch / "worker-prompt.md").read_text() == (staged.parent / "worker-prompt.md").read_text()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_resumed_rounds_context_names_the_listed_repos_its_spawn_cut(toy: Path, staged: Path) -> None:
     """The worker is sent back to its context file whole, so a resumed round's file says where its
@@ -657,6 +663,7 @@ def test_a_resumed_rounds_context_names_the_listed_repos_its_spawn_cut(toy: Path
     assert "- jarvis: `../jarvis-warm-preset`, beside your worktree" in read
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("fails", [False, True])
 def test_a_spawn_brings_claude_current_before_the_worker_starts(toy: Path, staged: Path, fails: bool) -> None:
@@ -679,6 +686,7 @@ def test_a_spawn_brings_claude_current_before_the_worker_starts(toy: Path, stage
     assert ("claude update failed" in said.stderr) == fails, said.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_effort_a_spawn_names_reaches_the_runner_medium_unless_given(toy: Path, staged: Path) -> None:
     """`model-effort-defaults`: the worker's effort is set where its model is, at the spawn, `medium`
@@ -706,6 +714,7 @@ def test_the_effort_a_spawn_names_reaches_the_runner_medium_unless_given(toy: Pa
     assert "stub: built warm-preset at low" in logs()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_effort_set_in_the_orchestrators_environment_reaches_a_remote_host(toy: Path, staged: Path) -> None:
     """`dispatch-forwards-effort`: `DISPATCH_EFFORT=medium dispatch ctl spawn` started five workers at
@@ -721,6 +730,7 @@ def test_the_effort_set_in_the_orchestrators_environment_reaches_a_remote_host(t
     assert "stub: built warm-preset at low" in "".join(p.read_text() for p in state.glob("*.log"))
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path, staged: Path) -> None:
     """D1, ruled: a worker sent back resumes with what it was started with, or with what it is
@@ -742,6 +752,7 @@ def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path
     assert again.with_suffix(".log").read_text() == "stub: built warm-preset at low\n"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_spawn_hands_the_runner_the_hosts_mx_install(toy: Path, staged: Path) -> None:
     """`unattended-launch`: a worker reads no user settings, so the mx its contract names skills from
@@ -775,6 +786,7 @@ def test_a_spawn_hands_the_runner_the_hosts_mx_install(toy: Path, staged: Path) 
     assert f"stub: built warm-preset with {plugin}\n" in "".join(p.read_text() for p in state.glob("*.log"))
 
 
+@pytest.mark.starts_process
 def test_a_host_whose_claude_lists_no_mx_starts_no_worker(toy: Path, staged: Path) -> None:
     """Without the plugin a worker has none of the skills its contract names, so a spawn on a host
     whose claude lists no user-scope mx stops before the pane, once, rather than in every run."""
@@ -790,6 +802,7 @@ def test_a_host_whose_claude_lists_no_mx_starts_no_worker(toy: Path, staged: Pat
     assert not list(state.glob("dispatch-lamp-warm-preset-*.log")), "a worker started without the plugin"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_worker_reports_and_the_orchestrator_writes_the_ticket(toy: Path, staged: Path) -> None:
     """One ticket end to end: claim, spawn, the report, the import, a question ruled before the
@@ -868,6 +881,7 @@ printf 'attempts=1""",
 )
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_parent_ruled_whole_lands_its_tree_on_its_accept(toy: Path, staged: Path) -> None:
     """`speculative-first`'s review unit through the toy: three child tickets in a chain, each built
@@ -974,6 +988,7 @@ def test_a_parent_ruled_whole_lands_its_tree_on_its_accept(toy: Path, staged: Pa
             assert not git(at, "branch", "--list", f"ticket/{slug}")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_run_that_left_no_report_is_said_and_imported_from_nowhere(toy: Path, staged: Path) -> None:
     """The other half of the finished signal: a worker that stopped short leaves no report, the
@@ -993,6 +1008,7 @@ def test_a_run_that_left_no_report_is_said_and_imported_from_nowhere(toy: Path, 
     assert "## Questions" not in (tracked(toy) / "warm-preset.md").read_text()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_resumed_round_that_wrote_no_report_imports_the_round_before_it_nowhere(
     toy: Path, staged: Path
@@ -1037,6 +1053,7 @@ SECOND_ROUND = BUILDING.replace("the lamp, warm\\n", "the lamp, warm and dim\\n"
     "**Warm at what temperature?**", "**Dim to what?**")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_round_sent_back_before_its_review_keeps_its_report_beside_the_next(toy: Path, staged: Path) -> None:
     """`land-takes-a-round-whole`'s first two criteria through dispatch: the orchestrator's read sends
@@ -1065,6 +1082,7 @@ def test_a_round_sent_back_before_its_review_keeps_its_report_beside_the_next(to
     assert len(read.meta["reports"]) == 2 and status_of(toy, "warm-preset") == "review"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_review_after_the_ticket_branches_were_deleted_lands_from_their_merges(toy: Path, staged: Path) -> None:
     """`land-takes-a-round-whole`'s fifth criterion: merged by hand, the run cleaned up and its
@@ -1091,6 +1109,7 @@ def test_a_review_after_the_ticket_branches_were_deleted_lands_from_their_merges
     assert ranges_of(toy, "warm-preset") == [f"{at}@{cut}..{tip}" for at, (cut, tip) in tips.items()]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_ticket_file_written_on_an_agent_branch_stops_the_import(toy: Path, staged: Path) -> None:
     """`ticket-file-contract#P7` where the orchestrator reads the branch: a worker that wrote a
@@ -1114,6 +1133,7 @@ def test_a_ticket_file_written_on_an_agent_branch_stops_the_import(toy: Path, st
     assert status_of(toy, "warm-preset") == "claimed", "nothing of that round is in the ticket"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("already, wrote, exits, says", [
     (False, True, 1, "attempts=1 exit=1 report=yes"),
     (False, False, 0, "attempts=2 exit=0 report=no"),
@@ -1158,6 +1178,7 @@ def test_the_runner_reads_the_report_as_the_run_leaving_something_to_review(
     assert "runner: started warm-preset" in (runner / "run-1.log").read_text()
 
 
+@pytest.mark.starts_process
 def test_a_worker_that_stops_early_is_resumed_until_it_reports(tmp_path: Path, runner: Path) -> None:
     """`runner-resumes-early-stops`: a worker that ended its turn to wait on its own background work
     exits 0 with no report. The runner resumes that session, telling it why, on one attempt of its
@@ -1188,6 +1209,7 @@ def test_a_worker_that_stops_early_is_resumed_until_it_reports(tmp_path: Path, r
     assert "attempt 1 exited 0 with no report, an early stop; resuming" in (runner / "run-1.log").read_text()
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("taken_over, writes, says", [
     (False, "handoff", "attempts=1 exit=0 report=no handoff=yes"),
     (True, "report", "attempts=1 exit=0 report=yes handoff=no"),
@@ -1221,6 +1243,7 @@ def test_a_worker_that_hands_off_is_finished_for_the_round_and_said_so(
     assert (runner / "run-1.status").read_text().startswith(says), (runner / "run-1.status").read_text()
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("given", ["", "low"])
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_the_runner_passes_an_effort_to_every_attempt_medium_unless_told(
@@ -1240,6 +1263,7 @@ def test_the_runner_passes_an_effort_to_every_attempt_medium_unless_told(
         ("worker", "warm-preset", 1, model, given or "medium")
 
 
+@pytest.mark.starts_process
 def test_a_worker_inherits_the_projects_settings_and_the_hosts_mx_and_nothing_else(tmp_path: Path, runner: Path) -> None:
     """`unattended-launch`, as ruled on 2026-09-26: a worker keeps the project's settings and
     AGENTS.md or CLAUDE.md and the mx plugin the host's claude has installed, and none of the
@@ -1267,6 +1291,7 @@ for f in $(grep '/SKILL.md$' "OUT"); do printf '%s: %s\\n' "$f" "$(cat "$f")"; d
 """
 
 
+@pytest.mark.starts_process
 def test_a_worker_lists_only_the_skills_worker_skills_names_and_reaches_every_file(tmp_path: Path, runner: Path) -> None:
     """`workers-load-only-the-skills-a-worker-uses`: the worker loads the install less the SKILL.md
     of every skill its worker-skills does not name, a skill added to mx included, while every other
@@ -1290,6 +1315,7 @@ def test_a_worker_lists_only_the_skills_worker_skills_names_and_reaches_every_fi
     assert not (runner / "run-1.plugin").exists(), "the worker's view of the install outlived its run"
 
 
+@pytest.mark.starts_process
 def test_a_runner_whose_install_names_no_worker_skills_starts_no_worker(tmp_path: Path, runner: Path) -> None:
     """Without the list the worker would load every skill or none, so the status line says the
     install is older than the dispatcher's instead."""
@@ -1325,6 +1351,7 @@ def test_the_worker_prompt_names_only_skills_on_the_workers_listing() -> None:
     assert named and named <= worker_skills(), named - worker_skills()
 
 
+@pytest.mark.starts_process
 def test_a_runner_given_no_plugin_dir_starts_no_worker(tmp_path: Path, runner: Path) -> None:
     """A worker without the plugin has none of the skills its contract names, so a runner started
     without DISPATCH_PLUGIN_DIR says so on the status line rather than start one."""
@@ -1336,6 +1363,7 @@ def test_a_runner_given_no_plugin_dir_starts_no_worker(tmp_path: Path, runner: P
     assert not (tmp_path / "bin" / "claude.calls").exists(), "claude ran"
 
 
+@pytest.mark.starts_process
 def test_a_worker_is_told_the_asking_rule_from_its_one_home(tmp_path: Path, runner: Path) -> None:
     """`asking-rule-has-one-home`: worker-prompt.md names the asking rule as appended below it, so
     the runner appends that section of the install's RULES.md, and the prompt carries no copy."""
@@ -1350,6 +1378,7 @@ def test_a_worker_is_told_the_asking_rule_from_its_one_home(tmp_path: Path, runn
     assert not [clause for clause in re.split(r"[.:;]", section.splitlines()[-1]) if len(clause) > 20 and clause.strip() in prompt]
 
 
+@pytest.mark.starts_process
 def test_a_runner_whose_install_lacks_the_asking_rule_starts_no_worker(tmp_path: Path, runner: Path) -> None:
     """A worker told the rule is appended below its prompt, with nothing there, would ask the user
     by no rule at all; the status line names the section that is missing."""
@@ -1366,6 +1395,7 @@ def test_a_runner_whose_install_lacks_the_asking_rule_starts_no_worker(tmp_path:
     assert not (tmp_path / "bin" / "claude.calls").exists(), "claude ran"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_a_worker_runs_under_its_run_id_whatever_run_spawned_it(tmp_path: Path, runner: Path, harness: str) -> None:
     """`browsers-a-worker-can-kill`: MX_RUN is what the browsers a worker's checks launch are
@@ -1378,6 +1408,7 @@ def test_a_worker_runs_under_its_run_id_whatever_run_spawned_it(tmp_path: Path, 
     assert seen.read_text().splitlines() == ["run-7"]
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_a_worker_is_marked_as_spawned(tmp_path: Path, runner: Path, harness: str) -> None:
     """MX_SPAWNED keeps a worker's long shell calls blocking (dotfiles' bin/claude-shell), since nothing wakes a `-p`
@@ -1390,6 +1421,7 @@ def test_a_worker_is_marked_as_spawned(tmp_path: Path, runner: Path, harness: st
     assert seen.read_text().splitlines() == ["1"]
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("resumed", [False, True])
 def test_the_status_line_names_the_models_the_worker_ran_on(tmp_path: Path, runner: Path, resumed: bool) -> None:
     """`worker-hosts-run-the-current-claude`: `opus` on the command line says nothing about what
@@ -1436,6 +1468,7 @@ REPORTING = (
 )
 
 
+@pytest.mark.starts_process
 def test_an_agy_worker_that_stops_early_is_resumed_in_its_conversation(tmp_path: Path, runner: Path) -> None:
     """agy picks a new conversation's id itself, so the runner reads it off the attempt that ran and
     resumes that conversation, telling it why on stdin, which is agy's prompt; the status line
@@ -1457,6 +1490,7 @@ def test_an_agy_worker_that_stops_early_is_resumed_in_its_conversation(tmp_path:
     assert "--conversation conv-new" in resumed and "Your session ended before this round's report" in resumed, resumed
 
 
+@pytest.mark.starts_process
 def test_an_agy_attempt_cut_off_before_it_named_a_conversation_starts_one_again(tmp_path: Path, runner: Path) -> None:
     """An attempt agy ended before its first event names no conversation to resume, so the next
     starts afresh on the round's message. The pause before it is a stand-in `sleep`'s."""
@@ -1476,6 +1510,7 @@ def test_an_agy_attempt_cut_off_before_it_named_a_conversation_starts_one_again(
     assert (runner / "run-1.status").read_text().startswith("attempts=2 exit=0 report=yes")
 
 
+@pytest.mark.starts_process
 def test_an_agy_worker_resumed_by_id_continues_that_conversation(tmp_path: Path, runner: Path) -> None:
     """`dispatch-ctl resume` hands the runner the status line's session id; the round's message is
     the guidance, and the status line names only this round's models."""
@@ -1493,6 +1528,7 @@ def test_an_agy_worker_resumed_by_id_continues_that_conversation(tmp_path: Path,
     assert (runner / "run-1.status").read_text().split()[-2:] == ["session=conv-7", "models=gemini-4-neon-high"]
 
 
+@pytest.mark.starts_process
 def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules(tmp_path: Path, runner: Path) -> None:
     """The worker reads the worker prompt and the asking rule as its system prompt, the skills
     worker-skills names and none other, and nothing of the user's agy config (their rules, plugins
@@ -1558,6 +1594,7 @@ def path_without(program: str, links: Path) -> str:
     return ":".join(str(less(Path(d), number)) for number, d in enumerate(os.environ["PATH"].split(":")) if d)
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("isolated, mode, agy, says", [
     (False, "", "signed-in", "~/HOST.md does not say isolated: true"),
     (True, "auto", "signed-in", "a worker on agy runs with its permissions skipped, and this spawn's DISPATCH_PERMISSION_MODE is auto"),
@@ -1588,6 +1625,7 @@ def test_a_gemini_spawn_on_a_host_that_cannot_run_agy_says_which_and_starts_noth
     assert not list(state.glob("dispatch-lamp-warm-preset-*.log")), "a worker started"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("model, harness", [("sonnet", "claude"), ("gemini-4-neon", "agy")])
 def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, staged: Path, model: str, harness: str) -> None:
@@ -1620,6 +1658,7 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
         assert not (bin_dir / "claude.calls").exists() and "agy=1.5.29" in said.stdout, said.stdout
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_worker_on_agy_starts_where_there_is_no_claude_on_the_mx_agy_has(toy: Path, staged: Path) -> None:
     """agy's own mx is what the worker loads. The first spawn after a staging installs the released one, here from a
@@ -1682,6 +1721,7 @@ esac
     assert json.loads((loaded / ".antigravity-plugin" / "plugin.json").read_text())["version"] == "7.8.9"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_run_resumes_only_on_the_base_harness_it_ran_on(toy: Path, staged: Path) -> None:
     """A conversation's id is its harness's: agy's means nothing to claude, so a resume on a model
@@ -1721,6 +1761,7 @@ def user_systemd() -> bool:
         ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true"], capture_output=True).returncode == 0
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.parametrize("harness", ["claude", "agy"])
@@ -1746,6 +1787,7 @@ def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runn
     os.close(alive)
 
 
+@pytest.mark.starts_process
 def test_a_worktree_with_no_agent_repo_says_so_in_the_worklog(runner: Path) -> None:
     """Without that repo the worker has nowhere to commit a report, so every attempt would end in
     `report=no` with nothing saying why."""
@@ -1754,6 +1796,7 @@ def test_a_worktree_with_no_agent_repo_says_so_in_the_worklog(runner: Path) -> N
     assert "report=no" in (runner / "run-1.status").read_text()
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("lost", ["model-runs", "adapters.tar"])
 def test_a_runner_staged_without_model_runs_refuses_to_start(runner: Path, lost: str) -> None:
     """Every attempt runs through model-runs and its adapters, so a staging that lacks one is said on the status line
@@ -1764,6 +1807,7 @@ def test_a_runner_staged_without_model_runs_refuses_to_start(runner: Path, lost:
     assert (runner / "run-1.status").read_text().startswith(f"attempts=0 exit=1 report=no handoff=no session=- error=no {lost} beside run-worker.sh")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_hosts_model_runs_lines_come_back_on_a_fetch_and_a_cleanup_and_a_local_host_has_none_to_pull(toy: Path, staged: Path) -> None:
     """`run-log`: a worker host's lines reach this machine's log when its ticket is fetched or
@@ -1806,6 +1850,7 @@ def sessions_on(env: dict[str, str]) -> list[str]:
     return subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env).stdout.split()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_worker_of_a_repo_with_a_dot_in_its_name_is_found_by_its_session_name(dotted: Path) -> None:
     """tmux reads a `.` in a target as the window separator, so `.lamp`'s worker session is named
@@ -1843,6 +1888,7 @@ def bystander(env: dict[str, str]) -> None:
     subprocess.run(["tmux", "new-session", "-d", "-s", WORKER_SESSION, "read -r typed"], env=env, check=True)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_respawn_and_a_cleanup_reach_the_spawns_own_session_from_another_tmux_server(
         toy: Path, staged: Path, awaited: Callable[..., None]) -> None:
@@ -1874,6 +1920,7 @@ def test_a_respawn_and_a_cleanup_reach_the_spawns_own_session_from_another_tmux_
         awaited("read -r typed")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_typed_into_nor_closed(
         toy: Path, staged: Path, awaited: Callable[..., None]) -> None:
@@ -1896,6 +1943,7 @@ def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_typed_
     assert sessions_on(env) == [WORKER_SESSION]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others(toy: Path, staged: Path) -> None:
     """Workers rarely `job rm` their builds and test runs, so the cleanup does: every job whose cwd
@@ -1927,6 +1975,7 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
     assert sorted(s for s in sessions_on(env) if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_deletes_it(toy: Path, staged: Path) -> None:
     """A worker once made worktrees of a mirror on the host inside its ticket worktree, and the
@@ -1968,6 +2017,7 @@ def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_dele
     assert git(mirror, "branch", "--list", "pr-1")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_done_on_a_remote_host_retires_its_run_there_and_here_and_one_that_fails_is_said(toy: Path, staged: Path) -> None:
     """A done ticket has nothing left to resume: its `done` takes the host's worktrees and branches,
@@ -2025,6 +2075,7 @@ def tracker_writes(toy: Path, env: dict[str, str], *args: str) -> None:
     assert not git(toy / "agent", "status", "--porcelain", "--", "tickets"), args
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("host", [HERE, "agent@far"])
 @pytest.mark.parametrize("left", ["done", "retired"])
@@ -2058,6 +2109,7 @@ def test_a_run_whose_ticket_was_closed_outside_dispatch_leaves_its_host_at_the_n
     assert "dispatch-lamp-warm-preset" not in sessions
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("host, why", [
     (HERE, "ticket/warm-preset in code has not merged into main here"),
@@ -2078,6 +2130,7 @@ def test_a_run_of_a_ticket_gone_from_the_tracker_with_its_work_merged_nowhere_st
     assert git(worktree, "log", "-1", "--format=%s").strip() == "warm-preset: the warm preset"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_run_of_a_ticket_gone_from_the_tracker_whose_worker_is_running_stays(toy: Path, staged: Path) -> None:
     """A worker still at it when its ticket left the tracker, its branch no further than main: the
@@ -2099,6 +2152,7 @@ def test_a_run_of_a_ticket_gone_from_the_tracker_whose_worker_is_running_stays(t
     assert (toy.parent / "lamp-warm-preset").is_dir()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_local_host_writes_this_machines_log_itself_so_a_fetch_pulls_nothing(toy: Path, staged: Path) -> None:
     run(toy, "claim", "warm-preset")
@@ -2109,6 +2163,7 @@ def test_a_local_host_writes_this_machines_log_itself_so_a_fetch_pulls_nothing(t
     assert "pulled" not in fetched.stdout + fetched.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_round_that_built_nothing_is_no_landing(toy: Path, staged: Path) -> None:
     """A worker that died before its first commit: both branches are the base, so there is no range,
@@ -2125,6 +2180,7 @@ def test_a_round_that_built_nothing_is_no_landing(toy: Path, staged: Path) -> No
     assert status_of(toy, "warm-preset") == "claimed"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_round_with_no_code_gets_no_review_page(toy: Path, staged: Path) -> None:
     """A research ticket's round: the agent branch carries the report and nothing in the code repo
@@ -2149,6 +2205,7 @@ def test_a_round_with_no_code_gets_no_review_page(toy: Path, staged: Path) -> No
     assert not (toy.parent / "bin" / "diffview.args").exists()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_round_with_no_code_lands_on_a_review_told_to_merge_it(toy: Path) -> None:
     """A research ticket's round, its code branch empty: no code merge says its build was read, so a
@@ -2258,6 +2315,7 @@ def reported(agent: Path, comment: str) -> tuple[str, str]:
     return git(agent, "rev-parse", "ticket/warm-preset~1").strip(), git(agent, "rev-parse", "ticket/warm-preset").strip()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_round_in_listed_repos_gets_one_page_and_names_each_range_before_and_after_its_merge(toy: Path) -> None:
     """`tickets-land-in-listed-repos#P4`: one page, a section per repo the round committed in: the
@@ -2335,6 +2393,7 @@ def reviewed_unmerged(toy: Path, makefile: str = "") -> tuple[str, str]:
     return git(toy, "rev-parse", "main").strip(), tip
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_childs_review_with_merge_merges_it_into_its_parents_branch_and_leaves_main(toy: Path) -> None:
     """`/mx:dispatch`, the tick's step 1, a child ticket: its merge into the parent's branch and the
@@ -2366,6 +2425,7 @@ def test_a_childs_review_with_merge_merges_it_into_its_parents_branch_and_leaves
     assert status_of(toy, "warm-preset") == "review"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_an_accept_merges_the_ticket_branch_after_its_check_goes_green(toy: Path) -> None:
     """`/mx:dispatch`, The ruling, Accept: the merge and its check are the accept's own, so neither
@@ -2385,6 +2445,7 @@ def test_an_accept_merges_the_ticket_branch_after_its_check_goes_green(toy: Path
     assert tracker.merged_tip(tracker.git_at(toy), "warm-preset", ("main",)) == tip, "found by its merge, the branch gone"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_an_accept_that_leaves_the_checkout_behind_stops_there_and_a_second_run_finishes(toy: Path) -> None:
     """mq lands a merge past a checkout whose uncommitted change is in its way and takes that
@@ -2427,6 +2488,7 @@ def reviewed_in_backend(toy: Path, table: str = "") -> tuple[Path, str]:
     return backend, tip
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_an_accept_merges_into_a_listed_repos_trunk_while_its_checkout_has_another_branch_out(toy: Path) -> None:
     """2026-12-02, dotfiles: a listed repo's main checkout is somebody's working tree, on whatever
@@ -2446,6 +2508,7 @@ def test_an_accept_merges_into_a_listed_repos_trunk_while_its_checkout_has_anoth
     assert status_of(toy, "warm-preset") == "done"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_tracker_write_is_committed_in_its_turn(toy: Path) -> None:
     """Two accepts at once each committed in the agent repo's one checkout, where git refuses a commit
@@ -2461,6 +2524,7 @@ def test_a_tracker_write_is_committed_in_its_turn(toy: Path) -> None:
     assert took.read_text() == "held\n"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_two_accepts_at_once_in_one_checkout_land_each_ticket_under_its_own_merge(toy: Path) -> None:
     """2026-12-21, dotfiles: two accepts in one checkout each committed the merge the other had
@@ -2514,6 +2578,7 @@ def test_two_accepts_at_once_in_one_checkout_land_each_ticket_under_its_own_merg
     assert status_of(toy, "warm-preset") == status_of(toy, "cool-preset") == "done"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_claim_in_a_project_kept_on_two_machines_is_pushed_and_its_integration_branch_is_not(toy: Path) -> None:
     """`two-main-checkouts-synced-by-git` in the dotfiles tracker: every commit in the agent repo
@@ -2555,6 +2620,7 @@ def claimed_with_code(toy: Path) -> tuple[str, str]:
     return built_on(toy, "ticket/warm-preset", "main", "warm.txt")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_review_writes_the_ticket_while_its_board_is_still_rendering(toy: Path, tmp_path: Path) -> None:
     """The board renders in the background: a review is done once the ticket file is, whatever the
@@ -2622,6 +2688,7 @@ def moved_on(repos: dict[str, Path]) -> str:
     return git(repos["jarvis"], "rev-parse", "origin/main").strip()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_remote_host_receives_the_listed_repos_a_ticket_names_and_gives_their_branches_back(
         toy: Path, staged: Path) -> None:
@@ -2683,6 +2750,7 @@ def test_a_remote_host_receives_the_listed_repos_a_ticket_names_and_gives_their_
         assert not git(repos[name], "branch", "--list", "ticket/warm-preset"), name
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_local_host_cuts_the_listed_repos_from_their_checkouts_here(toy: Path, staged: Path) -> None:
     """A child of lamp-ui, dispatched from lamp-ui's worktree onto this machine: `Backend` is cut
@@ -2723,6 +2791,7 @@ def test_a_local_host_cuts_the_listed_repos_from_their_checkouts_here(toy: Path,
     assert not git(repos["secrets"], "branch", "--list", "ticket/warm-preset")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_respawn_holds_only_the_listed_repos_its_ticket_names_now(toy: Path, staged: Path) -> None:
     """`tickets-land-in-listed-repos#P5` across spawns: `jarvis` named by mistake and dropped from
@@ -2771,6 +2840,7 @@ def test_a_respawn_holds_only_the_listed_repos_its_ticket_names_now(toy: Path, s
     assert calls == ["spawn warm-preset sonnet"], said.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_spawn_that_finds_its_branch_in_a_listed_repo_starts_on_it_and_one_unwound_keeps_it(
         toy: Path, staged: Path) -> None:
@@ -2800,6 +2870,7 @@ def test_a_spawn_that_finds_its_branch_in_a_listed_repo_starts_on_it_and_one_unw
     assert git(repos["jarvis"], "rev-parse", "ticket/warm-preset").strip() == theirs
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_parents_accept_takes_a_tree_built_in_a_listed_repo_alone_with_the_parents_own_first_round(toy: Path) -> None:
     """lamp-ui and its child built in `Backend` alone, the code repo holding no branch of the tree,
@@ -2835,6 +2906,7 @@ def test_a_parents_accept_takes_a_tree_built_in_a_listed_repo_alone_with_the_par
     assert git(toy / "agent", "merge-base", "--is-ancestor", "ticket/lamp-ui", "main") == ""
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_listed_repo_dropped_from_repos_after_the_spawn_is_fetched_and_its_run_kept_until_merged(
         toy: Path, staged: Path) -> None:
@@ -2871,6 +2943,7 @@ def test_a_listed_repo_dropped_from_repos_after_the_spawn_is_fetched_and_its_run
     assert git(repos["jarvis"], "log", "-1", "--format=%s", "ticket/warm-preset").strip() == work
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_nested_repos_place_the_code_repo_already_fills_is_cut_there(toy: Path, staged: Path) -> None:
     """The code repo records `Backend` as a submodule, so its worktree comes with an empty `Backend/`:
@@ -2886,6 +2959,7 @@ def test_a_nested_repos_place_the_code_repo_already_fills_is_cut_there(toy: Path
     assert git(nested, "rev-parse", "--path-format=absolute", "--git-common-dir").strip() == str(repos["Backend"] / ".git")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_hosts_remote_left_at_the_bare_repo_of_an_older_repo_name_is_repointed_and_the_branch_lands_where_the_host_cuts(
         toy: Path, staged: Path) -> None:
@@ -2906,6 +2980,7 @@ def test_a_hosts_remote_left_at_the_bare_repo_of_an_older_repo_name_is_repointed
         assert not git(hosted / old, "for-each-ref"), old
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("project, given, says", [
     ({"flake.nix": "{}\n"}, [], "the default for a flake.nix: {state} has no `setup` (`dispatch ctl --setup-cmd` writes one)"),
     ({"Makefile": "install:\n\ttrue\n"}, [], "the default for a Makefile with install: {state} has no `setup` (`dispatch ctl --setup-cmd` writes one)"),
@@ -3044,6 +3119,7 @@ def round_ranges(toy: Path) -> list[str]:
             for name, top in (("code", toy), ("agent", toy / "agent"))]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("command", ["review", "accept"])
 def test_a_squashed_pull_requests_commit_is_the_tickets_range_there_and_the_ticket_reaches_done(toy: Path, command: str) -> None:
@@ -3074,6 +3150,7 @@ def test_a_squashed_pull_requests_commit_is_the_tickets_range_there_and_the_tick
     assert pages(toy)[-1] == f"{backend}@{theirs}..{merge} {toy}@{code[0]}..{code[1]}"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_parents_squashed_pull_request_lands_it_and_the_tickets_under_it_on_its_accept(toy: Path) -> None:
     """lamp-ui is warm-preset's parent. warm-preset's Backend branch merged into lamp-ui's there, its
@@ -3106,6 +3183,7 @@ def test_a_parents_squashed_pull_request_lands_it_and_the_tickets_under_it_on_it
     assert f"Backend@{fork}..{tip}" not in landed("warm-preset")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_ticket_whose_branch_in_a_listed_repo_landed_as_a_squash_retires_its_run_on_the_host(
         toy: Path, staged: Path) -> None:
@@ -3142,6 +3220,7 @@ def test_a_ticket_whose_branch_in_a_listed_repo_landed_as_a_squash_retires_its_r
     assert not (hosted / "jarvis-warm-preset").exists()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_host_staged_before_the_agent_repo_says_so(toy: Path, staged: Path) -> None:
     """The version skew a host is left in when an older plugin staged it: its config carries no
@@ -3158,6 +3237,7 @@ def test_a_host_staged_before_the_agent_repo_says_so(toy: Path, staged: Path) ->
     assert "predates the agent repo" in said.stderr, said.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_first_spawn_on_a_remote_host_stages_it_whole(toy: Path, staged: Path) -> None:
     """The first spawn on a remote host passes `dispatch-ctl init` empty arguments for the host's
@@ -3183,6 +3263,7 @@ def test_the_first_spawn_on_a_remote_host_stages_it_whole(toy: Path, staged: Pat
     assert git(worktree / "agent", "branch", "--show-current").strip() == "ticket/warm-preset"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_remote_hosts_agent_repo_gets_the_trackers_commit_hook(toy: Path, staged: Path) -> None:
     """`report-checked-before-commit`: a worker commits its report in the host's agent repo, and
@@ -3196,6 +3277,7 @@ def test_a_remote_hosts_agent_repo_gets_the_trackers_commit_hook(toy: Path, stag
     assert os.access(installed, os.X_OK)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_commit_hook_the_agent_repo_already_has_is_its_owners(toy: Path, staged: Path) -> None:
     """On a local host the agent repo is the user's own checkout, and a hook in it stays as it was."""
@@ -3238,6 +3320,7 @@ def init_with_job(toy: Path, job_dir: Path, fetch_fails: bool = False, on_path: 
                           capture_output=True, text=True, env=env, timeout=60)
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("spelling", ["as HOME spells it", "through a symlink"])
 def test_init_brings_the_job_it_fetched_current(toy: Path, spelling: str) -> None:
     """`dispatch-init-refreshes-fetched-job`: a host whose `job` is the copy at ~/.local/bin/job
@@ -3252,6 +3335,7 @@ def test_init_brings_the_job_it_fetched_current(toy: Path, spelling: str) -> Non
     assert os.access(fetched / "job", os.X_OK)
 
 
+@pytest.mark.starts_process
 def test_init_leaves_a_job_elsewhere_on_path_alone(toy: Path) -> None:
     """`dispatch-init-refreshes-fetched-job`: home-manager's `job` on the orchestrator's machine is
     not dispatch's to replace."""
@@ -3262,6 +3346,7 @@ def test_init_leaves_a_job_elsewhere_on_path_alone(toy: Path) -> None:
     assert not (toy.parent / "home" / ".local" / "bin" / "job").exists()
 
 
+@pytest.mark.starts_process
 def test_init_that_cannot_fetch_job_keeps_the_copy_it_has_and_says_so(toy: Path) -> None:
     """`dispatch-init-refreshes-fetched-job`: the copy a failed fetch leaves still runs the wait loop."""
     fetched = toy.parent / "home" / ".local" / "bin"
@@ -3272,6 +3357,7 @@ def test_init_that_cannot_fetch_job_keeps_the_copy_it_has_and_says_so(toy: Path)
     assert sorted(p.name for p in fetched.iterdir()) == ["job"]
 
 
+@pytest.mark.starts_process
 def test_dispatch_ctl_help_needs_no_repo(tmp_path: Path) -> None:
     """`dispatch --help` names `dispatch ctl --help` as dispatch-ctl's reference, and the skill
     renders it on load wherever the session is."""
@@ -3282,6 +3368,7 @@ def test_dispatch_ctl_help_needs_no_repo(tmp_path: Path) -> None:
         assert said.stdout.startswith(first), said.stdout
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("script", "budget"), [("dispatch.py", 600), ("dispatch-ctl", 400)])
 def test_each_help_states_the_interface_within_its_budget(script: str, budget: int) -> None:
     """`/mx:dispatch` loads both helps into every dispatcher's context, so each holds what a
@@ -3305,6 +3392,7 @@ def shell() -> Iterator[dispatch.Shell]:
 SPEAKS = ("sh", "-c", r"printf 'out \342\200\n'; echo err >&2; cat; exit 3")
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("out, answered, stdout, stderr", [
     ("shown", "", "out \ufffd\nin", "err\n"), ("kept", "out \ufffd\nin", "", "err\n"), ("read", "out \ufffd\nin", "", ""),
     ("both", "out \ufffd\nerr\nin", "", "")])
@@ -3316,12 +3404,14 @@ def test_a_commands_output_goes_where_its_step_says(
     assert (said.out, said.err) == (stdout, stderr)
 
 
+@pytest.mark.starts_process
 def test_a_relayed_commands_lines_are_shown_and_answered_and_its_echo_comes_first(shell: dispatch.Shell, capfd: pytest.CaptureFixture[str]) -> None:
     step = dispatch_steps.run("sh", "-c", "echo out; echo err >&2; exit 1", out="relayed")
     assert dispatch.act(step, shell) == (1, "out\nerr\n")
     assert capfd.readouterr().err == "+ sh -c echo out; echo err >&2; exit 1\nout\nerr\n"
 
 
+@pytest.mark.starts_process
 def test_commands_run_at_once_are_answered_in_the_order_asked(shell: dispatch.Shell, tmp_path: Path) -> None:
     """The first ends only once the second has started."""
     os.mkfifo(tmp_path / "go")
@@ -3329,6 +3419,7 @@ def test_commands_run_at_once_are_answered_in_the_order_asked(shell: dispatch.Sh
     assert dispatch.act(dispatch_steps.Together(asked), shell) == [(0, "first\n"), (0, "second\n")]
 
 
+@pytest.mark.starts_process
 def test_what_steps_and_their_commands_print_aside_goes_to_stderr_and_stdout_is_back_after(
         shell: dispatch.Shell, capfd: pytest.CaptureFixture[str]) -> None:
     def aside() -> dispatch_steps.Steps[int]:
@@ -3392,6 +3483,7 @@ def test_a_stamp_is_of_what_dispatch_stages_and_a_setup_line_is_no_part_of_it(sh
     assert (given[-1].name, given[-1].read_text()) == ("setup", "make it\n")
 
 
+@pytest.mark.starts_process
 def test_a_refusal_of_the_tracker_is_no_answer_and_is_said_unless_quiet(
         shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     git(tmp_path, "init", "-q", str(tmp_path))
@@ -3425,6 +3517,7 @@ def test_a_command_that_stops_says_why_once_and_a_ctrl_c_ends_as_a_shell_reports
     assert (dispatch.main(["ps"]), capsys.readouterr().err) == (code, says)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_remote_spawn_runs_the_runner_it_was_given(toy: Path, staged: Path) -> None:
     """DISPATCH_RUNNER set on the orchestrator reaches a remote host and is the one its worker runs.
@@ -3449,6 +3542,7 @@ def test_a_remote_spawn_runs_the_runner_it_was_given(toy: Path, staged: Path) ->
     assert record[3] == f"{state}/runner-warm-preset", record
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_push_brings_both_repos_tips_to_the_host_a_run_is_on(toy: Path, staged: Path) -> None:
     """What a worker resumed to rebase is rebasing onto: this branch's tip in each repo, on its host."""
@@ -3469,6 +3563,7 @@ def test_push_brings_both_repos_tips_to_the_host_a_run_is_on(toy: Path, staged: 
     assert git(bare / "lamp-agent.git", "rev-parse", "main") == git(toy / "agent", "rev-parse", "main")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_push_runs_no_pre_push_hook_of_the_repo_it_pushes_from(toy: Path, staged: Path) -> None:
     """A repo's pre-push hook acts on its pushes to its real remotes: the knowledge-base's publishes a site."""
@@ -3517,6 +3612,7 @@ def really_run(toy: Path, staged: Path, harness: str, stub: str) -> dict[str, st
     return {**env, "PATH": f"{program.parent}:{env['PATH']}"}
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path, staged: Path, harness: str) -> None:
@@ -3547,6 +3643,7 @@ def test_a_workers_bare_kill_server_leaves_the_server_it_runs_under_up(toy: Path
     assert left.returncode == 1, "the worker's own server went with its run: " + left.stdout
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_a_resume_continues_the_conversation_of_a_run_whose_runner_died_without_a_status_line(
@@ -3576,6 +3673,7 @@ def test_a_resume_continues_the_conversation_of_a_run_whose_runner_died_without_
     assert first == ["resumed", started[1]]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_resume_given_no_runner_runs_the_one_the_run_was_spawned_on(toy: Path, staged: Path) -> None:
     """A resume hands the worker its old session id, which only the harness that made it knows."""
@@ -3597,6 +3695,7 @@ def test_a_resume_given_no_runner_runs_the_one_the_run_was_spawned_on(toy: Path,
     assert "replacement: built warm-preset at low" in log.read_text(), "a resume takes --effort as a spawn does"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_push_that_a_host_refuses_for_one_repo_names_it_and_brings_the_other_there(toy: Path, staged: Path) -> None:
     """`dispatch push`'s exit 1: a host refused (named); the rest have it. The agent repo's bare
@@ -3624,6 +3723,7 @@ def test_push_that_a_host_refuses_for_one_repo_names_it_and_brings_the_other_the
     assert git(bare / "lamp-agent.git", "rev-parse", "main") != git(toy / "agent", "rev-parse", "main")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_spawn_on_a_host_whose_worker_checked_out_the_base_says_the_push_was_refused_for_it(
         toy: Path, staged: Path) -> None:
@@ -3649,6 +3749,7 @@ def test_a_spawn_on_a_host_whose_worker_checked_out_the_base_says_the_push_was_r
     assert "has no main" not in said.stderr, said.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_fetch_whose_branch_one_of_the_hosts_repos_lacks_names_that_repo(toy: Path, staged: Path) -> None:
     """`dispatch fetch`'s exit 1: a branch did not come (named). The agent repo's ticket branch is
@@ -3675,6 +3776,7 @@ def dispatched(toy: Path, staged: Path, env: dict[str, str], *args: str, message
     return forked.run([str(staged), *args], cwd=toy, env=env)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_fetch_brings_a_workers_rebase_and_moves_no_branch_that_would_drop_a_commit_made_here(
         toy: Path, staged: Path) -> None:
@@ -3730,6 +3832,7 @@ def test_a_fetch_brings_a_workers_rebase_and_moves_no_branch_that_would_drop_a_c
     assert git(toy, "rev-parse", "refs/remotes/agent-far/ticket/warm-preset") == marked
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_host_whose_home_is_locked_probes_each_run_locked_and_takes_no_round_until_unlocked(
         toy: Path, staged: Path) -> None:
@@ -3758,6 +3861,7 @@ def test_a_host_whose_home_is_locked_probes_each_run_locked_and_takes_no_round_u
     assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset exited  "), probed.stdout
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_host_that_lost_its_home_probes_each_run_it_held_gone_until_a_cleanup_forgets_it(
         toy: Path, staged: Path) -> None:
@@ -3800,6 +3904,7 @@ done
 printf 'stub: built""")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_respawn_onto_a_host_whose_branch_has_moved_past_this_machines_starts_no_worker(
         toy: Path, staged: Path) -> None:
@@ -3821,6 +3926,7 @@ def test_a_respawn_onto_a_host_whose_branch_has_moved_past_this_machines_starts_
     assert git(worktree, "rev-parse", "HEAD").strip() == unfetched
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("respawn", ["on the host that lost its home", "on another host"])
 def test_a_respawn_starts_the_worker_on_the_tickets_branches_here_in_every_repo(
@@ -3889,6 +3995,7 @@ SHELL_WORD = st.one_of(
 )
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("shell", ["bash", "zsh"])
 @given(words=st.lists(SHELL_WORD, min_size=1, max_size=6))
@@ -4011,6 +4118,7 @@ def slots_said(toy: Path) -> list[str]:
     return (toy.parent / "home" / "host-slots.calls").read_text().splitlines()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_spawn_on_a_full_machine_waits_and_its_runner_holds_the_slot_it_takes(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P1 and #P3 at the host: a spawn that names its host is held to that
@@ -4040,6 +4148,7 @@ def test_a_spawn_on_a_full_machine_waits_and_its_runner_holds_the_slot_it_takes(
         stopped(spawning)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P1 for a sent-back ticket: its resume is held to the machine's slots
@@ -4065,6 +4174,7 @@ def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: 
         stopped(resuming)
 
 
+@pytest.mark.starts_process
 def test_a_spawn_whose_slot_cannot_be_taken_starts_no_worker(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P1: a `host-slots` that fails says nothing about how full the machine
     is, so the spawn stops rather than start a worker no slot counts."""
@@ -4079,6 +4189,7 @@ def test_a_spawn_whose_slot_cannot_be_taken_starts_no_worker(toy: Path, staged: 
     assert not (toy.parent / "workers").exists()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_spawn_without_a_host_is_placed_and_prints_the_readings_it_chose_from(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P2 through `dispatch ctl spawn`: the spawn starts on the first host
@@ -4096,6 +4207,7 @@ def test_a_spawn_without_a_host_is_placed_and_prints_the_readings_it_chose_from(
     assert run(toy, "ctl", "probe").stdout.startswith(f"{HERE}  dispatch-lamp-warm-preset exited")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_placed_spawn_its_best_machine_turns_away_goes_to_the_next(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P1 over #P2: a reading is a moment old, so the best machine may have
@@ -4116,6 +4228,7 @@ def test_a_placed_spawn_its_best_machine_turns_away_goes_to_the_next(toy: Path, 
         "agent@far  dispatch-lamp-warm-preset exited")
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize(("isolated", "given", "mode"), [
     ("true", None, "bypassPermissions"), ("true", "auto", "auto"), ("false", None, "auto"), (None, None, "auto")])
@@ -4137,6 +4250,7 @@ def test_a_worker_on_an_isolated_host_bypasses_permissions_unless_told_otherwise
     assert (toy.parent / "modes").read_text().split() == [mode]
 
 
+@pytest.mark.starts_process
 def test_a_spawn_option_dispatch_ctl_does_not_take_is_refused(toy: Path, staged: Path) -> None:
     """A placement flag typed after the subcommand reaches dispatch-ctl, which refuses it rather than
     read it as the session to resume."""
@@ -4146,6 +4260,7 @@ def test_a_spawn_option_dispatch_ctl_does_not_take_is_refused(toy: Path, staged:
     assert "--needs is no option of dispatch-ctl" in spawned.stderr, spawned.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#D5: with every machine it may go to full, a placed spawn asks again
@@ -4170,6 +4285,7 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
         stopped(spawning)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize(("given", "weights"), [([], ["100"]), (["--cpu-weight", "400"], ["400"])])
 def test_a_spawn_gives_its_worker_the_cpu_weight_it_asks_for(toy: Path, staged: Path, given: list[str],
@@ -4185,6 +4301,7 @@ def test_a_spawn_gives_its_worker_the_cpu_weight_it_asks_for(toy: Path, staged: 
     assert (toy.parent / "weights").read_text().split() == weights
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("weight", ["50", "10001", "abc"])
 def test_a_spawn_asking_a_weight_outside_100_to_10000_is_refused(toy: Path, staged: Path, weight: str) -> None:
     """--cpu-weight only raises a worker's share: a weight below 100, the equal share, is refused, as
@@ -4195,6 +4312,7 @@ def test_a_spawn_asking_a_weight_outside_100_to_10000_is_refused(toy: Path, stag
     assert "--cpu-weight takes a weight from 100" in spawned.stderr, spawned.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.parametrize(("weight", "expected"), [(None, "100"), ("400", "400")])

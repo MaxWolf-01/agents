@@ -302,6 +302,7 @@ def machine(home: Path) -> Machine:
     return Machine(home)
 
 
+@pytest.mark.starts_process
 def test_the_default_profile_gets_everything_and_never_takes_the_callers_config_dir(machine: Machine) -> None:
     done = machine.install("claude", CLAUDE_CONFIG_DIR=str(machine.home / "elsewhere"))
     assert (done.returncode, done.stdout) == (0, "ok      ~/.claude  mx 1.0.2\n"), done.stderr
@@ -310,6 +311,7 @@ def test_the_default_profile_gets_everything_and_never_takes_the_callers_config_
     assert not (machine.home / ".claude/.claude.json").exists()
 
 
+@pytest.mark.starts_process
 def test_agy_gets_everything(machine: Machine) -> None:
     machine.publish("1.0.1")
     done = machine.install("agy")
@@ -317,6 +319,7 @@ def test_agy_gets_everything(machine: Machine) -> None:
     assert (machine.home / ".gemini/config/AGENTS.md").exists() and (machine.home / ".gemini/config/plugins" / MANIFESTS[".gemini"]).exists()
 
 
+@pytest.mark.starts_process
 def test_a_release_reaches_every_home_that_has_the_plugin_and_no_release_writes_nothing(machine: Machine) -> None:
     machine.has("1.0.1")
     (machine.home / ".claude-old").mkdir()
@@ -331,6 +334,7 @@ def test_a_release_reaches_every_home_that_has_the_plugin_and_no_release_writes_
     assert machine.versions() == ["1.0.2"] * 3
 
 
+@pytest.mark.starts_process
 def test_a_home_whose_update_fails_is_named_and_the_others_are_updated(machine: Machine) -> None:
     machine.has("1.0.1")
     machine.publish("1.0.2")
@@ -339,6 +343,7 @@ def test_a_home_whose_update_fails_is_named_and_the_others_are_updated(machine: 
     assert machine.versions() == ["1.0.1", "1.0.1", "1.0.2"]
 
 
+@pytest.mark.starts_process
 def test_a_home_whose_base_harness_is_off_path_fails(machine: Machine) -> None:
     machine.has("1.0.1")
     (machine.bin / "claude").unlink()
@@ -346,6 +351,7 @@ def test_a_home_whose_base_harness_is_off_path_fails(machine: Machine) -> None:
     assert done.returncode == 1 and json.loads(done.stdout)["failed"] == dict.fromkeys((".claude", ".claude-work"), "claude is not on PATH")
 
 
+@pytest.mark.starts_process
 def test_a_machine_with_no_base_harness_is_an_error(machine: Machine) -> None:
     (machine.bin / "claude").unlink()
     (machine.bin / "agy").unlink()
@@ -353,6 +359,7 @@ def test_a_machine_with_no_base_harness_is_an_error(machine: Machine) -> None:
     assert (done.returncode, done.stdout) == (1, "") and "on PATH" in done.stderr
 
 
+@pytest.mark.starts_process
 def test_a_plugin_whose_update_fails_stops_no_other(machine: Machine) -> None:
     plugins = machine.home / ".claude-work/plugins"
     plugins.mkdir(parents=True)
@@ -362,12 +369,14 @@ def test_a_plugin_whose_update_fails_stops_no_other(machine: Machine) -> None:
     assert machine.plugins(".claude-work").items() >= {"a-first@x": "1", MX: "1.0.2", "z-last@x": "2"}.items()
 
 
+@pytest.mark.starts_process
 def test_a_published_mx_agy_cannot_load_is_an_error(machine: Machine) -> None:
     machine.publish("1.0.1", MANIFESTS[".claude"])
     done = machine.install("plugin", "agy")
     assert done.returncode == 1 and "has no .antigravity-plugin/plugin.json" in done.stdout
 
 
+@pytest.mark.starts_process
 def test_an_agy_that_leaves_the_old_plugin_is_an_error(machine: Machine) -> None:
     machine.has("1.0.1")
     machine.publish("1.0.2")

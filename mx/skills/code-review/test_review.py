@@ -545,6 +545,7 @@ def logged(repo: Path) -> dict[str, dict]:
 # review-inside-agent-repo: where the reports land
 
 
+@pytest.mark.starts_process
 def test_a_review_leaves_the_reviewed_tree_as_it_found_it(repo):
     """Run from an agent repo, a listed repo or one nested in a worker's worktree, `review` once
     wrote its reports to an `agent/reviews/` of the tree it stood in, where nothing reads them and
@@ -556,6 +557,7 @@ def test_a_review_leaves_the_reviewed_tree_as_it_found_it(repo):
     assert done.stdout.strip() == str(review_dir(repo) / "tests.md")
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("where", "fixed", "said"), [
     ("repo", "main", " is empty; nothing to review"),
     ("repo", "no-such-branch", "no-such-branch does not resolve in "),
@@ -569,6 +571,7 @@ def test_what_is_no_range_of_a_repo_is_refused(repo, where, fixed, said):
 # D113: the range lock
 
 
+@pytest.mark.starts_process
 def test_a_killed_review_does_not_block_the_next_one(repo):
     killed(repo, "--reviewers", "tests")
     assert (review_dir(repo) / "checkout").exists()
@@ -580,6 +583,7 @@ def test_a_killed_review_does_not_block_the_next_one(repo):
     assert worktrees(repo) == 1
 
 
+@pytest.mark.starts_process
 def test_a_second_review_of_a_running_range_is_refused_and_touches_nothing(repo):
     with running(repo, "--reviewers", "tests") as first:
         prompts = review_dir(repo) / "prompts"
@@ -604,6 +608,7 @@ def interrupt(proc: subprocess.Popen) -> None:
     os.killpg(proc.pid, signal.SIGINT)
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("end", [kill_the_script_alone, interrupt])
 def test_a_reviewer_that_outlives_its_script_still_holds_the_range(repo, end):
     with running(repo, "--reviewers", "tests") as first:
@@ -616,6 +621,7 @@ def test_a_reviewer_that_outlives_its_script_still_holds_the_range(repo, end):
         assert (review_dir(repo) / "checkout").exists()
 
 
+@pytest.mark.starts_process
 def test_a_checkout_a_killed_review_left_under_another_range_is_removed(repo):
     killed(repo, "--reviewers", "tests")
     left = review_dir(repo) / "checkout"
@@ -628,6 +634,7 @@ def test_a_checkout_a_killed_review_left_under_another_range_is_removed(repo):
     assert worktrees(repo) == 1
 
 
+@pytest.mark.starts_process
 def test_a_live_review_of_another_range_keeps_its_checkout(repo):
     with running(repo, "--reviewers", "tests") as first:
         live = review_dir(repo) / "checkout"
@@ -641,6 +648,7 @@ def test_a_live_review_of_another_range_keeps_its_checkout(repo):
         assert first.poll() is None
 
 
+@pytest.mark.starts_process
 def test_a_killed_reviews_directory_deleted_by_hand_does_not_block_its_range(repo):
     killed(repo, "--reviewers", "tests")
     shutil.rmtree(reviews(repo))  # git still lists the checkout
@@ -651,6 +659,7 @@ def test_a_killed_reviews_directory_deleted_by_hand_does_not_block_its_range(rep
     assert worktrees(repo) == 1
 
 
+@pytest.mark.starts_process
 def test_a_checkout_from_before_range_locks_is_left_and_named(repo):
     old = reviews(repo) / "aaaaaaa..bbbbbbb" / "checkout"
     git(repo, "worktree", "add", "-q", "--detach", str(old), "main~1")
@@ -665,6 +674,7 @@ def test_a_checkout_from_before_range_locks_is_left_and_named(repo):
 # The Tests reviewer's checkout
 
 
+@pytest.mark.starts_process
 def test_the_tests_reviewers_checkout_holds_the_worktrees_installs_and_its_removal_keeps_them(repo):
     """A suite that needs its installed dependencies once failed in a checkout that held none."""
     dep = repo / "web" / "node_modules" / "dep" / "index.js"
@@ -683,6 +693,7 @@ def test_the_tests_reviewers_checkout_holds_the_worktrees_installs_and_its_remov
     assert dep.read_text() == "module.exports = 2;\n"
 
 
+@pytest.mark.starts_process
 def test_a_checkout_that_cannot_have_the_installs_is_removed_and_no_reviewer_starts(repo):
     (repo / "node_modules").symlink_to("node_modules")
 
@@ -692,6 +703,7 @@ def test_a_checkout_that_cannot_have_the_installs_is_removed_and_no_reviewer_sta
     assert worktrees(repo) == 1 and not argv_file(repo).exists()
 
 
+@pytest.mark.starts_process
 def test_a_checkout_git_no_longer_knows_blocks_no_review(repo):
     broken = run(repo, "--reviewers", "tests", FAKE_RUNS="rm .git")
     assert broken.returncode == 0 and "the directory is gone, and git still lists it" in broken.stderr
@@ -706,6 +718,7 @@ def test_a_checkout_git_no_longer_knows_blocks_no_review(repo):
 # D114, D115: what a reviewer starts with
 
 
+@pytest.mark.starts_process
 def test_a_reviewer_starts_from_none_of_the_callers_setup_at_the_tables_effort(repo):
     assert run(repo, "--reviewers", "read", "--model", "opus").returncode == 0
     argv = launched(repo)
@@ -733,6 +746,7 @@ def ticketed(repo: Path) -> Path:
     return tickets
 
 
+@pytest.mark.starts_process
 def test_a_spec_given_as_a_slug_is_the_ticket_with_every_ancestors_body(repo):
     ticketed(repo)
 
@@ -749,6 +763,7 @@ def test_a_spec_given_as_a_slug_is_the_ticket_with_every_ancestors_body(repo):
     assert str(review_dir(repo) / "ticket.md") in (review_dir(repo) / "prompts" / "read.md").read_text()
 
 
+@pytest.mark.starts_process
 def test_a_spec_given_as_a_slug_that_names_no_ticket_is_refused_before_any_reviewer(repo):
     ticketed(repo)
 
@@ -759,6 +774,7 @@ def test_a_spec_given_as_a_slug_that_names_no_ticket_is_refused_before_any_revie
     assert not (review_dir(repo) / "prompts").exists(), "nothing was rendered, so nothing was started"
 
 
+@pytest.mark.starts_process
 def test_a_spec_file_the_repos_standards_and_the_commits_reach_the_reviewers(repo):
     (repo.parent / "spec.md").write_text("# Spec: add a test\n")
     commit(repo, "AGENTS.md", "How this repo is written.\n", "docs: how it is written\n\nThe reason it is.")
@@ -776,6 +792,7 @@ def test_a_spec_file_the_repos_standards_and_the_commits_reach_the_reviewers(rep
 # What came back
 
 
+@pytest.mark.starts_process
 def test_a_reviewer_that_died_after_opening_its_report_is_named_and_the_other_ones_report_printed(repo):
     done = run(repo, FAKE_DIES="tests")
 
@@ -786,6 +803,7 @@ def test_a_reviewer_that_died_after_opening_its_report_is_named_and_the_other_on
     assert "--reviewers tests " in done.stderr.strip().splitlines()[-1]
 
 
+@pytest.mark.starts_process
 def test_a_reviewer_that_ended_without_a_report_fails_the_round_whatever_an_earlier_one_left(repo):
     review_dir(repo).mkdir(parents=True)
     (review_dir(repo) / "read.md").write_text("An earlier review's.\n")
@@ -807,6 +825,7 @@ def short(repo: Path, ref: str) -> str:
     return git(repo, "rev-parse", "--short=7", ref).strip()
 
 
+@pytest.mark.starts_process
 def test_with_no_fixed_point_the_review_runs_since_the_nearer_of_the_upstream_and_the_last_review(repo):
     git(repo, "checkout", "-q", "-b", "feature")
     commit(repo, "tests/test_two.py", "def test_two(): assert 2 * 2 == 4\n", "fix: a finding\n\nWorkflow-stage: review")
@@ -826,6 +845,7 @@ def test_with_no_fixed_point_the_review_runs_since_the_nearer_of_the_upstream_an
     assert f"uncommitted changes in {repo} are not part of" in since_the_review.stderr
 
 
+@pytest.mark.starts_process
 def test_with_no_fixed_point_and_no_review_a_branch_is_reviewed_since_the_default_branch(repo):
     git(repo, "checkout", "-q", "-b", "feature")
     commit(repo, "tests/test_two.py", "def test_two(): assert 2 * 2 == 4\n")
@@ -855,6 +875,7 @@ while IFS= read -r call; do sh -c "$hook" <<< "$call"; done < "$FAKE_ARGV.calls"
         json.dumps({"cwd": "/", "toolCall": {"name": name, "args": args}}) + "\n" for name, args in asked))
 
 
+@pytest.mark.starts_process
 def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_claude(repo):
     stand_in_agy(repo)
     quota(repo, gemini=10)
@@ -870,6 +891,7 @@ def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_clau
     assert done.stdout.split() == [str(review_dir(repo) / name) for name in ("read.md", "tests.md")]
 
 
+@pytest.mark.starts_process
 def test_a_review_on_a_gemini_model_says_that_read_judges_the_tests(repo):
     stand_in_agy(repo)
 

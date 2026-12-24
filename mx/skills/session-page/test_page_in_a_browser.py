@@ -1027,6 +1027,7 @@ def probe(page: Path, scenario: str, **args: object) -> dict:
     return json.loads(done.stdout)
 
 
+@pytest.mark.starts_process
 def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> None:
     """The newest turn, open, shows no chips and each collapsed turn shows its artefacts as chips;
     j and k walk the turns, marking the cursor's turn in the timeline (P5); 1 and 2 open the
@@ -1056,6 +1057,7 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
     assert seen["let_go"] == []
 
 
+@pytest.mark.starts_process
 def test_m_opens_the_rest_of_a_turn_and_a_reload_keeps_it_open(rendered: tuple[Path, Path], transcript: Path) -> None:
     """The page reloads as each turn renders, which may be while the reader is in the notes."""
     page, _ = rendered
@@ -1065,6 +1067,7 @@ def test_m_opens_the_rest_of_a_turn_and_a_reload_keeps_it_open(rendered: tuple[P
     assert probe(page, "more") == {"at first": False, "m": True, "reloaded": True, "m again": False}
 
 
+@pytest.mark.starts_process
 def test_a_code_blocks_button_copies_its_code(rendered: tuple[Path, Path], transcript: Path) -> None:
     """A code block in the newest turn shows its copy button only once the pointer is in the
     block's top right corner, not anywhere over the code, and the button stays in that corner while
@@ -1085,6 +1088,7 @@ def test_a_code_blocks_button_copies_its_code(rendered: tuple[Path, Path], trans
     assert seen["copied"] == code
 
 
+@pytest.mark.starts_process
 def test_a_turn_copies_as_its_markdown_by_its_button_and_by_y(rendered: tuple[Path, Path]) -> None:
     """A turn's copy button shows only while the pointer is on the turn, and a click copies the turn's record as
     written without opening the turn, the cursor going to it. y copies the newest turn's record while the cursor is on
@@ -1104,6 +1108,7 @@ def test_a_turn_copies_as_its_markdown_by_its_button_and_by_y(rendered: tuple[Pa
     assert (seen["Y_toast"], seen["M_toast"]) == ("copied the session as markdown", "copied the session as markdown, with its metadata")
 
 
+@pytest.mark.starts_process
 def test_c_copies_the_link_or_code_under_the_pointer(rendered: tuple[Path, Path], transcript: Path) -> None:
     """Every link and code span shows the key that copies it while the pointer is on it, and c copies
     it: a path written as code as the turn shows it, `:line` and all; other code, inline or a fenced
@@ -1135,6 +1140,7 @@ def test_c_copies_the_link_or_code_under_the_pointer(rendered: tuple[Path, Path]
     assert seen["copied_focused"] == f"{ARTEFACTS[0]}:3"
 
 
+@pytest.mark.starts_process
 def test_a_reload_with_a_turn_added_keeps_the_readers_place(long_session: tuple[Path, Path]) -> None:
     """P1, P2, P3, P5: the reader clicks turn 03's number in the timeline, which leaves #t03 in the
     address, opens turn 05 and scrolls on with the wheel, which marks the turn at the top of the
@@ -1163,6 +1169,7 @@ def test_a_reload_with_a_turn_added_keeps_the_readers_place(long_session: tuple[
     assert arrived["anchor"] == "t03" and abs(arrived["into"]) <= 7 and "t03" in arrived["open"], f"P2: {arrived}"
 
 
+@pytest.mark.starts_process
 def test_a_reader_caught_up_follows_a_new_turn_and_one_reading_back_stays(
     long_session: tuple[Path, Path], chatted: Path
 ) -> None:
@@ -1185,6 +1192,7 @@ def test_a_reader_caught_up_follows_a_new_turn_and_one_reading_back_stays(
     assert newest["control"]["fresh"] is False, newest
 
 
+@pytest.mark.starts_process
 def test_t_and_a_turns_number_go_to_that_turn(long_session: tuple[Path, Path]) -> None:
     """P6 on a page of twelve turns: t12 and t05 go at once, t9 too since no number extends 9, t1
     waits, as 10 to 12 extend it, until Enter goes to turn 01; t00 names no turn and goes nowhere.
@@ -1208,6 +1216,7 @@ def test_t_and_a_turns_number_go_to_that_turn(long_session: tuple[Path, Path]) -
     assert short["column"]["top"] <= short["row"]["top"] and short["row"]["bottom"] <= short["column"]["bottom"], short
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", (WIDTHS[0], WIDTHS[-1]))
 def test_a_prompt_shows_its_size_at_a_wide_window_and_in_the_hub_sidebar(rendered: tuple[Path, Path], width: int) -> None:
     """session-page-keys-and-sizes: each prompt shows its size in bytes, in a wide window and at the hub sidebar's width."""
@@ -1216,6 +1225,7 @@ def test_a_prompt_shows_its_size_at_a_wide_window_and_in_the_hub_sidebar(rendere
     assert sizes and all(not glyph and re.fullmatch(r"\d+(\.\d)? [kM]?B", s) for glyph, s in sizes), sizes
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", WIDTHS)
 def test_the_panes_hold_at_every_width(long_session: tuple[Path, Path], width: int) -> None:
     """P3, P7 and what-waits-on-you-rethought's layout, at each width the hub shows the page at: the
@@ -1257,6 +1267,7 @@ def test_the_panes_hold_at_every_width(long_session: tuple[Path, Path], width: i
         assert first["tasks"]["shown"] and first["column"]["shown"] and not first["pane"]["shown"], f"the page opens on the tasks: {first}"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", WIDTHS)
 def test_the_row_gone_to_is_in_view_and_its_card_opens_alone_in_a_crowded_column(crowded: Path, width: int) -> None:
     """With fourteen questions waiting, each with a card longer than a screen, ] goes into the tasks
@@ -1268,6 +1279,7 @@ def test_the_row_gone_to_is_in_view_and_its_card_opens_alone_in_a_crowded_column
     assert seen["title"]["top"] >= 0 and seen["title"]["bottom"] <= seen["height"], f"out of view: {seen}"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", WIDTHS)
 @pytest.mark.parametrize("kind", ["record", "chat"])
 def test_a_wide_table_spreads_past_the_text_and_stays_in_its_turn(
@@ -1294,6 +1306,7 @@ FIGURE = "![a figure](figure.svg)\n"
 BLOCKS = {"table": WIDE_TABLE, "code": "```\n" + "a line of code as wide as the pane, and wider " * 8 + "\n```\n", "figure": FIGURE}
 
 
+@pytest.mark.starts_process
 def test_no_table_code_block_or_figure_meets_its_turns_rail(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """Whatever a turn's text is, none of a table, a code block and a figure after it overlaps the turn's
     rail, nor does the rail stand past its turn's end. Turn records and chat turns, each block after no text
@@ -1355,6 +1368,7 @@ def worked(transcript: Path, out: Path) -> Path:
     return out
 
 
+@pytest.mark.starts_process
 def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """show-a-turns-tool-calls-on-demand: closed, the page shows no log and has loaded none of it. l
     opens the newest turn's calls in order, one line each, and the log follows j and k. A Bash call
@@ -1395,6 +1409,7 @@ def png(width: int, height: int) -> bytes:
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", (1400, 530))
 def test_an_image_the_model_saw_shows_small_in_the_log_and_opens_whole(
     rendered: tuple[Path, Path], transcript: Path, tmp_path: Path, width: int
@@ -1415,6 +1430,7 @@ def test_an_image_the_model_saw_shows_small_in_the_log_and_opens_whole(
     assert seen["opened"] == [1600, 1000]
 
 
+@pytest.mark.starts_process
 def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """With no turn picked, the open log shows the turn under way's calls, a running one's time
     still moving, and a call the live hook adds shows without a reload. A picked turn shows its own; k on the newest
@@ -1443,6 +1459,7 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     assert not seen["ended"]["which"].startswith("live") and not seen["box_after"]
 
 
+@pytest.mark.starts_process
 def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Path, Path], transcript: Path) -> None:
     """An idle page costs next to no CPU: nothing on it moves.
     A step the plan has under way is a still ring, which wears its halo once a turn is under way."""
@@ -1457,6 +1474,7 @@ def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Pa
     assert seen["marked"] == 0, "it wears its halo once a turn is under way, which a page coming into view sees at once, and still nothing moves"
 
 
+@pytest.mark.starts_process
 def test_the_log_takes_the_keys_to_walk_open_and_close_its_steps(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
     """Tab hands the keys to the open log: j and k walk its steps, o opens the one they are on, O
     opens or closes them all, g g and G go to the first and last; Tab hands them back, O still opens or closes the
@@ -1481,6 +1499,7 @@ def test_the_log_takes_the_keys_to_walk_open_and_close_its_steps(rendered: tuple
 
 
 
+@pytest.mark.starts_process
 def test_the_keys_stage_each_kind_of_item_and_the_review_shows_the_batch(waiting_page: Path) -> None:
     """work-through-what-waits-one-item-at-a-time#P2, #P4 and #P5, in the tasks of
     what-waits-on-you-rethought, on a page no hub frames: ] goes into the tasks, a letter picks and
@@ -1513,6 +1532,7 @@ def test_the_keys_stage_each_kind_of_item_and_the_review_shows_the_batch(waiting
     assert reviewed["review"] == batch, reviewed
 
 
+@pytest.mark.starts_process
 def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_sent_off_the_tasks(waiting_page: Path) -> None:
     """#P2 and #P3 at the page's seam with the hub tab: what the hub kept is staged on load, a note on
     an item this render no longer shows among it; nothing goes before the review's Enter, which shows
@@ -1535,6 +1555,7 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     assert after["inBand"] and after["scroll"] == 0, after
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", [1400, 700, 530])
 def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_says_so_to_the_hub(waiting_page: Path, tmp_path: Path, width: int) -> None:
     """what-a-new-session-is-told-of-earlier-ones: `e` or a click opens it, j and k walk it, Enter opens a session's page,
@@ -1566,6 +1587,7 @@ def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_s
     assert seen["typed"] == "so e", "the reload took the keyboard from the hub's box"
 
 
+@pytest.mark.starts_process
 def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_to_them(waiting_page: Path, tmp_path: Path) -> None:
     """answered-questions-stay-browsable: the send moves Q1 to the answered items, with what was sent, before any
     render; ] past the last item that waits unfolds them and goes on; Enter opens the whole card, the pick marked,
@@ -1588,6 +1610,7 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
     assert (waits["card"], waits["readOnly"]) == (led["card"], led["readOnly"]) == ("a2", False), (waits, led)
 
 
+@pytest.mark.starts_process
 def test_a_change_in_another_browser_leaves_the_keys_on_the_answered_row_they_were_on(waiting_page: Path) -> None:
     """The next letter would otherwise stage an answer on an item that waits, which the reader was not on."""
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "seen": [], "sent": {}}), send=True,
@@ -1596,6 +1619,7 @@ def test_a_change_in_another_browser_leaves_the_keys_on_the_answered_row_they_we
     assert seen["told_after"]["at"] == "Q1" and seen["told_after"]["atPast"], seen["told_after"]
 
 
+@pytest.mark.starts_process
 def test_w_sends_wait_what_for_a_question_a_to_do_and_an_artefact(waiting_page: Path) -> None:
     """session-page-wait-what-key#P1 at the page's seam with the hub tab: w stages `wait what` on the item in focus, in
     place of a pick or a seen mark, which in turn take it back; a second w takes it back too, and so does u. The open
@@ -1617,6 +1641,7 @@ def test_w_sends_wait_what_for_a_question_a_to_do_and_an_artefact(waiting_page: 
     assert seen["past"][0]["listed"] == [], "an item the user wants said again was answered nowhere"
 
 
+@pytest.mark.starts_process
 def test_a_change_staged_in_another_browser_shows_without_a_reload_and_leaves_a_note_being_typed(waiting_page: Path) -> None:
     """Told that another browser changed the staging, the page shows what the hub now holds. A note being typed stays as
     typed, its new lines too, the other browser's pick on that item taken beside it; and a staging the hub dropped empties the tasks."""
@@ -1631,6 +1656,7 @@ def test_a_change_staged_in_another_browser_shows_without_a_reload_and_leaves_a_
     assert (seen["emptied"]["staged"], seen["emptied"]["badge"]) == ([], ""), seen["emptied"]
 
 
+@pytest.mark.starts_process
 def test_a_sent_item_comes_back_once_a_turn_ended_after_its_send(waiting_page: Path) -> None:
     """A sent item stays off the tasks until a turn that ended after the send is on the page, which
     says whether it settled: Q1, sent before record 01 ended, waits again; A1, sent after, stays off."""
@@ -1642,6 +1668,7 @@ def test_a_sent_item_comes_back_once_a_turn_ended_after_its_send(waiting_page: P
     assert loaded["shown"] == ["Q1", "agent/show/lint/texts.html", "agent/show/lint/diff.html"], loaded
 
 
+@pytest.mark.starts_process
 def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_tasks_say_a_turn_runs(waiting_page: Path) -> None:
     """what-waits-on-you-rethought: no key reaches anything on a phone, so an artefact opens by a tap
     on its row and a turn's tool calls by its button; the page opens on the tasks, which say a turn
@@ -1654,6 +1681,7 @@ def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_tas
     assert seen["log"].startswith("turn 01"), seen
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", (2000, *WIDTHS))
 def test_a_cards_wide_table_stays_inside_the_card(wide_card_page: Path, width: int) -> None:
     """A to-do whose recap holds a table wider than the card widens the card to the window's width,
@@ -1674,6 +1702,7 @@ def test_a_cards_wide_table_stays_inside_the_card(wide_card_page: Path, width: i
     assert plain["shown"] == "q1" and abs(plain["right"] - plain["left"] - (seen["width"] if seen["width"] <= 704 else min(56 * 16, seen["width"] - 2 * 16))) < 2, f"a card without a table grew: {seen}"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", WIDTHS)
 def test_a_questions_options_read_at_every_width(waiting_page: Path, width: int) -> None:
     """On a phone an option's leads to, gives and costs, each named, stack under its words, which keep

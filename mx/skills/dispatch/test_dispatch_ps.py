@@ -146,6 +146,7 @@ class Runner(subprocess.Popen):
 # --- the host's side: dispatch-ps --------------------------------------------
 
 
+@pytest.mark.starts_process
 def test_a_finished_run_reports_its_status_line_less_the_session(tmp_path: Path, tmux: dict[str, str]):
     d = scratch(tmp_path, "agents", "master")
     run = spawned(d, "hypofuzz-default", at=int(time.time()) - 3600)
@@ -163,6 +164,7 @@ def test_a_finished_run_reports_its_status_line_less_the_session(tmp_path: Path,
     assert pane == "n", "nothing was started on this check's tmux server"
 
 
+@pytest.mark.starts_process
 def test_a_run_without_status_or_runner_is_gone(tmp_path: Path, tmux: dict[str, str]):
     spawned(scratch(tmp_path, "agents", "master"), "greenlet-setting")
 
@@ -171,6 +173,7 @@ def test_a_run_without_status_or_runner_is_gone(tmp_path: Path, tmux: dict[str, 
     assert "runner dead" in row[7]
 
 
+@pytest.mark.starts_process
 def test_a_live_runner_reports_its_worklogs_last_line(tmp_path: Path, tmux: dict[str, str]):
     d = scratch(tmp_path, "agents", "master")
     run = spawned(d, "attach-and-peek")
@@ -185,6 +188,7 @@ def test_a_live_runner_reports_its_worklogs_last_line(tmp_path: Path, tmux: dict
     assert row[7] == "review round 2: make test 45 passed", "the worklog's last line, without the probe's `log:`"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("worklog", "said"), [("", "(nothing written yet)"), (None, "(no worklog)")])
 def test_an_empty_worklog_reads_apart_from_an_absent_one(tmp_path: Path, tmux: dict[str, str], worklog, said):
     """P4: beside an idle time of hours, a worker that has said nothing is the whole story."""
@@ -202,6 +206,7 @@ def test_an_empty_worklog_reads_apart_from_an_absent_one(tmp_path: Path, tmux: d
     assert row[7] == said
 
 
+@pytest.mark.starts_process
 def test_only_the_newest_run_of_a_ticket_shows(tmp_path: Path, tmux: dict[str, str]):
     """A resumed ticket has several runs in the manifest; the worker is one row, at its latest."""
     d = scratch(tmp_path, "agents", "master")
@@ -215,6 +220,7 @@ def test_only_the_newest_run_of_a_ticket_shows(tmp_path: Path, tmux: dict[str, s
     assert int(row[3]) < 120
 
 
+@pytest.mark.starts_process
 def test_every_scratch_dir_on_the_host_is_read(tmp_path: Path, tmux: dict[str, str]):
     spawned(scratch(tmp_path, "agents", "master"), "hypofuzz-default")
     spawned(scratch(tmp_path, "jarvis", "discord-threads"), "thread-registry")
@@ -225,11 +231,13 @@ def test_every_scratch_dir_on_the_host_is_read(tmp_path: Path, tmux: dict[str, s
         ["jarvis/discord-threads", "thread-registry"]]
 
 
+@pytest.mark.starts_process
 def test_a_scratch_dir_that_never_spawned_gives_no_row(tmp_path: Path, tmux: dict[str, str]):
     scratch(tmp_path, "agents", "master")
     assert rows(tmp_path, tmux) == []
 
 
+@pytest.mark.starts_process
 def test_a_scratch_dir_staged_per_feature_is_still_read(tmp_path: Path, tmux: dict[str, str]):
     """Before v1.0 a scratch dir was per feature and its worktrees carried the feature's name."""
     d = tmp_path / "agents-testing-workflow"
@@ -245,6 +253,7 @@ def test_a_scratch_dir_staged_per_feature_is_still_read(tmp_path: Path, tmux: di
     assert row[:3] == ["agents/testing-workflow", "01-hypofuzz-default", "exited"]
 
 
+@pytest.mark.starts_process
 def test_a_probe_that_fails_over_a_manifest_is_a_row_not_an_empty_scratch_dir(tmp_path: Path, tmux: dict[str, str]):
     """A half-staged scratch dir holds runs its probe cannot read; left out, the table would read short."""
     d = scratch(tmp_path, "agents", "master")
@@ -256,6 +265,7 @@ def test_a_probe_that_fails_over_a_manifest_is_a_row_not_an_empty_scratch_dir(tm
     assert "exit 3" in row[7]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_live_session_is_a_pane_to_attach_to(tmp_path: Path, tmux: dict[str, str]):
     d = scratch(tmp_path, "agents", "master")
@@ -321,6 +331,7 @@ def elsewhere(slug: str, base: str = "agents/master", detail: str = "on the othe
     return f"{base}\t{slug}\trunning\t60\t5\tdispatch-{repo}-{slug}\ty\t{detail}", 0
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_hosts_are_the_registers_and_the_repos_runs_from_anywhere_in_it(home: Path, tmux: dict[str, str]):
     """The register names one host, the repo's runs another, and ps is run from a subdirectory on a
@@ -337,6 +348,7 @@ def test_the_hosts_are_the_registers_and_the_repos_runs_from_anywhere_in_it(home
     assert "far-away" in out.stdout, "the host the repo's runs name"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_peek_prints_the_last_lines_of_the_workers_pane(home: Path, tmux: dict[str, str]):
     session(tmux, "dispatch-agents-hypofuzz-default", "seq 1 40; tmux wait-for -S printed; sleep 30")
@@ -357,6 +369,7 @@ cd "$REMOTE_HOME" && HOME=$REMOTE_HOME exec "$REMOTE_SHELL" -c "$*"
 """
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("shell", ["bash", "zsh"])
 def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
@@ -397,6 +410,7 @@ def test_a_remote_login_shell_hands_every_word_to_the_command_as_sent(
     assert (here / "attached").read_text().strip() == "attach -t =dispatch-agents-hypofuzz-default:"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_attach_to_a_local_worker_is_tmux_outside_any_session(home: Path, tmux: dict[str, str]):
     """Inside the caller's own tmux, a plain attach refuses to nest; TMUX unset, it nests."""
@@ -415,6 +429,7 @@ def test_attach_to_a_local_worker_is_tmux_outside_any_session(home: Path, tmux: 
     assert "prefix twice" in out.stderr
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_ctrl_c_in_a_pane_ends_the_run_the_way_stop_does(tmp_path: Path, tmux: dict[str, str]):
     """P5, what attach invites: a Ctrl-C leaves the status line a resume needs, rather than killing
@@ -604,6 +619,7 @@ def aged(root: Path, repo: str, slug: str, seconds: int, clock: Clock) -> Path:
     return d
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_following_draws_what_ps_prints(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3, across what a host's rows are read from: a worklog line, a runner
@@ -642,6 +658,7 @@ def test_following_draws_what_ps_prints(tmp_path: Path, follow, clock: Clock):
         worker.kill()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_silent_host_holds_up_no_other_and_comes_back_on_one_more_login(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P1 and P2: a change reaches the table over the one login; while a host is
@@ -678,6 +695,7 @@ def test_a_silent_host_holds_up_no_other_and_comes_back_on_one_more_login(tmp_pa
     assert f.logins("agent@stuck") == 2
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_host_that_is_off_is_asked_less_and_less_often(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P1: a host that stays off costs a login per backoff, which doubles: 2,
@@ -708,6 +726,7 @@ def test_the_machines_clock_ends_a_wait_at_its_deadline_or_once_it_is_stopped(mo
     assert clock.wait_until(1060, stop) is True
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_host_silent_from_the_start_holds_up_no_other(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P2 before the first frame: the hosts that answered are drawn at once, the
@@ -726,6 +745,7 @@ def test_a_host_silent_from_the_start_holds_up_no_other(tmp_path: Path, follow, 
     assert "unreachable" in f.shows(lambda t: "unreachable" in t)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow, clock: Clock):
     """Its loops on the hosts end with it, rather than scanning on for nobody."""
@@ -740,6 +760,7 @@ def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow, clock: 
     assert until(lambda: not f.left(), within=10), f.left()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_host_the_register_comes_to_publish_is_followed(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps-follow P3: ps asks for the hosts on every run, and a follow asks again every half
@@ -756,6 +777,7 @@ def test_a_host_the_register_comes_to_publish_is_followed(tmp_path: Path, follow
     assert drawn == printed
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_register_that_comes_to_fail_is_a_row_and_writes_nothing_over_the_table(tmp_path: Path, follow, clock: Clock):
     """dispatch-ps P2 in a follow: the hosts it had stay, and what the register says of its failure
@@ -770,6 +792,7 @@ def test_a_register_that_comes_to_fail_is_a_row_and_writes_nothing_over_the_tabl
     assert "hosts: half a register" not in f.out
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_table_taller_than_the_screen_keeps_its_header_and_tally(tmp_path: Path, follow, clock: Clock):
     """Printed whole, it would scroll on every draw. LINES is the height with no terminal."""
