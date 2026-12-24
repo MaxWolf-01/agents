@@ -59,7 +59,7 @@ from base_harness import Session as Recorded, entries_from_the_start, live_sessi
 from live_hook import locked  # noqa: E402
 from narrator import cards_of  # noqa: E402
 from session_page import (  # noqa: E402
-    EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, left_alone, local_commands, message_text, numbered,
+    EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, left_alone, local_commands, located, message_text, numbered,
     pages_directory, predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, write_page,
 )
 from session_plan import read_plan  # noqa: E402
@@ -81,7 +81,8 @@ OFF = "MX_EARLIER_SESSIONS"
 
 # A base harness's own commands, which open no matter.
 OWN = re.compile(r"/(clear|model|effort|doctor|plugin|config|login|status|resume|rename|compact|context|usage|fast|mcp|hooks|permissions|reload-\w+|exit|cost)(?![\w-])")
-HANDED = re.compile(r"\\[nt]session: ([0-9a-f]{8}-[0-9a-f-]{27})\\n")  # a handoff's frontmatter, as a transcript's JSON holds it
+# A handoff's frontmatter, as a transcript's JSON holds it: printed, or read with each line's number before it.
+HANDED = re.compile(r"(?:\\[nt]|\d: )session: ([0-9a-f]{8}-[0-9a-f-]{27})\\n")
 
 OTHERWISE = """- "near": the same area, tool or project, but another matter.
 - "no": unrelated.
@@ -245,7 +246,7 @@ def line_before(directory: Path) -> set[str]:
     before: set[str] = set()
     while (named := predecessor(directory)) and named not in before:
         before.add(named)
-        directory = directory.parent / named
+        directory = located(directory, named) or directory
     return before
 
 

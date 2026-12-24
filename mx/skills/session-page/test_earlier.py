@@ -263,8 +263,9 @@ def test_an_id_that_is_no_sessions_names_none(held, models, opened) -> None:
     assert listed(opened("the pump's container 3f2b9c1e-0000-4000-8000-000000000000 rattles again")) == [PUMP]
 
 
-@pytest.mark.parametrize("how", ["picked up", "---\nsession: {}\npurpose: fork\n---\n\n# Pump\n", "1\t---\n2\tsession: {}\n3\tpurpose: fork\n"],
-                         ids=["picked up", "printed", "read with line numbers"])
+@pytest.mark.parametrize("how", ["picked up", "---\nsession: {}\npurpose: fork\n---\n\n# Pump\n", "1\t---\n2\tsession: {}\n3\tpurpose: fork\n",
+                                 "1: ---\n2: session: {}\n3: purpose: fork\n"],
+                         ids=["picked up", "printed", "read in Claude Code", "read in Antigravity"])
 def test_the_session_whose_handoff_this_one_came_from_is_not_listed(how: str, held, models, opened, registry: Path) -> None:
     """`pickup.py` links a continuation's page to its writer's; a fork's handoff links nothing, and is known by what the agent read."""
     held(PUMP, "the pump rattles", title="Quiet pump")
@@ -278,6 +279,35 @@ def test_the_session_whose_handoff_this_one_came_from_is_not_listed(how: str, he
         with transcript_of(registry.parent, NEW).open("a") as f:
             f.write(json.dumps(read) + "\n")
     assert listed(opened.again(directory)) == [LAMP]
+
+
+def test_a_session_before_the_one_before_is_not_listed_whichever_base_harness_it_ran_on(held, models, opened, project: Path, tmp_path: Path) -> None:
+    held(LAMP, "the pump by the lamp", title="Lamp")
+    held(HOOVER, "the pump rattles", title="Quiet pump")
+    agy_session(tmp_path, PUMP, "the pump, continued", project)
+    between = session_page.pages_directory(tmp_path / "state" / "mx", PUMP)
+    between.mkdir(parents=True)
+    (between / "index.html").touch()
+    (between / "previous").write_text(HOOVER)
+    models(pump=80)
+    directory = held(NEW, "Continue from agent/handoffs/pump.md", records=(record("On it"),), title="New", ago=timedelta())
+    (directory / "previous").write_text(PUMP)
+    assert listed(opened.again(directory)) == [LAMP]
+
+
+def test_an_antigravity_session_has_its_list_too(held, models, project: Path, tmp_path: Path, monkeypatch) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump")
+    agy_session(tmp_path, NEW, MESSAGE, project)
+    [transcript] = (tmp_path / ".gemini").rglob("transcript_full.jsonl")
+    directory = session_page.pages_directory(tmp_path / "state" / "mx", NEW)
+    (directory / "turns").mkdir(parents=True)
+    (directory / "agent-repo").write_text(f"{project / 'agent'}\n")
+    (directory / "turns" / "01.md").write_text(record("Listening"))
+    prompts = models(quiet=80)
+    monkeypatch.setattr(sys, "argv", ["earlier.py", str(directory), str(transcript)])
+    earlier.main()
+    assert listed((directory / "index.html").read_text()) == [PUMP]
+    assert MESSAGE in prompts[-1][1] and "Listening" in prompts[-1][1]
 
 
 def test_a_session_gets_one_look(held, models, opened, registry: Path) -> None:
