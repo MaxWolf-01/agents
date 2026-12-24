@@ -1592,9 +1592,9 @@ def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
 
 
 def test_a_retire_names_up_to_three_trees_in_its_subject_and_counts_more() -> None:
-    assert tr.retire_message(["csv-import", "map-columns", "one-flow"]) == "retire csv-import, map-columns, one-flow: finished"
-    assert tr.retire_message(["csv-import", "map-columns", "one-flow", "saved-views"]) == (
-        "retire 4 finished trees\n\ncsv-import\nmap-columns\none-flow\nsaved-views")
+    assert tr.retire_message(["csv-import", "map-columns", "one-flow"]) == ["-m", "retire csv-import, map-columns, one-flow: finished"]
+    assert tr.retire_message(["csv-import", "map-columns", "one-flow", "saved-views"]) == [
+        "-m", "retire 4 finished trees", "-m", "csv-import\nmap-columns\none-flow\nsaved-views"]
 
 
 def test_dropping_takes_a_ticket_nothing_shipped_out_and_leaves_no_edge_onto_it(tickets: Path, repo: Path) -> None:

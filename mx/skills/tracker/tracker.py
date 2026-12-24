@@ -1515,7 +1515,7 @@ def retire(dry_run: bool = False) -> int:
             run(top, "rmdir", str(directory.relative_to(top)))
     # an edge onto a retired ticket stays, read from its history as done (Tracker.retired)
     if away.tracked:  # a commit with no path would take whatever else is staged
-        run(top, "git", "commit", "-q", "-m", retire_message(list(trees)), "--", *[str(path.relative_to(top)) for path in away.tracked])
+        run(top, "git", "commit", "-q", *retire_message(list(trees)), "--", *[str(path.relative_to(top)) for path in away.tracked])
     print(f"retired {', '.join(trees)}, {len(retiring)} ticket{'s' * (len(retiring) > 1)} in all")
     return 0
 
@@ -1537,12 +1537,12 @@ def sorted_out(leaving: Iterable[Path], known: Collection[Path]) -> Leaving:
     return away
 
 
-def retire_message(trees: Sequence[str]) -> str:
-    """What the retire's commit says: a subject names a few trees; past that it counts
+def retire_message(trees: Sequence[str]) -> list[str]:
+    """What the retire's commit says, as git takes it: a subject names a few trees; past that it counts
     them, and the body names each."""
     if len(trees) <= 3:
-        return f"retire {', '.join(trees)}: finished"
-    return f"retire {len(trees)} finished trees\n\n" + "\n".join(trees)
+        return ["-m", f"retire {', '.join(trees)}: finished"]
+    return ["-m", f"retire {len(trees)} finished trees", "-m", "\n".join(trees)]
 
 
 def files_beside(root: Path) -> set[Path]:
