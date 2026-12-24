@@ -108,10 +108,18 @@ def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     return Pane()
 
 
+@pytest.fixture(scope="module")
+def process() -> Iterator[subprocess.Popen]:
+    """A process in the pane %7."""
+    started = subprocess.Popen(["sleep", "infinity"], env=os.environ | {"TMUX_PANE": "%7"})
+    yield started
+    started.kill()
+    started.wait()
+
+
 @pytest.fixture
-def session(pane: Pane) -> Iterator[Callable[[str], None]]:
+def session(pane: Pane, process: subprocess.Popen) -> Callable[[str], None]:
     """Puts the state it is given in the registry of the pane's session, idle until then."""
-    process = subprocess.Popen(["sleep", "60"], env=os.environ | {"TMUX_PANE": "%7"})
     [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
     registry.mkdir(parents=True)
 
@@ -119,9 +127,7 @@ def session(pane: Pane) -> Iterator[Callable[[str], None]]:
         (registry / f"{process.pid}.json").write_text(json.dumps(
             {"session": "s", "began": base_harness.began(process.pid), "state": state, "interactive": True, "changed": 1, "updated": 1}))
     does("idle")
-    yield does
-    process.kill()
-    process.wait()
+    return does
 
 
 @pytest.fixture

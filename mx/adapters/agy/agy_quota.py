@@ -20,8 +20,13 @@ def plans(week_of: Callable[[str], dict | None]) -> list[Plan]:
     on."""
     if not (agy_directory() / "brain").is_dir():  # agy's first conversation makes it; the directory itself holds settings an install writes
         return []
+    return plans_said(reported)
+
+
+def plans_said(says: Callable[[], str]) -> list[Plan]:
+    """The plans in what agy says of its use, each carrying why where it says none."""
     try:
-        groups = reported()
+        groups = groups_of(says())
         return [plan(name, groups.get(name, [])) for name in dict.fromkeys([*MODEL_GROUPS, *groups])]
     except Unread as e:
         why = str(e)
@@ -35,8 +40,8 @@ def plan_of(account: str) -> str:
     return "gemini"
 
 
-def reported() -> dict[str, list[dict]]:
-    """The limits agy reports, by the group of models they hold for."""
+def reported() -> str:
+    """What agy says of its use."""
     if not shutil.which("agy"):
         raise Unread("agy is not on PATH")
     try:
@@ -45,7 +50,12 @@ def reported() -> dict[str, list[dict]]:
         raise Unread(f"`agy usage` did not answer within {USAGE_WITHIN} s") from None
     if done.returncode:
         raise Unread((done.stderr.strip().splitlines() or [f"`agy usage` failed (exit {done.returncode})"])[-1])
-    answer = json.loads(done.stdout)
+    return done.stdout
+
+
+def groups_of(said: str) -> dict[str, list[dict]]:
+    """The limits agy says it has, by the group of models they hold for."""
+    answer = json.loads(said)
     if answer["status"] != "SUCCESS":
         raise Unread(f"`agy usage` answered {answer['status']}")
     groups: dict[str, list[dict]] = {}

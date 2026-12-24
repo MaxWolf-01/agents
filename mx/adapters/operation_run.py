@@ -42,7 +42,6 @@ class Launch:
     env: dict[str, str | None] = field(default_factory=dict)  # what differs from the caller's; None unsets
     cwd: Path | None = None  # the caller's unless named
     message: Callable[[str], str] | None = None  # the prompt as stdin has to carry it; the caller's stdin as it is unless named
-    events: bool = False  # it prints the events `model-runs` reads, so its output is not put through read_run
 
 
 @dataclass(frozen=True)
@@ -52,6 +51,7 @@ class Reading:
     exit: int = 0  # the status of a run the base harness ended with 0
     says: tuple[str, ...] = ()  # what the caller is told
     logged: dict = field(default_factory=dict)  # merged into the run's log line
+    events: str | None = None  # what it printed as the stream-json events `model-runs` reads; as it was unless given
 
 
 def launch(ask: Ask) -> Launch:
@@ -70,9 +70,9 @@ def launch(ask: Ask) -> Launch:
     return made
 
 
-def read_run(model: str, output: Path) -> Reading:
-    """What a run of `model` printed, its events rewritten in `output` as the stream-json events `model-runs` reads."""
-    return running(model).read_run(output)
+def read_run(model: str, stdout: str) -> Reading:
+    """What a run of `model` printed."""
+    return running(model).read_run(stdout)
 
 
 def bare_flags() -> list[str]:

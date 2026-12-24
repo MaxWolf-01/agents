@@ -35,7 +35,10 @@ def launch(ask: Ask) -> Launch:
     env: dict[str, str | None] = {}
     cwd = None
     if ways != ["permissions"]:
-        own_directory(ask) if "bare" in ask else gated_directory(ask)
+        if "bare" in ask:
+            own_directory(ask)
+        else:
+            flags += ["--settings", json.dumps(gated_directory(ask))]
         flags += ["--agent", "run", "--disable-slash-commands"]
         env, cwd = {"HOME": str(ask.scratch / "home")}, ask.scratch / "work"
     return Launch(["agy", *flags, "--input-format", "stream-json", "--output-format", "stream-json"], env, cwd,
@@ -57,8 +60,11 @@ def own_directory(ask: Ask, prompt: str = "", tools: str = "") -> None:
         f"---\nname: run\ndescription: One run.\nexcludeDefaultComponents: true\ntools: [{tools}]\n---\n{prompt or ask.get('system-prompt')}\n")
 
 
-def gated_directory(ask: Ask) -> None:
-    """agy goes on without a hook that crashes or times out, so the hook's own command answers for a gate that gave no
+def gated_directory(ask: Ask) -> dict:
+    """The settings the run needs beside its directory: agy asks about a write under a hidden directory outside /tmp, and
+    a hook's allow does not lift that (https://github.com/google-antigravity/antigravity-cli/issues/2338), so a rule does.
+    It stands in for the user's allow rules, while their ask and deny rules hold.
+    agy goes on without a hook that crashes or times out, so the hook's own command answers for a gate that gave no
     answer."""
     writes = Path(ask.get("writes"))
     if not writes.is_dir():
@@ -81,16 +87,17 @@ Give one command per call, with no pipe, chain, redirection or `cd`. Each runs i
     config.mkdir()
     (config / "hooks.json").write_text(json.dumps({"gate": {"PreToolUse": [
         {"matcher": "*", "hooks": [{"type": "command", "timeout": 30, "command": f"{gate} || echo {failed}"}]}]}}))
+    return {"permissions": {"allow": [f"write_file({writes})"]}}
 
 
 # ---- what it printed ----------------------------------------------------------
 
 
-def read_run(output: Path) -> Reading:
+def read_run(stdout: str) -> Reading:
     """agy exits 0 on runs that gave no whole answer, so the status is read off its result. Text that is no event stays
     where no result came. Tokens and turns are summed over this run's steps: on a resumed conversation agy's result
     holds the conversation's running totals."""
-    lines = [event(line) for line in output.read_text(errors="replace").removesuffix("\n").split("\n")]
+    lines = [event(line) for line in stdout.removesuffix("\n").split("\n")]
     events = [line for line in lines if isinstance(line, dict)]
     init = next((e for e in events if e["event"] == "init"), {})
     result = next((e["result"] for e in reversed(events) if e["event"] == "result"), None)
@@ -110,9 +117,9 @@ def read_run(output: Path) -> Reading:
         said.append({"type": "result", "subtype": end, "is_error": end != "success", "session_id": result.get("conversation_id") or None,
                      "num_turns": len(calls), "result": result.get("response"), "error": result.get("error"), "usage": tokens(calls)})
     text = [line for line in lines if isinstance(line, str)] if result is None else []
-    output.write_text("".join(f"{line}\n" for line in [*text, *(json.dumps(e, separators=(",", ":")) for e in said)]))
     named = {name: found for name, found in (("denied", denied), ("blocked", blocked)) if found}
-    return Reading(1 if end != "success" else 4 if denied else 0, tuple(says), named | {"tokens": {"cache_write": None}})
+    return Reading(1 if end != "success" else 4 if denied else 0, tuple(says), named | {"tokens": {"cache_write": None}},
+                   "".join(f"{line}\n" for line in [*text, *(json.dumps(e, separators=(",", ":")) for e in said)]))
 
 
 def event(line: str) -> dict | str:

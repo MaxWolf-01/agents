@@ -25,6 +25,12 @@ class Install:
     """Directories of skills, each skill linked into the profile."""
 
     def run(self) -> dict[str, str]:
+        home = self.place()
+        update_every_plugin(home, json.loads((home / "settings.json").read_text()))
+        return {home.name: installed(home)[MX]}
+
+    def place(self) -> Path:
+        """Put everything but the plugins into the profile, and give its home."""
         also, skills = ([path.expanduser().absolute() for path in given] for given in (self.also, self.skills))
         if missing := [path for path in also if not path.is_file()] + [path for path in skills if not path.is_dir()]:
             raise Failed(f"{', '.join(map(tilde, missing))}: not there")
@@ -34,8 +40,7 @@ class Install:
         import_into(home / "CLAUDE.md", [source / "CLAUDE.md", *also])
         for skill in (skill for directory in skills for skill in sorted(directory.glob("*/"))):
             link(home / "skills" / skill.name, skill)
-        update_every_plugin(home, json.loads((source / "settings.json").read_text()))
-        return {home.name: installed(home)[MX]}
+        return home
 
 
 def default() -> Path:
@@ -54,9 +59,12 @@ def import_into(at: Path, files: list[Path]) -> None:
     if at.is_symlink():
         say(f"{tilde(at)} no longer links to {tilde(at.readlink())}")
         at.unlink()
-    lines = at.read_text().splitlines() if at.is_file() else []
-    wanted = [f"@{tilde(file)}" for file in files]
-    write(at, "".join(f"{line}\n" for line in [*lines, *(line for line in wanted if line not in lines)]))
+    write(at, with_imports(at.read_text() if at.is_file() else "", [tilde(file) for file in files]))
+
+
+def with_imports(text: str, files: list[str]) -> str:
+    lines = text.splitlines()
+    return "".join(f"{line}\n" for line in [*lines, *(line for line in map("@{}".format, files) if line not in lines)])
 
 
 def claude(home: Path, *arguments: str, read: bool = False) -> str:
@@ -80,15 +88,18 @@ def update_plugin(home: Path) -> str:
     return installed(home)[MX]
 
 
-def update_every_plugin(home: Path, settings: dict) -> None:
-    """The plugins the settings enable, and any other the profile has. One that fails keeps no other from its update."""
+def plugin_steps(settings: dict, has: set[str]) -> list[tuple[str, ...]]:
+    """The `claude plugin` commands that bring the plugins the settings enable, and any other the profile `has`, up to date."""
     sources = [market["source"] for market in settings["extraKnownMarketplaces"].values()]
-    steps = [("marketplace", "add", source.get("repo") or source["url"]) for source in sources] + [("marketplace", "update")]
-    has = installed(home)
     enabled = {plugin for plugin, on in settings["enabledPlugins"].items() if on}
-    steps += [("update" if plugin in has else "install", plugin) for plugin in sorted(enabled | has.keys())]
+    return [*(("marketplace", "add", source.get("repo") or source["url"]) for source in sources), ("marketplace", "update"),
+            *(("update" if plugin in has else "install", plugin) for plugin in sorted(enabled | has))]
+
+
+def update_every_plugin(home: Path, settings: dict) -> None:
+    """One plugin that fails keeps no other from its update."""
     failed = []
-    for step in steps:
+    for step in plugin_steps(settings, set(installed(home))):
         try:
             claude(home, *step)
         except Failed as why:

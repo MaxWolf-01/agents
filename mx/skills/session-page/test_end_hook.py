@@ -4,7 +4,7 @@
 # ///
 """The SessionEnd hook's properties. Run: uv run test_end_hook.py
 
-The seam is the hook at its input: the SessionEnd JSON in, run the way Claude Code runs it, over
+The seam is `end_session`, on the SessionEnd JSON and what starts the commit, and `commit_records`, over
 the worked example's session directory, which names a throwaway agent repo that ignores
 `sessions/` as the real one does. The oracle is agent/tickets/session-records-tracked.md, its P1
 and P2 and its Decisions, agent/tickets/session-records-outside-the-checkout.md, and
@@ -29,6 +29,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 
 import end_hook
+import session_log
 from session_checks import project_of
 from session_page import FORKED_FROM, PAGE, agent_repo_of
 
@@ -40,17 +41,26 @@ def git(where: Path, *args: str) -> str:
                           check=True, capture_output=True, text=True).stdout
 
 
-@pytest.fixture
-def agent(worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The worked example's agent repo, ignoring `sessions/`, with a commit, a ticket file staged by
-    another session, and the session's rendered page beside its records."""
-    repo = agent_repo_of(worked_example)
+@pytest.fixture(scope="session")
+def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A git directory whose one commit ignores `sessions/`, and whose index holds a ticket file staged by another session."""
+    repo = tmp_path_factory.mktemp("agent-repo")
     git(repo, "init", "-q")
     (repo / ".gitignore").write_text("sessions/\n")
     git(repo, "add", ".gitignore")
     git(repo, "commit", "-q", "-m", "start")
+    (repo / "tickets").mkdir()
     (repo / "tickets" / "other.md").write_text("# another session's ticket\n")
     git(repo, "add", "tickets/other.md")
+    return repo
+
+
+@pytest.fixture
+def agent(worked_example: Path, monkeypatch: pytest.MonkeyPatch, template: Path) -> Path:
+    """The worked example's agent repo, ignoring `sessions/`, with a commit, a ticket file staged by
+    another session, and the session's rendered page beside its records."""
+    repo = agent_repo_of(worked_example)
+    shutil.copytree(template, repo, dirs_exist_ok=True)
     (worked_example / PAGE).write_text("<html></html>")
     monkeypatch.setenv("GIT_AUTHOR_NAME", "t")
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", "t@t")
@@ -59,21 +69,30 @@ def agent(worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repo
 
 
-@pytest.fixture
-def end(worked_example: Path, monkeypatch: pytest.MonkeyPatch, attended: Path,
-        awaited: Callable[..., None]) -> Callable[[], list[dict]]:
-    """End the session the way Claude Code does, and hand back the log's lines once the detached
-    commit has ended."""
+def ended(directory: Path, **hook: str) -> dict:
+    """The SessionEnd JSON of the session whose directory is `directory`."""
+    return {"session_id": directory.name, "cwd": str(project_of(directory)), "reason": "prompt_input_exit",
+            "transcript_path": "", "hook_event_name": "SessionEnd", **hook}
 
-    def call() -> list[dict]:
-        hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
-                "transcript_path": "", "hook_event_name": "SessionEnd"}
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
-        end_hook.main()
-        awaited(f"{end_hook.__file__} commit")
-        return [json.loads(line) for line in attended.read_text().splitlines()]
+
+@pytest.fixture
+def end(attended: Path) -> Callable[[dict], tuple[list[Path], dict]]:
+    """End the session of the hook JSON given: the directories whose commit it started, and the line it logged."""
+
+    def call(hook: dict) -> tuple[list[Path], dict]:
+        started: list[Path] = []
+        end_hook.end_session(hook, started.append)
+        [line] = [json.loads(line) for line in attended.read_text().splitlines()]
+        return started, line
 
     return call
+
+
+def refusing(repo: Path) -> None:
+    """Have git refuse every commit in `repo` from here on."""
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
 
 
 def committed(repo: Path) -> list[str]:
@@ -86,38 +105,41 @@ def in_status(repo: Path) -> list[str]:
 
 
 def test_a_session_that_ends_commits_its_records_and_nothing_else(
-    agent: Path, worked_example: Path, end: Callable[[], list[dict]],
+    agent: Path, worked_example: Path, attended: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None],
 ) -> None:
-    """P1, through the hook as Claude Code runs it: the commit holds the session's `session.md`,
-    `notes/` and `turns/`, copied into the agent repo as they were, not its derived page, not a stray file
-    lying in the agent repo's copy of its turns and not what another session staged, which stays
-    staged; it names the session in a `Session:` trailer."""
+    """P1, through the hook as Claude Code runs it, the commit in a process of its own: the commit holds the session's `session.md`,
+    `notes/` and `turns/` and the record of the session it forks (session-page-shows-its-fork), copied into the agent
+    repo as they were, not its derived page, not a stray file
+    lying in the agent repo's copy of its turns, not another session's records still in flight and not what another
+    session staged, which stays staged; it names the session in a `Session:` trailer. Nothing else is left in the
+    agent repo's tree (session-records-outside-the-checkout)."""
     stray = agent / "sessions" / worked_example.name / "turns" / "draft.md"
     stray.parent.mkdir(parents=True)
     stray.write_text("a draft written where the records went before\n")
+    (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
+    later = worked_example.parent / "a-later-session" / "turns" / "01.md"
+    later.parent.mkdir(parents=True)
+    later.write_text("in flight\n")
     (worked_example / "notes").mkdir()
     (worked_example / "notes" / "04.md").write_text("- what the turn's record was written from\n")
-    end()
-    assert committed(agent) == sorted(f"sessions/{worked_example.name}/{path}" for path in [*RECORDS, "notes/04.md"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(ended(worked_example))))
+    monkeypatch.setattr(sys, "argv", ["end_hook.py"])
+    end_hook.main()
+    awaited(f"{end_hook.__file__} commit", within=10)
+    started, came = [json.loads(line) for line in attended.read_text().splitlines()]
+    assert (started["why"], started["directory"], started["ended"]) == ("commit started", str(worked_example), "prompt_input_exit")
+    assert came["session_id"] == worked_example.name and came["committed"].startswith("committed ")
+    assert committed(agent) == sorted(f"sessions/{worked_example.name}/{path}" for path in [*RECORDS, "notes/04.md", FORKED_FROM])
     kept = agent / "sessions" / worked_example.name
     assert all((kept / path).read_text() == (worked_example / path).read_text() for path in RECORDS)
     assert not (kept / PAGE).exists()
+    assert [p.name for p in kept.parent.iterdir()] == [worked_example.name]
     assert git(agent, "log", "-1", "--format=%(trailers:key=Session,valueonly)").strip() == worked_example.name
     assert git(agent, "status", "--porcelain").splitlines() == ["A  tickets/other.md"]
 
 
-def test_a_session_that_forks_another_hosts_session_commits_the_record_of_it(
-    agent: Path, worked_example: Path, end: Callable[[], list[dict]],
-) -> None:
-    """session-page-shows-its-fork: the record of the session a session forks reaches history with
-    its other records."""
-    (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
-    end()
-    assert sorted(committed(agent)) == sorted(f"sessions/{worked_example.name}/{path}" for path in [*RECORDS, FORKED_FROM])
-
-
 def test_a_session_commits_its_artefacts_with_its_records_less_what_a_show_directory_ignores(
-    agent: Path, worked_example: Path, end: Callable[[], list[dict]],
+    agent: Path, worked_example: Path,
 ) -> None:
     """A session's own work's artefacts sit under `show/` in its directory and reach history with its
     records; what the agent repo ignores under its own `show/` (a runnable artefact's `out/`, a
@@ -129,41 +151,15 @@ def test_a_session_commits_its_artefacts_with_its_records_less_what_a_show_direc
                        "demo/out/result.txt": "1"}.items():
         (show / path).parent.mkdir(parents=True, exist_ok=True)
         (show / path).write_text(text)
-    end()
+    end_hook.commit_records(worked_example)
     assert sorted(committed(agent)) == sorted(f"sessions/{worked_example.name}/{path}"
                                               for path in [*RECORDS, "show/demo/run", "show/figure.html"])
 
 
-def test_an_artefact_the_resumed_session_deleted_leaves_history_when_it_ends_again(
-    agent: Path, worked_example: Path,
-) -> None:
-    """P2 for artefacts: once committed, one deleted is committed as gone rather than left in status."""
+def test_a_resumed_session_commits_what_changed_when_it_ends_again(agent: Path, worked_example: Path) -> None:
+    """What it wrote, revised, renumbered and deleted since, an artefact of its own among them."""
     (worked_example / "show").mkdir()
     (worked_example / "show" / "figure.html").write_text("<svg/>")
-    end_hook.commit_records(worked_example)
-    (worked_example / "show" / "figure.html").unlink()
-    end_hook.commit_records(worked_example)
-    assert committed(agent) == [f"sessions/{worked_example.name}/show/figure.html"]
-    assert in_status(agent) == []
-
-
-def test_records_in_flight_never_reach_the_checkout_and_reach_its_history_as_the_session_ends(
-    agent: Path, worked_example: Path,
-) -> None:
-    """P2, and session-records-outside-the-checkout, "a running session's records sit outside every
-    checkout ... and they are committed into the agent repo as the session ends": a running
-    session's records, another session's still in flight included, sit outside the agent repo, so nothing of them is in its tree; once the commit
-    has landed, what it copied in is all there is, and committed."""
-    later = worked_example.parent / "a-later-session"
-    (later / "turns").mkdir(parents=True)
-    (later / "turns" / "01.md").write_text("in flight\n")
-    assert not (agent / "sessions").exists()
-    end_hook.commit_records(worked_example)
-    assert sorted(p.name for p in (agent / "sessions").iterdir()) == [worked_example.name]
-    assert in_status(agent) == []
-
-
-def test_a_resumed_session_commits_what_changed_when_it_ends_again(agent: Path, worked_example: Path) -> None:
     end_hook.commit_records(worked_example)
     first = git(agent, "rev-parse", "HEAD")
     assert end_hook.commit_records(worked_example) == "nothing changed since the last commit"
@@ -171,12 +167,15 @@ def test_a_resumed_session_commits_what_changed_when_it_ends_again(agent: Path, 
     (worked_example / "turns" / "05.md").write_text("the resumed session's turn\n")
     (worked_example / "turns" / "04.md").write_text("revised\n")
     (worked_example / "turns" / "03.md").rename(worked_example / "turns" / "03-renumbered.md")
+    (worked_example / "show" / "figure.html").unlink()
     end_hook.commit_records(worked_example)
-    kept = f"sessions/{worked_example.name}/turns"
-    assert committed(agent) == [f"{kept}/{name}" for name in ("03-renumbered.md", "03.md", "04.md", "05.md")]
-    assert git(agent, "ls-tree", "--name-only", "HEAD", f"{kept}/").split() == [
-        f"{kept}/{name}" for name in ("01.md", "02.md", "03-renumbered.md", "04.md", "05.md")], "the renumbered record is gone under its old name"
-    assert git(agent, "show", f"HEAD:{kept}/04.md") == "revised\n"
+    kept = f"sessions/{worked_example.name}"
+    changed = ["turns/03-renumbered.md", "turns/03.md", "turns/04.md", "turns/05.md"]
+    assert committed(agent) == [f"{kept}/{path}" for path in ["show/figure.html", *changed]]
+    assert git(agent, "ls-tree", "-r", "--name-only", "HEAD", f"{kept}/turns/", f"{kept}/show/").split() == [
+        f"{kept}/turns/{name}" for name in ("01.md", "02.md", "03-renumbered.md", "04.md", "05.md")], "what is gone from the directory is gone from history"
+    assert git(agent, "show", f"HEAD:{kept}/turns/04.md") == "revised\n"
+    assert in_status(agent) == []
 
 
 def test_a_commit_waits_out_another_sessions_index_lock(agent: Path, worked_example: Path) -> None:
@@ -190,9 +189,7 @@ def test_a_commit_waits_out_another_sessions_index_lock(agent: Path, worked_exam
 
 def test_a_commit_that_fails_leaves_nothing_staged_for_another_sessions_commit(agent: Path, worked_example: Path) -> None:
     """P1 holds for the next commit too: the index is shared, so records left staged would land in it."""
-    hook = agent / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
+    refusing(agent)
     assert end_hook.commit_records(worked_example).endswith("; unstaged")
     assert git(agent, "status", "--porcelain").splitlines() == ["A  tickets/other.md"]
     assert [p for p in (agent / "sessions").rglob("*") if p.is_file()] == [], "nothing the commit did not hold stays in the checkout"
@@ -202,9 +199,7 @@ def test_a_failed_commit_puts_the_records_it_held_back_as_they_were(agent: Path,
     """A session that ends again after a resume and fails to commit leaves the agent repo's copy as
     its history last had it: the edited record as committed, the removed one back."""
     end_hook.commit_records(worked_example)
-    hook = agent / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
+    refusing(agent)
     (worked_example / "turns" / "04.md").write_text("revised\n")
     (worked_example / "turns" / "03.md").unlink()
     (worked_example / "turns" / "05.md").write_text("a new turn\n")
@@ -221,9 +216,7 @@ def test_a_failed_commit_puts_back_records_the_agent_repo_held_untracked(agent: 
     kept = agent / "sessions" / worked_example.name / "turns" / "04.md"
     kept.parent.mkdir(parents=True)
     kept.write_text("as an older mx left it\n")
-    hook = agent / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
+    refusing(agent)
     assert end_hook.commit_records(worked_example).endswith("; unstaged")
     assert [p.name for p in kept.parent.iterdir()] == ["04.md"] and kept.read_text() == "as an older mx left it\n"
 
@@ -244,30 +237,25 @@ def test_an_agent_directory_inside_the_code_repo_gets_no_commit(worked_example: 
     assert git(project, "diff", "--cached", "--name-only") == ""
 
 
-UNREAD = {"a dispatched worker": ("DISPATCH_WORKLOG", "/tmp/worklog", "dispatched worker"),
-          "a print-mode session": ("CLAUDE_CODE_SESSION_ATTENDED", "0", "print-mode session")}
-
-
-def test_a_session_that_ends_in_no_project_commits_nothing(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch,
-                                                           attended: Path) -> None:
+def test_a_session_that_ends_in_no_project_commits_nothing(tmp_path_factory: pytest.TempPathFactory, worked_example: Path,
+                                                           end: Callable) -> None:
     """SessionEnd fires in every session, wherever it ran: one in no project with an agent repo, and
     with no directory of its own, ends with no commit and no directory resolved."""
-    hook = {"session_id": "0f0e0d0c-0000-0000-0000-000000000000", "cwd": str(tmp_path_factory.mktemp("loose")),
-            "reason": "prompt_input_exit", "transcript_path": "", "hook_event_name": "SessionEnd"}
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
+    started, entry = end(ended(worked_example, session_id="0f0e0d0c-0000-0000-0000-000000000000", cwd=str(tmp_path_factory.mktemp("loose"))))
+    assert (started, entry["directory"], entry["why"]) == ([], None, "no project with an agent repo")
+
+
+def test_a_commit_that_raises_says_so_in_the_log(worked_example: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The detached commit's stderr goes nowhere, so the log is where a failure shows: here what names
+    the session's agent repo is no file."""
+    (worked_example / "agent-repo").unlink()
+    (worked_example / "agent-repo").mkdir()
+    monkeypatch.setattr(session_log, "LOG", session_log.LOG)  # the commit is told its log, and sets it
+    monkeypatch.setattr(sys, "argv", ["end_hook.py", "commit", str(worked_example), str(tmp_path / "log.jsonl")])
     end_hook.main()
-    (entry,) = [json.loads(line) for line in attended.read_text().splitlines()]
-    assert (entry["directory"], entry["why"]) == (None, "no project with an agent repo")
-
-
-def test_a_commit_that_raises_says_so_in_the_log(agent: Path, end: Callable[[], list[dict]]) -> None:
-    """The detached commit's stderr goes nowhere, so the log is where a failure shows: here the
-    agent repo's `sessions` is a file, which no record can be copied under."""
-    (agent / "sessions").write_text("not a directory\n")
-    head = git(agent, "rev-parse", "HEAD")
-    (said,) = [entry["committed"] for entry in end() if "committed" in entry]
-    assert "Not a directory" in said, "the log carries the error, in the words the OS gave it"
-    assert git(agent, "rev-parse", "HEAD") == head
+    entry = json.loads((tmp_path / "log.jsonl").read_text())
+    assert entry["session_id"] == worked_example.name
+    assert "Is a directory" in entry["committed"], "the log carries the error, in the words the OS gave it"
 
 
 def test_records_are_committed_without_the_artefacts_where_git_cannot_say_which_it_ignores(
@@ -288,26 +276,30 @@ def test_records_are_committed_without_the_artefacts_where_git_cannot_say_which_
     assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in RECORDS]
 
 
+UNREAD = {"a dispatched worker": ("DISPATCH_WORKLOG", "/tmp/worklog", "dispatched worker"),
+          "a print-mode session": ("CLAUDE_CODE_SESSION_ATTENDED", "0", "print-mode session")}
+
+
 @pytest.mark.parametrize("variable, value, why", UNREAD.values(), ids=UNREAD)
 def test_a_session_left_alone_commits_nothing(
-    variable: str, value: str, why: str, agent: Path, end: Callable[[], list[dict]], monkeypatch: pytest.MonkeyPatch,
+    variable: str, value: str, why: str, worked_example: Path, end: Callable, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(variable, value)
-    head = git(agent, "rev-parse", "HEAD")
-    assert [entry["why"] for entry in end()] == [why]
-    assert git(agent, "rev-parse", "HEAD") == head
+    started, entry = end(ended(worked_example))
+    assert (started, entry["why"]) == ([], why)
 
 
-def test_a_session_with_no_records_commits_nothing(
-    agent: Path, worked_example: Path, end: Callable[[], list[dict]],
-) -> None:
-    """A session that never wrote a record: its directory holds at most the page."""
+@pytest.mark.parametrize("forked", [False, True], ids=["a session", "a fork"])
+def test_a_session_with_no_records_commits_nothing(worked_example: Path, end: Callable, forked: bool) -> None:
+    """A session that never wrote a record: its directory holds at most the page, and for a fork opened and quit before
+    any turn the hub's record of the session it forks."""
     (worked_example / "session.md").unlink()
     (worked_example / "plan").unlink()
     shutil.rmtree(worked_example / "turns")
-    head = git(agent, "rev-parse", "HEAD")
-    assert [entry["why"] for entry in end()] == ["no records"]
-    assert git(agent, "rev-parse", "HEAD") == head
+    if forked:
+        (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
+    started, entry = end(ended(worked_example))
+    assert (started, entry["why"]) == ([], "no records")
 
 
 @pytest.mark.parametrize("forked", [False, True], ids=["a session", "a fork"])
@@ -332,20 +324,6 @@ def test_a_session_whose_turns_directory_is_empty_commits_nothing_and_leaves_wha
     assert git(agent, "status", "--porcelain").splitlines() == ["A  tickets/other.md"]
 
 
-def test_a_fork_that_ends_before_its_first_record_commits_nothing(
-    agent: Path, worked_example: Path, end: Callable[[], list[dict]],
-) -> None:
-    """A fork opened and quit before any turn: its directory holds the record of the session it
-    forks, which the hub wrote, and nothing of its own."""
-    (worked_example / "session.md").unlink()
-    (worked_example / "plan").unlink()
-    shutil.rmtree(worked_example / "turns")
-    (worked_example / FORKED_FROM).write_text('{"host": "pc", "session": "7c1d4f0e", "page": "/srv/copies/7c1d4f0e"}\n')
-    head = git(agent, "rev-parse", "HEAD")
-    assert [entry["why"] for entry in end()] == ["no records"]
-    assert git(agent, "rev-parse", "HEAD") == head
-
-
 @pytest.fixture
 def unanswered() -> Iterator[str]:
     """A proxy that takes every connection and never answers, as a captive portal can. A connection made to it fails
@@ -357,15 +335,13 @@ def unanswered() -> Iterator[str]:
 
 def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cache: Path) -> subprocess.CompletedProcess:
     """Run the hook by its shebang, as `hooks.json` names it, with every request going to `proxy`, until it exits."""
-    hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
-            "transcript_path": "", "hook_event_name": "SessionEnd"}
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "HOME": str(worked_example.parent / "home"), "UV_CACHE_DIR": str(cache),
            "PATH": f"{stale_index(worked_example.parent)}:{os.environ['PATH']}",
            **{name: proxy for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]}}
     for name in ["UV_OFFLINE", "NO_PROXY", "no_proxy"]:
         env.pop(name, None)
     try:
-        return subprocess.run([str(hook_script)], input=json.dumps(hook), env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run([str(hook_script)], input=json.dumps(ended(worked_example)), env=env, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:
         pytest.fail("the hook had not exited after 60 s")
 

@@ -30,17 +30,10 @@ def address() -> dict:
 
 
 def deliver(text: str, address: dict, deadline: float) -> tuple[int, str]:
-    """To the conversation open in the process the session ran in: the session's own, or the one a `/clear` put in its
-    place, where the process had the session's alone open: one that serves several sessions may be left with another's."""
-    pid, session = address["pid"], address["session"]
-    if not pid:
-        return NO_WAY, f"no agy process was found that runs session {session}"
-    if began(pid) != address["started"]:
-        return NO_WAY, f"agy process {pid} has ended, and only a command it ran could reach session {session}"
-    held = open_in(pid)
-    if session not in held and not (address["alone"] and len(held) == 1):
-        return NO_WAY, f"agy process {pid} no longer has session {session} open, and has {len(held)} others"
-    to = session if session in held else held[0]
+    pid = address["pid"]
+    to, why = reached(address, began(pid), open_in(pid))
+    if not to:
+        return NO_WAY, why
     try:
         run = subprocess.run([os.environ.get("ANTIGRAVITY_AGENTAPI_EXE") or "agy", "agentapi", "send-message", to, text],
                              capture_output=True, text=True, timeout=min(max(deadline, 1), 60))
@@ -49,6 +42,22 @@ def deliver(text: str, address: dict, deadline: float) -> tuple[int, str]:
     if run.returncode != 0:
         return NO_WAY, f"agentapi: {' '.join((run.stderr or run.stdout).split())}"
     return SENT, to
+
+
+def reached(address: dict, started: str | None, held: list[str]) -> tuple[str, str]:
+    """The conversation a message to `address` goes to, or none and why, where the process there started at `started`,
+    None where it has ended, and has the conversations `held` open: the session's own, or the one a `/clear` put in its
+    place, where the process had the session's alone open. One that serves several sessions may be left with another's."""
+    pid, session = address["pid"], address["session"]
+    if not pid:
+        return "", f"no agy process was found that runs session {session}"
+    if started != address["started"]:
+        return "", f"agy process {pid} has ended, and only a command it ran could reach session {session}"
+    if session in held:
+        return session, ""
+    if address["alone"] and len(held) == 1:
+        return held[0], ""
+    return "", f"agy process {pid} no longer has session {session} open, and has {len(held)} others"
 
 
 def open_in(pid: int) -> list[str]:

@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
@@ -56,7 +57,12 @@ def main() -> None:
             committed = f"failed: {error!r}"
         session_log.log(directory.name, committed=committed)
         return
-    event = read(json.load(sys.stdin))
+    end_session(json.load(sys.stdin), start_commit)
+
+
+def end_session(hook: dict, starts: Callable[[Path], object]) -> None:
+    """Have `starts` commit the records of the session the hook JSON describes, where it has any and someone reads its page."""
+    event = read(hook)
     directory = session_directory(event.cwd, event.session)
     if unread := left_alone():
         why = unread
@@ -65,10 +71,14 @@ def main() -> None:
     elif not any((directory / name).exists() for name in OWN):
         why = "no records"
     else:
-        subprocess.Popen([sys.executable, __file__, "commit", str(directory), str(session_log.LOG)],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        starts(directory)
         why = "commit started"
     session_log.log(event.session, ended=event.why, why=why, directory=directory and str(directory))
+
+
+def start_commit(directory: Path) -> None:
+    subprocess.Popen([sys.executable, __file__, "commit", str(directory), str(session_log.LOG)],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def commit_records(directory: Path) -> str:

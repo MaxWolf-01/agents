@@ -33,7 +33,7 @@ FLAGS = {
 HOLDS_TO = ("reads", "hides", "writes", "command", "refuse", "web")
 RULES = {"command": "Bash({})", "refuse": "Bash({})", "writes": "Edit(/{}/**)", "hides": "Read(/{}/**)"}
 # The needs another need's flags or the environment carry.
-CARRIED = ("plugin", "subagents", "no-subagents", "short-cache", "apart")
+CARRIED = ("plugin", "command-timeout", "subagents", "no-subagents", "short-cache", "apart")
 # `--tools ""` and `--setting-sources ""` name what to load, and `--safe-mode` turns every customisation off, so a
 # tool or customisation a later Claude Code adds stays out too.
 BARE = ["--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands"]
@@ -56,10 +56,10 @@ def launch(ask: Ask) -> Launch:
         raise Refused(f"{', '.join(f'--{need}' for need in HOLDS_TO)} hold nothing on a --{min(free)} run")
     flags = [flag for need, value in asked.items() for flag in written[need](value)]
     return Launch(["claude", "-p", *flags, "--verbose", "--output-format", "stream-json"], environment(ask),
-                  sites_directory(ask.site) if "bare" in ask else None, events=True)
+                  sites_directory(ask.site) if "bare" in ask else None)
 
 
-def read_run(output: Path) -> Reading:
+def read_run(stdout: str) -> Reading:
     """Its events are the ones `model-runs` reads."""
     return Reading()
 
@@ -105,6 +105,8 @@ def environment(ask: Ask) -> dict[str, str | None]:
     if "subagents" in ask:
         # Print mode otherwise stops a subagent still running 10 minutes after the last turn.
         env |= {"CLAUDE_CODE_SUBAGENT_MODEL": ask.get("subagents"), "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}
+    if "command-timeout" in ask:
+        env |= dict.fromkeys(("BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS"), f"{ask.get('command-timeout')}000")
     return env
 
 
