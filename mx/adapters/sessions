@@ -28,7 +28,7 @@ Examples:
     sessions list --background | jq -r '.[] | select(.state == "idle") | .name'
     echo "the migration is merged" | sessions tell --pid 4242 --sender hypervisor
     echo "fix the board" | sessions open --name board-fix --dir ~/repos/agents --model gemini-4-neon --effort high
-    sessions one-shot --model opus --account work
+    sessions one-shot --model opus --account work --kind make
     sessions one-shot --model gemini-4-neon --writes /tmp/notes --command 'git log *' --command 'git show *'
 """
 
@@ -97,7 +97,7 @@ def open_(name: str, dir: Path, model: str = "", effort: str = "", account: str 
 
 @app.command(name="one-shot")
 def one_shot(model: str, effort: str = "", account: str = "", writes: Path | None = None,
-             command: tyro.conf.UseAppendAction[tuple[str, ...]] = ()) -> None:
+             command: tyro.conf.UseAppendAction[tuple[str, ...]] = (), kind: str = "") -> None:
     """Say how to start a run that prints its answer to the prompt on its stdin and ends.
 
     One that only its instructions would hold is refused. --writes and --command, given together, hold it to those and to
@@ -109,8 +109,9 @@ def one_shot(model: str, effort: str = "", account: str = "", writes: Path | Non
         account: The account it runs on, as for `open`.
         writes: The one directory it may write in.
         command: A command it may run, one per flag, as `model-runs run --command` takes it.
+        kind: What the run is for, as `model-runs run --kind` takes it.
     """
-    answer(lambda: base_harness.one_shot(model, effort, account, str(writes or ""), command))
+    answer(lambda: base_harness.one_shot(model, effort, account, str(writes or ""), command, kind))
 
 
 def answer(opening: Callable[[], base_harness.Opening]) -> None:
