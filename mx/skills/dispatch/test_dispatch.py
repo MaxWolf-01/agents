@@ -1825,6 +1825,12 @@ def test_a_hosts_model_runs_lines_come_back_on_a_fetch_and_a_cleanup_and_a_local
     subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, capture_output=True, text=True, env=env, timeout=180)
 
 
+def sessions_on(env: dict[str, str]) -> list[str]:
+    """The live sessions' names. A pane's text is no witness: under load the shell echoes a
+    typed line once more as it redraws it."""
+    return subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env).stdout.split()
+
+
 @pytest.mark.full_path
 def test_a_worker_of_a_repo_with_a_dot_in_its_name_is_found_by_its_session_name(dotted: Path) -> None:
     """tmux reads a `.` in a target as the window separator, so `.lamp`'s worker session is named
@@ -1834,30 +1840,24 @@ def test_a_worker_of_a_repo_with_a_dot_in_its_name_is_found_by_its_session_name(
     state = dotted.parent / "home" / ".local" / "state" / "dispatch" / ".lamp-main"
     env = environment(dotted)
 
-    def sessions() -> list[str]:
-        """The live sessions' names. A pane's text is no witness: under load the shell echoes a
-        typed line once more as it redraws it."""
-        return subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"],
-                              capture_output=True, text=True, env=env).stdout.split()
-
     run(dotted, "claim", "warm-preset")
     for _ in range(2):
         said = spawn(dotted, staged, "warm-preset", "Work it.\n")
         assert said.returncode == 0, said.stderr
         waited(dotted, state)
     assert "+ tmux new-session" not in said.stderr, "the respawn found the session the spawn made: " + said.stderr
-    assert sessions() == ["dispatch-.lamp-warm-preset"]
+    assert sessions_on(env) == ["dispatch-.lamp-warm-preset"]
 
     cleaned = subprocess.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=dotted,
                              capture_output=True, text=True, env=env, timeout=180)
     assert cleaned.returncode == 0, cleaned.stderr
     assert "no session" not in cleaned.stderr, cleaned.stderr
-    assert sessions() == []
+    assert sessions_on(env) == []
 
     said = spawn(dotted, staged, "warm-preset", "Work it.\n")
     assert said.returncode == 0, said.stderr
     assert "+ tmux new-session" in said.stderr, "the spawn after a cleanup starts a fresh session: " + said.stderr
-    assert sessions() == ["dispatch-.lamp-warm-preset"]
+    assert sessions_on(env) == ["dispatch-.lamp-warm-preset"]
 
 
 WORKER_SESSION = "dispatch-lamp-warm-preset"
@@ -1867,10 +1867,6 @@ def bystander(env: dict[str, str]) -> None:
     """A session with the worker's name that no spawn made, on the server `env` names; whatever is typed into its
     pane ends it."""
     subprocess.run(["tmux", "new-session", "-d", "-s", WORKER_SESSION, "read -r typed"], env=env, check=True)
-
-
-def sessions_on(env: dict[str, str]) -> list[str]:
-    return subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, env=env).stdout.split()
 
 
 @pytest.mark.full_path
@@ -1890,6 +1886,9 @@ def test_a_respawn_and_a_cleanup_reach_the_spawns_own_session_from_another_tmux_
         assert said.returncode == 0, said.stderr
         ended(toy, lambda: next(iter(set(first.parent.glob("*.status")) - {first}), None))
         assert sessions_on(own) == sessions_on(other) == [WORKER_SESSION]
+        # Someone attached split the worker's window and closed its first pane.
+        subprocess.run(["tmux", "split-window", "-d", "-t", f"={WORKER_SESSION}:"], env=own, check=True)
+        subprocess.run(["tmux", "kill-pane", "-t", f"={WORKER_SESSION}:"], env=own, check=True)
 
         cleaned = dispatched(toy, staged, other, "ctl", "cleanup", "warm-preset")
 
@@ -1915,10 +1914,11 @@ def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_typed_
 
     refused = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
     assert refused.returncode == 1
-    assert f"a tmux session named {WORKER_SESSION} is up that no spawn here made" in refused.stderr, refused.stderr
+    assert f"a tmux session named {WORKER_SESSION} is up" in refused.stderr, refused.stderr
     cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset")
 
     assert cleaned.returncode == 0, cleaned.stderr
+    assert f"a tmux session named {WORKER_SESSION} is up" in cleaned.stderr, cleaned.stderr
     assert sessions_on(env) == [WORKER_SESSION]
 
 
@@ -1951,9 +1951,7 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
     assert {"removed warm-build", "removed warm-suite"} <= set(cleaned.stdout.splitlines()), cleaned.stdout
     left = sorted(p.name for p in (toy.parent / "jobs").iterdir())
     assert left == ["elsewhere", "warm-more"]
-    sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"],
-                              capture_output=True, text=True, env=env).stdout.split()
-    assert sorted(s for s in sessions if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
+    assert sorted(s for s in sessions_on(env) if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
 
 
 @pytest.mark.full_path
@@ -4188,17 +4186,23 @@ def test_a_respawn_starts_the_worker_on_the_tickets_branches_here_in_every_repo(
     tips = [git(top, "rev-parse", "ticket/warm-preset").strip() for top in tops]
 
     host = "agent@far"
-    # The fake hosts share this check's tmux server: near has no such session, and a host that lost its home restarted.
-    subprocess.run(["tmux", "kill-session", "-t", "=dispatch-lamp-warm-preset:"], env=env, check=True)
+    close_session = ["tmux", "kill-session", "-t", f"={WORKER_SESSION}:"]
     if respawn == "on another host":
         host, remote = "agent@near", toy.parent / "near"
         remote.mkdir()
+        # The two fake hosts share this check's tmux server, and near has no session of far's.
+        subprocess.run(close_session, env=env, check=True)
         env = {**env, "REMOTE_HOME": str(remote)}
     else:
         shutil.rmtree(remote)
         remote.mkdir()
         assert " gone  " in dispatched(toy, staged, env, "ctl", "probe").stdout
         assert dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset").returncode == 0
+        # The record of the session went with the home, so it is nobody's until the user closes it.
+        assert sessions_on(env) == [WORKER_SESSION]
+        refused = spawn(toy, staged, "warm-preset", "Work it.\n", host=host, env=env)
+        assert f"a tmux session named {WORKER_SESSION} is up" in refused.stderr, refused.stderr
+        subprocess.run(close_session, env=env, check=True)
     (staged.parent / "run-worker.sh").write_text(ROUND_TWO)
     said = spawn(toy, staged, "warm-preset", "Work it.\n", host=host, env=env)
     assert said.returncode == 0, said.stdout + said.stderr
