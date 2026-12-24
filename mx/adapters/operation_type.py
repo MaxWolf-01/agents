@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -20,6 +21,7 @@ ADAPTER_DEFINES = ("terminal",)
 
 Tmux = Callable[..., subprocess.CompletedProcess]
 LOCK = Path("/tmp") / f"mx-type-{os.getuid()}.lock"  # one path, whatever the caller's environment and its version of mx
+STYLE = re.compile(r"\x1b\[[0-9;]*m")  # in a screen tmux captured with `-e`
 TAKEN_WAIT = 2.0  # seconds a session has to show what was typed into it, and that it took it once Enter is pressed
 
 

@@ -9,7 +9,7 @@ import re
 
 from agy import home
 from agy_sessions import registered
-from base_harness import NotTaken, Tmux, Typist, own_tmux, placed, runs
+from base_harness import STYLE, NotTaken, Tmux, Typist, own_tmux, placed, runs
 
 HOLDS = ("media attached",)
 
@@ -17,10 +17,9 @@ EMPTY = [">"]
 ATTACHED = re.compile(r"^\s*▸ 📎 \d+ media attached")
 """The line over the input box that says which files go with the next message. An image's path pasted alone becomes one."""
 
-STYLE = re.compile(r"\x1b\[[0-9;]*m")
-HINT = re.compile(r"(?:\x1b\[[0-9;]*m)*(\x1b\[[0-9;]+m)>\x1b\[39m (?!\1)\x1b\[(?:38;5;\d+|3[0-7]|9[0-7])m[^\x1b]+(?:\x1b\[39m)?\s*")
-"""agy's own hint in an empty box, as tmux gives its line with styles: all of it in one colour, which is another than the
-`>` has. What the user types is in the terminal's own colour, and the name of a command it starts with in that of the `>`."""
+HINT = re.compile(r"(?P<sign>\x1b\[[0-9;]+m)>\x1b\[39m (?P<text>\x1b\[(?:38;5;\d+|3[0-7]|9[0-7])m)[^\x1b]+\x1b\[39m")
+"""A `>` and a text all in one colour, as tmux gives a line with its styles: agy's own hint, where the two colours differ.
+A command typed alone has the colour of the `>`, a selected draft a background too, and any other draft no colour."""
 
 LAST_IS_FILE = re.compile(r"(?<!\S)@\S*$")
 
@@ -97,5 +96,5 @@ class Terminal(Typist):
             return None
         attached = [line for line in lines[above[-1] - 1:above[-1]] if ATTACHED.match(line)]
         inside = slice(above[-1] + 1, below[0])
-        hinted = len(styled[inside]) == 1 and HINT.fullmatch(styled[inside][0])
-        return attached + (EMPTY if hinted else lines[inside])
+        hint = HINT.fullmatch("\n".join(styled[inside]))
+        return attached + (EMPTY if hint and hint["text"] != hint["sign"] else lines[inside])
