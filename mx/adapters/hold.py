@@ -15,7 +15,6 @@ import os
 import signal
 import sys
 from collections import defaultdict
-from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
 
@@ -40,21 +39,21 @@ def hold(caller: str, limit: str, program: str, *arguments: str) -> int:
     run = os.posix_spawn(program, [program, *arguments], os.environ, setsigmask=(), setsigdef=(signal.SIGPIPE, signal.SIGXFSZ))
     signal.alarm(int(limit))
     while (heard := signal.sigwait(HEARD)) == signal.SIGCHLD:
-        for pid, status in ended():
-            if pid == run:
-                code = os.waitstatus_to_exitcode(status)
-                return code if code >= 0 else 128 - code
+        if (status := reaped().get(run)) is not None:
+            code = os.waitstatus_to_exitcode(status)
+            return code if code >= 0 else 128 - code
     # KILL twice: a process forked while the first went round is missed by it.
-    for by, grace in ((signal.SIGTERM, GRACE[heard]), (signal.SIGKILL, 1), (signal.SIGKILL, 1)):
-        if ends(by, grace):
-            break
+    ends(signal.SIGTERM, GRACE[heard]) or ends(signal.SIGKILL, 1) or ends(signal.SIGKILL, 1)
     return 124 if heard == signal.SIGALRM else 143
 
 
-def ended() -> Iterator[tuple[int, int]]:
-    """Each child that has ended, with its wait status; ChildProcessError where there is no child."""
-    while (found := os.waitpid(-1, os.WNOHANG))[0]:
-        yield found
+def reaped() -> dict[int, int]:
+    """The wait status of each child that has ended, orphans of the run among them."""
+    done = {}
+    with suppress(ChildProcessError):  # there is no child left
+        while (found := os.waitpid(-1, os.WNOHANG))[0]:
+            done[found[0]] = found[1]
+    return done
 
 
 def ends(by: signal.Signals, grace: int) -> bool:
@@ -63,13 +62,11 @@ def ends(by: signal.Signals, grace: int) -> bool:
     for pid in descendants():
         with suppress(OSError):  # it has ended, or is another user's
             os.kill(pid, by)
-    try:
-        while signal.sigwait(HEARD) != signal.SIGALRM:
-            for _ in ended():
-                pass
-    except ChildProcessError:
-        return True
-    return False
+    while descendants():
+        if signal.sigwait(HEARD) == signal.SIGALRM:
+            return False
+        reaped()
+    return True
 
 
 def descendants() -> list[int]:

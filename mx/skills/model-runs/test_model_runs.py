@@ -256,6 +256,12 @@ def test_a_run_started_from_a_terminal_has_none(tmp_path: Path) -> None:
     assert not (tmp_path / "terminal").exists()
 
 
+def test_a_run_goes_on_as_what_it_left_to_itself_ends(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT), then=f"(sleep 0 & echo $! > {tmp_path}/orphan)\ntail -s 0.01 --pid=$(cat {tmp_path}/orphan) -f /dev/null\nexit 3")
+    done = model_runs(tmp_path, "run", "--site", "review", *ON_CLAUDE)
+    assert (done.returncode, done.stdout) == (3, "The answer.\n"), done.stderr
+
+
 def killed_once_ready(where: Path, ready: int, ready_w: int) -> None:
     """Kills model-runs once what it started had written to `ready_w`, and waits until nothing of the run holds that."""
     proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", *ON_CLAUDE], cwd=where, stdin=subprocess.DEVNULL,
