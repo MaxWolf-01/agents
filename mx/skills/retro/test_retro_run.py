@@ -423,6 +423,10 @@ def test_a_take_up_the_tracker_refuses_leaves_the_report_uncommitted_and_its_res
     reported(agent)
     head, asked = git(agent, "rev-parse", "HEAD").strip(), took_up("parallel-suite", "a")
     with pytest.raises(SystemExit):
+        land(tmp_path, repo, asked=took_up("parallel-suite", comment="C9"))
+    assert last_logged(tmp_path).startswith("not committed: parallel-suite takes up C9, which the page's comments do not hold; ")
+    assert git(agent, "rev-parse", "HEAD").strip() == head, "nor is a ticket filed without max's words"
+    with pytest.raises(SystemExit):
         land(tmp_path, repo, asked=asked)
     assert last_logged(tmp_path).startswith("not committed: filing a, which C1 took up, was refused: ")
     assert git(agent, "log", "--format=%s", f"{head}..HEAD") == "file parallel-suite: max took up the retro's F1 in C1\n"
