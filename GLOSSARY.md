@@ -7,11 +7,11 @@ The words the mx plugin uses for a piece of work on its way from idea to shipped
 ### Agents
 
 **Hypervisor**:
-The tactical agent over max's coding work: it turns what is to be done into work and orchestrates the orchestrators that carry it out.
+The tactical agent over max's coding work: it ranks the day-to-day, what waits on him included, and orchestrates the orchestrators that carry it out.
 _Avoid_: laptop agent
 
 **Jarvis**:
-max's life assistant and strategic agent: it holds the context of his life and judges what matters to him, and when.
+max's life assistant and strategic agent: it holds the context of his life and keeps its own view of what matters to him over the long run.
 _Avoid_: life agent, assistant
 
 ### Planning
