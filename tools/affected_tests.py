@@ -8,7 +8,7 @@ files share resolves to the one beside the naming file when there is one, else t
 an ambiguous name runs more tests, never fewer. A change to what runs the tests or wraps what they
 test reaches every test (`reaches_every_test` says which files those are). The hypervisor's
 extension is a TypeScript package that `hypervisor/hv` starts: a change anywhere under
-`hypervisor/` reaches all of the extension's tests.
+`hypervisor/` reaches all of the extension's tests, and one under `mx/cli/` all of the bun tests.
 
 Prints one test path per line, nothing when no test is reached.
 """
@@ -23,6 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MX = ROOT / "mx"
 HYPERVISOR = ROOT / "hypervisor"
+CLI = MX / "cli"
+BUN_PACKAGE = [ROOT / name for name in ("package.json", "package-lock.json", "tsconfig.json")]
 # A path joined in Python (`SKILL / "dispatch"`) or written in a path (`$skill/../tracker/`), and a
 # word with a file suffix: the forms a file names another file in, and not the forms a plain word
 # ("review", a status) takes.
@@ -82,19 +84,20 @@ def reach(test: Path, by_name: dict[str, list[Path]]) -> set[Path]:
 
 
 def reaches_every_test(path: Path) -> bool:
-    """What runs the tests or wraps what they test: the Makefile, pytest.ini, this script, and mx/
-    outside its skills: the bin wrappers, the hooks, the plugin manifest, and the adapters, which the interface
-    loads by a name no file spells out."""
-    return (path in (ROOT / "Makefile", ROOT / "pytest.ini") or path.is_relative_to(ROOT / "tools")
-            or (path.is_relative_to(MX) and not path.is_relative_to(MX / "skills")))
+    """What runs the tests or wraps what they test: the Makefile, pytest.ini, the bun package's files, tools/, and mx/
+    outside its skills and the CLI library: the bin wrappers, the hooks, the plugin manifest, and the adapters, which the
+    interface loads by a name no file spells out."""
+    return (path in (ROOT / "Makefile", ROOT / "pytest.ini", *BUN_PACKAGE) or path.is_relative_to(ROOT / "tools")
+            or (path.is_relative_to(MX) and not path.is_relative_to(MX / "skills") and not path.is_relative_to(CLI)))
 
 
 def main() -> None:
     changes = changed(os.environ.get("BASE", "master"))
     tests = sorted(MX.rglob("test_*.py"))
     extension_tests = sorted(HYPERVISOR.glob("extension/tests/**/*.test.ts"))
+    bun_tests = sorted([*CLI.glob("*.test.ts"), *ROOT.glob("tools/*.test.ts")])
     if any(reaches_every_test(c) for c in changes):
-        hit = tests + extension_tests
+        hit = tests + extension_tests + bun_tests
     else:
         by_name: dict[str, list[Path]] = defaultdict(list)
         for f in MX.rglob("*"):
@@ -103,6 +106,8 @@ def main() -> None:
         hit = [t for t in tests if reach(t, by_name) & changes]
         if any(c.is_relative_to(HYPERVISOR) and "node_modules" not in c.parts for c in changes):
             hit += extension_tests
+        if any(c.is_relative_to(CLI) for c in changes):
+            hit += bun_tests
     for t in hit:
         print(t.relative_to(ROOT))
 

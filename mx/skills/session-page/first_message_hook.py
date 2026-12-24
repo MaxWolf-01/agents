@@ -14,6 +14,7 @@ handoff skill's checkpoint.py leaves it for a session a /clear hands a continuat
 goes on with that. Why a first message started no look is one JSON line in `session_log.LOG`.
 """
 
+import os
 import json
 import sys
 from pathlib import Path
@@ -37,7 +38,7 @@ def main() -> None:
         return
     past.parent.mkdir(parents=True, exist_ok=True)
     past.touch()
-    if why := ("switched off" if earlier.switched_off() else left_alone() or ("" if earlier.opens(message, event.transcript) else "not its first message")
+    if why := ("switched off" if os.environ.get(earlier.OFF) != "on" else left_alone() or ("" if earlier.opens(message, event.transcript) else "not its first message")
                or ("a session of ~/work or /tmp" if earlier.left_out(event.cwd) else "") or earlier.no_look(message)):
         return session_log.log(session, look="none", why=why)
     if notice := earlier.first_message(message, session, event.cwd):

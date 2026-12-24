@@ -7,7 +7,8 @@ description: "Command lines that people, agents and programs drive: `--help` as 
 
 A CLI is a small program that does one thing and composes with others through text, so it serves people and programs (LLMs, scripts, pipelines) alike.
 
-Python: [PYTHON.md](PYTHON.md).
+A new script is TypeScript on bun, with a CLI library of our own: [TYPESCRIPT.md](TYPESCRIPT.md).
+Python, for a script that is Python already or sits in a Python project: [PYTHON.md](PYTHON.md).
 
 ## `--help` is the documentation
 
