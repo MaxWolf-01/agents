@@ -8,26 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
-/* The house tokens (mx house-style), the ones this page uses. */
-:root {
-  color-scheme: light dark;
-  --ground: light-dark(#f4e4cd, #14110e);
-  --ground-2: light-dark(#eddabe, #1b1713);
-  --edge: light-dark(#cfbca3, #463f37);
-  --muted: light-dark(#5e5650, #b0a89e);
-  --body: light-dark(#37261d, #ede3d2);
-  --strong: light-dark(#22140b, #faf2dc);
-  --accent: light-dark(#426724, #75a252);
-  --accent-2: light-dark(#674806, #cdb78a);
-  --wash: light-dark(rgb(66 103 36 / 0.16), rgb(117 162 82 / 0.22));
-  --wash-ink: color-mix(in srgb, var(--muted) 6%, transparent);
-  --font-body: "Newsreader", Georgia, serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
-  --radius: 6px;
-}
-[data-theme="day"] { color-scheme: light; }
-[data-theme="night"] { color-scheme: dark; }
-
+/*TOKENS*/
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
@@ -37,7 +18,6 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
-.v-meta { font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.5; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* How much of the folder is rated, drawn as a hairline along the top. */
 #progress { height: 2px; background: var(--edge); }

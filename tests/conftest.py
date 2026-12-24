@@ -72,5 +72,5 @@ class Script(pytest.Item):
             wrong = [line.removeprefix("FAIL ") for line in lines if line.startswith("FAIL ")]
             pytest.fail("; ".join(wrong) or f"exited {ran.returncode}: {lines[-1] if lines else 'no output'}", pytrace=False)
 
-    def reportinfo(self) -> tuple[Path, None, str]:
-        return self.path, None, self.name
+    def reportinfo(self) -> tuple[Path, int, str]:
+        return self.path, 0, self.name
