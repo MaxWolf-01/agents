@@ -69,7 +69,7 @@ BARE_NAMES: dict[str, str] = {
         "test_dispatch.py test_dispatch_ps.py test_landing.py".split(),
         "dispatch",
     ),
-    **dict.fromkeys("tracker.py commit_graph.py board.py board_page.py briefing.py test_tracker.py".split(), "tracker"),
+    **dict.fromkeys("tracker.py history.py board.py board_page.py briefing.py test_tracker.py test_history.py".split(), "tracker"),
     **dict.fromkeys(
         "retro_collect.py retro_run.py test_retro_run.py lens-pass.md synthesize.md go-deep.md".split(),
         "retro",

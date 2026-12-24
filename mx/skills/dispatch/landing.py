@@ -1,8 +1,8 @@
 """What a ticket's round landed as, what an accept merges, what a fetch moves, and what the review
-page shows, decided over the tickets as `tracker data` gives them and a reading of the repos'
-history. The decisions run no command: each takes what it reads as an argument, and `Git`, `Gh` and
-`sources_of`, at the end, read it off git, GitHub and diffview for `dispatch`. A refused decision
-raises `Refused`, said as `dispatch` says it.
+page shows, decided over the tickets as `tracker data` gives them and the repos' history
+(`history.Repo`), each repo by the name a range calls it. The decisions run no command: each takes
+what it reads as an argument, and `Gh` and `sources_of`, at the end, read it off GitHub and diffview
+for `dispatch`. A refused decision raises `Refused`, said as `dispatch` says it.
 """
 
 from __future__ import annotations
@@ -17,24 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
-
-class History(Protocol):
-    """The reads of the repos' history the decisions here rest on, each repo by the name a range
-    calls it."""
-
-    def tip(self, repo: str, ref: str) -> str | None: ...
-    def is_ancestor(self, repo: str, commit: str, of: str) -> bool: ...
-    def parents(self, repo: str, commit: str) -> list[str]: ...
-    def merge_base(self, repo: str, one: str, other: str) -> str | None: ...
-    # The author times, oldest first, of the `count` commits on `commit`'s first-parent line ending at it.
-    def first_parent_times(self, repo: str, commit: str, count: int) -> list[int]: ...
-    # The commit `count` steps down `commit`'s first-parent line, None where the line is shorter.
-    def back(self, repo: str, commit: str, count: int) -> str | None: ...
-    # Whether `head` holds a commit no commit of `upstream` carries the patch of (`git cherry`).
-    def unpicked(self, repo: str, upstream: str, head: str) -> bool: ...
-    def origin_url(self, repo: str) -> str | None: ...
-    # The commits `tip` holds and none of `excluded` does, newest first, each as `<short SHA> <subject>`.
-    def made(self, repo: str, tip: str, excluded: Sequence[str]) -> list[str]: ...
+from history import Repo, beyond, first_parents, merge_base, reached
 
 
 class Base(Protocol):
@@ -73,7 +56,7 @@ def github_of(url: str) -> str | None:
 
 
 def on_github(slug: str, tickets: Sequence[dict], repos: Sequence[str], unmerged: Sequence[str],
-              history: History, github: GitHub, say: Callable[[str], None]) -> Landed:
+              histories: Mapping[str, Repo], github: GitHub, say: Callable[[str], None]) -> Landed:
     """What `slug`'s `gh:` pull requests in the listed repos `unmerged` landed as, merged by squash
     or rebase: the range of what landed in place of the ticket's range there, and the same for each
     ticket under it, whose work a parent's pull request carries; and each ticket branch the pull
@@ -81,7 +64,7 @@ def on_github(slug: str, tickets: Sequence[dict], repos: Sequence[str], unmerged
     repo whose branch merged is skipped, and one in no listed repo is said and asks GitHub nothing."""
     by_slug = {one["slug"]: one for one in tickets}
     landed = Landed()
-    named = {at: name for name in repos if (url := history.origin_url(name)) and (at := github_of(url))}
+    named = {at: name for name in repos if (url := histories[name].origin_url()) and (at := github_of(url))}
     reading = Reading()
     for ref in by_slug[slug]["gh"]:
         at, _, number = ref.rpartition("#")
@@ -91,7 +74,7 @@ def on_github(slug: str, tickets: Sequence[dict], repos: Sequence[str], unmerged
         if not name:
             say(f"{ref} is in no repo `tracker repos` lists, none having {at} as its origin, so nothing changes for it")
             continue
-        if not pull_landed(ref, at, number, name, slug, reading, history, github, say):
+        if not pull_landed(ref, at, number, name, slug, reading, histories, github, say):
             landed.failed = True
     under = descendants(slug, tickets)
     for one in [slug, *under]:
@@ -101,13 +84,15 @@ def on_github(slug: str, tickets: Sequence[dict], repos: Sequence[str], unmerged
     for name in reading.order:
         if name not in reading.rewritten or name in reading.held:
             continue
-        own = slug if under and history.tip(name, f"refs/heads/{slug}") else f"ticket/{slug}"
+        repo = histories[name]
+        heads = repo.refs().at
+        own = slug if under and f"refs/heads/{slug}" in heads else f"ticket/{slug}"
         for branch in (own, *(f"ticket/{one}" for one in under)):
-            tip = history.tip(name, f"refs/heads/{branch}")
+            tip = heads.get(f"refs/heads/{branch}")
             if not tip:
                 continue
             onto = reading.merged_onto.get(name)
-            if tip not in reading.carried[name] and (not onto or history.unpicked(name, onto, tip)):
+            if tip not in reading.carried[name] and (not onto or repo.unpicked(onto, tip)):
                 say(f"{branch} in {name} holds commits its pull request did not carry, so it stays, and done waits for them")
                 landed.failed = True
             else:
@@ -128,7 +113,7 @@ class Reading:
 
 
 def pull_landed(ref: str, at: str, number: str, name: str, slug: str, reading: Reading,
-                history: History, github: GitHub, say: Callable[[str], None]) -> bool:
+                histories: Mapping[str, Repo], github: GitHub, say: Callable[[str], None]) -> bool:
     """Reads what `ref`'s pull request landed as into `reading`: rewritten for a squash or rebase
     merge, and for a merge commit of a branch that is not `slug`'s own, since a team that opens its
     pull requests from branches of its own copies the commits. An unmerged pull request is held;
@@ -146,20 +131,21 @@ def pull_landed(ref: str, at: str, number: str, name: str, slug: str, reading: R
         say(f"{ref} is {said['state'].lower()} and not merged, so {name}'s ranges stay as recorded")
         reading.held.add(name)
         return True
-    onto = said["baseRefName"]
-    if not (github.fetch(name, onto) and history.is_ancestor(name, merge, f"origin/{onto}")):
+    onto, repo = said["baseRefName"], histories[name]
+    if not (github.fetch(name, onto) and reached(repo, merge, f"origin/{onto}")):
         say(f"{ref}'s merge {merge} is not on {onto} as origin has it in {name}, so {name}'s ranges stay as recorded")
         reading.held.add(name)
         return False
     commits = said["commits"]
     reading.carried[name] |= {one["oid"] for one in commits}
     reading.merged_onto[name] = f"origin/{onto}"
-    parents = history.parents(name, merge)
+    parents = repo.commits(merge)[merge].parents
     if len(parents) > 1:
-        reading.landed_in[name].append(f"{name}@{history.merge_base(name, parents[0], parents[1])}..{parents[1]}")
+        reading.landed_in[name].append(f"{name}@{merge_base(repo, parents[0], parents[1])}..{parents[1]}")
         # A parent ticket's branch is named by its slug alone, a child's ticket/<slug>.
-        mine = history.tip(name, f"refs/heads/{slug}") or history.tip(name, f"refs/heads/ticket/{slug}")
-        if not mine or history.is_ancestor(name, mine, parents[1]):
+        heads = repo.refs().at
+        mine = heads.get(f"refs/heads/{slug}") or heads.get(f"refs/heads/ticket/{slug}")
+        if not mine or reached(repo, mine, parents[1]):
             say(f"{ref} merged with a merge commit, which brought its commits in as they were")
         else:
             say(f"{ref} merged a branch other than {slug}'s with a merge commit, so what landed in {name} is {parents[0]}..{parents[1]}")
@@ -168,10 +154,10 @@ def pull_landed(ref: str, at: str, number: str, name: str, slug: str, reading: R
     # A rebase merge puts the pull request's commits on the branch one by one, each keeping the
     # date it was authored; a squash is one commit, authored as it merged.
     authored = [int(datetime.datetime.fromisoformat(one["authoredDate"]).timestamp()) for one in commits]
-    start = len(commits) > 1 and history.first_parent_times(name, merge, len(commits)) == authored \
-        and history.back(name, merge, len(commits))
-    kind = f"a rebase merge of {len(commits)} commits" if start else "a squash merge"
-    start = start or parents[0]
+    line, count = first_parents(repo, merge), len(commits)
+    rebased = 1 < count < len(line) and [repo.messages(line[:count])[one].authored for one in reversed(line[:count])] == authored
+    kind = f"a rebase merge of {count} commits" if rebased else "a squash merge"
+    start = line[count] if rebased else parents[0]
     say(f"{ref} landed in {name} as {kind}, {start}..{merge}")
     reading.landed_in[name].append(f"{name}@{start}..{merge}")
     reading.rewritten.add(name)
@@ -224,7 +210,7 @@ class Refused(Exception):
     """What the decision cannot be made over, said as `dispatch` says it."""
 
 
-def covers(sources: Sequence[str], specs: Sequence[dict], history: History) -> bool:
+def covers(sources: Sequence[str], specs: Sequence[dict], histories: Mapping[str, Repo]) -> bool:
     """Whether every source of a diffview page is one of `specs` or one a spec extends: the same
     repo and start, and an end that is the spec's or an ancestor of it (new commits on the tip). A
     page's sources carry short SHAs, specs full ones; a page with no sources is no diffview page."""
@@ -234,7 +220,7 @@ def covers(sources: Sequence[str], specs: Sequence[dict], history: History) -> b
         top, _, held = spec["spec"].rpartition("@")
         first, _, last = held.partition("..")
         return bool(start and end) and os.path.realpath(top) == path and first.startswith(start) \
-            and (last.startswith(end) or history.is_ancestor(spec["repo"], end, last))
+            and (last.startswith(end) or reached(histories[spec["repo"]], end, last))
     return bool(sources) and all(any(extends(one, spec) for spec in specs) for one in sources)
 
 
@@ -261,16 +247,16 @@ def notes_of(slug: str, ticket: dict, specs: Sequence[dict], tops: dict[str, str
 
 
 def page_of(slug: str, ticket: dict, written: Sequence[str], shown: Sequence[dict], sources: Sequence[str] | None,
-            tops: dict[str, str], listed: Sequence[str], history: History) -> dict:
+            tops: dict[str, str], listed: Sequence[str], histories: Mapping[str, Repo]) -> dict:
     """The review page over the ticket's ranges (`page_specs`), and whether the page there, whose
     sources are `sources` (None where there is none), is rendered over: only where those ranges,
     or `shown`, the ones a render before them would have shown, show all it shows."""
     specs = page_specs(slug, ticket, written, tops)
-    render = "none" if not specs else "keep" if sources is not None and not covers(sources, [*specs, *shown], history) else "render"
+    render = "none" if not specs else "keep" if sources is not None and not covers(sources, [*specs, *shown], histories) else "render"
     return {"specs": specs, "render": render, "notes": notes_of(slug, ticket, specs, tops, listed)}
 
 
-def merges_of(slug: str, ticket: dict, listed: Sequence[str], bases: Mapping[str, Base], history: History) -> list[str]:
+def merges_of(slug: str, ticket: dict, listed: Sequence[str], bases: Mapping[str, Base], histories: Mapping[str, Repo]) -> list[str]:
     """The repos an accept of a childless ticket merges its ticket branch in, in order: the code repo
     and each listed repo its `repos:` names, where the branch is unmerged, but one whose work goes
     through a pull request in its `gh:`, which merges on GitHub. Refused, before anything is merged,
@@ -281,29 +267,29 @@ def merges_of(slug: str, ticket: dict, listed: Sequence[str], bases: Mapping[str
     for name in ticket["repos"]:
         if name not in listed:
             raise Refused(f"{slug}'s repos: names {name}, which `tracker repos` does not list; nothing is merged")
-        if not ((url := history.origin_url(name)) and github_of(url) in pulled):
+        if not ((url := histories[name].origin_url()) and github_of(url) in pulled):
             repos.append(name)
     merges = []
     for name in repos:
-        tip = history.tip(name, f"refs/heads/ticket/{slug}")
-        if not tip or landed(name, tip, bases[name].onto, history):
+        heads = histories[name].refs().at
+        tip = heads.get(f"refs/heads/ticket/{slug}")
+        if not tip or landed(name, tip, bases[name].onto, histories[name]):
             continue
         if ticket["status"] != "review":
             raise Refused(f"{slug} is {ticket['status']}, not in review, so nothing is merged")
-        if not history.tip(name, f"refs/heads/{bases[name].into}"):
+        if f"refs/heads/{bases[name].into}" not in heads:
             raise Refused(f"{name} has no branch {bases[name].into} of its own, which ticket/{slug} merges into, origin's being merged into on GitHub; nothing is merged")
         merges.append(name)
     return merges
 
 
-def landed(repo: str, tip: str, onto: Sequence[str], history: History) -> bool:
+def landed(name: str, tip: str, onto: Sequence[str], repo: Repo) -> bool:
     """Whether `tip` has merged into one of `onto`, the branches it merges into, or, in the code and
     agent repos, into the branch out, where a parent's accept has merged the parent's branch."""
-    return any(history.is_ancestor(repo, tip, one) for one in onto) or \
-        (repo in ("code", "agent") and history.is_ancestor(repo, tip, "HEAD"))
+    return any(reached(repo, tip, one) for one in [*onto, *(["HEAD"] if name in ("code", "agent") else [])])
 
 
-def fetch_of(branch: str, fetching: dict[str, dict], history: History) -> dict:
+def fetch_of(branch: str, fetching: dict[str, dict], histories: Mapping[str, Repo]) -> dict:
     """Where a fetch of `branch` from a host moves it in each repo `fetching` names, which gives the
     host's tip, `fetched`, and the one fetched before it, `last` (None for a first fetch): to the
     host's tip, rebased or not, from wherever it is here (`moves`, each with the tip it `had`),
@@ -311,67 +297,31 @@ def fetch_of(branch: str, fetching: dict[str, dict], history: History) -> dict:
     would drop a commit made here since the last fetch, one neither tip holds, is `lost` instead,
     those commits by repo, and then no branch moves."""
     moves, ahead, lost = {}, [], {}
-    for repo, one in fetching.items():
-        tip = history.tip(repo, f"refs/heads/{branch}")
-        if tip and history.is_ancestor(repo, one["fetched"], tip):
-            ahead += [repo] if tip != one["fetched"] else []
+    for name, one in fetching.items():
+        repo = histories[name]
+        tip = repo.refs().at.get(f"refs/heads/{branch}")
+        if tip and reached(repo, one["fetched"], tip):
+            ahead += [name] if tip != one["fetched"] else []
             continue
-        moves[repo] = {"to": one["fetched"], "had": tip}
-        if tip and (made := history.made(repo, tip, [one["fetched"], *filter(None, [one["last"]])])):
-            lost[repo] = made
+        moves[name] = {"to": one["fetched"], "had": tip}
+        if tip and (made := beyond(repo, tip, one["fetched"], *filter(None, [one["last"]]))):
+            messages = repo.messages(made)
+            lost[name] = [f"{messages[sha].short} {messages[sha].subject}" for sha in made]
     return {"moves": {} if lost else moves, "ahead": ahead, "lost": lost}
-
-
-class Git:
-    """History read with git, in the checkouts `tops` names by repo."""
-
-    def __init__(self, tops: dict[str, str]) -> None:
-        self.tops = tops
-
-    def read(self, repo: str, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", self.tops[repo], *args], capture_output=True, text=True)
-
-    def tip(self, repo: str, ref: str) -> str | None:
-        return self.read(repo, "rev-parse", "-q", "--verify", ref).stdout.strip() or None
-
-    def is_ancestor(self, repo: str, commit: str, of: str) -> bool:
-        return self.read(repo, "merge-base", "--is-ancestor", commit, of).returncode == 0
-
-    def parents(self, repo: str, commit: str) -> list[str]:
-        return self.read(repo, "rev-list", "--parents", "-n", "1", commit).stdout.split()[1:]
-
-    def merge_base(self, repo: str, one: str, other: str) -> str | None:
-        return self.read(repo, "merge-base", one, other).stdout.strip() or None
-
-    def first_parent_times(self, repo: str, commit: str, count: int) -> list[int]:
-        said = self.read(repo, "log", "--first-parent", "--format=%at", "-n", str(count), commit).stdout
-        return [int(one) for one in reversed(said.split())]
-
-    def back(self, repo: str, commit: str, count: int) -> str | None:
-        return self.tip(repo, f"{commit}~{count}")
-
-    def unpicked(self, repo: str, upstream: str, head: str) -> bool:
-        return any(line.startswith("+") for line in self.read(repo, "cherry", upstream, head).stdout.splitlines())
-
-    def origin_url(self, repo: str) -> str | None:
-        return self.read(repo, "config", "--get", "remote.origin.url").stdout.strip() or None
-
-    def made(self, repo: str, tip: str, excluded: Sequence[str]) -> list[str]:
-        return self.read(repo, "log", "--format=%h %s", tip, *(f"^{one}" for one in excluded)).stdout.splitlines()
 
 
 class Gh:
     """GitHub through `gh`, and origin through git, each command said on stderr before it runs."""
 
-    def __init__(self, git: Git) -> None:
-        self.git = git
+    def __init__(self, tops: Mapping[str, str]) -> None:
+        self.tops = tops
 
     def pull_request(self, repo: str, number: str) -> dict | None:
         said = ran(["gh", "pr", "view", number, "--repo", repo, "--json", "state,mergeCommit,commits,baseRefName"])
         return json.loads(said.stdout) if said.returncode == 0 else None
 
     def fetch(self, repo: str, branch: str) -> bool:
-        command = ["git", "-C", self.git.tops[repo], "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"]
+        command = ["git", "-C", self.tops[repo], "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"]
         return ran(command).returncode == 0
 
 

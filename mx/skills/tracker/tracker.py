@@ -44,7 +44,6 @@ import datetime
 import difflib
 import functools
 import json
-import os
 import re
 import subprocess
 import sys
@@ -52,13 +51,14 @@ import threading
 import tomllib
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Annotated, Iterable, Iterator, Literal, Mapping, Protocol, Sequence, get_args
+from typing import Annotated, Callable, Iterable, Iterator, Literal, Sequence, get_args
 
 import tyro
 import yaml
 from tyro.extras import SubcommandApp
 
 import in_step  # two main checkouts of a repo kept in step through git, beside this script
+from history import Git, Merge, Repo, commit_of, merge_base, merges, reached, run_git  # beside this script
 
 # libyaml's loader where PyYAML was built with it: the same safe subset, several times faster
 SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -163,7 +163,7 @@ def repos() -> int:
     list this cannot read whole is refused with the reason: TOML that does not parse, a table with
     no `path`, a path that is no git repo's root, a trunk the repo does not have."""
     root = tracker_root(Path.cwd())
-    for one in [resolved(GIT, root, name) for name in repo_list(root)]:  # all read before a line is printed
+    for one in [resolved(git_at, root, name) for name in repo_list(root)]:  # all read before a line is printed
         print(f"{one.name}\t{one.path}\t{one.integration}\t{one.check}")
     return 0
 
@@ -353,14 +353,15 @@ def merged_under_parent(child: Ticket, tracker: Tracker, start: Path | None = No
     that built in one repo alone leaves its branch in the other unmoved, which reads as merged.
     `start` is where the code repo is looked for (repos_of). A tracker in no checkout has merged
     nothing."""
-    if child.status != "review" or not child.parent or tried(tracker.root, "rev-parse").returncode != 0:
+    if child.status != "review" or not child.parent or not in_git(tracker.root):
         return False
-    history, repos = tracker.history, repos_of(tracker, start)
-    if not parent_branch(history, repos[0], child.parent):
+    tops = repos_of(tracker, start)
+    repos = [tracker.repo_at(top) for top in tops]
+    if not in_git(tops[0]) or not parent_branch(repos[0], child.parent):
         return False
-    for top in repos:
-        own = branch_of(top, child, tracker)
-        if not (own and history.reached(top, own, parent_branch(history, top, child.parent) or history.head(top))):
+    for repo in repos:
+        own = branch_of(repo, child, tracker)
+        if not (own and reached(repo, own, parent_branch(repo, child.parent) or branch_out(repo))):
             return False
     return True
 
@@ -606,12 +607,12 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     parent = tracker.ticket(slug)
     if not tracker.children(slug):
         return landing(slug, merge=True, accepting=True)
-    history, code = tracker.history, repos_of(tracker)[0]
-    places = [("code", code, (history.head(code),))]
-    for repo in (resolved(history, tracker.root, name) for name in tree_repos(parent, tracker)):
-        places.append((repo.name, repo.path, listed_bases(history, repo, parent.parent)))
-    own = [branch_in(history, name, top, history.refs(top)[f"refs/heads/{slug}"], bases)
-           for name, top, bases in places if parent_branch(history, top, slug)]
+    repo_at, code = tracker.repo_at, repos_of(tracker)[0]
+    places = [("code", code, (branch_out(repo_at(code)),))]
+    for listed in (resolved(repo_at, tracker.root, name) for name in tree_repos(parent, tracker)):
+        places.append((listed.name, listed.path, listed_bases(repo_at(listed.path), listed, parent.parent)))
+    own = [branch_in(repo, name, tip, bases) for name, top, bases in places
+           if (tip := (repo := repo_at(top)).refs().at.get(f"refs/heads/{slug}"))]
     if not own:
         raise Refused([f"no branch {slug} in {' or '.join(str(top) for _, top, _ in places)}; a parent ticket's children merge into its branch, which its accept merges"])
     refused = []
@@ -624,26 +625,26 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     # A ticket that ran a round of its own before it was cut into children holds a `ticket/<slug>`
     # agent branch with that round's report, which no child's landing merges; the accept does.
     # It is taken in as `land` takes a round: its report imported, refused where it writes a ticket.
-    agent, own_round, merged_own = toplevel(tracker.root), f"ticket/{slug}", False
+    agent, own_round, merged_own = repo_at(toplevel(tracker.root)), f"ticket/{slug}", False
     body, brought, start = None, {}, parent
-    if f"refs/heads/{own_round}" in history.refs(agent) and not history.reached(agent, own_round, history.head(agent)):
+    if f"refs/heads/{own_round}" in agent.refs().at and not reached(agent, own_round, branch_out(agent)):
         if report := report_into(parent, tracker):
             body, brought, _ = report
             start = read(parent.path, written_with(body, brought))
         for one in (start, *ruled):
             refuse_open(one)  # the done this merge brings would be refused, and the merge stand
-        merge_agent(history, agent, slug)
+        merge_agent(agent, slug)
         merged_own = True
     writes = []
     # each write checked against the tree as the ones before it leave it, the parent's last, as its
     # own `done` waits on its children's; none written before every one of them is taken
     for one, changes, text, was in [*((child, {"status": "done"}, None, None) for child in ruled),
-                                    (parent, {**brought, "status": "done", **ranged(history, start, own)}, body, start)]:
+                                    (parent, {**brought, "status": "done", **ranged(repo_at, start, own)}, body, start)]:
         try:
             writes.append(written_into(one, changes, tracker, text, was))
         except Refused as no:
             if merged_own:
-                raise Refused([str(no), f"the agent branch {own_round} merged into {history.head(agent)} before that refusal, and that merge stands"])
+                raise Refused([str(no), f"the agent branch {own_round} merged into {branch_out(agent)} before that refusal, and that merge stands"])
             raise
         tracker = tracker.with_ticket(writes[-1][0])
     for after, written in writes:
@@ -678,19 +679,19 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
     agent = next((one for one in branches if one.repo == "agent"), None)
     if merge and (waiting := [one.repo for one in elsewhere if not one.merged]):
         raise Refused([f"ticket/{slug} is not merged in the {', '.join(waiting)} repo; land it with `mq merge` first, and the agent branch merges after it"])
-    base = tracker.history.head(repos_of(tracker)[0])
+    base = branch_out(tracker.repo_at(repos_of(tracker)[0]))
     ruled_with_parent = ticket.parent == base
     merging = bool(agent and not agent.merged and all(one.merged for one in elsewhere)
                    and (merge or any(one.range for one in elsewhere)))
     if merging and not ruled_with_parent:
         refuse_open(start)  # the done this merge brings would be refused, and the merge stand
     if merging and not dry_run:
-        merge_agent(tracker.history, toplevel(tracker.root), slug)
+        merge_agent(tracker.repo_at(agent.top), slug)
         branches = round_of(ticket, tracker)
     merged = all(one.merged for one in branches)
     if not any(one.range for one in branches):
         print(f"tracker: no branch of {slug} carries a commit, so this round built nothing to review", file=sys.stderr)
-    settling, said = settled(tracker.history, start, branches, base)
+    settling, said = settled(tracker.repo_at, start, branches, base)
     changes, message = changes | settling, said or message
     if accepting and (short := changes.get("status", start.status)) != "done":
         raise Refused([f"{slug} would read {short}, not done: " + (
@@ -700,7 +701,7 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
         after, written = written_into(ticket, changes, tracker, body, start)
     except Refused as no:
         if merging and not dry_run:
-            raise Refused([str(no), f"the agent branch ticket/{slug} merged into {tracker.history.head(toplevel(tracker.root))} before that refusal, and that merge stands"])
+            raise Refused([str(no), f"the agent branch ticket/{slug} merged into {branch_out(tracker.repo_at(agent.top))} before that refusal, and that merge stands"])
         raise
     if changes and not dry_run:
         after.path.write_text(written)
@@ -712,7 +713,7 @@ def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bo
     return 0
 
 
-def settled(history: History, start: Ticket, branches: Sequence[Branch], base: str) -> tuple[dict[str, str], str]:
+def settled(repo_at: Callable[[Path], Repo], start: Ticket, branches: Sequence[Branch], base: str) -> tuple[dict[str, str], str]:
     """What a round standing as `branches`, landed on `base`, writes on the ticket `start`, and the
     message of its commit: nothing where no branch carries a commit; once every branch has merged,
     its ranges and `done`, or `review` for a child ticket whose parent's branch is `base`, which
@@ -721,7 +722,7 @@ def settled(history: History, start: Ticket, branches: Sequence[Branch], base: s
     if not any(one.range for one in branches):
         return {}, ""
     if all(one.merged for one in branches):
-        changes = ranged(history, start, branches)
+        changes = ranged(repo_at, start, branches)
         now = "review" if ruled_with_parent else "done"
         if start.status not in ("done", now):
             changes["status"] = now
@@ -729,11 +730,11 @@ def settled(history: History, start: Ticket, branches: Sequence[Branch], base: s
     return ({"status": "review"}, f"{start.slug} for review") if start.status != "review" else ({}, "")
 
 
-def merge_agent(history: History, top: Path, slug: str) -> None:
-    """`ticket/<slug>` landed through `mq` on the branch the agent repo `top` has out, under
+def merge_agent(agent: Repo, slug: str) -> None:
+    """`ticket/<slug>` landed through `mq` on the branch the agent repo has out, under
     the subject git gives a merge, which names the branch for a reader of the merge once the branch is
-    gone (`merged_tip`). Refused where it did not land, and where it landed and left `top` behind."""
-    onto = history.head(top)
+    gone (`merged_tip`). Refused where it did not land, and where it landed and left the checkout behind."""
+    onto, top = branch_out(agent), agent.top
     print(f"+ mq merge ticket/{slug} --into {onto}", file=sys.stderr, flush=True)
     done = subprocess.run([MQ, "merge", f"ticket/{slug}", "--into", onto, "--check", "true", "--json"],
                           cwd=top, input=f"Merge branch 'ticket/{slug}'\n", stdout=subprocess.PIPE, text=True)
@@ -766,7 +767,7 @@ def written_into(ticket: Ticket, changes: dict[str, str], tracker: Tracker,
     return after, written
 
 
-def ranged(history: History, ticket: Ticket, branches: Sequence[Branch]) -> dict[str, str]:
+def ranged(repo_at: Callable[[Path], Repo], ticket: Ticket, branches: Sequence[Branch]) -> dict[str, str]:
     """The `diff:` a ticket gets from `branches`: each range it does not record yet, after the ones it
     does that still stand; nothing where that changes nothing. A recorded range stands unless its
     last commit is on neither the round's branch in its repo nor a branch that one merges into: a
@@ -777,7 +778,7 @@ def ranged(history: History, ticket: Ticket, branches: Sequence[Branch]) -> dict
     def stands(written: str) -> bool:
         found = RANGE.fullmatch(written)
         held = found and tips.get(found.group(1) or "code")
-        return not held or any(history.reached(held.top, found.group(2), onto) for onto in (held.tip, *held.bases))
+        return not held or any(reached(repo_at(held.top), found.group(2), onto) for onto in (held.tip, *held.bases))
     kept = [one for one in recorded if stands(one)]
     new = [one.range for one in branches if one.range and one.range not in kept]
     return {"diff": rendered(kept + new)} if kept + new != recorded else {}
@@ -818,24 +819,24 @@ def round_of(ticket: Ticket, tracker: Tracker) -> list[Branch]:
     branch or the merge of one (`round_tip`). In the code repo and the agent repo the branch it
     merges back into is the one each has out; in a listed repo, its parent ticket's branch there,
     or the trunk where the repo has none (`listed_bases`)."""
-    history, tops = tracker.history, repos_of(tracker)
-    places = [(name, top, (history.head(top),)) for name, top in zip(("code", "agent"), tops)]
-    for repo in (resolved(history, tracker.root, name) for name in named_repos(ticket)):
-        places.append((repo.name, repo.path, listed_bases(history, repo, ticket.parent)))
+    repo_at = tracker.repo_at
+    places = [(name, top, (branch_out(repo_at(top)),)) for name, top in zip(("code", "agent"), repos_of(tracker))]
+    for listed in (resolved(repo_at, tracker.root, name) for name in named_repos(ticket)):
+        places.append((listed.name, listed.path, listed_bases(repo_at(listed.path), listed, ticket.parent)))
     found = []
     for name, top, bases in places:
-        if tip := round_tip(history, top, ticket.slug, bases):
-            found.append(branch_in(history, name, top, tip, bases))
+        if tip := round_tip(repo_at(top), ticket.slug, bases):
+            found.append(branch_in(repo_at(top), name, tip, bases))
     return found
 
 
-def round_tip(history: History, top: Path, slug: str, bases: Sequence[str]) -> str | None:
-    """The tip of `ticket/<slug>` in `top`: the branch's, or where the branch is gone, the one its
+def round_tip(repo: Repo, slug: str, bases: Sequence[str]) -> str | None:
+    """The tip of `ticket/<slug>` in `repo`: the branch's, or where the branch is gone, the one its
     merge into one of `bases` brought in (`merged_tip`); None where the repo has neither."""
-    return history.refs(top).get(f"refs/heads/ticket/{slug}") or merged_tip(history, top, slug, bases)
+    return repo.refs().at.get(f"refs/heads/ticket/{slug}") or merged_tip(repo, slug, bases)
 
 
-def merged_tip(history: History, top: Path, slug: str, bases: Sequence[str]) -> str | None:
+def merged_tip(repo: Repo, slug: str, bases: Sequence[str]) -> str | None:
     """The second parent of the newest merge on one of `bases`' first-parent lines that names the
     ticket, by a `Ticket: <slug>` trailer whatever its subject, or by a subject naming a branch
     ending in `/<slug>`, as git's own `Merge branch 'ticket/<slug>'` and GitHub's `Merge pull
@@ -844,23 +845,23 @@ def merged_tip(history: History, top: Path, slug: str, bases: Sequence[str]) -> 
     names it."""
     named = re.compile(rf"(?<=/){re.escape(slug)}(?![\w-])")
     for onto in bases:
-        for merge in history.merges(top, onto):
+        for merge in merges(repo, onto):
             if slug in merge.tickets or named.search(merge.subject):
                 return merge.parents[1]
     return None
 
 
-def listed_bases(history: History, repo: Listed, above: str | None) -> tuple[str, ...]:
+def listed_bases(repo: Repo, listed: Listed, above: str | None) -> tuple[str, ...]:
     """The branches a ticket branch in a listed repo cuts from and merges back into: the branch of
     the ticket above it, `above`, where the repo has one; otherwise its trunk, its own
     and origin's, those it has, since a merge on the user's machine is local and a PR's is at origin."""
-    if above and parent_branch(history, repo.path, above):
+    if above and parent_branch(repo, above):
         return (above,)
-    return tuple(ref.removeprefix("refs/heads/").removeprefix("refs/remotes/") for ref in integration_refs(history, repo.path, repo.integration))
+    return tuple(ref.removeprefix("refs/heads/").removeprefix("refs/remotes/") for ref in integration_refs(repo, listed.integration))
 
 
-def branch_in(history: History, repo: str, top: Path, tip: str, bases: Sequence[str]) -> Branch:
-    """The branch whose tip is `tip` in `top`, read against `bases`: merged where one of them holds
+def branch_in(repo: Repo, name: str, tip: str, bases: Sequence[str]) -> Branch:
+    """The branch whose tip is `tip` in `repo`, read against `bases`: merged where one of them holds
     the tip, and its range from the ticket's own fork point, the newest point the tip shares with
     any of them. Before the merge, merge-base against them is that point. After it, merge-base
     against the base it merged into would answer the tip itself, so that base's point comes from
@@ -870,31 +871,31 @@ def branch_in(history: History, repo: str, top: Path, tip: str, bases: Sequence[
     merged tip no merge brought in carries nothing of its own, which is what a round that touched
     one of its repos leaves in another, and has no range. SHAs on both ends, since the branch is
     deleted once the ticket is done and its commits stay."""
-    on = [onto for onto in bases if history.reached(top, tip, onto)]
+    on = [onto for onto in bases if reached(repo, tip, onto)]
     if not on:
-        start = history.merge_base(top, tip, *bases)
+        start = merge_base(repo, tip, *bases)
         if not start:
-            raise Refused([f"{tip} in {top} shares no commit with {' or '.join(bases)}, the branches it merges into"])
-        return Branch(repo, tip, False, f"{repo}@{start}..{tip}", top, tuple(bases))
+            raise Refused([f"{tip} in {repo.top} shares no commit with {' or '.join(bases)}, the branches it merges into"])
+        return Branch(name, tip, False, f"{name}@{start}..{tip}", repo.top, tuple(bases))
     fork = None
     for onto in on:
-        if merge := merge_of(history, top, onto, tip):
-            fork = newer(history, top, fork, history.merge_base(top, merge.parents[0], tip))
+        if merge := merge_of(repo, onto, tip):
+            fork = newer(repo, fork, merge_base(repo, merge.parents[0], tip))
     if fork:
         for onto in (one for one in bases if one not in on):
-            fork = newer(history, top, fork, history.merge_base(top, tip, onto))
-    return Branch(repo, tip, True, f"{repo}@{fork}..{tip}" if fork else None, top, tuple(bases))
+            fork = newer(repo, fork, merge_base(repo, tip, onto))
+    return Branch(name, tip, True, f"{name}@{fork}..{tip}" if fork else None, repo.top, tuple(bases))
 
 
-def merge_of(history: History, top: Path, onto: str, tip: str) -> Merge | None:
+def merge_of(repo: Repo, onto: str, tip: str) -> Merge | None:
     """The merge on `onto`'s first-parent line whose second parent is `tip`."""
-    return next((merge for merge in history.merges(top, onto) if merge.parents[1:2] == (tip,)), None)
+    return next((merge for merge in merges(repo, onto) if merge.parents[1:2] == (tip,)), None)
 
 
-def newer(history: History, top: Path, fork: str | None, commit: str | None) -> str | None:
+def newer(repo: Repo, fork: str | None, commit: str | None) -> str | None:
     """Of two points a tip shares with its bases, the newer: `commit` where `fork` is none or its
     ancestor. Where the two have parted, neither the other's ancestor, the one seen first stays."""
-    return commit if commit and (fork is None or history.reached(top, fork, commit)) else fork
+    return commit if commit and (fork is None or reached(repo, fork, commit)) else fork
 
 
 def unlanded(ticket: Ticket, tracker: Tracker) -> str | None:
@@ -906,8 +907,8 @@ def unlanded(ticket: Ticket, tracker: Tracker) -> str | None:
     every child ticket is; a ticket the user is in the loop for is done at the ruling itself."""
     if why := unlanded_listed(ticket, tracker):
         return why
-    history = tracker.history
-    branches = [(top, branch_of(top, ticket, tracker) or merged_tip(history, top, ticket.slug, (history.head(top),)))
+    repo_at = tracker.repo_at
+    branches = [(top, branch_of(repo_at(top), ticket, tracker) or merged_tip(repo_at(top), ticket.slug, (branch_out(repo_at(top)),)))
                 for top in repos_of(tracker)]
     coded = bool(ticket.meta.get("diff"))
     # a range in a listed repo says nothing of the code and agent repos, where only their own count
@@ -925,12 +926,12 @@ def unlanded(ticket: Ticket, tracker: Tracker) -> str | None:
     for top, branch in branches:
         if branch is None:
             continue
-        if history.head(top) == branch:
+        if branch_out(repo_at(top)) == branch:
             return f"{branch} is the branch {top} has out; done is written where the ticket branch merges into, never on the branch itself"
-        onto = accepted_into(top, ticket, tracker)
+        onto = accepted_into(repo_at(top), ticket, tracker)
         if onto is None:
             return f"{ticket.slug} is ruled with its parent ticket {ticket.parent}, whose accept merges {ticket.parent} into the branch above it; done is written there, once it has"
-        if not history.reached(top, branch, onto):
+        if not reached(repo_at(top), branch, onto):
             return f"{branch} is not merged into {onto} in {top}; done follows the user's accept and its merge"
     if waiting := [child.slug for child in tracker.children(ticket.slug)
                    if child.status != "done" and not merged_under_parent(child, tracker)]:
@@ -944,24 +945,25 @@ def unlanded_listed(ticket: Ticket, tracker: Tracker) -> str | None:
     does not hold, or a branch of the ticket's in one of its `repos:` not merged into it. The branch
     is `accepted_into`'s, the repo's trunk standing in for the branch this runs on."""
     for written, name, last in listed_ranges(ticket):
-        repo = resolved(tracker.history, tracker.root, name)
-        if not tracker.history.has_commit(repo.path, last):
-            return f"`{written}`'s last commit {last} is no commit of {repo.name} at {repo.path}; fetch it, or record the range the work landed as"
-        if where := unreached(repo, last, ticket, tracker):
-            return f"`{written}`'s last commit {last} is not in {where}, at {repo.path}; done follows its merge"
-    for repo, branch in listed_branches(ticket, tracker):
-        if where := unreached(repo, branch, ticket, tracker):
-            return f"{branch} is not merged into {where}, at {repo.path}; done follows its merge"
+        listed = resolved(tracker.repo_at, tracker.root, name)
+        if not commit_of(tracker.repo_at(listed.path), last):
+            return f"`{written}`'s last commit {last} is no commit of {listed.name} at {listed.path}; fetch it, or record the range the work landed as"
+        if where := unreached(listed, last, ticket, tracker):
+            return f"`{written}`'s last commit {last} is not in {where}, at {listed.path}; done follows its merge"
+    for listed, branch in listed_branches(ticket, tracker):
+        if where := unreached(listed, branch, ticket, tracker):
+            return f"{branch} is not merged into {where}, at {listed.path}; done follows its merge"
     return None
 
 
-def unreached(repo: Listed, tip: str, ticket: Ticket, tracker: Tracker) -> str | None:
-    """The branch of `repo` the ticket's accept merges into, named for a refusal, where `tip` has
+def unreached(listed: Listed, tip: str, ticket: Ticket, tracker: Tracker) -> str | None:
+    """The branch of `listed` the ticket's accept merges into, named for a refusal, where `tip` has
     not reached it; None where it has."""
-    onto = accepted_into(repo.path, ticket, tracker, repo.integration) or repo.integration
-    if onto == repo.integration:
-        return None if in_integration(tracker.history, repo, tip) else f"{repo.name}'s trunk {onto}"
-    return None if tracker.history.reached(repo.path, tip, onto) else f"{onto} in {repo.name}"
+    repo = tracker.repo_at(listed.path)
+    onto = accepted_into(repo, ticket, tracker, listed.integration) or listed.integration
+    if onto == listed.integration:
+        return None if any(reached(repo, tip, ref) for ref in integration_refs(repo, onto)) else f"{listed.name}'s trunk {onto}"
+    return None if reached(repo, tip, onto) else f"{onto} in {listed.name}"
 
 
 def listed_ranges(ticket: Ticket) -> list[tuple[str, str, str]]:
@@ -980,9 +982,9 @@ def listed_branches(ticket: Ticket, tracker: Tracker) -> list[tuple[Listed, str]
     """The ticket's branch in each listed repo of its tree (`tree_repos`), where that repo has one."""
     found = []
     for name in tree_repos(ticket, tracker):
-        repo = resolved(tracker.history, tracker.root, name)
-        if branch := branch_of(repo.path, ticket, tracker):
-            found.append((repo, branch))
+        listed = resolved(tracker.repo_at, tracker.root, name)
+        if branch := branch_of(tracker.repo_at(listed.path), ticket, tracker):
+            found.append((listed, branch))
     return found
 
 
@@ -998,37 +1000,44 @@ def named_repos(ticket: Ticket) -> list[str]:
     return list(dict.fromkeys([*ticket.repos, *(name for _, name, _ in listed_ranges(ticket))]))
 
 
-def accepted_into(top: Path, ticket: Ticket, tracker: Tracker, base: str = "") -> str | None:
-    """The branch the user's accept merges the ticket's work into, in `top`. Where its parent ticket
+def accepted_into(repo: Repo, ticket: Ticket, tracker: Tracker, base: str = "") -> str | None:
+    """The branch the user's accept merges the ticket's work into, in `repo`. Where its parent ticket
     has a branch there: the parent's branch for a parent ticket, ruled at its close-out; for any
     other child, the branch above the parent's, which the parent's accept brings it to: the
     grandparent's branch, or the base. None where that would be the parent's branch itself. Where
     the parent has no branch, the base. The base is the branch this runs on, or the trunk
     of a listed repo, which nothing runs on."""
-    history = tracker.history
-    base = base or history.head(top)
-    parent = ticket.parent and parent_branch(history, top, ticket.parent)
+    base = base or branch_out(repo)
+    parent = ticket.parent and parent_branch(repo, ticket.parent)
     if not parent:
         return base
     if tracker.children(ticket.slug):
         return parent
     grand = tracker.tickets[ticket.parent].parent if ticket.parent in tracker.tickets else None
-    if grand and (above := parent_branch(history, top, grand)):
+    if grand and (above := parent_branch(repo, grand)):
         return above
     return None if base == parent else base
 
 
-def branch_of(top: Path, ticket: Ticket, tracker: Tracker) -> str | None:
-    """The ticket's branch in `top`: a parent ticket's own, named by its slug alone, where it has
+def branch_of(repo: Repo, ticket: Ticket, tracker: Tracker) -> str | None:
+    """The ticket's branch in `repo`: a parent ticket's own, named by its slug alone, where it has
     children and that branch; its `ticket/<slug>` branch otherwise; None where the repo has neither."""
-    return (tracker.children(ticket.slug) and parent_branch(tracker.history, top, ticket.slug)) \
-        or ticket_branch(tracker.history, top, ticket.slug)
+    return (tracker.children(ticket.slug) and parent_branch(repo, ticket.slug)) \
+        or ticket_branch(repo, ticket.slug)
 
 
-def parent_branch(history: History, top: Path, slug: str) -> str | None:
+def parent_branch(repo: Repo, slug: str) -> str | None:
     """The branch a parent ticket's children merge into, named by its slug alone as `/mx:dispatch`
     cuts it, or None where the repo has none."""
-    return slug if f"refs/heads/{slug}" in history.refs(top) else None
+    return slug if f"refs/heads/{slug}" in repo.refs().at else None
+
+
+def branch_out(repo: Repo) -> str:
+    """The branch `repo` has out, `HEAD` where it is detached."""
+    refs = repo.refs()
+    if "HEAD" not in refs.at:
+        raise Refused([f"the branch {repo.top} has out has no commit yet"])
+    return refs.out or "HEAD"
 
 
 def ticket_branch_out(root: Path) -> str | None:
@@ -1054,6 +1063,10 @@ def repos_of(tracker: Tracker, start: Path | None = None) -> list[Path]:
     return [code, agent] if split else [code]
 
 
+def in_git(directory: Path) -> bool:
+    return tried(directory, "rev-parse").returncode == 0
+
+
 def same_repo(one: Path, other: Path) -> bool:
     """Whether two checkouts are two views of one repository: a linked worktree and the main
     checkout share a git directory and differ in path."""
@@ -1064,9 +1077,9 @@ def git_common_dir(top: Path) -> Path:
     return Path(git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()).resolve()
 
 
-def ticket_branch(history: History, top: Path, slug: str) -> str | None:
+def ticket_branch(repo: Repo, slug: str) -> str | None:
     """The ticket's own branch, by the slug it ends in, or None where the repo has none."""
-    branches = sorted(ref.removeprefix("refs/heads/") for ref in history.refs(top) if ref.startswith("refs/heads/ticket/"))
+    branches = sorted(ref.removeprefix("refs/heads/") for ref in repo.refs().at if ref.startswith("refs/heads/ticket/"))
     return next((branch for branch in branches if branch.rsplit("/", 1)[-1] == slug), None)
 
 
@@ -1123,7 +1136,7 @@ def tables(path: Path, text: str) -> dict[str, dict]:
     return parsed
 
 
-def resolved(history: History, root: Path, name: str) -> Listed:
+def resolved(repo_at: Callable[[Path], Repo], root: Path, name: str) -> Listed:
     """The listed repo `name`, read off the disk: its absolute path, which is a git repo's root, and
     its trunk, which the repo has, locally or at `origin`."""
     listing, file = repo_list(root), root.parent / REPO_LIST
@@ -1137,7 +1150,7 @@ def resolved(history: History, root: Path, name: str) -> Listed:
     integration = table.get("integration") or origin_head(path)
     if not integration:
         raise Refused([f"{file}: `[{name}]` names no `integration`, and {path} has no origin/HEAD to read it from; name the branch its tickets merge into"])
-    if not integration_refs(history, path, integration):
+    if not integration_refs(repo_at(path), integration):
         raise Refused([f"{file}: `[{name}]` integration {integration} is no branch of {path}, locally or at origin"])
     return Listed(name, path, integration, table.get("check", ""))
 
@@ -1155,15 +1168,11 @@ def origin_head(top: Path) -> str | None:
     return said.removeprefix("origin/") or None
 
 
-def integration_refs(history: History, top: Path, branch: str) -> list[str]:
-    """Where `top` holds its trunk: the local branch and `origin`'s, those it has. A
+def integration_refs(repo: Repo, branch: str) -> list[str]:
+    """Where `repo` holds its trunk: the local branch and `origin`'s, those it has. A
     merge counts in either, since a merge on the user's machine is local and a PR's is at origin."""
-    held = history.refs(top)
+    held = repo.refs().at
     return [ref for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}") if ref in held]
-
-
-def in_integration(history: History, repo: Listed, tip: str) -> bool:
-    return any(history.reached(repo.path, tip, ref) for ref in integration_refs(history, repo.path, repo.integration))
 
 
 def written_with(text: str, changes: dict[str, str | None]) -> str:
@@ -1264,7 +1273,8 @@ def report_into(ticket: Ticket, tracker: Tracker) -> tuple[str, dict[str, str], 
     brings (the commit it came from under `reports:`, and `review`), and the message its commit
     carries; None where there is none to bring, which is said."""
     top = toplevel(tracker.root)
-    tip = round_tip(tracker.history, top, ticket.slug, (tracker.history.head(top),))
+    repo = tracker.repo_at(top)
+    tip = round_tip(repo, ticket.slug, (branch_out(repo),))
     if tip and (wrote := tickets_written(top, tracker, tip)):
         raise Refused([f"ticket/{ticket.slug} writes a ticket file, which is nobody's to write on a ticket branch, so nothing of its round is taken in: {', '.join(wrote)}"])
     found, why = pending_report(ticket, tracker, top, tip)
@@ -1305,7 +1315,8 @@ def tickets_written(top: Path, tracker: Tracker, tip: str) -> list[str]:
     """The ticket files the agent branch at `tip` writes since it cut from the branch `top` has out,
     while it has not merged there: what no ticket branch writes. Nothing once it has merged, which
     its import came before."""
-    fork = tracker.history.merge_base(top, tracker.history.head(top), tip)
+    repo = tracker.repo_at(top)
+    fork = merge_base(repo, branch_out(repo), tip)
     if not fork or fork == tip:
         return []
     return git(top, "diff", "--name-only", fork, tip, "--", str(tracker.root.relative_to(top))).split()
@@ -1483,7 +1494,7 @@ def finished(tracker: Tracker) -> tuple[dict[str, list[Ticket]], dict[str, str]]
     def done(slug: str) -> bool:
         return all(one.status == "done" for one in whole(slug))
 
-    code = repos_of(tracker)[0] if tried(tracker.root, "rev-parse").returncode == 0 else None
+    code = repos_of(tracker)[0] if in_git(tracker.root) else None
     trees, held = {}, {}
     for root in (one for one in tracker.tickets.values() if one.status == "done"):
         up = root.parent if root.parent in tracker.tickets else None
@@ -1495,7 +1506,7 @@ def finished(tracker: Tracker) -> tuple[dict[str, list[Ticket]], dict[str, str]]
             held[root.slug] = f"the user has not looked at {', '.join(unseen)}; `tracker set <slug> unseen=` once they have"
         elif up and (reviews := [one.slug for one in tracker.children(up) if one.close_out]):
             held[root.slug] = f"{up} closes out with {', '.join(reviews)}, which reads every child"
-        elif up and code and parent_branch(tracker.history, code, up):
+        elif up and code and in_git(code) and parent_branch(tracker.repo_at(code), up):
             held[root.slug] = f"{up} is being built on its branch {up}, and its close-out reads every child"
         else:
             trees[root.slug] = whole(root.slug)
@@ -2395,74 +2406,13 @@ def duplicates(path: Path, ids: Sequence[tuple[str, int]], what: str, refusals: 
             seen[name] = line
 
 
-# ---- the history ----------------------------------------------------------
-# The few questions the rules ask of a repo's commit graph, each of the repo whose top they name.
-# `GIT` asks git; a check hands the rules a graph of its own instead.
-
-
-@dataclass(frozen=True)
-class Merge:
-    """A merge commit on a branch's first-parent line."""
-
-    parents: tuple[str, ...]
-    subject: str
-    tickets: tuple[str, ...]  # its `Ticket:` trailers' values
-
-
-class History(Protocol):
-    def head(self, top: Path) -> str:
-        """The branch `top` has out."""
-
-    def refs(self, top: Path) -> Mapping[str, str]:
-        """Every branch, local and remote-tracking, by its full name (`refs/heads/main`), to the
-        commit it points at."""
-
-    def reached(self, top: Path, commit: str, onto: str) -> bool:
-        """Whether `commit`, a commit or a branch's name, is in `onto`'s history; False where
-        either names nothing."""
-
-    def merge_base(self, top: Path, commit: str, *others: str) -> str | None:
-        """The best common ancestor of `commit` and any of `others`, None where they share none."""
-
-    def merges(self, top: Path, onto: str) -> list[Merge]:
-        """The merges on `onto`'s first-parent line, newest first; none where `onto` names nothing."""
-
-    def has_commit(self, top: Path, sha: str) -> bool:
-        """Whether `sha`, or an unambiguous prefix of one, names a commit in `top`."""
-
-
-class Git:
-    """The history as git in each checkout answers it."""
-
-    def head(self, top: Path) -> str:
-        return git(top, "rev-parse", "--abbrev-ref", "HEAD").strip()
-
-    def refs(self, top: Path) -> Mapping[str, str]:
-        listed = tried(top, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes").stdout
-        return dict(line.split(" ", 1) for line in listed.splitlines())
-
-    def reached(self, top: Path, commit: str, onto: str) -> bool:
-        return tried(top, "merge-base", "--is-ancestor", commit, onto).returncode == 0
-
-    def merge_base(self, top: Path, commit: str, *others: str) -> str | None:
-        return tried(top, "merge-base", commit, *others).stdout.strip() or None
-
-    def merges(self, top: Path, onto: str) -> list[Merge]:
-        shape = "--format=%P%x1f%s%x1f%(trailers:key=Ticket,valueonly,separator=%x1f)"
-        found = []
-        for line in tried(top, "log", "--first-parent", "--merges", shape, onto, "--").stdout.splitlines():
-            parents, subject, *tickets = line.split("\x1f")
-            found.append(Merge(tuple(parents.split()), subject, tuple(one for one in tickets if one)))
-        return found
-
-    def has_commit(self, top: Path, sha: str) -> bool:
-        return tried(top, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
-
-
-GIT: History = Git()
-
-
 # ---- the tracker -----------------------------------------------------------
+
+
+@functools.cache
+def git_at(top: Path) -> Repo:
+    """The repo at `top`, each commit read once in this process."""
+    return Git(top, tried)
 
 
 @dataclass(frozen=True)
@@ -2476,7 +2426,7 @@ class Tracker:
     collisions: dict[str, list[Path]]
     # what `retired` read, by slug: a tracker is read once per command, and its history only grows
     gone: dict[str, "Ticket | None"] = field(default_factory=dict, compare=False, repr=False)
-    history: History = field(default=GIT, compare=False, repr=False)  # what the rules read the repos' commits from
+    repo_at: Callable[[Path], Repo] = field(default=git_at, compare=False, repr=False)  # the history of the repo at a checkout's top
 
     def ticket(self, slug: str) -> Ticket:
         if slug not in self.tickets:
@@ -2666,20 +2616,11 @@ def tried(root: Path, *args: str) -> subprocess.CompletedProcess:
     whether a tip has landed. Inside `held_still`, a read asked before is answered from then."""
     reads = getattr(HELD, "reads", None)
     if reads is None or not args or args[0] not in READS_ONLY:
-        return run_git(root, args)
+        return run_git(root, *args)
     key = (str(root), args)
     if key not in reads:
-        reads[key] = run_git(root, args)
+        reads[key] = run_git(root, *args)
     return reads[key]
-
-
-def run_git(root: Path, args: Sequence[str]) -> subprocess.CompletedProcess:
-    """Run in the repo `root` is in, whatever the environment names: git hands a hook fired in a
-    linked worktree `GIT_DIR`, which would make `root` itself the work tree's top, and the commit
-    hook would find no tracker in a worker's worktree. `GIT_INDEX_FILE` stays, since it is the
-    index the commit is made of."""
-    found = {key: value for key, value in os.environ.items() if key not in ("GIT_DIR", "GIT_WORK_TREE")}
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=found)
 
 
 # The git subcommands that only ever read, which `held_still` answers a second time from its first answer.

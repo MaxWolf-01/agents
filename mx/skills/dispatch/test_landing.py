@@ -1,19 +1,18 @@
 """Checks for what `landing.py` decides a round landed as and its review page shows. Run: pytest
 test_landing.py
 
-One seam: the module's functions, over the tickets as `tracker data` prints them and a stand-in
-history, `Graph`, whose commits a check names. A few checks hold `Graph` to `landing.Git` on the
-same history built in real git, so what holds here holds over git. That the script runs these
-decisions, writes what they decide and says what they say is test_dispatch.py's, through the
-script. The oracle for a pull request is the history a check builds as GitHub would leave it: a
-squash, a rebase or a merge commit on `development` at origin, after a change of somebody else's;
-for a page, the page diffview renders, its sources pinned to short SHAs, and the one a session
-renders by hand beside it.
+One seam: the module's functions, over the tickets as `tracker data` prints them and a repo in
+memory, `Graph`, whose commits a check names; test_history.py holds that repo to git's answers.
+That the script runs these decisions, writes what they decide and says what they say is
+test_dispatch.py's, through the script. The oracle for a pull request is the history a check builds
+as GitHub would leave it: a squash, a rebase or a merge commit on `development` at origin, after a
+change of somebody else's; for a page, the page diffview renders, its sources pinned to short SHAs,
+and the one a session renders by hand beside it.
 """
 
 import os
 import re
-import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,106 +20,29 @@ import pytest
 
 import dispatch
 import landing
+from history import InMemory, ancestry
 
 
-@dataclass
-class Commit:
-    parents: list[str]
-    at: int
-    patch: str  # what `git cherry` compares: a copy of a commit carries its patch
+@dataclass(eq=False)
+class Graph(InMemory):
+    """One listed repo: its commits by name, and origin's branches as a fetch would bring them."""
 
-
-@dataclass
-class Graph:
-    """One listed repo's history: commits by name, branches by name (origin's as `origin/<name>`),
-    and origin's branches as a fetch would bring them."""
-
-    commits: dict[str, Commit] = field(default_factory=dict)
-    refs: dict[str, str] = field(default_factory=dict)
     origin: dict[str, str] = field(default_factory=dict)
-    url: str | None = None
-    out: str = ""  # the branch the checkout has out
 
-    def commit(self, name: str, *parents: str, at: int = 0, patch: str = "") -> str:
-        self.commits[name] = Commit(list(parents), at, patch or name)
-        return name
+    def named(self, name: str, *parents: str, at: int = 0, files: Mapping[str, str] | None = None, authored: int | None = None) -> str:
+        """A commit whose SHA and subject are its name, changing a file of that name unless `files` says which."""
+        return self.commit(name, *parents, at=at, authored=authored, files=files or {name: name}, id=name)
 
-    def resolve(self, ref: str) -> str | None:
-        """A commit by its name or a prefix only it has, as git takes an abbreviated SHA, or a branch."""
-        if ref in self.commits:
-            return ref
-        if len(named := [one for one in self.commits if one.startswith(ref)]) == 1:
-            return named[0]
-        return self.refs.get(self.out if ref == "HEAD" else ref.removeprefix("refs/heads/"))
-
-    def ancestry(self, commit: str) -> set[str]:
-        seen, left = set(), [commit]
-        while left:
-            if (one := left.pop()) not in seen:
-                seen.add(one)
-                left += self.commits[one].parents
-        return seen
-
-
-class History:
-    """`landing.History` over a `Graph` per repo."""
-
-    def __init__(self, **repos: Graph) -> None:
-        self.repos = repos
-
-    def tip(self, repo: str, ref: str) -> str | None:
-        return self.repos[repo].resolve(ref)
-
-    def is_ancestor(self, repo: str, commit: str, of: str) -> bool:
-        graph = self.repos[repo]
-        end, start = graph.resolve(of), graph.resolve(commit)
-        return end is not None and start is not None and start in graph.ancestry(end)
-
-    def parents(self, repo: str, commit: str) -> list[str]:
-        return self.repos[repo].commits[commit].parents
-
-    def merge_base(self, repo: str, one: str, other: str) -> str | None:
-        graph = self.repos[repo]
-        shared = graph.ancestry(one) & graph.ancestry(other)
-        best = [c for c in shared if not any(c != d and c in graph.ancestry(d) for d in shared)]
-        return best[0] if best else None
-
-    def line(self, repo: str, commit: str) -> list[str]:
-        """`commit` and its first parents, newest first."""
-        found = [commit]
-        while parents := self.repos[repo].commits[found[-1]].parents:
-            found.append(parents[0])
-        return found
-
-    def first_parent_times(self, repo: str, commit: str, count: int) -> list[int]:
-        return [self.repos[repo].commits[one].at for one in reversed(self.line(repo, commit)[:count])]
-
-    def back(self, repo: str, commit: str, count: int) -> str | None:
-        line = self.line(repo, commit)
-        return line[count] if count < len(line) else None
-
-    def unpicked(self, repo: str, upstream: str, head: str) -> bool:
-        graph = self.repos[repo]
-        mine, theirs = graph.ancestry(graph.resolve(head)), graph.ancestry(graph.resolve(upstream))
-        picked = {graph.commits[one].patch for one in theirs - mine}
-        return any(graph.commits[one].patch not in picked for one in mine - theirs)
-
-    def origin_url(self, repo: str) -> str | None:
-        return self.repos[repo].url
-
-    def made(self, repo: str, tip: str, excluded: list[str]) -> list[str]:
-        """Each commit's subject is its name."""
-        graph = self.repos[repo]
-        held = set().union(*(graph.ancestry(graph.resolve(one)) for one in excluded))
-        return [f"{one} {one}" for one in reversed(graph.commits) if one in graph.ancestry(graph.resolve(tip)) - held]
+    def changes(self, name: str) -> dict[str, str]:
+        return {path: text for path, _, text in self.patch(name)}
 
 
 class GitHub:
     """`landing.GitHub` answering `pr view` from `answers`, by `owner/repo#number`, and fetching
     origin's branches off each repo's `Graph`; every question is kept in `asked`."""
 
-    def __init__(self, history: History, **answers: dict) -> None:
-        self.history, self.answers, self.asked = history, answers, []
+    def __init__(self, histories: dict[str, Graph], **answers: dict) -> None:
+        self.histories, self.answers, self.asked = histories, answers, []
 
     def pull_request(self, repo: str, number: str) -> dict | None:
         self.asked.append(f"{repo}#{number}")
@@ -128,10 +50,10 @@ class GitHub:
 
     def fetch(self, repo: str, branch: str) -> bool:
         self.asked.append(f"fetch {repo} {branch}")
-        graph = self.history.repos[repo]
+        graph = self.histories[repo]
         if branch not in graph.origin:
             return False
-        graph.refs[f"origin/{branch}"] = graph.origin[branch]
+        graph.tips[f"refs/remotes/origin/{branch}"] = graph.origin[branch]
         return True
 
 
@@ -150,11 +72,11 @@ def backend(url: str = "git@github.com:helferline/Backend.git") -> Graph:
     `ticket/warm-preset` two commits on it, w1 and w2, authored at AUTHORED and pushed for #7; at
     origin, `development` has moved on to `theirs`, somebody else's change."""
     graph = Graph(url=url)
-    graph.commit("fork")
-    graph.commit("w1", "fork", at=AT[0])
-    graph.commit("w2", "w1", at=AT[1])
-    graph.commit("theirs", "fork", at=AT[1] + 86400)
-    graph.refs.update({"development": "fork", "origin/development": "fork", "ticket/warm-preset": "w2"})
+    graph.named("fork")
+    graph.named("w1", "fork", at=AT[0])
+    graph.named("w2", "w1", at=AT[1])
+    graph.named("theirs", "fork", at=AT[1] + 86400)
+    graph.tips.update({"refs/heads/development": "fork", "refs/remotes/origin/development": "fork", "refs/heads/ticket/warm-preset": "w2"})
     graph.origin["development"] = "theirs"
     return graph
 
@@ -162,29 +84,30 @@ def backend(url: str = "git@github.com:helferline/Backend.git") -> Graph:
 def merged(graph: Graph, how: str, branch: str = "ticket/warm-preset") -> tuple[str, dict]:
     """`branch`'s commits since `fork` merged onto origin's `development` as `how`: what GitHub
     answers for it, and the new tip there."""
-    mine = graph.ancestry(graph.refs[branch]) - graph.ancestry("fork")
-    picked = [one for one in graph.commits if one in mine]  # as `git log --reverse development..<branch>` lists them
+    tip = graph.tips[f"refs/heads/{branch}"]
+    mine = ancestry(graph, tip) - ancestry(graph, "fork")
+    picked = [one for one in graph.graph if one in mine]  # as `git log --reverse development..<branch>` lists them
     later = AT[1] + 2 * 86400
     if how == "squash":
-        tip = graph.commit("squash", "theirs", at=later, patch="+".join(graph.commits[one].patch for one in picked))
+        landed = graph.named("squash", "theirs", at=later, files={path: text for one in picked for path, text in graph.changes(one).items()})
     elif how == "rebase":
-        tip = "theirs"
+        landed = "theirs"
         for one in picked:
-            tip = graph.commit(f"{one}'", tip, at=graph.commits[one].at, patch=graph.commits[one].patch)
+            landed = graph.named(f"{one}'", landed, at=later, authored=graph.said[one].authored, files=graph.changes(one))
     else:
-        tip = graph.commit("merge", "theirs", graph.refs[branch], at=later)
-    graph.origin["development"] = tip
-    return tip, {"state": "MERGED", "baseRefName": "development", "mergeCommit": {"oid": tip},
+        landed = graph.named("merge", "theirs", tip, at=later)
+    graph.origin["development"] = landed
+    return landed, {"state": "MERGED", "baseRefName": "development", "mergeCommit": {"oid": landed},
                  "commits": [{"oid": one, "authoredDate": AUTHORED[i % 2]} for i, one in enumerate(picked)]}
 
 
 OPEN = {"state": "OPEN", "baseRefName": "development", "mergeCommit": None, "commits": []}
 
 
-def landed(tickets: list[dict], history: History, github: GitHub, slug: str = "warm-preset",
+def landed(tickets: list[dict], histories: dict[str, Graph], github: GitHub, slug: str = "warm-preset",
            unmerged: tuple[str, ...] = ("Backend",)) -> tuple[landing.Landed, list[str]]:
     said: list[str] = []
-    found = landing.on_github(slug, tickets, list(history.repos), unmerged, history, github, said.append)
+    found = landing.on_github(slug, tickets, list(histories), unmerged, histories, github, said.append)
     return found, said
 
 
@@ -194,9 +117,9 @@ def test_a_squashed_pull_requests_commit_is_the_tickets_range_there_and_its_bran
     carried is deleted."""
     graph = backend()
     _, said = merged(graph, "squash")
-    graph.refs["warm-preset"] = "fork"  # a branch of the team's, named as a parent ticket's would be
-    history = History(Backend=graph)
-    found, told = landed([ticket("warm-preset")], history, GitHub(history, **{"helferline/Backend#7": said}))
+    graph.tips["refs/heads/warm-preset"] = "fork"  # a branch of the team's, named as a parent ticket's would be
+    histories = {"Backend": graph}
+    found, told = landed([ticket("warm-preset")], histories, GitHub(histories, **{"helferline/Backend#7": said}))
     assert found == landing.Landed({"warm-preset": ["Backend@theirs..squash"]}, [("Backend", "ticket/warm-preset")])
     assert told == ["helferline/Backend#7 landed in Backend as a squash merge, theirs..squash"]
 
@@ -206,10 +129,10 @@ def test_every_range_a_squashed_repo_recorded_gives_way_to_the_one_that_landed()
     where the first of them stood, once, and there is no branch left to delete."""
     graph = backend()
     _, said = merged(graph, "squash")
-    del graph.refs["ticket/warm-preset"]
-    history = History(Backend=graph)
-    found, _ = landed([ticket("warm-preset", diff=["code@a..b", "Backend@fork..w1", "Backend@w1..w2"])], history,
-                      GitHub(history, **{"helferline/Backend#7": said}))
+    del graph.tips["refs/heads/ticket/warm-preset"]
+    histories = {"Backend": graph}
+    found, _ = landed([ticket("warm-preset", diff=["code@a..b", "Backend@fork..w1", "Backend@w1..w2"])], histories,
+                      GitHub(histories, **{"helferline/Backend#7": said}))
     assert found == landing.Landed({"warm-preset": ["code@a..b", "Backend@theirs..squash"]})
 
 
@@ -219,9 +142,9 @@ def test_a_rebase_merges_commits_replace_the_range_the_ticket_recorded_there() -
     repo's range beside it stays."""
     graph = backend()
     _, said = merged(graph, "rebase")
-    history = History(Backend=graph)
-    found, told = landed([ticket("warm-preset", diff=["Backend@fork..w2", "code@a..b"])], history,
-                         GitHub(history, **{"helferline/Backend#7": said}))
+    histories = {"Backend": graph}
+    found, told = landed([ticket("warm-preset", diff=["Backend@fork..w2", "code@a..b"])], histories,
+                         GitHub(histories, **{"helferline/Backend#7": said}))
     assert found.diffs == {"warm-preset": ["Backend@theirs..w2'", "code@a..b"]}
     assert found.drops == [("Backend", "ticket/warm-preset")] and not found.failed
     assert told == ["helferline/Backend#7 landed in Backend as a rebase merge of 2 commits, theirs..w2'"]
@@ -233,12 +156,12 @@ def test_a_pull_request_merged_with_a_merge_commit_is_left_to_the_branchs_own_ra
     read the branch's range off."""
     graph = backend()
     _, said = merged(graph, "merge")
-    history = History(Backend=graph)
-    github = GitHub(history, **{"helferline/Backend#7": said})
-    found, told = landed([ticket("warm-preset")], history, github)
+    histories = {"Backend": graph}
+    github = GitHub(histories, **{"helferline/Backend#7": said})
+    found, told = landed([ticket("warm-preset")], histories, github)
     assert found == landing.Landed()
     assert told == ["helferline/Backend#7 merged with a merge commit, which brought its commits in as they were"]
-    assert "fetch Backend development" in github.asked and graph.refs["origin/development"] == "merge"
+    assert "fetch Backend development" in github.asked and graph.tips["refs/remotes/origin/development"] == "merge"
 
 
 def test_a_pull_request_from_a_branch_of_the_teams_own_with_copies_of_the_commits_lands_as_it_merged() -> None:
@@ -246,12 +169,12 @@ def test_a_pull_request_from_a_branch_of_the_teams_own_with_copies_of_the_commit
     commits picked onto it: the merge commit brought those copies in, so what landed is the copy's
     range, and the ticket branch goes, since GitHub holds each of its patches."""
     graph = backend()
-    graph.commit("copy1", "fork", patch="w1")
-    graph.commit("copy2", "copy1", patch="w2")
-    graph.refs["feature/warm-preset"] = "copy2"
+    graph.named("copy1", "fork", files={"w1": "w1"})
+    graph.named("copy2", "copy1", files={"w2": "w2"})
+    graph.tips["refs/heads/feature/warm-preset"] = "copy2"
     _, said = merged(graph, "merge", branch="feature/warm-preset")
-    history = History(Backend=graph)
-    found, told = landed([ticket("warm-preset")], history, GitHub(history, **{"helferline/Backend#7": said}))
+    histories = {"Backend": graph}
+    found, told = landed([ticket("warm-preset")], histories, GitHub(histories, **{"helferline/Backend#7": said}))
     assert found == landing.Landed({"warm-preset": ["Backend@fork..copy2"]}, [("Backend", "ticket/warm-preset")])
     assert "merged a branch other than warm-preset's with a merge commit" in told[0]
 
@@ -261,10 +184,10 @@ def test_a_ticket_branch_holding_commits_its_pull_request_did_not_carry_stays() 
     range is still the squash's, the branch stays, and the landing fails, since done waits."""
     graph = backend()
     _, said = merged(graph, "squash")
-    graph.commit("w3", "w2")
-    graph.refs["ticket/warm-preset"] = "w3"
-    history = History(Backend=graph)
-    found, told = landed([ticket("warm-preset")], history, GitHub(history, **{"helferline/Backend#7": said}))
+    graph.named("w3", "w2")
+    graph.tips["refs/heads/ticket/warm-preset"] = "w3"
+    histories = {"Backend": graph}
+    found, told = landed([ticket("warm-preset")], histories, GitHub(histories, **{"helferline/Backend#7": said}))
     assert found == landing.Landed({"warm-preset": ["Backend@theirs..squash"]}, [], failed=True)
     assert told[-1] == "ticket/warm-preset in Backend holds commits its pull request did not carry, so it stays, and done waits for them"
 
@@ -272,9 +195,9 @@ def test_a_ticket_branch_holding_commits_its_pull_request_did_not_carry_stays() 
 def test_a_pull_request_not_merged_and_one_in_no_listed_repo_change_nothing_and_say_why() -> None:
     """An open pull request is every review before the team merges: Backend's record and branch
     stay. A reference to a repo the project does not list is said and asks GitHub nothing."""
-    history = History(Backend=backend())
-    github = GitHub(history, **{"helferline/Backend#7": OPEN})
-    found, told = landed([ticket("warm-preset", gh="helferline/Backend#7, helferline/Helix#3")], history, github)
+    histories = {"Backend": backend()}
+    github = GitHub(histories, **{"helferline/Backend#7": OPEN})
+    found, told = landed([ticket("warm-preset", gh="helferline/Backend#7, helferline/Helix#3")], histories, github)
     assert found == landing.Landed()
     assert told == ["helferline/Backend#7 is open and not merged, so Backend's ranges stay as recorded",
                     "helferline/Helix#3 is in no repo `tracker repos` lists, none having helferline/Helix as its origin, so nothing changes for it"]
@@ -282,9 +205,9 @@ def test_a_pull_request_not_merged_and_one_in_no_listed_repo_change_nothing_and_
 
 
 def test_a_review_asks_github_nothing_once_every_listed_branch_has_merged() -> None:
-    history = History(Backend=backend())
-    github = GitHub(history)
-    found, _ = landed([ticket("warm-preset")], history, github, unmerged=())
+    histories = {"Backend": backend()}
+    github = GitHub(histories)
+    found, _ = landed([ticket("warm-preset")], histories, github, unmerged=())
     assert found == landing.Landed() and github.asked == []
 
 
@@ -295,8 +218,8 @@ def test_a_pull_request_is_read_in_the_repo_whose_origin_github_names_in_any_for
     `gh:` spells it, all name helferline/Backend."""
     graph = backend(url)
     _, said = merged(graph, "squash")
-    history = History(Backend=graph)
-    found, _ = landed([ticket("warm-preset")], history, GitHub(history, **{"helferline/Backend#7": said}))
+    histories = {"Backend": graph}
+    found, _ = landed([ticket("warm-preset")], histories, GitHub(histories, **{"helferline/Backend#7": said}))
     assert found.diffs == {"warm-preset": ["Backend@theirs..squash"]}
 
 
@@ -304,10 +227,10 @@ def test_a_merge_origin_does_not_hold_and_a_pull_request_github_does_not_answer_
     """#7 is reported merged as a commit `development` at origin does not hold, and GitHub answers
     nothing for #8: Backend's record and branch stay, each is said, and the landing fails."""
     graph = backend()
-    graph.commit("nowhere", "fork")
-    history = History(Backend=graph)
-    github = GitHub(history, **{"helferline/Backend#7": {**OPEN, "state": "MERGED", "mergeCommit": {"oid": "nowhere"}}})
-    found, told = landed([ticket("warm-preset", gh="helferline/Backend#7, helferline/Backend#8")], history, github)
+    graph.named("nowhere", "fork")
+    histories = {"Backend": graph}
+    github = GitHub(histories, **{"helferline/Backend#7": {**OPEN, "state": "MERGED", "mergeCommit": {"oid": "nowhere"}}})
+    found, told = landed([ticket("warm-preset", gh="helferline/Backend#7, helferline/Backend#8")], histories, github)
     assert found == landing.Landed(failed=True)
     assert told == ["helferline/Backend#7's merge nowhere is not on development as origin has it in Backend, so Backend's ranges stay as recorded",
                     "GitHub did not answer for helferline/Backend#8, so Backend's ranges stay as recorded"]
@@ -318,9 +241,9 @@ def test_a_repo_one_pull_request_still_holds_keeps_its_record_and_branch_whateve
     neither the record nor the branch changes until #8 merges."""
     graph = backend()
     _, seven = merged(graph, "squash")
-    history = History(Backend=graph)
-    found, _ = landed([ticket("warm-preset", gh="helferline/Backend#7, helferline/Backend#8")], history,
-                      GitHub(history, **{"helferline/Backend#7": seven, "helferline/Backend#8": OPEN}))
+    histories = {"Backend": graph}
+    found, _ = landed([ticket("warm-preset", gh="helferline/Backend#7, helferline/Backend#8")], histories,
+                      GitHub(histories, **{"helferline/Backend#7": seven, "helferline/Backend#8": OPEN}))
     assert found == landing.Landed()
 
 
@@ -329,14 +252,14 @@ def test_a_merge_commits_range_stands_beside_a_squash_in_the_same_repo() -> None
     branch. Backend's record becomes both: the squash, and the commits #8's merge brought in."""
     graph = backend()
     squash, seven = merged(graph, "squash")
-    graph.commit("other", squash)
-    graph.commit("merge8", squash, "other")
+    graph.named("other", squash)
+    graph.named("merge8", squash, "other")
     graph.origin["development"] = "merge8"
     eight = {"state": "MERGED", "baseRefName": "development", "mergeCommit": {"oid": "merge8"},
              "commits": [{"oid": "other", "authoredDate": AUTHORED[0]}]}
-    history = History(Backend=graph)
-    found, _ = landed([ticket("warm-preset", gh="helferline/Backend#7, helferline/Backend#8")], history,
-                      GitHub(history, **{"helferline/Backend#7": seven, "helferline/Backend#8": eight}))
+    histories = {"Backend": graph}
+    found, _ = landed([ticket("warm-preset", gh="helferline/Backend#7, helferline/Backend#8")], histories,
+                      GitHub(histories, **{"helferline/Backend#7": seven, "helferline/Backend#8": eight}))
     assert found.diffs == {"warm-preset": ["Backend@theirs..squash", "Backend@squash..other"]}
 
 
@@ -346,14 +269,14 @@ def test_a_parents_squashed_pull_request_lands_it_and_the_tickets_under_it() -> 
     and was squashed: both tickets record the squash, and both branches go. cool-preset, under it
     too, built nothing in Backend, so its record stays as it is."""
     graph = backend()
-    graph.commit("into-ui", "fork", "w2")
-    graph.refs["lamp-ui"] = "into-ui"
+    graph.named("into-ui", "fork", "w2")
+    graph.tips["refs/heads/lamp-ui"] = "into-ui"
     _, said = merged(graph, "squash", branch="lamp-ui")
-    history = History(Backend=graph)
+    histories = {"Backend": graph}
     tickets = [ticket("lamp-ui", gh="helferline/Backend#9"),
                ticket("warm-preset", gh="", diff=["Backend@fork..w2"], parent="lamp-ui"),
                ticket("cool-preset", gh="", diff=["code@a..b"], parent="lamp-ui")]
-    found, _ = landed(tickets, history, GitHub(history, **{"helferline/Backend#9": said}), slug="lamp-ui")
+    found, _ = landed(tickets, histories, GitHub(histories, **{"helferline/Backend#9": said}), slug="lamp-ui")
     assert found == landing.Landed({"lamp-ui": ["Backend@theirs..squash"], "warm-preset": ["Backend@theirs..squash"]},
                                    [("Backend", "lamp-ui"), ("Backend", "ticket/warm-preset")])
 
@@ -365,12 +288,12 @@ CUT, TIP, LATER, BESIDE, BEYOND = (digit * 7 + name for digit, name in zip("1234
 TOPS = {"code": "/p/lamp", "agent": "/p/lamp/agent"}
 
 
-def lamp() -> History:
+def lamp() -> dict[str, Graph]:
     """The code repo: TIP on CUT, LATER on TIP (the round grown), BESIDE on CUT, BEYOND on LATER."""
     graph = Graph()
     for name, parent in ((CUT, None), (TIP, CUT), (LATER, TIP), (BESIDE, CUT), (BEYOND, LATER)):
-        graph.commit(name, *([parent] if parent else []))
-    return History(code=graph)
+        graph.named(name, *([parent] if parent else []))
+    return {"code": graph}
 
 
 def code(start: str, end: str, length: int = 7) -> str:
@@ -454,22 +377,22 @@ def test_an_assumption_in_a_listed_repo_is_noted_on_its_file_in_that_repos_secti
 # What an accept merges: the ticket's branch in the code repo into `main`, and in Backend into `development`.
 
 
-def accepting(**refs: str) -> History:
+def accepting(**refs: str) -> dict[str, Graph]:
     """The code repo and Backend, each with `ticket/warm-preset` one commit on its trunk unless
     `refs` moves a branch: `<repo>_<branch>` names the commit it points at."""
     repos = {}
     for name, trunk in (("code", "main"), ("Backend", "development")):
-        graph = Graph(out=trunk)
-        graph.commit("fork")
-        graph.commit("built", "fork")
-        graph.commit("merged", "fork", "built")
-        graph.refs.update({trunk: "fork", "ticket/warm-preset": "built"})
+        graph = Graph(head=trunk)
+        graph.named("fork")
+        graph.named("built", "fork")
+        graph.named("merged", "fork", "built")
+        graph.tips.update({f"refs/heads/{trunk}": "fork", "refs/heads/ticket/warm-preset": "built"})
         for key, at in refs.items():
             repo, _, branch = key.partition("_")
             if repo == name:
-                graph.refs[branch] = at
+                graph.tips[f"refs/remotes/{branch}" if branch.startswith("origin/") else f"refs/heads/{branch}"] = at
         repos[name] = graph
-    return History(**repos)
+    return repos
 
 
 @dataclass(frozen=True)
@@ -481,22 +404,22 @@ class Base:
 BASES = {"code": Base(("main",), "main"), "Backend": Base(("development", "origin/development"), "development")}
 
 
-def accept(history: History, status: str = "review", repos: tuple[str, ...] = ("Backend",), gh: str = "") -> list[str]:
+def accept(histories: dict[str, Graph], status: str = "review", repos: tuple[str, ...] = ("Backend",), gh: str = "") -> list[str]:
     ticket = {"status": status, "repos": list(repos), "gh": [one for one in gh.split(", ") if one]}
-    return landing.merges_of("warm-preset", ticket, ["Backend"], BASES, history)
+    return landing.merges_of("warm-preset", ticket, ["Backend"], BASES, histories)
 
 
 def test_an_accept_merges_each_unmerged_ticket_branch_whatever_a_listed_repo_has_out() -> None:
-    history = accepting(Backend_elsewhere="merged")
-    history.repos["Backend"].out = "elsewhere"
-    assert accept(history) == ["code", "Backend"]
+    histories = accepting(Backend_elsewhere="merged")
+    histories["Backend"].head = "elsewhere"
+    assert accept(histories) == ["code", "Backend"]
 
 
 def test_an_accept_leaves_to_github_a_listed_repo_whose_work_is_a_pull_request() -> None:
-    history = accepting()
-    history.repos["Backend"].url = "git@github.com:Helferline/backend.git"
-    assert accept(history, gh="helferline/Backend#7") == ["code"]
-    assert accept(history, gh="helferline/Helix#7") == ["code", "Backend"]
+    histories = accepting()
+    histories["Backend"].url = "git@github.com:Helferline/backend.git"
+    assert accept(histories, gh="helferline/Backend#7") == ["code"]
+    assert accept(histories, gh="helferline/Helix#7") == ["code", "Backend"]
 
 
 def test_an_accept_merges_nothing_already_merged_into_a_branch_it_merges_into() -> None:
@@ -505,9 +428,9 @@ def test_an_accept_merges_nothing_already_merged_into_a_branch_it_merges_into() 
 
 
 def test_an_accept_merges_nothing_a_parents_accept_merged_into_the_branch_out() -> None:
-    history = accepting(**{"code_lamp-ui": "merged"})
-    history.repos["code"].out = "lamp-ui"
-    assert accept(history, repos=()) == []
+    histories = accepting(**{"code_lamp-ui": "merged"})
+    histories["code"].head = "lamp-ui"
+    assert accept(histories, repos=()) == []
 
 
 def test_a_merge_with_nothing_left_to_merge_asks_no_review_of_the_ticket() -> None:
@@ -517,46 +440,46 @@ def test_a_merge_with_nothing_left_to_merge_asks_no_review_of_the_ticket() -> No
 
 
 def test_an_accept_merges_nothing_in_a_repo_with_no_ticket_branch() -> None:
-    history = accepting()
-    del history.repos["Backend"].refs["ticket/warm-preset"]
-    assert accept(history) == ["code"]
+    histories = accepting()
+    del histories["Backend"].tips["refs/heads/ticket/warm-preset"]
+    assert accept(histories) == ["code"]
 
 
 @pytest.mark.parametrize("status, repos, trunk, says", [
-    ("claimed", ("Backend",), "development", "warm-preset is claimed, not in review, so nothing is merged"),
-    ("review", ("Backend", "Helix"), "development", "warm-preset's repos: names Helix, which `tracker repos` does not list; nothing is merged"),
-    ("review", ("Backend",), "origin/development", "Backend has no branch development of its own, which ticket/warm-preset merges into, origin's being merged into on GitHub; nothing is merged"),
+    ("claimed", ("Backend",), "refs/heads/development", "warm-preset is claimed, not in review, so nothing is merged"),
+    ("review", ("Backend", "Helix"), "refs/heads/development", "warm-preset's repos: names Helix, which `tracker repos` does not list; nothing is merged"),
+    ("review", ("Backend",), "refs/remotes/origin/development", "Backend has no branch development of its own, which ticket/warm-preset merges into, origin's being merged into on GitHub; nothing is merged"),
 ])
 def test_an_accept_that_cannot_merge_every_repo_merges_none(status: str, repos: tuple[str, ...], trunk: str, says: str) -> None:
-    history = accepting()
-    refs = history.repos["Backend"].refs
-    refs[trunk] = refs.pop("development")
+    histories = accepting()
+    tips = histories["Backend"].tips
+    tips[trunk] = tips.pop("refs/heads/development")
     with pytest.raises(landing.Refused, match=re.escape(says)):
-        accept(history, status, repos)
+        accept(histories, status, repos)
 
 
 # A fetch of a ticket's branch from its host. The code repo's history: the worker's first round,
 # `round`, fetched here last time; since, the worker rebased it as `rebased` on the host.
 
 
-def fetching(here: str | None, also: tuple[str, ...] = ()) -> History:
+def fetching(here: str | None, also: tuple[str, ...] = ()) -> dict[str, Graph]:
     """The code repo with `ticket/warm-preset` at `here` (none where None); `also` are commits made
     here on `round`, one on the other."""
     graph = Graph()
-    graph.commit("fork")
-    graph.commit("round", "fork")
-    graph.commit("rebased", "fork")
-    graph.commit("more", "round")  # the worker's next commit, on the host
+    graph.named("fork")
+    graph.named("round", "fork")
+    graph.named("rebased", "fork")
+    graph.named("more", "round")  # the worker's next commit, on the host
     parent = "round"
     for one in also:
-        parent = graph.commit(one, parent)
+        parent = graph.named(one, parent)
     if here:
-        graph.refs["ticket/warm-preset"] = here
-    return History(code=graph)
+        graph.tips["refs/heads/ticket/warm-preset"] = here
+    return {"code": graph}
 
 
-def fetched(history: History, to: str, last: str | None = "round") -> dict:
-    return landing.fetch_of("ticket/warm-preset", {"code": {"fetched": to, "last": last}}, history)
+def fetched(histories: dict[str, Graph], to: str, last: str | None = "round") -> dict:
+    return landing.fetch_of("ticket/warm-preset", {"code": {"fetched": to, "last": last}}, histories)
 
 
 @pytest.mark.parametrize("here, to, moves", [
@@ -571,10 +494,10 @@ def test_a_fetch_moves_the_branch_here_to_the_hosts_tip_wherever_nothing_was_com
 
 
 def test_a_branch_here_the_hosts_tip_is_behind_stays_and_is_said_while_another_repos_moves() -> None:
-    history = fetching("mine", also=("mine",))
-    history.repos["agent"] = fetching("round").repos["code"]
+    histories = fetching("mine", also=("mine",))
+    histories["agent"] = fetching("round")["code"]
     said = landing.fetch_of("ticket/warm-preset", {"code": {"fetched": "round", "last": "round"},
-                                                   "agent": {"fetched": "more", "last": "round"}}, history)
+                                                   "agent": {"fetched": "more", "last": "round"}}, histories)
     assert said == {"moves": {"agent": {"to": "more", "had": "round"}}, "ahead": ["code"], "lost": {}}
 
 
@@ -582,10 +505,10 @@ def test_a_fetch_that_would_drop_a_commit_made_here_names_it_and_moves_no_branch
     """The retro's A28: the worker rebased, and a commit was made here since the last fetch. The
     fetch names that commit and none of the host's own it rebased away, and the agent repo, which
     would move cleanly, does not move either."""
-    history = fetching("theirs", also=("mine", "theirs"))
-    history.repos["agent"] = fetching("round").repos["code"]
+    histories = fetching("theirs", also=("mine", "theirs"))
+    histories["agent"] = fetching("round")["code"]
     said = landing.fetch_of("ticket/warm-preset", {"code": {"fetched": "rebased", "last": "round"},
-                                                   "agent": {"fetched": "rebased", "last": "round"}}, history)
+                                                   "agent": {"fetched": "rebased", "last": "round"}}, histories)
     assert said == {"moves": {}, "ahead": [], "lost": {"code": ["theirs theirs", "mine mine"]}}
 
 
@@ -607,7 +530,7 @@ def failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *commands: str) -> 
 def test_github_that_does_not_answer_and_origin_that_gives_nothing_are_answers_not_crashes(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     failing(tmp_path, monkeypatch, "gh", "git")
-    github = landing.Gh(landing.Git({"Backend": str(tmp_path)}))
+    github = landing.Gh({"Backend": str(tmp_path)})
     assert github.pull_request("helferline/Backend", "7") is None
     assert github.fetch("Backend", "development") is False
 
@@ -625,70 +548,5 @@ def test_a_landing_goes_on_without_the_commands_mx_does_not_install(tmp_path: Pa
     monkeypatch.setenv("PATH", str(tmp_path))
     (tmp_path / "page.html").write_text("a note\n")
     assert landing.sources_of(str(tmp_path / "page.html")) == []
-    assert landing.Gh(landing.Git({"Backend": str(tmp_path)})).pull_request("helferline/Backend", "7") is None
+    assert landing.Gh({"Backend": str(tmp_path)}).pull_request("helferline/Backend", "7") is None
     assert dispatch.run("diffview", "--serve", str(tmp_path)).returncode == 127
-
-
-# `Graph` held to git: the same history built in a real repo, and each read asked of both.
-
-
-def git(at: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(at), "-c", "user.email=toy@toy", "-c", "user.name=toy",
-                           "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
-                          capture_output=True, text=True, env={"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-                                                                "PATH": os.environ["PATH"]})
-    assert done.returncode == 0, f"git {' '.join(args)}: {done.stderr}"
-    return done.stdout
-
-
-def built(at: Path, graph: Graph) -> dict[str, str]:
-    """`graph`'s commits and branches made in a repo at `at`, each part of a commit's patch a file
-    of that name, so a copy carries the patch its original does: the SHA of each commit by its name.
-    Every graph here names a commit after its parents."""
-    git(at.parent, "init", "-q", "-b", "scratch", str(at))
-    sha: dict[str, str] = {}
-    for name, one in graph.commits.items():
-        if one.parents:
-            git(at, "checkout", "-q", "--detach", sha[one.parents[0]])
-        for other in one.parents[1:]:
-            git(at, "merge", "-q", "--no-commit", "--no-ff", sha[other])
-        for part in one.patch.split("+"):
-            (at / part).write_text(f"{part}\n")
-        git(at, "add", "-A")
-        git(at, "commit", "-q", "-m", name, f"--date=@{one.at} +0000")
-        sha[name] = git(at, "rev-parse", "HEAD").strip()
-    for ref, name in graph.refs.items():
-        git(at, "update-ref", f"refs/remotes/{ref}" if ref.startswith("origin/") else f"refs/heads/{ref}", sha[name])
-    return sha
-
-
-def test_the_stand_in_history_answers_every_read_as_git_does(tmp_path: Path) -> None:
-    graph = backend()
-    merged(graph, "squash")
-    graph.commit("merge8", "squash", "w2")
-    graph.commit("w3", "w2")
-    graph.refs["origin/development"] = "merge8"
-    sha = built(tmp_path / "Backend", graph)
-    git(tmp_path / "Backend", "checkout", "-q", "development")
-    git(tmp_path / "Backend", "remote", "add", "origin", graph.url)
-    graph.out = "development"
-    name = {one: two for two, one in sha.items()}
-    real, stand_in = landing.Git({"Backend": str(tmp_path / "Backend")}), History(Backend=graph)
-    named = lambda found: None if found is None else name[found]  # noqa: E731
-    for one in ("fork", "squash", "merge8", "w2"):
-        assert [name[p] for p in real.parents("Backend", sha[one])] == stand_in.parents("Backend", one)
-        assert real.first_parent_times("Backend", sha[one], 2) == stand_in.first_parent_times("Backend", one, 2)
-        for count in (1, 3):
-            assert named(real.back("Backend", sha[one], count)) == stand_in.back("Backend", one, count)
-        for other in ("fork", "w2", "squash", "merge8", "w3"):
-            assert real.is_ancestor("Backend", sha[one], sha[other]) == stand_in.is_ancestor("Backend", one, other)
-            assert named(real.merge_base("Backend", sha[one], sha[other])) == stand_in.merge_base("Backend", one, other)
-    for tip, excluded in (("w3", ["squash"]), ("w3", ["theirs", "w1"]), ("w2", ["w2"])):
-        assert [name[real.tip("Backend", line.split()[0])] for line in real.made("Backend", sha[tip], [sha[one] for one in excluded])] == \
-            [line.split()[0] for line in stand_in.made("Backend", tip, excluded)], (tip, excluded)
-    assert real.origin_url("Backend") == stand_in.origin_url("Backend")
-    assert named(real.tip("Backend", sha["squash"][:7])) == stand_in.tip("Backend", "squa") == "squash"
-    for ref in ("refs/heads/ticket/warm-preset", "origin/development", "refs/heads/gone", "HEAD"):
-        assert named(real.tip("Backend", ref)) == stand_in.tip("Backend", ref)
-    for upstream, head in (("squash", "w2"), ("squash", "w3"), ("merge8", "w2"), ("w2", "w1"), ("theirs", "w2")):
-        assert real.unpicked("Backend", sha[upstream], sha[head]) == stand_in.unpicked("Backend", upstream, head), (upstream, head)
