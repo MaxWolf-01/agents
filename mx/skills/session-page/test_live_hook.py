@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -28,11 +29,12 @@ def directory(registry: Path) -> Path:
 
 
 @pytest.fixture
-def run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+def run(monkeypatch: pytest.MonkeyPatch, registry: Path) -> Callable[..., None]:
     """Call the hook the way Claude Code does, on an event of the session's."""
 
     def call(event: str, **fields: object) -> None:
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": SESSION, "hook_event_name": event, **fields})))
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": SESSION, "hook_event_name": event,
+                                                                  "transcript_path": str(registry.parent / "t.jsonl"), **fields})))
         live_hook.main()
 
     return call
@@ -139,6 +141,30 @@ def test_what_was_said_to_the_turn_is_kept_and_a_new_message_drops_the_line_writ
     assert "now" not in live(directory)
     assert [(len(h["text"]), h["user"]) for h in live(directory)["heard"]][:2] == [(18, True), (2000, True)]
     assert live(directory)["heard"][2]["user"] is False, "a subagent's report is not the user's word"
+
+
+def test_what_the_agent_says_stands_ahead_of_the_calls_it_said_it_before(directory: Path, run: Callable[..., None], registry: Path) -> None:
+    """A text reaches the transcript with its message, by the time that message's calls are done, stamped before them. What
+    the agent said in the turn before is not this turn's, nor what a subagent says, and none is there twice."""
+    transcript = registry.parent / "t.jsonl"
+    says = lambda text, at, **more: json.dumps({"type": "assistant", "timestamp": at.isoformat(), "message": {"content": [{"type": "text", "text": text}]}, **more}) + "\n"
+    result = {"tool_name": "Read", "tool_input": READ, "tool_response": "x"}
+    transcript.write_text(says("The turn before is done.", datetime.now(UTC)))
+    run("UserPromptSubmit", prompt="fix the log")
+    said = datetime.now(UTC)
+    run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="a")
+    run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
+    with transcript.open("a") as f:
+        f.write(says("It is `log.js`. Now I am reading it.", said) + says("not mine", said, isSidechain=True))
+    run("PostToolBatch", tool_calls=[result | {"tool_use_id": "a"}, result | {"tool_use_id": "b"}])
+    assert [(s["kind"], s["subject"]) for s in live(directory)["steps"]] == [("said", "Now I am reading it."), ("read", READ["file_path"]), ("read", READ["file_path"])]
+    then = datetime.now(UTC)
+    run("PreToolUse", tool_name="Bash", tool_input=BASH, tool_use_id="c")
+    with transcript.open("a") as f:
+        f.write(says("Next, the suite.", then))
+    run("PostToolBatch", tool_calls=[result | {"tool_use_id": "c"}])
+    assert [s["subject"] for s in live(directory)["steps"] if s["kind"] == "said"] == ["Now I am reading it.", "Next, the suite."]
+    assert [s["kind"] for s in live(directory)["steps"]][-2:] == ["said", "command"]
 
 
 def test_a_call_asks_for_a_now_line_at_most_once_a_minute_and_nothing_else_does(directory: Path, run: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:

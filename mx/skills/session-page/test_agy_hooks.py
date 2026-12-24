@@ -239,7 +239,10 @@ def test_the_turn_under_way_shows_its_calls_until_it_ends(agy: Agy) -> None:
     assert live()["prompt"] == "the prompt" and [(s["verb"], s["subject"], s["done"]) for s in live()["steps"]] == [("ran", "Fail", None)]
     agy.run(live_hook.main, "PostToolUse", toolCall=call, result="", error="exit 1")
     assert [(s["failed"], s["output"]) for s in live()["steps"]] == [(True, "exit 1")]
+    agy.at += 120  # after the prompt's own hook, whose clock is this machine's
     agy.replied("It failed.")
+    agy.run(live_hook.main, "PostToolUse", toolCall=call, result="", error="exit 1")
+    assert [s["subject"] for s in live()["steps"] if s["kind"] == "said"] == ["It failed."]
     agy.turn_ended()
     assert live() is None
 

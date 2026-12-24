@@ -770,6 +770,20 @@ def test_thinking_is_a_step_only_where_the_transcript_kept_its_text(worked_examp
     assert (thought.tool, thought.output) == ("", "The grid wants a leading word.")
 
 
+@pytest.mark.parametrize("text, line", [
+    ("The suite is red.", "The suite is red."),
+    ("It is `log.js`, v1.2. Now I am **reading** it.", "Now I am reading it."),
+    ("# Found\n\n- one\n- see [the page](a/b.html)\n", "see the page"),
+    ("I will run this:\n```\nmake\n```\n", "make"),
+])
+def test_what_the_agent_says_between_its_calls_is_a_step_named_by_its_last_sentence(
+    worked_example: Path, transcript: Path, tmp_path: Path, text: str, line: str,
+) -> None:
+    worked = with_work(transcript, tmp_path / "t.jsonl", did("2026-09-22T22:06:00Z", {"type": "text", "text": text}))
+    said = next(step for step in session_page.read_session(worked_example, worked).log["t03"] if step.said)
+    assert said.output == text and steps.shown(said)["subject"] == line
+
+
 def reply(at: str, id: str, block: dict, input: int, cached: int, output: int) -> str:
     """One block of the reply `id`, as Claude Code writes each block of a reply, with the reply's usage as it stood then."""
     usage = {"input_tokens": input, "cache_read_input_tokens": cached, "cache_creation_input_tokens": 5, "output_tokens": output}

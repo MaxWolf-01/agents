@@ -61,8 +61,9 @@ def title_of(directory: Path) -> str:
 
 def prompt_of(title: str, live: dict) -> str:
     heard = "\n\n".join(f"{'They said' if h['user'] else 'Another session or a background job reported'}:\n{h['text']}" for h in live["heard"])
-    steps = live["steps"][-STEPS:]
-    earlier = len(live["steps"]) - len(steps)
+    done = [s for s in live["steps"] if s["kind"] != "said"]
+    steps = done[-STEPS:]
+    earlier = len(done) - len(steps)
     return "\n\n".join(filter(None, [
         title and f"The session: {title}",
         heard,

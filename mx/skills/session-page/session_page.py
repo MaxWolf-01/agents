@@ -1586,8 +1586,8 @@ KEYS = [
     ("1 to 9", "open the turn's nth artefact, or the open card's"),
     ("l", "show or close the focused turn's tool calls; where none is picked, the turn under way's, else the newest turn's; "
           "with them open, k on the newest turn goes on to the turn under way's"),
-    ("O", "open or close every step of the open tool calls"),
-    ("Tab", "hand the keys to the open tool calls and back; there j k walk them, o Enter open one, g g G first, last"),
+    ("O", "the open tool calls' next level: a line per stretch of work, a row per step, everything"),
+    ("Tab", "hand the keys to the open tool calls and back; there j k walk its lines, o Enter open one, g g G first, last"),
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
     ("Y", "copy the whole session as markdown: every message and turn, oldest first"),
     ("M", "the same, with each turn's times and tokens and each record's frontmatter"),

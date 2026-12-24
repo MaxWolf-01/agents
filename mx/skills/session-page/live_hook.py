@@ -17,6 +17,8 @@ It runs on these events (`base_harness.Kind`), each handing it its JSON on stdin
   it was written without it.
 - A call is added, with no result yet, and has that line written anew (now_line.py), in a process of
   its own, where the last was asked for NOW_LINE_EVERY_S ago or longer.
+- Either brings what the agent said since the last one, read from the end of the transcript, where a
+  text stands by the time its message's calls are done.
 - Calls done get their results, the text the model reads and the images it sees, which are files
   beside the page (`steps.IMAGES`), and a failed one is marked so.
 
@@ -43,13 +45,13 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
-from base_harness import Call, Event, home, read as event_of  # noqa: E402
+from base_harness import Call, Event, home, read as event_of, said_since  # noqa: E402
 from steps import Step, images_of, keep_images, result_text, shown  # noqa: E402
 
 # Beside the page, as a script setting `window.liveCalls` to an object, or to null with no turn under
 # way: `prompt`, the first line of what started the turn; `heard`, all that was said to it, each
 # {"at", "text", "user"}, `user` false where another session or a subagent said it; `steps`, a list of
-# `steps.shown`, each with its call's id; and `now`, {"line", "asked"}, once now_line.py wrote it.
+# `steps.shown` by when each began, each with its call's id, or one of its own for a text; and `now`, {"line", "asked"}, once now_line.py wrote it.
 LIVE = "live-calls.js"
 PREFIX = "window.liveCalls = "
 HEARD = 2000  # the characters kept of each message, since the page loads the file again and again
@@ -129,6 +131,12 @@ def update(path: Path, event: Event, now: datetime) -> None:
             images = images_of(call.output)
             keep_images(images, path.parent)
             step.update(output=result_text(call.output), images=[image.path for image in images], done=now.isoformat())
+    # what the last look found, else the turn's start: what the agent said before that was another turn's
+    since = [s["at"] for s in live["steps"] if s["kind"] == "said"] or [h["at"] for h in live.get("heard", [])[:1]]
+    if since:
+        live["steps"] += [shown(Step(at, "", output=text, said=True)) | {"id": f"said {at.isoformat()}"}
+                          for at, text in said_since(event.transcript, datetime.fromisoformat(since[-1]))]
+        live["steps"].sort(key=lambda s: datetime.fromisoformat(s["at"]))
     write(path, live)
 
 

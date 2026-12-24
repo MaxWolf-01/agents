@@ -677,6 +677,7 @@ with sync_playwright() as pw:
         out["closed"] = page.evaluate(SHOWN) | {"loaded": page.evaluate(LOADED)}
         page.keyboard.press("l")
         page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
+        page.click("#log [data-level=steps]")
         out["newest"] = page.evaluate(SHOWN) | {"loaded": page.evaluate(LOADED)}
         page.keyboard.press("j")
         page.keyboard.press("j")
@@ -715,6 +716,7 @@ with sync_playwright() as pw:
         page.evaluate("document.getElementById('log-toggle').click()")
         page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
         out["loaded_closed"] = [url for url in asked if url.endswith(".png")]
+        page.click("#log [data-level=steps]")
         page.click("#log .step:has([data-tip=read]) > button")
         page.wait_for_function("document.querySelector('#log .detail img')?.naturalWidth", timeout=60000)
         out["shown"] = page.evaluate('''() => { const img = document.querySelector("#log .detail img"), r = img.getBoundingClientRect(), log = document.getElementById("log").getBoundingClientRect()
@@ -726,24 +728,30 @@ with sync_playwright() as pw:
         tab.value.wait_for_load_state()
         out["opened"] = tab.value.evaluate("(() => { const img = document.querySelector('img'); return [img.naturalWidth, img.naturalHeight] })()")
     elif scenario == "log_keys":
-        # Tab hands the keys to the open log and back: the step they are on, which steps are open, the turn shown
-        context, page = open_page(1280, 800)
-        SHOWN = '''(() => { const log = document.getElementById("log"), steps = [...log.querySelectorAll(".step")]
+        # Tab hands the keys to the open log and back: its lines at each level, the one the keys are on, what is open
+        context, page = open_page(args["width"], 800)
+        if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
+            page.click("#view-toggle")
+        SHOWN = '''(() => { const log = document.getElementById("log"), seen = (el) => el.checkVisibility()
           return {which: log.querySelector(".which").textContent.split(" · ")[0], keyed: log.classList.contains("keyed"),
-                  cur: steps.findIndex((s) => s.classList.contains("cur")), open: steps.flatMap((s, n) => s.classList.contains("open") ? [n] : []),
-                  all: log.querySelector("[data-all]")?.getAttribute("aria-label") ?? null} })()'''
+                  level: [...log.querySelectorAll("[data-level][aria-pressed=true]")].map((b) => b.dataset.level).join(),
+                  lines: [...log.querySelectorAll(".name, .step .subject")].filter(seen).map((el) => el.textContent),
+                  did: [...log.querySelectorAll(".did")].map((el) => [...el.children].map((c) => c.dataset.tip)),
+                  said: [...log.querySelectorAll(".said")].filter(seen).map((el) => el.textContent),
+                  cur: [...log.querySelectorAll(".cur > button")].filter(seen).map((b) => b.querySelector(".name, .subject").textContent),
+                  details: [...log.querySelectorAll(".detail")].filter(seen).length,
+                  over: [...log.querySelectorAll(".levels, .log-steps :not(pre *)")].filter((el) => seen(el) && el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.outerHTML.slice(0, 200))} })()'''
         page.keyboard.press("l")
         page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
         out["opened"] = page.evaluate(SHOWN)
-        for name, keys in (("tab", "Tab"), ("jj", "j j"), ("o", "o"), ("k", "k"), ("O", "O"), ("OO", "O"), ("G", "G"), ("gg", "g g"),
-                           ("back", "Tab"), ("O_unkeyed", "O"), ("j_turns", "j j")):
-            for key in keys.split():
-                page.keyboard.press(key)
+        for name, keys in args["walk"]:
+            if keys == "reload":
+                page.reload()
+                page.keyboard.press("l")
+                page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
+            for key in keys.split() if keys != "reload" else []:
+                page.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
             out[name] = page.evaluate(SHOWN)
-        page.click("#log .step:nth-child(2) > button")
-        out["clicked"] = page.evaluate(SHOWN)
-        page.click("#log [data-all]")
-        out["all_clicked"] = page.evaluate(SHOWN)
     elif scenario == "live":
         # the turn under way: shown with no turn picked, a call added while open, left for a turn and come back to
         context, page = open_page(1280, 800)
@@ -755,6 +763,7 @@ with sync_playwright() as pw:
         live.write_text(args["first"])
         page.keyboard.press("l")
         page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
+        page.click("#log [data-level=steps]")
         out["first"] = page.evaluate(SHOWN)
         live.write_text(args["second"])
         page.wait_for_function("document.querySelectorAll('#log .step').length === 2", timeout=60000)
@@ -1448,9 +1457,9 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
 
     seen = probe(page, "live", live=str(page.parent / LIVE), first=calls(("make test", at)),
                  second=calls(("make test", at), ("make check", None)))
-    assert seen["first"] == {"which": "live · make the log live", "buttons": ["open all"], "steps": [["ran", "make test", False]]}
+    assert seen["first"] == {"which": "live · make the log live", "buttons": ["summary", "steps", "everything"], "steps": [["ran", "make test", False]]}
     assert seen["second"]["steps"] == [["ran", "make check", True], ["ran", "make test", False]], "the newest on top"
-    assert seen["turn"]["which"].startswith("turn 04 ") and seen["turn"]["buttons"] == ["open all"]
+    assert seen["turn"]["which"].startswith("turn 04 ") and seen["turn"]["buttons"] == ["summary", "steps", "everything"]
     assert seen["back"] == seen["second"], "k on the newest turn goes on to the turn under way"
     assert seen["newest_again"]["which"] == seen["turn"]["which"], "and j goes back to the newest turn"
     assert seen["now"].split("\n") == ["make check", "2 steps"]
@@ -1504,28 +1513,42 @@ def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Pa
 
 
 @pytest.mark.starts_process
-def test_the_log_takes_the_keys_to_walk_open_and_close_its_steps(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
-    """Tab hands the keys to the open log: j and k walk its steps, o opens the one they are on, O
-    opens or closes them all, g g and G go to the first and last; Tab hands them back, O still opens or closes the
-    steps, and j moves the turns again. A click on a step hands the keys over on that step; the head's control opens or
-    closes them all."""
+@pytest.mark.parametrize("width", (1400, 700, 530))
+def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_lines(
+    rendered: tuple[Path, Path], transcript: Path, tmp_path: Path, width: int
+) -> None:
+    """the-page-says-now-and-next-and-loses-the-look-list: at summary, where it opens, a line per stretch of work, named by the
+    sentence the agent said before it, or by its first call where it said none, with what kind of steps it took; at
+    steps a row per step under each; at everything what each step asked for and what came back, and what the agent said
+    whole. One choice for the whole log, by the head's switch or O, kept across a reload. Tab hands the keys to the
+    log: j and k walk the lines, o and Enter open one; Tab hands them back, and j moves the turns again. The reply the
+    turn ended on is no stretch."""
     page, _ = rendered
-    write_page(read_session(page.parent, worked(transcript, tmp_path / "t.jsonl")), datetime.now())
-    seen = probe(page, "log_keys")
-    n = len(seen["O"]["open"])
-    assert n == 4 and seen["opened"] == {"which": "turn 04", "keyed": False, "cur": -1, "open": [], "all": "open all"}
-    assert (seen["tab"]["keyed"], seen["tab"]["cur"]) == (True, 0)
-    assert seen["jj"]["cur"] == 2 and seen["jj"]["which"] == "turn 04", "j walks the steps, not the turns"
-    assert seen["o"]["open"] == [2]
-    assert (seen["k"]["cur"], seen["k"]["open"]) == (1, [2])
-    assert seen["O"]["all"] == "close all" and seen["OO"] == {**seen["OO"], "open": [], "all": "open all"}
-    assert (seen["G"]["cur"], seen["gg"]["cur"]) == (n - 1, 0)
-    assert (seen["back"]["keyed"], seen["back"]["cur"], seen["back"]["which"]) == (False, -1, "turn 04")
-    assert (seen["O_unkeyed"]["keyed"], seen["O_unkeyed"]["open"]) == (False, list(range(n))), "O opens them all with the keys on the turns too"
-    assert seen["j_turns"]["which"] == "turn 03"
-    assert (seen["clicked"]["keyed"], seen["clicked"]["cur"], seen["clicked"]["open"]) == (True, 1, [1])
-    assert seen["all_clicked"]["all"] == "close all"
-
+    spoken = tmp_path / "t.jsonl"
+    says = lambda at, text: json.dumps({"type": "assistant", "timestamp": f"2026-09-23T01:{at}Z", "message": {"content": [{"type": "text", "text": text}]}}) + "\n"
+    spoken.write_text(worked(transcript, tmp_path / "w.jsonl").read_text() + says("21:30", "The page is found. Now I am making it green.")
+                      + says("59:00", "It is green."))
+    write_page(read_session(page.parent, spoken), datetime.now())
+    seen = probe(page, "log_keys", width=width, walk=[
+        ["tab", "Tab"], ["o", "o"], ["j", "j"], ["enter", "Enter"], ["steps", "O"], ["walked", "G"], ["everything", "O"], ["reloaded", "reload"],
+        ["around", "O"], ["clicked", "click:[data-level=steps]"], ["back", "Tab Tab j j"]])
+    stretches, calls = ["Now I am making it green.", "Run the suite"], [str(page.parent.name) + "/turns/04.md", "/repo/lines.py", "/repo/page.css"]
+    lines = lambda name: [line if "/turns/" not in line else calls[0] for line in seen[name]["lines"]]
+    assert (seen["opened"]["level"], lines("opened"), seen["opened"]["said"]) == ("summary", stretches, []), "it opens at summary, the newest on top"
+    assert seen["opened"]["did"] == [["2 files written", "1 file read or searched"], ["1 command run"]]
+    assert (seen["tab"]["keyed"], seen["tab"]["cur"]) == (True, stretches[:1])
+    assert lines("o") == [stretches[0], *calls, stretches[1]], "o opens the stretch the keys are on, and no other"
+    assert "/turns/04.md" in seen["j"]["cur"][0] and seen["j"]["details"] == 0 and seen["enter"]["details"] == 1, "j goes on into it, and Enter opens a step"
+    assert (seen["steps"]["level"], lines("steps"), seen["steps"]["details"]) == ("steps", [stretches[0], *calls, stretches[1], "Run the suite"], 0)
+    assert seen["steps"]["cur"] == seen["enter"]["cur"], "the keys stay on their line as the level changes"
+    assert seen["walked"]["cur"] == ["Run the suite"]
+    for name in ("everything", "reloaded"):
+        assert (seen[name]["level"], seen[name]["details"]) == ("everything", 4), name
+        assert seen[name]["said"] == ["The page is found. Now I am making it green."], name
+    assert (seen["around"]["level"], lines("around")) == ("summary", stretches), "O goes round, with the keys on the turns too"
+    assert seen["clicked"]["level"] == "steps" and not seen["clicked"]["keyed"]
+    assert (seen["back"]["which"], seen["back"]["level"], seen["back"]["keyed"]) == ("turn 03", "steps", False), "one choice for every turn"
+    assert not [state["over"] for state in seen.values() if state["over"]], "a line leaves the window"
 
 
 @pytest.mark.starts_process

@@ -1,6 +1,7 @@
 """Read a session's transcript as entries of the common shape (`transcripts.py`), and find it."""
 
 from collections.abc import Iterator
+from datetime import datetime
 from itertools import chain
 from pathlib import Path
 
@@ -32,6 +33,24 @@ def context_tokens(transcript: Path) -> int | None:
         if usage := claimed("transcript", lambda adapter: adapter.owns_line(line)).usage(line):
             return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
     return None
+
+
+def said_since(transcript: Path, since: datetime) -> list[tuple[datetime, str]]:
+    """What the agent said in the session after `since`, each text it wrote with when, oldest first. Read from the
+    end, for a caller that asks again and again while the transcript grows; none where there is no transcript yet."""
+    said: list[tuple[datetime, str]] = []
+    adapter = None
+    for line in from_the_end(transcript):
+        adapter = adapter or claimed("transcript", lambda a: a.owns_line(line))
+        for entry in adapter.entries([line], transcript):
+            if "timestamp" not in entry:
+                continue
+            if (at := datetime.fromisoformat(entry["timestamp"])) <= since:
+                return said[::-1]
+            content = (entry.get("message") or {}).get("content")
+            if entry.get("type") == "assistant" and not entry.get("isSidechain") and isinstance(content, list):
+                said += [(at, b["text"]) for b in reversed(content) if b.get("type") == "text" and b["text"].strip()]
+    return said[::-1]
 
 
 def transcript_of(home: Path, session: str) -> Path | None:

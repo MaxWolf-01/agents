@@ -20,7 +20,7 @@ from live_hook import LIVE, read, write
 def turn(directory: Path, *said: str, steps: int = 3) -> None:
     write(directory / LIVE, {
         "prompt": said[0], "heard": [{"at": f"2026-12-24T10:0{n}:00+00:00", "text": text, "user": True} for n, text in enumerate(said)],
-        "steps": [{"id": str(n), "verb": "ran", "subject": f"step {n}", "at": "2026-12-24T10:00:30+00:00"} for n in range(steps)]})
+        "steps": [{"id": str(n), "kind": "command", "verb": "ran", "subject": f"step {n}", "at": "2026-12-24T10:00:30+00:00"} for n in range(steps)]})
 
 
 @pytest.fixture

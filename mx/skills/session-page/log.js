@@ -2,9 +2,11 @@
 // focused turn did (page.js marks that turn's block .cur); with none focused, the turn under way's,
 // else the newest turn's; k on the newest turn goes on to the turn under way. The bar's control or l
 // opens and closes it, and Esc closes it. While a turn is under way, the top of the tasks says what the
-// agent is doing (#now), and a click there opens the log on that turn. O opens or closes all its steps. Tab, or a click on a step, hands
-// the keys to the open log: j and k walk its steps, o and Enter open one, and Tab hands the keys
-// back to the turns. The steps live beside the
+// agent is doing (#now), and a click there opens the log on that turn.
+// The log shows a turn at one of three levels, one choice for the whole log: a line per stretch of work,
+// named by the sentence the agent said before it; a row per step under each; or everything, each step's
+// request and result open. O goes to the next level. Tab, or a click on a line, hands the keys to the open
+// log: j and k walk its lines, o and Enter open one, and Tab hands the keys back to the turns. The steps live beside the
 // page in tool-calls.js, which the first opening loads, with the highlighter; until then the page
 // holds none of them. An image a result held is a file of its own, loaded as its step is opened.
 // The turn under way's are in live-calls.js, which the live hook rewrites as
@@ -31,11 +33,13 @@
     subagent: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2"/><path d="M15 20a5 5 0 0 1 6-4.5"/>',
     thinking: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>',
     other: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/>',
-    expand: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
-    collapse: '<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>',
+    summary: '<path d="M5 7h14M5 17h14"/>',
+    steps: '<path d="M4 5h16M8 10h12M8 14.5h12M4 19.5h16"/>',
+    everything: '<path d="M4 4h16M4 8h16M4 12h16M4 16h16M4 20h16"/>',
   }
-  const NAMES = { command: "commands run", read: "files read or searched", write: "files written", web: "looks on the web",
-    subagent: "subagents", thinking: "thoughts", other: "other tools" }
+  // what a count of each kind counts: one, several
+  const NAMES = { command: ["command run", "commands run"], read: ["file read or searched", "files read or searched"], write: ["file written", "files written"],
+    web: ["look on the web", "looks on the web"], subagent: ["subagent", "subagents"], thinking: ["thought", "thoughts"], other: ["other tool", "other tools"] }
   const icon = (k) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k] || ICON.other}</svg>`
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
   const secs = (a, b) => (a && b ? Math.max(0, (Date.parse(b) - Date.parse(a)) / 1000) : null)
@@ -166,79 +170,122 @@
   // a step's icon, its verb (ran, read, …) in the icon's tooltip
   const kind = (s) => `<span class="kind" data-tip="${esc(s.kind === "thinking" ? "thought" : s.verb)}">${icon(s.kind)}</span>`
   // a step's row: its icon, what it acted on, then in columns of their own whether it failed, its sizes, how long it took and when it started
-  const step = (s, n) => `<div class="step${s.kind === "thinking" ? " thinking" : ""}" data-n="${n}"><button type="button">${kind(s)}` +
+  const step = (s, n) => `<div class="step${s.kind === "thinking" ? " thinking" : ""}" data-n="${n}" data-line="${esc(keyOf(s, n))}"><button type="button">${kind(s)}` +
     `<span class="subject">${esc(s.kind === "thinking" ? s.output : s.subject)}</span>` +
     `<span class="failed"${s.failed ? ' data-tip="failed">✕' : ">"}</span>${spent(s)}` +
     `${s.kind === "thinking" ? '<span class="took"></span>' : s.done ? `<span class="took">${took(secs(s.at, s.done))}</span>` : running(s)}` +
     `<span class="at">${clock(s.at)}</span></button></div>`
 
-  // Drawn again over the same turn, as its calls come in, the log keeps the steps the reader opened
-  // and where they scrolled to, and follows the newest call where they were at the end.
-  function draw() {
-    const was = panel.querySelector(".log-steps"), now = target()
-    const kept = now === shownFor && was && { open: [...was.querySelectorAll(".step.open")].map((el) => +el.dataset.n),
-      top: was.scrollTop }
-    shownFor = now
-    const steps = (shownFor === LIVE ? window.liveCalls.steps : window.toolCalls && shownFor && window.toolCalls[shownFor.id]) || []
-    shownSteps = steps
+  // ---- the levels
+
+  const LEVELS = ["summary", "steps", "everything"]
+  const SAYS = { summary: "Summary\nA line per stretch of work.", steps: "Steps\nA row per step.", everything: "Everything\nWhat each step asked for and what came back." }
+  const LEVEL = KEY + ":log"
+  let level = LEVELS[0]
+  try { if (LEVELS.includes(sessionStorage.getItem(LEVEL))) level = sessionStorage.getItem(LEVEL) } catch {}
+  // the lines the reader opened or closed against the level, by their keys, until the level or the turn changes
+  let turned = new Set()
+  const isOpenLine = (key, isStep) => (isStep ? level === "everything" : level !== "summary") !== turned.has(key)
+  // the same line through every redraw of the turn under way, whose texts land ahead of steps already there
+  const keyOf = (s, n) => s.id ?? String(n)
+
+  // A turn's steps as stretches of work: each what the agent said and the steps it then took. Several texts with no
+  // step between them open one stretch. Texts with none after them are the turn's reply, which the page shows, or, in
+  // the turn under way, what the agent is about to do.
+  const stretches = (steps, live) => {
+    const out = []
+    steps.forEach((s, n) => {
+      const now = out.at(-1)
+      if (s.kind !== "said") now ? now.steps.push([s, n]) : out.push({ said: [], steps: [[s, n]] })
+      else if (now && !now.steps.length) now.said.push(s)
+      else out.push({ said: [s], steps: [] })
+    })
+    return out.filter((x) => x.steps.length || live)
+  }
+  const tallyOf = (steps) => {
     const tally = {}
     steps.forEach((s) => (tally[s.kind] = (tally[s.kind] || 0) + 1))
-    const first = steps[0], last = steps[steps.length - 1]
+    return Object.entries(tally).map(([k, n]) => `<span data-tip="${n} ${NAMES[k][+(n !== 1)]}">${icon(k)}${n}</span>`).join("")
+  }
+  const stretch = ({ said, steps }) => {
+    const all = steps.map(([s]) => s), first = all[0], key = first ? `stretch ${keyOf(first, steps[0][1])}` : "stretch", waits = all.find((s) => !s.done && s.kind !== "thinking")
+    const ends = all.map((s) => s.done || s.at).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1)
+    const name = said.length ? said.at(-1).subject : gistOf(first)
+    const whole = said.filter((s) => s.output.trim() !== name)
+    return `<section class="stretch" data-line="${esc(key)}"><button type="button" class="stretch-head"><span class="name">${esc(name)}</span>` +
+      `<span class="did">${tallyOf(all)}</span>${!first ? '<span class="took"></span>' : waits ? running({ at: first.at }) : `<span class="took">${took(secs(first.at, ends))}</span>`}` +
+      `<span class="at">${clock((said[0] || first).at)}</span></button>` +
+      `<div class="stretch-body">${whole.map((s) => `<p class="said">${esc(s.output.trim())}</p>`).join("")}${steps.map(([s, n]) => step(s, n)).reverse().join("")}</div></section>`
+  }
+
+  // Drawn again over the same turn, as its calls come in, the log keeps the lines the reader opened, the one the
+  // keys are on and where they scrolled to, and follows the newest call where they were at the end.
+  function draw() {
+    const was = panel.querySelector(".log-steps"), now = target(), same = now === shownFor && was
+    const kept = same && { top: was.scrollTop, line: lines()[at]?.dataset.line }
+    if (!same) turned = new Set()
+    shownFor = now
+    panel.dataset.level = level
+    const steps = (shownFor === LIVE ? window.liveCalls.steps : window.toolCalls && shownFor && window.toolCalls[shownFor.id]) || []
+    shownSteps = steps
+    const did = steps.filter((s) => s.kind !== "said")
+    const first = did[0], last = did[did.length - 1]
     const span = first ? took(secs(first.at, last.done || last.at)) : ""
+    const work = stretches(steps, shownFor === LIVE)
     const empty = shownFor === LIVE ? "no tool calls yet"
       : !window.toolCalls ? "the tool calls are not beside this page: the next turn's render writes them"
       : "no tool calls for this turn"
     panel.innerHTML = `
       <div class="log-head">
         <span class="which" title="${esc(shownFor === LIVE ? window.liveCalls.prompt || "" : shownFor ? gist(shownFor) : "")}">${label(shownFor)}</span>
-        <span class="tally">${Object.entries(tally).map(([k, n]) => `<span title="${n} ${NAMES[k]}">${icon(k)}${n}</span>`).join("")}${span ? `<span title="from the first step to the last">${span}</span>` : ""}</span>
-        ${steps.some((s) => s.kind !== "thinking") ? '<button type="button" class="all" data-all aria-keyshortcuts="O"></button>' : ""}
+        <span class="tally">${tallyOf(did)}${span ? `<span data-tip="From the first step to the last">${span}</span>` : ""}</span>
+        <span class="levels" role="group" aria-label="how much the log shows" aria-keyshortcuts="O">${LEVELS.map((l) =>
+          `<button type="button" data-level="${l}" aria-pressed="${l === level}" aria-label="${l}" data-tip="${SAYS[l]}${"\n"}O goes to the next level.">${icon(l)}</button>`).join("")}</span>
       </div>
-      <div class="log-steps">${steps.length ? steps.map(step).reverse().join("") : `<p class="log-empty">${empty}</p>`}</div>`
+      <div class="log-steps">${work.length ? work.map(stretch).reverse().join("") : `<p class="log-empty">${empty}</p>`}</div>`
     const box = panel.querySelector(".log-steps")
-    if (kept) {
-      kept.open.forEach((n) => flip(box.querySelector(`.step[data-n="${n}"]`)))
-      box.scrollTop = kept.top
-    } else at = -1
-    nameAll()
+    box.querySelectorAll("[data-line]").forEach(show)
+    at = kept?.line ? lines().findIndex((el) => el.dataset.line === kept.line) : -1
+    if (kept) box.scrollTop = kept.top
     point(at, false)
   }
 
-  // a step opened shows what it asked for and what came back; a thought, its whole text
-  function flip(el, open = !el.classList.contains("open")) {
-    if (!el || el.classList.contains("open") === open) return
-    el.classList.toggle("open", open)
-    const s = shownSteps[+el.dataset.n]
-    if (s.kind === "thinking") return
+  // a line opened or closed as the level and the reader have it: a stretch shows its steps; a step, what it asked for
+  // and what came back; a thought, its whole text
+  function show(el) {
+    const isStep = el.matches(".step"), open = isOpenLine(el.dataset.line, isStep)
+    if (el.classList.toggle("open", open) && !isStep) return
+    if (!isStep || shownSteps[+el.dataset.n].kind === "thinking") return
     if (!open) return el.querySelector(".detail")?.remove()
-    el.insertAdjacentHTML("beforeend", `<div class="detail">${detail(s, +el.dataset.n)}</div>`)
+    if (!el.querySelector(".detail")) el.insertAdjacentHTML("beforeend", `<div class="detail">${detail(shownSteps[+el.dataset.n], +el.dataset.n)}</div>`)
   }
-  const stepEls = () => [...panel.querySelectorAll(".log-steps .step")]
-  const allOpen = () => stepEls().length > 0 && stepEls().every((el) => el.classList.contains("open"))
-  // open all or close all, as an icon whose words are its tooltip
-  const nameAll = () => {
-    const all = panel.querySelector("[data-all]")
-    if (!all) return
-    const close = allOpen()
-    all.innerHTML = icon(close ? "collapse" : "expand")
-    all.setAttribute("aria-label", `${close ? "close" : "open"} all`)
-    all.dataset.tip = `${close ? "Close" : "Open"} every step\nO does the same.`
+  function flip(el) {
+    if (!el) return
+    const key = el.dataset.line
+    turned.has(key) ? turned.delete(key) : turned.add(key)
+    show(el)
   }
-  function flipAll() {
-    const open = !allOpen()
-    stepEls().forEach((el) => flip(el, open))
-    nameAll()
-    point(at)
+  // the lines the reader sees, which the keys walk: a stretch, and its steps where it is open
+  const lines = () => [...panel.querySelectorAll(".stretch, .stretch.open .step")]
+  function setLevel(to) {
+    panel.dataset.level = level = to
+    try { sessionStorage.setItem(LEVEL, level) } catch {}
+    const line = lines()[at], on = line?.closest(".stretch")
+    turned = new Set()
+    panel.querySelectorAll("[data-level]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.level === level))
+    panel.querySelectorAll("[data-line]").forEach(show)
+    const all = lines()
+    point(all.includes(line) ? all.indexOf(line) : all.indexOf(on))
   }
 
-  // ---- the keys, while the log holds them: `at` is the step they are on, -1 none yet
+  // ---- the keys, while the log holds them: `at` is the line they are on, -1 none yet
 
   let keyed = false, at = -1
   function point(n, scroll = true) {
-    const els = stepEls()
+    const els = lines()
     at = els.length ? Math.max(-1, Math.min(n, els.length - 1)) : -1
     els.forEach((el, k) => el.classList.toggle("cur", keyed && k === at))
-    if (scroll && els[at]) els[at].scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+    if (scroll && els[at]) els[at].querySelector("button").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
   }
   function steer(on) {
     keyed = on
@@ -248,7 +295,8 @@
   }
 
   panel.addEventListener("click", (e) => {
-    if (e.target.closest("[data-all]")) return flipAll()
+    const to = e.target.closest("button[data-level]")
+    if (to) return setLevel(to.dataset.level)
     const more = e.target.closest(".more")
     if (more) {
       const pre = more.previousElementSibling, [n, k] = pre.dataset.whole.split(".").map(Number)
@@ -256,12 +304,11 @@
       pre.querySelector("code").innerHTML = lit(code, lang)
       return more.remove()
     }
-    const head = e.target.closest(".step > button")
+    const head = e.target.closest(".stretch-head, .step > button")
     if (!head) return
     const el = head.parentElement
     flip(el)
-    nameAll()
-    at = stepEls().indexOf(el)
+    at = lines().indexOf(el)
     steer(true)
   })
   // a click anywhere else hands the keys back to the turns
@@ -279,8 +326,8 @@
     return `${s.verb[0].toUpperCase()}${s.verb.slice(1)} ${subject}`
   }
   function nowSays(live, now) {
-    const steps = live.steps, last = steps.at(-1), running = steps.findLast((s) => !s.done && s.kind !== "thinking")
-    const events = [...(live.heard || []).map((h) => h.at), ...steps.flatMap((s) => [s.at, s.done])].filter(Boolean).map((at) => Date.parse(at))
+    const steps = live.steps.filter((s) => s.kind !== "said"), last = steps.at(-1), running = steps.findLast((s) => !s.done && s.kind !== "thinking")
+    const events = [...(live.heard || []).map((h) => h.at), ...live.steps.flatMap((s) => [s.at, s.done])].filter(Boolean).map((at) => Date.parse(at))
     const quiet = events.length ? now - Math.max(...events) : 0, minutes = `${Math.floor(quiet / 60e3)}m`
     if (running && quiet > LONGEST) return `Running for ${minutes}: ${gistOf(running)}`
     if (!running && quiet > QUIET) return `Nothing for ${minutes}${last ? `, last: ${gistOf(last)}` : ""}`
@@ -293,7 +340,7 @@
   function drawNow() {
     const live = window.liveCalls
     if (!live) return
-    const says = cut(nowSays(live, Date.now())), n = live.steps.length, count = n ? `${n} step${n === 1 ? "" : "s"}` : ""
+    const says = cut(nowSays(live, Date.now())), n = live.steps.filter((s) => s.kind !== "said").length, count = n ? `${n} step${n === 1 ? "" : "s"}` : ""
     if (nowLine.textContent !== says) nowLine.textContent = says
     if (nowCount.textContent !== count) nowCount.textContent = count
   }
@@ -348,15 +395,15 @@
   addEventListener("keydown", (e) => {
     if (!isOpen() || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
     if (e.key === "Tab" && !e.shiftKey) steer(!keyed)
-    else if (e.key === "O") flipAll()
+    else if (e.key === "O") setLevel(LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.length])
     else if (!keyed && e.key === "k" && window.liveCalls && cursor() && cursor() === blocks[0]) { toLive = true; draw() }
     else if (!keyed && e.key === "j" && toLive && window.liveCalls) { toLive = false; draw() }
     else if (!keyed) return
     else if (e.key === "j") point(at + 1)
     else if (e.key === "k") point(Math.max(0, at - 1))
-    else if (e.key === "G") point(stepEls().length - 1)
+    else if (e.key === "G") point(lines().length - 1)
     else if (e.key === "g") { if (Date.now() - gArmed < 500) { point(0); gArmed = 0 } else gArmed = Date.now() }
-    else if (e.key === "o" || e.key === "Enter") { flip(stepEls()[at]); nameAll(); point(at) }
+    else if (e.key === "o" || e.key === "Enter") { flip(lines()[at]); point(at) }
     else return
     e.preventDefault()
     e.stopImmediatePropagation()
