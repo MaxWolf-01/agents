@@ -51,7 +51,8 @@ from steps import Step, images_of, keep_images, result_text, shown  # noqa: E402
 # Beside the page, as a script setting `window.liveCalls` to an object, or to null with no turn under
 # way: `prompt`, the first line of what started the turn; `heard`, all that was said to it, each
 # {"at", "text", "user"}, `user` false where another session or a subagent said it; `steps`, a list of
-# `steps.shown` by when each began, each with its call's id, or one of its own for a text; and `now`, {"line", "asked"}, once now_line.py wrote it.
+# `steps.shown` by when each began, each with its call's id, or one of its own for a text; and `now`,
+# {"line", "asked"}, once now_line.py wrote it.
 LIVE = "live-calls.js"
 PREFIX = "window.liveCalls = "
 HEARD = 2000  # the characters kept of each message, since the page loads the file again and again

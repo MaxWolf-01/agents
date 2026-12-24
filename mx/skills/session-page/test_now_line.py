@@ -50,14 +50,9 @@ def test_the_model_reads_what_was_said_and_the_newest_steps(tmp_path: Path, ask:
     assert how["timeout_s"] + model_call.GRACE_S < live_hook.NOW_LINE_EVERY_S, "one call at a time"
 
 
-@pytest.mark.parametrize("answer, line", [
-    ("one two three four five six seven eight nine ten eleven twelve thirteen", "one two three four five six seven eight nine ten eleven twelve…"),
-    ('\n"Fixing the log."\n\nIt reads better.', "Fixing the log"),
-    ("NOW: Fixing the log", "Fixing the log"),
-])
-def test_a_line_is_one_line_of_twelve_words(tmp_path: Path, ask: Callable[..., dict], answer: str, line: str) -> None:
+def test_an_answer_that_quotes_or_explains_its_line_gives_the_line_alone(tmp_path: Path, ask: Callable[..., dict]) -> None:
     turn(tmp_path, "go")
-    assert ask(answer)["now"]["line"] == line
+    assert ask('\n"Fixing the log."\n\nIt reads better.')["now"]["line"] == "Fixing the log"
 
 
 def test_a_line_goes_nowhere_once_the_turn_it_was_asked_about_ended_or_heard_more(tmp_path: Path, ask: Callable[..., dict]) -> None:

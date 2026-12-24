@@ -318,7 +318,7 @@ button.id:hover { color: var(--accent); }
 .recap table { max-width: 100%; }
 .recap :is(th, td) code { overflow-wrap: anywhere; }
 .card .links { margin-top: 0.8rem; }
-/* the timeline: an artefact's type before it, and one the user looked at marked */
+/* the timeline: an artefact's type before it */
 .column li .t-type { margin-right: 0.3rem; vertical-align: -2px; }
 /* the type and the link one cell, which the mark the hub puts before the link joins */
 .column .tl-art { display: flex; align-items: baseline; gap: 0.25rem; min-width: 0; }

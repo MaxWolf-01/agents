@@ -26,7 +26,6 @@ SITE = "now-line"
 CALL_S = 45
 assert CALL_S + model_call.GRACE_S < NOW_LINE_EVERY_S, "a call has ended before the next may start, so one runs at a time"
 
-WORDS = 12  # at most; the model is asked for fewer, since it overshoots
 STEPS = 80  # the newest steps the model reads
 
 SYSTEM = """You tell a person at a glance what a coding agent is doing for them right now. You see what they said and the agent's steps so far, newest last.
@@ -34,7 +33,7 @@ Answer with one line and nothing else: five to nine words, a whole phrase, start
 The person has not seen the code and runs several agents: say it in everyday words, as you would to a friend. Where they or the steps use a ticket's, a file's, a function's or a tool's name, say what the thing is instead.
 Good: Making a stopped upload carry on where it left off"""
 
-# after the steps, since the small model keeps to what it read last
+# after the steps, since the small model keeps to what it read last; fewer words than the page shows, since it overshoots
 ASK = "What are the newest steps for? One phrase of five to nine everyday words, one goal, for someone who knows none of the names above."
 
 
@@ -66,12 +65,10 @@ def title_of(directory: Path) -> str:
 def prompt_of(title: str, live: dict) -> str:
     heard = "\n\n".join(f"{'They said' if h['user'] else 'Another session or a background job reported'}:\n{h['text']}" for h in live["heard"])
     done = [s for s in live["steps"] if s["kind"] != "said"]
-    steps = done[-STEPS:]
-    earlier = len(done) - len(steps)
     return "\n\n".join(filter(None, [
         title and f"The session: {title}",
         heard,
-        "The agent's steps:\n" + (f"({earlier} earlier ones left out)\n" if earlier else "") + "\n".join(step_line(s) for s in steps),
+        "The agent's steps:\n" + "\n".join(step_line(s) for s in done[-STEPS:]),
         ASK,
     ]))
 
@@ -81,10 +78,9 @@ def step_line(step: dict) -> str:
 
 
 def one_line(answer: str) -> str:
-    """The model's first line, without the label or quotes it may wrap it in, cut to WORDS."""
+    """The model's first line, without the quotes it may wrap it in; the page cuts it to its longest."""
     line = next((line.strip() for line in answer.splitlines() if line.strip()), "")
-    words = line.removeprefix("NOW:").strip().strip('"*`').rstrip(".").split()
-    return " ".join(words[:WORDS]) + ("…" if len(words) > WORDS else "")
+    return line.strip('"*`').rstrip(".")
 
 
 if __name__ == "__main__":

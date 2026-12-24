@@ -1993,11 +1993,10 @@ def column(rows: tuple[Row, ...], session: Session) -> str:
     </section>"""
     numbered = [n for n, r in enumerate(rows) if isinstance(r.turn, Turn)]
     between = range(numbered[0], numbered[-1]) if numbered else range(0)
-    # runs of rows that fold together, and the rows that stand alone, each as a run
-    runs = itertools.groupby(enumerate(rows), lambda at: "chats" if at[0] in between and short_chat(at[1]) else at[0])
-    drawn = [(kind, [r for _, r in run]) for kind, run in runs]
-    groups = "".join(folded_chats(run) if kind == "chats" and len(run) > 1 else "".join(chat_group(r) if isinstance(r.turn, Chat) else record(r) for r in run)
-                     for kind, run in drawn)
+    # each run of short chats between two numbered turns, and every other row as a run of its own
+    runs = [[r for _, r in run] for _, run in itertools.groupby(
+        enumerate(rows), lambda at: "short chats" if at[0] in between and short_chat(at[1]) else at[0])]
+    groups = "".join(folded_chats(run) if len(run) > 1 else chat_group(run[0]) if isinstance(run[0].turn, Chat) else record(run[0]) for run in runs)
     later = "".join(timeline_end(session, "next", s) for s in session.following)
     earlier = timeline_end(session, "previous", session.previous) if session.previous else ""
     return f"""
@@ -2188,7 +2187,8 @@ def tasks_column(v: View) -> str:
     """The tasks, in the order the user should look at them: what the agent is doing now (`now_row`);
     the plan's next steps (`next_steps`); what needs the user, each call and to-do under the plan step
     it holds up, those no step names first; what has landed, newest first; what was answered, folded.
-    The plan's steps are drawn as the plan nests them, a step the user holds up at the top level. Every item's card waits in the page's dialog (`card_dialog`)."""
+    The plan's steps are drawn as the plan nests them, a step the user holds up at the top level.
+    Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
     named = {tag for step in walk(v.session.plan) if step.state != "done" for tag in step.waits}
     sections: dict[str, list[str]] = {"needs": [row for handle, row in open_rows.items() if handle not in named], "doing": [], "next": []}

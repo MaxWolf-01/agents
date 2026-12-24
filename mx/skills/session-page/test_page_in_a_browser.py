@@ -1520,6 +1520,7 @@ def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_c
         ("00:15", doc(edit), ["Edited upload.py", "1 step"]),
         ("00:15", doc(long), [" ".join(["word"] * 12) + "…", "1 step"]),
         ("00:30", doc(seen_step, **line), ["Making a failed upload try again", "1 step"]),
+        ("00:30", doc(seen_step, now=line["now"] | {"line": " ".join(["word"] * 13)}), [" ".join(["word"] * 12) + "…", "1 step"]),
         ("02:50", doc(seen_step, unseen, **line), ["Making a failed upload try again", "2 steps"]),
         ("03:10", doc(seen_step, unseen, **line), ["Read the retry test", "2 steps"]),
         ("09:40", doc(step("00:09"), **line), ["Making a failed upload try again", "1 step"]),
