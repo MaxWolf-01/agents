@@ -87,6 +87,17 @@ def shared_prefix() -> tuple[InMemory, Asked]:
     return repo, []
 
 
+def taken_out() -> tuple[InMemory, Asked]:
+    """`lamp` leaves on one side of a merge, tagged `v1`, and comes back after it; `ticket/lamp` keeps it."""
+    repo = InMemory()
+    first = repo.commit("first", files={"lamp": "warm\n"})
+    gone, beside = repo.commit("out", first, files={"lamp": None}, at=1), repo.commit("beside", first, files={"src.txt": "lit\n"}, at=2)
+    merge = repo.commit("merge", gone, beside, files={"src.txt": "lit\n"}, at=3)
+    repo.tips = {"refs/heads/main": repo.commit("back", merge, files={"lamp": "cool\n"}, at=4),
+                 "refs/heads/ticket/lamp": beside, "refs/tags/v1": gone}
+    return repo, [("refs/heads/main", "v1", "v1"), ("v1", "refs/heads/main", "v1"), ("refs/heads/ticket/lamp", "v1", "v1")]
+
+
 @functools.cache  # each example's repo stands still
 def said(at: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(at), *args], capture_output=True, text=True)
@@ -102,6 +113,7 @@ def named_by_git(at: Path, names: list[str]) -> dict[str, str | None]:
 @given(drawn=repos())
 @example(drawn=criss_cross())
 @example(drawn=shared_prefix())
+@example(drawn=taken_out())
 @settings(max_examples=15, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
 def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathFactory, drawn: tuple[InMemory, Asked]) -> None:
     repo, questions = drawn
@@ -142,17 +154,6 @@ def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathF
                 assert git.wrote(of(one), path, removed) == repo.wrote(of(one), path, removed), (one, path, removed)
         if "gone" not in (of(one), of(other)):
             assert git.changed(of(one), of(other), "src") == repo.changed(of(one), of(other), "src")
-
-
-def test_the_commit_that_last_wrote_a_file_and_the_one_that_took_it_out_are_found_past_a_merge() -> None:
-    repo = InMemory()
-    first = repo.commit("first", files={"lamp": "warm\n"})
-    gone = repo.commit("out", first, files={"lamp": None}, at=1)
-    beside = repo.commit("beside", first, files={"src": "lit\n"}, at=2)
-    tip = repo.commit("merge", gone, beside, files={"src": "lit\n"}, at=3)
-    back = repo.commit("back", tip, files={"lamp": "cool\n"}, at=4)
-    assert [repo.wrote(back, "lamp"), repo.wrote(back, "lamp", removed=True), repo.wrote(beside, "lamp", removed=True)] == [back, gone, None]
-    assert (repo.text(back, "lamp"), repo.text(gone, "lamp"), repo.changed(first, back, "lamp")) == ("cool\n", None, ["lamp"])
 
 
 def unpicked_by_git(at: Path, upstream: str, head: str) -> bool:

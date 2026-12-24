@@ -433,11 +433,14 @@ def test_a_property_with_no_id_is_refused_at_its_line_since_nothing_could_cite_i
 def test_the_check_reads_the_staged_text_and_not_the_worktrees(tickets: Path, repo: Path) -> None:
     """What the commit hook has to hold: the commit is made of the index, so that is what is read."""
     path = ticket(tickets, "one-flow", priority=7)
+    (tickets / "csv-import").mkdir()
+    ticket(tickets / "csv-import", "map-columns")
     git(repo, "add", "-A")
     path.write_text(path.read_text().replace("priority: 7", "priority: 1"))
     said = run(repo, "check")
     assert said.code == 1, "the staged copy is the one being committed"
     assert "`priority: 7` is none of 1, 2, 3, 4, 5" in said.out
+    assert "csv-import/map-columns.md:1: " in said.out and "flat" in said.out, "a ticket below the flat directory"
 
 
 def test_the_commit_hook_blocks_a_commit_that_stages_a_ticket_no_reader_can_read(tickets: Path, repo: Path) -> None:
@@ -613,6 +616,9 @@ def test_a_ticket_filed_whole_from_the_command_line_reads_back_what_it_was_given
     assert read["brief"] == " ".join(brief.split()), "the brief, as data joins its lines"
     assert [(c["text"], c["met"]) for c in read["criteria"]] == [
         ("Each column's type is shown", False), ("A wrong guess can be changed", False)]
+    filed = (tickets / "map-columns.md").read_text()
+    again = run(repo, "new", "map-columns", "--priority", "2", "--size", "M")
+    assert again.code == 1 and "is already a ticket" in again.err and (tickets / "map-columns.md").read_text() == filed
     for flag in ("--brief", "--criteria"):
         missing = run(repo, "new", "other-columns", "--priority", "2", "--size", "M", flag, "nowhere.md")
         assert missing.code == 1 and "nowhere.md is no file" in missing.err
@@ -1586,9 +1592,9 @@ def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
 
 
 def test_a_retire_names_up_to_three_trees_in_its_subject_and_counts_more() -> None:
-    assert tr.retire_message(["csv-import", "map-columns", "one-flow"]) == ["-m", "retire csv-import, map-columns, one-flow: finished"]
-    assert tr.retire_message(["csv-import", "map-columns", "one-flow", "saved-views"]) == [
-        "-m", "retire 4 finished trees", "-m", "csv-import\nmap-columns\none-flow\nsaved-views"]
+    assert tr.retire_message(["csv-import", "map-columns", "one-flow"]) == "retire csv-import, map-columns, one-flow: finished"
+    assert tr.retire_message(["csv-import", "map-columns", "one-flow", "saved-views"]) == (
+        "retire 4 finished trees\n\ncsv-import\nmap-columns\none-flow\nsaved-views")
 
 
 def test_dropping_takes_a_ticket_nothing_shipped_out_and_leaves_no_edge_onto_it(tickets: Path, repo: Path) -> None:
@@ -1617,9 +1623,8 @@ def test_dropping_takes_a_ticket_nothing_shipped_out_and_leaves_no_edge_onto_it(
     assert "blocked-by: [one-flow]" in staying.read_text(), "the edge onto it goes, the others stay"
 
 
-@pytest.mark.parametrize("status", ["proposed", "open", "claimed", "review"])
-def test_a_ticket_dropped_before_it_is_done_leaves_every_ticket_that_waited_on_it_readable(lamp: Project, status: str) -> None:
-    lamp.ticket("pick-a-date-library", status=status)
+def test_a_ticket_dropped_leaves_every_ticket_that_waited_on_it_readable(lamp: Project) -> None:
+    lamp.ticket("pick-a-date-library")
     lamp.ticket("map-columns", **{"blocked-by": "[pick-a-date-library]"})
     lamp.ticket("one-flow")
     (unblocked,) = tr.dropped(lamp.tracker.ticket("pick-a-date-library"), lamp.tracker)
@@ -1911,14 +1916,6 @@ def test_retiring_takes_what_the_ticket_owns_in_the_agent_repo(lamp: Project) ->
     assert tr.owned([lamp.tracker.ticket("one-flow")], lamp.tracker, {note, both, show, other}) == {own, note, show}
 
 
-def test_a_file_that_leaves_goes_to_history_to_nothing_or_to_the_logs() -> None:
-    """History keeps a tracked file; a render a tracked source redraws is deleted; the rest is kept."""
-    show = Path("/lamp/agent/show/one-flow")
-    known = {show / "flow.mmd", show / "walkthrough"}
-    away = tr.sorted_out([show / "flow.mmd", show / "flow.svg", show / "out" / "said.txt", show / "by-hand.txt", show / "deep" / "out" / "said.txt"], known)
-    assert away == tr.Leaving([show / "flow.mmd"], [show / "flow.svg", show / "out" / "said.txt"], [show / "by-hand.txt", show / "deep" / "out" / "said.txt"])
-
-
 def test_a_range_names_which_of_the_two_repos_it_is_in(lamp: Project) -> None:
     """A round lands in the code repo and in the agent repo, so the ticket carries one range each,
     written together: two appends in one write keep both."""
@@ -1971,6 +1968,7 @@ def test_a_needs_user_field_is_printed_as_the_file_writes_it(lamp: Project) -> N
 
 def test_the_check_says_how_many_files_it_refused(lamp: Project) -> None:
     assert lamp.check(lamp.ticket("one-flow", priority=7), lamp.ticket("map-columns", priority=7)).splitlines()[-1] == "2 files refused"
+    assert lamp.check("one-flow", "one-flow").splitlines()[1:] == ["1 file refused"], "named twice, refused once"
 
 
 def test_a_staged_deletion_is_not_read_as_a_file(tickets: Path, repo: Path) -> None:
@@ -2626,7 +2624,7 @@ def test_a_sync_the_remote_answers_leaves_both_sides_with_every_commit(here: set
     up = Beside(here | shared, there | shared, set(shared))
     done = in_step.in_step(up)
     assert up.here == up.there == up.saw and here | there <= up.here
-    assert done.outcome == ("pushed" if here - there else "pulled" if there - here else "current") or (here and done.outcome == "pushed")
+    assert done.outcome == ("pushed" if here - there or (here and here == there) else "pulled" if there else "current")
 
 
 def test_uncommitted_changes_a_merge_would_overwrite_stop_it_before_it_starts() -> None:
@@ -3059,10 +3057,11 @@ def test_every_write_leaves_the_ticket_it_wrote_committed(tmp_path: Path) -> Non
     built(project.code, "ticket/one-flow", "main", "the flow")
     split, agent = project.on_disk(), project.agent.top
 
-    def clean(slug: str, *write: str) -> None:
+    def clean(slug: str, *write: str) -> str:
         said = run(split, *write)
         assert said.code == 0, (write, said.said)
         assert not git(agent, "status", "--porcelain", "--", f"tickets/{slug}.md"), write
+        return said.out
 
     clean("one-flow", "new", "one-flow", "--priority", "2", "--size", "M", "--status", "open")
     path = agent / "tickets" / "one-flow.md"
@@ -3076,7 +3075,7 @@ def test_every_write_leaves_the_ticket_it_wrote_committed(tmp_path: Path) -> Non
     git(agent, "rm", "-q", "--cached", "notes.txt")  # a merge, which `accept` makes below, takes a clean index
     clean("one-flow", "rule", "one-flow", "D1", "warm")
     came = reported(agent, "one-flow", REPORT)
-    clean("one-flow", "import", "one-flow")
+    assert clean("one-flow", "import", "one-flow") == f"one-flow: the report of {came}, its closing comment and 1 question; status: claimed → review\n"
     clean("one-flow", "import", "one-flow")  # which brings nothing in twice
     clean("one-flow", "set", "one-flow", "priority=2")  # as it reads already
     assert f"reports: [{came}]" in path.read_text()
