@@ -70,6 +70,8 @@
 #                       whose last may be `*` for one argument or more
 #                       (`git log *`); on Claude Code `:*` after the words is
 #                       any argument or none
+#     --command-timeout <secs>   how long one command may take, where a run
+#                       goes past the base harness's own limit; not on agy
 #     --writes <dir>    where it may write; without it, nowhere
 #     --reads <dir>     the only places it may read, one per flag; without it, anywhere
 #     --hides <dir>     a directory in those it may not read
