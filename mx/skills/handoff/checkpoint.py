@@ -25,8 +25,7 @@ path; with none, or nothing recorded, nothing.
 exits, so there its start time follows the pid, which a later process may be given.
 
 State is under $XDG_STATE_HOME/mx (~/.local/state/mx): checkpoints/<session id> holds the highest
-mark said, clear/<pid> the id of the session that /clear ended, first-message/<session id> says that a session handed
-a handoff needs no look for who holds its subject, and hooks.jsonl one line per run
+mark said, clear/<pid> the id of the session that /clear ended, and hooks.jsonl one line per run
 of any of the three, with what it decided and why, so a hook that never ran reads differently
 from one that ran and stayed silent.
 """
@@ -141,9 +140,6 @@ def started(event: Event, pid: str) -> None:
     if not written:
         return log("started", event.session, decision="quiet", why="no continuation of the ended session", ended=session)
     latest = max(written, key=lambda p: p.stat().st_mtime).resolve()
-    past = STATE / "first-message" / event.session  # session-page/first_message_hook.py looks for no other holder
-    past.parent.mkdir(parents=True, exist_ok=True)
-    past.touch()
     # the pickup line, as /mx:handoff gives it to the user to type
     event.answer(context=f"Continue from {latest}: first run `{PICKUP} {latest}`, which prints the handoff in full, retires it "
                  f"and links the session pages.")

@@ -182,7 +182,7 @@ const STAGED = "session-page:staged:" + document.getElementById("session-id").da
 // staged: each item's answer by its handle, {pick, act, note}; seen: the artefacts marked seen, which
 // go in the batch; sent: when each item went in a batch, which keeps it off the tasks until a turn
 // that ended after the send is on the page; said: what each sent item was staged with, for its answered row
-let state = { staged: {}, seen: [], sent: {}, said: {} }
+let state = { staged: {}, seen: [], sent: {}, said: {}, earlier: [] }
 let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, before = "", pending = null
 const handles = new Set(rows.map((r) => r.dataset.handle))
 
@@ -249,7 +249,7 @@ const adopt = (doc) => {
   if (!doc) return
   const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
   state = { staged: doc.staged || {}, seen: (doc.seen || []).filter((h) => handles.has(h)), sent,
-            said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])) }
+            said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [] }
 }
 const read = !waiting ? Promise.resolve()
   : (hub ? Promise.resolve().then(() => hub.load(window)).then((r) => { if (!r.ok) throw new Error(r.error); return r.staged })
@@ -653,6 +653,7 @@ const place = () => {
     pastOpen: !!pastList && pastList.open,
     folded: !!waiting && waiting.classList.contains("folded"),
     timelineFolded: !!column && column.classList.contains("folded"),
+    earlier: !!earlier && !earlier.hidden && entryAt,
   }
 }
 const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(place())) } catch {} }
@@ -800,6 +801,75 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest(".copy-turn")
   if (b) { e.preventDefault(); copyTurn(b.closest("[data-block]")) }
 })
+// ---- the earlier sessions on this subject: a count in the title's line, their list over the page
+
+const earlier = document.getElementById("earlier"), earlierOpen = document.getElementById("earlier-open")
+const entries = earlier ? [...earlier.querySelectorAll("li")] : []
+// What the reader did with the list goes with the staging, which the hub keeps: earlier.py's docstring has the shape. No
+// log is kept where no hub frames the page.
+const used = (act, which) => {
+  if (!hub) return
+  read.then(() => { state.earlier = [...state.earlier, [new Date().toISOString(), act, ...(which ? [which] : [])]]; persist() })
+}
+let entryAt = 0
+const toEntry = (n) => {
+  entryAt = Math.max(0, Math.min(entries.length - 1, n))
+  entries.forEach((li, i) => li.classList.toggle("at", i === entryAt))
+  entries[entryAt].focus({ preventScroll: true })
+  entries[entryAt].scrollIntoView({ block: "nearest" })
+}
+const placeEarlier = () => {
+  const r = earlierOpen.getBoundingClientRect(), top = Math.max(8, r.bottom + 8)
+  earlier.style.top = `${top}px`
+  earlier.style.maxHeight = `${innerHeight - top - 12}px`
+  earlier.style.left = `${Math.max(12, Math.min(r.left, innerWidth - earlier.offsetWidth - 12))}px`
+}
+// `again` is the list a reload found open: it stands as it was, and is no new opening
+const showEarlier = (on = earlier.hidden, again = false) => {
+  if (on === !earlier.hidden) return
+  if (on && !again) { setView("turns"); scrollTo(0, "auto") }  // the count scrolls away with the title, and a phone may show the tasks
+  const within = earlier.contains(document.activeElement)
+  earlier.hidden = !on
+  earlierOpen.setAttribute("aria-expanded", on)
+  if (on) { placeEarlier(); toEntry(again ? saved.earlier : 0); if (!again) used("opened") }
+  else if (within) earlierOpen.focus({ preventScroll: true })
+}
+const copyEarlier = (b) => { write(b.dataset.copy, earlier.hidden ? earlierOpen : b); used("copied", b.dataset.what) }
+const copyButton = (what) => earlier.querySelector(`[data-what="${what}"]`)
+// The list's keys, while it is open; the rest are the page's
+const earlierKey = (e) => {
+  switch (e.key) {
+    case "Escape": case "e": showEarlier(false); break
+    case "j": toEntry(entryAt + 1); break
+    case "k": toEntry(entryAt - 1); break
+    case "y": copyEarlier(copyButton(entries[entryAt].dataset.id)); break
+    case "i": copyEarlier(copyButton("ids")); break
+    case "Enter": {
+      if (nativeKey(e)) return false
+      const a = entries[entryAt].querySelector("a.earlier-line")
+      if (a) a.click(); else say("this session has no page")
+      break
+    }
+    default: return false
+  }
+  return true
+}
+if (earlier) {
+  earlierOpen.addEventListener("click", () => showEarlier())
+  addEventListener("resize", () => { if (!earlier.hidden) placeEarlier() })
+  earlier.addEventListener("focusin", (e) => {
+    const n = entries.indexOf(e.target.closest("li"))
+    if (n >= 0) { entryAt = n; entries.forEach((li, i) => li.classList.toggle("at", i === n)) }
+  })
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest(".earlier-copy"), a = e.target.closest("a.earlier-line")
+    if (b) copyEarlier(b)
+    else if (a) used("followed", a.closest("li").dataset.id)
+    else if (!earlier.hidden && !earlier.contains(e.target) && !earlierOpen.contains(e.target)) showEarlier(false)
+  })
+  if (saved && Number.isInteger(saved.earlier)) showEarlier(true, true)
+}
+
 // c copies the link or code under the pointer, or the link Tab focused: a path written as code as the turn
 // shows it, `:line` and all, since a click opens the file and the browser's own copy gives its file:// URL;
 // any other link its target, a file on this machine as its path; code its text, short of the newline that
@@ -870,6 +940,7 @@ document.addEventListener("keydown", (e) => {
   if (typed !== null && byNumber(e)) { e.preventDefault(); return }
   if (e.key === "?") { toggleHelp(); e.preventDefault(); return }
   if (nativeKey(e) && e.target.closest(".past-list > summary")) return
+  if (earlier && !earlier.hidden && earlierKey(e)) { e.preventDefault(); return }
   if (inBand() && bandKey(e.key)) { e.preventDefault(); return }
   if (e.key === "Escape") { toggleHelp(false); return }
   if (nativeKey(e)) return
@@ -899,6 +970,8 @@ document.addEventListener("keydown", (e) => {
       else say("this turn shows all it holds")
       break
     }
+    case "e": if (earlier) showEarlier(); else say("no earlier session on this subject"); break
+    case "E": if (earlier) copyEarlier(copyButton("all")); else say("no earlier session on this subject"); break
     case "y": copyTurn(focused || blocks[0]); break
     case "Y": copySession("session"); break
     case "M": copySession("session-meta"); break

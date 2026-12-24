@@ -14,6 +14,9 @@ ends, rather than being sent back, empties the live file its calls showed in whi
 It leaves alone a session nobody reads the page of: DISPATCH_WORKLOG set (a dispatched worker), or
 a print-mode session (`base_harness.print_mode`).
 
+A render that ends the session's first turn starts the look for earlier sessions on its subject (earlier.py), a
+process of its own that the turn does not wait for.
+
 A render opens no artefact: the page lists what the turn linked among its tasks, and the user opens
 each from there. The page itself opens in the browser, through `xdg-open`, only where no container
 hub answers, and only on the render that writes it first, since a repeat would be another tab: the
@@ -47,7 +50,7 @@ import session_log  # noqa: E402
 from base_harness import on_the_hub, read  # noqa: E402
 from live_hook import locked, no_turn  # noqa: E402
 from session_page import (  # noqa: E402
-    NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline, left_alone,
+    EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline, left_alone,
     make_session_directory, note_account, numbered, open_questions, open_todos, read_session, read_stamped, session_directory,
     strip_tags, write_page, written_this_turn,
 )
@@ -234,6 +237,12 @@ def open_in_browser(target: str) -> str:
     return f"started {opener}"
 
 
+def look_back(directory: Path, transcript: Path) -> None:
+    """Start the look for earlier sessions on the subject of the session whose directory is `directory`."""
+    subprocess.Popen([sys.executable, str(Path(__file__).with_name("earlier.py")), str(directory), str(transcript)],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def main() -> None:
     hook = json.load(sys.stdin)
     event = read(hook)
@@ -250,7 +259,10 @@ def main() -> None:
             decision.chat[0].write_text(decision.chat[1])
         note_account(directory)
         with locked(directory):  # a render for an answer that just came in (answer_hook.py) never lands over this one
-            write_page(read_session(directory, event.transcript), datetime.now())
+            session = read_session(directory, event.transcript)
+            write_page(session, datetime.now())
+        if len(session.turns) + len(session.chats) == 1 and not (directory / EARLIER).exists():
+            look_back(directory, event.transcript)
         unit = hub_unit(event.session) if on_the_hub() else ""
         opened = ("not opened: the hub shows it" if unit
                   else open_in_browser(str(directory / PAGE)) if first else "not reopened: no hub answers")

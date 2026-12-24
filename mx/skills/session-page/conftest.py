@@ -13,6 +13,7 @@ import pytest
 import earlier
 import model_call
 import session_log
+import stop_hook
 from session_checks import ACCOUNT_VARIABLE, BEFORE_IT, SESSION, SPOKEN_AFTER, UNATTENDED, unreachable
 from session_page import AGENT_REPO, pages_directory
 
@@ -29,6 +30,7 @@ def attended(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(model_call, "answer", unreachable)
     monkeypatch.setattr(earlier, "ask", unreachable)
     monkeypatch.setattr(earlier, "LOGS", tmp_path / "earlier-sessions")
+    monkeypatch.setattr(stop_hook, "look_back", lambda *_: None)
     monkeypatch.setattr(session_log, "LOG", tmp_path / "session-page.jsonl")
     return session_log.LOG
 

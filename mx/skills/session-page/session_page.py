@@ -96,6 +96,9 @@ BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)  # libyaml's, where 
 # In a session's directory, the agent repo its records are committed into, as a path, written once
 # as the directory is made. Its parent is the repo root a record's paths are from.
 AGENT_REPO = "agent-repo"
+# In a session's directory, the earlier sessions on its subject, as earlier.py found them after its first turn: an object
+# whose `sessions` are `Earlier`, the most relevant first; empty while that look runs and where it found none.
+EARLIER = "earlier.json"
 PAGES = "session-pages"  # where a session's directory sits, under `base_harness.home`
 # In a session's directory, the account `base_harness.named_account` gave as the Stop hook last rendered
 # the page, so that a render from another session (a handoff's pickup) names it too. Without it, the account
@@ -384,8 +387,17 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         log=work,
         spent=spent,
         plan=plan,
+        earlier=read_earlier(directory),
         looked=looked_at(turns, spoken),
     )
+
+
+def read_earlier(directory: Path) -> tuple[Earlier, ...]:
+    try:
+        text = (directory / EARLIER).read_text()
+    except FileNotFoundError:
+        return ()
+    return tuple(Earlier(**one) for one in json.loads(text)["sessions"]) if text else ()
 
 
 def notes_of(directory: Path, turn: Turn) -> str:
@@ -709,6 +721,19 @@ class Fork:
 
 
 @dataclass(frozen=True)
+class Earlier:
+    """An earlier session on this one's subject, with the note a model wrote the user on it."""
+
+    id: str
+    title: str
+    last: str  # when it was last active, in ISO form
+    line: str  # what it came to, as markdown
+    why: str  # what happened there and why it may matter here, as markdown
+    page: str  # its page's path; empty where it has none
+    text: str  # where an agent reads it: its turns' directory, or its transcript
+
+
+@dataclass(frozen=True)
 class Session:
     """A session's directory, read: `session.md` where there is one, and the records in it, oldest first."""
 
@@ -731,6 +756,7 @@ class Session:
     log: dict[str, tuple["Step", ...]] = field(default_factory=dict)  # each turn's steps, by the id of its block (`worked_for`)
     spent: dict[str, "Spent"] = field(default_factory=dict)  # what each turn consumed and produced, by the id of its block, as `log` divides it
     plan: tuple[PlanStep, ...] = ()  # the session's plan (`session_plan`), its steps in the file's order
+    earlier: tuple[Earlier, ...] = ()  # the earlier sessions on its subject, the most relevant first
     # each artefact path a line of the user's message named (seen, or a note on it), with when the newest such line was said
     looked: dict[str, datetime] = field(default_factory=dict)
 
@@ -1570,6 +1596,8 @@ KEYS = [
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
     ("Y", "copy the whole session as markdown: every message and turn, oldest first"),
     ("M", "the same, with each turn's times and tokens and each record's frontmatter"),
+    ("e", "show or close the earlier sessions on this subject, where the title's line counts any: there j k walk them, Enter opens one's page, y copies one, i only the ids"),
+    ("E", "copy every earlier session on this subject"),
     ("c", "copy the link or code under the pointer"),
     ("?", "this list"),
     ("Ctrl Alt", "held: each control's key, over it"),
@@ -1838,7 +1866,7 @@ def assemble(v: View, now: datetime) -> str:
   </div>
 </main>
 {card_dialog(v)}
-{help_dialog()}
+{help_dialog()}{earlier_list(session, now)}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script type="application/json" id="sources">{sources(v)}</script>
 <script>{(HERE / "page.js").read_text()}</script>
@@ -1908,7 +1936,48 @@ def meta_line(v: View, now: datetime) -> str:
     items.append(item("clock", f"Rendered {now:%Y-%m-%d %H:%M}", f"{now:%H:%M}" if today else f"{now:%Y-%m-%d %H:%M}"))
     if v.rows:
         items.append(copy_session())
+    if v.session.earlier:
+        items.append(earlier_control(len(v.session.earlier)))
     return f'\n        <p class="v-meta meta" id="meta">{"".join(items)}</p>'
+
+
+def earlier_control(count: int) -> str:
+    """The number of earlier sessions on this one's subject, which opens their list (`earlier_list`)."""
+    says = f"{count} earlier session{'s' * (count != 1)} on this subject"
+    return (f'<span class="m"><button type="button" class="earlier-open" id="earlier-open" aria-controls="earlier" aria-expanded="false" '
+            f'aria-keyshortcuts="e" aria-label="{says}"{tip(says + " (e)" + chr(10) + "The agent has not been told.")}>{ICONS["history"]}{count}</button></span>')
+
+
+def earlier_list(session: Session, now: datetime) -> str:
+    """The earlier sessions on this one's subject, the most relevant first, over the page: how long ago each was last
+    active, what it came to, linked to its page, what of it may matter here, and its date and title."""
+    if not session.earlier:
+        return ""
+    def button(what: str, text: str, key: str, says: str, word: str = "") -> str:
+        return (f'<button type="button" class="earlier-copy" data-what="{what}" data-copy="{esc(text)}" aria-keyshortcuts="{key}" '
+                f'aria-label="{esc(says.split(chr(10))[0])}"{tip(says)}>{COPY_ICON}{word}</button>')
+    def entry(e: Earlier) -> str:
+        line = inline(e.line, paths=False)
+        line = f'<a class="earlier-line" href="{esc(Path(e.page).as_uri())}">{line}</a>' if e.page else f'<span class="earlier-line">{line}</span>'
+        one = button(e.id, earlier_text(e), "y", "Copy this one (y)\nIts title, date and id, the note, and where to read it.")
+        return (f'<li tabindex="-1" data-id="{esc(e.id)}"><span class="ago">{ago(datetime.fromisoformat(e.last), now)}</span>{line}{one}'
+                f'<p>{inline(e.why, paths=False)}</p><span class="src"><time>{esc(e.last[:10])}</time> {esc(e.title)}</span></li>')
+    every = "Earlier sessions on this subject, the most relevant first:\n\n" + "\n\n".join(map(earlier_text, session.earlier))
+    return f"""
+<div class="earlier" id="earlier" role="dialog" aria-label="Earlier sessions on this subject" tabindex="-1" hidden>
+  <ol>{"".join(map(entry, session.earlier))}</ol>
+  <div class="foot">{button("all", every, "E", "Copy all of them (E)", "copy all")}{button("ids", chr(10).join(e.id for e in session.earlier), "i", "Copy the session ids, one per line (i)", "only the ids")}</div>
+</div>"""
+
+
+def earlier_text(e: Earlier) -> str:
+    """An earlier session as it is pasted into any other."""
+    return f"{e.title} (session {e.id}, last active {e.last[:10]})\n{e.line}\n{e.why}\nRead it in {e.text}"
+
+
+def ago(then: datetime, now: datetime) -> str:
+    days = (now.date() - then.astimezone().date()).days
+    return "today" if days < 1 else f"{days} d ago" if days < 14 else f"{days // 7} wk ago"
 
 
 def copy_session() -> str:
@@ -2067,6 +2136,7 @@ ICONS = {
     "fork": svg('<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/>'
                 '<path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>', 14),
     "calendar": svg('<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>', 14),
+    "history": svg('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>', 14),
     "what": svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
     "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
 }
