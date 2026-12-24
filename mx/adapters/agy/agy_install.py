@@ -17,13 +17,17 @@ class Install:
     """agy: max's instructions, its status line and the mx plugin, updated where an older one is there."""
 
     def run(self) -> dict[str, str]:
+        self.place()
+        return {gemini().name: update_plugin(gemini())}
+
+    def place(self) -> None:
+        """Put everything but the plugin into agy's home."""
         source = repo() / "agy"
         link(gemini() / "config/AGENTS.md", source / "AGENTS.md")
         link(gemini() / "config/rules/mx-answering.md", source / "answering.md")
         link(gemini() / "config/rules/mx-permissions.md", source / "permissions.md")
         link(gemini() / "config/rules/mx-tools.md", source / "tools.md")
         show_status(source / "statusline.sh")
-        return {gemini().name: update_plugin(gemini())}
 
 
 def gemini() -> Path:
@@ -37,18 +41,22 @@ def plugin_updates() -> dict[Path, Callable[[Path], str]]:
 
 
 def show_status(script: Path) -> None:
-    """agy rewrites its settings itself, leaving out what is at its default, so the command alone is written and
-    compared (https://antigravity.google/docs/settings)."""
     at = gemini() / "antigravity-cli/settings.json"
     try:
-        settings = json.loads(at.read_text()) if at.is_file() else {}
+        write(at, with_status_line(at.read_text() if at.is_file() else "", tilde(script)))
     except ValueError:
         raise Failed(f"{tilde(at)} is not JSON; repair it and run again") from None
+
+
+def with_status_line(text: str, command: str) -> str:
+    """The settings with their status line drawn by `command`. agy rewrites its settings itself, leaving out what is at its
+    default, so the command alone is compared (https://antigravity.google/docs/settings)."""
+    settings = json.loads(text or "{}")
     line = settings.get("statusLine")
     line = line if isinstance(line, dict) else {}
-    if line.get("command") != tilde(script):
-        settings["statusLine"] = line | {"command": tilde(script)}
-        write(at, json.dumps(settings, indent=2) + "\n")
+    if line.get("command") == command:
+        return text
+    return json.dumps(settings | {"statusLine": line | {"command": command}}, indent=2) + "\n"
 
 
 def version(plugin: Path) -> str:
