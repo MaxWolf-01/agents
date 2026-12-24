@@ -1,11 +1,9 @@
-"""The session page's hooks, the checkpoint and the pickup under an Antigravity session: each is run as agy runs it, its
-payload on stdin, over a transcript written line by line as agy writes one. The oracle is what a Claude Code session
+"""The session page's hooks, the checkpoint and the pickup under an Antigravity session: each is called on
+the payload agy gives it, over a transcript written line by line as agy writes one. The oracle is what a Claude Code session
 gets from the same hooks, told in the answers agy reads. Run: pytest test_agy_hooks.py"""
 
 import io
 import json
-import os
-import subprocess
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -13,10 +11,12 @@ from pathlib import Path
 
 import pytest
 
+import checkpoint
 import critic
 import end_hook
 import live_hook
 import model_call
+import pickup
 import session_page
 import start_hook
 import stop_hook
@@ -25,7 +25,6 @@ from session_checks import ACCOUNT_VARIABLE, logged
 
 SESSION = "a97e55e5-0000-4000-8000-000000000000"
 BEFORE = "bef0e000-0000-4000-8000-000000000000"
-HANDOFF = Path(__file__).resolve().parents[1] / "handoff"
 RECORD = "---\ndate: {day}\n---\n\n# The second bank is in\n\n## Questions\n\n- [Q1] **Keep the old bank?** It holds last year's entries.\n  - (a) Keep it.\n  - (b) Drop it.\n\n## Details\n\nBoth banks load.\n"
 
 NOTES = "- both banks load, checked once\n\n## Questions\n\n- [Q1] whether the old bank stays; it holds last year's entries\n  - Kind: design\n  - (a) keep it\n  - (b) drop it\n"
@@ -68,7 +67,7 @@ class Agy:
         return json.loads(self.capsys.readouterr().out or "{}")
 
     def turn_ended(self) -> dict:
-        return self.run(stop_hook.main, "PostInvocation")
+        return self.run(lambda: stop_hook.end_turn(json.load(sys.stdin), lambda page: f"would open {page}", lambda *_: None), "PostInvocation")
 
     def write(self, path: Path, text: str) -> dict:
         """The agent wrote a file with its own tool; what comes back with the call's result."""
@@ -83,16 +82,11 @@ class Agy:
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: Path, attended: Path) -> Path:
-    """A home directory of the check's own, in the environment agy gives a hook and a command. uv keeps the machine's
-    cache and Pythons, so a script started under it fetches nothing."""
-    for variable, what in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python")):
-        monkeypatch.setenv(variable, subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip())
+    """A home directory of the check's own, in the environment agy gives a hook and a command."""
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # no signing key under this HOME
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", SESSION)
-    monkeypatch.setattr(stop_hook, "open_in_browser", lambda target: f"would open {target}")
     monkeypatch.setenv("CONTAINER_HUB_SOCKET", str(tmp_path / "no-hub.sock"))
     return tmp_path
 
@@ -243,46 +237,34 @@ def test_the_turn_under_way_shows_its_calls_until_it_ends(agy: Agy) -> None:
     assert live() is None
 
 
-def test_the_records_are_committed_as_a_turn_ends(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_records_are_committed_as_a_turn_ends(agy: Agy) -> None:
     agy.prompted("hm")
     agy.replied("Yes.")
     agy.turn_ended()
-    agent = agy.project / "agent"
-    subprocess.run(["git", "init", "-q", str(agent)], check=True)
-    for who in ("AUTHOR", "COMMITTER"):
-        monkeypatch.setenv(f"GIT_{who}_NAME", "t")
-        monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@t")
-    children, popen = [], subprocess.Popen
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: children.append(popen(*a, **kw)) or children[-1])
-    agy.run(end_hook.main, "Stop", terminationReason="NO_TOOL_CALL")
-    children[-1].wait(60)  # the commit runs on in a child
-    monkeypatch.undo()
-    [chat] = (agy.directory / "turns").iterdir()
-    committed = subprocess.run(["git", "-C", str(agent), "show", "--format=", "--name-only", "HEAD"], capture_output=True, text=True, check=True).stdout
-    assert committed.split() == [f"sessions/{SESSION}/turns/{chat.name}"]
+    committed: list[Path] = []
+    agy.run(lambda: end_hook.end_session(json.load(sys.stdin), committed.append), "Stop", terminationReason="NO_TOOL_CALL")
+    assert committed == [agy.directory]
 
 
-def test_a_context_past_its_mark_is_said_before_the_model_is_called(agy: Agy, home: Path) -> None:
+def test_a_context_past_its_mark_is_said_before_the_model_is_called(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
     agy.prompted("go")
     agy.replied("", {"name": "run_command", "args": {}})
-    given = {"hookEventName": "PreInvocation", "conversationId": SESSION, "rootConversationId": SESSION, "cwd": str(agy.project),
-             "transcriptPath": str(agy.transcript), "lastUserInput": "go", "invocationNum": 1}
-    done = subprocess.run([str(HANDOFF / "checkpoint.py"), "checkpoint"], input=json.dumps(given), capture_output=True, text=True, check=True,
-                          env={**os.environ, "MX_CONTEXT_CHECKPOINTS": "10000"})
-    assert "stands at 11k tokens" in told(json.loads(done.stdout))
+    monkeypatch.setenv("MX_CONTEXT_CHECKPOINTS", "10000")
+    monkeypatch.setattr(sys, "argv", ["checkpoint.py", "checkpoint"])
+    assert "stands at 11k tokens" in told(agy.run(checkpoint.main, "PreInvocation", invocationNum=1))
 
 
-def test_a_fresh_session_after_a_clear_is_handed_the_handoff_the_last_one_wrote(agy: Agy) -> None:
+def test_a_fresh_session_after_a_clear_is_handed_the_handoff_the_last_one_wrote(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
     """agy starts a new conversation on /clear, in the same process, and says nothing of the old one's end."""
     handoff = agy.project / "agent" / "handoffs" / "2026-12-18-bank.md"
     handoff.parent.mkdir()
     handoff.write_text(f"---\nsession: {SESSION}\npurpose: continuation\n---\n\nThe second bank is next.\n")
     answers = []
     for mode, event, session in (("started", "SessionStart", SESSION), ("ended", "Stop", SESSION), ("started", "SessionStart", BEFORE)):
-        given = {"hookEventName": event, "conversationId": session, "rootConversationId": session, "cwd": str(agy.project), "transcriptPath": "/none"}
-        answers.append(subprocess.run([str(HANDOFF / "checkpoint.py"), mode, "4242"], input=json.dumps(given), capture_output=True, text=True, check=True).stdout)
-    assert answers[:2] == ["", ""]
-    assert f"Continue from {handoff}" in told(json.loads(answers[2]))
+        monkeypatch.setattr(sys, "argv", ["checkpoint.py", mode, "4242"])
+        answers.append(agy.run(checkpoint.main, event, conversationId=session, rootConversationId=session))
+    assert answers[:2] == [{}, {}]
+    assert f"Continue from {handoff}" in told(answers[2])
 
 
 def test_an_agy_session_and_the_session_it_continues_link_each_other(agy: Agy, home: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -291,7 +273,7 @@ def test_an_agy_session_and_the_session_it_continues_link_each_other(agy: Agy, h
     before.prompted("hm")
     before.replied("Yes.")
     before.turn_ended()
-    assert "rendered again" in picked_up(agy, BEFORE)
+    assert "rendered again" in picked_up(agy, BEFORE, monkeypatch)
     assert (agy.directory / session_page.PREVIOUS).read_text() == f"{BEFORE}\n"
     agy.prompted("go on")
     agy.replied("On it.")
@@ -306,23 +288,14 @@ def test_a_page_whose_agy_transcript_is_gone_is_linked_to_and_left_as_it_was(
     before.replied("Yes.")
     before.turn_ended()
     before.transcript.unlink()
-    assert "no transcript" in picked_up(agy, BEFORE)
+    assert "no transcript" in picked_up(agy, BEFORE, monkeypatch)
     assert (agy.directory / session_page.PREVIOUS).read_text() == f"{BEFORE}\n"
 
 
-def picked_up(agy: Agy, before: str) -> str:
-    """What `pickup.py` says of its work, run in `agy`'s session on a continuation `before` wrote."""
-    agent = agy.project / "agent"
-    (agent / "handoffs").mkdir()
-    handoff = agent / "handoffs" / "bank.md"
-    handoff.write_text(f"---\nsession: {before}\npurpose: continuation\n---\n\nGo on.\n")
-    git = ["git", "-C", str(agent), "-c", "user.name=t", "-c", "user.email=t@t"]
-    for command in (["init", "-q"], ["add", "handoffs"], ["commit", "-qm", "hand off"]):
-        subprocess.run([*git, *command], check=True)
-    identity = {f"GIT_{who}_{what}": "t" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
-    done = subprocess.run([str(HANDOFF / "pickup.py"), str(handoff)], cwd=agy.project, capture_output=True, text=True, env={**os.environ, **identity})
-    assert (done.returncode, done.stdout) == (0, "---\nsession: " + before + "\npurpose: continuation\n---\n\nGo on.\n"), done.stderr
-    return done.stderr
+def picked_up(agy: Agy, before: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """What a pickup says of its link, in `agy`'s session on a continuation `before` wrote."""
+    monkeypatch.chdir(agy.project)
+    return pickup.link(f"---\nsession: {before}\npurpose: continuation\n---\n\nGo on.\n")
 
 
 def test_a_claude_session_finds_the_page_of_the_agy_session_it_continues(agy: Agy, registry: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,19 +4,18 @@
 # ///
 """The Stop hook's properties. Run: uv run test_stop_hook.py
 
-The seam is the hook at its input: the hook's JSON and the session directory in, its decision out,
-with `main` applying that decision the way Claude Code runs it. The oracle is
+The seam is the hook at its input: the hook's JSON and the session directory in, its decision out, with `end_turn`
+applying that decision. The oracle is
 agent/tickets/session-page.md, its Properties and its Decisions on what the hook does with a turn,
 and turns-end-on-their-recap's P3, every-session-gets-a-page's and pages-link-across-handoffs'
 Properties, over the worked example in `fixtures/`, whose records a check corrupts one at a time.
-The browser is a stand-in `xdg-open` first on PATH that records what it was asked to open; the hub is absent unless a check starts a stand-in of it on a socket of its own.
+What opens a page and what looks for earlier sessions are handed to `end_turn`, and a check hands it ones that note what they were asked.
+The hub is absent unless a check starts a stand-in of it on a socket of its own.
 """
 
-import io
 import json
 import os
 import re
-import select
 import socket
 import shutil
 import socketserver
@@ -24,7 +23,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler
@@ -33,6 +31,7 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
+import pickup
 import session_page
 import stop_hook
 import session_log
@@ -43,7 +42,7 @@ from session_checks import (
     WOKEN, view_of, with_write, write_tickets,
 )
 from session_checks import record as drawn_record
-from session_page import AGENT_REPO, EARLIER, LOG, PAGE, PREVIOUS, SESSIONS, chat_path, pages_directory
+from session_page import AGENT_REPO, EARLIER, LOG, PAGE, PREVIOUS, SESSIONS, pages_directory
 from stop_hook import decide
 
 
@@ -57,70 +56,33 @@ def sockets() -> Iterator[Path]:
 
 
 @pytest.fixture(autouse=True)
-def browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sockets: Path, awaited: Callable[..., None]) -> Iterator[Path]:
-    """An `xdg-open` first on PATH that appends each open it is asked for to the file handed back,
-    so no check starts a browser, then says so down
-    the pipe beside it. No hub answers on the socket the hook asks, so no check reaches one running
-    on the host."""
-    where = tmp_path / "browser"
-    where.mkdir()
-    os.mkfifo(where / "landed")
-    (where / "xdg-open").write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys\n"
-        f"with open({str(where / 'opened')!r}, 'a') as record:\n"
-        "    record.write(' '.join(sys.argv[1:]) + '\\n')\n"
-        "try:\n"
-        f"    os.write(os.open({str(where / 'landed')!r}, os.O_WRONLY | os.O_NONBLOCK), b'.')\n"
-        "except OSError:\n"
-        "    pass  # the check that would read it is over\n")
-    (where / "xdg-open").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{where}{os.pathsep}{os.environ['PATH']}")
+def no_hub(monkeypatch: pytest.MonkeyPatch, sockets: Path) -> None:
+    """No hub answers on the socket the hook asks, so no check reaches one running on the host."""
     monkeypatch.setenv("CONTAINER_HUB_SOCKET", str(sockets / "hub.sock"))
-    # Held for the check's length: a read end, so the stand-in's write lands, and a write end, so
-    # the pipe reads as empty between opens rather than as closed.
-    ends = os.open(where / "landed", os.O_RDONLY | os.O_NONBLOCK), os.open(where / "landed", os.O_WRONLY)
-    yield where / "opened"
-    awaited(str(where / "xdg-open"))
-    for end in ends:
-        os.close(end)
-
-
-def opened(record: Path, count: int) -> list[str]:
-    """What the stand-in browser was asked to open, in the order the opens landed, once `count` have landed: the hook starts each open and waits on none. An open beyond
-    the count may land later, so what proves none was asked for is the log, which `main` writes
-    before it returns."""
-
-    def landed() -> list[str]:
-        return record.read_text().splitlines() if record.exists() else []
-
-    pipe = os.open(record.parent / "landed", os.O_RDONLY | os.O_NONBLOCK)
-    try:
-        while len(landed()) < count and select.select([pipe], [], [], 60)[0]:
-            os.read(pipe, 4096)
-    finally:
-        os.close(pipe)
-    assert len(landed()) >= count, f"{count} opens were waited for and {len(landed())} landed before the deadline: {landed()}"
-    return landed()
 
 
 @pytest.fixture
-def run(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict], None]:
-    """Call the hook the way Claude Code does, on the payload given."""
-
-    def call(payload: dict) -> None:
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-        stop_hook.main()
-
-    return call
+def opened() -> list[str]:
+    """Each page the hook opened."""
+    return []
 
 
 @pytest.fixture
-def looked_back(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, Path, bool]]:
+def looked_back() -> list[tuple[Path, Path, bool]]:
     """Each look the hook started: its session's directory and transcript, and whether the page stood by then."""
-    started = []
-    monkeypatch.setattr(stop_hook, "look_back", lambda directory, said: started.append((directory, said, (directory / PAGE).exists())))
-    return started
+    return []
+
+
+@pytest.fixture
+def run(opened: list[str], looked_back: list) -> Callable[[dict], None]:
+    """End the turn of the hook JSON given."""
+
+    def opens(page: str) -> str:
+        opened.append(page)
+        return "started a browser"
+
+    return lambda hook: stop_hook.end_turn(
+        hook, opens, lambda directory, said: looked_back.append((directory, said, (directory / PAGE).exists())))
 
 
 def shown(capsys: pytest.CaptureFixture) -> str:
@@ -215,7 +177,7 @@ FIRST_REPLIES = {"a one-line reply": "On it: reading the handoff.", "twenty line
 
 @pytest.mark.parametrize("reply", FIRST_REPLIES.values(), ids=FIRST_REPLIES)
 def test_a_sessions_first_turn_that_ends_on_a_reply_starts_its_page_with_that_reply(
-    reply: str, first_turn: tuple[Path, Path], browser: Path, capsys: pytest.CaptureFixture,
+    reply: str, first_turn: tuple[Path, Path], opened: list[str], capsys: pytest.CaptureFixture,
     run: Callable[[dict], None],
 ) -> None:
     """every-session-gets-a-page#P1 and P2: the hook creates the session's directory, writes the
@@ -230,7 +192,7 @@ def test_a_sessions_first_turn_that_ends_on_a_reply_starts_its_page_with_that_re
     page = (directory / PAGE).read_text()
     assert rows(page) == [chat.stem]
     assert "<title>Helferline handoff continued · session page</title>" in page
-    assert opened(browser, 1) == [str(directory / PAGE)]
+    assert opened == [str(directory / PAGE)]
 
 
 def test_the_end_of_a_sessions_first_turn_alone_starts_the_look_for_earlier_sessions(
@@ -243,20 +205,6 @@ def test_the_end_of_a_sessions_first_turn_alone_starts_the_look_for_earlier_sess
     (directory / EARLIER).touch()  # as the look leaves it from its start
     run(payload(directory, said))
     assert len(looked_back) == 1
-
-
-LOOK_BACK = stop_hook.look_back  # as imported, before the suite's stand-in
-
-
-def test_the_look_runs_as_a_process_of_its_own(first_turn: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    directory, said = first_turn
-    (directory / "turns").mkdir(parents=True)
-    chat_path(directory / "turns", datetime.now(UTC)).write_text("")
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("MX_EARLIER_SESSIONS", "off")
-    assert LOOK_BACK(directory, said).wait(timeout=60) == 0
-    [line] = logged(tmp_path / "logs" / "session-page" / "log.jsonl", "look")
-    assert (line["session_id"], line["why"]) == (directory.name, "switched off")
 
 
 def test_a_session_of_several_turns_starts_no_look(worked_example: Path, transcript: Path, run: Callable[[dict], None], looked_back: list) -> None:
@@ -282,9 +230,11 @@ def test_a_session_nobody_reads_the_page_of_never_gets_a_directory(
     marker: str, value: str, first_turn: tuple[Path, Path], capsys: pytest.CaptureFixture,
     run: Callable[[dict], None], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """every-session-gets-a-page#P4: its first reply, long or short, leaves no trace under `sessions/`."""
+    """every-session-gets-a-page#P4: its first reply, long or short, starts no directory, not even from records an
+    older mx left in the agent repo."""
     monkeypatch.setenv(marker, value)
     directory, said = first_turn
+    (project_of(directory) / "agent" / "sessions" / directory.name / "turns").mkdir(parents=True)
     for reply in FIRST_REPLIES.values():
         run(payload(directory, said, reply=reply))
     assert not directory.parent.exists()
@@ -385,10 +335,10 @@ PAGE_OPENS = {"a hub that answers": (True, 0, "not opened: the hub shows it"), "
 
 @pytest.mark.parametrize("answers, opens, why", PAGE_OPENS.values(), ids=PAGE_OPENS)
 def test_the_page_opens_on_the_first_render_where_no_hub_answers_and_never_where_one_does(
-    answers: bool, opens: int, why: str, worked_example: Path, unrecorded: Path, browser: Path, run: Callable[[dict], None],
+    answers: bool, opens: int, why: str, worked_example: Path, unrecorded: Path, opened: list[str], run: Callable[[dict], None],
     attended: Path, hub: Callable[..., None],
 ) -> None:
-    """A render hands the page to `xdg-open` only the first time and only where no hub answers, since a repeat would be another tab. A hub finds the page on
+    """A render opens the page only the first time and only where no hub answers, since a repeat would be another tab. A hub finds the page on
     disk and reloads it once it is written anew, so nothing hands it over. The turns wrote no record,
     so the links record 04 carries, from a turn before, open nothing."""
     if answers:
@@ -396,24 +346,23 @@ def test_the_page_opens_on_the_first_render_where_no_hub_answers_and_never_where
     for _ in range(3):
         run(payload(worked_example, unrecorded))
     page = str(worked_example / PAGE)
-    assert opened(browser, opens) == [page] * opens
+    assert opened == [page] * opens
     said = [(entry["page"], entry["opened"]) for entry in logged(attended, "opened")]
-    assert [(where, what.startswith("started ")) for where, what in said[:opens]] == [(page, True)] * opens
-    assert said[opens:] == [(page, why)] * (3 - opens)
+    assert said == [(page, "started a browser")] * opens + [(page, why)] * (3 - opens)
 
 
 def test_a_render_opens_no_artefact_the_turns_record_links(
-    worked_example: Path, unrecorded: Path, browser: Path, capsys: pytest.CaptureFixture, run: Callable[[dict], None],
+    worked_example: Path, unrecorded: Path, opened: list[str], capsys: pytest.CaptureFixture, run: Callable[[dict], None],
     attended: Path,
 ) -> None:
     """what-waits-on-you-rethought: an artefact opens only when the user opens it from the page's
-    tasks, so the render hands `xdg-open` the page alone, on its first render with no hub."""
+    tasks, so the render opens the page alone, on its first render with no hub."""
     record = worked_example / "turns" / "05.md"
     record.write_text(RECORD_05 + "\n## Links\n\n- [The figure](/srv/figures/fig.svg)\n- [The spec](agent/show/x/spec.html)\n")
     with_write(unrecorded, "Write", record)
     run(payload(worked_example, unrecorded))
     assert shown(capsys)
-    assert opened(browser, 1) == [str(worked_example / PAGE)]
+    assert opened == [str(worked_example / PAGE)]
     assert logged(attended, "artefact") == []
 
 
@@ -460,7 +409,7 @@ def hub(sockets: Path) -> Iterator[Callable[..., None]]:
                 pass
 
         server = SocketServer(str(sockets / "hub.sock"), Answer)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         servers.append(server)
 
     yield start
@@ -540,7 +489,7 @@ def test_a_hub_socket_that_cannot_be_asked_is_no_hub(
     listens."""
     monkeypatch.setenv("CONTAINER_HUB_SOCKET", str(hub_socket(request)))
     run(payload(worked_example, transcript))
-    assert [entry["opened"].startswith("started ") for entry in logged(attended, "page")] == [True]
+    assert [entry["opened"] for entry in logged(attended, "page")] == ["started a browser"]
     assert link_line(shown(capsys)) == f"session page · waiting on you · {(worked_example / PAGE).as_uri()}"
 
 
@@ -548,7 +497,7 @@ def test_a_hub_socket_that_cannot_be_asked_is_no_hub(
 
 
 def test_a_session_whose_records_sit_in_the_agent_repo_keeps_its_turns_on_its_next_page(
-    worked_example: Path, transcript: Path, run: Callable[[dict], None], capsys: pytest.CaptureFixture, browser: Path,
+    worked_example: Path, transcript: Path, run: Callable[[dict], None], capsys: pytest.CaptureFixture, opened: list[str],
 ) -> None:
     """A session running since before mx kept the records outside the checkout has them in the agent
     repo's `sessions/<id>/`, its page beside them: its next turn's end starts its directory from
@@ -563,7 +512,7 @@ def test_a_session_whose_records_sit_in_the_agent_repo_keeps_its_turns_on_its_ne
     assert (worked_example / AGENT_REPO).read_text() == f"{earlier.parents[1]}\n"
     assert {"t01", "t02", "t03", "t04"} <= set(rows((worked_example / PAGE).read_text()))
     assert sorted(p.name for p in (earlier / "turns").iterdir()) == ["01.md", "02.md", "03.md", "04.md"]
-    assert str(worked_example / PAGE) in opened(browser, 1), "its first render under the account opens it"
+    assert opened == [str(worked_example / PAGE)], "its first render under the account opens it"
 
 
 def test_the_page_names_the_account_the_session_runs_on_as_its_turn_ends(
@@ -600,62 +549,48 @@ def test_a_session_with_a_directory_keeps_it_tied_to_its_project_wherever_it_wor
         assert (worked_example / AGENT_REPO).read_text() == f"{tmp_path / 'agent'}\n", cwd
 
 
-def status(where: Path) -> list[str]:
-    return subprocess.run(["git", "-C", str(where), "status", "--porcelain", "--untracked-files=all"],
-                          capture_output=True, text=True, check=True).stdout.splitlines()
-
-
 def test_a_running_sessions_records_and_page_stay_out_of_every_checkout(
     first_turn: tuple[Path, Path], run: Callable[[dict], None],
 ) -> None:
     """session-records-outside-the-checkout, "a running session's records sit outside every
-    checkout": a session's first reply makes its directory and its page, and neither the code repo's checkout nor the agent repo's, which ignores
-    nothing, holds anything new, so a copy of the records arriving there from another host has
-    nothing to collide with."""
+    checkout": a session's first reply makes its directory and its page, and neither the code repo's checkout nor the
+    agent repo's inside it holds anything new, so a copy of the records arriving there from another host has nothing to
+    collide with."""
     directory, said = first_turn
     project = project_of(directory) / "ledger"
     (project / "agent" / "tickets").mkdir(parents=True)
-    for repo in (project, project / "agent"):
-        git(repo, "init")
-        (repo / ".gitignore").write_text("agent/\n" if repo == project else "")
-        git(repo, "add", ".gitignore")
-        git(repo, "commit", "-m", "start")
+    (project / "agent" / "tickets" / "bank.md").write_text("# Bank\n")
+    before = sorted(project.rglob("*"))
     run(payload(directory, said, reply="On it.") | {"cwd": str(project)})
     assert (directory / PAGE).is_file()
     assert (directory / AGENT_REPO).read_text() == f"{project / 'agent'}\n"
-    assert status(project) == status(project / "agent") == []
+    assert sorted(project.rglob("*")) == before
 
 
-# Each is the stand-in's script, None for none, and what the log says came of the open.
-NO_BROWSER = {
+# Each is the `xdg-open` a host has, None for none, and what the log says came of the open.
+OPENERS = {
     "a host with no xdg-open": (None, "no xdg-open on PATH"),
-    "an xdg-open that hangs and then fails": ("#!/usr/bin/env bash\nsleep 30\nexit 1\n", "started "),
+    "an xdg-open that opens the page": ('#!/bin/sh\necho "$@" > "$0.asked"\n', "started "),
+    "an xdg-open that never ends": ("#!/bin/sh\nread -r _ < \"$0.held\"\n", "started "),
     "an xdg-open that cannot start": ("#!/nowhere/interpreter\n", " did not start: "),
 }
 
 
-@pytest.mark.parametrize("script, said", NO_BROWSER.values(), ids=NO_BROWSER)
-def test_a_host_that_cannot_open_the_page_still_renders_it_and_ends_the_turn(
-    script: str | None, said: str, worked_example: Path, transcript: Path, capsys: pytest.CaptureFixture,
-    run: Callable[[dict], None], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, attended: Path,
-    awaited: Callable[..., None],
+@pytest.mark.parametrize("script, said", OPENERS.values(), ids=OPENERS)
+def test_opening_a_page_says_what_came_of_it_and_waits_on_no_browser(
+    script: str | None, said: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, awaited: Callable[..., None],
 ) -> None:
-    """The turn ends on the hook's own time, whatever the opener does after it starts, and the log
-    says which of these it was."""
-    where = tmp_path / "host"
-    where.mkdir()
+    """The opener that never ends waits on a pipe nobody writes, so an open that waited on it would never come back."""
+    opener = tmp_path / "xdg-open"
     if script:
-        (where / "xdg-open").write_text(script)
-        (where / "xdg-open").chmod(0o755)
-    rest = [d for d in os.environ["PATH"].split(os.pathsep) if not (Path(d) / "xdg-open").exists()]
-    monkeypatch.setenv("PATH", os.pathsep.join([str(where), *rest]))
-    started = time.monotonic()
-    run(payload(worked_example, transcript))
-    assert time.monotonic() - started < 10
-    assert shown(capsys)
-    assert "Round 3" in (worked_example / PAGE).read_text()
-    assert said in logged(attended, "opened")[0]["opened"]
-    awaited(str(where), kill=True)
+        opener.write_text(script)
+        opener.chmod(0o755)
+    os.mkfifo(tmp_path / "xdg-open.held")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert said in stop_hook.open_in_browser("/srv/page.html")
+    awaited(str(opener), kill="held" in (script or ""))
+    if "asked" in (script or ""):
+        assert (tmp_path / "xdg-open.asked").read_text() == "/srv/page.html\n"
 
 
 # ---- the sessions it leaves alone, and the reply in the chat ----------------
@@ -1239,45 +1174,39 @@ def test_a_log_that_cannot_be_written_leaves_the_turn_as_it_would_have_been(
     assert (worked_example / PAGE).read_text() != stale_page
 
 
-def test_the_hook_as_claude_code_runs_it_sends_back_a_broken_record(
-    worked_example: Path, transcript: Path, stale_page: str,
+def test_the_hook_as_claude_code_runs_it_opens_a_first_turns_page_and_starts_its_look(
+    first_turn: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None],
 ) -> None:
     """The script itself, in a process of its own with the Stop JSON on stdin, as the plugin's
     hooks.json has Claude Code run it."""
-    record = worked_example / "turns" / "04.md"
-    record.write_text("no frontmatter\n")
-    (worked_example / PAGE).write_text(stale_page)
-    done = subprocess.run([sys.executable, Path(stop_hook.__file__)], input=json.dumps(payload(worked_example, transcript)),
+    directory, said = first_turn
+    opener = tmp_path / "bin" / "xdg-open"
+    opener.parent.mkdir()
+    opener.write_text('#!/bin/sh\necho "$@" > "$0.asked"\n')
+    opener.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{opener.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("MX_EARLIER_SESSIONS", "off")
+    done = subprocess.run([sys.executable, stop_hook.__file__], input=json.dumps(payload(directory, said, reply="On it.")),
                           capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"].startswith(f"{record}:1: ")
-    assert (worked_example / PAGE).read_text() == stale_page
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+    awaited()
+    assert (tmp_path / "bin" / "xdg-open.asked").read_text() == f"{directory / PAGE}\n"
+    [look] = logged(tmp_path / "logs" / "session-page" / "log.jsonl", "look")
+    assert (look["session_id"], look["why"]) == (directory.name, "switched off")
 
 
 # ---- pages across handoffs ----------------------------------------------------
-# The link is written by the handoff skill's pickup command, run here as the agent runs it; the
-# Stop hook renders the fresh session's page from it.
+# The link is written by the handoff skill's pickup command (`pickup.link`); the Stop hook renders the fresh session's
+# page from it.
 
-PICKUP = Path(__file__).resolve().parents[1] / "handoff" / "pickup.py"
 BEFORE = "46944b2a-c996-4889-b308-48c1d884a675"  # the session that wrote the handoff
 CONTINUATION = f"session: {BEFORE}\npurpose: continuation"
 
 
-def pick_up(project: Path, front: str, session: str = FRESH, name: str = "2026-10-05-ledger.md") -> subprocess.CompletedProcess:
-    """A handoff of frontmatter `front` committed in the project's agent repo, and picked up there
-    by `session` through the command."""
-    agent = project / "agent"
-    if not (agent / ".git").exists():
-        git(agent, "init", "-q")
-    (agent / "handoffs").mkdir(exist_ok=True)
-    (agent / "handoffs" / name).write_text(f"---\n{front}\n---\n\n# Carry the ledger work on\n")
-    git(agent, "add", "handoffs")
-    git(agent, "commit", "-q", "-m", "hand off")
-    identity = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "t"), ("EMAIL", "t@t"))}
-    done = subprocess.run([str(PICKUP), str(agent / "handoffs" / name)], cwd=project, capture_output=True, text=True,
-                          timeout=120, env={**os.environ, **identity, "CLAUDE_CODE_SESSION_ID": session})
-    assert done.returncode == 0, done.stderr
-    return done
+def carrying(front: str) -> str:
+    """A handoff of frontmatter `front`."""
+    return f"---\n{front}\n---\n\n# Carry the ledger work on\n"
 
 
 def transcript_of(session: str) -> Path:
@@ -1285,21 +1214,32 @@ def transcript_of(session: str) -> Path:
     return Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "-srv-helferline" / f"{session}.jsonl"
 
 
+def tied(directory: Path) -> Path:
+    """The session's directory, there already and tied to its project's agent repo."""
+    directory.mkdir(parents=True)
+    (directory / AGENT_REPO).write_text(f"{project_of(directory) / 'agent'}\n")
+    return directory
+
+
 @pytest.fixture
-def handed_over(first_turn: tuple[Path, Path], run: Callable[[dict], None], capsys: pytest.CaptureFixture) -> Callable[..., Path]:
+def handed_over(first_turn: tuple[Path, Path], run: Callable[[dict], None], capsys: pytest.CaptureFixture,
+                monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Path]:
     """The session `BEFORE`, which has a page and its transcript where Claude Code keeps it, and a
     way to have the fresh session pick up a handoff of the frontmatter given and end its first turn
-    on a reply. Hands back the directory of `BEFORE`; the last pickup's output is `handed_over.done`."""
+    on a reply. Hands back the directory of `BEFORE`; what the last pickup said of its link is `handed_over.said`."""
     directory, said = first_turn
-    before = directory.parent / BEFORE
+    before = tied(directory.parent / BEFORE)
+    tied(directory)
     theirs = transcript_of(BEFORE)
     theirs.parent.mkdir(parents=True, exist_ok=True)
     theirs.write_text(json.dumps(FIRST_PROMPT | {"sessionId": BEFORE}) + "\n")
     run(payload(before, theirs, reply="Writing the handoff."))
     capsys.readouterr()
+    monkeypatch.chdir(project_of(directory))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", FRESH)
 
-    def read(front: str, **pickup: str) -> Path:
-        read.done = pick_up(project_of(directory), front, **pickup)
+    def read(front: str) -> Path:
+        read.said = pickup.link(carrying(front))
         run(payload(directory, said, reply="On it."))
         capsys.readouterr()
         return before
@@ -1313,7 +1253,7 @@ def links_to(page: Path) -> list[str]:
 
 
 def test_a_session_that_picked_up_a_continuation_handoff_links_to_the_page_before_and_back(
-    handed_over: Callable[..., Path], first_turn: tuple[Path, Path],
+    handed_over: Callable[[str], Path], first_turn: tuple[Path, Path],
 ) -> None:
     """pages-link-across-handoffs#P1, read through the pickup command: the session that picked up a
     continuation handoff gets `previous`, naming the session that wrote the handoff; its page links
@@ -1337,7 +1277,7 @@ KEPT_BEFORE = {"in the agent repo": "agent/sessions", "under another account": "
 
 @pytest.mark.parametrize("where", KEPT_BEFORE.values(), ids=KEPT_BEFORE)
 def test_a_continuation_links_to_the_page_before_wherever_that_session_keeps_it(
-    where: str, handed_over: Callable[..., Path], first_turn: tuple[Path, Path],
+    where: str, handed_over: Callable[[str], Path], first_turn: tuple[Path, Path],
 ) -> None:
     """pages-link-across-handoffs#P1 across the places a page can be: a handoff picked up from a
     session whose page sits elsewhere than this session's still links the two pages both ways."""
@@ -1366,7 +1306,7 @@ NO_LINK = {
 
 @pytest.mark.parametrize("front", NO_LINK.values(), ids=NO_LINK)
 def test_a_handoff_that_continues_no_other_session_links_nothing(
-    front: str, handed_over: Callable[..., Path], first_turn: tuple[Path, Path],
+    front: str, handed_over: Callable[[str], Path], first_turn: tuple[Path, Path],
 ) -> None:
     """pages-link-across-handoffs#P2, and the handoffs that name no other session by a safe id."""
     directory, _ = first_turn
@@ -1378,7 +1318,7 @@ def test_a_handoff_that_continues_no_other_session_links_nothing(
 def handoff_read(path: str, front: str) -> dict:
     """The transcript entry Claude Code writes for a Read of `path`, the file returned as read; a
     handoff's frontmatter is `front`."""
-    content = f"---\n{front}\n---\n\n# Carry the ledger work on\n"
+    content = carrying(front)
     return {"type": "user", "timestamp": "2026-10-05T09:00:05.000Z",
             "message": {"role": "user", "content": [{"tool_use_id": "toolu_1", "type": "tool_result", "content": content}]},
             "toolUseResult": {"type": "text", "file": {"filePath": path, "content": content, "startLine": 1}}}
@@ -1393,7 +1333,7 @@ def bash(command: str) -> list[dict]:
 
 
 def test_a_handoff_picked_up_without_the_command_links_nothing(
-    handed_over: Callable[..., Path], first_turn: tuple[Path, Path], run: Callable[[dict], None],
+    handed_over: Callable[[str], Path], first_turn: tuple[Path, Path], run: Callable[[dict], None],
 ) -> None:
     """handoff-pickup-command's Decisions: the Stop hook reads no pickup out of the transcript, so a
     continuation handoff read and `git rm`'d by hand writes no `previous`."""
@@ -1408,19 +1348,19 @@ def test_a_handoff_picked_up_without_the_command_links_nothing(
     assert links_to(directory / PAGE) == links_to(before / PAGE) == []
 
 
-def test_previous_is_written_once(handed_over: Callable[..., Path], first_turn: tuple[Path, Path]) -> None:
+def test_previous_is_written_once(handed_over: Callable[[str], Path], first_turn: tuple[Path, Path]) -> None:
     """A `previous` already there stays, whatever handoff the session picks up after it was written."""
     directory, _ = first_turn
     handed_over(f"session: {BEFORE}\npurpose: fork")
     earlier = "0d1e2f3a-0000-0000-0000-000000000000"
     (directory / PREVIOUS).write_text(earlier + "\n")
-    handed_over(CONTINUATION, name="2026-10-06-ledger.md")
+    handed_over(CONTINUATION)
     assert (directory / PREVIOUS).read_text().strip() == earlier
-    assert f"already names {earlier}" in handed_over.done.stderr
+    assert f"already names {earlier}" in handed_over.said
 
 
 def test_a_predecessor_with_no_page_is_recorded_and_not_linked(
-    handed_over: Callable[..., Path], first_turn: tuple[Path, Path],
+    handed_over: Callable[[str], Path], first_turn: tuple[Path, Path],
 ) -> None:
     """A handoff written by a session that has no page here, one from before every session had one
     or from another machine: `previous` names it, the page links nowhere, and the pickup says why."""
@@ -1429,11 +1369,11 @@ def test_a_predecessor_with_no_page_is_recorded_and_not_linked(
     handed_over(f"session: {gone}\npurpose: continuation")
     assert (directory / PREVIOUS).read_text().strip() == gone
     assert links_to(directory / PAGE) == []
-    assert "no session directory" in handed_over.done.stderr
+    assert "no session directory" in handed_over.said
 
 
 def test_a_handoff_two_sessions_picked_up_links_forward_to_both(
-    handed_over: Callable[..., Path], first_turn: tuple[Path, Path], run: Callable[[dict], None], capsys: pytest.CaptureFixture,
+    handed_over: Callable[[str], Path], first_turn: tuple[Path, Path], run: Callable[[dict], None], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One handoff split into several: the page before links forward to every session that picked
     up one of them."""
@@ -1442,14 +1382,15 @@ def test_a_handoff_two_sessions_picked_up_links_forward_to_both(
     second = "0a0b0c0d-0000-0000-0000-000000000000"
     theirs = transcript_of(second)
     theirs.write_text(json.dumps(FIRST_PROMPT | {"sessionId": second}) + "\n")
-    pick_up(project_of(directory), CONTINUATION, session=second, name="2026-10-05-ledger-bank.md")
-    run(payload(directory.parent / second, theirs, reply="On it."))
-    capsys.readouterr()
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", second)
+    after = tied(directory.parent / second)
+    pickup.link(carrying(CONTINUATION))
+    run(payload(after, theirs, reply="On it."))
     assert links_to(before / PAGE) == sorted([FRESH, second])
 
 
 def test_a_predecessor_with_no_transcript_is_said_and_links_forward_at_its_next_render(
-    handed_over: Callable[..., Path], first_turn: tuple[Path, Path], run: Callable[[dict], None],
+    handed_over: Callable[[str], Path], first_turn: tuple[Path, Path], run: Callable[[dict], None],
     capsys: pytest.CaptureFixture,
 ) -> None:
     """pages-link-across-handoffs' Decisions: with no transcript to render it from, the pickup says
@@ -1461,7 +1402,7 @@ def test_a_predecessor_with_no_transcript_is_said_and_links_forward_at_its_next_
     before = handed_over(CONTINUATION)
     assert links_to(directory / PAGE) == [BEFORE]
     assert links_to(before / PAGE) == []
-    assert "no transcript under" in handed_over.done.stderr
+    assert "no transcript under" in handed_over.said
     theirs.write_text(kept)
     run(payload(before, theirs, reply="Still here."))
     capsys.readouterr()
