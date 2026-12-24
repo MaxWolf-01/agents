@@ -53,12 +53,14 @@ Otherwise your answer is the record alone, from the headline on, in these forms;
   - (b) The other option
   - Recap: what the choice rests on
     - a list, a table or a quoted draft, indented under it
+  - Unblocks: which work goes on once it is answered, and roughly how much
   - [The render of each option](agent/show/<slug>/options.html): what to compare
 
 ## To do
 
-- [A3] **What the user does, outside the session** what it unblocks
+- [A3] **What the user does, outside the session** why it is theirs to do
   - Recap: what they need to do it, whole
+  - Unblocks: which work goes on once it is done, and roughly how much
   - [Its material](agent/show/<slug>/review.html): what to look at there
 
 ## Links
@@ -72,7 +74,7 @@ What the user asked to have explained.
 
 - The **headline** is often read without the page: it names its subject and the outcome, bad news before good, in as few words as make sense there.
 - The **lines** under it hold where things stand, the most important first: usually one to three, one short sentence each, more only where more went wrong or is at risk; what belongs to one thing shares its line. What the headline has said needs no line, and a turn it says whole has none. Before you answer, strike every line and clause the reader would not miss.
-- **Questions** and **To do** are the notes' own, each under the tag the notes give it, with the same option letters, `Ticket:` and `Blind:` lines and without the notes' `Kind:` line: the user's answer is read by tag and letter. An option's `Leads to:`, `Gives:` or `Costs:` with nothing to say is left out. No option is recommended or argued for. A **blind** question has its `- Blind: <path>` line in place of options.
+- **Questions** and **To do** are the notes' own, each under the tag the notes give it, with the same option letters, `Ticket:` and `Blind:` lines and without the notes' `Kind:` line: the user's answer is read by tag and letter. An option's `Leads to:`, `Gives:` or `Costs:` with nothing to say is left out. An item's `Unblocks:` line keeps the amount of work the notes give, and is left out where they say nothing of it. No option is recommended or argued for. A **blind** question has its `- Blind: <path>` line in place of options.
 - **Each question and to-do is a card** the page shows alone, a whole package, where being complete comes before being short: what the thing is, what happened, the options, what the choice rests on, and a link to each artefact that bears on it. Every fact in the notes that could sway the ruling is in it, and none that could not. What stands under `## Answers a critic found missing` was settled between the agent and a critic, and stays in the notes.
 - **Links** holds the artefacts the notes list, under the paths they give. An artefact a card links has its line here too.
 - **Details** is folded above the notes, and most turns have none, since it never repeats them. It is for an explanation the user asked for and for text the notes want shown word for word, and a line says it is there. Where the notes read a long message back, the lines say what is being done and what is left aside; Details accounts for every ask and idea.

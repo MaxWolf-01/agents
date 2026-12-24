@@ -1034,6 +1034,22 @@ def todo_session(root: Path, transcript_turns: bool) -> tuple[Path, Path]:
     return directory, transcript
 
 
+def test_a_question_and_a_to_do_say_on_their_cards_what_an_answer_unblocks(tmp_path: Path) -> None:
+    """hypervisor-ranks-what-waits-on-max: the session that asks says which work an answer sets going and how much of it."""
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    (directory / "turns" / "03.md").write_text(
+        "---\ndate: 2026-10-30\n---\n\n# The notice waits\n\n"
+        "## Questions\n\n- [Q2] **Tell the user on the third failure?**\n  - (a) A notice\n  - (b) The log\n"
+        "  - Unblocks: the `notice` and its test,\n    about 30 minutes\n  - Recap: 4 of 210 failed\n\n"
+        "## To do\n\n- [A4] **Rotate the storage key**\n  - Unblocks: the deploy, 10 minutes\n")
+    page = render_session(directory, transcript, now=NOW)
+    question, todo = elements(page, "q2")["q2"], elements(page, "a4")["a4"]
+    assert "unblocks the notice and its test, about 30 minutes 4 of 210 failed" in text_of(question)
+    assert "<code>notice</code>" in question
+    assert "unblocks the deploy, 10 minutes" in text_of(todo)
+    assert "unblocks" not in text_of(elements(page, "a3")["a3"]), "one that does not say has no line for it"
+
+
 def test_a_write_call_that_names_no_path_writes_no_file() -> None:
     """A call the model sent without its `file_path`, which Claude Code refused, sits in the transcript beside the ones that ran."""
     calls = [{"type": "tool_use", "name": "Write", "input": {"content": "x"}},
