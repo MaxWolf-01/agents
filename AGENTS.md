@@ -2,6 +2,8 @@
 This is my coding agent setup (mainly claude code).
 `mx` is a plugin for skills, commands, etc. `claude/` is the global `~/.claude` config, symlinked live, so edits apply everywhere. The rest of my regular setup is in ~/.dotfiles, which will occasionaly be referenced here (./zsh/aliases ./zsh/functions bin/ ./setup interact with my agent setup)
 
+`mx/cli/` is our TypeScript CLI library (`/mx:cli`, TYPESCRIPT.md), and the repo's root is its package: other repos pin a commit of this repo, so a change to what `package.json` exports reaches them at their next bump. A script under `mx/` imports it by relative path, since the marketplace installs `mx/` alone, with no `package.json` or `node_modules`; for the same reason the library imports nothing but what bun has built in.
+
 Audiences: `mx/README.md` is for humans learning the workflow and may restate what the skills say; agents learn the flow from intent to merge and where each artefact lives from `claude/CLAUDE.md`'s workflow block, and the skills stay the home of the process. `PRINCIPLES.md` is for agents changing the workflow or its harness.
 
 Dispatched workers never load `claude/CLAUDE.md`; `mx/skills/dispatch/worker-prompt.md` stands in for it and copies its workflow, style, tools and taste blocks, adapted to a worker. An edit to one of those blocks is checked against the copy.
