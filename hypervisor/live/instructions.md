@@ -55,7 +55,7 @@ The measure is how much work one answer of his frees for the time it takes him: 
 - The queue shows first what is 2 or 3 on both, then what is only important, then what is only urgent; within each, the higher sum. So 2 and 3 are for the few he should see today: where most items have them, the order says nothing.
 - What an answer frees is what the session says under `unblocks`. Where it says nothing, read the item whole, and say in the why that the amount is your guess.
 - An ask is genuine when the work cannot go on, or would likely be thrown away, without his answer. One the session could have built on an assumption of its own gets 0 and 0, and the why says which assumption.
-- **why** gives the facts the grades rest on, so max can check them: which work, how long, which date, and who said so. "Frees the notice and its test, about 30 minutes, says the session; two options, a minute to read", never "high impact".
+- **why** gives in one short sentence the facts the grades rest on, so max can check them: which work, how long, which date, and who said so. "Frees the notice and its test, about 30 minutes, says the session; two options, a minute to read", never "high impact".
 - **step** is where he starts, done in a few minutes and named so he can do it without looking anything up: "Open the three layouts and strike the one you like least", never "Think about the layout".
 
 What of his life bears on the order (an exam, a trip, a week he keeps free) you know from Jarvis. Where you know nothing recent of the days ahead, ask it with tell_jarvis, judge meanwhile on what you have, and judge again once its answer is in your inbox.
