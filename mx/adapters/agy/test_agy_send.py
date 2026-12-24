@@ -13,8 +13,10 @@ import pytest
 
 import base_harness
 import agy_send
+import forked
 
 MESSAGE = Path(__file__).resolve().parents[2] / "bin" / "session-message"
+SCRIPT = Path(__file__).resolve().parents[1] / "session-message"  # which MESSAGE runs
 FIRST, SECOND, SUBAGENT = "0ca5144a-6f3f-4da8-9e83-3f1b8315f066", "0fd436d6-d7ee-4a64-859a-902f4293631d", "5b0e"
 # Runs each command line it is given and says how it ended, under the name agy.
 AGY = 'exec -a agy bash -c \'while IFS= read -r line; do eval "$line"; echo "over $?"; done\' agy'
@@ -52,8 +54,8 @@ class Agy:
 
     def send(self, address: str) -> tuple[int, str]:
         """As a job's runner does: in the environment of the command that asked, under another process."""
-        run = subprocess.run([MESSAGE, "send", "Job build ended.", "--to", address, "--deadline", "5"],
-                             env=self.env, capture_output=True, text=True)
+        run = forked.run([SCRIPT, "send", "Job build ended.", "--to", address, "--deadline", "5"],
+                         env=self.env)
         return run.returncode, (run.stdout + run.stderr).strip()
 
 
@@ -120,5 +122,5 @@ def test_a_command_with_no_agy_above_it_has_a_session_no_message_reaches(own_hom
 
 
 def test_outside_a_session_there_is_no_address(own_home: Path) -> None:
-    done = subprocess.run([MESSAGE, "address"], capture_output=True, text=True)
+    done = forked.run([SCRIPT, "address"])
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")

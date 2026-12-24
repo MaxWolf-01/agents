@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
+import forked
 import pickup
 import session_page
 import stop_hook
@@ -1195,8 +1196,7 @@ def test_the_hook_as_claude_code_runs_it_opens_a_first_turns_page_and_starts_its
     monkeypatch.setenv("PATH", f"{opener.parent}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("MX_EARLIER_SESSIONS", "off")
-    done = subprocess.run([sys.executable, stop_hook.__file__], input=json.dumps(payload(directory, said, reply="On it.")),
-                          capture_output=True, text=True, timeout=60)
+    done = forked.run([stop_hook.__file__], input=json.dumps(payload(directory, said, reply="On it.")), timeout=60)
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
     awaited()
     assert (tmp_path / "bin" / "xdg-open.asked").read_text() == f"{directory / PAGE}\n"

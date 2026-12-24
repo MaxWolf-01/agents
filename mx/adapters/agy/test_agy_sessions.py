@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 import base_harness
+import forked
 import agy_registry
 import front_end
 import looks
@@ -259,10 +260,10 @@ def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home:
     agy = start(apart=True)
     agy.hook("PreInvocation")
     sessions = HERE.parent / "sessions"
-    claude, other = json.loads(subprocess.run([sessions, "list"], capture_output=True, text=True, check=True).stdout)
+    claude, other = json.loads(forked.run([sessions, "list"], check=True).stdout)
     assert (claude["harness"], claude["id"], claude["pane"]) == ("claude", SECOND, None)
     assert other == {"harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.pid, "pane": "%21", "background": False, "status": None}
-    told = subprocess.run([sessions, "tell", "--pid", str(agy.pid), "--sender", "hypervisor"], input="hi", capture_output=True, text=True)
+    told = forked.run([sessions, "tell", "--pid", str(agy.pid), "--sender", "hypervisor"], input="hi")
     assert (told.returncode, told.stderr) == (1, f"{FIRST} cannot be messaged: agy tells the way in to the session's own commands alone\n")
 
 

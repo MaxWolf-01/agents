@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 import critic
+import forked
 import model_call
 import narrator
 import session_log
@@ -588,7 +589,7 @@ def test_the_command_names_an_earlier_record_that_does_not_parse(notes: Path, wo
     """In a process of its own, where the command's module is `__main__` and the error it catches is `session_page`'s."""
     broken = worked_example / "turns" / "02.md"
     broken.write_text("no frontmatter\n")
-    done = subprocess.run([sys.executable, session_page.__file__, "narrate"], capture_output=True, text=True, timeout=60)
+    done = forked.run([session_page.__file__, "narrate"], timeout=60)
     assert done.returncode == 1 and str(broken) in done.stderr and "Traceback" not in done.stderr
 
 

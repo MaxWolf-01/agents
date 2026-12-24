@@ -46,7 +46,6 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A git directory whose one commit ignores `sessions/`, and whose index holds a ticket file staged by another session."""
     repo = tmp_path_factory.mktemp("agent-repo")
     git(repo, "init", "-q")
-    git(repo, "config", "maintenance.auto", "false")
     (repo / ".gitignore").write_text("sessions/\n")
     git(repo, "add", ".gitignore")
     git(repo, "commit", "-q", "-m", "start")

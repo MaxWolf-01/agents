@@ -38,7 +38,6 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     (agent / "handoffs" / "2026-10-06-ledger.md").write_text(HANDOFF)
     (agent / "tickets" / "ledger.md").write_text("# Ledger\n")
     git(agent, "init", "-q")
-    git(agent, "config", "maintenance.auto", "false")
     git(agent, "add", ".")
     git(agent, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "hand off")
     return agent
