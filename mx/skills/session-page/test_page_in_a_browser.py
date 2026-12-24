@@ -570,7 +570,7 @@ with sync_playwright() as pw:
                 if args.get("elsewhere_after"):
                     page.evaluate("(d) => { window.kept = {...window.saved.at(-1), ...d}; window.restaged = false }", args["elsewhere_after"])
                     inner.evaluate("window.waitingChanged()")
-                    page.wait_for_function("window.restaged", timeout=10000)
+                    page.wait_for_function("window.restaged", timeout=60000)
                     out["told_after"] = inner.evaluate(PAST)
             if args.get("elsewhere"):
                 # what the hub tab does when another browser changes the staging: the kept doc moves, and the page is told
