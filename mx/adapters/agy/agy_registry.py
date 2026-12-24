@@ -31,8 +31,12 @@ AT_WORK: dict[str, State] = {"working": "busy", "reviewing": "busy", "tool_use":
 def main() -> None:
     given = json.load(sys.stdin)
     pid, argv = agy.process()
-    if not pid:
-        return
+    if pid:
+        note(given, pid, argv)
+
+
+def note(given: dict, pid: int, argv: list[str]) -> None:
+    """Write down what the agy running as `pid` on the command line `argv` says of its session in `given`."""
     if "agent_state" in given:
         if session := given["conversation_id"]:  # none until the first prompt
             runs(pid, argv, session, AT_WORK.get(given["agent_state"]) or resting(bool(given.get("task_count"))))

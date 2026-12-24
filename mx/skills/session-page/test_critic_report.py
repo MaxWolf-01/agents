@@ -57,6 +57,7 @@ def reader(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     def answer(system: str, prompt: str, **call: object) -> str:
         given.append(prompt.rpartition("His answer:\n")[2])
         assert "What about Q" in prompt and "(b) The other way." in prompt
+        assert call["site"] in model_call.MODELS
         return f'So: {{"kind": "scope", "picked": "{READS[given[-1]]}", "adds": []}}'
 
     monkeypatch.setattr(model_call, "answer", answer)

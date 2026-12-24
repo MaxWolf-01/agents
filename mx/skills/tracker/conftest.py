@@ -13,9 +13,9 @@ import briefing
 from demo_tracker import Demo, build
 
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
-# What a check may still need: the repo, a script's own run, a browser, and what `model-runs` wraps a
+# What a check may still need: the repo, a script's own run, a browser, a stand-in that stays up, and what `model-runs` wraps a
 # model run with, which it names itself.
-KEPT = tuple(dict.fromkeys(("git", "uv", "chromium", *subprocess.run([str(MODEL_RUNS), "needs"], capture_output=True, text=True, check=True).stdout.split())))
+KEPT = tuple(dict.fromkeys(("git", "uv", "chromium", "tail", *subprocess.run([str(MODEL_RUNS), "needs"], capture_output=True, text=True, check=True).stdout.split())))
 
 
 @pytest.fixture(scope="session")
