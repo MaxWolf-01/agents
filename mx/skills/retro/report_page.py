@@ -65,8 +65,8 @@ BARE_NAMES: dict[str, str] = {
         "session-page",
     ),
     **dict.fromkeys(
-        "worker-prompt.md dispatch-ctl dispatch dispatch.py landing.py dispatch-ps run-worker.sh dispatch_checks.py "
-        "test_dispatch.py test_dispatch_ps.py test_landing.py".split(),
+        "worker-prompt.md dispatch-ctl dispatch dispatch.py dispatch_steps.py dispatch_table.py landing.py dispatch-ps "
+        "run-worker.sh dispatch_checks.py test_dispatch.py test_dispatch_steps.py test_dispatch_table.py test_dispatch_ps.py test_landing.py".split(),
         "dispatch",
     ),
     **dict.fromkeys("tracker.py history.py board.py board_page.py briefing.py test_tracker.py test_history.py".split(), "tracker"),

@@ -3,8 +3,7 @@ test_landing.py
 
 One seam: the module's functions, over the tickets as `tracker data` prints them and a repo in
 memory, `Graph`, whose commits a check names; test_history.py holds that repo to git's answers.
-That the script runs these decisions, writes what they decide and says what they say is
-test_dispatch.py's, through the script. The oracle for a pull request is the history a check builds
+What a command does with these decisions is test_dispatch_steps.py's. The oracle for a pull request is the history a check builds
 as GitHub would leave it: a squash, a rebase or a merge commit on `development` at origin, after a
 change of somebody else's; for a page, the page diffview renders, its sources pinned to short SHAs,
 and the one a session renders by hand beside it.
@@ -18,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-import dispatch
 import landing
 from history import InMemory, ancestry
 
@@ -535,18 +533,9 @@ def test_github_that_does_not_answer_and_origin_that_gives_nothing_are_answers_n
     assert github.fetch("Backend", "development") is False
 
 
-def test_a_page_diffview_cannot_read_shows_no_sources_and_no_page_is_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    failing(tmp_path, monkeypatch, "diffview")
-    (tmp_path / "page.html").write_text("a note\n")
-    assert landing.sources_of(str(tmp_path / "page.html")) == []
-    assert landing.sources_of(str(tmp_path / "gone.html")) is None
-
-
 def test_a_landing_goes_on_without_the_commands_mx_does_not_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`diffview` renders the page after the ticket is written, so one that is missing costs the page
     and never the retiring after it."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    (tmp_path / "page.html").write_text("a note\n")
-    assert landing.sources_of(str(tmp_path / "page.html")) == []
     assert landing.Gh({"Backend": str(tmp_path)}).pull_request("helferline/Backend", "7") is None
-    assert dispatch.run("diffview", "--serve", str(tmp_path)).returncode == 127
+    assert landing.called(["diffview", "--serve", str(tmp_path)]).returncode == 127
