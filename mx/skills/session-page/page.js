@@ -74,10 +74,13 @@ const group = (b) => (!b ? null : b.matches("details.turn") ? document.getElemen
 const columnHead = column.querySelector(".column-head")
 const mark = () => {
   blocks.forEach((b, n) => b.classList.toggle("cur", n === cur))
-  const g = group(blocks[cur])
+  // a chat turn folded among others is marked on their row
+  const row = group(blocks[cur]), g = row?.closest(".chats:not([open])")?.querySelector("summary") ?? row
   column.querySelectorAll(".group").forEach((el) => el.classList.toggle("cur", el === g))
   if (g) keepInView(column, g, columnHead.offsetHeight)
 }
+const chats = [...column.querySelectorAll(".chats")]
+chats.forEach((d) => d.addEventListener("toggle", mark))
 const focusBlock = (i, how) => {
   if (!blocks.length) return
   cur = Math.max(0, Math.min(blocks.length - 1, i))
@@ -619,6 +622,7 @@ const place = () => {
     turns: turns.map((t) => t.id),
     open: turns.filter((t) => t.open).map((t) => t.id),
     more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
+    chats: chats.filter((d) => d.open).map((d) => d.querySelector("[id]").id),
     cur: blocks[cur] ? blocks[cur].id : null,
     seen,
     card: open && current() ? current().dataset.card : null,
@@ -638,6 +642,7 @@ const restore = (s) => {
   const known = new Set(s.turns), open = new Set(s.open)
   turns.forEach((t) => { if (known.has(t.id)) t.open = open.has(t.id) })
   turns.forEach((t) => { if ((s.more || []).includes(t.id)) moreOf(t)?.setAttribute("open", "") })
+  chats.forEach((d) => { d.open = (s.chats || []).includes(d.querySelector("[id]").id) })
   const follows = s.caughtUp && blocks.length > 0 && blocks[0].id !== s.newest
   cur = s.cur && !follows ? blocks.findIndex((b) => b.id === s.cur) : -1
   mark()

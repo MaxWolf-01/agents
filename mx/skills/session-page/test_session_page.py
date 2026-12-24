@@ -29,7 +29,7 @@ import shutil
 import sys
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -1247,6 +1247,25 @@ def test_an_artefact_is_found_under_its_turn_and_never_in_a_list_of_its_own(tmp_
     assert "The six PR texts" not in tasks and "data-artefact" not in tasks
     older, newest = (text_of(elements(page, turn)[turn]) for turn in ("tl01", "tl02"))
     assert "The six PR texts" in older and "The six PR texts, reworded" in newest and "devops#2" in newest
+
+
+def test_short_chat_replies_between_two_records_fold_into_one_row_that_counts_them(tmp_path: Path) -> None:
+    """the-page-says-now-and-next-and-loses-the-look-list: a long reply stands alone and parts the short ones on its sides; the
+    chat after the newest record, the one under way, stays unfolded, and so does one short reply alone."""
+    directory, transcript = todo_session(tmp_path, transcript_turns=True)
+    stamps = sorted(datetime.fromtimestamp(0, UTC) if t.written is None else t.written for t in view_of(directory, transcript).session.turns)
+    between = [stamps[0] + (stamps[1] - stamps[0]) * n / 10 for n in range(1, 7)]
+    after = [stamps[1] + timedelta(minutes=n) for n in (1, 2)]
+    replies = ["one", "two", "three", "long " * 100, "four", "five"]
+    for at, reply in zip([*between, *after], [*replies, "six", "seven"], strict=True):
+        chat_path(directory / "turns", at).write_text(chat_record(reply, at))
+    timeline = elements(render_session(directory, transcript, now=NOW), "artefacts")["artefacts"]
+    folds = re.findall(r'<details class="chats">(.*?)</details>', timeline, re.S)
+    assert [text_of(fold) for fold in folds] == ["2 short chat replies five four", "3 short chat replies three two one"]
+    outside = text_of(re.sub(r'<details class="chats">.*?</details>', "", timeline, flags=re.S))
+    assert outside.index("seven") < outside.index("six") < outside.index("02") < outside.index("long long") < outside.index("01")
+    (directory / "turns" / "02.md").unlink()
+    assert '<details class="chats">' not in render_session(directory, transcript, now=NOW), "chats with a record on one side alone"
 
 
 def test_an_older_record_that_retired_an_artefact_still_reads(tmp_path: Path) -> None:

@@ -1984,12 +1984,20 @@ def handoffs(session: Session) -> str:
 def column(rows: tuple[Row, ...], session: Session) -> str:
     """The timeline: every turn in the order of the turns beside it. A numbered turn sits under its
     number with its headline, and under that the artefacts it linked; a chat turn is a quiet row of
-    its reply's first line. The session that continued this one is at its top, the one it continued
+    its reply's first line, and several short ones between two numbered turns are folded into one row
+    that counts them. The session that continued this one is at its top, the one it continued
     at its bottom, each a link to that session's page."""
-    groups = "".join(chat_group(r) if isinstance(r.turn, Chat) else f"""
+    record = lambda r: f"""
     <section class="group{'' if r.artefacts else ' bare'}" id="tl{r.key}">
       <a class="v-num turn-ref" href="#t{r.key}">{r.key}</a><div class="tl">{timeline_row(r)}</div>
-    </section>""" for r in rows)
+    </section>"""
+    numbered = [n for n, r in enumerate(rows) if isinstance(r.turn, Turn)]
+    between = range(numbered[0], numbered[-1]) if numbered else range(0)
+    # runs of rows that fold together, and the rows that stand alone, each as a run
+    runs = itertools.groupby(enumerate(rows), lambda at: "chats" if at[0] in between and short_chat(at[1]) else at[0])
+    drawn = [(kind, [r for _, r in run]) for kind, run in runs]
+    groups = "".join(folded_chats(run) if kind == "chats" and len(run) > 1 else "".join(chat_group(r) if isinstance(r.turn, Chat) else record(r) for r in run)
+                     for kind, run in drawn)
     later = "".join(timeline_end(session, "next", s) for s in session.following)
     earlier = timeline_end(session, "previous", session.previous) if session.previous else ""
     return f"""
@@ -2008,6 +2016,19 @@ def timeline_end(session: Session, label: str, other: str) -> str:
             f'<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" '
             f'stroke-linejoin="round" aria-hidden="true"><path d="{CHEVRONS[label]}"/></svg>'
             f'<span class="v-meta">{label}</span> <span class="title">{esc(strip_tags(inline(title)))}</span></a>')
+
+
+SHORT_REPLY = 400  # characters
+
+
+def short_chat(r: Row) -> bool:
+    return isinstance(r.turn, Chat) and len(r.turn.reply) <= SHORT_REPLY
+
+
+def folded_chats(rows: list[Row]) -> str:
+    return f"""
+    <details class="chats"><summary class="group chat"><span class="turn-ref"></span><span class="tl"><span class="hl">{len(rows)} short chat replies</span></span></summary>{"".join(map(chat_group, rows))}
+    </details>"""
 
 
 def chat_group(r: Row) -> str:

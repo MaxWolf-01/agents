@@ -785,6 +785,19 @@ with sync_playwright() as pw:
         page.wait_for_function("!document.querySelector('#log .which').textContent.startsWith('live')", timeout=60000)
         out["ended"] = page.evaluate(SHOWN)
         out["now_after"] = page.inner_text("#now")
+    elif scenario == "chats":
+        # the short chat replies folded between two records: which row wears the cursor's mark, and what a reload keeps
+        context, page = open_page(1400, 800)
+        MARKED = '''(() => { const fold = document.querySelector("#artefacts .chats")
+          return {open: fold.open, marked: [...document.querySelectorAll("#artefacts .group.cur")].map((g) => g.id || g.textContent), turn: document.querySelector(".blk.cur")?.id} })()'''
+        page.keyboard.press("j")
+        page.keyboard.press("j")
+        out["folded"] = page.evaluate(MARKED)
+        page.click("#artefacts .chats > summary")
+        page.wait_for_function("document.querySelector('#artefacts .chats > .group.cur')", timeout=60000)
+        out["opened"] = page.evaluate(MARKED)
+        page.reload()
+        out["reloaded"] = page.evaluate(MARKED)
     elif scenario == "now":
         # what the now line says of each live file at a moment, the page's clock set there
         context, page = open_page(args["width"], 800)
@@ -1466,6 +1479,28 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     assert seen["clicked"] == "live · make the log live", "a click on the now line shows the turn under way, a turn picked or not"
     assert seen["edges"][0] == seen["edges"][1], "the open log covers the tasks and the timeline whole"
     assert not seen["ended"]["which"].startswith("live") and seen["now_after"] == "Waiting on you"
+
+
+@pytest.mark.starts_process
+def test_a_chat_turn_folded_in_the_timeline_is_marked_on_the_fold(waiting_page: Path, tmp_path: Path) -> None:
+    turns = waiting_page.parent / "turns"
+    (turns / "02.md").write_text(filler(2))
+    transcript = tmp_path / "transcript.jsonl"
+    before = transcript.read_text()
+    with_write(transcript, "Write", turns / "02.md")
+    transcript.write_text(before + transcript.read_text().removeprefix(before).replace("T01:36", "T01:46"))
+    session = read_session(waiting_page.parent, transcript)
+    first, second = (t.written for t in session.turns)
+    ids = []
+    for n in (1, 2):
+        at = first + (second - first) * n / 3
+        path = chat_path(turns, at)
+        path.write_text(chat_record("Noted.", at))
+        ids.append(path.stem)
+    waiting_page.write_text(render_session(waiting_page.parent, transcript))
+    seen = probe(waiting_page, "chats")
+    assert seen["folded"] == {"open": False, "marked": ["2 short chat replies"], "turn": ids[1]}
+    assert seen["opened"] == seen["reloaded"] == {"open": True, "marked": [f"tl-{ids[1]}"], "turn": ids[1]}
 
 
 @pytest.mark.starts_process

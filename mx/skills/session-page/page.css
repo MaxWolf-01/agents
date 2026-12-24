@@ -131,6 +131,12 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 .column .group.chat .tl::before { left: -3px; width: 5px; height: 5px; top: 0.5em; }
 .column .group.chat .hl { font-size: 0.8rem; color: var(--muted); -webkit-line-clamp: 1; }
 .column .group.chat.cur .hl { color: var(--body); }
+/* several short ones between two numbered turns, folded */
+.column .chats > summary { cursor: pointer; list-style: none; }
+.column .chats > summary::-webkit-details-marker { display: none; }
+.column .chats > summary .hl::after { content: " ▸"; }
+.column .chats[open] > summary .hl::after { content: " ▾"; }
+.column .chats > .group:last-child .tl { border-left-color: var(--edge); }
 /* the sessions this one continued and was continued in, at the timeline's ends */
 .column .tl-end { display: flex; align-items: baseline; gap: 0.4rem; margin: 0 0 0.9rem 0.15rem; color: var(--muted); font-size: 0.8rem; line-height: 1.4; text-decoration: none; transition: color 150ms; }
 .column .tl-end.previous { margin: 0.2rem 0 0 0.15rem; }
