@@ -143,6 +143,15 @@ adapters=$here/../../adapters
 python=$(realpath "$(type -P python3)" 2> /dev/null)
 
 die() { echo "model-runs: $1" >&2; exit 1; }
+# A directory of this command's own, gone when it ends. `dispatch` stages the adapters on a host as an archive beside
+# this script. A run reads its output, hours later, by the version it started on, whatever was staged since.
+unpack() {
+    scratch=$(mktemp -d) || die "no directory for this run"
+    trap 'rm -rf "$scratch"' EXIT
+    [ -f "$here/adapters.tar" ] || return 0
+    tar -C "$scratch" -xmf "$here/adapters.tar" || die "the adapters beside this script do not unpack"
+    adapters=$scratch/adapters
+}
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
 needs() { sed -n 's/^# Needs: //p' "${BASH_SOURCE[0]}" | tr ' ' '\n'; }
 
@@ -169,7 +178,7 @@ run() {
     done
     [ -n "$site" ] || die "run takes --site <site>"
     local gitdir
-    gitdir=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null) && gitdir=$(realpath "$gitdir")
+    gitdir=$(git rev-parse --git-common-dir 2> /dev/null) && gitdir=$(realpath "$gitdir")
     # A standalone home-manager switch removes the profile's packages before
     # it installs the new set, so a run that ends in that gap finds no rm:
     # https://github.com/nix-community/home-manager/blob/master/modules/home-environment.nix
@@ -182,17 +191,11 @@ run() {
     mapfile -t paths < <(realpath -m "${BASH_CMDS[@]}")
     [ ${#paths[@]} -ne ${#tools[@]} ] || for i in "${!tools[@]}"; do hash -p "${paths[$i]}" "${tools[$i]}"; done
 
-    local t0 scratch raw err rc ended= child
+    local t0 raw err rc ended= child
     t0=$(date +%s)
-    scratch=$(mktemp -d) || die "no directory for this run"
+    unpack
     mkdir "$scratch/run"
     raw=$scratch/stdout err=$scratch/stderr
-    # `dispatch` stages the adapters on a host as an archive beside this script. The run reads its output, hours
-    # later, by the version it started on, whatever was staged since.
-    if [ -f "$here/adapters.tar" ]; then
-        tar -C "$scratch" -xmf "$here/adapters.tar" || die "the adapters beside this script do not unpack"
-        adapters=$scratch/adapters
-    fi
     # The adapter becomes the base harness's process, and `timeout` sends that
     # TERM at the limit, so nothing of this script's is left holding the
     # caller's pipes afterwards.
@@ -215,22 +218,17 @@ run() {
     cat "$err" >&2
     [ -n "$timeout" ] && [ "$rc" -eq 124 ] && [ -z "$ended" ] && ended=timeout
     # The adapter refused the run. One ended before the adapter started it is a run that ended all the same.
-    if [ ! -e "$scratch/run/started" ] && [ -z "$ended" ]; then
-        rm -rf "$scratch"
-        return "$rc"
-    fi
+    [ -e "$scratch/run/started" ] || [ -n "$ended" ] || return "$rc"
 
     "$python" "$adapters/model_runs.py" finish "$log" "$raw" "$err" "$rc" "$ended" "$t0" "$gitdir" "$json" \
         "site=$site" "ticket=$ticket" "axis=$axis" "attempt=$attempt" "range=$range" "model=$model" "effort=$effort"
-    rc=$?
-    rm -rf "$scratch"
-    return "$rc"
 }
 
 pull() {
     local host=${1:-}
     [ -n "$host" ] || die "pull takes user@host"
     local remote_lines n
+    unpack
     mkdir -p "$(dirname "$log")"
     touch "$log"
     remote_lines=$(ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=2 "$host" \
@@ -251,6 +249,7 @@ report() {
         esac
     done
     [ -s "$log" ] || die "no runs logged at $log"
+    unpack
     "$python" "$adapters/model_runs.py" report "$log" "$since" "$repo" "$site" "$json"
 }
 

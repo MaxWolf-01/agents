@@ -27,7 +27,7 @@ from pathlib import Path
 import base_harness
 
 KEPT = 2048  # bytes of each output a line without a result holds
-# What `report` takes a line that lacks a field to hold.
+# The values `report` uses for the fields a line lacks.
 BLANK = {"at": "", "site": "", "repo": "", "ticket": "", "axis": "", "model": "", "effort": "", "session": None, "duration_s": 0, "end": ""}
 TOKENS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens", "cache_write": "cache_creation_input_tokens"}
 
@@ -64,11 +64,11 @@ def concluded(known: dict, status: int, ended: str, stdout: str, stderr: str, lo
         reading = base_harness.Reading()
     says += reading.says
     stdout = stdout if reading.events is None else reading.events
-    results = [event for event in objects(stdout.split("\n")) if event.get("type") == "result"]
-    result = results[-1] if results else None
+    events = list(objects(stdout.split("\n")))
+    result = next((event for event in reversed(events) if event.get("type") == "result"), None)
     printed = "".join(f"{text}\n" for text in stdout.removesuffix("\n").split("\n") if stdout and not text.startswith('{"type":'))
     try:
-        line = share_of(line_of(known, status, ended, stdout, reading.logged), log)
+        line = share_of(line_of(known, status, ended, events, result or {}, reading.logged), log)
         if result is None:
             line["printed"] = {"stdout": end_of(printed), "stderr": end_of(stderr)}
     except Exception as why:
@@ -77,10 +77,8 @@ def concluded(known: dict, status: int, ended: str, stdout: str, stderr: str, lo
     return Conclusion(line, tuple(says), result, printed, status_of(status, ended, result is not None, reading.exit))
 
 
-def line_of(known: dict, status: int, ended: str, stdout: str, logged: dict) -> dict:
-    events = list(objects(stdout.split("\n")))
+def line_of(known: dict, status: int, ended: str, events: list[dict], result: dict, logged: dict) -> dict:
     init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), {})
-    result = next((e for e in reversed(events) if e.get("type") == "result"), {})
     # A message streams as several lines, the last of them the whole message.
     messages = list({e["message"].get("id"): e["message"] for e in events if e.get("type") == "assistant"}.values())
     used = [result["usage"]] if result.get("usage") else [message.get("usage") or {} for message in messages]
@@ -260,6 +258,7 @@ def print_report(log: str, since: str, repo: str, site: str, as_json: str) -> No
 
 
 def print_lacking(log: str) -> None:
+    sys.stdin.reconfigure(errors="replace")
     with open(log, errors="replace") as lines:
         write("".join(lacking(lines, sys.stdin)))
 

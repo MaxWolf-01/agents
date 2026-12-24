@@ -98,17 +98,20 @@ def launched(scratch: Path, *needs: str, site: str = "x") -> Launch:
 
 
 def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(tmp_path: Path) -> None:
-    """With the repo's name read off the git dir of where it ran, on a run whose --timeout it stays within."""
-    repo = tmp_path / "lamp"
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    """In a worktree of a worker host's bare repo, whose name the line carries, on a run that resumes a session the log
+    holds and stays within its --timeout."""
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "lamp.git")], check=True)
+    subprocess.run(["git", "-C", str(tmp_path / "lamp.git"), "worktree", "add", "-q", "--orphan", str(tmp_path / "lamp-warm-preset")], check=True)
+    (tmp_path / "runs.jsonl").write_text(stream({"session": "sess-1", "session_cost_usd": 0.1, "session_api_s": 1}))
     fake_claude(tmp_path, stream(INIT, TURN_A, TURN_B, TURN_C, RESULT))
     done = model_runs(tmp_path, "run", "--site", "review", "--ticket", "warm-preset", "--axis", "tests", "--range", "a1b2c3d..e4f5a6b",
-                      "--timeout", "30", "--attempt", "2", *ON_CLAUDE, "--effort=medium", stdin="the prompt", cwd=repo)
+                      "--timeout", "30", "--attempt", "2", *ON_CLAUDE, "--effort=medium", stdin="the prompt", cwd=tmp_path / "lamp-warm-preset")
     assert done.returncode == 0, done.stderr
     assert done.stdout == "The answer.\n", "the caller sees what the model answered"
     assert (tmp_path / "stdin").read_text() == "the prompt", "claude reads the caller's stdin"
     assert "--verbose\n--output-format\nstream-json" in (tmp_path / "argv").read_text()
-    (line,) = lines(tmp_path)
+    _, line = lines(tmp_path)
+    assert (line["cost_usd"], line["session_cost_usd"]) == (0.0234, 0.1234)
     assert {k: line[k] for k in ("site", "repo", "ticket", "axis", "attempt", "range", "model", "effort", "session", "ran", "exit", "end")} == {
         "site": "review", "repo": "lamp", "ticket": "warm-preset", "axis": "tests", "attempt": 2, "range": "a1b2c3d..e4f5a6b", "model": "opus",
         "effort": "medium", "session": "sess-1", "ran": ["claude-opus-5-5", "claude-sonnet-5"], "exit": 0, "end": "success"}
@@ -446,6 +449,22 @@ def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) ->
     assert done.returncode == 0 and lines(tmp_path)[0]["end"] == "success", done.stderr
 
 
+def test_a_staged_copy_reports_and_pulls_with_the_adapters_beside_it(tmp_path: Path) -> None:
+    staged, scratch = tmp_path / "staged", tmp_path / "scratch"
+    staged.mkdir(), scratch.mkdir()
+    shutil.copy(SCRIPT, staged / "model-runs")
+    shutil.make_archive(str(staged / "adapters"), "tar", SCRIPT.parents[2], "adapters")
+    (tmp_path / "runs.jsonl").write_text(stream(logged(id="a")))
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "ssh").write_text(f"#!/bin/sh\ncat <<'END'\n{stream(logged(id='b'))}END\n")
+    (tmp_path / "bin" / "ssh").chmod(0o755)
+    for command, says in ((("pull", "agent@far"), "pulled 1 new run(s)"), (("report",), "worker   2 ")):
+        done = subprocess.run([str(staged / "model-runs"), *command], capture_output=True, text=True, env={
+            **os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "TMPDIR": str(scratch), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
+        assert done.returncode == 0 and says in done.stdout, done.stderr
+    assert not list(scratch.iterdir())
+
+
 @pytest.mark.full_path
 def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_unless_it_opts_out(tmp_path: Path) -> None:
     """P1 of bare-model-calls-strip-claude-in-one-place, against the claude on PATH, which costs two haiku calls.
@@ -523,7 +542,7 @@ def test_pull_appends_the_lines_a_host_has_that_this_log_lacks_and_no_line_twice
     bin_dir.mkdir()
     (bin_dir / "ssh").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{tmp_path}/ssh.calls"\ncat "{tmp_path}/remote.jsonl"\n')
     (bin_dir / "ssh").chmod(0o755)
-    (tmp_path / "remote.jsonl").write_text(stream(*there))
+    (tmp_path / "remote.jsonl").write_bytes(b'{"id": "cut inside a character", "site": "\xc3\n' + stream(*there).encode())
     done = model_runs(tmp_path, "pull", "agent@far")
     assert done.returncode == 0, done.stderr
     assert "pulled 1 new run(s) from agent@far" in done.stdout
