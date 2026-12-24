@@ -113,7 +113,9 @@ def run(repo: Path, *args: str, **extra: str) -> subprocess.CompletedProcess:
 @contextmanager
 def running(repo: Path, *args: str):
     """A review whose reviewer works for 30 s, in its own process group so it can be killed whole,
-    as a crash would; yielded once its reviewer has started, and killed on the way out."""
+    as a crash would; yielded once its reviewer has started, and killed on the way out. The model run is in no group of
+    the script's and ends as its `model-runs` dies, which lets go of the range's lock."""
+    lock = review_dir(repo) / ".lock"
     argv_file(repo).unlink(missing_ok=True)
     # The reviewer says it started down a pipe. The check holds a write end of its own, so the pipe
     # reads as empty until then rather than as closed, and no reviewer blocks writing to it.
@@ -133,6 +135,7 @@ def running(repo: Path, *args: str):
         except ProcessLookupError:
             pass
         proc.wait()
+        subprocess.run(["flock", lock, "true"], check=True, timeout=60)
         for end in ends:
             os.close(end)
 
