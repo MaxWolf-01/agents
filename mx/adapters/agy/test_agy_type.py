@@ -4,6 +4,7 @@ be typed. The pane is a stand-in that draws agy 1.6.2's screen and answers tmux'
 
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -16,6 +17,12 @@ import operation_type
 RULE, SENT_RULE = "─" * 110, "─" * 60
 STATUS = "63d68a78-92f9-423b-b801-3ea325a8547c │ [pc] agent in work with Gemini 3.1 Pro (Low) │ master\nctx ────── 100\n"
 TASKS = f"  ● [07:27:15] sleep 300 running\n{RULE}\n"
+HINT = "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"
+THEMES = {"dark": ("38;5;111", "38;5;109"), "light": ("38;5;69", "38;5;241"), "solarized dark": ("38;5;32", "38;5;246"),
+          "solarized light": ("38;5;32", "38;5;66"), "tokyo night": ("38;5;111", "38;5;103"), "terminal": ("94", "90")}
+"""The colours of the `>` and of the hint, recorded from a signed-in agy 1.6.2 with `tmux capture-pane -e`. Its two
+colorblind-friendly themes have those of dark and light."""
+SELECTED = "\x1b[38;5;16m\x1b[48;5;111m"
 PERMISSION = "Requesting permission for:\n   touch probe\n\nRun this command?\n> 1. Yes, run command\n  2. No, cancel\n\n  ↑/↓ Navigate\n"
 
 
@@ -24,6 +31,7 @@ class Pane:
 
     def __init__(self) -> None:
         self.box, self.attached, self.dialog, self.tasks = "", 0, False, False
+        self.hint, self.theme, self.selected = "", "dark", False
         self.sent: list[str] = []
         self.ran = 0  # commands an Enter approved
         self.loses = 0  # how many Enters the session loses
@@ -41,16 +49,28 @@ class Pane:
         if self.dialog:
             return [*said, "Command", RULE, "", *PERMISSION.split("\n"), RULE, *STATUS.split("\n")], None
         media = [f"  ▸ 📎 {self.attached} media attached (file, 75 B, image/png)  (ctrl+o to expand)"] if self.attached else []
-        box = f"> {self.box}".split("\n")
+        box = self.styled_box().split("\n")
         below = (TASKS if self.tasks else "") + STATUS
         return [*said, *media, RULE, *box, RULE, *below.split("\n")], len(said) + len(media) + len(box)
+
+    def styled_box(self) -> str:
+        sign, grey = THEMES[self.theme]
+        shown = self.box
+        if not shown and self.hint:
+            shown = f"\x1b[{grey}m{self.hint}\x1b[39m"
+        elif self.selected:
+            shown = f"{SELECTED}{shown}\x1b[39m\x1b[49m"
+        elif command := re.match(r"/(clear|mx:handoff)\b", shown):
+            shown = f"\x1b[{sign}m{command[0]}\x1b[39m{shown[command.end():]}"
+        return f"\x1b[{sign}m>\x1b[39m {shown}"
 
     def display_message(self, args, given) -> str:
         if ";" not in args:
             return {"#{pane_in_mode}": str(int(self.copy_mode)), "#{pane_pid}": str(os.getpid())}[args[-1]]
-        assert args[3:] == ("#{cursor_flag} #{cursor_y}", ";", "capture-pane", "-p", "-t", "%7")
+        assert args[3:6] == ("#{cursor_flag} #{cursor_y}", ";", "capture-pane")
         lines, cursor = self.drawn()
-        return "\n".join(["0 14" if cursor is None else f"1 {cursor}", *lines])
+        screen = "\n".join(lines)
+        return ("0 14" if cursor is None else f"1 {cursor}") + "\n" + (screen if "-e" in args else re.sub(r"\x1b\[[0-9;]*m", "", screen))
 
     def load_buffer(self, args, given) -> None:
         self.buffer = given
@@ -115,6 +135,23 @@ def test_the_words_go_as_one_message_whatever_agy_draws_around_its_input_box(pan
     pane.tasks = pane.copy_mode = True
     assert terminal.paste("%7", "and lint") == ""
     assert pane.sent == ["go on, but\n  leave the tests", "and lint"]
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_agys_own_hint_is_no_draft(pane: Pane, terminal: base_harness.Terminal, theme: str) -> None:
+    pane.hint, pane.theme = HINT, theme
+    assert (terminal.empty("%7"), terminal.held("%7"), terminal.holds_nothing("%7")) == (True, None, True)
+    assert terminal.paste("%7", "go on") == ""
+    assert pane.sent == ["go on"]
+
+
+@pytest.mark.parametrize("draft", [
+    {"box": HINT}, {"box": "/clear"}, {"box": "/mx:handoff go on"}, {"box": "half typed", "selected": True}, {"attached": 1}])
+def test_a_draft_that_looks_like_the_hint_is_not_typed_over(pane: Pane, terminal: base_harness.Terminal, draft: dict) -> None:
+    vars(pane).update(draft, hint=HINT)
+    assert "holds a draft" in terminal.paste("%7", "go on")
+    assert not terminal.empty("%7") and terminal.held("%7") and not terminal.holds_nothing("%7")
+    assert pane.sent == []
 
 
 @pytest.mark.parametrize("in_the_way, said", [

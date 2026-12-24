@@ -17,6 +17,11 @@ EMPTY = [">"]
 ATTACHED = re.compile(r"^\s*▸ 📎 \d+ media attached")
 """The line over the input box that says which files go with the next message. An image's path pasted alone becomes one."""
 
+STYLE = re.compile(r"\x1b\[[0-9;]*m")
+HINT = re.compile(r"(?:\x1b\[[0-9;]*m)*(\x1b\[[0-9;]+m)>\x1b\[39m (?!\1)\x1b\[(?:38;5;\d+|3[0-7]|9[0-7])m[^\x1b]+(?:\x1b\[39m)?\s*")
+"""agy's own hint in an empty box, as tmux gives its line with styles: all of it in one colour, which is another than the
+`>` has. What the user types is in the terminal's own colour, and the name of a command it starts with in that of the `>`."""
+
 LAST_IS_FILE = re.compile(r"(?<!\S)@\S*$")
 
 
@@ -67,7 +72,6 @@ class Terminal(Typist):
         return self.box(pane) == EMPTY
 
     def holds_nothing(self, pane: str) -> bool:
-        """agy draws no placeholder."""
         return self.empty(pane)
 
     def idle_in(self, pane: str) -> bool:
@@ -79,15 +83,19 @@ class Terminal(Typist):
 
     def box(self, pane: str) -> list[str] | None:
         """The input box's lines, between the rules around the cursor, after the files attached to it; None where it
-        takes no input."""
+        takes no input.
+        A box with only agy's hint in it is EMPTY."""
         # one command to tmux, so that no line is drawn between the cursor and the screen
         cursor, _, screen = self.tmux("display-message", "-p", "-t", pane, "#{cursor_flag} #{cursor_y}", ";",
-                                      "capture-pane", "-p", "-t", pane).stdout.partition("\n")
+                                      "capture-pane", "-p", "-e", "-t", pane).stdout.partition("\n")
         visible, _, row = cursor.partition(" ")
-        lines, at = [line.rstrip() for line in screen.split("\n")], int(row or 0)
+        styled, at = screen.split("\n"), int(row or 0)
+        lines = [STYLE.sub("", line).rstrip() for line in styled]
         rules = [i for i, line in enumerate(lines) if line.startswith("─")]
         above, below = [i for i in rules if i < at], [i for i in rules if i > at]
         if visible != "1" or not above or not below:
             return None
         attached = [line for line in lines[above[-1] - 1:above[-1]] if ATTACHED.match(line)]
-        return attached + lines[above[-1] + 1:below[0]]
+        inside = slice(above[-1] + 1, below[0])
+        hinted = len(styled[inside]) == 1 and HINT.fullmatch(styled[inside][0])
+        return attached + (EMPTY if hinted else lines[inside])

@@ -116,7 +116,8 @@ class Terminal(Protocol):
         """The first line of what waits in the input box, None where it is empty or shows none."""
 
     def empty(self, pane: str) -> bool:
-        """Whether the screen shows an input box with nothing in it, not even a placeholder."""
+        """Whether the screen shows an input box with nothing in it.
+        An adapter may count a placeholder as something; `holds_nothing` never does."""
 
     def holds_nothing(self, pane: str) -> bool:
         """Whether the input box holds nothing of the user's: empty, or showing a placeholder alone."""
