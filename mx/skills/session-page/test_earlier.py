@@ -41,15 +41,14 @@ NOW = datetime.now().astimezone()
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The project every session here works in, with a tracker of two live tickets and a done one."""
+    """The project every session here works in, with a tracker of one ticket."""
     monkeypatch.setenv("HOME", str(tmp_path))  # where the look finds other base harnesses' sessions
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("CONTAINER_HUB_SOCKET", str(tmp_path / "no-hub.sock"))
     monkeypatch.setattr(earlier, "LEFT_OUT", (tmp_path / "work",))  # /tmp, left out as well, is where the checks run
     tickets = tmp_path / "garden" / "agent" / "tickets"
     tickets.mkdir(parents=True)
-    for slug, status in (("pump-runs-quietly", "claimed"), ("lamp-dims", "open"), ("pump-installed", "done")):
-        (tickets / f"{slug}.md").write_text(f"---\nstatus: {status}\n---\n\n# {slug.replace('-', ' ').capitalize()}\n\n## Brief\n\nThe {slug}.\n")
+    (tickets / "lamp-dims.md").write_text("---\nstatus: open\n---\n\n# Lamp dims\n\n## Brief\n\nThe lamp.\n")
     return tmp_path / "garden"
 
 
@@ -106,7 +105,7 @@ def models(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[tuple[str, str
             likely = {n: max(p for w, p in words.items() if w in whole.lower()) for n, whole in wholes}
             if system == earlier.WRITE_SESSIONS:  # which leaves out what it finds unlikely, as told
                 kept = sorted((n for n, p in likely.items() if p >= 50), key=lambda n: -likely[n])
-                return {"sessions": [{"n": int(n), "p": likely[n], "line": f"`line` {n} <b>", "why": f"The why of {n}."} for n in kept]}, 0.07
+                return {"sessions": [{"n": int(n), "p": likely[n], "line": f"`line` {n} <b> in [a file](a.md)", "why": f"The why of {n}."} for n in kept]}, 0.07
             return {"questions": {n: {"is": "same", "p": p} for n, p in likely.items()}}, 0.009
 
         monkeypatch.setattr(earlier, "ask", ask)
@@ -172,6 +171,8 @@ def test_the_page_lists_the_earlier_sessions_on_its_subject_the_most_relevant_fi
     writer = prompts[-1][1]
     for part in (MESSAGE, "It could be the bearing.", "typed since: and at night?", "It was not replaced."):
         assert part in writer
+    assert hoover.count("line 1") + pump.count("line 1") == 1 and '<a href="a.md"' not in page, "the entry is one link"
+    assert [model for model, _ in prompts] == ["claude-haiku-5-5", "claude-sonnet-5-6"]
     [look] = looks()
     assert (look["key"], look["picked"], look["listed"]) == (NEW, [PUMP, HOOVER], [[HOOVER, 95], [PUMP, 80]])
     assert look["cost"] == pytest.approx(0.074) and look["secs"] >= 0 and MESSAGE not in json.dumps(look)
@@ -247,8 +248,7 @@ def test_only_sessions_a_person_had_lately_are_looked_through(held, models, open
     assert opened() == "" and looks()[0]["picked"] == []
 
 
-@pytest.mark.parametrize("message", ["ask garden-46 about the pump", "what came of the quiet pump at night?", f"what did {PUMP} find on the pump?", "go on with a11111",
-                                     f"see ~/.claude/session-pages/{PUMP}/index.html"])
+@pytest.mark.parametrize("message", ["ask garden-46 about the pump", "what came of the quiet pump at night?", f"what did {PUMP} find on the pump?", "go on with a11111"])
 def test_a_session_the_message_names_is_not_listed_and_another_is(message: str, held, models, opened, registry: Path) -> None:
     held(PUMP, "the pump rattles", title="The quiet pump")
     held(LAMP, "the pump by the lamp", title="Lamp")
@@ -263,7 +263,8 @@ def test_an_id_that_is_no_sessions_names_none(held, models, opened) -> None:
     assert listed(opened("the pump's container 3f2b9c1e-0000-4000-8000-000000000000 rattles again")) == [PUMP]
 
 
-@pytest.mark.parametrize("how", ["picked up", "read"])
+@pytest.mark.parametrize("how", ["picked up", "---\nsession: {}\npurpose: fork\n---\n\n# Pump\n", "1\t---\n2\tsession: {}\n3\tpurpose: fork\n"],
+                         ids=["picked up", "printed", "read with line numbers"])
 def test_the_session_whose_handoff_this_one_came_from_is_not_listed(how: str, held, models, opened, registry: Path) -> None:
     """`pickup.py` links a continuation's page to its writer's; a fork's handoff links nothing, and is known by what the agent read."""
     held(PUMP, "the pump rattles", title="Quiet pump")
@@ -273,7 +274,7 @@ def test_the_session_whose_handoff_this_one_came_from_is_not_listed(how: str, he
     if how == "picked up":
         (directory / "previous").write_text(PUMP)
     else:
-        read = {"type": "user", "message": {"content": [{"type": "tool_result", "content": f"---\nsession: {PUMP}\npurpose: fork\n---\n\n# Pump\n"}]}}
+        read = {"type": "user", "message": {"content": [{"type": "tool_result", "content": how.format(PUMP)}]}}
         with transcript_of(registry.parent, NEW).open("a") as f:
             f.write(json.dumps(read) + "\n")
     assert listed(opened.again(directory)) == [LAMP]
@@ -295,6 +296,32 @@ def test_a_session_that_opens_with_answered_turns_gets_none(held, opened, regist
         f.write(json.dumps({"type": "user", "timestamp": NOW.isoformat(), "uuid": "u", "message": {"role": "user", "content": "the pump next"}}) + "\n")
     opened.again(directory)
     assert why_none() == "not its first turn" and looks() == []
+
+
+def test_a_message_sent_as_the_first_turn_ended_does_not_cost_the_list(held, models, opened, registry: Path) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump")
+    prompts = models(quiet=80)
+    directory = held(NEW, MESSAGE, records=(record("On it"),), title="New", ago=timedelta(seconds=5))
+    os.utime(directory / "turns" / "01.md", ((NOW - timedelta(seconds=2)).timestamp(),) * 2)
+    with transcript_of(registry.parent, NEW).open("a") as f:
+        f.write(json.dumps({"type": "user", "timestamp": NOW.isoformat(), "uuid": "u", "message": {"role": "user", "content": "paint the fence"}}) + "\n")
+    assert listed(opened.again(directory)) == [PUMP] and "fence" not in prompts[0][1]
+
+
+def test_a_directory_with_work_in_its_name_is_not_one_of_works(held, models, opened, project: Path) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", cwd=project / "pick-model-by-the-work-")
+    models(pump=80)
+    assert listed(opened(cwd=project / "where-work-goes")) == [PUMP]
+
+
+def test_a_command_claude_code_ran_itself_opens_no_session(held, models, opened, registry: Path) -> None:
+    held(PUMP, "/help", "the pump rattles")
+    ran = {"type": "system", "subtype": "local_command", "parentUuid": f"{PUMP}-0"}
+    path = transcript_of(registry.parent, PUMP)
+    lines = path.read_text().splitlines()
+    path.write_text("\n".join([*lines[:2], json.dumps(ran), *lines[2:]]) + "\n")
+    prompts = models(rattles=80)
+    assert listed(opened()) == [PUMP] and "/help" not in prompts[0][1]
 
 
 def test_a_session_at_work_one_nobody_typed_in_and_a_switched_off_look_get_none(held, opened, tmp_path: Path, monkeypatch, registry: Path) -> None:
@@ -338,6 +365,22 @@ def test_a_transcript_no_reader_can_read_is_logged_and_keeps_the_other_sessions_
     models(pump=80)
     assert listed(opened()) == [PUMP] and "failed" not in looks()[0]
     assert {e["session_id"] for e in session_log.entries() if e.get("look") == "left out"} == {HOOVER, LAMP}
+
+
+def test_a_look_that_fails_on_its_second_call_logs_what_the_first_cost(held, models, opened, monkeypatch) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump")
+    models(quiet=80)
+    answers = earlier.ask
+
+    def ask(system: str, *rest: object) -> tuple[dict, float]:
+        if system == earlier.WRITE_SESSIONS:
+            raise RuntimeError("timed out")
+        return answers(system, *rest)
+
+    monkeypatch.setattr(earlier, "ask", ask)
+    assert opened() == ""
+    [look] = looks()
+    assert (look["cost"], look["picked"], look["listed"]) == (0.004, [PUMP], []) and "timed out" in look["failed"]
 
 
 def test_a_log_that_cannot_be_written_costs_the_page_nothing(held, models, opened, monkeypatch, tmp_path: Path) -> None:
@@ -410,6 +453,23 @@ def test_a_permission_another_session_asked_for_is_named_before_it_is_asked(late
     assert became in told and "read each one named here" in told
     assert "recap: a new kernel waits" in prompts[1][1]
     assert [(look["key"], look["picks"]) for look in looks("permissions")] == [(f"{NEW} Q4", [[f"{PUMP} Q1", 75, "same"]])]
+
+
+@pytest.mark.parametrize(("p", "wording"), [(60, "asks for a permission"), (59, "may ask for a permission"), (30, "may ask for a permission"), (29, "")])
+def test_how_sure_the_look_was_sets_its_wording(p: float, wording: str, held, models, narrated) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),))
+    models(reboot=p)
+    told = narrated()
+    assert ("Quiet pump" in told) == bool(wording) and (f"Q4 {wording}" in told if wording else told == "")
+    assert looks("permissions")[0]["picks"] == [[f"{PUMP} Q1", p, "same"]], "what was too unsure to tell is logged all the same"
+
+
+def test_the_likeliest_question_is_first(held, models, narrated) -> None:
+    for session, word, hours in ((PUMP, "kernel", 9), (LAMP, "fan", 3)):
+        held(session, f"the {word}", title=f"The {word}", ago=timedelta(hours=hours), records=(record("Asks", ASKED.replace("a new kernel", f"a new {word}")),))
+    models(kernel=90, fan=70)
+    told = narrated()
+    assert told.index('"The kernel"') < told.index('"The fan"')
 
 
 def test_a_ticket_question_an_older_record_cites_is_left_to_its_ticket(held, models, narrated) -> None:
@@ -536,11 +596,11 @@ def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], N
 def test_a_model_is_asked_and_answers_with_an_object_and_its_cost(claude, tmp_path: Path) -> None:
     result = {"type": "result", "subtype": "success", "result": 'Here: {"picks": []}', "total_cost_usd": 0.004, "session_id": "s"}
     claude(f"echo '{json.dumps(result)}'")
-    assert REAL_ASK("the system", "the prompt", earlier.PICKER) == ({"picks": []}, 0.004)
+    assert REAL_ASK("the system", "the prompt", earlier.PICKER, "medium") == ({"picks": []}, 0.004)
     argv = (tmp_path / "argv").read_text().splitlines()
     assert argv[argv.index("--model") + 1] == "claude-haiku-5-5" and argv[argv.index("--system-prompt") + 1] == "the system"
     assert "--no-session-persistence" in argv, "a look leaves no session behind"
-    assert (tmp_path / "stdin").read_text() == "the prompt"
+    assert argv[argv.index("--effort") + 1] == "medium" and (tmp_path / "stdin").read_text() == "the prompt"
 
 
 def test_a_model_that_gives_no_answer_is_a_failure(claude) -> None:

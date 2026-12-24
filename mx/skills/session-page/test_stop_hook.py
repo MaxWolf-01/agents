@@ -43,7 +43,7 @@ from session_checks import (
     WOKEN, view_of, with_write, write_tickets,
 )
 from session_checks import record as drawn_record
-from session_page import AGENT_REPO, EARLIER, LOG, PAGE, PREVIOUS, SESSIONS, pages_directory
+from session_page import AGENT_REPO, EARLIER, LOG, PAGE, PREVIOUS, SESSIONS, chat_path, pages_directory
 from stop_hook import decide
 
 
@@ -250,7 +250,8 @@ LOOK_BACK = stop_hook.look_back  # as imported, before the suite's stand-in
 
 def test_the_look_runs_as_a_process_of_its_own(first_turn: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     directory, said = first_turn
-    directory.mkdir(parents=True)
+    (directory / "turns").mkdir(parents=True)
+    chat_path(directory / "turns", datetime.now(UTC)).write_text("")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("MX_EARLIER_SESSIONS", "off")
     assert LOOK_BACK(directory, said).wait(timeout=60) == 0

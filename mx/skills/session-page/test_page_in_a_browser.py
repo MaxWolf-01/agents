@@ -605,7 +605,7 @@ with sync_playwright() as pw:
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
             page.wait_for_function("window.restaged", timeout=10000)
             LIST = '''(() => { const l = document.getElementById("earlier"), r = l.getBoundingClientRect(), o = document.getElementById("earlier-open")
-              return {open: !l.hidden, at: l.querySelector("li.at")?.dataset.id ?? null, focus: document.activeElement.dataset.id ?? document.activeElement.id,
+              return {open: !l.hidden, under: r.top >= o.getBoundingClientRect().bottom && o.checkVisibility(), reviewing: window.waitingReviewing(), at: l.querySelector("li.at")?.dataset.id ?? null, focus: document.activeElement.dataset.id ?? document.activeElement.id,
                       expanded: o.getAttribute("aria-expanded"), inside: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
                       sideways: l.scrollWidth > l.clientWidth} })()'''
             inner.evaluate("addEventListener('click', (e) => { const a = e.target.closest('a.earlier-line'); if (a) { e.preventDefault(); window.went = a.href } })")
@@ -621,11 +621,15 @@ with sync_playwright() as pw:
             out["went"] = inner.evaluate("window.went")
             page.wait_for_function("(n) => window.saved.at(-1)?.earlier.length === n", arg=args["uses"], timeout=10000)
             out["saved"] = page.evaluate("window.saved.at(-1)")
-            # a render while the list is open reloads the page under it
+            # a render while the list is open reloads the page under it, the keyboard being in the hub's box
+            page.evaluate("document.body.append(Object.assign(document.createElement('input'), {id: 'box'}))")
+            page.focus("#box")
             inner.evaluate("window.before = true; location.reload()")
             page.wait_for_function('''(() => { const w = document.querySelector("iframe").contentWindow
               return !w.before && w.document.querySelector("#earlier:not([hidden]) li.at") })()''', timeout=10000)
             out["reloaded"] = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name)).evaluate(LIST)
+            page.keyboard.type("so e")
+            out["typed"] = page.input_value("#box")
         finally:
             server.shutdown()
 
@@ -1539,21 +1543,25 @@ def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_s
                  "why": f"Why {n} matters. " * 12, "page": f"/pages/{n}/index.html", "text": f"/pages/{n}/turns"} for n in "ab")
     (directory / "earlier.json").write_text(json.dumps({"sessions": [one, two]}))
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
-    kept = {"staged": {"Q1": {"pick": "b"}}, "seen": [], "sent": {}}
-    seen = probe(waiting_page, "earlier", root=str(directory), tab=hub_tab(waiting_page, kept), width=width, uses=7, copying=["y", "i", "E"],
-                 steps=["e", "j", "j", "y", "k", "i", "Enter", "Escape", "E", "click:#earlier-open", "click:.intro .v-title", "e", "j"])
-    opened, down, end, _, up, _, _, closed, _, clicked, away, _, _ = seen["steps"]
+    before = ["2026-12-01T10:00:00.000Z", "opened"]
+    kept = {"staged": {"Q1": {"pick": "b"}}, "seen": [], "sent": {}, "earlier": [before]}
+    seen = probe(waiting_page, "earlier", root=str(directory), tab=hub_tab(waiting_page, kept), width=width, uses=9, copying=["y", "i", "E"],
+                 steps=["e", "j", "j", "y", "k", "i", "Enter", "Escape", "E", "click:#earlier-open", "click:.intro .v-title", "e", "r", "Escape", "e", "j"])
+    opened, down, end, _, up, _, _, closed, _, clicked, away, _, review, _, _, _ = seen["steps"]
     assert (opened["open"], opened["at"], opened["focus"], opened["expanded"]) == (True, one["id"], one["id"], "true")
     assert (down["at"], end["at"], up["at"]) == (two["id"], two["id"], one["id"])
     assert not closed["open"] and closed["focus"] == "earlier-open" and clicked["open"] and not away["open"]
-    assert all(step["inside"] and not step["sideways"] for step in seen["steps"] if step["open"])
+    assert review["reviewing"] and not review["open"], "the review's Enter sends the batch, not the reader to a session"
+    assert all(step["inside"] and step["under"] and not step["sideways"] for step in seen["steps"] if step["open"])
     y, i, every = seen["copied"]
     assert two["id"] in y and one["id"] not in y and i == f"{one['id']}\n{two['id']}" and y in every and one["id"] in every
     assert seen["went"] == "file:///pages/a/index.html"
-    assert [use[1:] for use in seen["saved"]["earlier"]] == [["opened"], ["copied", two["id"]], ["copied", "ids"], ["followed", one["id"]], ["copied", "all"],
-                                                             ["opened"], ["opened"]]
+    assert seen["saved"]["earlier"][0] == before
+    assert [use[1:] for use in seen["saved"]["earlier"][1:]] == [["opened"], ["copied", two["id"]], ["copied", "ids"], ["followed", one["id"]], ["copied", "all"],
+                                                             ["opened"], ["opened"], ["opened"]]
     assert seen["saved"]["staged"] == {"Q1": {"pick": "b"}}
-    assert (seen["reloaded"]["open"], seen["reloaded"]["at"]) == (True, two["id"])
+    assert (seen["reloaded"]["open"], seen["reloaded"]["at"], seen["reloaded"]["under"]) == (True, two["id"], True)
+    assert seen["typed"] == "so e", "the reload took the keyboard from the hub's box"
 
 
 def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_to_them(waiting_page: Path, tmp_path: Path) -> None:

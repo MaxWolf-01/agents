@@ -97,7 +97,7 @@ BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)  # libyaml's, where 
 # as the directory is made. Its parent is the repo root a record's paths are from.
 AGENT_REPO = "agent-repo"
 # In a session's directory, the earlier sessions on its subject, as earlier.py found them after its first turn: an object
-# whose `sessions` are `Earlier`, the most relevant first; empty while that look runs and where it found none.
+# whose `sessions` are `EarlierNote`s, the most relevant first; empty while that look runs and where it found none.
 EARLIER = "earlier.json"
 PAGES = "session-pages"  # where a session's directory sits, under `base_harness.home`
 # In a session's directory, the account `base_harness.named_account` gave as the Stop hook last rendered
@@ -392,12 +392,12 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     )
 
 
-def read_earlier(directory: Path) -> tuple[Earlier, ...]:
+def read_earlier(directory: Path) -> tuple[EarlierNote, ...]:
     try:
         text = (directory / EARLIER).read_text()
     except FileNotFoundError:
         return ()
-    return tuple(Earlier(**one) for one in json.loads(text)["sessions"]) if text else ()
+    return tuple(EarlierNote(**one) for one in json.loads(text)["sessions"]) if text else ()
 
 
 def notes_of(directory: Path, turn: Turn) -> str:
@@ -721,7 +721,7 @@ class Fork:
 
 
 @dataclass(frozen=True)
-class Earlier:
+class EarlierNote:
     """An earlier session on this one's subject, with the note a model wrote the user on it."""
 
     id: str
@@ -756,7 +756,7 @@ class Session:
     log: dict[str, tuple["Step", ...]] = field(default_factory=dict)  # each turn's steps, by the id of its block (`worked_for`)
     spent: dict[str, "Spent"] = field(default_factory=dict)  # what each turn consumed and produced, by the id of its block, as `log` divides it
     plan: tuple[PlanStep, ...] = ()  # the session's plan (`session_plan`), its steps in the file's order
-    earlier: tuple[Earlier, ...] = ()  # the earlier sessions on its subject, the most relevant first
+    earlier: tuple[EarlierNote, ...] = ()  # the earlier sessions on its subject, the most relevant first
     # each artefact path a line of the user's message named (seen, or a note on it), with when the newest such line was said
     looked: dict[str, datetime] = field(default_factory=dict)
 
@@ -1953,24 +1953,24 @@ def earlier_list(session: Session, now: datetime) -> str:
     active, what it came to, linked to its page, what of it may matter here, and its date and title."""
     if not session.earlier:
         return ""
-    def button(what: str, text: str, key: str, says: str, word: str = "") -> str:
+    def copy_button(what: str, text: str, key: str, says: str, word: str = "") -> str:
         return (f'<button type="button" class="earlier-copy" data-what="{what}" data-copy="{esc(text)}" aria-keyshortcuts="{key}" '
                 f'aria-label="{esc(says.split(chr(10))[0])}"{tip(says)}>{COPY_ICON}{word}</button>')
-    def entry(e: Earlier) -> str:
-        line = inline(e.line, paths=False)
+    def entry(e: EarlierNote) -> str:
+        line = strip_links(inline(e.line, paths=False))  # which sits in a link of its own
         line = f'<a class="earlier-line" href="{esc(Path(e.page).as_uri())}">{line}</a>' if e.page else f'<span class="earlier-line">{line}</span>'
-        one = button(e.id, earlier_text(e), "y", "Copy this one (y)\nIts title, date and id, the note, and where to read it.")
+        one = copy_button(e.id, earlier_text(e), "y", "Copy this one (y)\nIts title, date and id, the note, and where to read it.")
         return (f'<li tabindex="-1" data-id="{esc(e.id)}"><span class="ago">{ago(datetime.fromisoformat(e.last), now)}</span>{line}{one}'
                 f'<p>{inline(e.why, paths=False)}</p><span class="src"><time>{esc(e.last[:10])}</time> {esc(e.title)}</span></li>')
     every = "Earlier sessions on this subject, the most relevant first:\n\n" + "\n\n".join(map(earlier_text, session.earlier))
     return f"""
 <div class="earlier" id="earlier" role="dialog" aria-label="Earlier sessions on this subject" tabindex="-1" hidden>
   <ol>{"".join(map(entry, session.earlier))}</ol>
-  <div class="foot">{button("all", every, "E", "Copy all of them (E)", "copy all")}{button("ids", chr(10).join(e.id for e in session.earlier), "i", "Copy the session ids, one per line (i)", "only the ids")}</div>
+  <div class="foot">{copy_button("all", every, "E", "Copy all of them (E)", "copy all")}{copy_button("ids", chr(10).join(e.id for e in session.earlier), "i", "Copy the session ids, one per line (i)", "only the ids")}</div>
 </div>"""
 
 
-def earlier_text(e: Earlier) -> str:
+def earlier_text(e: EarlierNote) -> str:
     """An earlier session as it is pasted into any other."""
     return f"{e.title} (session {e.id}, last active {e.last[:10]})\n{e.line}\n{e.why}\nRead it in {e.text}"
 

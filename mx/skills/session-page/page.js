@@ -183,6 +183,7 @@ const STAGED = "session-page:staged:" + document.getElementById("session-id").da
 // go in the batch; sent: when each item went in a batch, which keeps it off the tasks until a turn
 // that ended after the send is on the page; said: what each sent item was staged with, for its answered row
 let state = { staged: {}, seen: [], sent: {}, said: {}, earlier: [] }
+let readable = true  // whether what the hub or this browser keeps could be read
 let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, before = "", pending = null
 const handles = new Set(rows.map((r) => r.dataset.handle))
 
@@ -254,7 +255,7 @@ const adopt = (doc) => {
 const read = !waiting ? Promise.resolve()
   : (hub ? Promise.resolve().then(() => hub.load(window)).then((r) => { if (!r.ok) throw new Error(r.error); return r.staged })
          : Promise.resolve().then(() => JSON.parse(localStorage.getItem(STAGED) || "null")))
-      .then(adopt, (e) => say(`what you staged could not be read: ${e.message}`))
+      .then(adopt, (e) => { readable = false; say(`what you staged could not be read: ${e.message}`) })
       .finally(() => {
         loaded = true
         // a card the reload or a link named, found among the items once the sent ones are known
@@ -806,15 +807,15 @@ document.addEventListener("click", (e) => {
 const earlier = document.getElementById("earlier"), earlierOpen = document.getElementById("earlier-open")
 const entries = earlier ? [...earlier.querySelectorAll("li")] : []
 // What the reader did with the list goes with the staging, which the hub keeps: earlier.py's docstring has the shape. No
-// log is kept where no hub frames the page.
+// log is kept where no hub frames the page, nor where the staging could not be read, which a save would overwrite.
 const used = (act, which) => {
   if (!hub) return
-  read.then(() => { state.earlier = [...state.earlier, [new Date().toISOString(), act, ...(which ? [which] : [])]]; persist() })
+  read.then(() => { if (!readable) return; state.earlier = [...state.earlier, [new Date().toISOString(), act, ...(which ? [which] : [])]]; persist() })
 }
 let entryAt = 0
+const markEntry = (n) => { entryAt = n; entries.forEach((li, i) => li.classList.toggle("at", i === n)) }
 const toEntry = (n) => {
-  entryAt = Math.max(0, Math.min(entries.length - 1, n))
-  entries.forEach((li, i) => li.classList.toggle("at", i === entryAt))
+  markEntry(Math.max(0, Math.min(entries.length - 1, n)))
   entries[entryAt].focus({ preventScroll: true })
   entries[entryAt].scrollIntoView({ block: "nearest" })
 }
@@ -824,14 +825,18 @@ const placeEarlier = () => {
   earlier.style.maxHeight = `${innerHeight - top - 12}px`
   earlier.style.left = `${Math.max(12, Math.min(r.left, innerWidth - earlier.offsetWidth - 12))}px`
 }
-// `again` is the list a reload found open: it stands as it was, and is no new opening
+// `again` is the list a reload found open: it stands as it was, is no new opening, and takes the keyboard from nobody,
+// who may be typing in the hub's box by then
 const showEarlier = (on = earlier.hidden, again = false) => {
   if (on === !earlier.hidden) return
-  if (on && !again) { setView("turns"); scrollTo(0, "auto") }  // the count scrolls away with the title, and a phone may show the tasks
+  if (on) setView("turns")  // a phone may show the tasks, and the count is with the turns
+  if (on && !again) scrollTo(0, "auto")  // the count scrolls away with the title
   const within = earlier.contains(document.activeElement)
   earlier.hidden = !on
   earlierOpen.setAttribute("aria-expanded", on)
-  if (on) { placeEarlier(); toEntry(again ? saved.earlier : 0); if (!again) used("opened") }
+  if (on) placeEarlier()
+  if (on && again) markEntry(saved.earlier)
+  else if (on) { toEntry(0); used("opened") }
   else if (within) earlierOpen.focus({ preventScroll: true })
 }
 const copyEarlier = (b) => { write(b.dataset.copy, earlier.hidden ? earlierOpen : b); used("copied", b.dataset.what) }
@@ -857,9 +862,11 @@ const earlierKey = (e) => {
 if (earlier) {
   earlierOpen.addEventListener("click", () => showEarlier())
   addEventListener("resize", () => { if (!earlier.hidden) placeEarlier() })
-  earlier.addEventListener("focusin", (e) => {
+  // the keys are the list's only while the focus is: the tasks, the review or a turn that takes it closes the list
+  document.addEventListener("focusin", (e) => {
     const n = entries.indexOf(e.target.closest("li"))
-    if (n >= 0) { entryAt = n; entries.forEach((li, i) => li.classList.toggle("at", i === n)) }
+    if (n >= 0) markEntry(n)
+    else if (!earlier.hidden && !earlier.contains(e.target) && e.target !== earlierOpen) showEarlier(false)
   })
   document.addEventListener("click", (e) => {
     const b = e.target.closest(".earlier-copy"), a = e.target.closest("a.earlier-line")

@@ -45,8 +45,8 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import TypeVar
@@ -59,7 +59,7 @@ from base_harness import Session as Recorded, entries_from_the_start, live_sessi
 from live_hook import locked  # noqa: E402
 from narrator import cards_of  # noqa: E402
 from session_page import (  # noqa: E402
-    EARLIER, FRONTMATTER, NOTES, PAGE, Question, RecordError, Session, left_alone, local_commands, message_text, numbered,
+    EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, left_alone, local_commands, message_text, numbered,
     pages_directory, predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, write_page,
 )
 from session_plan import read_plan  # noqa: E402
@@ -153,14 +153,15 @@ def ask(system: str, prompt: str, model: str, effort: str = "low", timeout_s: in
 T = TypeVar("T")
 
 
-def logged(name: str, key: str, search: Callable[[], tuple[T, dict]], **more: object) -> T | None:
-    """What `search` finds, its look written to the log `name`; None where it fails, since whatever it runs beside goes
-    on without it."""
+def logged(name: str, key: str, search: Callable[[dict], T], **more: object) -> T | None:
+    """What `search` finds, its look written to the log `name` with what `search` noted of it by its end; None where it
+    fails, since whatever it runs beside goes on without it."""
     began, entry = time.monotonic(), {"key": key, "at": datetime.now().astimezone().isoformat(timespec="seconds"), **more}
+    about: dict = {}
     try:
-        found, about = search()
+        found = search(about)
     except Exception as e:
-        found, about = None, {"failed": repr(e)[:500]}
+        found, about["failed"] = None, repr(e)[:500]
     try:
         LOGS.mkdir(parents=True, exist_ok=True)
         with (LOGS / name).open("a") as f:
@@ -183,13 +184,15 @@ def main() -> None:
         (directory / EARLIER).touch(exist_ok=False)
     except FileExistsError:
         return
-    entries = read_transcript(transcript)
+    # a message sent as the turn ended is the next turn's
+    ended = datetime.fromtimestamp(min(path.stat().st_mtime for path in (directory / "turns").glob("*.md")), UTC)
+    entries = [e for e in read_transcript(transcript) if "timestamp" not in e or datetime.fromisoformat(e["timestamp"]) <= ended]
     cwd, _ = opening_of(transcript) or ("", "")
     if why := no_look(entries, cwd):
         return session_log.log(directory.name, look="none", why=why)
     if notes := list_earlier(directory, transcript, entries, cwd):
         part = (directory / EARLIER).with_suffix(".part")
-        part.write_text(json.dumps({"sessions": notes}, ensure_ascii=False, indent=1) + "\n")
+        part.write_text(json.dumps({"sessions": [asdict(note) for note in notes]}, ensure_ascii=False, indent=1) + "\n")
         part.replace(directory / EARLIER)
         with locked(directory):
             try:
@@ -215,23 +218,24 @@ def no_look(entries: list[dict], cwd: str) -> str:
     return ""
 
 
-def list_earlier(directory: Path, transcript: Path, entries: list[dict], cwd: str) -> list[dict] | None:
+def list_earlier(directory: Path, transcript: Path, entries: list[dict], cwd: str) -> list[EarlierNote] | None:
     """WRITER's note on each earlier session that matters to this one, the most relevant first, as `EARLIER` holds it."""
     message = "\n\n".join(text for _, text in said(entries) if not OWN.match(text))
     answer = "\n\n".join(FRONTMATTER.sub("", path.read_text(), count=1).strip() for path in sorted((directory / "turns").glob("*.md")))
     top = f"# His message, typed in {place(cwd)}\n\n{message[:3000]}\n\n# The agent's first answer\n\n{answer[:6000]}"
 
-    def search() -> tuple[list[dict], dict]:
+    def search(about: dict) -> list[EarlierNote]:
         names, came_from = registered_names(), {*line_before(directory), *HANDED.findall(transcript.read_text())}
         sessions = {s.id: s for s in recent_sessions(directory.name) if s.id not in came_from and not s.named_in(message, names)}
-        read, cost = picked(PICK_SESSIONS, top, "Earlier sessions, the latest first: last active, directory, title, newest headline",
+        read, about["cost"] = picked(PICK_SESSIONS, top, "Earlier sessions, the latest first: last active, directory, title, newest headline",
                             [s.thing for s in sessions.values()])
+        about |= {"picked": [thing.id for thing, _ in read], "listed": []}
         if not read:
-            return [], {"picked": [], "listed": [], "cost": cost}
+            return []
         written, more = ask(WRITE_SESSIONS, f"{top}\n\n# Earlier sessions, as they stand now\n\n{numbered_wholes(read)}", WRITER, "medium", WRITER_TIMEOUT_S)
         notes = [(read[int(x["n"]) - 1][0].id, x) for x in written["sessions"] if 0 < int(x["n"]) <= len(read)]
-        return ([sessions[one].note(x["line"], x["why"]) for one, x in notes],
-                {"picked": [thing.id for thing, _ in read], "listed": [[one, x["p"]] for one, x in notes], "cost": cost + more})
+        about |= {"listed": [[one, x["p"]] for one, x in notes], "cost": about["cost"] + more}
+        return [sessions[one].note(x["line"], x["why"]) for one, x in notes]
 
     return logged("first-messages.jsonl", directory.name, search)
 
@@ -300,11 +304,11 @@ class Earlier:
         row = f"{self.last:%m-%d} {place(self.cwd)} | {line(self.title, 130)} | {line(self.newest or self.opened, 150)}"
         return Thing(self.id, row, self.whole)
 
-    def note(self, line: str, why: str) -> dict:
+    def note(self, line: str, why: str) -> EarlierNote:
         """What the page lists of it, with WRITER's words."""
         page, turns = self.directory / PAGE, self.directory / "turns"
-        return {"id": self.id, "title": self.title, "last": self.last.isoformat(timespec="minutes"), "line": str(line), "why": str(why),
-                "page": str(page) if page.is_file() else "", "text": str(turns if turns.is_dir() else self.transcript)}
+        return EarlierNote(self.id, self.title, self.last.isoformat(timespec="minutes"), str(line), str(why),
+                           str(page) if page.is_file() else "", str(turns if turns.is_dir() else self.transcript))
 
     def whole(self) -> str:
         entries = read_transcript(self.transcript)
@@ -393,15 +397,17 @@ def permissions(directory: Path) -> str:
         return ""
 
     def one(tag: str, text: str) -> str | None:
-        def search() -> tuple[str, dict]:
+        def search(about: dict) -> str:
             top = f"# The question\n\n{text}"
-            read, cost = picked(PICK_QUESTIONS, top, "Other sessions' questions: date, the session's title, question, options", elsewhere.result())
+            read, about["cost"] = picked(PICK_QUESTIONS, top, "Other sessions' questions: date, the session's title, question, options", elsewhere.result())
+            about["picks"] = []
             if not read:
-                return "", {"picks": [], "cost": cost}
+                return ""
             answer, more = ask(READ_QUESTIONS, f"{top}\n\n# Other sessions' questions, as they stand now\n\n{numbered_wholes(read)}", READER)
             found = sorted(((read[int(n) - 1][0], float(x["p"]), str(x["is"])) for n, x in answer["questions"].items() if 0 < int(n) <= len(read)),
                            key=lambda f: -f[1])
-            return banded(found, tag), {"picks": [(thing.id, p, what) for thing, p, what in found], "cost": cost + more}
+            about |= {"picks": [(thing.id, p, what) for thing, p, what in found], "cost": about["cost"] + more}
+            return banded(found, tag)
 
         return logged("permissions.jsonl", f"{directory.name} {tag}", search, asked=digest(text))
 
