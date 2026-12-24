@@ -769,6 +769,11 @@ with sync_playwright() as pw:
         live.write_text(args["said"])
         page.wait_for_function("document.querySelectorAll('#log .stretch').length === 2", timeout=60000)
         out["said"] = page.evaluate(NAMES)
+        CUT = "(() => { const el = document.querySelectorAll('#log .name')[1]; return [el.scrollHeight > el.clientHeight + 1, document.querySelectorAll('#log .said').length] })()"
+        out["cut"] = page.evaluate(CUT)
+        page.click("#log [data-level=everything]")
+        out["whole"] = page.evaluate(CUT)
+        page.click("#log [data-level=summary]")
         page.keyboard.press("Tab")  # the click gave the log the keys
         page.click("#log [data-level=steps]")
         out["first"] = page.evaluate(SHOWN)
@@ -813,6 +818,9 @@ with sync_playwright() as pw:
         out["opened"] = page.evaluate(MARKED)
         page.reload()
         out["reloaded"] = page.evaluate(MARKED)
+        page.click("#rest-landed > summary")
+        page.reload()
+        out["rests"] = page.evaluate("[...document.querySelectorAll('.rest')].map((d) => [d.id, d.open])")
     elif scenario == "now":
         # what the now line says of each live file at a moment, the page's clock set there
         context, page = open_page(args["width"], 800)
@@ -826,7 +834,7 @@ with sync_playwright() as pw:
             page.wait_for_function("(n) => window.liveCalls?.n === n", arg=n, timeout=60000)
             out["says"].append(page.inner_text("#now"))
             out["over"] += page.evaluate('''(() => { const edge = document.querySelector(".tasks").getBoundingClientRect().right
-              return [...document.querySelectorAll("#now, #now *, .rest")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge + 1).map((el) => el.outerHTML) })()''')
+              return [...document.querySelectorAll("#now, #now *, .rest, .t-task, .t-when")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge + 1).map((el) => el.outerHTML) })()''')
     elif scenario == "idle":
         # a page no turn is under way on moves nothing; once one is, its step under way wears the halo
         context, page = open_page(1280, 800)
@@ -1489,11 +1497,13 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
             {"kind": "said", "tool": "", "verb": "said", "subject": what, "input": {}, "output": what, "failed": False, "at": at, "done": None, "id": what}
             for what, done in steps]}) + "\n"
 
+    long = "I run the tests, all of them. " * 20
     seen = probe(page, "live", live=str(page.parent / LIVE), first=calls(("make test", at)),
-                 said=calls(("I run the tests.", "said"), ("make test", at), ("Next the checks.", "said")),
+                 said=calls((long, "said"), ("make test", at), ("Next the checks.", "said")),
                  second=calls(("make test", at), ("make check", None)))
     assert seen["summary"] == ["make test"], "it opens at summary, a stretch the agent said nothing before named by its call"
-    assert seen["said"] == ["Next the checks.", "I run the tests.", "make test"], "what it says next is a line at once, and the opened one stays open"
+    assert seen["said"] == ["Next the checks.", long, "make test"], "what it says next is a line at once, and the opened one stays open"
+    assert (seen["cut"], seen["whole"]) == ([True, 0], [False, 0]), "the page cuts a line to two rows, and at everything shows a text of one line whole, once"
     assert seen["first"] == {"which": "live · make the log live", "buttons": ["summary", "steps", "everything"], "steps": [["ran", "make test", False]]}
     assert seen["second"]["steps"] == [["ran", "make check", True], ["ran", "make test", False]], "the newest on top"
     assert seen["turn"]["which"].startswith("turn 04 ") and seen["turn"]["buttons"] == ["summary", "steps", "everything"]
@@ -1504,6 +1514,11 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     assert seen["edges"][0] == seen["edges"][1], "the open log covers the tasks and the timeline whole"
     assert not seen["ended"]["which"].startswith("live") and seen["now_after"] == "Waiting on you"
     assert seen["begun"] == seen["ended"]["which"], "a click there between turns asks for no turn to come"
+
+
+# more steps to come and more landings than the tasks show, the newest landing too long for one row with its time
+FOLDED_PLAN = ("".join(f"next Step {n}\n" for n in range(4)) + "done Merge the board fix | landed 2026-12-21 09:12\n"
+               + "done Move the backups to keys that only add, with a prune that wants the key touched and says when | landed 2026-12-22 14:05\n")
 
 
 @pytest.mark.starts_process
@@ -1522,8 +1537,10 @@ def test_a_chat_turn_folded_in_the_timeline_is_marked_on_the_fold(waiting_page: 
         path = chat_path(turns, at)
         path.write_text(chat_record("Noted.", at))
         ids.append(path.stem)
+    (waiting_page.parent / "plan").write_text(FOLDED_PLAN)
     waiting_page.write_text(render_session(waiting_page.parent, transcript))
     seen = probe(waiting_page, "chats")
+    assert seen["rests"] == [["rest-next", False], ["rest-landed", True]], "each fold as the reader left it"
     assert seen["folded"] == {"open": False, "marked": ["2 chat replies"], "turn": ids[1]}
     assert seen["opened"] == seen["reloaded"] == {"open": True, "marked": [f"tl-{ids[1]}"], "turn": ids[1]}
 
@@ -1559,6 +1576,9 @@ def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_c
         ("14:10", doc(step("00:09"), step("00:10", "00:11", failed=True)), ["Running for 13m: Run the suite", "2 steps"]),
         ("00:15", doc(step("00:09", "00:10"), step("00:12", kind="said", verb="said", subject="Now the retry.")), ["Run the suite", "1 step"]),
     ]
+    (waiting_page.parent / "plan").write_text(FOLDED_PLAN)
+    waiting_page.write_text(render_session(waiting_page.parent, waiting_page.parents[3] / "transcript.jsonl"))
+    assert 'id="rest-landed"' in waiting_page.read_text()
     seen = probe(waiting_page, "now", width=width, live=str(waiting_page.parent / LIVE), moments=[[f"2026-12-24T10:{at}Z", d] for at, d, _ in moments])
     assert seen["between"] == "Waiting on you" and seen["over"] == []
     for (at, _, expected), says in zip(moments, seen["says"], strict=True):
@@ -1594,13 +1614,13 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
     page, _ = rendered
     spoken = tmp_path / "t.jsonl"
     says = lambda at, text: json.dumps({"type": "assistant", "timestamp": f"2026-09-23T01:{at}Z", "message": {"content": [{"type": "text", "text": text}]}}) + "\n"
-    spoken.write_text(worked(transcript, tmp_path / "w.jsonl").read_text() + says("21:30", "The page is found.\n\nNow I am making it green.")
+    spoken.write_text(worked(transcript, tmp_path / "w.jsonl").read_text() + says("21:29", "The page is found.\n\nIt is red.") + says("21:30", "Now I am making it green.")
                       + says("59:00", "It is green."))
     write_page(read_session(page.parent, spoken), datetime.now())
     seen = probe(page, "log_keys", width=width, walk=[
         ["tab", "Tab"], ["o", "o"], ["j", "j"], ["enter", "Enter"], ["steps", "O"], ["walked", "G"], ["everything", "O"], ["reloaded", "reload"],
         ["around", "O"], ["bottom", "Tab G"], ["up", "k"], ["top", "G g g"], ["line", "Tab click:.stretch-head"], ["shut", "click:.stretch-head"], ["clicked", "click:[data-level=steps]"], ["back", "Tab j j"]])
-    stretches, calls = ["The page is found. Now I am making it green.", "Run the suite"], [str(page.parent.name) + "/turns/04.md", "/repo/lines.py", "/repo/page.css"]
+    stretches, calls = ["The page is found. It is red. Now I am making it green.", "Run the suite"], [str(page.parent.name) + "/turns/04.md", "/repo/lines.py", "/repo/page.css"]
     lines = lambda name: [line if "/turns/" not in line else calls[0] for line in seen[name]["lines"]]
     assert (seen["opened"]["level"], lines("opened"), seen["opened"]["said"]) == ("summary", stretches, []), "it opens at summary, the newest on top"
     assert seen["opened"]["did"] == [["2 files written", "1 file read or searched"], ["1 command run"]]
@@ -1612,7 +1632,7 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
     assert seen["walked"]["cur"] == ["Run the suite"]
     for name in ("everything", "reloaded"):
         assert (seen[name]["level"], seen[name]["details"]) == ("everything", 4), name
-        assert seen[name]["said"] == ["The page is found.\n\nNow I am making it green."], name
+        assert seen[name]["said"] == ["The page is found.\n\nIt is red.", "Now I am making it green."], name
     assert (seen["around"]["level"], lines("around")) == ("summary", stretches), "O goes round, with the keys on the turns too"
     assert [seen[name]["cur"] for name in ("bottom", "up", "top")] == [stretches[1:], stretches[:1], stretches[:1]], "G, k and g g"
     assert (lines("line"), seen["line"]["cur"], seen["line"]["keyed"]) == (lines("o"), stretches[:1], True), "a click opens a line and takes the keys"

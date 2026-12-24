@@ -25,8 +25,7 @@ ASK_NOW_LINE = live_hook.ask_now_line  # the real one, which the autouse stub re
 def turn(directory: Path, *said: str, steps: int = 3) -> None:
     write(directory / LIVE, {
         "prompt": said[0], "heard": [{"at": f"2026-12-24T10:0{n}:00+00:00", "text": text, "user": n == 0} for n, text in enumerate(said)],
-        "steps": [{"id": str(n), "kind": "command", "verb": "ran", "subject": f"step {n}", "at": "2026-12-24T10:00:30+00:00"} for n in range(steps)]
-        + [{"id": "said", "kind": "said", "verb": "said", "subject": "Nearly there.", "at": "2026-12-24T10:00:40+00:00"}]})
+        "steps": [{"id": str(n), "kind": "command", "verb": "ran", "subject": f"step {n}", "at": "2026-12-24T10:00:30+00:00"} for n in range(steps)]})
 
 
 @pytest.fixture
@@ -46,6 +45,10 @@ def ask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., dict]:
 def test_the_model_reads_what_was_said_and_the_newest_steps_and_what_the_agent_says_of_them(tmp_path: Path, ask: Callable[..., dict]) -> None:
     (tmp_path / "session.md").write_text("# The upload that gets lost\n")
     turn(tmp_path, "fix the upload", "and say so in the log", steps=100)
+    begun = read(tmp_path / LIVE)
+    begun["steps"].insert(99, {"id": "said", "kind": "said", "verb": "said", "subject": "It is about the upload. " * 30 + "Now I fix the retry.",
+                               "at": "2026-12-24T10:00:30+00:00"})
+    write(tmp_path / LIVE, begun)
     before = datetime.now(UTC)
     live = ask("Making a failed upload try again")
     assert live["now"]["line"] == "Making a failed upload try again" and len(live["steps"]) == 101
@@ -53,7 +56,7 @@ def test_the_model_reads_what_was_said_and_the_newest_steps_and_what_the_agent_s
     prompt, how = ask.asked
     assert all(words in prompt for words in ("The upload that gets lost", "They said:\nfix the upload", "background job reported:\nand say so in the log", "ran: step 99"))
     assert "ran: step 20\n" not in prompt and "ran: step 21\n" in prompt, "the newest eighty"
-    assert prompt.index("ran: step 99") < prompt.index("said: Nearly there.")
+    assert prompt.index("ran: step 98") < prompt.index("said: ") < prompt.index("Now I fix the retry.\n") < prompt.index("ran: step 99")
 
 
 def test_an_answer_that_quotes_or_explains_its_line_gives_the_line_alone(tmp_path: Path, ask: Callable[..., dict]) -> None:

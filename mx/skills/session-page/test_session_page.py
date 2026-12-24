@@ -1219,11 +1219,11 @@ def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
     (directory / "plan").write_text("done Read the hook\ndone Merge the board fix | landed 2026-12-21 09:12\n"
                                     "doing Lint | landed 2026-12-20 08:00\n  done Release mx | landed 2026-12-22 14:05 | see agent/show/lint/texts.html\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ("Lint ", ">waiting on you<", 'data-handle="Q1"', ">landed<", "Release mx",
+    order = [tasks.index(mark) for mark in ("Lint", ">waiting on you<", 'data-handle="Q1"', ">landed<", "Release mx",
                                             "2026-12-22 14:05", "Merge the board fix", "2026-12-21 09:12")]
     assert order == sorted(order), order
     assert "agent/show/lint/texts.html" in tasks[tasks.index("Release mx"):tasks.index("Merge the board fix")]
-    assert "Read the hook" not in tasks and tasks.count("Lint ") == 1
+    assert "Read the hook" not in tasks and text_of(tasks).split().count("Lint") == 1
     [folded] = re.findall(r'<details class="rest" id="rest-landed">(.*?)</details>', tasks, re.S)
     assert text_of(folded) == "1 more Merge the board fix 2026-12-21 09:12"
     (directory / "plan").write_text("done Release mx | landed 2026-12-22 14:05\n")
@@ -1269,6 +1269,18 @@ def test_chat_replies_between_two_records_fold_into_one_row_that_counts_them(tmp
     assert fold.startswith("3 chat replies three long") and fold.endswith("long one")
     outside = text_of(re.sub(r'<details class="chats">.*?</details>', "", timeline, flags=re.S))
     assert outside.index("seven") < outside.index("six") < outside.index("02") < outside.index("01")
+    third = directory / "turns" / "03.md"
+    third.write_text("---\ndate: 2026-10-30\n---\n\n# Pushed\n")
+    stand = stamps[1] + timedelta(minutes=30)
+    write_then = {"type": "assistant", "timestamp": stand.isoformat(), "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "toolu_third", "name": "Write", "input": {"file_path": str(third)}}]}}
+    kept = transcript.read_text()
+    transcript.write_text(kept + json.dumps(write_then) + "\n")
+    folds = re.findall(r'<details class="chats">(.*?)</details>', render_session(directory, transcript, now=NOW), re.S)
+    assert [text_of(fold)[:14] for fold in folds] == ["2 chat replies", "3 chat replies"], "one row per gap, each its own"
+    assert text_of(folds[0]) == "2 chat replies seven six"
+    transcript.write_text(kept)
+    third.unlink()
     for at in between[1:]:
         chat_path(directory / "turns", at).unlink()
     assert '<details class="chats">' not in render_session(directory, transcript, now=NOW), "one reply alone"

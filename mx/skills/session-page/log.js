@@ -216,7 +216,7 @@
     const all = steps.map(([s]) => s), first = all[0], key = first ? `stretch ${keyOf(first, steps[0][1])}` : "stretch", waits = all.find((s) => isRunning(s, shownSteps))
     const ends = all.map((s) => s.done || s.at).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1)
     const name = said.length ? said.map((s) => s.subject).join(" ") : gistOf(first)
-    const whole = said.some((s) => s.output.trim().includes("\n")) ? said : []  // a text of one line is all in the name
+    const whole = said.some((s) => /\n|\]\(/.test(s.output.trim())) ? said : []  // the name lacks a text's lines and where its links go
     return `<section class="stretch" data-line="${esc(key)}"><button type="button" class="stretch-head"><span class="name">${esc(name)}</span>` +
       `<span class="did">${tallyOf(all)}</span>${!first ? '<span class="took"></span>' : waits ? running({ at: first.at }) : `<span class="took">${took(secs(first.at, ends))}</span>`}` +
       `<span class="at">${clock((said[0] || first).at)}</span></button>` +

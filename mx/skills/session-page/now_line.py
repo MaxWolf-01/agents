@@ -4,7 +4,7 @@
 # dependencies = []
 # ///
 """The line at the top of the session page's tasks that says what the agent is working on: `now_line.py <session
-directory>`, which the live hook starts as a call begins and nothing waits for. A small model reads what the user said,
+directory>`, which the live hook starts as a call begins and nothing waits for. A model reads what the user said,
 the turn's steps so far and what the agent said between them, and its line goes into the live file (`LIVE`).
 
 It is written only into the turn it was asked about, and only while nobody has said anything since: `heard` is what
@@ -36,7 +36,7 @@ Answer with one line and nothing else: five to nine words, a whole phrase, start
 The person has not seen the code and runs several agents: say it in everyday words, as you would to a friend. Where they or the steps use a ticket's, a file's, a function's or a tool's name, say what the thing is instead.
 Good: Making a stopped upload carry on where it left off"""
 
-# after the steps, since the small model keeps to what it read last; fewer words than the page shows, since it overshoots
+# asked again after the steps, since a model keeps to what it read last
 ASK = "What are the newest steps for? One phrase of five to nine everyday words, one goal, for someone who knows none of the names above."
 
 
@@ -76,7 +76,8 @@ def prompt_of(title: str, live: dict) -> str:
 
 
 def step_line(step: dict) -> str:
-    return f"- {step['verb']}: {step['subject'][:400]}"
+    """A call by its start; a text by its end, where the agent says what it does next."""
+    return f"- {step['verb']}: {step['subject'][-400:] if step['kind'] == 'said' else step['subject'][:200]}"
 
 
 def one_line(answer: str) -> str:
