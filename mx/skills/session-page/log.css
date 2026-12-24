@@ -39,7 +39,7 @@
 .log .stretch-head .took.running { color: var(--accent); }
 .log .stretch:not(.open) .stretch-body, .log .stretch-body .said { display: none; }
 .log .stretch-body { padding: 0 0 0.4rem 0.9rem; }
-.log[data-level="everything"] .stretch.open .name { display: block; }
+.log[data-level="everything"] .stretch.open:not(:has(.said)) .name { display: block; }
 .log[data-level="everything"] .stretch.open .said { display: block; margin: 0 0.9rem 0.5rem 0; max-width: var(--measure); color: var(--body); font: 400 0.9rem/1.5 var(--font-body); white-space: pre-line; overflow-wrap: anywhere; }
 .log .step { border-top: 1px solid color-mix(in srgb, var(--edge) 40%, transparent); }
 .log .step > button { display: grid; grid-template-columns: auto minmax(0, 1fr) 0.8rem 11rem 4.4rem 4.6rem; align-items: baseline; gap: 0.5rem; width: 100%; padding: 0.32rem 0.9rem; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

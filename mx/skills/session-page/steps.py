@@ -185,16 +185,15 @@ KINDS = {"Bash": "command", "Read": "read", "Grep": "read", "Glob": "read", "Wri
 
 
 MARKS = re.compile(r"^\s*(?:#+|>|[-*+])\s+|[*`]|\[(?=[^\]]*\]\()|\]\([^)]*\)")  # what markdown writes around a line's words
-SENTENCE = re.compile(r"(?<=[.!?:]) +(?=[A-Z])")
 FENCED = re.compile(r"^\s*(```|~~~).*?(?:^\s*\1|\Z)", re.M | re.S)
 
 
 def summary(step: Step) -> tuple[str, str]:
-    """A step's line: the words it opens with, and the first line of what it acted on; of a text, its last sentence in
-    plain words, not the code under it, which is what the agent said right before what it did next."""
+    """A step's line: the words it opens with, and the first line of what it acted on; of a text, the whole
+    of it in plain words on one line, without its code."""
     if step.said:
         lines = [MARKS.sub("", line).strip() for line in (FENCED.sub("", step.output).strip() or step.output).splitlines()]
-        return "said", SENTENCE.split(next((line for line in reversed(lines) if re.search(r"\w", line)), ""))[-1]
+        return "said", " ".join(line for line in lines if re.search(r"\w", line))
     verb, fields = SUMMARIES.get(step.tool, (step.tool.removeprefix("mcp__").split("__")[-1], ()))
     values = [step.input.get(f) for f in fields] or list(step.input.values())
     subject = next((str(v) for v in values if isinstance(v, (str, int, float)) and str(v).strip()), "")

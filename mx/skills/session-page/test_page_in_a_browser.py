@@ -1585,8 +1585,8 @@ def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Pa
 def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_lines(
     rendered: tuple[Path, Path], transcript: Path, tmp_path: Path, width: int
 ) -> None:
-    """the-page-says-now-and-next-and-loses-the-look-list: at summary, where it opens, a line per stretch of work, named by the
-    sentence the agent said before it, or by its first call where it said none, with what kind of steps it took; at
+    """the-page-says-now-and-next-and-loses-the-look-list: at summary, where it opens, a line per stretch of work, named by what
+    the agent said before it, or by its first call where it said none, with what kind of steps it took; at
     steps a row per step under each; at everything what each step asked for and what came back, and what the agent said
     whole. One choice for the whole log, by the head's switch or O, kept across a reload. Tab hands the keys to the
     log: j and k walk the lines, o and Enter open one; Tab hands them back, and j moves the turns again. The reply the
@@ -1594,13 +1594,13 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
     page, _ = rendered
     spoken = tmp_path / "t.jsonl"
     says = lambda at, text: json.dumps({"type": "assistant", "timestamp": f"2026-09-23T01:{at}Z", "message": {"content": [{"type": "text", "text": text}]}}) + "\n"
-    spoken.write_text(worked(transcript, tmp_path / "w.jsonl").read_text() + says("21:30", "The page is found. Now I am making it green.")
+    spoken.write_text(worked(transcript, tmp_path / "w.jsonl").read_text() + says("21:30", "The page is found.\n\nNow I am making it green.")
                       + says("59:00", "It is green."))
     write_page(read_session(page.parent, spoken), datetime.now())
     seen = probe(page, "log_keys", width=width, walk=[
         ["tab", "Tab"], ["o", "o"], ["j", "j"], ["enter", "Enter"], ["steps", "O"], ["walked", "G"], ["everything", "O"], ["reloaded", "reload"],
         ["around", "O"], ["bottom", "Tab G"], ["up", "k"], ["top", "G g g"], ["line", "Tab click:.stretch-head"], ["shut", "click:.stretch-head"], ["clicked", "click:[data-level=steps]"], ["back", "Tab j j"]])
-    stretches, calls = ["Now I am making it green.", "Run the suite"], [str(page.parent.name) + "/turns/04.md", "/repo/lines.py", "/repo/page.css"]
+    stretches, calls = ["The page is found. Now I am making it green.", "Run the suite"], [str(page.parent.name) + "/turns/04.md", "/repo/lines.py", "/repo/page.css"]
     lines = lambda name: [line if "/turns/" not in line else calls[0] for line in seen[name]["lines"]]
     assert (seen["opened"]["level"], lines("opened"), seen["opened"]["said"]) == ("summary", stretches, []), "it opens at summary, the newest on top"
     assert seen["opened"]["did"] == [["2 files written", "1 file read or searched"], ["1 command run"]]
@@ -1612,7 +1612,7 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
     assert seen["walked"]["cur"] == ["Run the suite"]
     for name in ("everything", "reloaded"):
         assert (seen[name]["level"], seen[name]["details"]) == ("everything", 4), name
-        assert seen[name]["said"] == ["The page is found. Now I am making it green."], name
+        assert seen[name]["said"] == ["The page is found.\n\nNow I am making it green."], name
     assert (seen["around"]["level"], lines("around")) == ("summary", stretches), "O goes round, with the keys on the turns too"
     assert [seen[name]["cur"] for name in ("bottom", "up", "top")] == [stretches[1:], stretches[:1], stretches[:1]], "G, k and g g"
     assert (lines("line"), seen["line"]["cur"], seen["line"]["keyed"]) == (lines("o"), stretches[:1], True), "a click opens a line and takes the keys"

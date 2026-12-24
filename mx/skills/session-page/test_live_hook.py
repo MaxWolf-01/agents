@@ -158,13 +158,13 @@ def test_what_the_agent_says_stands_ahead_of_the_calls_it_said_it_before(directo
         f.write(says("It is `log.js`. Now I am reading it.", said) + says("not mine", said, isSidechain=True)
                 + json.dumps({"type": "summary", "summary": "a line that says no time"}) + "\n")
     run("PostToolBatch", tool_calls=[result | {"tool_use_id": "a"}, result | {"tool_use_id": "b"}])
-    assert [(s["kind"], s["subject"]) for s in live(directory)["steps"]] == [("said", "Now I am reading it."), ("read", READ["file_path"]), ("read", READ["file_path"])]
+    assert [(s["kind"], s["subject"]) for s in live(directory)["steps"]] == [("said", "It is log.js. Now I am reading it."), ("read", READ["file_path"]), ("read", READ["file_path"])]
     then = datetime.now(UTC)
     run("PreToolUse", tool_name="Bash", tool_input=BASH, tool_use_id="c")
     with transcript.open("a") as f:
         f.write(says("Next, the suite.", then))
     run("PostToolBatch", tool_calls=[result | {"tool_use_id": "c"}])
-    assert [s["subject"] for s in live(directory)["steps"] if s["kind"] == "said"] == ["Now I am reading it.", "Next, the suite."]
+    assert [s["subject"] for s in live(directory)["steps"] if s["kind"] == "said"] == ["It is log.js. Now I am reading it.", "Next, the suite."]
     assert [s["kind"] for s in live(directory)["steps"]][-2:] == ["said", "command"]
 
 

@@ -4,7 +4,7 @@
 // opens and closes it, and Esc closes it. While a turn is under way, the top of the tasks says what the
 // agent is doing (#now), and a click there opens the log on that turn.
 // The log shows a turn at one of three levels, one choice for the whole log: a line per stretch of work,
-// named by the sentence the agent said before it; a row per step under each; or everything, each step's
+// named by what the agent said before it; a row per step under each; or everything, each step's
 // request and result open. O goes to the next level. Tab, or a click on a line, hands the keys to the open
 // log: j and k walk its lines, o and Enter open one, and Tab hands the keys back to the turns. The steps live beside the
 // page in tool-calls.js, which the first opening loads, with the highlighter; until then the page
@@ -215,8 +215,8 @@
   const stretch = ({ said, steps }) => {
     const all = steps.map(([s]) => s), first = all[0], key = first ? `stretch ${keyOf(first, steps[0][1])}` : "stretch", waits = all.find((s) => isRunning(s, shownSteps))
     const ends = all.map((s) => s.done || s.at).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1)
-    const name = said.length ? said.at(-1).subject : gistOf(first)
-    const whole = said.filter((s) => s.output.trim() !== name)
+    const name = said.length ? said.map((s) => s.subject).join(" ") : gistOf(first)
+    const whole = said.some((s) => s.output.trim().includes("\n")) ? said : []  // a text of one line is all in the name
     return `<section class="stretch" data-line="${esc(key)}"><button type="button" class="stretch-head"><span class="name">${esc(name)}</span>` +
       `<span class="did">${tallyOf(all)}</span>${!first ? '<span class="took"></span>' : waits ? running({ at: first.at }) : `<span class="took">${took(secs(first.at, ends))}</span>`}` +
       `<span class="at">${clock((said[0] || first).at)}</span></button>` +

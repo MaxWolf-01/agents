@@ -772,11 +772,11 @@ def test_thinking_is_a_step_only_where_the_transcript_kept_its_text(worked_examp
 
 @pytest.mark.parametrize("text, line", [
     ("The suite is red.", "The suite is red."),
-    ("It is `log.js`, v1.2. Now I am **reading** it.", "Now I am reading it."),
-    ("# Found\n\n- one\n- see [the page](a/b.html)\n", "see the page"),
+    ("It is `log.js`, v1.2. Now I am **reading** it.", "It is log.js, v1.2. Now I am reading it."),
+    ("# Found\n\n- one\n- see [the page](a/b.html)\n", "Found one see the page"),
     ("I will run this:\n```\nmake\n```\n", "I will run this:"),
 ])
-def test_what_the_agent_says_between_its_calls_is_a_step_named_by_its_last_sentence(
+def test_what_the_agent_says_between_its_calls_is_a_step_named_by_all_of_it(
     worked_example: Path, transcript: Path, tmp_path: Path, text: str, line: str,
 ) -> None:
     worked = with_work(transcript, tmp_path / "t.jsonl", did("2026-09-22T22:06:00Z", {"type": "text", "text": text}))
