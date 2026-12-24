@@ -74,7 +74,7 @@ BARE_NAMES: dict[str, str] = {
         "retro_collect.py retro_run.py test_retro_run.py lens-pass.md synthesize.md go-deep.md".split(),
         "retro",
     ),
-    **dict.fromkeys("TEST-SMELLS.md review test_review.py standards.md".split(), "code-review"),
+    **dict.fromkeys("TEST-SMELLS.md review review.py test_review.py standards.md".split(), "code-review"),
     **dict.fromkeys("blind_test.py lint_pages.py render_lint.py test_render_lint.py".split(), "show"),
     **dict.fromkeys("checkpoint.py pickup.py".split(), "handoff"),
     "CATALOGUE.md": "writing-for-humans",

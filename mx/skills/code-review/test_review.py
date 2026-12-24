@@ -214,13 +214,8 @@ def test_the_test_sources_go_to_read_when_no_tests_reviewer_runs(kinds, runs, ha
 
 
 def test_the_tests_reviewer_reads_the_test_smells_and_the_testing_skill() -> None:
-    """The test-smell baseline names only what /mx:testing does not state, so whoever reviews a test
-    is handed both, and each rule has one home."""
     given = review.sources(a_review(), "tests", [Path("/work/lamp/AGENTS.md")])
     assert [(path.parent.name, path.name) for path in given] == [("code-review", "TEST-SMELLS.md"), ("testing", "SKILL.md")]
-    skill, smells = given[1].read_text(), given[0].read_text()
-    named = re.findall(r"\*\*([A-Z][A-Za-z-]+(?: [A-Za-z-]+)+)\*\*", skill)
-    assert named and not [name for name in named if f"**{name}**" in smells], "a smell is stated in both files"
 
 
 @pytest.mark.parametrize("name", ["read", "tests"])
@@ -260,14 +255,15 @@ def test_each_reviewer_numbers_its_findings_under_a_letter_of_its_own() -> None:
 
 
 def test_a_commit_message_reaches_the_reviewer_as_it_was_written() -> None:
-    """Bash read an `&` in one as the text it was put in place of."""
     message = r"fix: lamp & shade, \1 and {{SPEC}} kept"
     assert message in prompt(a_review(), "read", commits=message)
 
 
-def test_a_template_that_asks_for_what_no_review_has_is_refused() -> None:
+def test_a_template_that_is_missing_or_asks_for_what_no_review_has_is_refused() -> None:
     with pytest.raises(Refused, match=r"^prompts/tests.md asks for {{BULB}} {{SHADE}}, which this script does not substitute$"):
         review.render(a_review(), "tests", {"preamble": "{{ID}}", "tests": "{{SHADE}} {{BULB}} {{SHADE}}"}, [], "")
+    with pytest.raises(Refused, match="^prompts/tests.md, part of the tests prompt, is not there$"):
+        review.render(a_review(), "tests", {"preamble": ""}, [], "")
 
 
 # The launch line
@@ -396,6 +392,14 @@ def test_only_a_checkout_under_the_repos_own_reviews_is_one_a_review_left() -> N
     assert review.checkouts(listed, Path("/state/lamp")) == [Path("/state/lamp/a..b/checkout")]
 
 
+def test_a_test_smell_is_stated_in_one_of_the_two_files_a_tests_reviewer_reads() -> None:
+    """The test-smell baseline names only what /mx:testing does not state, so whoever reviews a test
+    is handed both, and each rule has one home."""
+    smells, skill = (path.read_text() for path in review.sources(a_review(), "tests", []))
+    named = re.findall(r"\*\*([A-Z][A-Za-z-]+(?: [A-Za-z-]+)+)\*\*", skill)
+    assert named and not [name for name in named if f"**{name}**" in smells]
+
+
 # The script, run
 
 
@@ -412,7 +416,7 @@ if [ -n "${FAKE_DIES:-}" ] && [[ $report == */$FAKE_DIES.md ]]; then
     echo "You've hit your limit · resets 3am"
     exit 1
 fi
-[ -n "$report" ] && echo "No findings." > "$report"
+[ -n "$report" ] && [ -z "${FAKE_NO_REPORT:-}" ] && echo "No findings." > "$report"
 # the end of a turn, as claude reports it
 echo '{"type": "result", "subtype": "success"}'
 """
@@ -591,10 +595,8 @@ def test_a_second_review_of_a_running_range_is_refused_and_touches_nothing(repo)
 
 
 def kill_the_script_alone(proc: subprocess.Popen) -> None:
-    """`uv run` and the Python under it, whose reviewers work on."""
-    under = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
-    for pid in (proc.pid, *map(int, under)):
-        os.kill(pid, signal.SIGKILL)
+    """Its reviewers work on."""
+    os.kill(proc.pid, signal.SIGKILL)
 
 
 def interrupt(proc: subprocess.Popen) -> None:
@@ -671,10 +673,12 @@ def test_the_tests_reviewers_checkout_holds_the_worktrees_installs_and_its_remov
     commit(repo, "web/package.json", "{}\n")
     commit(repo, "web/tests/test_two.js", "require('dep');\n")
 
-    done = run(repo, "--reviewers", "tests", FAKE_RUNS="readlink web/node_modules")
+    done = run(repo, "--reviewers", "tests", FAKE_RUNS="readlink web/node_modules; echo \"$PATH\"")
 
     assert done.returncode == 0, done.stderr
-    assert Path(f"{argv_file(repo)}.ran").read_text() == f"{dep.parent.parent.resolve()}\n", "no link, no reuse"
+    linked, path = Path(f"{argv_file(repo)}.ran").read_text().splitlines()
+    assert linked == str(dep.parent.parent.resolve()), "no link, no reuse"
+    assert path == command(repo, 0, ())["env"]["PATH"], "the suite runs on the caller's programs"
     assert not (review_dir(repo) / "checkout").exists()
     assert dep.read_text() == "module.exports = 2;\n"
 
@@ -755,13 +759,17 @@ def test_a_spec_given_as_a_slug_that_names_no_ticket_is_refused_before_any_revie
     assert not (review_dir(repo) / "prompts").exists(), "nothing was rendered, so nothing was started"
 
 
-def test_a_spec_given_as_a_file_is_read_as_the_file(repo):
+def test_a_spec_file_the_repos_standards_and_the_commits_reach_the_reviewers(repo):
     (repo.parent / "spec.md").write_text("# Spec: add a test\n")
+    commit(repo, "AGENTS.md", "How this repo is written.\n", "docs: how it is written\n\nThe reason it is.")
 
-    done = run(repo, "--reviewers", "read", "--spec", "../spec.md")
+    done = run(repo, "--spec", "../spec.md", "--reviewers", "read,tests")
 
     assert done.returncode == 0, done.stderr
-    assert f"`{repo.parent / 'spec.md'}`" in (review_dir(repo) / "prompts" / "read.md").read_text()
+    read, tests = ((review_dir(repo) / "prompts" / f"{name}.md").read_text() for name in ("read", "tests"))
+    assert f"`{repo.parent / 'spec.md'}`" in read
+    assert f"- {repo / 'AGENTS.md'}\n" in read
+    assert "The reason it is." in read and "docs: how it is written" in tests and "The reason it is." not in tests
     assert not (review_dir(repo) / "ticket.md").exists()
 
 
@@ -778,6 +786,16 @@ def test_a_reviewer_that_died_after_opening_its_report_is_named_and_the_other_on
     assert "--reviewers tests " in done.stderr.strip().splitlines()[-1]
 
 
+def test_a_reviewer_that_ended_without_a_report_fails_the_round_whatever_an_earlier_one_left(repo):
+    review_dir(repo).mkdir(parents=True)
+    (review_dir(repo) / "read.md").write_text("An earlier review's.\n")
+
+    done = run(repo, "--reviewers", "read", FAKE_NO_REPORT="1")
+
+    assert (done.returncode, done.stdout) == (1, "")
+    assert "the read reviewer left no report" in done.stderr
+
+
 # The fixed point
 
 
@@ -789,18 +807,23 @@ def short(repo: Path, ref: str) -> str:
     return git(repo, "rev-parse", "--short=7", ref).strip()
 
 
-def test_with_no_fixed_point_the_review_runs_since_the_last_review(repo):
+def test_with_no_fixed_point_the_review_runs_since_the_nearer_of_the_upstream_and_the_last_review(repo):
     git(repo, "checkout", "-q", "-b", "feature")
     commit(repo, "tests/test_two.py", "def test_two(): assert 2 * 2 == 4\n", "fix: a finding\n\nWorkflow-stage: review")
     reviewed = short(repo, "HEAD")
-    commit(repo, "tests/test_three.py", "def test_three(): assert 3 - 3 == 0\n")
+    commit(repo, "src/two.py", "TWO = 2\n")
+    git(repo, "branch", "pushed")
+    git(repo, "branch", "-q", "--set-upstream-to=pushed")
+    commit(repo, "src/three.py", "THREE = 3\n")
     (repo / "scratch").write_text("untracked\n")
 
-    done = bare(repo, "--effort", "low")
+    since_the_upstream = bare(repo)
+    git(repo, "branch", "-f", "pushed", "HEAD")  # which leaves no diff
+    since_the_review = bare(repo)
 
-    assert done.returncode == 0, done.stderr
-    assert reviewed_range(done) == f"{reviewed}..{short(repo, 'HEAD')}"
-    assert f"uncommitted changes in {repo} are not part of" in done.stderr
+    assert reviewed_range(since_the_upstream) == f"{short(repo, 'HEAD~1')}..{short(repo, 'HEAD')}"
+    assert reviewed_range(since_the_review) == f"{reviewed}..{short(repo, 'HEAD')}"
+    assert f"uncommitted changes in {repo} are not part of" in since_the_review.stderr
 
 
 def test_with_no_fixed_point_and_no_review_a_branch_is_reviewed_since_the_default_branch(repo):
@@ -841,7 +864,7 @@ def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_clau
     assert done.returncode == 0, done.stderr
     assert {name: (line["model"], line["effort"]) for name, line in logged(repo).items()} == \
         {"read": ("gemini-4-neon", "high"), "tests": ("opus", "medium")}
-    assert "review: read runs on gemini-4-neon, " in done.stderr
+    assert "review: read runs on gemini-4-neon, the default for review" in done.stderr
     answers = [json.loads(line)["decision"] for line in Path(f"{argv_file(repo)}.answers").read_text().splitlines()]
     assert answers == ["allow"] * 3 + ["deny"] * 2, "its report, a git read and a search; not the tree, nor another command"
     assert done.stdout.split() == [str(review_dir(repo) / name) for name in ("read.md", "tests.md")]

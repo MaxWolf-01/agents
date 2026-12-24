@@ -1,8 +1,5 @@
-#!/usr/bin/env -S uv run --script --quiet
-# /// script
-# requires-python = ">=3.11"
-# dependencies = []
-# ///
+#!/usr/bin/env python3
+# Not `uv run --script`, which puts the script's own environment first on the PATH every reviewer inherits.
 """One code review's mechanics: two unattended reviewers, each on the prompt
 composed from the templates in prompts/, each leaving a report the caller
 reads. `read` reads the diff, its correctness, the spec, the standards and
@@ -318,6 +315,8 @@ def render(review: Review, name: str, templates: Mapping[str, str], standards: l
               "RUNNERS": ", ".join(f"`{one}`" for one in runners), "MINUTES": review.args.minutes,
               "ID": REVIEWERS[name], "COMMITS": commits}
     for part in parts:
+        if part not in templates:
+            raise Refused(f"prompts/{part}.md, part of the {name} prompt, is not there")
         unknown = sorted(set(re.findall(r"{{([A-Z_]*)}}", templates[part])) - set(values))
         if unknown:
             raise Refused(f"prompts/{part}.md asks for {' '.join(f'{{{{{one}}}}}' for one in unknown)}, which this script does not substitute")
@@ -420,19 +419,19 @@ def say(line: str) -> None:
     print(f"review: {line}", file=sys.stderr, flush=True)
 
 
-def start(command: list, **how) -> subprocess.CompletedProcess:
+def call(command: list, **how) -> subprocess.CompletedProcess:
     """Runs a command to its end. It inherits the range's lock once this script holds it, as whatever it starts does."""
     return subprocess.run(command, close_fds=False, encoding="utf-8", errors="surrogateescape", **how)
 
 
-def asked(*question: str, stderr: int | None = None) -> str | None:
+def git(*question: str, stderr: int | None = None) -> str | None:
     """git's answer, or None where it exits with another status than 0."""
-    done = start(["git", *question], stdout=subprocess.PIPE, stderr=stderr)
+    done = call(["git", *question], stdout=subprocess.PIPE, stderr=stderr)
     return done.stdout.rstrip("\n") if done.returncode == 0 else None
 
 
-def git(*question: str, refusal: str) -> str:
-    answer = asked(*question)
+def git_or_refuse(*question: str, refusal: str) -> str:
+    answer = git(*question)
     if answer is None:
         raise Refused(refusal)
     return answer
@@ -440,17 +439,17 @@ def git(*question: str, refusal: str) -> str:
 
 def candidates() -> Iterable[Candidate]:
     """The last review, the upstream and the default branch's merge-base, those there are."""
-    default = asked("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD") or (
-        "main" if asked("rev-parse", "-q", "--verify", "main") else "master")
-    for commit in (asked("log", "--grep=^Workflow-stage: review$", "-1", "--format=%H", "HEAD"),
-                   asked("rev-parse", "-q", "--verify", "@{upstream}", stderr=subprocess.DEVNULL),
-                   asked("merge-base", "HEAD", default, stderr=subprocess.DEVNULL)):
-        if commit and (base := asked("merge-base", commit, "HEAD")):
-            yield Candidate(commit, int(asked("rev-list", "--count", f"{base}..HEAD")), asked("diff", "--quiet", base, "HEAD") is None)
+    default = git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD") or (
+        "main" if git("rev-parse", "-q", "--verify", "main") else "master")
+    for commit in (git("log", "--grep=^Workflow-stage: review$", "-1", "--format=%H", "HEAD"),
+                   git("rev-parse", "-q", "--verify", "@{upstream}", stderr=subprocess.DEVNULL),
+                   git("merge-base", "HEAD", default, stderr=subprocess.DEVNULL)):
+        if commit and (base := git("merge-base", commit, "HEAD")):
+            yield Candidate(commit, int(git("rev-list", "--count", f"{base}..HEAD")), git("diff", "--quiet", base, "HEAD") is None)
 
 
 def drop(checkout: Path) -> None:
-    done = start(["git", "worktree", "remove", "--force", checkout], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    done = call(["git", "worktree", "remove", "--force", checkout], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if done.returncode:
         shutil.rmtree(checkout, ignore_errors=True)
     say(dropped(checkout, done.stdout.strip() if done.returncode else "", not checkout.exists()))
@@ -460,7 +459,7 @@ def clear_left_checkouts(review: Review) -> None:
     """Removes what killed reviews left. A checkout of this run's own range is a killed run's, since this run holds that
     lock. One of another range is removed only while this run holds that range's lock too, so a review of it cannot start
     meanwhile. A range with no lock file is from a review older than the lock, which this run cannot tell alive from dead."""
-    for left in checkouts(asked("worktree", "list", "--porcelain"), review.dir.parent):
+    for left in checkouts(git("worktree", "list", "--porcelain"), review.dir.parent):
         if left == review.checkout:
             say(f"{left} was left by a review of {review.range} that is no longer running")
             drop(left)
@@ -491,7 +490,7 @@ def pinned(args: Args) -> tuple[Review, str]:
     # no file is read as a ticket's slug, once the repo it belongs to is known.
     spec = str(Path(args.spec).resolve()) if os.path.isfile(args.spec) else ""
     ticket = "" if spec else args.spec
-    root = asked("rev-parse", "--show-toplevel", stderr=subprocess.DEVNULL)
+    root = git("rev-parse", "--show-toplevel", stderr=subprocess.DEVNULL)
     if root is None:
         raise Refused("not in a git worktree")
     os.chdir(root)
@@ -500,26 +499,26 @@ def pinned(args: Args) -> tuple[Review, str]:
     context = ""
     if ticket:
         # Every read of a ticket file goes through the one command that parses one.
-        done = start([SKILLS / "tracker" / "tracker.py", "context", ticket], stdout=subprocess.PIPE)
+        done = call([SKILLS / "tracker" / "tracker.py", "context", ticket], stdout=subprocess.PIPE)
         if done.returncode:
             raise Refused(f"--spec takes a file or a ticket's slug; {ticket} is neither a file nor a ticket of this tracker")
         context = done.stdout.rstrip("\n") + "\n"
     fixed = args.fixed or nearest(candidates())
     if not args.fixed:
-        say(f"since {asked('rev-parse', '--short=7', fixed)}, the nearest of the last review, the upstream and the default branch")
-    git("rev-parse", "--verify", "-q", fixed, refusal=f"{fixed} does not resolve in {root}")
-    base = git("merge-base", fixed, "HEAD", refusal=f"{fixed} and HEAD have no merge-base")
+        say(f"since {git('rev-parse', '--short=7', fixed)}, the nearest of the last review, the upstream and the default branch")
+    git_or_refuse("rev-parse", "--verify", "-q", fixed, refusal=f"{fixed} does not resolve in {root}")
+    base = git_or_refuse("merge-base", fixed, "HEAD", refusal=f"{fixed} and HEAD have no merge-base")
     # Both ends pinned here, once: the reviewers read minutes later, and a session
     # that commits meanwhile would otherwise move HEAD under them, leaving a report
     # filed under a range it did not read.
-    head = asked("rev-parse", "HEAD")
-    span = "..".join(asked("rev-parse", "--short=7", end) for end in (base, head))
-    touched = asked("diff", "--name-only", base, head)
+    head = git("rev-parse", "HEAD")
+    span = "..".join(git("rev-parse", "--short=7", end) for end in (base, head))
+    touched = git("diff", "--name-only", base, head)
     if not touched:
         raise Refused(f"git diff {base} {head} is empty; nothing to review")
     # Untracked files as much as modified ones, since work that is all new files
     # would otherwise pass in silence.
-    if asked("status", "--porcelain"):
+    if git("status", "--porcelain"):
         say(f"uncommitted changes in {root} are not part of {span}")
 
     kinds = kinds_in(touched.split("\n"))
@@ -528,11 +527,11 @@ def pinned(args: Args) -> tuple[Review, str]:
         say(note)
     runs = {name: tests_run(args) if name == "tests" else Run(args.model, args.effort) for name in names}
     if "read" in runs and not (args.model and args.effort):
-        done = start([SKILLS / "pick-model" / "pick_model.py", *pick_asks(args)], stdout=subprocess.PIPE)
+        done = call([SKILLS / "pick-model" / "pick_model.py", *pick_asks(args)], stdout=subprocess.PIPE)
         runs["read"], why = read_run(args, done.returncode, done.stdout)
         say(f"read runs on {runs['read'].model}, {why}")
 
-    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", refusal=f"cannot find the git dir of {root}")
+    common = git_or_refuse("rev-parse", "--path-format=absolute", "--git-common-dir", refusal=f"cannot find the git dir of {root}")
     state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
     into = reviews_dir(state, common) / span
     return Review(args, Path(root), base, head, span, into, kinds, runs, ticket,
@@ -551,7 +550,7 @@ def write_prompts(review: Review) -> None:
         standards = [path.resolve(strict=True) for path in sources(review, name, repo_standards)]
         # Full messages for the reviewer that reads the diff: the author's
         # account of the work, as orientation over it.
-        commits = asked("log", *(["--oneline"] if name == "tests" else []), f"{review.base}..{review.head}")
+        commits = git("log", *(["--oneline"] if name == "tests" else []), f"{review.base}..{review.head}")
         review.prompt(name).write_text(render(review, name, parts, standards, commits), errors="surrogateescape")
         # The range is the same for the same branch state, and an earlier run's
         # report left in place would read as this run's.
@@ -560,9 +559,9 @@ def write_prompts(review: Review) -> None:
 
 def give_checkout(review: Review) -> None:
     print(f"+ git worktree add --detach {review.checkout} {review.head}", file=sys.stderr, flush=True)
-    git("worktree", "add", "--quiet", "--detach", str(review.checkout), review.head,
+    git_or_refuse("worktree", "add", "--quiet", "--detach", str(review.checkout), review.head,
         refusal=f"cannot give the Tests reviewer a checkout at {review.checkout}")
-    done = start([HERE / "link-installs", review.root, review.checkout], stdout=subprocess.PIPE)
+    done = call([HERE / "link-installs", review.root, review.checkout], stdout=subprocess.PIPE)
     for line in done.stdout.splitlines():
         say(f"linked {line}")
     if done.returncode:
