@@ -1,7 +1,7 @@
 """A Bash call still running after 30 s comes back as a `job`, moved by Claude Code's shell (dotfiles'
 bin/claude-shell/bash, set as CLAUDE_CODE_SHELL) after every permission check has judged the call as written.
-Full-path checks: a real `claude -p` on this checkout's mx plugin and the env of the user settings, with the shell
-beside the `job` on PATH. They need that `job` to have `call`, a logged-in claude, and a few minutes each."""
+Full-path checks: a real `claude -p` on this checkout's mx plugin and the env of the user settings.
+They need that shell, a logged-in claude, and a few minutes each."""
 
 import json
 import os
@@ -12,7 +12,7 @@ import pytest
 from plugin_session_checks import bash_results, claude_p, claude_shell, job_directory, logged_job, unspawned
 
 pytestmark = [pytest.mark.full_path,
-              pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")]
+              pytest.mark.skipif(not claude_shell(), reason="needs the dotfiles' bin/claude-shell")]
 
 
 @pytest.fixture

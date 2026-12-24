@@ -65,7 +65,7 @@ isolated=
 [ "$(sed -n '2,/^---$/s/^isolated: *//p' "$HOME/HOST.md" 2> /dev/null | head -1)" != true ] || isolated=1
 effort=${DISPATCH_EFFORT:-}
 cpu_weight=100
-job_url=https://raw.githubusercontent.com/MaxWolf-01/dotfiles/master/bin/job
+job_url=https://raw.githubusercontent.com/MaxWolf-01/agents/master/mx/bin/job
 
 # Echoes a command that changes something before running it, so a step can be redone by hand.
 run() { echo "+ $*" >&2; "$@"; }

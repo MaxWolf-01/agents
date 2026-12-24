@@ -225,7 +225,7 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
 
 from plugin_session_checks import Session, claude_shell, job_directory, notice_in  # noqa: E402
 
-needs_job = pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")
+needs_job = pytest.mark.skipif(not claude_shell(), reason="needs the dotfiles' bin/claude-shell")
 
 
 def real(tmp_path: Path, **env: str) -> dict:

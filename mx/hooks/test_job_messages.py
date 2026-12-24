@@ -12,7 +12,7 @@ from plugin_session_checks import Session, claude_shell, job_directory, logged_j
 
 
 pytestmark = [pytest.mark.full_path,
-              pytest.mark.skipif(not claude_shell(), reason="needs a `job` on PATH with call, and the shell beside it")]
+              pytest.mark.skipif(not claude_shell(), reason="needs the dotfiles' bin/claude-shell")]
 
 
 def results(lines: list[str]) -> list[str]:
