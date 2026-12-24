@@ -35,7 +35,10 @@ def launch(ask: Ask) -> Launch:
     env: dict[str, str | None] = {}
     cwd = None
     if ways != ["permissions"]:
-        own_directory(ask) if "bare" in ask else gated_directory(ask)
+        if "bare" in ask:
+            own_directory(ask)
+        else:
+            flags += ["--settings", json.dumps(gated_directory(ask))]
         flags += ["--agent", "run", "--disable-slash-commands"]
         env, cwd = {"HOME": str(ask.scratch / "home")}, ask.scratch / "work"
     return Launch(["agy", *flags, "--input-format", "stream-json", "--output-format", "stream-json"], env, cwd,
@@ -57,8 +60,11 @@ def own_directory(ask: Ask, prompt: str = "", tools: str = "") -> None:
         f"---\nname: run\ndescription: One run.\nexcludeDefaultComponents: true\ntools: [{tools}]\n---\n{prompt or ask.get('system-prompt')}\n")
 
 
-def gated_directory(ask: Ask) -> None:
-    """agy goes on without a hook that crashes or times out, so the hook's own command answers for a gate that gave no
+def gated_directory(ask: Ask) -> dict:
+    """The settings the run needs beside its directory: agy asks about a write under a hidden directory outside /tmp, and
+    a hook's allow does not lift that (https://github.com/google-antigravity/antigravity-cli/issues/2338), so a rule does.
+    It stands in for the user's allow rules, while their ask and deny rules hold.
+    agy goes on without a hook that crashes or times out, so the hook's own command answers for a gate that gave no
     answer."""
     writes = Path(ask.get("writes"))
     if not writes.is_dir():
@@ -81,6 +87,7 @@ Give one command per call, with no pipe, chain, redirection or `cd`. Each runs i
     config.mkdir()
     (config / "hooks.json").write_text(json.dumps({"gate": {"PreToolUse": [
         {"matcher": "*", "hooks": [{"type": "command", "timeout": 30, "command": f"{gate} || echo {failed}"}]}]}}))
+    return {"permissions": {"allow": [f"write_file({writes})"]}}
 
 
 # ---- what it printed ----------------------------------------------------------

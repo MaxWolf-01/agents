@@ -165,7 +165,7 @@ else
         "$(date -u +%FT%TZ)" >> "$DISPATCH_WORKLOG"
 fi
 
-# `dispatch-ctl stop` sends TERM to this process group: the worker dies with it and returns, then
+# `dispatch-ctl stop` sends TERM to this process group: model-runs ends the worker and returns, then
 # this runs, and the loop below ends the run instead of retrying it. The status line says
 # `exit=stopped` and carries the session id, which is what a later resume needs. INT is the same
 # event typed by hand by someone attached to the pane; untrapped it would kill this script before
