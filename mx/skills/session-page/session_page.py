@@ -1993,10 +1993,13 @@ def column(rows: tuple[Row, ...], session: Session) -> str:
     </section>"""
     numbered = [n for n, r in enumerate(rows) if isinstance(r.turn, Turn)]
     between = range(numbered[0], numbered[-1]) if numbered else range(0)
-    # each run of short chats between two numbered turns, and every other row as a run of its own
-    runs = [[r for _, r in run] for _, run in itertools.groupby(
-        enumerate(rows), lambda at: "short chats" if at[0] in between and short_chat(at[1]) else at[0])]
-    groups = "".join(folded_chats(run) if len(run) > 1 else chat_group(run[0]) if isinstance(run[0].turn, Chat) else record(run[0]) for run in runs)
+    groups, short = "", []  # `short`: the short chats met since the last other row
+    for n, r in enumerate(rows):
+        if n in between and short_chat(r):
+            short.append(r)
+            continue
+        groups += folded_chats(short) + (chat_group(r) if isinstance(r.turn, Chat) else record(r))
+        short = []
     later = "".join(timeline_end(session, "next", s) for s in session.following)
     earlier = timeline_end(session, "previous", session.previous) if session.previous else ""
     return f"""
@@ -2025,6 +2028,9 @@ def short_chat(r: Row) -> bool:
 
 
 def folded_chats(rows: list[Row]) -> str:
+    """Short chats that follow each other, in one row that counts them; one alone is its own row."""
+    if len(rows) < 2:
+        return "".join(map(chat_group, rows))
     return f"""
     <details class="chats"><summary class="group chat"><span class="turn-ref"></span><span class="tl"><span class="hl">{len(rows)} short chat replies</span></span></summary>{"".join(map(chat_group, rows))}
     </details>"""

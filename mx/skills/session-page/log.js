@@ -21,7 +21,8 @@
   const POLL = 2000  // ms between two loads of the turn under way's calls
   const IDLE = 10000  // ms between two loads while no turn is under way, which nothing else tells the page has begun
   // How long the now line's model may trail the turn: past STANDS after the first step it did not see, its line is an
-  // old one. Past QUIET with no step, or LONGEST with one still running, the turn may be over with no hook to say so.
+  // old one. Past QUIET with no step, or LONGEST with one still running, the turn may be over with no hook to say so,
+  // or the agent be writing one long thing.
   const STANDS = 2 * 60e3, QUIET = 3 * 60e3, LONGEST = 10 * 60e3
   const WORDS = 12  // the now line's longest
 
@@ -207,8 +208,12 @@
     steps.forEach((s) => (tally[s.kind] = (tally[s.kind] || 0) + 1))
     return Object.entries(tally).map(([k, n]) => `<span data-tip="${n} ${NAMES[k][+(n !== 1)]}">${icon(k)}${n}</span>`).join("")
   }
+  // A call whose result never came is over once a batch begun after it came back whole. One failed call of a batch
+  // comes back ahead of the others, so it says nothing of them.
+  const isRunning = (s, steps) => !s.done && s.kind !== "thinking" && s.kind !== "said"
+    && !steps.some((t) => t.done && !t.failed && Date.parse(t.at) > Date.parse(s.at))
   const stretch = ({ said, steps }) => {
-    const all = steps.map(([s]) => s), first = all[0], key = first ? `stretch ${keyOf(first, steps[0][1])}` : "stretch", waits = all.find((s) => !s.done && s.kind !== "thinking")
+    const all = steps.map(([s]) => s), first = all[0], key = first ? `stretch ${keyOf(first, steps[0][1])}` : "stretch", waits = all.find((s) => isRunning(s, all))
     const ends = all.map((s) => s.done || s.at).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1)
     const name = said.length ? said.at(-1).subject : gistOf(first)
     const whole = said.filter((s) => s.output.trim() !== name)
@@ -254,7 +259,7 @@
   // and what came back; a thought, its whole text
   function show(el) {
     const isStep = el.matches(".step"), open = isOpenLine(el.dataset.line, isStep)
-    if (el.classList.toggle("open", open) && !isStep) return
+    el.classList.toggle("open", open)
     if (!isStep || shownSteps[+el.dataset.n].kind === "thinking") return
     if (!open) return el.querySelector(".detail")?.remove()
     if (!el.querySelector(".detail")) el.insertAdjacentHTML("beforeend", `<div class="detail">${detail(shownSteps[+el.dataset.n], +el.dataset.n)}</div>`)
@@ -326,11 +331,11 @@
     return `${s.verb[0].toUpperCase()}${s.verb.slice(1)} ${subject}`
   }
   function nowSays(live, now) {
-    const steps = live.steps.filter((s) => s.kind !== "said"), last = steps.at(-1), running = steps.findLast((s) => !s.done && s.kind !== "thinking")
+    const steps = live.steps.filter((s) => s.kind !== "said"), last = steps.at(-1), running = steps.findLast((s) => isRunning(s, steps))
     const events = [...(live.heard || []).map((h) => h.at), ...live.steps.flatMap((s) => [s.at, s.done])].filter(Boolean).map((at) => Date.parse(at))
     const quiet = events.length ? now - Math.max(...events) : 0, minutes = `${Math.floor(quiet / 60e3)}m`
     if (running && quiet > LONGEST) return `Running for ${minutes}: ${gistOf(running)}`
-    if (!running && quiet > QUIET) return `Nothing for ${minutes}${last ? `, last: ${gistOf(last)}` : ""}`
+    if (!running && quiet > QUIET) return `No new step for ${minutes}${last ? `, last: ${gistOf(last)}` : ""}`
     if (live.now) {
       const unseen = steps.find((s) => Date.parse(s.at) > Date.parse(live.now.asked))
       if (!unseen || now - Date.parse(unseen.at) < STANDS) return live.now.line
@@ -381,7 +386,7 @@
     panel.classList.add("open")
   }
   toggleButton.addEventListener("click", () => toggle())
-  nowRow?.addEventListener("click", () => { toLive = true; isOpen() ? draw() : toggle(true) })
+  nowRow?.addEventListener("click", () => { toLive = !!window.liveCalls; isOpen() ? draw() : toggle(true) })
   poll()
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll() })
   document.addEventListener("keydown", (e) => {

@@ -10,7 +10,10 @@ and the turn's steps so far, never the agent's own account of them, and its line
 It is written only into the turn it was asked about, and only while nobody has said anything since: `heard` is what
 tells one turn from the next. How long a line then stands is the page's to say (log.js), as is what stands in its
 place where none came. Why a call gave no line is a line of `session_log.LOG`; what each cost is `model-runs report
---site now-line`."""
+--site now-line`.
+
+Claude Code withholds an account token from its hooks, so a session started on one gets no line from the model: its log
+says "Not logged in", and the page says the newest step."""
 
 import sys
 from datetime import UTC, datetime

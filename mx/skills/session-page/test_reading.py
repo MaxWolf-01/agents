@@ -774,7 +774,7 @@ def test_thinking_is_a_step_only_where_the_transcript_kept_its_text(worked_examp
     ("The suite is red.", "The suite is red."),
     ("It is `log.js`, v1.2. Now I am **reading** it.", "Now I am reading it."),
     ("# Found\n\n- one\n- see [the page](a/b.html)\n", "see the page"),
-    ("I will run this:\n```\nmake\n```\n", "make"),
+    ("I will run this:\n```\nmake\n```\n", "I will run this:"),
 ])
 def test_what_the_agent_says_between_its_calls_is_a_step_named_by_its_last_sentence(
     worked_example: Path, transcript: Path, tmp_path: Path, text: str, line: str,

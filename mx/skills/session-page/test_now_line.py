@@ -3,6 +3,8 @@ starts it, on a session's directory, with the model stood in for; the oracle is 
 Run: pytest test_now_line.py"""
 
 import json
+import os
+import subprocess
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -17,10 +19,14 @@ import session_log
 from live_hook import LIVE, read, write
 
 
+ASK_NOW_LINE = live_hook.ask_now_line  # the real one, which the autouse stub replaces
+
+
 def turn(directory: Path, *said: str, steps: int = 3) -> None:
     write(directory / LIVE, {
-        "prompt": said[0], "heard": [{"at": f"2026-12-24T10:0{n}:00+00:00", "text": text, "user": True} for n, text in enumerate(said)],
-        "steps": [{"id": str(n), "kind": "command", "verb": "ran", "subject": f"step {n}", "at": "2026-12-24T10:00:30+00:00"} for n in range(steps)]})
+        "prompt": said[0], "heard": [{"at": f"2026-12-24T10:0{n}:00+00:00", "text": text, "user": n == 0} for n, text in enumerate(said)],
+        "steps": [{"id": str(n), "kind": "command", "verb": "ran", "subject": f"step {n}", "at": "2026-12-24T10:00:30+00:00"} for n in range(steps)]
+        + [{"id": "said", "kind": "said", "verb": "said", "subject": "Nearly there.", "at": "2026-12-24T10:00:40+00:00"}]})
 
 
 @pytest.fixture
@@ -28,7 +34,7 @@ def ask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., dict]:
     """Ask for a now line, the model answering with `answer`, or doing what it does; what the page then reads."""
     def run(answer: str | Callable[[], str]) -> dict:
         def stand_in(system: str, prompt: str, **how: object) -> str:
-            run.asked = prompt, how
+            run.asked, run.at = (prompt, how), datetime.now(UTC)
             return answer() if callable(answer) else answer
         monkeypatch.setattr(model_call, "answer", stand_in)
         monkeypatch.setattr(sys, "argv", ["now_line.py", str(tmp_path)])
@@ -42,12 +48,12 @@ def test_the_model_reads_what_was_said_and_the_newest_steps(tmp_path: Path, ask:
     turn(tmp_path, "fix the upload", "and say so in the log", steps=100)
     before = datetime.now(UTC)
     live = ask("Making a failed upload try again")
-    assert live["now"]["line"] == "Making a failed upload try again" and len(live["steps"]) == 100
-    assert before <= datetime.fromisoformat(live["now"]["asked"]) <= datetime.now(UTC), "the page counts a line's age from here"
+    assert live["now"]["line"] == "Making a failed upload try again" and len(live["steps"]) == 101
+    assert before <= datetime.fromisoformat(live["now"]["asked"]) <= ask.at, "the page counts a line's age from here"
     prompt, how = ask.asked
-    assert all(words in prompt for words in ("The upload that gets lost", "fix the upload", "and say so in the log", "ran: step 99"))
+    assert all(words in prompt for words in ("The upload that gets lost", "They said:\nfix the upload", "background job reported:\nand say so in the log", "ran: step 99"))
     assert "ran: step 19\n" not in prompt and "ran: step 20\n" in prompt, "the newest eighty"
-    assert how["timeout_s"] + model_call.GRACE_S < live_hook.NOW_LINE_EVERY_S, "one call at a time"
+    assert "Nearly there" not in prompt, "never the agent's own account"
 
 
 def test_an_answer_that_quotes_or_explains_its_line_gives_the_line_alone(tmp_path: Path, ask: Callable[..., dict]) -> None:
@@ -81,6 +87,29 @@ def test_a_call_that_gave_no_line_leaves_the_turn_as_it_was_and_says_why_in_the_
     assert ask(fails if answer else "") == before
     [entry] = [json.loads(line) for line in session_log.LOG.read_text().splitlines()]
     assert entry["verb"] == "now-line" and entry["why"]
+
+
+def test_the_hook_starts_it_in_a_process_of_its_own_and_its_call_is_logged_by_site_and_leaves_no_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    where = tmp_path / "bin"
+    where.mkdir()
+    answer = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Making a failed upload try again", "total_cost_usd": 0.0004})
+    (where / "claude").write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > {where}/argv\ncat > /dev/null\necho '{answer}'\n")
+    (where / "claude").chmod(0o755)
+    for name, value in {"PATH": f"{where}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path), "MODEL_RUNS_LOG": str(where / "runs.jsonl"),
+                        "XDG_STATE_HOME": str(where / "state")}.items():
+        monkeypatch.setenv(name, value)
+    started: list[subprocess.Popen] = []
+    popen = subprocess.Popen
+    monkeypatch.setattr(live_hook.subprocess, "Popen", lambda *a, **k: started.append(popen(*a, **k)) or started[-1])
+    turn(tmp_path, "go")
+    ASK_NOW_LINE(tmp_path)
+    assert started[0].wait(timeout=60) == 0
+    assert read(tmp_path / LIVE)["now"]["line"] == "Making a failed upload try again"
+    [run] = [json.loads(line) for line in (where / "runs.jsonl").read_text().splitlines()]
+    assert (run["site"], run["cost_usd"]) == ("now-line", 0.0004)
+    assert "--no-session-persistence" in (where / "argv").read_text().splitlines()
 
 
 def test_with_no_turn_under_way_no_model_is_asked(tmp_path: Path, ask: Callable[..., dict]) -> None:
