@@ -366,7 +366,7 @@ def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cach
     and give it the budget Claude Code gives a SessionEnd hook."""
     hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
             "transcript_path": "", "hook_event_name": "SessionEnd"}
-    env = {**os.environ, "HOME": str(worked_example.parent / "home"), "UV_CACHE_DIR": str(cache),
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "HOME": str(worked_example.parent / "home"), "UV_CACHE_DIR": str(cache),
            "PATH": f"{stale_index(worked_example.parent)}:{os.environ['PATH']}",
            **{name: proxy for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]}}
     for name in ["UV_OFFLINE", "NO_PROXY", "no_proxy"]:

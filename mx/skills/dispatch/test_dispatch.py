@@ -305,9 +305,10 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
     (bin_dir / "claude").write_text(FAKE_CLAUDE.replace("CALLS", str(bin_dir / "claude.calls")))
     (bin_dir / "claude").chmod(0o755)
     # The commit hook dispatch installs runs whichever `tracker` is on PATH and passes where there is
-    # none, so every host runs the checks against this repo's own.
-    (bin_dir / "tracker").write_text(f'#!/bin/sh\nexec "{SKILL.parent / "tracker" / "tracker.py"}" "$@"\n')
-    (bin_dir / "tracker").chmod(0o755)
+    # none, so every host runs the checks against this repo's own. Written once: a write fails while a worker starts it.
+    if not (bin_dir / "tracker").exists():
+        (bin_dir / "tracker").write_text(f'#!/bin/sh\nexec "{SKILL.parent / "tracker" / "tracker.py"}" "$@"\n')
+        (bin_dir / "tracker").chmod(0o755)
     # A board that draws nothing and keeps what it was asked to draw (`boards`), since no check reads
     # the page, unless the check put the real one there (`on_github`).
     if not (bin_dir / "board").exists():
