@@ -482,7 +482,7 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
         environ["DISPATCH_PERMISSION_MODE"] = "skip"
         (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
     environ.pop("TMUX", None)  # the server of the pane pytest runs in, where the runner would signal its start
-    environ["TMUX_TMPDIR"] = str(tmp_path)  # a worker's own may be one the namespace the checks run in lacks
+    environ["TMUX_TMPDIR"] = str(tmp_path)  # with none, the runner leaves its directory in the host's /tmp
     if "DISPATCH_PLUGIN_DIR" not in env:
         environ["DISPATCH_PLUGIN_DIR"] = str(mx(tmp_path))
     for key, value in env.items():
