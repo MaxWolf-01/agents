@@ -32,6 +32,7 @@ way's show there too as they come in, from the live hook's file (`LIVE`).
 Run as a command, it prints where a session's directory is, and where its next record goes.
 """
 
+import base64
 import bisect
 import html
 import itertools
@@ -118,6 +119,14 @@ ARTEFACT = "data-artefact"
 
 HERE = Path(__file__).resolve().parent
 TOKENS = HERE.parent / "show" / "house-style" / "tokens.css"
+FONTS = HERE.parent / "show" / "fonts"
+# Each face the page is set in: its family, style, weights and file. Both Newsreaders are variable.
+FACES = (
+    ("Newsreader", "normal", "200 800", "newsreader-latin-opsz-normal.woff2"),
+    ("Newsreader", "italic", "200 800", "newsreader-latin-opsz-italic.woff2"),
+    ("IBM Plex Mono", "normal", "400", "ibm-plex-mono-latin-400-normal.woff2"),
+    ("IBM Plex Mono", "normal", "500", "ibm-plex-mono-latin-500-normal.woff2"),
+)
 
 
 NOTES = "notes"  # in a session's directory, the agent's notes for each turn, which the narrator writes its record from
@@ -1786,6 +1795,14 @@ def when(t: Turn | Chat) -> str:
 # ---- the page, as HTML ------------------------------------------------------
 
 
+def faces() -> str:
+    """The page's fonts, held in the page: a stylesheet or font asked for elsewhere holds back or redraws the page as it comes."""
+    return "".join(
+        f'@font-face {{ font-family: "{family}"; font-style: {style}; font-weight: {weight}; '
+        f'src: url(data:font/woff2;base64,{base64.b64encode((FONTS / file).read_bytes()).decode()}) format("woff2"); }}\n'
+        for family, style, weight, file in FACES)
+
+
 def assemble(v: View, now: datetime) -> str:
     session = v.session
     body = "".join(chat_row(r) if isinstance(r.turn, Chat) else turn_section(r, session.settled) for r in v.rows)
@@ -1802,10 +1819,7 @@ def assemble(v: View, now: datetime) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(strip_tags(title))} · session page</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<style>{TOKENS.read_text()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}</style>
+<style>{faces()}{TOKENS.read_text()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}</style>
 <script>{THEME}</script>
 </head>
 <body>

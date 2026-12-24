@@ -13,8 +13,8 @@ catches it too, is checked with a handler of the test's own), and the Properties
 agent/tickets/session-page-keeps-your-place.md, P1 to P8, read off the DOM and the panes' scroll
 positions. P1 to P3 hold only across a reload, so that probe reloads a page whose file changed in
 between, a turn added. test_session_page.py checks which artefacts each turn lists; this
-checks what the reader sees of them and what the keys do. The page's remote fonts are answered
-from copies kept on this machine (show/page_cache.py), so a run after the first touches no network.
+checks what the reader sees of them and what the keys do. The highlighter the page loads is answered
+from a copy kept on this machine (show/page_cache.py), so a run after the first touches no network.
 """
 
 import base64
@@ -32,7 +32,7 @@ import pytest
 
 from session_checks import SESSION, with_write
 from live_hook import LIVE, PREFIX
-from session_page import PAGE, chat_path, chat_record, read_session, render_session, write_page
+from session_page import PAGE, QUESTIONS, chat_path, chat_record, read_session, render_session, write_page
 
 # Every check here starts a browser.
 pytestmark = pytest.mark.full_path
@@ -50,7 +50,7 @@ ARTEFACTS = (
 WIDTHS = (2400, 1920, 1240, 900, 530)
 
 PROBE = r"""
-import json, os, shutil, sys
+import json, os, re, shutil, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from page_cache import copy_of, default_root, serve
@@ -738,6 +738,21 @@ with sync_playwright() as pw:
         page.evaluate(f"{box}.scrollTop = 120")
         out["answered"] = page.evaluate(BLOCKS)
         out["scrolled"].append(page.evaluate(f"{box}.scrollTop"))
+    elif scenario == "unanswered":
+        # every request that leaves this machine is caught and never answered
+        page = browser.new_context(viewport={"width": args["width"], "height": 800}, reduced_motion="reduce").new_page()
+        page.route(re.compile("^https?:"), lambda route: None)
+        page.goto(page_url, wait_until="commit")
+        page.wait_for_function("document.readyState === 'complete'", timeout=60000)
+        out["tasks"] = page.is_visible("#" + args["tasks"])
+        if not page.is_visible("#artefacts"):  # a phone shows the timeline with the turns
+            page.click("#view-toggle")
+        out["timeline"] = page.locator("#artefacts .group").count()
+        page.keyboard.press("l")
+        page.wait_for_selector("#log .stretch", timeout=60000)
+        out["faces"] = page.evaluate('''async (faces) => {
+            const got = await Promise.all(faces.map((f) => document.fonts.load(f)))
+            return got.map((g) => g.map((f) => [f.style, f.weight, f.status])) }''', args["faces"])
     elif scenario == "log_image":
         # an image a step's result held: what is loaded of it before its step opens, how it shows, and what a click on it opens
         context, page = open_page(args["width"], 800)
@@ -1538,6 +1553,20 @@ def png(width: int, height: int) -> bytes:
     rows = (b"\0" + bytes([170, 90, 60]) * width) * height
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("width", [1280, WIDTHS[-1]])
+def test_the_page_is_whole_with_every_outside_request_unanswered(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path, width: int) -> None:
+    """The tasks and the timeline are there, the log opens, and the page's own faces are loaded, the italic a drawn one."""
+    page, _ = rendered
+    write_page(read_session(page.parent, worked(transcript, tmp_path / "t.jsonl")), datetime.now())
+    seen = probe(page, "unanswered", width=width, tasks=QUESTIONS,
+                 faces=["400 17px Newsreader", "600 17px Newsreader", "italic 400 17px Newsreader", "400 12px IBM Plex Mono", "500 12px IBM Plex Mono"])
+    assert seen["tasks"] and seen["timeline"] == 4
+    serif, mono = "200 800", ("400", "500")
+    assert seen["faces"] == [[["normal", serif, "loaded"]], [["normal", serif, "loaded"]], [["italic", serif, "loaded"]],
+                             *([["normal", weight, "loaded"]] for weight in mono)]
 
 
 @pytest.mark.starts_process
