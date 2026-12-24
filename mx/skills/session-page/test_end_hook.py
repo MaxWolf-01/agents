@@ -15,6 +15,7 @@ and are committed as it ends, read off git's own record of the commit and of `gi
 import io
 import json
 import os
+import select
 import shutil
 import socket
 import subprocess
@@ -62,14 +63,14 @@ def agent(worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def end(worked_example: Path, monkeypatch: pytest.MonkeyPatch, attended: Path,
         awaited: Callable[..., None]) -> Callable[[], list[dict]]:
     """End the session the way Claude Code does, and hand back the log's lines once the detached
-    commit has ended. A commit still running after ten seconds fails the check."""
+    commit has ended."""
 
     def call() -> list[dict]:
         hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
                 "transcript_path": "", "hook_event_name": "SessionEnd"}
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
         end_hook.main()
-        awaited(f"{end_hook.__file__} commit", within=10)
+        awaited(f"{end_hook.__file__} commit")
         return [json.loads(line) for line in attended.read_text().splitlines()]
 
     return call
@@ -347,23 +348,15 @@ def test_a_fork_that_ends_before_its_first_record_commits_nothing(
 
 @pytest.fixture
 def unanswered() -> Iterator[str]:
-    """A proxy that takes every connection and never answers, as a captive portal can."""
+    """A proxy that takes every connection and never answers, as a captive portal can. A connection made to it fails
+    the check: a hook that asks, gives up and carries on has waited too."""
     with socket.create_server(("127.0.0.1", 0), backlog=64) as server:
         yield f"http://127.0.0.1:{server.getsockname()[1]}"
-
-
-@pytest.fixture
-def unreachable() -> Iterator[str]:
-    """A proxy whose port refuses every connection, as no network does: bound, so no other process
-    takes it, and never listening."""
-    with socket.socket() as bound:
-        bound.bind(("127.0.0.1", 0))
-        yield f"http://127.0.0.1:{bound.getsockname()[1]}"
+        assert not select.select([server], [], [], 0)[0], "the network was asked"
 
 
 def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cache: Path) -> subprocess.CompletedProcess:
-    """Run the hook by its shebang, as `hooks.json` names it, with every request going to `proxy`,
-    and give it the budget Claude Code gives a SessionEnd hook."""
+    """Run the hook by its shebang, as `hooks.json` names it, with every request going to `proxy`, until it exits."""
     hook = {"session_id": worked_example.name, "cwd": str(project_of(worked_example)), "reason": "prompt_input_exit",
             "transcript_path": "", "hook_event_name": "SessionEnd"}
     env = {**os.environ, "HOME": str(worked_example.parent / "home"), "UV_CACHE_DIR": str(cache),
@@ -372,9 +365,9 @@ def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cach
     for name in ["UV_OFFLINE", "NO_PROXY", "no_proxy"]:
         env.pop(name, None)
     try:
-        return subprocess.run([str(hook_script)], input=json.dumps(hook), env=env, capture_output=True, text=True, timeout=1.5)
+        return subprocess.run([str(hook_script)], input=json.dumps(hook), env=env, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:
-        pytest.fail("the hook ran past the 1.5 s Claude Code gives it, and would be cancelled")
+        pytest.fail("the hook had not exited after 60 s")
 
 
 def stale_index(where: Path) -> Path:
@@ -410,26 +403,40 @@ def emptied(script: Path, cache: Path) -> None:
                    env=env, check=True, capture_output=True)
 
 
+@pytest.fixture
+def let_commit(agent: Path) -> Iterator[Callable[[], None]]:
+    """Holds every commit in the agent repo at its pre-commit hook until called."""
+    gate = agent / ".git" / "gate"
+    os.mkfifo(gate)
+    hook = agent / ".git" / "hooks" / "pre-commit"
+    hook.write_text(f"#!/bin/sh\nread -r _ <'{gate}'\n")
+    hook.chmod(0o755)
+    opened = os.open(gate, os.O_RDWR)  # both ends, so opening it waits for no reader
+    yield lambda: os.write(opened, b"\n")
+    os.close(opened)
+
+
 @pytest.mark.full_path
 @pytest.mark.parametrize("environment", ["new", "emptied"])
-@pytest.mark.parametrize("network", ["unreachable", "unanswered"])
-def test_a_session_that_ends_without_the_network_starts_its_commit_in_the_budget(
-        agent: Path, worked_example: Path, tmp_path: Path, request: pytest.FixtureRequest, environment: str, network: str,
-        awaited: Callable[..., None]) -> None:
+def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_commit(
+        agent: Path, worked_example: Path, tmp_path: Path, unanswered: str, environment: str,
+        let_commit: Callable[[], None], awaited: Callable[..., None]) -> None:
     cache = Path(subprocess.run(["uv", "cache", "dir"], check=True, capture_output=True, text=True).stdout.strip())
     script = own_copy(tmp_path)
     if environment == "emptied":
         emptied(script, cache)
-    ran = run_as_claude_code(script, worked_example, request.getfixturevalue(network), cache)
+    ran = run_as_claude_code(script, worked_example, unanswered, cache)
     assert ran.returncode == 0, ran.stderr
     log = worked_example.parent / "home" / "logs" / "session-page" / "log.jsonl"
     assert {"session_id": worked_example.name, "why": "commit started"}.items() <= next(
         entry for entry in map(json.loads, log.read_text().splitlines()) if "why" in entry).items()
+    let_commit()
     awaited("end_hook.py commit")
+    assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in RECORDS]
 
 
 @pytest.mark.full_path
-def test_a_hook_whose_dependencies_are_not_cached_says_so_at_once(
+def test_a_hook_whose_dependencies_are_not_cached_says_so_without_asking_the_network(
         worked_example: Path, tmp_path: Path, unanswered: str) -> None:
     ran = run_as_claude_code(own_copy(tmp_path), worked_example, unanswered, tmp_path / "empty-cache")
     assert ran.returncode != 0
