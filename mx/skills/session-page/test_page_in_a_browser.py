@@ -53,7 +53,7 @@ PROBE = r"""
 import json, os, shutil, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from page_cache import default_root, serve
+from page_cache import copy_of, default_root, serve
 
 scenario, page_url, args = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 BOX = "(el) => { const r = el.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right} }"
@@ -100,6 +100,13 @@ with sync_playwright() as pw:
         page.mouse.move((box["left"] + box["right"]) / 2, (box["top"] + box["bottom"]) / 2)
         page.mouse.wheel(0, dy)
         settle(page)
+
+    # the address of a page served from this machine; the cache keeps it by its port, which an earlier run may have had
+    def fresh(port, tab):
+        base = f"http://127.0.0.1:{port}/"
+        for name in (tab, Path(page_url).name):
+            copy_of(default_root(), base + name).unlink(missing_ok=True)
+        return base + tab
 
     out = {}
     if scenario == "keys":
@@ -518,7 +525,7 @@ with sync_playwright() as pw:
                   picked: r ? [...r.querySelectorAll(".pill.on")].map((p) => p.dataset.pick) : [], seen: !!r?.querySelector(".seen-btn.on"),
                   card: c ? c.id : null, staged: c && !c.querySelector(".staged").hidden ? c.querySelector(".staged").textContent : null} })()'''
         try:
-            context, page = open_page(1280, 900, f"http://127.0.0.1:{server.server_address[1]}/{args['tab']}")
+            context, page = open_page(1280, 900, fresh(server.server_address[1], args["tab"]))
             # the frame's script runs as it parses; its load waits on fonts, which the page cache answers for the tab alone
             page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('open-questions')", timeout=10000)
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
@@ -586,6 +593,42 @@ with sync_playwright() as pw:
                 out["emptied"] = inner.evaluate(SHOWN)
         finally:
             server.shutdown()
+    elif scenario == "earlier":
+        import http.server, threading
+        handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=args["root"], **k)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            context, page = open_page(args["width"], 900, fresh(server.server_address[1], args["tab"]))
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('earlier')", timeout=10000)
+            inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
+            page.wait_for_function("window.restaged", timeout=10000)
+            LIST = '''(() => { const l = document.getElementById("earlier"), r = l.getBoundingClientRect(), o = document.getElementById("earlier-open")
+              return {open: !l.hidden, at: l.querySelector("li.at")?.dataset.id ?? null, focus: document.activeElement.dataset.id ?? document.activeElement.id,
+                      expanded: o.getAttribute("aria-expanded"), inside: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+                      sideways: l.scrollWidth > l.clientWidth} })()'''
+            inner.evaluate("addEventListener('click', (e) => { const a = e.target.closest('a.earlier-line'); if (a) { e.preventDefault(); window.went = a.href } })")
+            inner.focus("#open-questions")
+            out["steps"] = []
+            for step in args["steps"]:
+                inner.click(step[6:]) if step.startswith("click:") else page.keyboard.press(step)
+                out["steps"].append(inner.evaluate(LIST))
+                if step in args["copying"]:
+                    inner.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')", timeout=5000)
+                    out.setdefault("copied", []).append(inner.evaluate("navigator.clipboard.readText()"))
+                    inner.evaluate("navigator.clipboard.writeText('')")
+            out["went"] = inner.evaluate("window.went")
+            page.wait_for_function("(n) => window.saved.at(-1)?.earlier.length === n", arg=args["uses"], timeout=10000)
+            out["saved"] = page.evaluate("window.saved.at(-1)")
+            # a render while the list is open reloads the page under it
+            inner.evaluate("window.before = true; location.reload()")
+            page.wait_for_function('''(() => { const w = document.querySelector("iframe").contentWindow
+              return !w.before && w.document.querySelector("#earlier:not([hidden]) li.at") })()''', timeout=10000)
+            out["reloaded"] = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name)).evaluate(LIST)
+        finally:
+            server.shutdown()
+
     elif scenario == "tables":
         # where a turn's tables sit against its text, its edge and the pane, and which cells wrap
         context, page = open_page(args["width"], 800)
@@ -1484,6 +1527,33 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     assert (after["shown"], after["staged"], after["row"], after["badge"]) == (
         ["A1", "agent/show/lint/texts.html", "agent/show/lint/diff.html"], ["A1"], "A1", "1"), after
     assert after["inBand"] and after["scroll"] == 0, after
+
+
+@pytest.mark.parametrize("width", [1400, 700, 530])
+def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_says_so_to_the_hub(waiting_page: Path, tmp_path: Path, width: int) -> None:
+    """what-a-new-session-is-told-of-earlier-ones: `e` or a click opens it, j and k walk it, Enter opens a session's page,
+    y copies one, E all, i the ids, Esc closes it, all within the window; a reload under it leaves it open. What was done
+    is kept with the staging, and what was staged stays."""
+    directory = waiting_page.parent
+    one, two = ({"id": f"{n}1111111-0000-4000-8000-000000000000", "title": f"Session {n}", "last": "2026-12-01T10:00+01:00", "line": f"What {n} came to.",
+                 "why": f"Why {n} matters. " * 12, "page": f"/pages/{n}/index.html", "text": f"/pages/{n}/turns"} for n in "ab")
+    (directory / "earlier.json").write_text(json.dumps({"sessions": [one, two]}))
+    waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
+    kept = {"staged": {"Q1": {"pick": "b"}}, "seen": [], "sent": {}}
+    seen = probe(waiting_page, "earlier", root=str(directory), tab=hub_tab(waiting_page, kept), width=width, uses=7, copying=["y", "i", "E"],
+                 steps=["e", "j", "j", "y", "k", "i", "Enter", "Escape", "E", "click:#earlier-open", "click:.intro .v-title", "e", "j"])
+    opened, down, end, _, up, _, _, closed, _, clicked, away, _, _ = seen["steps"]
+    assert (opened["open"], opened["at"], opened["focus"], opened["expanded"]) == (True, one["id"], one["id"], "true")
+    assert (down["at"], end["at"], up["at"]) == (two["id"], two["id"], one["id"])
+    assert not closed["open"] and closed["focus"] == "earlier-open" and clicked["open"] and not away["open"]
+    assert all(step["inside"] and not step["sideways"] for step in seen["steps"] if step["open"])
+    y, i, every = seen["copied"]
+    assert two["id"] in y and one["id"] not in y and i == f"{one['id']}\n{two['id']}" and y in every and one["id"] in every
+    assert seen["went"] == "file:///pages/a/index.html"
+    assert [use[1:] for use in seen["saved"]["earlier"]] == [["opened"], ["copied", two["id"]], ["copied", "ids"], ["followed", one["id"]], ["copied", "all"],
+                                                             ["opened"], ["opened"]]
+    assert seen["saved"]["staged"] == {"Q1": {"pick": "b"}}
+    assert (seen["reloaded"]["open"], seen["reloaded"]["at"]) == (True, two["id"])
 
 
 def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_to_them(waiting_page: Path, tmp_path: Path) -> None:
