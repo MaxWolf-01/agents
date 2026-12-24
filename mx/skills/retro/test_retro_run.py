@@ -184,6 +184,9 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     git(repo, "worktree", "add", "-q", "-b", branch, str(worktree))
     git(agent, "worktree", "add", "-q", "-b", branch, str(worktree / "agent"))
     ticket_branch = git(agent, "rev-parse", branch)
+    dotfiles = InMemory()
+    dotfiles.tips["refs/heads/main"] = dotfiles.commit("backup: retry once", at=at(SINCE + DAY))
+    (agent / "retro/repos").write_text(f"{dotfiles.write(tmp_path / 'dotfiles')}\n")
     read = Transcript(tmp_path / ".claude/projects", str(tmp_path / "elsewhere"), FIRST - 2 * DAY).says("why is the suite so slow")
 
     run = retro_run.run_retro(worktree, tmp_path / "data", [tmp_path / ".claude"], SINCE, until=FIRST)
@@ -200,13 +203,13 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
 
     assert [b["digests"] for b in json.loads((run / "batches.json").read_text())] == [[f"sessions/{read.sid}.md"]]
     assert json.loads((run / "run.json").read_text())["code"] == {"agents-ticket": str(worktree)}, "not that of the repo `retro/repos` lists"
-    assert set(re.findall(r"^- ([\d.]+) \w{10} \(.*\): (.*)$", (run / "versions.md").read_text(), re.M)) == {("1.0.0", "mx v1.0.0")}
+    assert re.findall(r"^- ([\d.]+) \w{10} \(.*\): (.*)$", (run / "versions.md").read_text(), re.M) == [("1.0.0", "mx v1.0.0")]
     assert (run / "permissions/claude/auto-mode.json").is_file()
     fresh = (stub / "read fresh.argv").read_text().splitlines()
     assert "--restricted" in fresh and "--add-dir" not in fresh and "Bash" not in fresh[fresh.index("--tools") + 1]
     args, denied, allowed = rules(stub, "lens pass")
     assert args[args.index("--permission-mode") + 1] == "manual" and args[args.index("--permission-prompts") + 1] == "none"
-    assert f"Bash({retro_run.HERE / 'probe.py'} {run})" in allowed and f"Bash(git -C {repo} * --output*)" in denied
+    assert f"Bash({retro_run.HERE / 'probe.py'} {run})" in allowed and f"Bash(git -C {agent} * --output*)" in denied
     assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{run}/**)"]
     env = (stub / "lens pass.env").read_text().splitlines()
     assert {f"CLAUDE_CODE_SUBAGENT_MODEL={WORKFLOW.stages[3].model}", "BASH_DEFAULT_TIMEOUT_MS=14400000",
