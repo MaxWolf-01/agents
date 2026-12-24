@@ -16,6 +16,9 @@
 #                             adapter's <harness>_worker.sh is what runs it
 #   DISPATCH_PERMISSION_MODE  the worker's permission mode, one `model-runs --permissions` takes
 #   DISPATCH_EFFORT           the worker's effort for every attempt; `medium` unless set
+#   DISPATCH_KIND, DISPATCH_BECAUSE   what the run is for and why it was started, as `model-runs`
+#                             takes them; `make`, and `first` or, in a new conversation whose
+#                             worktree holds a handoff, `handoff`, unless set
 #   DISPATCH_CPU_WEIGHT       the CPUWeight of each attempt's scope; 100, every worker's
 #                             equal share, unless set
 #   DISPATCH_PLUGIN_DIR       the mx install the worker loads by path, as the skills its
@@ -123,6 +126,7 @@ reported() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/report.md"
 # This round's, as with the report: a worker that took over from a handoff starts with it there.
 was_handed_off=$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.md" 2> /dev/null)
 handed_off() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.md" 2> /dev/null)" != "$was_handed_off" ]; }
+because=${DISPATCH_BECAUSE:-$(if [ -z "$resume_session" ] && [ -n "$was_handed_off" ]; then echo handoff; else echo first; fi)}
 # Opened with one line from the runner, so a log holding only that line says the worker wrote
 # nothing after starting, where a missing file would say it was never told about the log.
 version=$(harness_version)
@@ -186,7 +190,8 @@ resume=continue
 early_stopped=
 for attempt in $(seq 1 $max_attempts); do
     unit=$run_id-a$attempt-$$
-    logged=(bash "$model_runs" run --site worker --ticket "$slug" --mx "$plugin" --attempt "$attempt")
+    logged=(bash "$model_runs" run --site worker --ticket "$slug" --mx "$plugin" --attempt "$attempt"
+        --kind "${DISPATCH_KIND:-make}" --because "$because")
     # A conversation that never got an id (cut off before the run named it) starts again.
     if [ "$attempt" -gt 1 ] && [ -n "$session" ]; then
         harness_attempt "$unit" resume "$resume"
@@ -197,6 +202,7 @@ for attempt in $(seq 1 $max_attempts); do
     fi
     rc=$?
     unscope "$unit"
+    because=cut-off
     session=$(harness_session)
     [ -n "$stopped" ] && break
     # The report is the worker's finished signal, so a crash after it is a crash with the work done.

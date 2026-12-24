@@ -14,6 +14,8 @@ MODELS = {  # by the site that asks
     "now-line": "claude-sonnet-5-6",
 }
 UNSAVED = {"now-line"}  # the sites that ask too often to keep each call's session; agy keeps every one, so a site on a model of its leaves this set
+KINDS = {"narrator": "pass-on", "critic": "check", "critic-report": "check", "now-line": "pass-on"}
+"""What a call of the site is for, as `model-runs --kind` takes it."""
 GRACE_S = 5  # for model-runs to end the call at its limit and write its line
 
 FAILED = (RuntimeError, OSError)
@@ -36,6 +38,6 @@ def answer(system: str, prompt: str, *, site: str, effort: str, timeout_s: int) 
 
 
 def command_of(system: str, site: str, effort: str, timeout_s: int) -> list[str]:
-    return [str(MODEL_RUNS), "run", "--site", site, "--timeout", str(timeout_s), "--model", MODELS[site], "--effort", effort,
+    return [str(MODEL_RUNS), "run", "--site", site, "--kind", KINDS[site], "--because", "first", "--timeout", str(timeout_s), "--model", MODELS[site], "--effort", effort,
             "--system-prompt", system, "--bare", "--short-cache",  # the cheaper cache to write: no site sends one prompt twice
             *["--unsaved"] * (site in UNSAVED)]

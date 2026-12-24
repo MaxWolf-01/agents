@@ -141,7 +141,7 @@ def numbered_wholes(read: list[tuple[Thing, str]]) -> str:
 def ask(system: str, prompt: str, model: str, effort: str = "low", timeout_s: int = TIMEOUT_S) -> tuple[dict, float]:
     """The JSON object `model` answers with, and what the call cost in USD. Raises where it gave none."""
     done = subprocess.run(
-        [str(MODEL_RUNS), "run", "--site", "earlier-sessions", "--json", "--timeout", str(timeout_s), "--model", model, "--effort", effort,
+        [str(MODEL_RUNS), "run", "--site", "earlier-sessions", "--kind", "understand", "--because", "first", "--json", "--timeout", str(timeout_s), "--model", model, "--effort", effort,
          "--system-prompt", system, "--bare", "--unsaved"],
         input=prompt, capture_output=True, text=True, timeout=timeout_s + 5,
     )

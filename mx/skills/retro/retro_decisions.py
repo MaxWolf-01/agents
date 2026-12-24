@@ -304,7 +304,7 @@ def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
         needs += [("command", f"git -C {d} {sub}{rest}") for d in within.git for sub in GIT_READS for rest in ("", " *")]
     if stage.runs:
         needs += [("command", f"{script} {run}") for script in stage.runs] + [("command-timeout", STAGE_TIMEOUT)]
-    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
+    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--kind", "understand", "--because", "first", "--timeout", str(STAGE_TIMEOUT),
             "--model", stage.model, "--effort", stage.effort, "--subagents", stage.model, "--inherit", "nothing",
             *(f"--{need}={value}" for need, value in needs)]
 

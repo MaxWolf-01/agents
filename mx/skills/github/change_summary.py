@@ -76,7 +76,7 @@ def ask(model: str, effort: str, system: str, prompt: str, model_runs: Path = MO
     """One bare model call through `model-runs`, which runs it from the site's own empty directory."""
     try:
         proc = subprocess.run(
-            [str(model_runs), "run", "--site", "change-summary", "--timeout", "600", "--model", model, "--effort", effort,
+            [str(model_runs), "run", "--site", "change-summary", "--kind", "pass-on", "--because", "first", "--timeout", "600", "--model", model, "--effort", effort,
              "--system-prompt", system, "--bare", "--apart", "--short-cache"],  # one call, so nothing reads its cache later
             input=prompt, capture_output=True, text=True, timeout=timeout,
         )

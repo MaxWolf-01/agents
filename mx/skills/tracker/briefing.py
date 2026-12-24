@@ -183,7 +183,7 @@ def ask(args: list[str], prompt: str, repo: Path) -> dict | None:
     # CLAUDE.md is a file it reads like any other.
     try:
         done = subprocess.run(
-            [str(MODEL_RUNS), "run", "--site", "briefing", "--json", "--timeout", str(RUN_LIMIT), *args,
+            [str(MODEL_RUNS), "run", "--site", "briefing", "--kind", "pass-on", "--because", "first", "--json", "--timeout", str(RUN_LIMIT), *args,
              "--model", MODEL, "--effort", EFFORT, "--inherit", "nothing",
              *(part for command in COMMANDS for part in ("--command", command))],
             input=prompt, cwd=repo, capture_output=True, text=True, timeout=RUN_LIMIT + 30,  # the limit model-runs sets ends the run and writes its line; this one is for a model-runs that hangs

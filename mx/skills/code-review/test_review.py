@@ -77,6 +77,7 @@ def test_a_command_line_is_a_fixed_point_and_flags() -> None:
     (["main~1", "--minutes", "soon"], "--minutes takes a whole number of minutes"),
     (["main~1", "--minutes", "0"], "--minutes takes a whole number of minutes"),
     (["main~1", "--spec"], "--spec takes a ticket's slug or a path"),
+    (["main~1", "--because", "coments"], "--because takes first, findings, comments, checks, unblocked, handoff or cut-off, not coments"),
     (["main~1", "--axes", "read"], "unknown argument: --axes"),
 ])
 def test_a_command_line_that_asks_for_no_review_is_refused_naming_what_the_flag_takes(argv, said) -> None:
@@ -290,6 +291,8 @@ def test_a_reviewer_is_launched_with_none_of_the_callers_setup_and_writes_only_b
     assert "--short-cache" in launched, "a reviewer writes its cache at the 5-minute rate"
     assert [value(launched, flag) for flag in ("--site", "--ticket", "--axis", "--range")] == ["review", "lamp-presets", name, one.range]
     assert value(review.launch(a_review(built="lamp-shade"), name)[1], "--ticket") == "lamp-shade"
+    assert (value(launched, "--kind"), value(launched, "--because")) == ("check", "first")
+    assert value(review.launch(a_review(args=Args(because="comments")), name)[1], "--because") == "comments"
 
 
 def test_the_tests_reviewer_starts_in_its_checkout_and_read_in_the_tree() -> None:
@@ -372,10 +375,10 @@ def test_a_reviewers_last_words_are_cut_at_300_characters() -> None:
 
 @pytest.mark.parametrize(("given", "missing", "flags"), [
     ({"args": Args(effort="low", model="opus", spec="lamp-presets"), "ticket": "lamp-presets", "spec": "/state/ticket.md"}, ["read"],
-     "--reviewers read --spec lamp-presets --model opus --effort low --minutes 10"),
+     "--reviewers read --spec lamp-presets --model opus --effort low --minutes 10 --because cut-off"),
     ({"args": Args(spec="../spec.md", minutes="25"), "spec": "/work/spec.md"}, ["read", "tests"],
-     "--reviewers read,tests --spec /work/spec.md --minutes 25"),
-    ({"args": Args(wrote="gemini")}, ["read"], "--reviewers read --wrote gemini --minutes 10"),
+     "--reviewers read,tests --spec /work/spec.md --minutes 25 --because cut-off"),
+    ({"args": Args(wrote="gemini")}, ["read"], "--reviewers read --wrote gemini --minutes 10 --because cut-off"),
 ])
 def test_what_is_missing_is_rerun_on_the_range_as_the_review_was_asked_for(given, missing, flags) -> None:
     """On the ticket rather than the file assembled from it, and with pick-model asked again where it chose the reader."""

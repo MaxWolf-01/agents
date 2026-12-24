@@ -9,7 +9,7 @@ what to do with the findings.
 
 Usage: review [<fixed-point>] [--reviewers read,tests] [--spec <slug|path>]
               [--effort <level>] [--model <model> | --wrote <family>]
-              [--minutes <n>]
+              [--minutes <n>] [--because <why>]
   <fixed-point>  the commit, branch or tag the diff is measured from.
                  Omitted: the end of the newest range behind HEAD that a
                  read reviewer finished, by the run log (`model-runs
@@ -36,6 +36,8 @@ Usage: review [<fixed-point>] [--reviewers read,tests] [--spec <slug|path>]
   --wrote  the family that wrote the diff, as `pick-model --wrote` takes it.
   --minutes every reviewer's time budget, which its prompt states and it
            paces its work to, 10 by default; a budget, not a timeout.
+  --because why it is started, as `model-runs run --because` takes it: first
+           unless given.
 Reports land in ${XDG_STATE_HOME:-~/.local/state}/mx/reviews/<repo>/<range>/,
 one <reviewer>.md per reviewer, the prompt each read under prompts/ beside
 them and its output in <reviewer>.log, and the reports' paths are this
@@ -183,6 +185,7 @@ class Args:
     model: str = ""
     wrote: str = ""
     minutes: str = "10"
+    because: str = "first"
 
 
 # Each flag: what its value looks like, and what a refusal says it takes.
@@ -193,6 +196,7 @@ FLAGS = {
     "--model": (r".+", "a model alias or id"),
     "--wrote": (r".+", "the family that wrote the diff"),
     "--minutes": (r"[1-9][0-9]*", "a whole number of minutes"),
+    "--because": (r"first|findings|comments|checks|unblocked|handoff|cut-off", "first, findings, comments, checks, unblocked, handoff or cut-off, not {}"),
 }
 
 
@@ -379,7 +383,8 @@ def launch(review: Review, name: str) -> tuple[Path, list[str]]:
     # finds runs there without a path of its own. A reviewer's calls come
     # seconds apart and it is done in minutes, hence --short-cache.
     return review.checkout if name == "tests" else review.root, [
-        "bash", str(SKILLS / "model-runs" / "model-runs"), "run", "--site", "review", "--ticket", review.ticket or review.built,
+        "bash", str(SKILLS / "model-runs" / "model-runs"), "run", "--site", "review", "--kind", "check", "--because", review.args.because,
+        "--ticket", review.ticket or review.built,
         "--axis", name, "--range", review.range, "--model", run.model, "--effort", run.effort,
         "--short-cache", "--inherit", "nothing", *allowed([*git_reads, "date"]),
         "--writes", str(review.dir), *allowed(after)]
@@ -424,7 +429,7 @@ def rerun(review: Review, missing: list[str]) -> str:
     and is for before HEAD moves: a re-run after a commit lands its report under another range."""
     args = review.args
     flags = [("--reviewers", ",".join(missing)), ("--spec", review.ticket or review.spec), ("--model", args.model),
-             ("--wrote", args.wrote), ("--effort", args.effort), ("--minutes", args.minutes)]
+             ("--wrote", args.wrote), ("--effort", args.effort), ("--minutes", args.minutes), ("--because", "cut-off")]
     return f"review {review.base} " + " ".join(f"{flag} {value}" for flag, value in flags if value)
 
 
