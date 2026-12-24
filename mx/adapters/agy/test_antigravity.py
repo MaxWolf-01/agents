@@ -3,12 +3,14 @@ which base harness a process finds itself in. The transcripts are agy's own (`fi
 expected of them was read off the conversation. Run: pytest test_antigravity.py"""
 
 import fcntl
+import io
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -16,6 +18,7 @@ import pytest
 from hypothesis import given, strategies as st
 
 import base_harness
+import agy_when
 from base_harness import context_tokens, read, read_transcript
 from session_page import said, turn_starts
 from steps import spent_of, steps_of, summary
@@ -188,48 +191,52 @@ def test_what_a_hook_says_after_a_call_comes_under_the_calls_own_result(capsys: 
 # ---- which base harness a process is in -------------------------------------
 
 
-def under(argv0: str, *args: str, ask: str, **env: str) -> str:
-    """What a process asks `base_harness`, started by a shell that a process called `argv0` started."""
-    inner = f"{sys.executable} -c 'import base_harness; print(base_harness.{ask})'; :"
-    clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY"))}
-    return subprocess.run(["bash", "-c", 'n=$1; shift; (exec -a "$n" bash -c "$0" "$@"); :', f"bash -c {json.dumps(inner)}; :", argv0, *args],
-                          capture_output=True, text=True, check=True, env={**clean, "PYTHONPATH": str(ADAPTERS), **env}).stdout.strip()
-
-
 AGY = {"ANTIGRAVITY_CONVERSATION_ID": "agy-1"}
-CLAUDE = {"CLAUDE_CODE_SESSION_ID": "claude-1"}
+CLAUDE = {"CLAUDE_CODE_SESSION_ID": "claude-1", "CLAUDE_PID": "3"}
 
 
-@pytest.mark.parametrize("argv0, env, session", [
-    ("bash", {}, ""), ("bash", CLAUDE, "claude-1"), ("agy", AGY, "agy-1"), ("/usr/bin/agy", AGY | CLAUDE, "agy-1"), ("bash", AGY | CLAUDE, "claude-1"),
-    ("agy", AGY | {"ANTIGRAVITY_SOURCE_METADATA": '{"rootConversationId": "root-1"}'}, "root-1"),
-], ids=["neither", "claude", "agy", "agy started in a claude session", "neither found above", "a subagent of agy's"])
-def test_the_session_is_the_base_harness_nearest_above(argv0: str, env: dict, session: str) -> None:
-    assert under(argv0, ask="session_id()", **env) == session
+@pytest.fixture
+def within(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[dict], None]:
+    """Put the check in the sessions whose variables it is given, and in no other."""
+    return lambda env: [monkeypatch.setenv(name, value) for name, value in env.items()]
 
 
-def test_a_claude_started_in_an_agy_session_is_claude() -> None:
-    """Its pid is the one Claude Code gives its commands; here the shell nearest the process asking."""
-    ask = f"CLAUDE_PID=$$ {sys.executable} -c 'import base_harness; print(base_harness.session_id())'; :"
-    clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY"))}
-    done = subprocess.run(["bash", "-c", 'exec -a agy bash -c "$0"; :', f"bash -c {shlex.quote(ask)}; :"], capture_output=True, text=True, check=True,
-                          env={**clean, **AGY, **CLAUDE, "PYTHONPATH": str(ADAPTERS)})
-    assert done.stdout.strip() == "claude-1"
+@pytest.mark.parametrize("env, session", [
+    ({}, ""), (CLAUDE, "claude-1"), (AGY, "agy-1"), (AGY | CLAUDE, "claude-1"), (AGY | {"ANTIGRAVITY_SOURCE_METADATA": '{"rootConversationId": "root-1"}'}, "root-1"),
+], ids=["neither", "claude", "agy", "both, and neither found above", "a subagent of agy's"])
+def test_a_command_knows_its_session(within: Callable[[dict], None], env: dict, session: str) -> None:
+    within(env)
+    assert base_harness.session_id() == session
 
 
-def test_a_process_whose_parents_have_ended_takes_the_session_for_claudes(monkeypatch: pytest.MonkeyPatch) -> None:
-    gone = subprocess.Popen(["true"])
-    gone.wait()
-    monkeypatch.setattr(os, "getppid", lambda: gone.pid)
-    for name, value in (AGY | CLAUDE).items():
-        monkeypatch.setenv(name, value)
-    assert base_harness.session_id() == "claude-1"
+SHELL, CLAUDE_ABOVE, AGY_ABOVE = (9, ["bash", "-c", "agy"]), (3, ["node", "cli.js"]), (4, ["/usr/bin/agy"])
 
 
-@pytest.mark.parametrize("args, printed", [(["-p", "hi"], "True"), (["--print=hi"], "True"), (["--prompt", "hi"], "True"),
-                                           ([], "False"), (["--prompt-interactive", "hi"], "False")])
-def test_a_print_mode_run_is_told_by_agys_own_command_line(args: list[str], printed: str) -> None:
-    assert under("agy", *args, ask="print_mode()", **AGY) == printed
+@pytest.mark.parametrize("above, harness", [
+    ([SHELL, AGY_ABOVE, SHELL, CLAUDE_ABOVE], "agy"), ([SHELL, CLAUDE_ABOVE, SHELL, AGY_ABOVE], "claude"), ([SHELL], None), ([(4, [])], None),
+], ids=["agy started in a claude session", "claude started in an agy session", "neither found above", "a process with no command line"])
+def test_the_session_is_the_base_harness_nearest_above(within: Callable[[dict], None], above: list, harness: str | None) -> None:
+    within(AGY | CLAUDE)
+    found = base_harness.nearest([base_harness.ADAPTERS["claude"], base_harness.ADAPTERS["agy"]], above)
+    assert (found and found.name) == harness
+
+
+def test_a_process_that_has_ended_has_none_above_it() -> None:
+    assert list(base_harness.above(int(Path("/proc/sys/kernel/pid_max").read_text()) + 1)) == []
+
+
+@pytest.mark.parametrize("args, printed", [(["-p", "hi"], True), (["--print=hi"], True), (["--prompt", "hi"], True),
+                                           ([], False), (["--prompt-interactive", "hi"], False)])
+def test_a_print_mode_run_is_told_by_agys_own_command_line(args: list[str], printed: bool) -> None:
+    assert base_harness.ADAPTERS["agy"].prints(["agy", *args]) == printed
+
+
+def test_a_command_agy_runs_finds_the_agy_above_it(own_home: Path) -> None:
+    """Started by a shell that a process called agy started, itself started in a Claude Code session."""
+    asks = f"{sys.executable} -c 'import base_harness; print(base_harness.session_id(), base_harness.print_mode())'; :"
+    done = subprocess.run(["bash", "-c", 'exec -a agy bash -c "$0" "$@"', f"bash -c {shlex.quote(asks)}; :", "-p", "hi"], capture_output=True,
+                          text=True, check=True, env=os.environ | AGY | CLAUDE | {"CLAUDE_PID": str(os.getpid()), "PYTHONPATH": str(ADAPTERS)})
+    assert done.stdout.strip() == "agy-1 True"
 
 
 # ---- what agy runs ----------------------------------------------------------
@@ -334,16 +341,22 @@ def test_a_later_agy_given_an_earlier_ones_pid_is_another_process(tmp_path: Path
     ("context-new", "SessionStart", TRANSCRIPT, 1, True), ("context-new", "PreInvocation", COMPACTED, 15, True),
     ("context-new", "PreInvocation", TRANSCRIPT, 7, False),
 ])
-def test_a_hook_runs_where_the_event_is_the_one_it_is_for(
-    tmp_path: Path, agy: dict, when: str, event: str, transcript: Path, lines: int, runs: bool) -> None:
-    given = json.dumps(payload(event, cut(tmp_path, lines, transcript), invocationNum=0))
-    assert ran(agy, when, given) == (given if runs else "")
+def test_a_hook_runs_where_the_event_is_the_one_it_is_for(tmp_path: Path, when: str, event: str, transcript: Path, lines: int, runs: bool) -> None:
+    assert agy_when.WHEN[when](read(payload(event, cut(tmp_path, lines, transcript), invocationNum=0))) == runs
 
 
-def test_a_subagents_start_is_not_the_sessions(agy: dict) -> None:
-    assert ran(agy, "context-new", json.dumps(payload("SessionStart", conversationId="sub-1"))) == ""
+def test_a_subagents_start_is_not_the_sessions() -> None:
+    assert not agy_when.WHEN["context-new"](read(payload("SessionStart", conversationId="sub-1")))
 
 
-def ran(agy: dict, when: str, given: str) -> str:
-    """What `cat`, as the hook, was given; empty where it did not run."""
-    return subprocess.run([str(HERE / "agy_when.py"), when, "cat"], input=given, env=agy, capture_output=True, text=True, check=True).stdout
+def test_the_hook_that_runs_is_given_the_event_and_its_status_is_passed_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hook = ["sh", "-c", f"cat > {tmp_path / 'given'}; exit 3"]
+    monkeypatch.setattr(sys, "argv", ["agy_when.py", "context-new", *hook])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload("SessionStart", conversationId="sub-1"))))
+    agy_when.main()
+    assert not (tmp_path / "given").exists(), "it is not the hook's event"
+    given = json.dumps(payload("SessionStart"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(given))
+    with pytest.raises(SystemExit) as ended:
+        agy_when.main()
+    assert (ended.value.code, (tmp_path / "given").read_text()) == (3, given)

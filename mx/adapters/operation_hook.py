@@ -1,7 +1,7 @@
 """Read the payload a hook is handed as an Event, answer it, and say what a process knows of its session."""
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -67,14 +67,18 @@ def read(hook: dict) -> Event:
 
 
 def current():
-    """The adapter of the session this process runs in. A base harness started inside another's session passes that
-    session's variables on, so with more than one set the one nearest above this process is it, and the default where
-    none is found."""
+    """The adapter of the session this process runs in."""
     default, *_ = hooked = implementing("hook")
-    present = [adapter for adapter in hooked if adapter.present()]
+    return nearest([adapter for adapter in hooked if adapter.present()], above()) or default
+
+
+def nearest(present: list, processes: Iterable[tuple[int, list[str]]]) -> object | None:
+    """Of the adapters whose sessions' variables are set, the one whose base harness the command runs in. A base harness
+    started inside another's session passes that session's variables on, so with more than one set the first found among
+    `processes`, those above the command from the nearest up, is it. None where none is found."""
     if len(present) < 2:
-        return present[0] if present else default
-    return next((adapter for pid, argv in above() for adapter in present if adapter.is_it(pid, argv)), default)
+        return present[0] if present else None
+    return next((adapter for pid, argv in processes for adapter in present if adapter.is_it(pid, argv)), None)
 
 
 def above(pid: int | None = None) -> Iterator[tuple[int, list[str]]]:
