@@ -67,7 +67,8 @@ CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --pr
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
 UV_RUN = nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
-PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS)
+# worksteal: neighbouring checks take alike long, and the default scheduler hands a file's slow ones to one process.
+PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist worksteal
 # The full-path checks test-full-path runs: every one, or those in the test files TESTS names on
 # the command line. Never read from the environment, so an exported TESTS cannot narrow a release.
 TESTS = mx/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
