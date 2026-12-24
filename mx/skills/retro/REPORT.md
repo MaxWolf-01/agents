@@ -107,6 +107,13 @@ A candidate, what the lens pass proposes for the code, of any code lens, is `###
 
 The repo's proposed tickets, as `proposed.md` names them, grouped by the cause they share. Each group: its slugs, the cause in a sentence, and the finding or candidate it is (`F<n>`, `A<n>`), or "no finding". A ticket that shares its cause with no other stays out.
 
+## Tests probed
+
+What this run's mutations and property hunt found (`lens-pass/tests.md`), whole each run.
+A line per module mutated: `- <path>: <n> of <m> mutations survived; <what they would let break, in a few words>` with the candidate that would pin them, or why none is worth pinning.
+A line per property broken, with its candidate.
+A line per repo, or test files of one, whose tests could not be run, with why.
+
 ## Watched
 
 Each execution problem, and each correction of a fact, seen once, as one line: `- <what the agent missed>: <the guidance that covers it, by path, or the fact it lacked>. "<verbatim>" (<source>, <date>)`. A run that sees one again makes it a finding, weighed as a repeat, both sightings its evidence. A line no run has seen again in the eight weeks after its date leaves.

@@ -492,8 +492,8 @@ stop() {
     [ "$state" = running ] || die "$name is not running (run=$run_id, $state)"
     pid=$(runner_pid "$run_id" "$run_runner")
     pgid=$(ps -o pgid= -p "$pid" | tr -d ' ')
-    # The runner leads its process group, the worker in it, so one signal reaches both. Where it
-    # does not, the group is the pane shell's, so the runner and its children are signalled by pid.
+    # The runner leads its process group, the worker's model-runs in it, which ends the worker on
+    # TERM, so one signal reaches both. Where it does not, the group is the pane shell's, so the runner and its children are signalled by pid.
     if [ "$pgid" = "$pid" ]; then
         run kill -TERM -- "-$pgid"
     else

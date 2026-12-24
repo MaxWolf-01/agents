@@ -28,6 +28,7 @@ repo: what collect gathered, each stage's prompt, notes and output, and the new 
 of a run is a line of `<data>/<repo>/runs.log`.
 
 The stages run one after another, each a model run that may write only in the run directory.
+The lens pass runs a repo's tests against probes it writes there, through `probe.py`, which sandboxes them.
 The first, read-fresh, may read nothing outside it either, and runs before the earlier reports are
 copied into it, under `previous/`. A repo retro's stages read sessions as the digests in the run
 directory alone: they may not read the session pages in its agent repos, and run no git command
@@ -119,6 +120,7 @@ TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks t
 # The hypervisor's command, which a run tells of the tickets it filed: the agents repo's own, beside the mx this
 # file is in, since the nightly units' PATH lacks the `~/bin` that links to it; `hv` on PATH for an installed plugin copy.
 HV = str(OWN_HV) if (OWN_HV := HERE.parents[2] / "hypervisor" / "hv").is_file() else "hv"
+PROBE = HERE / "probe.py"
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
 # path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;
 # `log -p` and `show` read the same history from the repo's objects alone.
@@ -138,6 +140,8 @@ class Stage:
     model: str = MODEL
     """The model the stage and its subagents run on; a run's --model overrides it for every stage."""
     effort: str = EFFORT
+    runs: tuple[Path, ...] = ()
+    """Scripts the stage may run, each given the run directory and nothing else."""
     check: Callable[[Path], list[str]] | None = None
     """What is wrong with what the stage wrote in the run directory, beyond a file left out; a stage
     whose output fails it is run again on --resume."""
@@ -152,7 +156,7 @@ class Kind:
 
 READ_FRESH = Stage("read-fresh", ("notes/{batch}.md", "notes/git.md"), fresh=True)
 LENS_PASS = Stage("lens-pass", tuple(f"lens-pass/{lens}.md" for lens in
-                                     ("architecture", "bloat", "tests", "footguns", "escaped-defects")))
+                                     ("architecture", "bloat", "tests", "footguns", "escaped-defects")), runs=(PROBE,))
 FOLLOW_UP = Stage("follow-up", ("follow-up.md",))
 SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS), check=lambda run: take_up_problems(run))
 WORKFLOW = Kind("workflow retro", (
@@ -238,8 +242,11 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
             collect(kind, since, until, run, home, list(homes), repos, code, agent, left_out)
             # What a resumed run keeps; written last, so its presence says collect finished.
             (run / "run.json").write_text(json.dumps(dict(repo=str(repo), since=stamp(since), until=stamp(until),
-                                                          focus=focus, seed=[str(p) for p in seed], base=base)) + "\n")
+                                                          focus=focus, seed=[str(p) for p in seed], base=base,
+                                                          code={n: str(r) for r, n in zip(repos, retro_collect.repo_names(repos))
+                                                                if r in code})) + "\n")
         values = dict(run=str(run), repo=str(repo), skills=str(HERE.parent), since=stamp(since), until=stamp(until),
+                      probe=f"{PROBE} {run}",
                       kind=kind.name, agent=str(agent), repos="\n".join(f"- {r}" for r in repos),
                       code="\n".join(f"- {r}" for r in code),
                       sessions="every interactive session of max's, from every profile on this host" if kind is WORKFLOW
@@ -509,8 +516,7 @@ def on_stop(signum: int, _frame: object) -> None:
 
 def dies_with(parent: int) -> Callable[[], None]:
     """For a stage's process: TERM when the run's process dies, SIGKILL included, through Linux's
-    parent-death signal. `model-runs` ends the model run on TERM, and `timeout`, which it runs the
-    model under, passes the signal to every process the model started."""
+    parent-death signal. `model-runs` ends the model run on TERM, with every process the model started."""
     def arm() -> None:  # pragma: no cover: runs in the forked stage process before exec, which coverage cannot see; test_a_run_stopped_or_killed_ends_the_stage_it_is_in[killed] holds it
         if LIBC is not None:
             LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
@@ -540,6 +546,8 @@ def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
         needs += [("refuse", f"git -C {d} * {option}*") for d in within.git for option in ("--output", "--contents")]
         needs += [("hides", h) for h in within.hidden]
         needs += [("command", f"git -C {d} {sub}{rest}") for d in within.git for sub in GIT_READS for rest in ("", " *")]
+    if stage.runs:
+        needs += [("command", f"{script} {run}") for script in stage.runs] + [("command-timeout", STAGE_TIMEOUT)]
     return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
             "--model", stage.model, "--effort", stage.effort, "--subagents", stage.model, "--inherit", "nothing",
             *(f"--{need}={value}" for need, value in needs)]
