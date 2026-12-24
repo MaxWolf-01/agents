@@ -31,7 +31,7 @@ def address() -> dict:
 
 def deliver(text: str, address: dict, deadline: float) -> tuple[int, str]:
     pid = address["pid"]
-    to, why = reached(address, began(pid) if pid else None, open_in(pid) if pid else [])
+    to, why = reached(address, began(pid), open_in(pid))
     if not to:
         return NO_WAY, why
     try:

@@ -117,6 +117,11 @@ def test_agys_effort_is_named_where_the_models_name_leaves_it_out(home: Path) ->
     assert rows(agy(home, model={"display_name": "Gemini 4 Neon", "effort": "high"}))[0].endswith("with Gemini 4 Neon (high)")
 
 
+def test_a_limit_used_up_that_names_no_reset_is_red(home: Path) -> None:
+    payload = agy(home, context_window=None, quota={"gemini-5h": {"remaining_fraction": 0, "reset_time": "1970-01-01T00:00:00Z"}})
+    assert f"{RED}━" in line(payload).splitlines()[1]
+
+
 def test_a_window_nothing_was_used_in_yet_has_no_reset(home: Path) -> None:
     """agy gives such a window the epoch's start."""
     assert rows(agy(home, quota={"gemini-5h": {"remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"}}))[1].endswith("gemini 5h ──────")

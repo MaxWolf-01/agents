@@ -69,6 +69,7 @@ def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: A
     assert session == FIRST
     assert json.loads(address) == {"base": "agy", "pid": agy.process.pid, "started": base_harness.began(agy.process.pid), "session": FIRST, "alone": True}
     agy.opens(SECOND, 8)
+    assert json.loads(agy.runs(f"{MESSAGE} address")[1])["alone"] is False
     assert agy.send(address) == (0, FIRST)
     assert agy.received.read_text() == f"agentapi|send-message|{FIRST}|Job build ended.|"
 

@@ -242,6 +242,7 @@ def test_a_payload_no_agy_hands_over_starts_no_session(home: Path, monkeypatch: 
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
     agy_registry.main()
     assert states() == {}
+    assert not list(agy_registry.agy.registry(agy_registry.agy.home()).glob("*"))
 
 
 def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:

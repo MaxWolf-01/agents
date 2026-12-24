@@ -43,9 +43,16 @@ def test_what_it_finds_is_what_finds_its_own_shell(pattern: str, refused: bool) 
     assert found == refused == (self_matches(command, command) is not None)
 
 
+def run(command: str) -> str:
+    return subprocess.run([self_matching_pkill.__file__], capture_output=True, text=True, check=True,
+                          input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})).stdout
+
+
 def test_the_hook_refuses_the_call_with_the_handles_and_the_bracket_form() -> None:
-    done = subprocess.run([self_matching_pkill.__file__], capture_output=True, text=True, check=True,
-                          input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "pkill -f container-hub"}}))
-    said = json.loads(done.stdout)["hookSpecificOutput"]
+    said = json.loads(run("pkill -f container-hub"))["hookSpecificOutput"]
     assert said["permissionDecision"] == "deny"
     assert all(way in said["permissionDecisionReason"] for way in ("`pkill -f container-hub` would", "job stop", "$!", "[c]ontainer-hub"))
+
+
+def test_the_hook_says_nothing_of_a_call_it_lets_through() -> None:
+    assert run("pkill -f '[c]ontainer-hub'") == ""

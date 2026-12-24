@@ -496,8 +496,9 @@ def test_a_hub_socket_that_cannot_be_asked_is_no_hub(
 # ---- the records kept out of every checkout ----------------------------------
 
 
+@pytest.mark.parametrize("reply", ["Still on the ledger.", ""], ids=["ending on a reply", "ending on no text"])
 def test_a_session_whose_records_sit_in_the_agent_repo_keeps_its_turns_on_its_next_page(
-    worked_example: Path, transcript: Path, run: Callable[[dict], None], capsys: pytest.CaptureFixture, opened: list[str],
+    reply: str, worked_example: Path, transcript: Path, run: Callable[[dict], None], capsys: pytest.CaptureFixture, opened: list[str],
 ) -> None:
     """A session running since before mx kept the records outside the checkout has them in the agent
     repo's `sessions/<id>/`, its page beside them: its next turn's end starts its directory from
@@ -507,7 +508,7 @@ def test_a_session_whose_records_sit_in_the_agent_repo_keeps_its_turns_on_its_ne
     shutil.move(worked_example, earlier)
     (earlier / AGENT_REPO).unlink()
     (earlier / PAGE).write_text("<html>the page the old mx rendered</html>")
-    run(payload(worked_example, transcript, reply="Still on the ledger.") | {"cwd": str(earlier.parents[2])})
+    run(payload(worked_example, transcript, reply=reply) | {"cwd": str(earlier.parents[2])})
     capsys.readouterr()
     assert (worked_example / AGENT_REPO).read_text() == f"{earlier.parents[1]}\n"
     assert {"t01", "t02", "t03", "t04"} <= set(rows((worked_example / PAGE).read_text()))
