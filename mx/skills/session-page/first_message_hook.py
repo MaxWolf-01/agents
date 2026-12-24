@@ -36,7 +36,7 @@ def main() -> None:
         return
     past.parent.mkdir(parents=True, exist_ok=True)
     past.touch()
-    if why := ("switched off" if earlier.switched_off() else left_alone() or ("" if earlier.opens(message, Path(hook["transcript_path"])) else "not its first message")
+    if why := ("switched off" if os.environ.get(earlier.OFF) != "on" else left_alone() or ("" if earlier.opens(message, Path(hook["transcript_path"])) else "not its first message")
                or ("a session of ~/work or /tmp" if earlier.left_out(hook["cwd"]) else "") or earlier.no_look(message)):
         return session_log.log(session, look="none", why=why)
     if notice := earlier.first_message(message, session, Path(hook["cwd"])):
