@@ -124,7 +124,7 @@ def git(repo: Path, *args: str) -> None:
 
 
 def reviews(agent: Path) -> Path:
-    """Where code-review/review keeps a review's reports on this machine, one directory per repo."""
+    """Where code-review/review.py keeps a review's reports on this machine, one directory per repo."""
     return agent / "state" / "mx" / "reviews"
 
 
