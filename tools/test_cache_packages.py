@@ -1,7 +1,9 @@
 """What `make packages` asks the network for before a test run: what uv's cache lacks, and nothing else.
 The uv here is a stand-in that notes how it was called and has every package offline but the one `LACKED` names."""
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -43,10 +45,33 @@ def test_only_what_the_cache_lacks_is_asked_for(cache_packages) -> None:
     assert cache_packages("lamp")[1].split() == "run --with lamp true".split()
     done, online = cache_packages("playwright")
     assert done.returncode == 0, done.stderr
-    assert online and online.count("playwright") == online.count("# /// script")
+    named = subprocess.run(["git", "grep", "-h", "^# dependencies = .*playwright", "--", ":!:**/test_*"], cwd=ROOT, capture_output=True, text=True,
+                           check=True).stdout.splitlines()
+    assert set(named) <= set(online.splitlines()), "every set of packages that names it"
+    assert online.count("playwright") == online.count("# /// script"), "and no other"
 
 
 def test_a_network_that_does_not_give_what_the_cache_lacks_fails_naming_it(cache_packages) -> None:
     done, _ = cache_packages("lamp", down="1")
     assert done.returncode == 1
     assert "uv run --with lamp true" in done.stderr and "no route to the index" in done.stderr
+
+
+def test_a_make_target_fetches_first_and_runs_offline_on_the_cache_it_filled(tmp_path: Path) -> None:
+    """The uv here notes UV_OFFLINE as it was called with, and is the real one otherwise."""
+    (tmp_path / "test_handed.py").write_text(f"import json, os\n\ndef test_handed(): json.dump(dict(os.environ), open({str(tmp_path / 'handed')!r}, 'w'))\n")
+    (tmp_path / "uv").write_text(f'#!/bin/sh\necho "${{UV_OFFLINE:-unset}} $*" >> {tmp_path}/calls\nexec {shutil.which("uv")} "$@"\n')
+    (tmp_path / "uv").chmod(0o755)
+    env = {name: value for name, value in os.environ.items() if name != "UV_OFFLINE"}  # an outer make's
+    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+
+    done = subprocess.run(["make", "-s", "test", "JOBS=0", f"TEST_LOG={tmp_path / 'log'}", f"TESTS={tmp_path / 'test_handed.py'}"], cwd=ROOT,
+                          capture_output=True, text=True, timeout=120, env={**env, "PATH": f"{tmp_path}:{env['PATH']}"})
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    calls = [call.split(" ", 1) for call in (tmp_path / "calls").read_text().splitlines()]
+    fetched = [n for n, (_, asked) in enumerate(calls) if "cache_packages.py" in asked]
+    assert [calls[n][0] for n in fetched] == ["unset"], "it may go online"
+    assert {offline for offline, _ in calls[fetched[0] + 1:]} == {"1"}, calls
+    handed = json.loads((tmp_path / "handed").read_text())
+    assert (handed["UV_OFFLINE"], handed["UV_CACHE_DIR"]) == ("1", cache)

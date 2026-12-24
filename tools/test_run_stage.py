@@ -151,6 +151,15 @@ def test_a_failing_bun_stage_names_each_failure_with_its_reason(tmp_path: Path) 
     ]
 
 
+def test_every_bun_test_file_of_a_run_is_held_to_the_makefiles_deadline(tmp_path: Path) -> None:
+    for name in ("one", "two"):
+        (tmp_path / f"{name}.test.ts").write_text('import { test } from "bun:test";\ntest("hangs", () => new Promise(() => {}));\n')
+    files = " ".join(os.path.relpath(tmp_path / f"{name}.test.ts", ROOT) for name in ("one", "two"))
+    subprocess.run(["make", "-s", "test", "BUN_TIMEOUT=50", f"TEST_LOG={tmp_path / 'log'}", f"TESTS={files}"], cwd=ROOT,
+                   capture_output=True, timeout=60)
+    assert (tmp_path / "log").read_text().count("timed out after 50ms") == 2
+
+
 def stage(cwd: Path, name: str, errors: str, *command: str, flags: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     return subprocess.run([str(STAGE), *flags, name, "log", errors, *command], cwd=cwd, capture_output=True, text=True)
 
