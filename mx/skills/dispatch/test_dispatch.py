@@ -3325,7 +3325,7 @@ def test_a_relayed_commands_lines_are_shown_and_answered_and_its_echo_comes_firs
 def test_commands_run_at_once_are_answered_in_the_order_asked(shell: dispatch.Shell, tmp_path: Path) -> None:
     """The first ends only once the second has started."""
     os.mkfifo(tmp_path / "go")
-    asked = tuple(dispatch_steps.Run(("sh", "-c", line), "kept", cwd=tmp_path) for line in ("cat go", "echo second; echo first >go"))
+    asked = tuple(dispatch_steps.Run(("sh", "-c", line), "kept", cwd=tmp_path) for line in ("timeout 10 cat go", "echo second; echo first >go"))
     assert dispatch.act(dispatch_steps.Together(asked), shell) == [(0, "first\n"), (0, "second\n")]
 
 
@@ -3351,7 +3351,7 @@ def test_a_file_step_makes_its_directory_and_an_edit_of_none_starts_from_nothing
     assert (tmp_path / "prompts" / "main" / "p.md").read_text() == "Work it.\n"
 
 
-def test_a_terminal_answers_its_size_and_a_pipe_none(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_terminal_answers_its_size_and_a_file_none(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     ours, theirs = pty.openpty()
     with open(ours, "rb"), open(theirs, "w") as screen, open(tmp_path / "out", "w") as file:
         fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 90, 0, 0))
@@ -3361,16 +3361,27 @@ def test_a_terminal_answers_its_size_and_a_pipe_none(shell: dispatch.Shell, monk
         assert dispatch.act(dispatch_steps.Terminal(), shell) is None
 
 
+def test_a_terminal_that_does_not_say_its_size_is_one_of_size_0(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch) -> None:
+    ours, theirs = pty.openpty()
+    with open(ours, "rb"), open(theirs, "w") as screen:
+        monkeypatch.setattr("sys.stdout", screen)
+        monkeypatch.setattr(os, "get_terminal_size", lambda _: (_ for _ in ()).throw(OSError("not a typewriter")))
+        assert dispatch.act(dispatch_steps.Terminal(), shell) == (0, 0)
+
+
 def test_a_wait_on_a_slot_is_said_and_ends_that_long_after_it_began(capsys: pytest.CaptureFixture[str]) -> None:
+    waits = []
+
     class Stopped(dispatch.Clock):
         def now(self) -> float:
             return 1000
 
         def wait_until(self, deadline: float, stop: threading.Event | None = None, what: str = "") -> bool:
-            assert (deadline, what) == (1060, "slot") and capsys.readouterr().err == "dispatch: no slot free\n"
+            waits.append((deadline, what, capsys.readouterr().err))
             return False
 
     dispatch.act(dispatch_steps.Wait(60, "slot", "no slot free"), dispatch.Shell(Stopped(), contextlib.ExitStack()))
+    assert waits == [(1060, "slot", "dispatch: no slot free\n")]
 
 
 def test_a_stamp_is_of_what_dispatch_stages_and_a_setup_line_is_no_part_of_it(shell: dispatch.Shell) -> None:

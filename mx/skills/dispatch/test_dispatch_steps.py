@@ -1,8 +1,9 @@
 """Checks for what each `dispatch` command does, as `dispatch_steps.py` decides it. Run: pytest
 test_dispatch_steps.py
 
-One seam: a command played on a `World`, a project, its tracker and its hosts as data, so no check
-starts a process, reads a file or patches a module. The oracles are `dispatch --help`, each command's
+Two seams: a command played on a `World`, a project, its tracker and its hosts as data, and the
+functions over a run record, a round's files or a remote shell's words. No check starts a process,
+reads a file or patches a module. The oracles are `dispatch --help`, each command's
 interface, and `/mx:dispatch`, what its orchestrator does with the answer. That `dispatch` performs
 the steps on git, tmux and ssh is test_dispatch.py's and test_dispatch_ps.py's.
 """
@@ -41,8 +42,7 @@ def on_far(**given: object) -> World:
 
 def spawning(**given: object) -> World:
     """A world a spawn of warm-preset starts in."""
-    world = World(files={PROMPT: "Work it.\n"}, answers={"runs-on": "claude\n"}, **given)
-    return world
+    return World(files={PROMPT: "Work it.\n"}, answers={"runs-on": "claude\n"}, **given)
 
 
 def started(world: World) -> list[str]:
@@ -106,17 +106,9 @@ def test_a_command_typed_wrong_is_refused_before_it_reads_or_writes_anything(arg
     ({"tracker": {"root": None}}, "tracker refused root"),
 ])
 def test_a_command_in_no_project_of_two_repos_on_a_branch_each_is_refused_by_name(broken: dict, says: str) -> None:
-    world = World(**broken)
+    world = World([a_ticket(SLUG, "open")], **broken)
     assert world.play("claim", SLUG) == 1
-    assert world.said == [says]
-    assert world.ticket(SLUG)["status"] == "claimed" and "tracker set" not in " ".join(world.ran)
-
-
-def test_a_scratch_dir_is_the_repos_and_the_branchs_under_the_home_on_either_side() -> None:
-    """Relative to the home on a remote host, where ssh and scp resolve it, and under it here."""
-    here = steps.Here(steps.Caller(ME, Path("/home/agent"), {}, Path("/mx")), LAMP, "lamp-ui", AGENT / "tickets", AGENT, "main", "lamp", Path("/state"))
-    assert steps.scratch_dir(here, FAR) == ".local/state/dispatch/lamp-lamp-ui"
-    assert steps.scratch_dir(here, ME) == "/home/agent/.local/state/dispatch/lamp-lamp-ui"
+    assert world.said == [says] and world.ticket(SLUG)["status"] == "open"
 
 
 def test_a_word_for_a_remote_shell_is_quoted_and_its_leading_equals_sign_escaped() -> None:
@@ -198,14 +190,15 @@ def test_a_run_recorded_on_local_is_found_on_this_machine_by_its_name() -> None:
 
 @pytest.mark.parametrize("asked", [[], ["-h"], ["--help"]])
 def test_a_ctl_with_no_command_becomes_dispatch_ctls_help(asked: list[str]) -> None:
-    command = steps.ctl(asked, steps.Caller(ME, Path("/home/agent"), {}, Path("/mx/skills/dispatch")))
-    assert next(command) == steps.Become(("bash", "/mx/skills/dispatch/dispatch-ctl", "--help"))
+    world = World()
+    world.play("ctl", *asked)
+    assert world.ran == ["bash /mx/skills/dispatch/dispatch-ctl --help"]
 
 
-def test_a_ctl_with_flags_alone_has_no_host_to_ask() -> None:
+def test_a_ctl_with_flags_alone_is_told_a_command_is_missing() -> None:
     world = World()
     assert world.play("ctl", "--account", "work") == 1
-    assert world.said == ["no run of  recorded here; --host names the host to run this on"]
+    assert world.said == ["ctl takes a dispatch-ctl command after its flags"]
 
 
 @pytest.mark.parametrize("command", [("stop", SLUG), ("log", SLUG, "50"), ("wait", SLUG)])
@@ -763,6 +756,16 @@ def test_an_accept_merges_each_repo_with_its_own_check_then_lands_and_retires_th
     assert BRANCH not in world.repos["code"].tips and BRANCH not in backend.tips
 
 
+def test_a_childs_review_with_merge_lands_a_listed_repo_on_its_parents_branch_there() -> None:
+    world = World([a_ticket("lamp-ui"), a_ticket(SLUG, "review", "lamp-ui")])
+    backend = listing_backend(world)
+    backend.tips["refs/heads/lamp-ui"] = backend.commit("ui", "base", id="ui")
+    backend.tips[BRANCH] = backend.commit("warm", "ui", id="Backend-tip")
+    world.tracker["land"] = landed(world, "Backend@ui..Backend-tip")
+    world.play("review", SLUG, "--merge")
+    assert merges(world) == [f"/mx/skills/mq/mq.py merge ticket/{SLUG} --into lamp-ui --check make backend"]
+
+
 def test_a_review_with_merge_takes_the_check_given_and_mqs_own_where_none_is() -> None:
     world = accepting(World(), "code")
     world.tracker["land"] = landed(world, "code@base..code-tip", merged=True)
@@ -1194,10 +1197,9 @@ def test_the_table_is_cut_to_its_terminal_and_painted_on_one_or_when_asked(
 
 @pytest.mark.parametrize("args, color", [(["--follow"], False), (["--follow", "--color"], True)])
 def test_a_follow_is_painted_as_the_table_is(args: list[str], color: bool) -> None:
-    caller = steps.Caller(ME, Path("/home/agent"), {}, Path("/mx/skills/dispatch"))
-    command = steps.ps(args, caller)
-    assert next(command) == steps.Terminal()
-    assert command.send(None) == steps.Follow(caller, color)
+    world = World()
+    world.play("ps", *args)
+    assert world.followed is not None and world.followed.color == color
 
 
 def test_attach_opens_the_one_worker_named_on_its_host_with_a_terminal() -> None:

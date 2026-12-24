@@ -74,6 +74,10 @@ def a_repo(trunk: str = "main") -> InMemory:
     return repo
 
 
+class Ended(Exception):
+    """A step no command comes back from: it became another command, or is followed until it is stopped."""
+
+
 @dataclass
 class World:
     """The project lamp as data, on `main`: its tickets, repos, files and hosts, which `play` performs a
@@ -105,6 +109,7 @@ class World:
     waited: Callable[[], object] = lambda: None  # called at each wait
     on_stdout: list[str] = field(default_factory=list)  # the commands whose own output went there
     boards: int = 0
+    followed: steps.Follow | None = None
     aside: int = 0  # how deep in steps whose output goes to stderr
 
     def lists(self, name: str, repo: InMemory, top: str = "", trunk: str = "main", check: str = "") -> InMemory:
@@ -132,6 +137,8 @@ class World:
             if died.said:
                 self.said.append(died.said)
             return 1
+        except Ended:
+            return 0
 
     def perform(self, command: steps.Steps) -> object:
         answer = None
@@ -167,7 +174,9 @@ class World:
                 return steps.Done(0, repo.refs().out or "")
             case ("remote", "get-url", remote):
                 return steps.Done(0, self.remotes[name, remote]) if (name, remote) in self.remotes else steps.Done(2)
-            case ("remote", _, remote, url):
+            case ("remote", "add" | "set-url" as how, remote, url):
+                if ((name, remote) in self.remotes) != (how == "set-url"):
+                    return steps.Done(3)
                 self.remotes[name, remote] = url
             case ("worktree", *_):
                 return steps.Done(0, "".join(f"branch refs/heads/{branch}\n" for at, branch in self.out_in_a_worktree if at == name))
@@ -187,6 +196,10 @@ class World:
                 del repo.tips[ref]
             case ("update-ref", ref, to):
                 repo.tips[ref] = to
+            case ("push", *_):
+                pass
+            case _:
+                raise AssertionError(f"no answer for git {' '.join(words)}")
         return steps.Done(0)
 
     def host(self, remote: str) -> str:
@@ -268,6 +281,11 @@ class World:
     def on_become(self, step: steps.Become) -> None:
         self.ran.append(" ".join(step.command))
         self.given.append(steps.Run(step.command))
+        raise Ended
+
+    def on_follow(self, step: steps.Follow) -> None:
+        self.followed = step
+        raise Ended
 
     def on_enter(self, step: steps.Enter) -> None: ...
 

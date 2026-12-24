@@ -302,7 +302,12 @@ def _(step: steps.Stdin, shell: Shell) -> str:
 
 @act.register
 def _(step: steps.Terminal, shell: Shell) -> tuple[int, int] | None:
-    return tuple(os.get_terminal_size(sys.stdout.fileno())) if sys.stdout.isatty() else None
+    if not sys.stdout.isatty():
+        return None
+    try:
+        return tuple(os.get_terminal_size(sys.stdout.fileno()))
+    except OSError:
+        return 0, 0
 
 
 @act.register

@@ -770,5 +770,18 @@ def test_a_register_that_comes_to_fail_is_a_row_and_writes_nothing_over_the_tabl
     assert "hosts: half a register" not in f.out
 
 
+@pytest.mark.full_path
+def test_a_table_taller_than_the_screen_keeps_its_header_and_tally(tmp_path: Path, follow, clock: Clock):
+    """Printed whole, it would scroll on every draw. LINES is the height with no terminal."""
+    home = tmp_path / "home"
+    for n in range(10):
+        aged(home / ROOT, "agents", f"ticket-{n}", 7200, clock)
+    f = follow(home, LINES="8")
+    printed = f.printed().splitlines()
+    assert len(printed) == 13, "a header, ten rows, a blank line and the tally"
+    drawn = f.shows(lambda t: "ticket-" in t).splitlines()
+    assert drawn == [*printed[:5], "(6 more rows than the screen holds)", *printed[-2:]]
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

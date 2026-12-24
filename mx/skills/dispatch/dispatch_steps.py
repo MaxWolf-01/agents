@@ -138,7 +138,7 @@ class Stdin:
 
 @dataclass(frozen=True)
 class Terminal:
-    """The columns and lines of the terminal on stdout; None where it is none."""
+    """The columns and lines of the terminal on stdout, 0 where it does not say; None where it is none."""
 
 
 @dataclass(frozen=True)
@@ -262,9 +262,10 @@ class Ctl:
     @property
     def name(self) -> str:
         """The ticket's slug, where the subcommand takes one."""
-        return self.args[1] if self.sub in ("spawn", "wait", "stop", "resume", "log", "cleanup") else ""
+        return self.args[1] if self.sub in SLUGGED else ""
 
 
+SLUGGED = ("spawn", "wait", "stop", "resume", "log", "cleanup")  # dispatch-ctl's commands that take a slug
 CTL_FLAGS = {"--host": "user@host", "--account": "the account a record names",
              "--needs": "a capability a host offers (`hosts`)", "--setup-cmd": "the project's setup line"}
 
@@ -277,7 +278,7 @@ def ctl_args(args: Sequence[str], account: str) -> Ctl:
         given[args[0]].append(args[1])
         args = args[2:]
     sub = args[0] if args else ""
-    if sub in ("spawn", "wait", "stop", "resume", "log", "cleanup") and len(args) < 2:
+    if sub in SLUGGED and len(args) < 2:
         raise Died(f"{sub} takes a ticket's slug")
     if sub in ("spawn", "resume") and (len(args) < 3 or not args[2] or args[2].startswith("-")):
         raise Died(f"{sub} takes the model right after the slug: dispatch ctl {sub} {args[1]} <model>")
@@ -292,6 +293,8 @@ def host_for(asked: Ctl, recorded: str, me: str) -> str:
     spawn to place and for a probe of every host."""
     host = asked.host or recorded
     placing = not host and asked.sub == "spawn"
+    if not host and not asked.sub:
+        raise Died("ctl takes a dispatch-ctl command after its flags")
     if not host and not placing and asked.sub != "probe":
         raise Died(f"no run of {asked.name or asked.sub} recorded here; --host names the host to run this on")
     if asked.flagged and host:
@@ -359,9 +362,7 @@ def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
             yield from forget_run(here, name)
         return rc
 
-    if host:
-        return (yield from in_a_slot(f"the machine of {host}", lambda: found([host]), on))
-    return (yield from in_a_slot(f"any machine {name} may go to", lambda: place_spawn(name, asked), on))
+    return (yield from in_a_slot(host, asked, on))
 
 
 def resume(here: Here, host: str, asked: Ctl) -> Steps[int]:
@@ -379,21 +380,15 @@ def resume(here: Here, host: str, asked: Ctl) -> Steps[int]:
     # Before anything below can fail, so the ticket never reads as waiting in `review`.
     if one_ticket((yield from tracked(name)), name)["status"] == "review":
         yield from tracker_wrote("set", name, "status=claimed", "--message", f"claim {name}")
-    return (yield from in_a_slot(f"the machine of {host}", lambda: found([host]),
-                                 lambda candidate: carried(here, candidate, "resume", name, "", asked.args)))
+    return (yield from in_a_slot(host, asked, lambda candidate: carried(here, candidate, "resume", name, "", asked.args)))
 
 
-def found(value: T) -> Steps[T]:
-    """<value>, asking for nothing."""
-    return value
-    yield
-
-
-def in_a_slot(where: str, candidates: Callable[[], Steps[list[str]]], attempt: Callable[[str], Steps[int]]) -> Steps[int]:
-    """<attempt> on each candidate until one is not a machine full (exit 3); once every one is, the
-    candidates are asked again SLOT_WAIT seconds later."""
+def in_a_slot(host: str, asked: Ctl, attempt: Callable[[str], Steps[int]]) -> Steps[int]:
+    """<attempt> on <host>, or on each host `hosts place` names where that is empty, until one is not
+    a machine full (exit 3); once every one is, they are asked again SLOT_WAIT seconds later."""
+    where = f"the machine of {host}" if host else f"any machine {asked.name} may go to"
     while True:
-        for candidate in (yield from candidates()):
+        for candidate in [host] if host else (yield from place_spawn(asked.name, asked)):
             if (rc := (yield from attempt(candidate))) != FULL:
                 return rc
         yield Wait(SLOT_WAIT, "slot", f"no slot free on {where}; looking again in {SLOT_WAIT}s")
