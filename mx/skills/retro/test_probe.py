@@ -335,6 +335,20 @@ def test_a_group_that_cannot_run_is_named_with_why_and_the_rest_still_run(tmp_pa
     assert "none" in verdicts(runs)
 
 
+def test_a_group_does_not_run_on_a_host_whose_systemd_leaves_a_bound_unset(tmp_path, run):
+    """systemd-run is a stand-in that sets none, as a real one does without a word where the bound is not the user's to set."""
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/systemd-run").write_text('#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n')
+    (tmp_path / "bin/systemd-run").chmod(0o755)
+    at = group(run, "backup/retries", none=("retries", "-3\n+0"))
+
+    done = probed(run, PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}")
+
+    assert done.returncode == 1
+    assert "not run: its sandbox exited 1: the scope's bounds are '" in done.stdout, done.stdout + done.stderr
+    assert not (at / "verdicts.txt").exists()
+
+
 def test_no_group_starts_once_the_runs_of_every_call_have_spent_the_budget(run, unscoped, capsys):
     first = group(run, "backup/first", none=("retries", "-3\n+0"))
     assert probe.probe(run, budget=0.001) == 0
