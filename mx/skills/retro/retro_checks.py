@@ -13,12 +13,11 @@ SINCE = datetime(2026, 10, 5, tzinfo=UTC)
 
 
 class Transcript:
-    """One session's transcript under a profile's projects directory, entry by entry."""
+    """One session's transcript, entry by entry; written under a profile's projects directory where one is given."""
 
-    def __init__(self, projects: Path, cwd: str, start: datetime, entrypoint: str = "cli") -> None:
+    def __init__(self, projects: Path | None, cwd: str, start: datetime, entrypoint: str = "cli") -> None:
         self.sid, self.cwd, self.at, self.entrypoint = str(uuid.uuid4()), cwd, start, entrypoint
-        self.path = projects / re.sub(r"[^A-Za-z0-9]", "-", cwd) / f"{self.sid}.jsonl"  # Claude Code's project name
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = projects and projects / re.sub(r"[^A-Za-z0-9]", "-", cwd) / f"{self.sid}.jsonl"  # Claude Code's project name
         self.entries: list[dict] = []
         self.last: str | None = None
 
@@ -30,7 +29,9 @@ class Transcript:
                              "entrypoint": self.entrypoint, "cwd": self.cwd, "sessionId": self.sid,
                              "version": "2.1.300", **entry})
         self.last = me
-        self.path.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in self.entries))  # compact, as Claude Code writes it
+        if self.path:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in self.entries))  # compact, as Claude Code writes it
         return self
 
     def says(self, text: str, parent: str | None = "last") -> "Transcript":
