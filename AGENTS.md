@@ -2,6 +2,13 @@
 This is my coding agent setup (mainly claude code).
 `mx` is a plugin for skills, commands, etc. `claude/` is the global `~/.claude` config, symlinked live, so edits apply everywhere. `base-harness/AGENTS.md` is the text every base harness gets: `claude/CLAUDE.md` imports it, pi loads it as `~/.pi/agent/AGENTS.md`, symlinked, and `agy/AGENTS.md` includes it, with `agy/answering.md` including the output style `claude/output-styles/max.md` beside it. `base-harness/PERMISSIONS.md`, max's permission policy, reaches each the same way: imported by `claude/CLAUDE.md`, included by `agy/permissions.md`, and linked as pi's `APPEND_SYSTEM.md`; with it interactive sessions run with nothing else judging their calls. `base-harness/MODELS.md` is the model guide, which every base harness finds by its path in that text; its table is written from `mx/skills/pick-model/kinds.toml`. `mx/adapters/install <base harness>` puts all of it, the status line and the plugin in place, and dotfiles' `./setup` calls it. A line only one base harness needs goes in that base harness's own file (`claude/CLAUDE.md`; `agy/tools.md`). The rest of my regular setup is in ~/.dotfiles, which will occasionaly be referenced here (./zsh/aliases ./zsh/functions bin/ ./setup interact with my agent setup)
 
+A script goes by who runs it.
+`mx/bin/` is on the PATH of every session with the plugin.
+`mx/services/` ships with the plugin for a timer or a service to run by path.
+`bin/` at the root is for max's machines alone, on their PATH and in no plugin.
+A script under `mx/` reads nothing of the dotfiles: what it needs from a machine it takes as an option, a variable or a config file, and says so when that is missing.
+The units that run any of them are in the dotfiles' `nix/`.
+
 `mx/cli/` is our TypeScript CLI library (`/mx:cli`, TYPESCRIPT.md), and the repo's root is its package: other repos pin a commit of this repo, so a change to what `package.json` exports reaches them at their next bump. A script under `mx/` imports it by relative path, since the marketplace installs `mx/` alone, with no `package.json` or `node_modules`; for the same reason the library imports nothing but what bun has built in.
 
 Audiences: `mx/README.md` is for humans learning the workflow and may restate what the skills say; agents learn the flow from intent to merge and where each artefact lives from the workflow block of `base-harness/AGENTS.md`, and the skills stay the home of the process. `PRINCIPLES.md` is for agents changing the workflow or its harness.

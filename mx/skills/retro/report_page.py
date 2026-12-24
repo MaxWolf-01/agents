@@ -42,7 +42,7 @@ AREA_RULES: list[tuple[str, str]] = [
     (r"container-hub", "hub"),
     (r"^mx/skills/([^/]+)/", r"\1"),
     (r"^mx/hooks/", "mx hooks"),
-    (r"^mx/bin/([^/]+)", r"\1"),
+    (r"^mx/(?:bin|services)/([^/]+)", r"\1"),
     (r"^mx/", "mx"),
     (r"^claude/", "claude config"),
     (r"^hypervisor/|^hv-[\w-]+\.ts$", "hypervisor"),
@@ -83,6 +83,7 @@ BARE_NAMES: dict[str, str] = {
     "plugin_updates.py": "mx hooks",
     "change_summary.py": "github",
     "model-runs": "model-runs",
+    "job.test": "job",
     "rendered_from.py": "docs",
     "fixture.py": "docs",
     "affected_tests.py": "agents tools",
@@ -91,13 +92,13 @@ BARE_NAMES: dict[str, str] = {
         "container-hub decisions.test server.test view.test work-containers.test".split(), "hub"
     ),
     **dict.fromkeys(
-        "github-mirror.test job.test vault-sync.test whatsapp-chat.test worker.nix timers.nix "
+        "github-mirror.test vault-sync.test whatsapp-chat.test worker.nix timers.nix "
         "shell.nix".split(),
         "dotfiles",
     ),
 }
 
-# The word just before a backticked path that names the repo it is in: "dotfiles `bin/job:133`".
+# The word just before a backticked path that names the repo it is in: "dotfiles `bin/deploy:133`".
 REPO_WORDS: dict[str, str] = {"dotfiles": "dotfiles", "helferline": "helferline"}
 
 # Cited paths that are sources of evidence rather than the code an entry is about.

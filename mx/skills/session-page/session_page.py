@@ -87,7 +87,7 @@ PREVIOUS_READ: dict[str, tuple[tuple[int, ...], str]] = {}
 # is FAT's tick, the coarsest a local filesystem keeps; a network filesystem whose server's clock
 # runs behind this host's by more can still hand back a stale read.
 SETTLED = 2_000_000_000  # ns
-# In a session's directory, where the session forks a session pulled from another host: the dotfiles'
+# In a session's directory, where the session forks a session pulled from another host: the
 # container hub writes it as it forks, a JSON object naming that session's `host` and `session` id
 # and the `page` of the copy this host keeps of it, a path, with when and where the copy was pulled
 # and the fork made, which the page does not show.
@@ -112,7 +112,7 @@ ARTEFACTS = "show"
 QUESTIONS = "open-questions"  # the id of the block at the top: the questions waiting on the user
 # The timeline beside the turns, which lists every artefact of the session under its turn, and the
 # attribute each link to an artefact carries, wherever on the page it sits: the file it resolves to
-# on this machine, or its URL. The dotfiles' container hub finds the links it marks by these two names.
+# on this machine, or its URL. The container hub finds the links it marks by these two names.
 COLUMN = "artefacts"
 ARTEFACT = "data-artefact"
 

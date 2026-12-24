@@ -164,7 +164,7 @@ for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follo
 // Each item is a row the renderer wrote, a question's and a to-do's with a card in the column's
 // dialog, which opens one card at a time. The keys go to the tasks while the focus is in them ([ and ]
 // put it there). What is staged is kept as the reader stages it: by the hub tab the page sits in,
-// through the `hubWaiting` the container hub's tab defines (dotfiles' bin/container-hub.html), which
+// through the `hubWaiting` the container hub's tab defines (mx/bin/container-hub.html), which
 // also sends the batch and tells the page when another browser changed what is staged; or, where no
 // hub frames the page, in this browser's storage, and the review then copies the batch instead of
 // sending it. Nothing reaches the session but by a send from the review.

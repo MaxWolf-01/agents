@@ -21,7 +21,7 @@ asks for each, and writes, merges and renders what it is answered.
 A second seam is the `dispatch` module's own functions, for those whose input and output
 are text: the run record (`host_of`, `runs_on`, `hosts_used`, `forget_run`), `scratch_dir`, `table`,
 and `remote_line`, each held to its docstring. The placer and the slots are the worker
-hosts' own (`hosts place`, `host-slots`, in the dotfiles), each tested there; here they are
+hosts' own (`hosts place`, checked by tests/hosts/, and the dotfiles' `host-slots`); here they are
 stand-ins, and what is checked is what dispatch asks of them and does with their answer.
 """
 

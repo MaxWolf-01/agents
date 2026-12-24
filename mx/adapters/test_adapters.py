@@ -28,6 +28,7 @@ STAYS = {
     ("bin/session-index", '.claude"'): "it indexes Claude Code's sessions alone, beside them",
     ("bin/session-index", "~/.claude"): "it indexes Claude Code's sessions alone, beside them",
     ("bin/extract-conversation.py", '.claude"'): "it reads Claude Code's transcripts alone",
+    ("services/workflow-retro", "CLAUDE_CONFIG_DIR"): "a line of its list names the Claude Code profile a retro runs on",
 }
 
 
