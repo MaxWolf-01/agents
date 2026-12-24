@@ -67,8 +67,7 @@ from stop_hook import hub_unit  # noqa: E402
 from transcripts import parsed  # noqa: E402
 
 MODEL_RUNS = Path(__file__).resolve().parent.parent / "model-runs" / "model-runs"
-PICKER, READER = "claude-haiku-5-5", "claude-sonnet-5-6"
-WRITER = READER
+PICKER, READER, WRITER = "claude-haiku-5-5", "claude-sonnet-5-6", "claude-sonnet-5-6"
 TIMEOUT_S = 25  # for one call
 WRITER_TIMEOUT_S = 90
 FOUND, NEAR = 60, 30  # percent

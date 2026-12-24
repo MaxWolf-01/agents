@@ -245,6 +245,19 @@ def test_the_end_of_a_sessions_first_turn_alone_starts_the_look_for_earlier_sess
     assert len(looked_back) == 1
 
 
+LOOK_BACK = stop_hook.look_back  # as imported, before the suite's stand-in
+
+
+def test_the_look_runs_as_a_process_of_its_own(first_turn: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    directory, said = first_turn
+    directory.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("MX_EARLIER_SESSIONS", "off")
+    assert LOOK_BACK(directory, said).wait(timeout=60) == 0
+    [line] = logged(tmp_path / "logs" / "session-page" / "log.jsonl", "look")
+    assert (line["session_id"], line["why"]) == (directory.name, "switched off")
+
+
 def test_a_session_of_several_turns_starts_no_look(worked_example: Path, transcript: Path, run: Callable[[dict], None], looked_back: list) -> None:
     run(payload(worked_example, transcript))
     assert looked_back == []

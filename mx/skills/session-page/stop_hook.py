@@ -237,10 +237,10 @@ def open_in_browser(target: str) -> str:
     return f"started {opener}"
 
 
-def look_back(directory: Path, transcript: Path) -> None:
+def look_back(directory: Path, transcript: Path) -> subprocess.Popen:
     """Start the look for earlier sessions on the subject of the session whose directory is `directory`."""
-    subprocess.Popen([sys.executable, str(Path(__file__).with_name("earlier.py")), str(directory), str(transcript)],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return subprocess.Popen([sys.executable, str(Path(__file__).with_name("earlier.py")), str(directory), str(transcript)],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def main() -> None:
