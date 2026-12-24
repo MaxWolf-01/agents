@@ -1803,7 +1803,7 @@ def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_s
 @pytest.mark.starts_process
 def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_to_them(waiting_page: Path, tmp_path: Path) -> None:
     """answered-questions-stay-browsable: the send moves Q1 to the answered items, with what was sent, before any
-    render; ] past the last item that waits unfolds them and goes on; Enter opens the whole card, the pick marked,
+    render; ] past the last item that waits stops there once, then unfolds them and goes on; Enter opens the whole card, the pick marked,
     read-only: a letter, a click on an option and the note key stage nothing. In the dialog [ and ] step across both.
     A1, replaced by A2, says so, and the link in its card opens A2's."""
     directory = waiting_page.parent
@@ -1811,15 +1811,17 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
     seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
                  keys=["]", "a", "n", "type:on Monday", "Enter", "r"],
-                 then=["]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "]", "]", "click:#a1 .outcome a"])
-    sent, onto, card, letter, click, note, replaced, back, waits, _, _, led = seen["past"]
+                 then=["]", "]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "]", "]", "]", "click:#a1 .outcome a"])
+    sent, stop, onto, card, letter, click, note, replaced, back, waits, stop_open, on, _, led = seen["past"]
     listed = [["Q1", "a · Push now, on Monday"], ["A1", "replaced by A2"]]
     assert (sent["listed"], sent["count"], sent["open"], sent["at"]) == (listed, "2", False, "A2"), sent
+    assert stop == sent, "the last item that waits holds the first ]"
     assert onto["at"] == "Q1" and onto["atPast"] and onto["open"], onto
-    assert (card["card"], card["readOnly"], card["chosen"], card["outcome"]) == ("q1", True, ["a"], "sent: a · Push now, on Monday"), card
+    assert (card["card"], card["readOnly"], card["chosen"], card["outcome"]) == ("q1", True, ["a"], "a · Push now, on Monday\n\nsent"), card
     assert card["keys"] == ["[ ] items Esc back"], card
     assert letter == click == note == back == card and seen["batch"] == "", (letter, click, note, back)
-    assert (replaced["card"], replaced["readOnly"], replaced["outcome"]) == ("a1", True, "to do · replaced by A2 in turn 02"), replaced
+    assert (replaced["card"], replaced["readOnly"], replaced["outcome"]) == ("a1", True, "replaced by A2\n\nin turn 02"), replaced
+    assert (stop_open["card"], on["card"]) == ("a2", "q1"), "so does the card open on it"
     assert (waits["card"], waits["readOnly"]) == (led["card"], led["readOnly"]) == ("a2", False), (waits, led)
 
 
@@ -1827,7 +1829,7 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
 def test_a_change_in_another_browser_leaves_the_keys_on_the_answered_row_they_were_on(waiting_page: Path) -> None:
     """The next letter would otherwise stage an answer on an item that waits, which the reader was not on."""
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
-                 keys=["]", "a", "r"], then=["]"], elsewhere_after={"staged": {"A1": {"act": "done"}}})
+                 keys=["]", "a", "r"], then=["]", "]"], elsewhere_after={"staged": {"A1": {"act": "done"}}})
     assert seen["past"][-1]["at"] == "Q1" and seen["past"][-1]["atPast"], seen["past"]
     assert seen["told_after"]["at"] == "Q1" and seen["told_after"]["atPast"], seen["told_after"]
 

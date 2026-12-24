@@ -305,6 +305,7 @@ button.id:hover { color: var(--accent); }
 .past-list[hidden] { display: none; }
 .past-list > summary { padding: 0.2rem 0 0.15rem; cursor: pointer; }
 .past-list > summary:hover { color: var(--accent); }
+.t-row.past .qt { color: var(--muted); white-space: nowrap; }
 .t-row.past { grid-template-columns: 2.9rem minmax(0, 1fr); row-gap: 0.1rem; }
 .t-row.past .t-h { grid-column: 2; -webkit-line-clamp: 2; }
 .t-row.past .t-said { grid-column: 2; min-width: 0; color: var(--muted); font-size: 0.86rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
@@ -346,11 +347,19 @@ button.id:hover { color: var(--accent); }
 .opttab td.k { width: 2rem; font-family: var(--font-mono); color: var(--muted); }
 .opttab tr.chosen td { background: var(--wash); }
 .opttab tr.chosen td.k { color: var(--accent); }
-/* a card that waits no longer: its answer over its options, the option picked marked, no key that answers */
+/* a card that waits no longer: a check beside its tag, its answer first, the rest quiet, the option picked marked, no key
+   that answers */
+.d-card:has(.card.past:not([hidden])) { background: var(--ground-2); }
+.answered-mark { display: none; color: var(--accent); vertical-align: -2px; }
+.past .answered-mark { display: inline-flex; margin-left: 0.2rem; }
+.card.past .rail { color: var(--muted); white-space: nowrap; }
+.card.past h3 { margin-top: 0.9rem; font-size: 1rem; font-weight: 400; color: var(--muted); }
+.card.past .card-body, .card.past .card-body strong { color: var(--muted); }
+.card .answer { font-size: 1.1rem; }
 .card .past-keys, .card.past .keys-row:not(.past-keys), .card.past .staged { display: none; }
 .card.past .past-keys { display: flex; }
 .card .outcome:empty { display: none; }
-.card .outcome { margin-top: 0.6rem; max-width: var(--measure); color: var(--strong); overflow-wrap: anywhere; }
+.card .outcome { max-width: var(--measure); color: var(--strong); overflow-wrap: anywhere; }
 .card .outcome a { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .card.past .opttab tr[data-option] { cursor: default; }
 .card.past .opttab tr.chosen td:nth-child(2)::after { content: "your answer"; margin-left: 0.5rem; font: 400 0.72rem/1.5 var(--font-mono); color: var(--accent); white-space: nowrap; }

@@ -1573,7 +1573,7 @@ KEYS = [
     ("G", "the last turn, the timeline at its end"),
     ("N", "the newest turn"),
     ("t 0 7", "turn 07, by the number it shows"),
-    ("[ ]", "the previous, next item of the tasks: the keys below act on it; [ on the first takes the tasks to their top; ] past the last goes on to the answered ones, which are read-only"),
+    ("[ ]", "the previous, next item of the tasks: the keys below act on it; [ on the first takes the tasks to their top; ] past the last stops once, then goes on to the answered ones, which are read-only"),
     ("Enter", "on an item: open its card, where [ ] move between the cards and Esc goes back"),
     ("a b c", "on a question: pick that option"),
     ("d x", "on a to-do: done, dismissed"),
@@ -1631,8 +1631,9 @@ def waits(q: Question | TicketQuestion, settled: dict[str, Settled]) -> bool:
 class Outcome:
     """How an item that waits no longer left the tasks, as HTML."""
 
-    glance: str  # the answer in a line, for its row among the answered ones
-    said: str  # the whole of it, with where it was said, for its card and the turn that asked it
+    glance: str  # the answer in a line, for its row among the answered ones and the top of its card
+    said: str  # the whole of it, with where it was said, for the turn that asked it
+    where: str  # where it was said, under the answer on its card; empty where `glance` says it
     letter: str = ""  # the option picked, where the answer opens with one
     replaced: bool = False
 
@@ -1647,28 +1648,29 @@ def outcome(item: Question | TicketQuestion | ToDo, settled: dict[str, Settled])
     kind = "to do · " if isinstance(item, ToDo) else ""
     if how.how == "superseded":
         link = f'replaced by <a href="#{how.value.lower()}">{how.value}</a>'
-        return Outcome(link, f'<p class="v-meta">{kind}{link} in turn {how.turn:02d}</p>', replaced=True)
+        return Outcome(link, f'<p class="v-meta">{kind}{link} in turn {how.turn:02d}</p>', f"in turn {how.turn:02d}", replaced=True)
     if how.how == "done":
         said = f"settled by the plan: {inline(how.value)}"
-        return Outcome(said, f'<p class="v-meta">{kind}{said}</p>')
+        return Outcome(said, f'<p class="v-meta">{kind}{said}</p>', "")
     if isinstance(item, ToDo):
-        return Outcome(esc(how.value), f'<p class="v-meta">{kind}{esc(how.value)} · {where(how, "cleared")}</p>')
+        return Outcome(esc(how.value), f'<p class="v-meta">{kind}{esc(how.value)} · {where(how, "cleared")}</p>', where(how, "cleared"))
     first, _, note = how.value.partition(",")
     option = next((o for o in item.options if o.letter == first.strip()), None)
     free = "" if option and how.value == option.letter else f'<p class="v-small free"><span class="v-meta">your answer</span> {esc(how.value)}</p>'
     return Outcome(f"{option.letter} · {inline(option.text)}{f', {esc(note.strip())}' if note.strip() else ''}" if option else esc(how.value),
-                   f'{free}<p class="v-meta">{where(how, "answered")}</p>', option.letter if option else "")
+                   f'{free}<p class="v-meta">{where(how, "answered")}</p>', where(how, "answered"), option.letter if option else "")
 
 
 def ruling(c: TicketQuestion) -> Outcome:
     """How a ticket's question that waits no longer was settled: its ruling, as the ticket records it, or that the
     ticket holds it no more."""
     if c.named is None:
-        return Outcome("no longer a question of its ticket", f'<p class="v-meta">{esc(c.handle)} is no longer a question of its ticket</p>')
+        return Outcome("no longer a question of its ticket", f'<p class="v-meta">{esc(c.handle)} is no longer a question of its ticket</p>', esc(c.handle))
     if c.named.ruled is None:
-        return Outcome("its ticket is done with it unruled", f'<p class="v-meta">{ticket_link(c)} is done with it unruled</p>')
+        return Outcome("its ticket is done with it unruled", f'<p class="v-meta">{ticket_link(c)} is done with it unruled</p>', ticket_link(c))
     return Outcome(inline(c.named.answer), f'<p class="v-small free"><span class="v-meta">ruling</span> {inline(c.named.answer)}</p>'
-                                           f'<p class="v-meta">ruled {esc(c.named.ruled)} in {ticket_link(c)}</p>')
+                                           f'<p class="v-meta">ruled {esc(c.named.ruled)} in {ticket_link(c)}</p>',
+                   f"ruled {esc(c.named.ruled)} in {ticket_link(c)}")
 
 
 def page(session: Session, now: datetime) -> str:
@@ -2249,7 +2251,7 @@ def past_row(item: Question | TicketQuestion | ToDo, out: Outcome | None) -> str
     anchor = card_anchor(item)
     options = f' data-options="{"".join(o.letter for o in item.options)}"' if isinstance(item, Question) else ""
     return (f'<div class="t-row past" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options}{"" if out else " hidden"}>'
-            f'<a class="qt v-num" href="#{anchor}">{item.tag}</a><span class="t-h">{row_headline(item)}</span>'
+            f'<a class="qt v-num" href="#{anchor}">{item.tag}{ANSWERED}</a><span class="t-h">{row_headline(item)}</span>'
             f'<span class="t-said">{out.glance if out else ""}</span></div>')
 
 
@@ -2311,22 +2313,26 @@ def strip_links(html_text: str) -> str:
     return re.sub(r"</?a\b[^>]*>", "", html_text)
 
 
+ANSWERED = f'<span class="answered-mark" role="img" aria-label="answered" data-tip="Answered">{ICONS["done"]}</span>'  # beside the tag; the page shows it on what waits no longer
+
+
 def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: str, meta: str, body: str, keys: str,
          out: Outcome | None, opens: str = "", data: dict[str, str] | None = None, noted: str = "note") -> str:
     """One item as its card: its tag in the rail, its headline, its kind and where it came from, all
     of its context, and the keys that act on it. `handle` is what the batch names it by; `noted` is
     what n gives it, a note, or the answer itself where it offers no option to pick; `opens` is what
-    o opens; `out` is how it was answered, which makes the card read-only, as page.js makes one whose
+    o opens; `out` is how it was answered, which opens the card and makes it read-only, as page.js makes one whose
     answer was sent; `data`, the card's further `data-` attributes, which page.js reads."""
     opening = f"<span><kbd>o</kbd> {opens}</span>" if opens else ""
+    answered = f'<p class="answer">{out.glance}</p>' + (f'<p class="v-meta">{out.where}</p>' if out.where else "") if out else ""
     attributes = "".join(f' data-{name}="{esc(value)}"' for name, value in {"handle": handle, "kind": kind, **(data or {})}.items())
     return f"""
 <article class="card {cls}{' past' if out else ''}" id="{anchor}"{attributes} tabindex="-1">
-  <span class="rail v-num">{rail}</span>
+  <span class="rail v-num">{rail}{ANSWERED}</span>
   <div class="card-main">
+    <div class="outcome">{answered}</div>
     <h3 class="v-h2">{headline}</h3>
     <p class="v-meta from">{kind} · {meta}</p>
-    <div class="outcome">{out.said if out else ""}</div>
     <div class="card-body">{body}</div>
     <p class="keys-row past-keys v-meta">{opening}<span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>Esc</kbd> back</span></p>
     <p class="keys-row v-meta">{opening}{keys}<span><kbd>w</kbd> wait what</span><span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>

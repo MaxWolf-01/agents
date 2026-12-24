@@ -1091,7 +1091,7 @@ def test_what_was_answered_is_listed_newest_first_with_its_answer_and_its_whole_
                                           "Q1 What about Q1? b · Another way, but later", "A1 Send it sent on Monday"]
     assert 'href="#q4"' in rows[2]
     card = elements(page, "q1")["q1"]
-    assert all(words in text_of(card) for words in ("One way speed care", "Another way", "what it leans on", "The drawing", "b, but later"))
+    assert all(words in text_of(card) for words in ("One way speed care", "Another way", "what it leans on", "The drawing", "b · Another way, but later"))
     assert re.findall(r'<tr data-option="(\w)" class="chosen">', card) == ["b"]
     assert "past" not in elements(page, "q4")["q4"].split(">")[0], "a card still waiting takes an answer"
 

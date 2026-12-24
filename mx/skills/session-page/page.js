@@ -336,7 +336,7 @@ const drawPast = (row, n) => {
   const s = state.said[h] || {}, c = cardOf(row), said = [picked(row, s) || s.act, s.note].filter(Boolean).join(", ")
   row.querySelector(".t-said").textContent = said
   c.classList.toggle("past", sent)
-  c.querySelector(".outcome").textContent = sent ? `sent${said && `: ${said}`}` : ""
+  c.querySelector(".outcome").innerHTML = sent ? `${said && `<p class="answer">${esc(said)}</p>`}<p class="v-meta">sent</p>` : ""
   if (sent) c.querySelectorAll("tr[data-option]").forEach((tr) => tr.classList.toggle("chosen", tr.dataset.option === s.pick))
 }
 const drawCard = (c, row) => {
@@ -389,6 +389,7 @@ const inBand = () => !!waiting && (waiting.contains(document.activeElement) || o
 const focusRow = (n) => {
   const list = stops()
   if (!list.length) return
+  stopped = false
   at = Math.max(0, Math.min(list.length - 1, n))
   if (isPast(list[at])) pastList.open = true
   if (!waiting.contains(document.activeElement)) waiting.focus({ preventScroll: true })
@@ -399,6 +400,7 @@ const openCard = (n) => {
   const list = stops()
   if (!list[n] || !list[n].dataset.card) return false
   if (isPast(list[n])) pastList.open = true
+  stopped = false
   at = n
   open = true
   reviewing = false
@@ -464,8 +466,18 @@ const send = async () => {
   if (!r.ok) say(`not sent: ${r.error}`)
 }
 
+// ] on the last item that waits stops once and says so; the next one goes on into the answered items, any other key
+// or a click between them sets the stop again
+let stopped = false
+const stopsAt = (row, next) => {
+  if (stopped || !row || !next || isPast(row) || !isPast(next)) return false
+  stopped = true
+  say("no more open: ] again for the answered ones")
+  return true
+}
 // A key that acts on the tasks; false where it is not theirs, so the page's own takes it.
 const bandKey = (key) => {
+  if (key !== "]") stopped = false
   if (reviewing) {
     if (key === "Enter") { send(); return true }
     if (key === "Escape" || key === "r") { reviewing = false; if (current() && current().dataset.card) openCard(at); else closeDialog(); return true }
@@ -481,9 +493,9 @@ const bandKey = (key) => {
     const step = key === "]" ? 1 : -1
     if (open) {
       const cs = carded(), here = cs.indexOf(row), to = cs[Math.max(0, Math.min(cs.length - 1, here + step))]
-      if (to) openCard(stops().indexOf(to))
+      if (to && !stopsAt(row, to)) openCard(stops().indexOf(to))
     } else if (key === "[" && at <= 0) { at = 0; waiting.scrollTo({ top: 0, behavior: behavior() }); focusRow(0) }
-    else focusRow(at + step)
+    else if (step < 0 || !stopsAt(row, stops()[at + 1])) focusRow(at + step)
     return true
   }
   if (key === "r") { openReview(); return true }
