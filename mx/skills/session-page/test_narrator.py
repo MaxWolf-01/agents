@@ -474,7 +474,7 @@ RESULT = {"type": "result", "subtype": "success", "is_error": False, "session_id
 
 
 @pytest.fixture
-def command(worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> Callable[[], tuple[int, str, str]]:
+def command(worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable[..., subprocess.CompletedProcess]) -> Callable[[], tuple[int, str, str]]:
     """`session-page narrate` in the session, its transcript where its account keeps it: the exit status, and what it
     printed on stdout and on stderr."""
     transcript = session_page.account() / "projects" / "-ledger" / f"{SESSION}.jsonl"
@@ -482,12 +482,10 @@ def command(worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPa
     shutil.copy(unrecorded, transcript)
     monkeypatch.chdir(project_of(worked_example))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
-    monkeypatch.setattr(sys, "argv", ["session-page", "narrate"])
 
     def run() -> tuple[int, str, str]:
-        with pytest.raises(SystemExit) as ended:
-            session_page.main()
-        return ended.value.code, *capsys.readouterr()
+        done = in_process(session_page.main, "narrate")
+        return done.returncode, done.stdout, done.stderr
 
     return run
 

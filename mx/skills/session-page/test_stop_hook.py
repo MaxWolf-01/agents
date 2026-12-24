@@ -581,15 +581,22 @@ OPENERS = {
 def test_opening_a_page_says_what_came_of_it_and_waits_on_no_browser(
     script: str | None, said: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, awaited: Callable[..., None],
 ) -> None:
-    """The opener that never ends waits on a pipe nobody writes, so an open that waited on it would never come back."""
+    """The opener that never ends waits on a pipe nobody writes."""
     opener = tmp_path / "xdg-open"
     if script:
         opener.write_text(script)
         opener.chmod(0o755)
     os.mkfifo(tmp_path / "xdg-open.held")
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert said in stop_hook.open_in_browser("/srv/page.html")
+    came = []
+    opening = threading.Thread(target=lambda: came.append(stop_hook.open_in_browser("/srv/page.html")))
+    opening.start()
+    opening.join(30)
+    waited = opening.is_alive()
     awaited(str(opener), kill="held" in (script or ""))
+    opening.join()
+    assert not waited, "the open waited on its browser"
+    assert said in came[0]
     if "asked" in (script or ""):
         assert (tmp_path / "xdg-open.asked").read_text() == "/srv/page.html\n"
 

@@ -17,7 +17,6 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
 
 import pytest
 
@@ -39,6 +38,7 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     (agent / "handoffs" / "2026-10-06-ledger.md").write_text(HANDOFF)
     (agent / "tickets" / "ledger.md").write_text("# Ledger\n")
     git(agent, "init", "-q")
+    git(agent, "config", "maintenance.auto", "false")
     git(agent, "add", ".")
     git(agent, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "hand off")
     return agent
@@ -70,23 +70,9 @@ def pages(tmp_path: Path) -> Path:
     return tmp_path / "claude-config" / "session-pages"
 
 
-class Done(NamedTuple):
-    code: int
-    out: str
-    said: str
-
-
 @pytest.fixture
-def picked_up(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> Callable[[Path], Done]:
-    def call(path: Path) -> Done:
-        monkeypatch.setattr(sys, "argv", ["pickup.py", str(path)])
-        with pytest.raises(SystemExit) as ended:
-            pickup.main()
-        out, said = capsys.readouterr()
-        # Python prints what `sys.exit` is given and exits 1
-        return Done(1, out, said + ended.value.code) if isinstance(ended.value.code, str) else Done(ended.value.code, out, said)
-
-    return call
+def picked_up(in_process: Callable[..., subprocess.CompletedProcess]) -> Callable[[Path], subprocess.CompletedProcess]:
+    return lambda path: in_process(pickup.main, str(path))
 
 
 def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(agent: Path, handoff: Path, pages: Path) -> None:
@@ -116,13 +102,13 @@ def test_a_worker_a_print_mode_session_or_no_session_links_nothing(agent: Path, 
 
 
 def test_a_pickup_from_outside_any_project_prints_and_retires_the_handoff_and_links_nothing(
-        handoff: Path, pages: Path, tmp_path: Path, picked_up: Callable[[Path], Done], monkeypatch: pytest.MonkeyPatch) -> None:
+        handoff: Path, pages: Path, tmp_path: Path, picked_up: Callable[[Path], subprocess.CompletedProcess], monkeypatch: pytest.MonkeyPatch) -> None:
     """A fresh session may start anywhere; the handoff it is pointed at is still read and retired,
     and with no agent repo at its working directory it has no session directory to link from."""
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
     done = picked_up(handoff)
-    assert (done.code, done.out) == (0, HANDOFF), done.said
+    assert (done.returncode, done.stdout) == (0, HANDOFF), done.stderr
     assert not handoff.exists()
     assert not pages.exists()
 
@@ -143,11 +129,11 @@ def test_a_page_before_that_cannot_be_rendered_is_linked_to_and_left_as_it_was(a
 
 
 @pytest.mark.parametrize("path", ["tickets/ledger.md", "handoffs/none.md"], ids=["a file outside a handoffs directory", "no file"])
-def test_what_is_no_handoff_is_refused_untouched(agent: Path, picked_up: Callable[[Path], Done], path: str) -> None:
+def test_what_is_no_handoff_is_refused_untouched(agent: Path, picked_up: Callable[[Path], subprocess.CompletedProcess], path: str) -> None:
     there = (agent / path).exists()
     done = picked_up(agent / path)
-    assert done.code == 1 and "no file directly under an agent/handoffs/" in done.said
-    assert done.out == "" and (agent / path).exists() == there
+    assert done.returncode == 1 and "no file directly under an agent/handoffs/" in done.stderr
+    assert done.stdout == "" and (agent / path).exists() == there
 
 
 def never_committed(handoff: Path) -> Path:
@@ -167,25 +153,25 @@ REFUSED = {"a handoff never committed": (never_committed, "was never committed i
 
 @pytest.mark.parametrize("change, why", REFUSED.values(), ids=REFUSED)
 def test_a_handoff_git_would_refuse_to_remove_is_refused_before_anything_is_done(
-        agent: Path, handoff: Path, pages: Path, picked_up: Callable[[Path], Done], change: Callable[[Path], Path], why: str) -> None:
+        agent: Path, handoff: Path, pages: Path, picked_up: Callable[[Path], subprocess.CompletedProcess], change: Callable[[Path], Path], why: str) -> None:
     """Refused before it is printed or linked, so a pickup run again once it is committed is clean."""
     path = change(handoff)
     done = picked_up(path)
-    assert done.code == 1 and f"nothing done: {path} {why}" in done.said
-    assert done.out == "" and path.exists()
+    assert done.returncode == 1 and f"nothing done: {path} {why}" in done.stderr
+    assert done.stdout == "" and path.exists()
     assert not pages.exists()
     assert git(agent, "log", "--format=%s").splitlines() == ["hand off"]
 
 
 def test_a_commit_git_refuses_anyway_fails_after_the_handoff_is_printed_and_linked(
-        agent: Path, handoff: Path, pages: Path, picked_up: Callable[[Path], Done]) -> None:
+        agent: Path, handoff: Path, pages: Path, picked_up: Callable[[Path], subprocess.CompletedProcess]) -> None:
     """A pre-commit hook that says no: the session has read the handoff all the same."""
     hook = agent / ".git" / "hooks" / "pre-commit"
     hook.write_text("#!/bin/sh\necho no commits today >&2\nexit 1\n")
     hook.chmod(0o755)
     done = picked_up(handoff)
-    assert done.code == 1 and "git commit" in done.said and "no commits today" in done.said
-    assert done.out == HANDOFF
+    assert done.returncode == 1 and "git commit" in done.stderr and "no commits today" in done.stderr
+    assert done.stdout == HANDOFF
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
 
 

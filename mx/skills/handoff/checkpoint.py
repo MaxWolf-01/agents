@@ -90,8 +90,8 @@ def marks_of(worker: bool) -> list[int]:
 
 
 def heard(tokens: int, told: int, marks: list[int]) -> tuple[int, int | None]:
-    """For a session told of the mark `told` (0 for none) whose context stands at `tokens`: the mark it stands told of from
-    now on, and the one to tell it of, where there is one. A context back under a mark already said (a compaction) has the
+    """For a session told of the mark `told` (0 for none) whose context stands at `tokens`: the mark to record as
+    told, and the mark to tell it of now, or None. A context back under a mark already said (a compaction) has the
     marks above it unsaid again."""
     if tokens < told:
         told = max([m for m in marks if m <= tokens], default=0)

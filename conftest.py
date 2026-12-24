@@ -1,11 +1,14 @@
 """What every check shares: the leak check, which fails a test that leaves a process it started running and kills
-the process; a wait for what a command under test left running in the background; and the machine's own tools, for
-a check that puts them on a PATH of its own."""
+the process; a wait for what a command under test left running in the background; a command run in the check's own
+process; and the machine's own tools, for a check that puts them on a PATH of its own."""
 
+import io
 import os
 import select
 import shutil
 import signal
+import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -153,6 +156,25 @@ def under(tree: dict[int, list[int]], roots: list[int]) -> dict[int, str]:
             continue
         todo.extend(tree.get(pid, []))
     return found
+
+
+@pytest.fixture
+def in_process(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> Callable[..., subprocess.CompletedProcess]:
+    """Run a command's `main` on its arguments and `stdin`, and give what a process of it would: Python prints the text
+    `sys.exit` is given on stderr and exits 1."""
+
+    def run(main: Callable[[], None], *args: str, stdin: str = "") -> subprocess.CompletedProcess:
+        monkeypatch.setattr(sys, "argv", [main.__module__, *args])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+        code = None
+        try:
+            main()
+        except SystemExit as ended:
+            code = ended.code
+        out, err = capsys.readouterr()
+        return subprocess.CompletedProcess(args, 1, out, f"{err}{code}\n") if isinstance(code, str) else subprocess.CompletedProcess(args, code or 0, out, err)
+
+    return run
 
 
 @pytest.fixture

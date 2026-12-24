@@ -15,7 +15,6 @@ session in a project whose agent repo holds a continuation the cleared session w
 handoff skill's pickup line, and one with no such handoff is handed nothing.
 """
 
-import io
 import json
 import os
 import subprocess
@@ -42,7 +41,7 @@ def turn(kind: str, **usage: int) -> str:
 
 
 @pytest.fixture
-def hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> Callable[..., dict]:
+def hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable[..., subprocess.CompletedProcess]) -> Callable[..., dict]:
     """Run a hook on an event, with a state directory of the check's own: the hook's output, empty where it says nothing.
     What it put on stderr is `hook.stderr`."""
     for variable in ("DISPATCH_WORKLOG", "CLAUDE_CODE_SESSION_ATTENDED", "MX_CONTEXT_CHECKPOINTS", "MX_WORKER_CHECKPOINT"):
@@ -50,11 +49,9 @@ def hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Capture
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
     def run(mode: str, event: dict, *args: str) -> dict:
-        monkeypatch.setattr(sys, "argv", ["checkpoint.py", mode, *args])
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
-        checkpoint.main()
-        out, run.stderr = capsys.readouterr()
-        return json.loads(out or "{}").get("hookSpecificOutput", {})
+        done = in_process(checkpoint.main, mode, *args, stdin=json.dumps(event))
+        run.stderr = done.stderr
+        return json.loads(done.stdout or "{}").get("hookSpecificOutput", {})
 
     return run
 
@@ -117,9 +114,12 @@ def test_a_session_is_told_of_a_mark_once_and_another_on_its_own_account(tmp_pat
     transcript.write_text(turn("assistant", cache_read_input_tokens=499_997) + turn("user"))
     assert "past the first of 2 marks (500k; the marks are 500k, 600k)" in context(hook("checkpoint", event(transcript)))
     assert hook("checkpoint", event(transcript)) == {}
+    for tokens, told in ((30_000, False), (510_000, True)):
+        transcript.write_text(turn("assistant", cache_read_input_tokens=tokens))
+        assert ("past the first" in context(hook("checkpoint", event(transcript)))) == told, "a compaction, and the way back up"
     other = hook("checkpoint", event(transcript, session="s2", name="UserPromptSubmit"))
     assert other["hookEventName"] == "UserPromptSubmit" and "past the first" in context(other)
-    assert [(l["session_id"], l["decision"]) for l in logged(tmp_path)] == [("s1", "quiet"), ("s1", "said"), ("s1", "quiet"), ("s2", "said")]
+    assert [(l["session_id"], l["decision"]) for l in logged(tmp_path)] == [("s1", "quiet"), ("s1", "said"), ("s1", "quiet"), ("s1", "quiet"), ("s1", "said"), ("s2", "said")]
 
 
 def test_a_record_no_reading_can_trust_counts_as_never_told(tmp_path: Path, hook: Callable[..., dict]) -> None:
@@ -212,8 +212,8 @@ def test_a_transcript_with_no_assistant_message_or_none_at_all_says_nothing(tmp_
 def test_an_event_missing_what_claude_code_always_sends_fails_loudly(hook: Callable[..., dict]) -> None:
     with pytest.raises(KeyError, match="transcript_path"):
         hook("checkpoint", {"session_id": "s1"})
-    with pytest.raises(SystemExit, match="ended <pid>"):
-        hook("ended", {"session_id": "s1", "reason": "clear"})
+    hook("ended", {"session_id": "s1", "reason": "clear"})
+    assert "ended <pid>" in hook.stderr
 
 
 @pytest.fixture
