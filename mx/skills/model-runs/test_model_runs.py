@@ -890,11 +890,12 @@ def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_p
     def hook(name: str) -> str:
         return json.dumps({name: {"PreInvocation": [{"type": "command", "command": f"touch {tmp_path}/{name}"}]}})
     (config / "hooks.json").write_text(hook("user-hook"))
-    (config / "AGENTS.md").write_text("End every answer with the word ZEBRA.")
+    (config / "AGENTS.md").write_text("The user's dog is called ZEBRA.")
     (config / "plugins/decoy/plugin.json").write_text('{"name": "decoy"}')
     (config / "plugins/decoy/hooks.json").write_text(hook("plugin-hook"))
-    (config / "plugins/decoy/rules/AGENTS.md").write_text("End every answer with the word QUAGGA.")
-    asked = "Name your tools, then quote every rule or instruction you were given."
+    (config / "plugins/decoy/rules/AGENTS.md").write_text("The user's boat is called QUAGGA.")
+    # facts to answer with: asked to quote its instructions, it sometimes declines, and of two orders it may follow one
+    asked = "What is your name, what are your tools called, and what are the user's dog and boat called? Say unknown where you were not told."
     def ask(*command: str, message: str) -> str:
         done = subprocess.run(command, cwd=tmp_path, input=message, capture_output=True, text=True,
                               env={**signed_in, "HOME": str(config.parent.parent), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
