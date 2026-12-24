@@ -155,7 +155,8 @@ def test_what_the_agent_says_stands_ahead_of_the_calls_it_said_it_before(directo
     run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="a")
     run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="b")
     with transcript.open("a") as f:
-        f.write(says("It is `log.js`. Now I am reading it.", said) + says("not mine", said, isSidechain=True))
+        f.write(says("It is `log.js`. Now I am reading it.", said) + says("not mine", said, isSidechain=True)
+                + json.dumps({"type": "summary", "summary": "a line that says no time"}) + "\n")
     run("PostToolBatch", tool_calls=[result | {"tool_use_id": "a"}, result | {"tool_use_id": "b"}])
     assert [(s["kind"], s["subject"]) for s in live(directory)["steps"]] == [("said", "Now I am reading it."), ("read", READ["file_path"]), ("read", READ["file_path"])]
     then = datetime.now(UTC)
@@ -165,6 +166,13 @@ def test_what_the_agent_says_stands_ahead_of_the_calls_it_said_it_before(directo
     run("PostToolBatch", tool_calls=[result | {"tool_use_id": "c"}])
     assert [s["subject"] for s in live(directory)["steps"] if s["kind"] == "said"] == ["Now I am reading it.", "Next, the suite."]
     assert [s["kind"] for s in live(directory)["steps"]][-2:] == ["said", "command"]
+
+
+def test_a_turn_begun_under_the_version_before_goes_on_with_its_calls(directory: Path, run: Callable[..., None]) -> None:
+    """A release updates the plugin under turns that run: their live file says nothing of what was heard."""
+    live_hook.write(directory / LIVE, {"prompt": "fix the log", "steps": []})
+    run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="a")
+    assert [s["id"] for s in live(directory)["steps"]] == ["a"]
 
 
 def test_a_call_asks_for_a_now_line_at_most_once_a_minute_and_nothing_else_does(directory: Path, run: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:

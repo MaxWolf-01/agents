@@ -213,7 +213,7 @@
   const isRunning = (s, steps) => !s.done && s.kind !== "thinking" && s.kind !== "said"
     && !steps.some((t) => t.done && !t.failed && Date.parse(t.at) > Date.parse(s.at))
   const stretch = ({ said, steps }) => {
-    const all = steps.map(([s]) => s), first = all[0], key = first ? `stretch ${keyOf(first, steps[0][1])}` : "stretch", waits = all.find((s) => isRunning(s, all))
+    const all = steps.map(([s]) => s), first = all[0], key = first ? `stretch ${keyOf(first, steps[0][1])}` : "stretch", waits = all.find((s) => isRunning(s, shownSteps))
     const ends = all.map((s) => s.done || s.at).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1)
     const name = said.length ? said.at(-1).subject : gistOf(first)
     const whole = said.filter((s) => s.output.trim() !== name)
