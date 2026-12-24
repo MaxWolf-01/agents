@@ -11,9 +11,11 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { inbox } from "../src/inbox.ts";
 import { live, MEMORY } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
+import type { HubConfig } from "../src/queue.ts";
 import { formatLocalFromISO } from "../src/time.ts";
 import { resultText, unsent, until, waitingPings } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
+import { standInHub } from "./stand-in-hub.ts";
 
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-home-")));
 const stores: string[] = [];
@@ -32,8 +34,8 @@ function optchat(pi: ExtensionAPI) {
 	for (const name of OPTCHAT) pi.registerTool({ name, label: name, description: name, parameters: {} as never, execute: async () => ({ content: [], details: undefined }) });
 }
 
-/** The extension loaded after OptChat's tools, with pi's event bus answering each report with `takes()`, on the clock `clock`. */
-async function loaded(takes: () => boolean, store = newStore(), clock?: () => number) {
+/** The extension loaded after OptChat's tools, with pi's event bus answering each report with `takes()`, on the clock `clock`, beside the hub `hub`. */
+async function loaded(takes: () => boolean, store = newStore(), clock?: () => number, hub?: HubConfig) {
 	const reports: { channel: string; text: string }[] = [];
 	const listeners = new Map<string, (data: unknown) => void>();
 	const bus = {
@@ -48,7 +50,7 @@ async function loaded(takes: () => boolean, store = newStore(), clock?: () => nu
 	};
 	const extension = await load((pi) => {
 		optchat(pi);
-		live({ store, home, clock })(new Proxy(pi, { get: (target, key) => (key === "events" ? bus : target[key as keyof ExtensionAPI]) }));
+		live({ store, home, clock, hub })(new Proxy(pi, { get: (target, key) => (key === "events" ? bus : target[key as keyof ExtensionAPI]) }));
 	}, home);
 	/** The lines the extension adds when OptChat asks for the status line, as OptChat builds a request. */
 	const status = () => {
@@ -95,6 +97,18 @@ test("a ping OptChat takes leaves the inbox for read/", async () => {
 		assert.equal(reports.length, 1);
 		assert.deepEqual(await waitingPings(store), []);
 		assert.equal(readdirSync(path.join(store, "inbox", "read")).length, 1);
+	} finally {
+		await stop();
+	}
+});
+
+test("what starts to wait in max's hub reaches OptChat as a report", async (t) => {
+	const hub = await standInHub(t, { "/api/hub": { units: [], life: { items: [{ id: "tax", source: "life", title: "File the tax", due: 1_798_300_000 }] } } });
+	await hub.start();
+	const { reports, stop } = await loaded(() => true, hub.store, undefined, hub.config);
+	try {
+		assert.ok(await until(() => reports.length > 0));
+		assert.match(reports[0].text, /\[what waits on max\].* 1 of 1 to judge\./);
 	} finally {
 		await stop();
 	}

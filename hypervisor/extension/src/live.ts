@@ -3,7 +3,7 @@
 // OptChat's `zoom` and `date`, the whole active set: OptChat's own `spawn` and `tell` run pi subagents with pi's coding tools, which
 // lifelong-hypervisor#P4 rules out. A message waits in the inbox, listed on OptChat's status line, until the hypervisor
 // reads it; a ping reaches OptChat as a report and starts a turn, as does what wait and a background delegate post.
-// While it runs it follows the hub's queue of what waits on max, and a ping says when something there is not judged.
+// While it runs it follows the hub's queue of what waits on max, and a ping says when something there is to judge.
 // Every turn, max's, a report's or an explore step's, opens with what `turns.ts` tells of the time, and
 // every tool result ends with when it finished and how long it took.
 // Either way memory logs it as `work`, not as max's. Each message max types is saved as a numbered file and reaches
@@ -41,7 +41,7 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 	return (pi) => {
 		const messages = inbox(config.store);
 		const work = background(messages);
-		const tools = [...sessionTools(config, work), inboxTool(messages), jarvisTool(config.jarvis ?? jarvisFromEnvironment()), ...queueTools(hub, config.store), waitTool(work), ...exploreTools(config)];
+		const tools = [...sessionTools(config, work), inboxTool(messages), jarvisTool(config.jarvis ?? jarvisFromEnvironment()), ...queueTools(hub, config.store, clock), waitTool(work), ...exploreTools(config)];
 		for (const tool of tools) pi.registerTool(tool);
 		pi.events.on(STATUS_CHANNEL, (data) => {
 			const line = messages.statusLine();
@@ -93,7 +93,7 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 				},
 				(error) => void append(config.store, "watch.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}),
 			);
-			unfollow ??= watchQueue(hub, config.store, messages, (error) => void append(config.store, "queue.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}));
+			unfollow ??= watchQueue(hub, config.store, messages, (error) => void append(config.store, "queue.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}), { clock });
 		});
 		pi.on("session_shutdown", async () => {
 			unfollow?.();

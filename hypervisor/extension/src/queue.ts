@@ -1,7 +1,7 @@
 // What waits on max: the container hub's queue of the sessions' open questions and to-dos and of his life items, which the
 // hypervisor judges. The hub (dotfiles, bin/container-hub, whose --help gives its API) lists the items at `/api/hub`, tells
 // over an event stream when they change, and shows each at the place a judgment gives it. The judgments are one file
-// in the store, which only `judge` writes and the hub reads (its --judgments).
+// in the store, which this module alone writes and the hub reads (its --judgments).
 
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -54,6 +54,8 @@ export interface Item {
 	version: string;
 	/** The judgment of the item as it stands; none where nothing judged it, or it changed since. */
 	judged?: Held;
+	/** When, in epoch milliseconds, that judgment has to be looked at again (`LOOK_AGAIN_MS`). */
+	lapses?: number;
 }
 
 /** What waits on max now, and the hosts whose items are missing since their hub does not answer. */
@@ -66,10 +68,12 @@ export interface Queue {
 /** The judgments' file in the store, which the hub is started with (dotfiles, nix/home/hosts/zephyrus.nix). */
 const JUDGMENTS = "judgments.json";
 const READ_MS = 30_000;
-/** How long a dropped stream, or a hub that does not run, is left before the next try: nothing tells when a hub is back. */
+/** How long a stream that ended, or a hub that does not answer, is left before the next try, since nothing here is told when a relayed host's hub is back. */
 const RETRY_MS = 30_000;
 /** The least time between two pings, so sessions that ask one after another cost one turn. */
 const GAP_MS = 10 * 60_000;
+/** With at least this much time left to its deadline, an item is judged again once half of that time is gone. */
+const LOOK_AGAIN_MS = 24 * 3_600_000;
 /** The hub's events after which its items may differ: the stream opened, a session's page or the life items changed, a peer is back. */
 const CHANGES = new Set(["code", "disk", "life", "reached"]);
 
@@ -99,35 +103,56 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const theirs = await Promise.all(peers.map((peer) => get(config, `${relayed(peer)}/api/hub`).catch(() => undefined)));
 	const answered = theirs.filter((index) => index !== undefined && !index.unreachable) as HubIndex[];
 	const held = judgments(store);
-	const items = [own, ...answered].flatMap(itemsOf).map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id] } : item));
+	const items = [own, ...answered].flatMap(itemsOf).map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
 	return { items, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
 }
 
-/**
- * Judges the items of `queue` that `given` names, and returns the ids it names that no longer wait. The judgments of
- * items that wait no longer go, unless a host is silent, whose items cannot be told from gone ones.
- * Reads and writes in one go, so two calls in one turn keep each other's.
- */
-export function judge(store: string, queue: Queue, given: ({ id: string } & Judgment)[], now = new Date()): string[] {
-	const items = new Map(queue.items.map((item) => [item.id, item]));
-	const kept = Object.entries(judgments(store)).filter(([id]) => items.has(id) || queue.silent.length);
-	const judged = given.flatMap(({ id, urgent, important, why, step }) => {
-		const item = items.get(id);
-		return item ? [[id, { urgent, important, why: line(why), step: line(step), at: now.toISOString(), of: item.version }] as const] : [];
-	});
-	mkdirSync(store, { recursive: true });
-	const file = path.join(store, JUDGMENTS);
-	writeFileSync(`${file}.tmp`, `${JSON.stringify(Object.fromEntries([...kept, ...judged]), null, 2)}\n`);
-	renameSync(`${file}.tmp`, file);
-	return given.map(({ id }) => id).filter((id) => !items.has(id));
+/** Whether the hypervisor has to judge `item`: nothing did as it stands, or its deadline has come much closer since. */
+export const open = (item: Item, now: number) => !item.judged || (item.lapses !== undefined && item.lapses <= now);
+
+function lapse(item: Item, judged: Held): number | undefined {
+	const at = Date.parse(judged.at);
+	const left = item.due === undefined ? 0 : item.due * 1000 - at;
+	return left >= LOOK_AGAIN_MS ? at + left / 2 : undefined;
 }
 
 /**
- * Follows the hub's event stream, and those of the hosts it relays, and leaves a ping in `inbox` once something waits on
- * max that nothing judged, at most one every `gap` ms. Each item is announced once a version; every ping counts all that
- * is not judged. A hub that does not run is tried again every `retry` ms; any other failure goes to `failed`.
+ * Judges the items of `queue` that `given` names. `read` holds the version of each item the hypervisor last read: one
+ * that changed since, or that it never read, stays not judged. Returns the ids given of those, and of what waits no longer.
+ * Reads and writes the file in one go, so two calls in one turn keep each other's judgments.
  */
-export function watchQueue(config: HubConfig, store: string, inbox: Inbox, failed: (error: unknown) => void, { gap = GAP_MS, retry = RETRY_MS } = {}) {
+export function judge(store: string, queue: Queue, given: ({ id: string } & Judgment)[], read: ReadonlyMap<string, string>, now: number): { gone: string[]; changed: string[] } {
+	const items = new Map(queue.items.map((item) => [item.id, item]));
+	const gone = given.map(({ id }) => id).filter((id) => !items.has(id));
+	const changed = given.map(({ id }) => id).filter((id) => items.has(id) && items.get(id)!.version !== read.get(id));
+	const judged = given
+		.filter(({ id }) => !gone.includes(id) && !changed.includes(id))
+		.map(({ id, urgent, important, why, step }) => [id, { urgent, important, why: line(why), step: line(step), at: new Date(now).toISOString(), of: items.get(id)!.version }] as const);
+	write(store, { ...standing(store, queue), ...Object.fromEntries(judged) });
+	return { gone, changed };
+}
+
+/** The judgments that still hold: those of an item that waits as it was judged, and of one a silent host may still have. */
+function standing(store: string, queue: Queue): Record<string, Held> {
+	const versions = new Map(queue.items.map((item) => [item.id, item.version]));
+	return Object.fromEntries(Object.entries(judgments(store)).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
+}
+
+/** A timer: runs `then` after `ms`, unless the function it returns is called first. Keeps no process running. */
+export type After = (ms: number, then: () => void) => () => void;
+const after: After = (ms, then) => {
+	// Node fires a timer longer than this at once.
+	const timer = setTimeout(then, Math.min(ms, 2 ** 31 - 1)).unref();
+	return () => clearTimeout(timer);
+};
+
+/**
+ * Follows the hub's event stream, and those of the hosts it relays. A judgment whose item changed or went leaves the file,
+ * and a ping in `inbox` says when something is there to judge, at most one every `GAP_MS`, for each item once until it is
+ * judged or changes. A hub that does not run is tried again every `retry` ms; any other failure goes to `failed`.
+ */
+export function watchQueue(config: HubConfig, store: string, inbox: Inbox, failed: (error: unknown) => void, given: { clock?: () => number; after?: After; retry?: number } = {}) {
+	const { clock, after: timer, retry } = { clock: Date.now, after, retry: RETRY_MS, ...given };
 	const stopping = new AbortController();
 	const { signal } = stopping;
 	const followed = new Set<string>();
@@ -135,22 +160,28 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 	let looking = false;
 	let again = false;
 	let pinged = -Infinity;
-	let later: ReturnType<typeof setTimeout> | undefined;
+	let cancel = () => {};
 
 	const look = async () => {
 		const queue = await waiting(config, store);
+		if (signal.aborted) return;
 		for (const peer of queue.peers) follow(`${relayed(peer)}/events`);
-		const open = queue.items.filter((item) => !item.judged);
-		const version = (item: Item) => `${item.id} ${item.version}`;
-		if (signal.aborted || !open.some((item) => !announced.has(version(item)))) return;
-		const wait = pinged + gap - performance.now();
-		if (wait > 0) {
-			later ??= setTimeout(() => ((later = undefined), changed()), wait).unref();
-			return;
+		const held = judgments(store);
+		const kept = standing(store, queue);
+		if (Object.keys(kept).length < Object.keys(held).length) write(store, kept);
+
+		const now = clock();
+		const unjudged = queue.items.filter((item) => open(item, now));
+		const key = (item: Item) => [item.id, item.version, item.judged?.at].join(" ");
+		const news = () => unjudged.some((item) => !announced.has(key(item)));
+		if (news() && now >= pinged + GAP_MS) {
+			await inbox.post({ at: new Date(now).toISOString(), from: "what waits on max", text: `${unjudged.length} of ${queue.items.length} to judge.`, ping: true });
+			pinged = now;
+			for (const item of unjudged) announced.add(key(item));
 		}
-		await inbox.post({ at: new Date().toISOString(), from: "what waits on max", text: `${open.length} of ${queue.items.length} not judged.`, ping: true });
-		pinged = performance.now();
-		for (const item of open) announced.add(version(item));
+		const next = Math.min(news() ? pinged + GAP_MS : Infinity, ...queue.items.flatMap((item) => (item.lapses !== undefined && item.lapses > now ? [item.lapses] : [])));
+		cancel();
+		cancel = Number.isFinite(next) ? timer(next - now, () => void changed()) : () => {};
 	};
 	/** Looks once more after the look under way, however many changes come meanwhile. */
 	const changed = async () => {
@@ -179,7 +210,7 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 	follow("/events");
 	return () => {
 		stopping.abort();
-		clearTimeout(later);
+		cancel();
 	};
 }
 
@@ -194,11 +225,12 @@ export function shownItem(item: Item, now: number, whole = false): string {
 	return [
 		item.id,
 		[item.kind === "todo" ? "to-do" : item.kind, item.from, ...when].join(" · "),
-		cut([item.title, item.detail].filter(Boolean).join(" — ")),
+		item.title,
+		...(item.detail ? [cut(item.detail)] : []),
 		...(item.options.length ? [cut(item.options.join(" "))] : []),
 		`unblocks: ${item.unblocks || "not said"}`,
 		...(whole && item.recap ? [item.recap] : []),
-		judged ? `judged ${age(now - Date.parse(judged.at))} ago: urgent ${judged.urgent}, important ${judged.important}. ${judged.why} First step: ${judged.step}` : "not judged",
+		judged ? `judged ${age(now - Date.parse(judged.at))} ago: urgent ${judged.urgent}, important ${judged.important}. ${judged.why} First step: ${judged.step}${open(item, now) ? " Its deadline has come closer since: judge it again." : ""}` : "not judged",
 	].join("\n  ");
 }
 /** How much of an item's words the list shows. */
@@ -248,6 +280,14 @@ function judgments(store: string): Record<string, Held> {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
 		throw error;
 	}
+}
+
+/** Replaces the store's judgments whole, so the hub never reads half of them. */
+function write(store: string, held: Record<string, Held>) {
+	mkdirSync(store, { recursive: true });
+	const file = path.join(store, JUDGMENTS);
+	writeFileSync(`${file}.tmp`, `${JSON.stringify(held, null, 2)}\n`);
+	renameSync(`${file}.tmp`, file);
 }
 
 /** The path under which the hub relays `peer`'s own. */

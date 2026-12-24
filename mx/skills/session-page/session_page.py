@@ -616,7 +616,7 @@ class ToDo:
     detail: str = ""
     recap: str = ""  # markdown, from its `- Recap:` sub-item, as a question's
     links: tuple["Link", ...] = ()  # the artefacts it leans on, its link sub-items
-    unblocks: str = ""  # what goes on once it is answered, and roughly how much work that is, from its `- Unblocks:` sub-item
+    unblocks: str = ""  # what goes on once it is done, from its `- Unblocks:` sub-item, as a question's
 
     @property
     def handle(self) -> str:
