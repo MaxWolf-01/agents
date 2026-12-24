@@ -480,7 +480,7 @@ def command(directory: Path, transcript: Path, env: dict[str, str]) -> subproces
     projects.mkdir(parents=True)
     shutil.copy(transcript, projects / f"{SESSION}.jsonl")
     return subprocess.run([sys.executable, session_page.__file__, "narrate"], cwd=project_of(directory), capture_output=True, text=True,
-                          timeout=200, env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION} | env)
+                          timeout=200, env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION, "HOME": str(project_of(directory))} | env)
 
 
 @pytest.mark.parametrize("answered, status, said", SAID.values(), ids=SAID)

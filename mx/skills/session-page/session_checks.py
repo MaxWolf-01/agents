@@ -35,8 +35,8 @@ BEFORE_IT = datetime(2026, 9, 23, 1, 31, tzinfo=UTC).timestamp()
 RECORD_05 = "---\ndate: 2026-09-23\n---\n\n# Round 4\n\n## Details\n\nThe second bank.\n"
 
 
-def unreachable(system: str, prompt: str, **call: object) -> str:
-    """A stand-in for the model in a check where no model call may be made."""
+def unreachable(*prompts: str, **call: object) -> str:
+    """A stand-in for a model in a check where no model call may be made."""
     pytest.fail("a model was called where no model call may be made")
 
 

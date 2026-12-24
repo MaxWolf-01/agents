@@ -134,6 +134,7 @@ Where a note is unclear it writes no record: its questions are added to the note
 the next `narrate` writes the record from the notes as they then stand. The same goes for what a
 critic, a model that reads one design question and its artefacts, finds missing from it; which
 design questions get one is a coin toss (`critic-report` compares the two halves).
+Where another session asked the user for a permission the notes ask for, that is printed last.
 
 Exits 1, saying why, outside a Claude Code session, where the session has no directory yet and
 the working directory is in no project with an agent repo, or where `narrate` wrote no record; 3
@@ -160,7 +161,16 @@ def main() -> None:
     if (directory := make_session_directory(Path.cwd(), session)) is None:
         sys.exit(f"{Path.cwd()} is in no project with an agent repo")
     if do == "narrate":
-        sys.exit(narrate(directory, session))
+        from concurrent.futures import ThreadPoolExecutor
+
+        import earlier  # which imports this module
+
+        with ThreadPoolExecutor(1) as beside:  # the look for the turn's permissions runs beside the narrator
+            asked = beside.submit(earlier.permissions, directory)
+            status = narrate(directory, session)
+            if notice := asked.result():
+                print(f"\n{notice}")
+        sys.exit(status)
     print(f"{directory}\n{where_next(directory)}")
 
 
@@ -359,7 +369,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     others = successors(directory) | ({previous: d} if previous and (d := located(directory, previous)) else {})
     return Session(
         id=session,
-        name=registered_name(session),
+        name=registered_names().get(session, ""),
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or claude_title(entries) or f"session {session[:8]}",
         turns=tuple(paired[t.path] for t in turns),
@@ -482,11 +492,10 @@ def neighbourhoods(directory: Path) -> list[Path]:
     return list({place.resolve(): place for place in places}.values())
 
 
-def registered_name(session: str) -> str:
-    """The session's short name (the `agents-46` kind Claude Code shows), from its entry in Claude
-    Code's session registry, one `sessions/<pid>.json` per running process under the config
-    directory. A session resumed in two processes has two entries; the one updated last names it.
-    Empty where no entry is the session's."""
+def registered_names() -> dict[str, str]:
+    """The short name (the `agents-46` kind Claude Code shows) of each session in Claude Code's session
+    registry, by id: one `sessions/<pid>.json` per running process under the config directory. A
+    session resumed in two processes has two entries; the one updated last names it."""
     registry = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "sessions"
     named = []
     for path in registry.glob("*.json"):
@@ -494,9 +503,9 @@ def registered_name(session: str) -> str:
             entry = json.loads(path.read_text())
         except (OSError, ValueError):
             continue  # an entry half written, or gone between the glob and the read
-        if isinstance(entry, dict) and entry.get("sessionId") == session and entry.get("name"):
-            named.append((entry.get("updatedAt") or 0, str(entry["name"])))
-    return max(named)[1] if named else ""
+        if isinstance(entry, dict) and entry.get("sessionId") and entry.get("name"):
+            named.append((entry.get("updatedAt") or 0, str(entry["name"]), str(entry["sessionId"])))
+    return {session: name for _, name, session in sorted(named)}
 
 
 def left_alone() -> str:
