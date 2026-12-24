@@ -7,7 +7,7 @@ two agree; for a question asked over the reads, git's own command for it.
 """
 
 import functools
-import re
+import shutil
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -105,11 +105,13 @@ def named_by_git(at: Path, names: list[str]) -> dict[str, str | None]:
 def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathFactory, drawn: tuple[InMemory, Asked]) -> None:
     repo, questions = drawn
     at = repo.write(tmp_path_factory.mktemp("drawn"))
-    git = Git(at, functools.cache(run_git))  # nothing moves in it, so no question is put to it twice
-    assert git.refs() == repo.refs()
-    assert git.origin_url() == repo.origin_url()
-    assert dict(git.commits(*repo.graph)) == repo.graph
-    assert dict(git.messages(repo.graph)) == repo.said
+    whole = Git(at)
+    assert whole.refs() == repo.refs()
+    assert whole.origin_url() == repo.origin_url()
+    assert dict(whole.commits(*repo.graph)) == repo.graph
+    assert dict(whole.messages(repo.graph)) == repo.said
+
+    git = Git(at, functools.cache(run_git))  # it has read no commit yet, and is asked no ref twice, since none moves
 
     names = [*NAMED, *repo.graph, *(sha[:4] for sha in repo.graph), *(sha[:12].upper() for sha in repo.graph), "f" * 40]
     commit = named_by_git(at, names)
@@ -157,11 +159,18 @@ def test_an_annotated_tag_stands_for_the_commit_it_tags(tmp_path: Path) -> None:
     assert Git(tmp_path).refs().at["refs/tags/v1"] == first
 
 
-def test_a_repo_whose_commits_a_check_named_itself_is_not_written_under_other_shas(tmp_path: Path) -> None:
+def test_git_goes_on_answering_once_a_commit_it_read_is_pruned(tmp_path: Path) -> None:
+    """The board's watcher asks one `Git` for as long as it runs, and a ticket branch goes meanwhile."""
     repo = InMemory()
-    repo.commit("first", id="first")
-    with pytest.raises(ValueError, match=re.escape("other SHAs than their ids here: ['first']")):
-        repo.write(tmp_path)
+    first = repo.commit("first")
+    repo.tips = {"refs/heads/main": first, "refs/heads/ticket/lamp": repo.commit("lamp", first)}
+    git = Git(repo.write(tmp_path / "lamp"))
+    assert history.reached(git, "main", "ticket/lamp")
+    shutil.rmtree(tmp_path / "lamp")
+    later = InMemory()
+    later.tips["refs/heads/main"] = second = later.commit("second", later.commit("first"))
+    later.write(tmp_path / "lamp")
+    assert history.first_parents(git, "main") == [second, first]
 
 
 def test_git_that_cannot_read_a_repo_says_so_rather_than_answer_that_it_holds_nothing(tmp_path: Path) -> None:

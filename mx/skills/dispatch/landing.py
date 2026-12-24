@@ -155,8 +155,7 @@ def pull_landed(ref: str, at: str, number: str, name: str, slug: str, reading: R
     # date it was authored; a squash is one commit, authored as it merged.
     authored = [int(datetime.datetime.fromisoformat(one["authoredDate"]).timestamp()) for one in commits]
     line, count = first_parents(repo, merge), len(commits)
-    messages = repo.messages(line[:count])
-    rebased = 1 < count < len(line) and [messages[one].authored for one in reversed(line[:count])] == authored
+    rebased = 1 < count < len(line) and [repo.messages(line[:count])[one].authored for one in reversed(line[:count])] == authored
     kind = f"a rebase merge of {count} commits" if rebased else "a squash merge"
     start = line[count] if rebased else parents[0]
     say(f"{ref} landed in {name} as {kind}, {start}..{merge}")

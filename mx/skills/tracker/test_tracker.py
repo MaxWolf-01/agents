@@ -1520,6 +1520,7 @@ def held_in_memory(repo: Path, tree: list[Leaf], parent: str, up: bool, nested: 
     tickets = repo / "agent" / "tickets"
     read = tr.tracker_of(tickets, tree_texts(tickets, tree, parent, nested))
     code = tree_graph(tree, up, nested, where)
+    code.top = repo.resolve()
     return replace(read, repo_at={repo.resolve(): code}.__getitem__)
 
 
@@ -1670,6 +1671,30 @@ def test_p3_at_the_command_line_a_leaf_builds_on_a_sibling_merged_in_review(tick
     assert said.code == 0, said.said
     ready, _, _ = said.out.partition("waiting\n")
     assert {line.split()[0] for line in ready.splitlines()} == {"one-flow-2"}, said.out
+
+
+def test_a_round_is_read_off_a_detached_checkout_and_refused_on_a_branch_with_no_commit(in_layout: Path) -> None:
+    """A round merges into what the checkout has out: at a commit, that commit holds what merged."""
+    tracker = held_in_memory(in_layout, [FIRST], "review", up=True)
+    code = tracker.repo_at(in_layout.resolve())
+    code.head = code.tips["refs/heads/main"]
+    (built,) = tr.round_of(tracker.tickets["one-flow-0"], tracker)
+    assert (built.merged, built.bases) == (True, ("HEAD",))
+    code.head = "unborn"
+    with pytest.raises(tr.Refused, match=re.escape(f"the branch {in_layout.resolve()} has out has no commit yet")):
+        tr.round_of(tracker.tickets["one-flow-0"], tracker)
+
+
+def test_a_tracker_beside_code_that_is_in_no_git_repo_lists_its_frontier(tmp_path: Path) -> None:
+    tickets = initialised(tmp_path / "agent") / "tickets"
+    tickets.mkdir()
+    ticket(tickets, "one-flow", status="claimed")
+    ticket(tickets, "one-flow-0", status="review", parent="one-flow")
+    ticket(tickets, "one-flow-1", parent="one-flow", **{"blocked-by": "[one-flow-0]"})
+    ticket(tickets, "one-flow-2", status="done", parent="one-flow")
+    said = run(tmp_path, "frontier")
+    assert said.code == 0 and "one-flow-1" in said.out.partition("waiting\n")[2], said.said
+    assert run(tmp_path, "retire", "--dry-run").code == 0
 
 
 def test_a_finished_tree_a_live_ticket_cites_stays_until_the_citing_one_finishes_too(tickets: Path, repo: Path) -> None:

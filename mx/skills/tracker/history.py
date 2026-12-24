@@ -45,6 +45,8 @@ class Message:
 
 
 class Repo(Protocol):
+    top: Path  # the checkout it is read in
+
     def refs(self) -> Refs:
         """Every ref as it stands at this call."""
 
@@ -68,25 +70,31 @@ class Repo(Protocol):
 
 # Where git looks a short name up, in its order (gitrevisions(7)).
 LOOKED_UP = ("{}", "refs/{}", "refs/tags/{}", "refs/heads/{}", "refs/remotes/{}", "refs/remotes/{}/HEAD")
-SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+SHA = re.compile(r"[0-9a-f]{40}")
+PREFIX = re.compile(r"[0-9a-fA-F]{4,}")  # the shortest git takes
 
 
 def commit_of(repo: Repo, name: str) -> str | None:
     """The commit `name` names; None where it names none, or is a prefix several share."""
-    at = {} if SHA.fullmatch(name) else repo.refs().at
-    return next((at[ref] for form in LOOKED_UP if (ref := form.format(name)) in at), None) or repo.abbreviated(name)
+    return commits_of(repo, name)[0]
+
+
+def commits_of(repo: Repo, *names: str) -> list[str | None]:
+    """Each name's commit, as `commit_of` answers it, over one reading of the refs."""
+    at = {} if all(SHA.fullmatch(name) for name in names) else repo.refs().at
+    return [next((at[ref] for form in LOOKED_UP if (ref := form.format(name)) in at), None) or repo.abbreviated(name) for name in names]
 
 
 def reached(repo: Repo, commit: str, onto: str) -> bool:
     """Whether `commit` is in `onto`'s history; False where either names nothing."""
-    one, other = commit_of(repo, commit), commit_of(repo, onto)
+    one, other = commits_of(repo, commit, onto)
     return one is not None and other is not None and one in ancestry(repo, other)
 
 
 def merge_base(repo: Repo, commit: str, *others: str) -> str | None:
     """The best common ancestor of `commit` and any of `others`, the newest where there are several;
     None where they share none or one of them names nothing."""
-    tip, *rest = (commit_of(repo, one) for one in (commit, *others))
+    tip, *rest = commits_of(repo, commit, *others)
     if tip is None or None in rest:
         return None
     theirs, commits = [ancestry(repo, one) for one in rest], repo.commits(tip)
@@ -115,10 +123,10 @@ def first_parents(repo: Repo, name: str) -> list[str]:
 
 def beyond(repo: Repo, tip: str, *excluded: str) -> list[str]:
     """The commits `tip` holds and none of `excluded` does, in `git log`'s order: newest first."""
-    start = commit_of(repo, tip)
+    start, *held = commits_of(repo, tip, *excluded)
     if start is None:
         return []
-    seen = set().union(*(ancestry(repo, sha) for one in excluded if (sha := commit_of(repo, one))))
+    seen = set().union(*(ancestry(repo, sha) for sha in held if sha))
     commits, found, queued = repo.commits(start), [], []
 
     def queue(sha: str) -> None:
@@ -184,7 +192,6 @@ class Git:
     def __init__(self, top: Path | str, run: Callable[..., subprocess.CompletedProcess] = run_git) -> None:
         self.top, self.run = Path(top), run
         self.graph: dict[str, Commit] = {}
-        self.read: list[str] = []  # the commits whose ancestors `graph` holds
         self.said: dict[str, Message] = {}
 
     def refs(self) -> Refs:
@@ -202,13 +209,12 @@ class Git:
 
     def commits(self, *shas: str) -> Mapping[str, Commit]:
         if new := [sha for sha in shas if sha not in self.graph]:
-            said = must(run_git(self.top, "rev-list", "--no-commit-header", "--format=%H %ct %P", "--all", *new, "--not", *self.read))
+            said = must(run_git(self.top, "rev-list", "--no-commit-header", "--format=%H %ct %P", "--all", *new))
             found = {}
             for line in said.splitlines():
                 sha, committed, *parents = line.split()
                 found[sha] = Commit(tuple(parents), int(committed))
-            self.graph.update(found)  # whole before a tip in it counts as read: threads share this object
-            self.read += new
+            self.graph.update(found)  # at once, so a thread that finds a commit here finds its ancestors too
         return self.graph
 
     def messages(self, shas: Iterable[str]) -> Mapping[str, Message]:
@@ -223,7 +229,7 @@ class Git:
     def abbreviated(self, prefix: str) -> str | None:
         if prefix in self.graph:
             return prefix
-        if not re.fullmatch(r"[0-9a-fA-F]{4,64}", prefix):
+        if not PREFIX.fullmatch(prefix):
             return None
         return self.run(self.top, "rev-parse", "-q", "--verify", f"{prefix}^{{commit}}").stdout.strip() or None
 
@@ -252,6 +258,7 @@ class InMemory:
     head: str = "main"  # the branch checked out, by its short name, or the commit where HEAD is detached
     tips: dict[str, str] = field(default_factory=dict)  # each ref's commit, by the ref's full name
     url: str | None = None  # origin's
+    top: Path = Path()
     graph: dict[str, Commit] = field(default_factory=dict)
     said: dict[str, Message] = field(default_factory=dict)
     trees: dict[str, dict[str, str]] = field(default_factory=dict)  # each commit's files, text by path
@@ -283,7 +290,7 @@ class InMemory:
     def abbreviated(self, prefix: str) -> str | None:
         if prefix in self.graph:
             return prefix
-        found = [sha for sha in self.graph if sha.startswith(prefix.lower())] if len(prefix) >= 4 else []
+        found = [sha for sha in self.graph if sha.startswith(prefix.lower())] if PREFIX.fullmatch(prefix) else []
         return found[0] if len(found) == 1 else None
 
     def unpicked(self, upstream: str, head: str) -> bool:
@@ -303,7 +310,8 @@ class InMemory:
 
     def write(self, at: Path) -> Path:
         """This repo in git at `at`, by one `git fast-import`: its commits, those no ref reaches among
-        them, its refs, HEAD and origin's URL, over whatever repo is there. No file is checked out."""
+        them, its refs, HEAD and origin's URL. A repo already there keeps its commits and any ref this one
+        lacks. No file is checked out."""
         for below in ("objects", "refs"):
             (at / ".git" / below).mkdir(parents=True, exist_ok=True)
         (at / ".git" / "HEAD").write_text(f"{self.head if self.head in self.graph else f'ref: refs/heads/{self.head}'}\n")
@@ -323,8 +331,7 @@ class InMemory:
         for ref, sha in self.tips.items():
             stream += [f"reset {ref}", f"from {mark[sha]}", ""]
         made = must(run_git(at, "-c", "fastimport.unpackLimit=0", "fast-import", "--quiet", "--force", given="\n".join(stream) + "\n"))
-        if made.split() != list(self.graph):
-            raise ValueError(f"git gives these commits other SHAs than their ids here: {list(self.graph)}")
+        assert made.split() == list(self.graph), "git gives a commit another SHA than its id here"
         return at
 
 

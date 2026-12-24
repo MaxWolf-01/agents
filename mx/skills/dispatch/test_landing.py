@@ -29,9 +29,9 @@ class Graph(InMemory):
 
     origin: dict[str, str] = field(default_factory=dict)
 
-    def named(self, name: str, *parents: str, at: int = 0, files: Mapping[str, str] | None = None) -> str:
+    def named(self, name: str, *parents: str, at: int = 0, files: Mapping[str, str] | None = None, authored: int | None = None) -> str:
         """A commit whose SHA and subject are its name, changing a file of that name unless `files` says which."""
-        return self.commit(name, *parents, at=at, files=files or {name: name}, id=name)
+        return self.commit(name, *parents, at=at, authored=authored, files=files or {name: name}, id=name)
 
     def changes(self, name: str) -> dict[str, str]:
         return {path: text for path, _, text in self.patch(name)}
@@ -93,7 +93,7 @@ def merged(graph: Graph, how: str, branch: str = "ticket/warm-preset") -> tuple[
     elif how == "rebase":
         landed = "theirs"
         for one in picked:
-            landed = graph.named(f"{one}'", landed, at=graph.said[one].authored, files=graph.changes(one))
+            landed = graph.named(f"{one}'", landed, at=later, authored=graph.said[one].authored, files=graph.changes(one))
     else:
         landed = graph.named("merge", "theirs", tip, at=later)
     graph.origin["development"] = landed
