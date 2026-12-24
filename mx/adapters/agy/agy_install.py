@@ -42,16 +42,19 @@ def plugin_updates() -> dict[Path, Callable[[Path], str]]:
 
 def show_status(script: Path) -> None:
     at = gemini() / "antigravity-cli/settings.json"
+    text = at.read_text() if at.is_file() else "{}"
     try:
-        write(at, with_status_line(at.read_text() if at.is_file() else "", tilde(script)))
+        drawn = with_status_line(text, tilde(script))
     except ValueError:
         raise Failed(f"{tilde(at)} is not JSON; repair it and run again") from None
+    if drawn != text:
+        write(at, drawn)
 
 
 def with_status_line(text: str, command: str) -> str:
     """The settings with their status line drawn by `command`. agy rewrites its settings itself, leaving out what is at its
     default, so the command alone is compared (https://antigravity.google/docs/settings)."""
-    settings = json.loads(text or "{}")
+    settings = json.loads(text)
     line = settings.get("statusLine")
     line = line if isinstance(line, dict) else {}
     if line.get("command") == command:

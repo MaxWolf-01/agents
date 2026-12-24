@@ -200,13 +200,22 @@ def test_agys_settings_keep_the_permissions_of_their_file(home: Path) -> None:
     assert "statusLine" in at.read_text() and at.stat().st_mode & 0o777 == 0o640
 
 
-def test_agy_settings_that_are_not_json_are_left_as_they_are(home: Path) -> None:
+def test_agys_settings_kept_elsewhere_stay_a_link_where_they_draw_the_line(home: Path) -> None:
+    at = home / ".gemini/antigravity-cli/settings.json"
+    Agy().place()
+    at.symlink_to(at.rename(home / "kept.json"))
+    Agy().place()
+    assert at.readlink() == home / "kept.json"
+
+
+@pytest.mark.parametrize("text", ["{broken", ""])
+def test_agy_settings_that_are_not_json_are_left_as_they_are(home: Path, text: str) -> None:
     at = home / ".gemini/antigravity-cli/settings.json"
     at.parent.mkdir(parents=True)
-    at.write_text("{broken")
+    at.write_text(text)
     with pytest.raises(Failed, match="settings.json is not JSON"):
         Agy().place()
-    assert at.read_text() == "{broken"
+    assert at.read_text() == text
 
 
 def test_a_machine_without_the_checkout_says_how_to_get_it(home: Path) -> None:

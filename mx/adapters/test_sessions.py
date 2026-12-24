@@ -5,15 +5,13 @@ What each adapter says is held beside it; `agy/test_agy_sessions.py` lists an ag
 """
 
 import importlib.util
-import io
 import json
 import os
 import subprocess
-import sys
 from collections.abc import Callable
+from functools import partial
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
-from typing import NamedTuple
 
 import pytest
 
@@ -45,45 +43,27 @@ def test_a_process_that_has_ended_is_nowhere() -> None:
     assert (session.cwd, session.pane) == (None, "")
 
 
-class Done(NamedTuple):
-    returncode: int
-    stdout: str
-    stderr: str
-
-
 @pytest.fixture
-def run(host: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> Callable[..., Done]:
-    """The command on the arguments given, with `text` on its stdin."""
-
-    def call(*args: str, text: str = "") -> Done:
-        monkeypatch.setattr(sys, "argv", ["sessions", *args])
-        monkeypatch.setattr(sys, "stdin", io.StringIO(text))
-        code = None
-        try:
-            sessions.main()
-        except SystemExit as ended:
-            code = ended.code
-        out, err = capsys.readouterr()
-        return Done(1, out, f"{err}{code}\n") if isinstance(code, str) else Done(code or 0, out, err)
-
-    return call
+def run(host: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> Callable[..., subprocess.CompletedProcess]:
+    """The command on the arguments given, with `stdin`."""
+    return partial(in_process, sessions.main)
 
 
-def test_the_command_reads_text_on_stdin_and_answers_json(host: Path, run: Callable[..., Done]) -> None:
+def test_the_command_reads_text_on_stdin_and_answers_json(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     listed = subprocess.run([SESSIONS, "list"], capture_output=True, text=True, check=True).stdout
     assert json.loads(listed) == [{"harness": "claude", "id": "c-1", "name": "agents-46", "state": "idle", "cwd": "/srv/ledger",
                                                "pid": os.getpid(), "pane": "%17", "background": False, "status": None}]
     base_harness.write_whole(base_harness.statuses() / "c-1.json", {"context": {"used": 40, "tokens": 9000}})
     assert json.loads(run("list").stdout)[0]["status"]["context"] == {"used": 40, "tokens": 9000}
     assert [(s["id"], s["background"], s["status"]) for s in json.loads(run("list", "--background").stdout)][1:] == [("b-1", True, None)]
-    opened = json.loads(run("open", "--name", "board-fix", "--dir", str(host), "--model", "opus", "--effort", "high", text="--help; $(x)").stdout)
+    opened = json.loads(run("open", "--name", "board-fix", "--dir", str(host), "--model", "opus", "--effort", "high", stdin="--help; $(x)").stdout)
     assert opened["argv"] == ["claude", "--permission-mode", "bypassPermissions", "--name", "board-fix", "--model", "opus", "--effort", "high",
                               "--", "--help; $(x)"]
     assert "trust dialog" in opened["warning"]
     assert (opened["held"], opened["env"]) == ("instructions", {})
 
 
-def test_a_one_shot_is_a_model_run_with_the_users_own_setup_judged_by_the_classifier(host: Path, run: Callable[..., Done]) -> None:
+def test_a_one_shot_is_a_model_run_with_the_users_own_setup_judged_by_the_classifier(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     (host / ".claude-work").mkdir()
     (host / "bin" / "claude").write_text(f"""#!/bin/sh
 printf '%s\\n' "$@" "$CLAUDE_CONFIG_DIR" > {host}/argv
@@ -99,7 +79,7 @@ printf '{{"type": "result", "subtype": "success", "session_id": "s", "result": "
     assert json.loads((host / "runs.jsonl").read_text())["site"] == "one-shot"
 
 
-def test_an_agy_one_shot_is_gated_or_on_an_isolated_host_or_refused(host: Path, run: Callable[..., Done]) -> None:
+def test_an_agy_one_shot_is_gated_or_on_an_isolated_host_or_refused(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     """antigravity-cli-runs-mx#P3. What agy is started with on each is `model-runs`' own checks'."""
     gemini = ("--model", "gemini-4-neon")
     refused = run("one-shot", *gemini)
@@ -114,13 +94,13 @@ def test_an_agy_one_shot_is_gated_or_on_an_isolated_host_or_refused(host: Path, 
     assert (answer["held"], answer["argv"][1:]) == ("isolated host", ["run", "--site", "one-shot", *gemini, "--inherit", "user", "--permissions", "skip"])
 
 
-def test_an_account_the_base_harness_lacks_is_refused_by_name(host: Path, run: Callable[..., Done]) -> None:
+def test_an_account_the_base_harness_lacks_is_refused_by_name(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     for command in (("open", "--name", "x", "--dir", str(host)), ("one-shot",)):
         refused = run(*command, "--model", "gemini-4-neon", "--account", "work")
         assert (refused.returncode, refused.stdout) == (1, "") and "agy has no account work on this host" in refused.stderr
 
 
-def test_a_failure_is_said_on_stderr_and_answers_nothing(host: Path, run: Callable[..., Done]) -> None:
+def test_a_failure_is_said_on_stderr_and_answers_nothing(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     unknown = run("tell", "--pid", "1", "--sender", "hypervisor")
     assert (unknown.returncode, unknown.stdout, unknown.stderr) == (1, "", "no session runs as process 1\n")
     (host / "bin" / "claude").write_text("#!/bin/sh\necho 'not signed in' >&2; exit 3\n")

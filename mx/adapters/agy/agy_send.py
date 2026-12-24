@@ -44,7 +44,7 @@ def deliver(text: str, address: dict, deadline: float) -> tuple[int, str]:
     return SENT, to
 
 
-def reached(address: dict, started: int | None, held: list[str]) -> tuple[str, str]:
+def reached(address: dict, started: str | None, held: list[str]) -> tuple[str, str]:
     """The conversation a message to `address` goes to, or none and why, where the process there started at `started`,
     None where it has ended, and has the conversations `held` open: the session's own, or the one a `/clear` put in its
     place, where the process had the session's alone open. One that serves several sessions may be left with another's."""

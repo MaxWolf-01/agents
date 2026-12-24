@@ -128,16 +128,21 @@ def test_what_agy_runs_keeps_its_session_and_draws_its_line(home: Path) -> None:
     hooks = json.loads((MX / "hooks.json").read_text())["sessions"]
     [prompted], [ended] = ([hook["command"] for hook in hooks[event]] for event in ("PreInvocation", "Stop"))
     hook = {"conversationId": FIRST, "rootConversationId": FIRST, "cwd": str(home / "lamp"), "transcriptPath": "", "invocationNum": 0}
-    runs = [(prompted, hook | {"hookEventName": "PreInvocation"}), (ended, hook | {"hookEventName": "Stop", "fullyIdle": False}),
-            (str(STATUS_LINE), {"conversation_id": FIRST, "cwd": str(home / "lamp"), "agent_state": "tool_use",
-                                "context_window": {"used_percentage": 40, "total_input_tokens": 9000}})]
-    script = "".join(f"sh -c {shlex.quote(command)} <<'END'\n{json.dumps(given)}\nEND\n" for command, given in runs) + "echo over; read -r _"
+    status = {"conversation_id": FIRST, "cwd": str(home / "lamp"), "agent_state": "tool_use",
+              "context_window": {"used_percentage": 40, "total_input_tokens": 9000}}
+    runs = {"busy": (prompted, hook | {"hookEventName": "PreInvocation"}), "background": (ended, hook | {"hookEventName": "Stop", "fullyIdle": False}),
+            "waiting": (str(STATUS_LINE), status)}
+    script = "".join(f"sh -c {shlex.quote(command)} <<'END'\n{json.dumps(given)}\nEND\necho over; read -r _\n" for command, given in runs.values())
     agy = subprocess.Popen(["bash", "-c", 'exec -a agy bash -c "$0"', script], cwd=MX, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    who, use = iter(agy.stdout.readline, "over\n")
-    [live] = base_harness.live_sessions()
-    agy.communicate("\n")
+    for state in runs:
+        said = list(iter(agy.stdout.readline, "over\n"))
+        [live] = base_harness.live_sessions()
+        assert (live.id, live.pid, live.state, live.interactive, live.cwd) == (FIRST, agy.pid, state, True, home / "lamp")
+        agy.stdin.write("\n")
+        agy.stdin.flush()
+    agy.communicate()
+    who, use = said
     assert (FIRST in who, "ctx" in use) == (True, True)
-    assert (live.id, live.pid, live.state, live.interactive) == (FIRST, agy.pid, "waiting", True)
     assert (live.status["harness"], live.status["context"]) == ("agy", {"used": 40, "tokens": 9000})
     assert states() == {}, "agy has ended"
 

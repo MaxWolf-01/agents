@@ -73,9 +73,9 @@ def current():
 
 
 def nearest(present: list, processes: Iterable[tuple[int, list[str]]]) -> object | None:
-    """Of the adapters whose sessions' variables are set, the one whose base harness the command runs in. A base harness
-    started inside another's session passes that session's variables on, so with more than one set the first found among
-    `processes`, those above the command from the nearest up, is it. None where none is found."""
+    """The adapter of the session a command runs in, of those `present`, whose sessions' variables are set. A base harness
+    started inside another's session passes that session's variables on. So with more than one present, the first of
+    `processes` that is one's base harness decides; they are those above the command, the nearest first."""
     if len(present) < 2:
         return present[0] if present else None
     return next((adapter for pid, argv in processes for adapter in present if adapter.is_it(pid, argv)), None)

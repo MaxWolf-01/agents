@@ -71,25 +71,27 @@ def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: A
     agy.opens(SECOND, 8)
     assert json.loads(agy.runs(f"{MESSAGE} address")[1])["alone"] is False
     assert agy.send(address) == (0, FIRST)
-    assert agy.received.read_text() == f"agentapi|send-message|{FIRST}|Job build ended.|"
+    agy.runs("exec 9>&-")
+    assert agy.send(address) == (0, SECOND), "what a /clear put in its place"
+    assert agy.received.read_text() == "".join(f"agentapi|send-message|{to}|Job build ended.|" for to in (FIRST, SECOND))
 
 
-ALONE = {"pid": 7, "started": 100, "session": FIRST, "alone": True}
+ALONE = {"pid": 7, "started": "100", "session": FIRST, "alone": True}
 # Each is an address, when the process there started, the conversations it has open, and where a message to it goes, or why nowhere.
 REACHED = {
-    "the session's own": (ALONE, 100, [SECOND, FIRST], FIRST, ""),
-    "the one a /clear put in its place": (ALONE, 100, [SECOND], SECOND, ""),
-    "another session of a process that serves several": (ALONE | {"alone": False}, 100, [SECOND], "", f"agy process 7 no longer has session {FIRST} open, and has 1 others"),
-    "one of two that may have taken its place": (ALONE, 100, [SECOND, SUBAGENT], "", f"agy process 7 no longer has session {FIRST} open, and has 2 others"),
-    "none open": (ALONE, 100, [], "", f"agy process 7 no longer has session {FIRST} open, and has 0 others"),
-    "another process, given the pid": (ALONE, 200, [FIRST], "", f"agy process 7 has ended, and only a command it ran could reach session {FIRST}"),
+    "the session's own": (ALONE, "100", [SECOND, FIRST], FIRST, ""),
+    "the one a /clear put in its place": (ALONE, "100", [SECOND], SECOND, ""),
+    "another session of a process that serves several": (ALONE | {"alone": False}, "100", [SECOND], "", f"agy process 7 no longer has session {FIRST} open, and has 1 others"),
+    "one of two that may have taken its place": (ALONE, "100", [SECOND, SUBAGENT], "", f"agy process 7 no longer has session {FIRST} open, and has 2 others"),
+    "none open": (ALONE, "100", [], "", f"agy process 7 no longer has session {FIRST} open, and has 0 others"),
+    "another process, given the pid": (ALONE, "200", [FIRST], "", f"agy process 7 has ended, and only a command it ran could reach session {FIRST}"),
     "a process that has ended": (ALONE, None, [], "", f"agy process 7 has ended, and only a command it ran could reach session {FIRST}"),
     "no agy above the command": (ALONE | {"pid": 0, "started": None}, None, [], "", f"no agy process was found that runs session {FIRST}"),
 }
 
 
 @pytest.mark.parametrize("address, started, held, to, why", REACHED.values(), ids=REACHED)
-def test_a_message_goes_nowhere_unless_one_conversation_is_the_sessions(address: dict, started: int | None, held: list, to: str, why: str) -> None:
+def test_a_message_goes_nowhere_unless_one_conversation_is_the_sessions(address: dict, started: str | None, held: list, to: str, why: str) -> None:
     """agy would take it, and answer it where nobody looks."""
     assert agy_send.reached(address, started, held) == (to, why)
 
@@ -118,4 +120,5 @@ def test_a_command_with_no_agy_above_it_has_a_session_no_message_reaches(own_hom
 
 
 def test_outside_a_session_there_is_no_address(own_home: Path) -> None:
-    assert base_harness.address() == ""
+    done = subprocess.run([MESSAGE, "address"], capture_output=True, text=True)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
