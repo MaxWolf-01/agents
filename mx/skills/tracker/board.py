@@ -806,11 +806,9 @@ def href(target: Path, here: Path) -> str:
     return urllib.parse.quote(os.path.relpath(target.resolve(), here.resolve()))
 
 
-def review_page(root: Path, slug: str, files: Collection[Path], here: Path) -> str | None:
-    """The link to a ticket's review page, `agent/diffviews/<slug>.html` beside the tracker, where
-    one has been rendered."""
-    page = root.parent / "diffviews" / f"{slug}.html"
-    return href(page, here) if page in files else None
+def review_file(root: Path, slug: str) -> Path:
+    """Where a ticket's review page is rendered, beside the tracker."""
+    return root.parent / "diffviews" / f"{slug}.html"
 
 
 @dataclass
@@ -847,17 +845,20 @@ class Ticket:
 class Beside:
     """What a render reads beside the ticket files."""
 
-    worked: Mapping[str, Sequence["Session"]] = field(default_factory=dict)  # the sessions that committed on each ticket, by its slug
-    files: Mapping[Path, bool] = field(default_factory=dict)  # each review page and each file in a show directory, with whether it runs
+    worked: Mapping[str, Sequence["Session"]]  # the sessions that committed on each ticket, by its slug
+    reviewed: Collection[str]  # the slugs with a review page
+    shows: Mapping[str, Mapping[Path, bool]]  # the files in each ticket's show directory, by its slug, each with whether it runs
 
 
 def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
     """Every ticket the board shows, as the tracker and what stands beside it are now. `here` is the
     directory the page is written in, which every link on it is relative to."""
     read = tracker.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
-    beside = [root.parent / name for name in ("diffviews", "show")]
-    files = {f: runs(f) for directory in beside if directory.is_dir() for f in directory.rglob("*") if f.is_file()}
-    return tickets_of(read, Beside({one.slug: ticket_sessions(one.path, repo) for one in read.tickets.values()}, files), here)
+    return tickets_of(read, Beside(
+        {slug: ticket_sessions(one.path, repo) for slug, one in read.tickets.items()},
+        {slug for slug in read.tickets if review_file(root, slug).is_file()},
+        {slug: {file: runs(file) for file in show_dir(one.path).rglob("*") if file.is_file()} for slug, one in read.tickets.items()},
+    ), here)
 
 
 def tickets_of(read: "tracker.Tracker", beside: Beside, here: Path) -> list[Ticket]:
@@ -926,7 +927,7 @@ def shown(
         freed=freed,
         gh=[str(ref) for ref in read.meta.get("gh") or []],
         blocks=ticket_blocks(read, read.questions, path=read.path, status=status, beside=beside, here=here),
-        diffview=review_page(whole.root, read.slug, beside.files, here),
+        diffview=href(review_file(whole.root, read.slug), here) if read.slug in beside.reviewed else None,
         path=read.path,
         priority=read.meta.get("priority"),
         size=read.meta.get("size"),
@@ -1260,7 +1261,7 @@ def ticket_blocks(
             blocks.append(Block(word or None, prose(heading, text)))
     front = [asked_block(asked, prose(None, "".join(said)), path, status),
              sessions_block(beside.worked.get(read.slug, ()), path.parent.parent, here),
-             artefacts_block(show_dir(path), beside.files, project(path.parent), here)]
+             artefacts_block(show_dir(path), beside.shows.get(read.slug, {}), project(path.parent), here)]
     comments = "".join(history)
     return tuple(filter(None, front + blocks)) + ((Block("comments", render_body(comments)),) if comments.strip() else ())
 
@@ -1373,9 +1374,9 @@ def artefacts_block(show: Path, files: Mapping[Path, bool], code: Path, here: Pa
 
 
 def artefacts(show: Path, files: Iterable[Path]) -> list[Path]:
-    """Every one of `files` in a ticket's show directory, out/ aside, which is where a run writes what it
+    """The `files` of a ticket's show directory, out/ aside, which is where a run writes what it
     regenerates rather than what the directory was kept for."""
-    return sorted(p for p in files if p.is_relative_to(show) and "out" not in p.relative_to(show).parts)
+    return sorted(file for file in files if "out" not in file.relative_to(show).parts)
 
 
 def runs(file: Path) -> bool:

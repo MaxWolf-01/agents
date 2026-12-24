@@ -42,7 +42,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -182,18 +182,18 @@ def stub_diffview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[
     return stub
 
 
-def shown(held: Project, files: Mapping[Path, bool] = {}) -> list[board.Ticket]:
-    """The project's tickets as the board shows them, `files` beside them, each with whether it runs."""
-    return board.tickets_of(held.tracker, board.Beside({}, files), ROOT / "agent")
+def shown(held: Project, reviewed: Collection[str] = (), shows: Mapping[str, Mapping[Path, bool]] = {}) -> list[board.Ticket]:
+    """The project's tickets as the board shows them, with the review pages and the show directories beside them."""
+    return board.tickets_of(held.tracker, board.Beside({}, reviewed, shows), ROOT / "agent")
 
 
 def load(held: Project) -> dict[str, board.Ticket]:
     return {t.slug: t for t in shown(held)}
 
 
-def view_of(held: Project, files: Mapping[Path, bool] = {}) -> board.View:
+def view_of(held: Project, reviewed: Collection[str] = (), shows: Mapping[str, Mapping[Path, bool]] = {}) -> board.View:
     """The board's values for the project, with no answer from GitHub."""
-    return board.view(shown(held, files))
+    return board.view(shown(held, reviewed, shows))
 
 
 def view_on_disk(root: Path, repo: Path) -> board.View:
@@ -506,16 +506,14 @@ def test_a_row_carries_what_the_page_script_matches_against_the_graphs(lamp: Pro
 
 
 def test_a_row_links_its_review_page(lamp: Project) -> None:
-    pages = ROOT / "agent" / "diffviews"
-    rows = view_of(lamp, {pages / "second.html": False, pages / "quoted.html": False}).rows
+    rows = view_of(lamp, reviewed=("second", "quoted")).rows
     assert mark(rows["second"], "rp").href == "diffviews/second.html", "from agent/board.html, the page beside it"
     assert mark(rows["quoted"], "rp").href == "diffviews/quoted.html"
     assert sum(m.kind == "rp" for r in rows.values() for m in r.marks) == 2  # once per row (the spec's Decisions)
 
 
 def test_a_board_written_elsewhere_links_its_review_page_from_where_it_is(lamp: Project) -> None:
-    beside = board.Beside({}, {ROOT / "agent" / "diffviews" / "second.html": False})
-    rows = {t.slug: t for t in board.tickets_of(lamp.tracker, beside, ROOT.parent / "boards")}
+    rows = {t.slug: t for t in board.tickets_of(lamp.tracker, board.Beside({}, ("second",), {}), ROOT.parent / "boards")}
     assert rows["second"].diffview == "../lamp/agent/diffviews/second.html"
 
 
@@ -1373,14 +1371,16 @@ def test_what_a_show_directory_offers_an_opened_ticket(held: Project) -> None:
     held.texts[at("map-columns")] = ticket_text("map-columns", "review")
     held.texts[at("view-list")] = ticket_text("view-list", "open")
     show = ROOT / "agent" / "show"
-    files = {
-        show / "map-columns" / "walkthrough": True,
-        show / "map-columns" / "render sample": True,
-        show / "map-columns" / "shots" / "mapping.svg": False,
-        show / "map-columns" / "out" / "frame-01.png": False,
-        show / "view-list" / "layouts.svg": False,
+    shows = {
+        "map-columns": {
+            show / "map-columns" / "walkthrough": True,
+            show / "map-columns" / "render sample": True,
+            show / "map-columns" / "shots" / "mapping.svg": False,
+            show / "map-columns" / "out" / "frame-01.png": False,
+        },
+        "view-list": {show / "view-list" / "layouts.svg": False},
     }
-    rows = view_of(held, files).rows
+    rows = view_of(held, shows=shows).rows
     assert made(rows["map-columns"]) == [
         ("render sample", "show/map-columns/render%20sample", "'agent/show/map-columns/render sample'"),
         ("shots/mapping.svg", "show/map-columns/shots/mapping.svg", ""),
@@ -1397,11 +1397,11 @@ def test_a_parent_ticket_lists_its_own_show_directory(held: Project) -> None:
     held.texts[at("csv-import")] = ticket_text("csv-import", "open")
     held.texts[at("map-columns")] = ticket_text("map-columns", "review", parent="csv-import")
     show = ROOT / "agent" / "show"
-    files = {
-        show / "csv-import" / "index.html": False,
-        show / "map-columns" / "mapping.svg": False,
+    shows = {
+        "csv-import": {show / "csv-import" / "index.html": False},
+        "map-columns": {show / "map-columns" / "mapping.svg": False},
     }
-    rows = view_of(held, files).rows
+    rows = view_of(held, shows=shows).rows
     assert made(rows["csv-import"]) == [
         ("index.html", "show/csv-import/index.html", ""),
     ]
@@ -3146,7 +3146,7 @@ def test_the_board_renders_without_any_optional_source_and_says_each_absence_onc
 def test_a_board_linking_a_review_page_carries_the_note_it_shows_when_opened_as_a_file(lamp: Project) -> None:
     """Whether the review pages save is a matter of how the board was opened, which only the open
     page knows: the render writes the note hidden, once, and the page shows it as a file."""
-    tickets = shown(lamp, {ROOT / "agent" / "diffviews" / "quoted.html": False})
+    tickets = shown(lamp, reviewed=("quoted",))
     assert [(a.source, a.hidden) for a in board.absences(Reading("demo", tickets, ""))] == [("review-page-server", True)]
 
 
