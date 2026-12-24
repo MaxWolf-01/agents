@@ -67,6 +67,8 @@ A unit of work that spans an owner boundary or a hub file is a serialisation sig
 
 Documentation describes what the author believed; the live system is the authority, and a rule is written after the run, not from the reading. The permission scanner documented the same wrong model as the docs; probing a live session turned 7445 phantom findings into 5876 real ones. A render loop caught two bugs in the SVG guide's own text. A working system is one that has been seen running; the rate of feedback is the speed limit. Every state the machinery can be in needs its own reading: a killed pane that still says running got a third state, an absent worklog is different from an empty one, a subagent ceiling reads like a crash until named. A hazard that moved rather than went away is a workaround, not a fix.
 
+- **What works on max is found by an A/B test on max.** A change whose worth lies in how he reacts (a question, a page, a notice) is replayed on recorded sessions first, then runs live behind a coin, both sides logged, against an outcome he gives anyway: an answer, an amend, a "wait what". What it has to show, and by when, is written before it starts, and one test runs at a time per outcome, since he gives few. On 2026-12-23 two of three ways to improve a question failed on December's recordings, before he met them; the third went live behind a coin (`critic-report`).
+
 
 ## 11. Isolate what runs unattended, and write its prompt for a machine
 
