@@ -26,12 +26,16 @@ SITE = "now-line"
 CALL_S = 45
 assert CALL_S + model_call.GRACE_S < NOW_LINE_EVERY_S, "a call has ended before the next may start, so one runs at a time"
 
-WORDS = 12
+WORDS = 12  # at most; the model is asked for fewer, since it overshoots
 STEPS = 80  # the newest steps the model reads
 
-SYSTEM = f"""You tell a person at a glance what a coding agent is doing for them right now. You see what they said and the agent's steps so far, newest last.
-Answer with one line and nothing else: at most {WORDS} words, the goal the current steps serve, starting with a verb in -ing. Not the last command: what it is for.
-Plain words, no ticket slugs, no file names, no tool names."""
+SYSTEM = """You tell a person at a glance what a coding agent is doing for them right now. You see what they said and the agent's steps so far, newest last.
+Answer with one line and nothing else: five to nine words, a whole phrase, starting with a verb in -ing. It names the one goal the newest steps serve, not the last command.
+The person has not seen the code and runs several agents: say it in everyday words, as you would to a friend. Where they or the steps use a ticket's, a file's, a function's or a tool's name, say what the thing is instead.
+Good: Making a stopped upload carry on where it left off"""
+
+# after the steps, since the small model keeps to what it read last
+ASK = "What are the newest steps for? One phrase of five to nine everyday words, one goal, for someone who knows none of the names above."
 
 
 def main() -> None:
@@ -68,6 +72,7 @@ def prompt_of(title: str, live: dict) -> str:
         title and f"The session: {title}",
         heard,
         "The agent's steps:\n" + (f"({earlier} earlier ones left out)\n" if earlier else "") + "\n".join(step_line(s) for s in steps),
+        ASK,
     ]))
 
 
