@@ -1632,6 +1632,10 @@ def test_a_tickets_sessions_come_from_the_trailers_on_every_branch(worked: tuple
     assert ticket_sessions(root / "view-list.md", repo) == [], "no trailer says which session committed it"
 
 
+def test_a_ticket_in_no_checkout_lists_no_session(worked: tuple[Path, Path], tmp_path: Path) -> None:
+    assert ticket_sessions(tmp_path / "map-columns.md", worked[1]) == []
+
+
 def test_a_session_shows_the_name_it_was_given_over_the_one_it_was_written(worked: tuple[Path, Path]) -> None:
     """The title is the session's `/rename` name where it has one, else Claude Code's own, else the
     id, which is all a session has before its first title is written."""

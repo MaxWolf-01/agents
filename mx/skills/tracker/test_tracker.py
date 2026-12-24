@@ -1582,6 +1582,7 @@ def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
     assert "retired ticket's slug" in refused(tr.refuse_slug, "map-columns", lamp.tracker)
     assert lamp.get("map-columns", "status") == "done", "a retired ticket is read from the commit before its removal"
     assert "parse-rows" in refused(lamp.tracker.found, "parse-rows")
+    assert "no ticket ../map-columns at" in refused(lamp.tracker.found, "../map-columns"), "no slug, so no path is read for it"
 
 
 def test_a_retire_names_up_to_three_trees_in_its_subject_and_counts_more() -> None:
@@ -1675,6 +1676,11 @@ def test_installing_the_hooks_outside_a_git_checkout_is_refused_and_writes_nothi
     said = run(tmp_path, "hook")
     assert said.code == 1 and "git" in said.err and said.out == "", said.said
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_sync_outside_a_git_checkout_is_refused_by_name(tmp_path: Path) -> None:
+    said = run(tmp_path, "sync", "--here")
+    assert (said.code, said.out) == (1, "") and f"{tmp_path} is in no git checkout" in said.err, said.said
 
 
 def test_a_section_keeps_the_code_the_ticket_fenced_in_it(lamp: Project) -> None:

@@ -851,7 +851,7 @@ class Beside:
     files: Mapping[Path, bool] = field(default_factory=dict)  # each review page and each file in a show directory, with whether it runs
 
 
-def load_tickets(root: Path, repo: Path | None, here: Path) -> list[Ticket]:
+def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
     """Every ticket the board shows, as the tracker and what stands beside it are now. `here` is the
     directory the page is written in, which every link on it is relative to."""
     read = tracker.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
@@ -1098,12 +1098,12 @@ class Session:
         return f"cd {shlex.quote(self.cwd)} && {self.command}"
 
 
-def ticket_sessions(path: Path, repo: Path | None) -> list[Session]:
+def ticket_sessions(path: Path, repo: Path) -> list[Session]:
     """The sessions whose commits changed the ticket file, from the `Session:` trailers on every
     branch, oldest first. A session with no transcript here (`recorded_here`) is a worker on another
     host and is left out: the user cannot resume it.
     """
-    if repo is None or (name := repo_name(path)) is None:  # a tracker outside any checkout
+    if (name := repo_name(path)) is None:  # a tracker outside any checkout
         return []
     found = []
     for sid, (first, last) in session_log(repo).get(name, {}).items():
