@@ -156,6 +156,7 @@ def answered(said: str) -> str:
         {"type": "result", "subtype": "success", "is_error": False, "session_id": "def-456", "result": said}))
 
 
+@pytest.mark.starts_process
 def test_a_ping_the_session_answers_unchanged_keeps_the_briefing_and_spends_a_ping(
     tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -182,6 +183,7 @@ def test_a_ping_the_session_answers_unchanged_keeps_the_briefing_and_spends_a_pi
     assert (logged["site"], logged["session"], logged["end"]) == ("briefing", "def-456", "success"), "the run left no line in the run log"
 
 
+@pytest.mark.starts_process
 def test_a_ping_the_session_answers_with_a_rewrite_replaces_the_briefing(
     tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -193,6 +195,7 @@ def test_a_ping_the_session_answers_with_a_rewrite_replaces_the_briefing(
     assert (said.written, said.pings) == (now, 4), "a rewritten briefing is one written now"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("answer, words", [
     ("echo '{\"type\": \"result\", \"is_error\": true}'", None),  # an error that gives no words of its own
     ("echo 'Invalid API key · Please run /login' >&2; exit 1", "Invalid API key"),  # a login that lapsed prints no JSON at all
@@ -207,6 +210,7 @@ def test_a_ping_the_session_does_not_answer_leaves_the_cache_where_it_is(
     assert words is None or words in briefing.SILENT, "the page does not say it in the words the run used"
 
 
+@pytest.mark.starts_process
 def test_a_run_that_cannot_start_writes_no_briefing_and_says_why_in_its_own_words(
     tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -217,6 +221,7 @@ def test_a_run_that_cannot_start_writes_no_briefing_and_says_why_in_its_own_word
     assert "No such file or directory" in briefing.SILENT, "the page does not say it in the words the failure used"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("run", ["first", "ping"])
 def test_a_tracker_state_or_change_note_past_the_argument_limit_reaches_the_model_whole(
     run: str, tmp_path: Path, path_with: Callable[..., Path]

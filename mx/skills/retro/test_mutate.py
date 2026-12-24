@@ -59,6 +59,7 @@ def verdicts(done: subprocess.CompletedProcess) -> dict[str, str]:
                                         if not line.startswith("baseline:"))}
 
 
+@pytest.mark.starts_process
 def test_each_patch_reads_killed_naming_its_failed_test_survived_or_not_applied_in_the_order_given(repo):
     """Run from a worktree of the tip on no branch, as a review's checkout is, which holds an edit
     not yet committed: it stays, and is not what is mutated."""
@@ -83,6 +84,7 @@ def test_each_patch_reads_killed_naming_its_failed_test_survived_or_not_applied_
     assert git(checkout, "status", "--porcelain") == " M m.py\n"
 
 
+@pytest.mark.starts_process
 def test_a_baseline_that_fails_says_no_failure_under_a_patch_is_evidence(repo):
     done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--", "false")
 
@@ -90,6 +92,7 @@ def test_a_baseline_that_fails_says_no_failure_under_a_patch_is_evidence(repo):
     assert done.returncode == 1
 
 
+@pytest.mark.starts_process
 def test_two_calls_with_their_patches_in_one_directory_keep_a_baseline_each(repo):
     """Two calls whose patches share a directory each write a baseline log of their own."""
     one, more, two = (patch(repo, n, "return a + b", "return b + a") for n in ("one", "more", "two"))
@@ -102,6 +105,7 @@ def test_two_calls_with_their_patches_in_one_directory_keep_a_baseline_each(repo
     assert Path(f"{two}.baseline.log").read_text() == "the second call\n"
 
 
+@pytest.mark.starts_process
 def test_the_runs_go_at_once(repo, tmp_path):
     """Each run waits until all three, the baseline and two patches, have started; run one after
     another, the first never sees the others and times out."""
@@ -116,6 +120,7 @@ def test_the_runs_go_at_once(repo, tmp_path):
     assert verdicts(done) == {"one": "survived", "two": "survived"}
 
 
+@pytest.mark.starts_process
 def test_a_run_past_its_timeout_reads_as_timed_out(repo):
     done = mutate(repo, "--timeout", "1", patch(repo, "minus", "return a + b", "return a - b"),
                   "--", "sleep", "30")
@@ -134,6 +139,7 @@ FAILURES = {
 }
 
 
+@pytest.mark.starts_process
 def test_a_killed_patch_names_the_failed_test_in_each_runners_words(repo):
     """One call, each patch having the command print one runner's failure. The last kills the command,
     as an OOM kill does: a SIGKILL, the signal timeout's own --kill-after sends."""
@@ -159,6 +165,7 @@ def alive(pid: int) -> bool:
         return False
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("how", "sig", "deaf"), [
     ("a TERM to its process group, as a tool call's timeout sends", signal.SIGTERM, False),
     ("that TERM, to a mutate started with TERM ignored", signal.SIGTERM, True),
@@ -207,6 +214,7 @@ def node_patch(repo: Path, path: str, old: str, new: str) -> Path:
     return patch
 
 
+@pytest.mark.starts_process
 def test_every_run_reaches_the_installs_of_the_tree_it_runs_from_by_link_and_leaves_them_there(tmp_path):
     """A suite that needs its installed dependencies once failed in every copy, which held none.
     A copy links them rather than installing them again, and links no virtualenv: a linked one
@@ -225,6 +233,7 @@ def test_every_run_reaches_the_installs_of_the_tree_it_runs_from_by_link_and_lea
     assert dep.read_text() == "module.exports = 2;\n"
 
 
+@pytest.mark.starts_process
 def test_a_mutation_of_a_workspace_package_never_reads_as_survived(tmp_path):
     """A workspace's node_modules links to the repo's own packages, which a copy that linked it
     would import from the tree it was copied from, unmutated."""

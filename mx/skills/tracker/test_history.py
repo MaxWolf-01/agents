@@ -110,6 +110,7 @@ def named_by_git(at: Path, names: list[str]) -> dict[str, str | None]:
     return {name: None if " " in line else line for name, line in zip(names, told.stdout.splitlines(), strict=True)}
 
 
+@pytest.mark.starts_process
 @given(drawn=repos())
 @example(drawn=criss_cross())
 @example(drawn=shared_prefix())
@@ -161,6 +162,7 @@ def unpicked_by_git(at: Path, upstream: str, head: str) -> bool:
     return cherry.returncode != 0 or "+" in {line[0] for line in cherry.stdout.splitlines()}
 
 
+@pytest.mark.starts_process
 def test_git_reads_a_ref_that_moved_and_a_commit_made_since_it_last_answered(tmp_path: Path) -> None:
     repo = InMemory()
     repo.tips["refs/heads/main"] = first = repo.commit("first")
@@ -171,6 +173,7 @@ def test_git_reads_a_ref_that_moved_and_a_commit_made_since_it_last_answered(tmp
     assert history.first_parents(git, "main") == [second, first]
 
 
+@pytest.mark.starts_process
 def test_an_annotated_tag_stands_for_the_commit_it_tags(tmp_path: Path) -> None:
     repo = InMemory()
     repo.tips["refs/heads/main"] = first = repo.commit("first")
@@ -179,6 +182,7 @@ def test_an_annotated_tag_stands_for_the_commit_it_tags(tmp_path: Path) -> None:
     assert Git(tmp_path).refs().at["refs/tags/v1"] == first
 
 
+@pytest.mark.starts_process
 def test_git_goes_on_answering_once_a_commit_it_read_is_pruned(tmp_path: Path) -> None:
     """The board's watcher asks one `Git` for as long as it runs, and a ticket branch goes meanwhile."""
     repo = InMemory()
@@ -193,6 +197,7 @@ def test_git_goes_on_answering_once_a_commit_it_read_is_pruned(tmp_path: Path) -
     assert history.first_parents(git, "main") == [second, first]
 
 
+@pytest.mark.starts_process
 def test_git_that_cannot_read_a_repo_says_so_rather_than_answer_that_it_holds_nothing(tmp_path: Path) -> None:
     with pytest.raises(OSError, match="for-each-ref failed: fatal: not a git repository"):
         Git(tmp_path).refs()

@@ -521,6 +521,7 @@ def test_a_board_written_elsewhere_links_its_review_page_from_where_it_is(lamp: 
 # ---- opening it served ----------------------------------------------------
 
 
+@pytest.mark.starts_process
 def test_board_opens_the_page_at_the_address_the_server_over_the_agent_repo_answers_on(
     tracker: Path, stub_diffview: Callable[[str], Path], listening: str,
 ) -> None:
@@ -531,11 +532,13 @@ def test_board_opens_the_page_at_the_address_the_server_over_the_agent_repo_answ
     assert Path(f"{stub}.args").read_text().split() == ["--serve", str(agent)]
 
 
+@pytest.mark.starts_process
 def test_board_opens_the_file_where_no_diffview_is_installed(tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "no-tools"))
     assert board.served(tracker.parent, tracker.parent / "board.html") is None
 
 
+@pytest.mark.starts_process
 def test_board_opens_the_file_where_the_server_does_not_answer(
     tracker: Path, stub_diffview: Callable[[str], Path],
 ) -> None:
@@ -552,6 +555,7 @@ def test_a_page_written_outside_the_agent_repo_opens_as_the_file_and_starts_no_s
     assert not Path(f"{stub}.args").exists()
 
 
+@pytest.mark.starts_process
 def test_the_watcher_brings_back_a_server_that_exited_and_leaves_one_that_answers(
     tracker: Path, stub_diffview: Callable[[str], Path], listening: str,
 ) -> None:
@@ -564,6 +568,7 @@ def test_the_watcher_brings_back_a_server_that_exited_and_leaves_one_that_answer
     assert Path(f"{stub}.args").read_text().split() == ["--serve", str(agent)]
 
 
+@pytest.mark.starts_process
 def test_a_server_that_does_not_come_back_leaves_the_watcher_nothing_to_keep(
     tracker: Path, stub_diffview: Callable[[str], Path],
 ) -> None:
@@ -585,6 +590,7 @@ def test_board_opens_the_file_where_diffview_never_comes_back(
     assert "diffview" in capsys.readouterr().err
 
 
+@pytest.mark.starts_process
 def test_a_briefing_run_that_fails_says_why_and_leaves_what_the_session_was_told(
     repo: Path, tracker: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -607,6 +613,7 @@ def between_passes(monkeypatch: pytest.MonkeyPatch, sleep: Callable[[float], Non
     monkeypatch.setattr(board, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
 
 
+@pytest.mark.starts_process
 def test_board_watch_re_renders_on_a_change_under_the_tracker_until_ctrl_c(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -629,6 +636,7 @@ def test_board_watch_re_renders_on_a_change_under_the_tracker_until_ctrl_c(
     assert "Renamed while watched" in out.read_text(), "the change under the tracker was not rendered"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("serving", [True, False], ids=["served", "no diffview"])
 def test_board_open_opens_the_page_in_the_browser_diffview_pages_open_in(
     repo: Path, tracker: Path, path_with: Callable[..., Path], listening: str, monkeypatch: pytest.MonkeyPatch, serving: bool,
@@ -647,6 +655,7 @@ def test_board_open_opens_the_page_in_the_browser_diffview_pages_open_in(
     assert runs(opens) == [f"{listening}/board.html" if serving else str(out)]
 
 
+@pytest.mark.starts_process
 def test_the_watcher_says_so_when_the_server_comes_back_at_another_address_than_the_open_tabs(
     repo: Path, tracker: Path, stub_diffview: Callable[[str], Path], listening: str, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -735,6 +744,7 @@ def to_files(links: list[str]) -> list[str]:
     return [ref for ref in links if not ref.startswith("#") and not urllib.parse.urlsplit(ref).scheme]
 
 
+@pytest.mark.starts_process
 def test_a_rendered_board_links_nothing_by_a_file_or_a_loopback_address(
     transcribed: Demo, tmp_path: Path, stub_diffview: Callable[[str], Path], listening: str,
 ) -> None:
@@ -748,6 +758,7 @@ def test_a_rendered_board_links_nothing_by_a_file_or_a_loopback_address(
     assert [ref for ref in written if ref.startswith("file:") or "127.0.0.1" in ref] == []
 
 
+@pytest.mark.starts_process
 def test_served_from_the_agent_repo_every_link_on_the_demo_board_opens(tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch) -> None:
     """The mirror serves the agent repo as a plain directory, as `python -m http.server` does: every
     review page, artefact and session page the board links has to answer there, and as a file
@@ -790,6 +801,7 @@ def repo(tracker: Path) -> Path:
     return at
 
 
+@pytest.mark.starts_process
 def test_the_watcher_notices_the_project_moving_under_a_tracker_that_did_not(tracker: Path) -> None:
     """The page's commit list is the project's, so a merge there that touches no ticket has to
     re-render it; the tracker's own repo is the agent one, which a ticket commit moves instead."""
@@ -808,6 +820,7 @@ def test_the_watcher_notices_the_project_moving_under_a_tracker_that_did_not(tra
 # ---- what the root holds --------------------------------------------------
 
 
+@pytest.mark.starts_process
 def test_markdown_at_the_tracker_root_that_no_reader_can_read_is_refused_by_the_render(
     repo: Path, tracker: Path, tmp_path: Path,
 ) -> None:
@@ -991,6 +1004,7 @@ def test_the_stamp_the_open_tab_polls_moves_when_the_session_rewrites_the_briefi
     assert len(set(stamps)) == len(stamps)
 
 
+@pytest.mark.starts_process
 def test_what_each_row_asks_of_the_user_comes_from_its_ticket_file(demo_view: board.View) -> None:
     """Each word a row asks with, against the fixture ticket that earns it: a build in review asks
     for a ruling; a ticket the user is in the loop for asks for the session the user sits in,
@@ -1025,6 +1039,7 @@ def test_every_mark_on_the_page_says_its_own_words_on_hover() -> None:
         assert 'data-tip="What this mark means, in words."' in written and ">p1 now<" in written, f"the {kind} mark: {written}"
 
 
+@pytest.mark.starts_process
 def test_p2_every_mark_a_row_carries_says_in_four_words_or_more_what_it_means(demo: Demo, demo_view: board.View) -> None:
     """`board-reads-rows-as-values#P2`, over the demo tracker's rows: every mark says what it means,
     and says it about itself, and so does the headline of every question a row lists. That the
@@ -1051,6 +1066,7 @@ def test_p2_every_mark_a_row_carries_says_in_four_words_or_more_what_it_means(de
             ("commit-import", "Waits on commit-import, not done yet.")} <= said
 
 
+@pytest.mark.starts_process
 def test_the_page_writes_every_mark_and_question_a_row_carries(demo_view: board.View) -> None:
     """The demo tracker's rows as the page writes them: every mark a row carries, and the button of
     every question it lists, is on the row's element, in the form the format checks above pin."""
@@ -1068,6 +1084,7 @@ def test_the_page_writes_every_mark_and_question_a_row_carries(demo_view: board.
 # time, per ticket, or all at once, each button saying what it will copy.
 
 
+@pytest.mark.starts_process
 def test_a_needs_me_row_lists_the_questions_its_ticket_file_asks_and_no_ruled_one(demo: Demo, demo_view: board.View) -> None:
     """The fixture's build stopped on two questions, of which a `Ruled` line answered one."""
     rows = demo_view.rows
@@ -1083,6 +1100,7 @@ def test_a_needs_me_row_lists_the_questions_its_ticket_file_asks_and_no_ruled_on
     ]
 
 
+@pytest.mark.starts_process
 def test_a_build_in_review_shows_the_questions_and_the_closing_comment_its_report_brought_in(demo: Demo, demo_view: board.View) -> None:
     """Both are in the tracker's own copy from the moment the build waits for a ruling: the import
     is what puts them there, and the branch carries the code alone."""
@@ -1100,6 +1118,7 @@ def test_a_build_in_review_shows_the_questions_and_the_closing_comment_its_repor
     assert "[D4]" not in "".join(c.text for c in copied), "the tags a closing comment carries are not questions"
 
 
+@pytest.mark.starts_process
 def test_a_build_in_flight_is_on_the_board_from_the_trackers_own_directory(tmp_path: Path) -> None:
     """One writer, one directory: the claim and the review flip are committed in the tracker's own
     checkout, and the worker's words reach it through the import, so the board reads no branch and
@@ -1131,6 +1150,7 @@ def test_a_build_in_flight_is_on_the_board_from_the_trackers_own_directory(tmp_p
     assert [(q.tag, q.headline) for q in seen.rows["map-columns"].questions] == [("D1", "Per bank or per file name?")]
 
 
+@pytest.mark.starts_process
 def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """A project is a code repo with its `agent/` a repo of its own inside it: `board` run anywhere
     in the code repo renders that tracker, names the page after the code repo, and reads its commit
@@ -1159,6 +1179,7 @@ def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path
     assert "map-columns: filed" not in page, "not the agent repo's, which is the tickets' own history"
 
 
+@pytest.mark.starts_process
 def test_a_project_whose_agent_directory_is_not_a_repo_yet_still_renders(
     tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -1201,6 +1222,7 @@ def test_a_near_design_session_is_in_needs_me_with_no_question_written_down(held
     assert copies(seen) == [], "the done group grew a copy-all for a question no row on the board shows"
 
 
+@pytest.mark.starts_process
 def test_p1_every_copy_button_a_row_carries_shows_what_it_copies(transcribed: Demo, demo_view: board.View) -> None:
     """`board-reads-rows-as-values#P1`, over the demo tracker's rows: the words a button shows on
     hover are what its click puts on the clipboard, cut off only where they run long.
@@ -1253,6 +1275,7 @@ def test_a_copy_button_carries_what_it_copies_and_what_it_shows_onto_the_page() 
     )
 
 
+@pytest.mark.starts_process
 def test_the_needs_me_groups_copy_button_holds_every_open_question_under_its_tickets_path(demo: Demo, demo_view: board.View) -> None:
     """What the user pastes into an editor to answer a board's worth of questions at once."""
     seen = demo_view
@@ -1294,6 +1317,7 @@ def made(row: board.Row) -> list[tuple[str, str, str]]:
     return [(a.name, a.href, a.run.text if a.run else "") for a in (held.artefacts if held else ())]
 
 
+@pytest.mark.starts_process
 def test_an_opened_ticket_reads_as_blocks_in_one_order(demo_view: board.View) -> None:
     """The build in review, which has one of every block: its questions, the sessions that worked
     on it, its artefacts, then its own sections as the file writes them, the comments last."""
@@ -1306,6 +1330,7 @@ def test_an_opened_ticket_reads_as_blocks_in_one_order(demo_view: board.View) ->
     assert all("You tell the importer once" not in b.prose for b in row.ticket.blocks)
 
 
+@pytest.mark.starts_process
 def test_an_opened_ticket_carries_every_question_with_its_detail_and_the_ruling_on_it(demo_view: board.View) -> None:
     """The row shows the open headlines; the ticket shows all of them, the detail it had no room
     for, and what the user ruled on the ones that are answered."""
@@ -1320,6 +1345,7 @@ def test_an_opened_ticket_carries_every_question_with_its_detail_and_the_ruling_
     assert [q.tag for q in row.questions] == ["D1"], "the row lists the open one and no more"
 
 
+@pytest.mark.starts_process
 def test_an_opened_ticket_copies_each_open_question_where_the_folded_row_does(demo: Demo, demo_view: board.View) -> None:
     """An opened row lists its questions once: the list under the name goes (the page's style) and
     the block carries the same buttons beside the detail, copying the same line under the same
@@ -1350,6 +1376,7 @@ def test_a_blocked_rows_questions_carry_the_same_buttons_in_both_places(held: Pr
     assert row_copies(row) == [q.copy for q in row.questions], "the two readings of the status disagree"
 
 
+@pytest.mark.starts_process
 def test_a_tickets_artefacts_are_read_from_its_show_directory(demo_view: board.View) -> None:
     """Every file in it as a link, and the one that runs on a button that copies the command
     running it from the repo root. Nothing in the ticket declares either: the directory is read."""
@@ -1418,6 +1445,7 @@ def test_the_page_folds_the_comments_away_as_history() -> None:
     )
 
 
+@pytest.mark.starts_process
 def test_the_acceptance_criteria_read_as_a_checklist(demo_view: board.View) -> None:
     """Pins the format of the criteria, which the page's style reads a criterion as met or not by:
     the build in review met one criterion on its branch and left the other, and neither reads as a
@@ -1486,6 +1514,7 @@ def test_a_ticket_that_says_less_gets_fewer_blocks(held: Project) -> None:
     assert "[x] 3 rows skipped" in written, "the ticket's own words, as it wrote them"
 
 
+@pytest.mark.starts_process
 def test_the_watcher_notices_an_artefact_landing_in_a_show_directory(repo: Path, tracker: Path) -> None:
     """A session writing a show moves no file under the tracker, and the artefacts are what an
     opened ticket would otherwise never show. A file made executable is a button appearing on the
@@ -1500,6 +1529,7 @@ def test_the_watcher_notices_an_artefact_landing_in_a_show_directory(repo: Path,
     assert tracker_snapshot(tracker, repo) != written
 
 
+@pytest.mark.starts_process
 def test_a_qualified_tag_on_the_board_links_to_what_it_names_or_is_struck_where_that_is_gone(
     repo: Path, tracker: Path, tmp_path: Path,
 ) -> None:
@@ -1615,6 +1645,7 @@ def rows_read(root: Path, repo: Path, out: Path) -> dict[str, board.Row]:
     return board.view(board.read(root, repo, out).tickets).rows
 
 
+@pytest.mark.starts_process
 def test_a_tickets_sessions_come_from_the_trailers_on_every_branch(worked: tuple[Path, Path]) -> None:
     """The one that worked on the ticket branch is listed beside the one that worked on master: a
     build's commits are on its own branch until the merge. The worker on another host is not, a
@@ -1629,10 +1660,12 @@ def test_a_tickets_sessions_come_from_the_trailers_on_every_branch(worked: tuple
     assert ticket_sessions(root / "view-list.md", repo) == [], "no trailer says which session committed it"
 
 
+@pytest.mark.starts_process
 def test_a_ticket_in_no_checkout_lists_no_session(worked: tuple[Path, Path], tmp_path: Path) -> None:
     assert ticket_sessions(tmp_path / "map-columns.md", worked[1]) == []
 
 
+@pytest.mark.starts_process
 def test_a_session_shows_the_name_it_was_given_over_the_one_it_was_written(worked: tuple[Path, Path]) -> None:
     """The title is the session's `/rename` name where it has one, else Claude Code's own, else the
     id, which is all a session has before its first title is written."""
@@ -1641,6 +1674,7 @@ def test_a_session_shows_the_name_it_was_given_over_the_one_it_was_written(worke
     assert titles == {HERE: "Ledger imports", NAMED: "Mapping the Sparkasse export", NEW: NEW}
 
 
+@pytest.mark.starts_process
 def test_an_opened_ticket_lists_its_sessions_with_the_command_that_resumes_each(worked: tuple[Path, Path], tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """What the user reads to recognise the session they want, and clicks to close their tmux panes:
     the title, the days it committed on the ticket, and the command that picks it up again. The one
@@ -1664,6 +1698,7 @@ def pages_in(row: board.Row) -> list[tuple[str, str]]:
     return [(s.title, s.page) for s in sessions_in(row) if s.page]
 
 
+@pytest.mark.starts_process
 def test_a_session_with_a_page_carries_it_and_one_without_carries_none(worked: tuple[Path, Path]) -> None:
     """board-links-session-pages, at the board's loader: the page is the one the session-page
     renderer writes under the directory the session ran in. The session sharing that directory
@@ -1673,6 +1708,7 @@ def test_a_session_with_a_page_carries_it_and_one_without_carries_none(worked: t
     assert pages == {HERE: repo / "agent" / "sessions" / HERE / "index.html", NAMED: None, NEW: None}
 
 
+@pytest.mark.starts_process
 def test_a_session_carries_the_page_its_account_keeps_over_one_an_earlier_mx_left_in_the_agent_repo(
     worked: tuple[Path, Path],
 ) -> None:
@@ -1686,6 +1722,7 @@ def test_a_session_carries_the_page_its_account_keeps_over_one_an_earlier_mx_lef
     assert pages == {HERE: kept, NAMED: None, NEW: None}
 
 
+@pytest.mark.starts_process
 def test_a_session_whose_worktree_is_gone_carries_the_page_its_ticket_s_project_keeps(worked: tuple[Path, Path]) -> None:
     """The page outlives the worktree dispatch removed: it sits in the agent repo of the project
     the ticket is in, which the session's gone directory no longer names."""
@@ -1695,6 +1732,7 @@ def test_a_session_whose_worktree_is_gone_carries_the_page_its_ticket_s_project_
     assert named.page == repo / "agent" / "sessions" / NAMED / "index.html"
 
 
+@pytest.mark.starts_process
 def test_a_session_that_moved_project_carries_the_page_it_wrote_in_the_later_one(worked: tuple[Path, Path]) -> None:
     """The page is written in the agent repo of the project the session was in when its turn
     ended: one that started in the repo and went on in another project has its page there, and its
@@ -1710,6 +1748,7 @@ def test_a_session_that_moved_project_carries_the_page_it_wrote_in_the_later_one
     assert moved.resume == f"cd '{repo}' && claude --resume {NEW}"
 
 
+@pytest.mark.starts_process
 def test_a_session_in_a_worktree_carries_the_page_its_project_keeps_in_the_main_checkout(worked: tuple[Path, Path]) -> None:
     """A linked worktree of the code repo holds no `agent/`: the page of a session that went on in
     one is in the main checkout's, where the Stop hook writes it (session-stop-hook)."""
@@ -1724,6 +1763,7 @@ def test_a_session_in_a_worktree_carries_the_page_its_project_keeps_in_the_main_
     assert not (worktree / "agent" / "sessions").exists()
 
 
+@pytest.mark.starts_process
 def test_an_opened_ticket_links_the_page_of_each_session_that_has_one(worked: tuple[Path, Path], path_with: Callable[..., Path]) -> None:
     """A session with no page shows no link, and its resume button is there all the same."""
     root, repo = worked
@@ -1742,6 +1782,7 @@ def test_the_page_opens_a_session_page_in_a_tab_of_its_own_and_says_so() -> None
     assert f'<a class="spage" href="sessions/abc/index.html" target="_blank" data-tip="{html.escape(board_page.PAGE_TIP)}">page</a><span class="copier resume"' in written
 
 
+@pytest.mark.starts_process
 def test_a_session_page_in_another_projects_agent_repo_is_not_linked(worked: tuple[Path, Path], path_with: Callable[..., Path]) -> None:
     """The board is served from its own agent repo, so no link it writes reaches a page kept in
     another project's: the session is listed with its resume button and no page link."""
@@ -1758,6 +1799,7 @@ def test_a_session_page_in_another_projects_agent_repo_is_not_linked(worked: tup
     assert len(sessions_in(row)) == 3
 
 
+@pytest.mark.starts_process
 def test_a_session_that_commits_between_two_renders_is_on_the_second(worked: tuple[Path, Path], tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """The board reads the log again on every render: a session working while the board watches is
     on the ticket by the next one."""
@@ -1769,6 +1811,7 @@ def test_a_session_that_commits_between_two_renders_is_on_the_second(worked: tup
     assert [s.title for s in sessions_in(rows_read(root, repo, out)["view-list"])] == ["Ledger imports"]
 
 
+@pytest.mark.starts_process
 def test_a_transcript_written_between_two_renders_is_read_by_the_second(worked: tuple[Path, Path], tmp_path: Path) -> None:
     """The board lists the transcripts again on every render: a session that reaches this machine
     while the board watches is resumable from the next one."""
@@ -1781,6 +1824,7 @@ def test_a_transcript_written_between_two_renders_is_read_by_the_second(worked: 
     assert "Back on this machine" in [s.title for s in sessions_in(rows_read(root, repo, out)["map-columns"])]
 
 
+@pytest.mark.starts_process
 def test_a_render_asks_git_each_question_once_however_many_tickets_ask_it(
     worked: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1802,6 +1846,7 @@ def test_a_render_asks_git_each_question_once_however_many_tickets_ask_it(
     assert [call for call in set(asked) if asked.count(call) > 1] == []
 
 
+@pytest.mark.starts_process
 def test_the_button_that_resumes_a_session_shows_the_command_it_copies(worked: tuple[Path, Path], tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """The spec's reviewed Property, at the button this slice adds: what it says on hover is what
     the click puts on the clipboard, and its note names the session the way the reader knows it."""
@@ -1816,6 +1861,7 @@ def test_the_button_that_resumes_a_session_shows_the_command_it_copies(worked: t
         assert s.title in s.resume.note, f"the note says {s.resume.note!r} of a session the reader knows as {s.title!r}"
 
 
+@pytest.mark.starts_process
 def test_a_resume_command_longer_than_a_button_shows_is_cut_where_every_other_one_is(worked: tuple[Path, Path], tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """A working directory nested deep enough to run past what a button shows: the words are cut
     with an ellipsis, as a question's are, rather than spilling into the row."""
@@ -1829,6 +1875,7 @@ def test_a_resume_command_longer_than_a_button_shows_is_cut_where_every_other_on
     assert shown.endswith("\u2026") and text.startswith(shown[:-1])
 
 
+@pytest.mark.starts_process
 def test_the_demo_trackers_ticket_lists_the_sessions_this_machine_can_resume(transcribed: Demo, demo_view: board.View) -> None:
     """The fixture's build in review: four sessions on its commits, the two with a transcript here
     listed with their titles, the worker on another host left out. The second ran in a worktree
@@ -1843,6 +1890,7 @@ def test_the_demo_trackers_ticket_lists_the_sessions_this_machine_can_resume(tra
     assert [title for title, _ in pages_in(row)] == ["Grilling the CSV import"], "only the grilling needed a page"
 
 
+@pytest.mark.starts_process
 def test_the_demo_tracker_script_builds_a_tracker_and_prints_its_root(tmp_path: Path) -> None:
     """How a person gets the demo to look at (the script's docstring): `demo_tracker.py <dest>`
     builds it and prints the tracker root, which the board is pointed at."""
@@ -1894,6 +1942,7 @@ def moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     return root, at
 
 
+@pytest.mark.starts_process
 def test_a_ticket_that_moved_lists_the_sessions_from_under_its_old_path(moved: tuple[Path, Path]) -> None:
     """A moved ticket is one ticket: git records the move, so the session that filed it is listed on
     it wherever it now sits, and a chain of two moves carries both earlier paths. A carried session
@@ -1942,6 +1991,7 @@ def test_a_ticket_moved_onto_a_path_another_left_carries_its_own_sessions_alone(
     assert after["split-rows.md"] == [LATER], "the sessions that worked on the ticket that was at this path until the grilling moved it"
 
 
+@pytest.mark.starts_process
 def test_the_sessions_of_every_ticket_come_from_one_pass_over_the_repo(
     moved: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2056,6 +2106,7 @@ def queries(record: Path) -> list[str]:
     return [r for r in runs(record) if "graphql" in r]
 
 
+@pytest.mark.starts_process
 def test_a_reference_wears_the_state_github_gives_it_and_says_it_in_words(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2087,6 +2138,7 @@ def test_the_query_asks_for_the_two_states_under_names_of_their_own() -> None:
     assert not re.findall(r"(?<!: )\bstate\b", asked), f"{asked}: a state asked for under its own name merges the two enums"
 
 
+@pytest.mark.starts_process
 def test_a_reference_written_in_another_case_wears_its_state_all_the_same(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2097,6 +2149,7 @@ def test_a_reference_written_in_another_case_wears_its_state_all_the_same(
     assert gh_marks(asked_github(referenced, tmp_path / "board.html"))["ACME/Backend#4"][0] == "pr-merged"
 
 
+@pytest.mark.starts_process
 def test_one_query_per_render_resolves_every_reference_in_every_repository(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2109,6 +2162,7 @@ def test_one_query_per_render_resolves_every_reference_in_every_repository(
     assert asked.count("issueOrPullRequest") == len(STATED), "one field per reference, whichever of the two it is"
 
 
+@pytest.mark.starts_process
 def test_an_answer_carrying_data_is_read_though_gh_calls_the_request_failed(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2125,6 +2179,7 @@ def test_an_answer_carrying_data_is_read_though_gh_calls_the_request_failed(
     assert "github" not in sources(reading)
 
 
+@pytest.mark.starts_process
 def test_the_page_says_why_github_did_not_answer_in_ghs_own_words(
     lamp: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2137,6 +2192,7 @@ def test_the_page_says_why_github_did_not_answer_in_ghs_own_words(
     assert gh_marks(reading)["acme/backend#317"] == ("unknown", board.UNKNOWN_REF)
 
 
+@pytest.mark.starts_process
 def test_a_reference_filed_after_the_last_query_is_asked_about_at_once(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2151,6 +2207,7 @@ def test_a_reference_filed_after_the_last_query_is_asked_about_at_once(
     assert queries(record)[1].count("issueOrPullRequest") == len(STATED) + 1
 
 
+@pytest.mark.starts_process
 def test_an_answer_older_than_its_lifetime_is_asked_again(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2164,6 +2221,7 @@ def test_an_answer_older_than_its_lifetime_is_asked_again(
     assert len(queries(record)) == 2
 
 
+@pytest.mark.starts_process
 def test_a_cached_answer_dresses_the_links_the_render_it_served_did_not_ask_about(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2179,6 +2237,7 @@ def test_a_cached_answer_dresses_the_links_the_render_it_served_did_not_ask_abou
     assert "github" not in sources(served)
 
 
+@pytest.mark.starts_process
 def test_a_tracker_that_changed_without_its_references_changing_asks_nothing(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2206,6 +2265,7 @@ def test_a_tracker_naming_no_pull_request_or_issue_asks_nothing_and_says_nothing
     assert gh_marks(reading) == {}
 
 
+@pytest.mark.starts_process
 def test_a_cache_this_version_cannot_read_is_asked_past(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2220,6 +2280,7 @@ def test_a_cache_this_version_cannot_read_is_asked_past(
     assert gh_marks(reading)["acme/backend#4"][0] == "pr-merged"
 
 
+@pytest.mark.starts_process
 def test_a_gh_that_never_answers_leaves_the_render_to_go_on_without_it(
     lamp: Project, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2291,6 +2352,7 @@ def test_the_fallback_orders_the_next_picks_by_priority_then_what_they_unlock_th
     assert picks[0][1] == "now · accepting it unblocks two · 1 h of yours"
 
 
+@pytest.mark.starts_process
 def test_the_briefing_the_cache_holds_is_what_the_board_shows_with_the_time_it_was_written(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2309,6 +2371,7 @@ def test_the_briefing_the_cache_holds_is_what_the_board_shows_with_the_time_it_w
         "the hover words do not carry both windows"
 
 
+@pytest.mark.starts_process
 def test_a_watched_board_re_renders_on_a_briefing_the_session_rewrote(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2329,6 +2392,7 @@ def test_a_watched_board_re_renders_on_a_briefing_the_session_rewrote(
     assert "Two builds wait on your ruling." in out.read_text()
 
 
+@pytest.mark.starts_process
 def test_a_watched_board_re_renders_on_a_change_under_the_tracker_and_tells_the_session_of_a_status(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2391,6 +2455,7 @@ def status_moved(
     return session.changed_at != told
 
 
+@pytest.mark.starts_process
 def test_a_briefing_the_session_wrote_does_not_disarm_githubs_clock(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2422,6 +2487,7 @@ def test_a_briefing_the_session_wrote_does_not_disarm_githubs_clock(
     assert out.stat().st_mtime_ns == rendered, "and having had that render, the same answer asks for no other"
 
 
+@pytest.mark.starts_process
 def test_a_run_of_the_model_that_answers_nothing_reaches_the_open_tab(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2446,6 +2512,7 @@ def test_a_run_of_the_model_that_answers_nothing_reaches_the_open_tab(
     assert out.read_text().count("it answered nothing") == 1, "the page does not say the run answered nothing, once"
 
 
+@pytest.mark.starts_process
 def test_a_quiet_pass_of_the_watcher_makes_no_model_call(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2480,6 +2547,7 @@ def test_githubs_answer_arms_the_watchers_clock_once_per_answer() -> None:
     assert not run_out(None, None), "and a board that has asked nothing has no clock to run out"
 
 
+@pytest.mark.starts_process
 def test_the_watcher_runs_the_model_once_a_cadence_and_keeps_what_it_was_told_until_it_answers(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2533,6 +2601,7 @@ def test_the_watcher_runs_the_model_once_a_cadence_and_keeps_what_it_was_told_un
     assert sources(board.read(tracker, repo, out)).count("model") == 1
 
 
+@pytest.mark.starts_process
 def test_the_watcher_starts_no_model_run_while_one_is_in_flight_or_while_the_tracker_is_still_moving(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2573,6 +2642,7 @@ def polled(out: Path) -> dict[str, object]:
     return {name: json.loads(value) for name, value in re.findall(r"^window\.__board(\w+) = (.*);$", said, re.M)}
 
 
+@pytest.mark.starts_process
 def test_failing_passes_say_each_error_once_and_mark_the_open_board_stale_until_one_succeeds(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -2615,6 +2685,7 @@ def test_failing_passes_say_each_error_once_and_mark_the_open_board_stale_until_
     assert polled(out)["Stale"] is None
 
 
+@pytest.mark.starts_process
 def test_a_failing_pass_with_no_page_to_mark_stale_leaves_the_watcher_running(repo: Path, tracker: Path, tmp_path: Path) -> None:
     """`restamp`: no page drawn yet, so no tab to tell; the pass fails as any failing pass does, and
     the watcher goes on to the next one."""
@@ -2632,6 +2703,7 @@ def test_the_watcher_watches_every_module_it_loaded() -> None:
     assert {"board.py", "tracker.py", "briefing.py", "github.py"} <= {path.name for path, _, _ in board.CODE}
 
 
+@pytest.mark.starts_process
 def test_new_code_is_tried_through_its_shebang_and_answers_with_the_last_line_it_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`starts`: None where the script on disk starts, else the last line it said, so the watcher
     hands itself on only to code that starts."""
@@ -2649,6 +2721,7 @@ class Stopped(Exception):
     """Raised by a check's own sleep to end a watcher's loop."""
 
 
+@pytest.mark.starts_process
 def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_within_a_pass_once_it_starts(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -2692,6 +2765,7 @@ def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_with
     assert board.watch(watching, tracker, repo, out).seen.snapshot, "handed on without the pass it was in"
 
 
+@pytest.mark.starts_process
 def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watcher_hands_on(
     repo: Path, tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_with: Callable[..., Path],
 ) -> None:
@@ -2713,6 +2787,7 @@ def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watc
     assert tried == ["FIELDS = ('status',)\n", "FIELDS = ('status', 'repos')\n"]
 
 
+@pytest.mark.starts_process
 def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing_schedule(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
     listening: str,
@@ -2746,6 +2821,7 @@ def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing
     assert out.stat().st_mtime_ns != rendered, "the new code's first pass did not draw the page"
 
 
+@pytest.mark.starts_process
 def test_a_hand_over_the_new_code_cannot_read_keeps_the_tabs_address(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2758,6 +2834,7 @@ def test_a_hand_over_the_new_code_cannot_read_keeps_the_tabs_address(
     assert not held.exists()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
@@ -2806,6 +2883,7 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     assert "Traceback" not in log, log
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_started(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
@@ -2917,6 +2995,7 @@ def launched(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen]:
     return started
 
 
+@pytest.mark.starts_process
 def test_a_cache_file_the_board_cannot_read_leaves_it_the_boards_own_count(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2929,6 +3008,7 @@ def test_a_cache_file_the_board_cannot_read_leaves_it_the_boards_own_count(
     assert board.briefed(reading.briefing, board.view(reading.tickets)).text.startswith("One build to rule on waits on you.")
 
 
+@pytest.mark.starts_process
 def test_the_briefing_session_is_given_every_ticket_the_board_shows_and_the_file_to_read_it_in(demo: Demo) -> None:
     """What a fresh session starts from: the tracker as the board computes it, which is every row's
     marks, its brief, its open questions and the file the rest of it is in."""
@@ -2957,6 +3037,7 @@ def test_the_briefing_session_is_given_every_ticket_the_board_shows_and_the_file
     assert "## alone\nexport-to-xlsx \u00b7 blocked \u00b7 build \u00b7 p4 later \u00b7 20 min \u00b7 Export to Excel \u00b7 " in state
 
 
+@pytest.mark.starts_process
 def test_a_tracker_change_reaches_the_session_as_the_files_that_moved(tracker: Path) -> None:
     """What a ping tells the session."""
     code = tracker.parent.parent
@@ -2996,6 +3077,7 @@ NEEDS_ME = {
 }
 
 
+@pytest.mark.starts_process
 def test_the_needs_me_group_holds_exactly_the_tickets_that_wait_on_the_user(demo_view: board.View) -> None:
     """Who waits on the user, at the seam the ticket's Testing seams name: a fixture tracker on disk
     in, groups out. map-columns carries its questions in the tracker's own copy, where the import
@@ -3011,6 +3093,7 @@ def test_the_needs_me_group_holds_exactly_the_tickets_that_wait_on_the_user(demo
 # its children under it.
 
 
+@pytest.mark.starts_process
 def test_a_leaf_merged_into_a_parent_still_being_built_waits_in_its_tree_not_on_the_user(demo_view: board.View) -> None:
     """duplicate-rule is in review, merged into the branch of csv-import, which is still claimed."""
     seen = demo_view
@@ -3023,6 +3106,7 @@ def test_a_leaf_merged_into_a_parent_still_being_built_waits_in_its_tree_not_on_
     assert mark(parent, "kin").shows == "1 child ticket"
 
 
+@pytest.mark.starts_process
 def test_a_parent_at_its_close_out_is_one_needs_me_row_with_its_children_folded_under_it(demo: Demo, demo_view: board.View) -> None:
     """month-close is in review with carry-balances and lock-period. The group counts the parent
     as one row, and the parent's row asks carry-balances' question, which the button copying the
@@ -3117,6 +3201,7 @@ def test_a_sibling_merged_into_the_parents_branch_blocks_nothing(lamp: Project) 
     )
 
 
+@pytest.mark.starts_process
 def test_every_session_listed_on_a_ticket_has_a_transcript_on_this_machine(transcribed: Demo) -> None:
     demo = transcribed
     path = demo.root / "map-columns.md"
@@ -3127,6 +3212,7 @@ def test_every_session_listed_on_a_ticket_has_a_transcript_on_this_machine(trans
     assert [s.cwd for s in listed] == [demo.sessions[s.id]["cwd"] for s in listed]
 
 
+@pytest.mark.starts_process
 def test_the_board_renders_without_any_optional_source_and_says_each_absence_once(
     worked: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_with: Callable[..., Path],
 ) -> None:
@@ -3185,6 +3271,7 @@ def test_what_a_ticket_unblocks_is_counted_once_per_ticket_that_waits_on_it(held
     assert parts and len(parts["edges"]) == 3, "and the graph drew edges the count does not agree with"
 
 
+@pytest.mark.starts_process
 def test_a_render_writes_nothing_beside_the_board_that_says_anything_about_a_ticket(
     demo: Demo, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:

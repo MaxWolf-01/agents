@@ -177,6 +177,7 @@ def eventually(check: Callable[[], bool], seconds: float = 30) -> bool:
 # ── whole runs ───────────────────────────────────────────────────────────────
 
 
+@pytest.mark.starts_process
 def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stays_staged(tmp_path: Path, stub: Path, repo: Path) -> None:
     """A first run from a session's ticket worktree, whose agent/ is a worktree of the agent repo: the
     report lands in the agent repo's main checkout."""
@@ -216,6 +217,7 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
             "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0", "GIT_OPTIONAL_LOCKS=0"} <= set(env)
 
 
+@pytest.mark.starts_process
 def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_names_and_the_hypervisor_is_told(
         tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A run after four others: its period starts where the last one's ended, its stages after
@@ -269,6 +271,7 @@ def code(tmp_path: Path) -> Path:
     return tmp_path / ".dotfiles"
 
 
+@pytest.mark.starts_process
 def test_a_repo_retro_reads_every_repo_its_tracker_plans_and_keeps_one_report(tmp_path: Path, stub: Path, code: Path) -> None:
     """Its first run, given no --since, and due by the merge quartz took."""
     projects, agent, quartz, jarvis = tmp_path / ".claude/projects", code / "agent", tmp_path / "quartz", tmp_path / "jarvis"
@@ -304,6 +307,7 @@ def test_a_repo_retro_reads_every_repo_its_tracker_plans_and_keeps_one_report(tm
     assert not (quartz / "agent").exists()
 
 
+@pytest.mark.starts_process
 def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a_file(
         tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STUB_FAILS_AT", "follow up")
@@ -329,6 +333,7 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
         resume()
 
 
+@pytest.mark.starts_process
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc, and the parent-death signal is Linux's")
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL], ids=["stopped", "killed"])
 def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
@@ -362,6 +367,7 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
         assert last_logged(tmp_path).startswith("stopped: SIGTERM during read-fresh, which ended with it")
 
 
+@pytest.mark.starts_process
 def test_a_stage_that_outlives_its_grace_after_term_is_killed() -> None:
     """A stopped run ends its stage before it exits, also a stage that ignores TERM."""
     process = subprocess.Popen(["bash", "-c", "trap '' TERM; echo ready; exec sleep 60"], stdout=subprocess.PIPE, text=True)
@@ -387,6 +393,7 @@ def land(tmp_path: Path, repo: Path, report: str = "", asked: str = "[]", base: 
     return run
 
 
+@pytest.mark.starts_process
 def test_each_qualified_tag_on_the_committed_page_links_to_what_it_names_or_is_struck_where_that_is_gone(
         tmp_path: Path, stub: Path, repo: Path) -> None:
     """`tags-linked-on-board-and-review-pages`, for the retro's page: a ticket's question it cites is
@@ -411,6 +418,7 @@ def test_a_run_from_the_agents_repo_finds_the_hypervisor_beside_it_with_nothing_
     assert retro_run.shutil.which(retro_run.HV) == str(Path(__file__).resolve().parents[3] / "hypervisor/hv")
 
 
+@pytest.mark.starts_process
 def test_a_hypervisor_that_cannot_be_told_leaves_the_ticket_filed_and_the_run_log_says_so(tmp_path: Path, stub: Path, repo: Path) -> None:
     agent = repo / "agent"
     reported(agent)
@@ -425,6 +433,7 @@ def test_a_hypervisor_that_cannot_be_told_leaves_the_ticket_filed_and_the_run_lo
     assert last_logged(tmp_path) == "the hypervisor was not told of parallel-suite (F1, C1): no hv on PATH"
 
 
+@pytest.mark.starts_process
 def test_a_take_up_the_tracker_refuses_leaves_the_report_uncommitted_and_its_resume_files_the_rest_once(
         tmp_path: Path, stub: Path, repo: Path) -> None:
     agent = repo / "agent"
@@ -448,6 +457,7 @@ def test_a_take_up_the_tracker_refuses_leaves_the_report_uncommitted_and_its_res
                                                              "file parallel-suite: max took up the retro's F1 in C1"]
 
 
+@pytest.mark.starts_process
 def test_a_commit_that_fails_leaves_the_agent_repo_as_it_was_and_max_s_comments_unstaged(tmp_path: Path, stub: Path, repo: Path) -> None:
     agent = repo / "agent"
     (agent / "retro/report.html.state.json").write_text('{"comments": []}')
@@ -465,6 +475,7 @@ def test_a_commit_that_fails_leaves_the_agent_repo_as_it_was_and_max_s_comments_
     assert (agent / "retro/report.html.state.json").read_text() == '{"comments": []}'
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("report", ["a first report", "a later report"])
 def test_a_commit_another_git_process_holds_the_index_for_leaves_the_agent_repo_as_it_was(
         tmp_path: Path, stub: Path, repo: Path, report: str) -> None:
@@ -487,6 +498,7 @@ def test_a_commit_another_git_process_holds_the_index_for_leaves_the_agent_repo_
     assert len(said) == 2 and "index.lock" in said[1] and said[1].endswith(f"; the report stays in {run}\n")
 
 
+@pytest.mark.starts_process
 def test_a_commit_git_cannot_make_logs_the_command_and_what_git_printed_and_the_report_stays(tmp_path: Path, stub: Path, repo: Path) -> None:
     agent = repo / "agent"
     (agent / ".git/index").write_text("corrupt")
@@ -499,6 +511,7 @@ def test_a_commit_git_cannot_make_logs_the_command_and_what_git_printed_and_the_
     assert "index" in logged and logged.endswith(f"; the report stays in {tmp_path / 'data/agents/runs' / dirname(FIRST + WEEK)}\n")
 
 
+@pytest.mark.starts_process
 def test_mid_rebase_or_merge_nothing_is_committed_and_the_run_log_says_why(tmp_path: Path, stub: Path, repo: Path) -> None:
     """Each stopped by git on a conflict of its own."""
     agent, held = repo / "agent", InMemory()
@@ -516,6 +529,7 @@ def test_mid_rebase_or_merge_nothing_is_committed_and_the_run_log_says_why(tmp_p
         git(agent, operation, "--abort")
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("verdict", ["committed while the run ran", "staged"])
 def test_a_verdict_written_into_the_report_is_never_overwritten(tmp_path: Path, stub: Path, repo: Path, verdict: str) -> None:
     agent = repo / "agent"
@@ -534,6 +548,7 @@ def test_a_verdict_written_into_the_report_is_never_overwritten(tmp_path: Path, 
 # ── a run that does not start ────────────────────────────────────────────────
 
 
+@pytest.mark.starts_process
 def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_tracker_plans_and_its_runs_hold_it(
         tmp_path: Path, stub: Path, code: Path) -> None:
     def gated(needed: int) -> str:
@@ -549,6 +564,7 @@ def test_a_gated_repo_retro_counts_the_merges_into_the_trunk_of_every_repo_its_t
     assert ran(stub) == []
 
 
+@pytest.mark.starts_process
 def test_a_gated_workflow_retro_counts_the_merges_into_the_agents_repos_trunk_alone(tmp_path: Path, stub: Path, repo: Path) -> None:
     """The repos `retro/repos` lists are read for their git; their code, and so their merges, are not."""
     dotfiles = InMemory()
@@ -560,6 +576,7 @@ def test_a_gated_workflow_retro_counts_the_merges_into_the_agents_repos_trunk_al
     assert skipped.value.code == retro_run.SKIPPED and last_logged(tmp_path).startswith("skipped: 0 of 1 merges into its trunks ")
 
 
+@pytest.mark.starts_process
 def test_a_run_that_fails_before_its_stages_says_why_as_its_last_line(tmp_path: Path, stub: Path, repo: Path) -> None:
     (repo / "agent/retro/repos").write_text(f"{repo}\n{tmp_path / 'moved-away'}\n")
 
@@ -571,6 +588,7 @@ def test_a_run_that_fails_before_its_stages_says_why_as_its_last_line(tmp_path: 
     assert ran(stub) == []
 
 
+@pytest.mark.starts_process
 def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_last_line(tmp_path: Path, stub: Path, repo: Path) -> None:
     """And it leaves its caller's signal handlers as it found them: a run in-process once left TERM
     ignored, and every process started after it unstoppable."""
@@ -585,6 +603,7 @@ def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_las
     assert {s: signal.getsignal(s) for s in retro_run.STOP} == found
 
 
+@pytest.mark.starts_process
 def test_a_repo_whose_agent_directory_is_no_repo_of_its_own_is_refused_with_the_reason(tmp_path: Path, stub: Path) -> None:
     code = InMemory().write(tmp_path / "quartz-knowledge-base")
     (code / "agent/tickets").mkdir(parents=True)
@@ -595,6 +614,7 @@ def test_a_repo_whose_agent_directory_is_no_repo_of_its_own_is_refused_with_the_
     assert ran(stub) == [] and not (code / "agent/retro").exists()
 
 
+@pytest.mark.starts_process
 def test_nothing_a_run_writes_lands_in_a_git_repository(tmp_path: Path, stub: Path, repo: Path) -> None:
     scratch = InMemory().write(tmp_path / "scratch")
 
@@ -604,6 +624,7 @@ def test_nothing_a_run_writes_lands_in_a_git_repository(tmp_path: Path, stub: Pa
     assert sorted(p.name for p in scratch.iterdir()) == [".git"]
 
 
+@pytest.mark.starts_process
 def test_a_run_refused_before_its_stages_names_what_is_wrong_and_runs_none(tmp_path: Path, stub: Path, repo: Path) -> None:
     with pytest.raises(SystemExit, match="two seed files share a name"):
         retro_run.run_retro(repo, tmp_path / "data", [], SINCE, seed=[Path("/2026-09/REPORT.md"), Path("/2026-10/REPORT.md")], until=FIRST)

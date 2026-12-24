@@ -445,6 +445,7 @@ def test_a_report_with_no_committed_version_renders_with_no_changes_and_says_so_
     assert report_page.changes_text(first.text, []) == "No earlier committed version of the report differs from it.\n"
 
 
+@pytest.mark.starts_process
 def test_a_report_in_no_git_repo_renders_with_no_changes_and_says_so_as_text(tmp_path: Path, monkeypatch) -> None:
     """Outside git the report has no version, and an artefact's path starts at its directory's parent."""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
@@ -453,6 +454,7 @@ def test_a_report_in_no_git_repo_renders_with_no_changes_and_says_so_as_text(tmp
     assert report_page.versions(report) == [] and report_page.repo_root(report) == tmp_path
 
 
+@pytest.mark.starts_process
 def test_the_script_prints_what_changed_or_given_a_page_writes_it(agent: Path) -> None:
     """The page's own comments and artefacts are read from beside it and from the repo's root."""
     (agent / "retro/page.html.state.json").write_text('{"comments": [{"id": "C7", "entry": "F3", "text": "SAVED"}]}')
@@ -529,6 +531,7 @@ print(json.dumps(seen))
 """
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_and_reaches_everything_by_key(
         agent: Path) -> None:

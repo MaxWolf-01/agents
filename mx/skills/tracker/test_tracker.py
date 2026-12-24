@@ -430,6 +430,7 @@ def test_a_property_with_no_id_is_refused_at_its_line_since_nothing_could_cite_i
     assert f"{path}:{lamp.line_of(path, 'never flickers')}: " in said and "P<n>" in said, said
 
 
+@pytest.mark.starts_process
 def test_the_check_reads_the_staged_text_and_not_the_worktrees(tickets: Path, repo: Path) -> None:
     """What the commit hook has to hold: the commit is made of the index, so that is what is read."""
     path = ticket(tickets, "one-flow", priority=7)
@@ -443,6 +444,7 @@ def test_the_check_reads_the_staged_text_and_not_the_worktrees(tickets: Path, re
     assert "csv-import/map-columns.md:1: " in said.out and "flat" in said.out, "a ticket below the flat directory"
 
 
+@pytest.mark.starts_process
 def test_the_commit_hook_blocks_a_commit_that_stages_a_ticket_no_reader_can_read(tickets: Path, repo: Path) -> None:
     assert run(repo, "hook").code == 0
     hook = repo / ".git" / "hooks" / "pre-commit"
@@ -462,6 +464,7 @@ def test_the_commit_hook_blocks_a_commit_that_stages_a_ticket_no_reader_can_read
     assert f"{path}:{line_of(path, 'Again?')}: tag D1 is already taken" in said, said
 
 
+@pytest.mark.starts_process
 def test_the_commit_hook_says_so_when_there_is_no_tracker_on_path_rather_than_passing_in_silence(tickets: Path, repo: Path) -> None:
     run(repo, "hook")
     ticket(tickets, "one-flow", priority=7)
@@ -472,6 +475,7 @@ def test_the_commit_hook_says_so_when_there_is_no_tracker_on_path_rather_than_pa
     assert "no tracker on PATH" in said.stderr
 
 
+@pytest.mark.starts_process
 def test_a_pre_commit_hook_this_did_not_write_is_left_standing(repo: Path) -> None:
     hook = repo / ".git" / "hooks" / "pre-commit"
     hook.parent.mkdir()
@@ -484,6 +488,7 @@ def test_a_pre_commit_hook_this_did_not_write_is_left_standing(repo: Path) -> No
 
 # ---- the reads -------------------------------------------------------------
 
+@pytest.mark.starts_process
 def test_one_field_is_printed_for_a_shell_to_read(tickets: Path, repo: Path) -> None:
     ticket(tickets, "one-flow", status="claimed")
     assert run(repo, "get", "one-flow", "status") == Run(0, "claimed\n", "")
@@ -491,6 +496,7 @@ def test_one_field_is_printed_for_a_shell_to_read(tickets: Path, repo: Path) -> 
     assert said.code == 1 and "declares no `diff`" in said.err and said.out == "", said.said
 
 
+@pytest.mark.starts_process
 def test_a_tickets_context_is_printed_for_a_worker_to_read(tickets: Path, repo: Path) -> None:
     ticket(tickets, "lamp-ui")
     ticket(tickets, "one-flow", parent="lamp-ui")
@@ -565,6 +571,7 @@ Addressed: C1, C4
     assert [s["heading"] for s in read["sections"]] == ["Brief", "Properties", "Acceptance criteria", "Questions", "Comments"]
 
 
+@pytest.mark.starts_process
 def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, repo: Path) -> None:
     """How a review page reads a build's assumptions: the ticket's own branch has them, the
     checkout does not. A path names a file, and the file names a tracker: the ancestry is read from
@@ -582,6 +589,7 @@ def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, re
     assert missing.code == 1 and "nowhere.md" in missing.err and missing.out == "", missing.said
 
 
+@pytest.mark.starts_process
 def test_a_ticket_the_rules_refuse_is_refused_by_every_read_and_not_just_the_check(tickets: Path, repo: Path) -> None:
     path = ticket(tickets, "one-flow", "## Comments\n\n- A1 no anchor here.\n")
     for read in (("data",), ("data", "one-flow"), ("data", str(path)), ("context", "one-flow"), ("frontier",)):
@@ -601,6 +609,7 @@ def test_filing_writes_the_frontmatter_and_the_skeleton_and_leaves_the_body_to_t
     assert "is already a ticket" in refused(tr.refuse_slug, "one-flow", lamp.tracker), "a slug names one ticket"
 
 
+@pytest.mark.starts_process
 def test_a_ticket_filed_whole_from_the_command_line_reads_back_what_it_was_given(tickets: Path, repo: Path) -> None:
     """A script files a ticket whole, its brief and its criteria included, in the one commit that files it."""
     ticket(tickets, "one-flow")
@@ -664,6 +673,7 @@ def test_a_parent_ticket_is_done_once_every_child_ticket_is(lamp: Project) -> No
     assert lamp.set("one-flow", "status=done") == ""
 
 
+@pytest.mark.starts_process
 def test_a_write_the_rules_refuse_leaves_the_file_as_it_was(tickets: Path, repo: Path) -> None:
     path = ticket(tickets, "one-flow")
     before = path.read_text()
@@ -927,6 +937,7 @@ def test_a_report_whose_tags_its_ticket_already_holds_is_taken_at_the_commit(lam
     assert [q["tag"] for q in lamp.data("warm-preset")["questions"]] == ["D3", "D5"]
 
 
+@pytest.mark.starts_process
 def test_the_commit_hook_refuses_a_workers_report_the_import_would_and_commits_one_it_takes(split: Path) -> None:
     """Both acceptance criteria of `report-checked-before-commit`, through git: the worker's own
     commit, in the agent worktree it holds on `ticket/<slug>`, under the hook the agent repo has."""
@@ -1092,6 +1103,7 @@ PLUGIN = Path(tr.__file__).parents[2]
 OWNS_THE_PARSER = ("skills/tracker/tracker.py", "skills/tracker/test_tracker.py")
 
 
+@pytest.mark.starts_process
 def test_p2_no_script_under_the_plugin_parses_a_ticket_file_itself(repo: Path) -> None:
     """`ticket-file-contract#P2`'s other half, at the only seam it has: the source. Every machine-read
     construct has one parser, so a script that touches a ticket carries no frontmatter, heading,
@@ -1207,6 +1219,7 @@ def test_p4_a_close_out_reviews_context_carries_every_other_child_of_its_parent(
     assert "`needs-user` is true or false" in refused(tr.context_of, "lamp-ui-review", lamp.tracker)
 
 
+@pytest.mark.starts_process
 def test_p6_retiring_loses_nothing_git_history_or_the_logs_does_not_keep(
     tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1455,6 +1468,7 @@ def test_p3_a_leaf_builds_on_an_unruled_sibling_only_once_it_is_merged(tree: lis
     assert {line.split()[0] for line in ready.splitlines()} == startable(tree), tree
 
 
+@pytest.mark.starts_process
 def test_p3_at_the_command_line_a_leaf_builds_on_a_sibling_merged_in_review(tickets: Path, repo: Path) -> None:
     tree = [Leaf("one-flow-0", "review", True), Leaf("one-flow-1", "review", False),
             Leaf("one-flow-2", "open", False, ("one-flow-0",)), Leaf("one-flow-3", "open", False, ("one-flow-1",))]
@@ -1475,6 +1489,7 @@ def test_a_round_is_read_off_a_detached_checkout_and_refused_on_a_branch_with_no
     assert f"the branch {lamp.root} has out has no commit yet" in refused(lamp.land, "one-flow-0")
 
 
+@pytest.mark.starts_process
 def test_a_tracker_beside_code_that_is_in_no_git_repo_lists_its_frontier(tmp_path: Path) -> None:
     tickets = initialised(tmp_path / "agent") / "tickets"
     tickets.mkdir()
@@ -1561,6 +1576,7 @@ def test_an_edge_reads_a_retired_ticket_only_where_it_was_done_and_only_as_a_blo
     assert "`parent: map-columns` names no ticket" in said
 
 
+@pytest.mark.starts_process
 def test_a_finished_tree_never_committed_leaves_with_no_commit(tickets: Path, repo: Path) -> None:
     """Its files are in no commit, so their removal is none either, and whatever else is staged stays staged."""
     ticket(tickets, "one-flow")
@@ -1597,6 +1613,7 @@ def test_a_retire_names_up_to_three_trees_in_its_subject_and_counts_more() -> No
         "-m", "retire 4 finished trees", "-m", "csv-import\nmap-columns\none-flow\nsaved-views"]
 
 
+@pytest.mark.starts_process
 def test_dropping_takes_a_ticket_nothing_shipped_out_and_leaves_no_edge_onto_it(tickets: Path, repo: Path) -> None:
     """The reject ruling: the file goes, git history keeps it and the reason the commit gives, and
     the tickets that stay are left with no reference that names no ticket."""
@@ -1646,6 +1663,7 @@ def test_dropping_is_refused_while_a_ticket_that_stays_names_it(lamp: Project) -
     assert f"{citing}:{lamp.line_of(citing, 'one-flow#P1')}: one-flow#P1" in said
 
 
+@pytest.mark.starts_process
 def test_dropping_a_ticket_with_changes_no_commit_holds_is_refused(tickets: Path, repo: Path) -> None:
     path = ticket(tickets, "one-flow")
     git(repo, "add", "-A")
@@ -1656,6 +1674,7 @@ def test_dropping_a_ticket_with_changes_no_commit_holds_is_refused(tickets: Path
     assert path.exists()
 
 
+@pytest.mark.starts_process
 def test_retiring_a_file_with_changes_no_commit_holds_is_refused_before_anything_moves(tickets: Path, repo: Path) -> None:
     path = ticket(tickets, "one-flow", status="done")
     git(repo, "add", "-A")
@@ -1666,6 +1685,7 @@ def test_retiring_a_file_with_changes_no_commit_holds_is_refused_before_anything
     assert path.exists()
 
 
+@pytest.mark.starts_process
 def test_a_write_in_a_project_that_is_no_git_checkout_is_refused_by_name(tmp_path: Path) -> None:
     """Every write is committed, so a project before its `git init` has nowhere to commit one; typed
     from a directory under the project, as an agent types it."""
@@ -1676,6 +1696,7 @@ def test_a_write_in_a_project_that_is_no_git_checkout_is_refused_by_name(tmp_pat
     assert said.code == 1 and str(tickets) in said.err and "git" in said.err, said.said
 
 
+@pytest.mark.starts_process
 def test_installing_the_hooks_outside_a_git_checkout_is_refused_and_writes_nothing(tmp_path: Path) -> None:
     """There is no repository for the hooks to go into, and the directory typed in is not one."""
     said = run(tmp_path, "hook")
@@ -1683,6 +1704,7 @@ def test_installing_the_hooks_outside_a_git_checkout_is_refused_and_writes_nothi
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.starts_process
 def test_a_sync_outside_a_git_checkout_is_refused_by_name(tmp_path: Path) -> None:
     said = run(tmp_path, "sync", "--here")
     assert (said.code, said.out) == (1, "") and f"{tmp_path} is in no git checkout" in said.err, said.said
@@ -1735,6 +1757,7 @@ def test_two_files_that_claim_one_slug_are_refused_by_name(lamp: Project) -> Non
     assert said.count("a spec is dropped") == 2, "and each is refused as the top-level ticket it becomes"
 
 
+@pytest.mark.starts_process
 def test_a_commit_in_a_repo_with_no_tracker_is_refused_nothing(tmp_path: Path) -> None:
     git(tmp_path, "init", "-q", "-b", "main", ".")
     assert run(tmp_path, "check") == Run(0, "", "")
@@ -1756,6 +1779,7 @@ def test_a_write_is_not_refused_over_breakage_it_did_not_make(lamp: Project) -> 
     assert "diff: [4f2a91c..8b3ce07]" in lamp.text("one-flow") and "Ruled " in lamp.text("one-flow")
 
 
+@pytest.mark.starts_process
 def test_the_tracker_is_found_from_wherever_the_command_is_typed(tickets: Path, repo: Path) -> None:
     """An agent types this in the directory it is working in, which is rarely the repo's root."""
     ticket(tickets, "one-flow", status="claimed")
@@ -1764,6 +1788,7 @@ def test_the_tracker_is_found_from_wherever_the_command_is_typed(tickets: Path, 
     assert run(deeper, "get", "one-flow", "status").out == "claimed\n"
 
 
+@pytest.mark.starts_process
 def test_the_tracker_is_the_agent_repos_main_checkout_wherever_the_command_runs(split: Path) -> None:
     """A worker holds both repos on `ticket/<slug>` branches, the agent repo's worktree inside the
     code repo's, and writes a ticket file on neither: every read and write is the main checkout's
@@ -1785,6 +1810,7 @@ def test_the_tracker_is_the_agent_repos_main_checkout_wherever_the_command_runs(
         assert run(inside, "root").out.strip() == str(tickets), "from inside the agent repo too"
 
 
+@pytest.mark.starts_process
 def test_a_ticket_branch_is_refused_the_ticket_file_it_staged(split: Path) -> None:
     """`ticket-file-contract#P7` where the commit hook runs it: a worker's copy of the agent repo is
     on a ticket branch, and a ticket file written there would be a second copy of one."""
@@ -1809,6 +1835,7 @@ def test_a_ticket_branch_is_refused_the_ticket_file_it_staged(split: Path) -> No
     assert run(worktree / "agent", "check") == Run(0, "", ""), "what a worker does commit there"
 
 
+@pytest.mark.starts_process
 def test_a_worker_is_refused_a_write_from_the_worktree_it_holds(split: Path) -> None:
     """`ticket-file-contract#P7` on a local host, where a worker's worktrees are linked worktrees of
     the user's own repos and this command is on its PATH: every read answers with the main
@@ -1841,6 +1868,7 @@ def test_a_worker_is_refused_a_write_from_the_worktree_it_holds(split: Path) -> 
     assert run(worktree, "get", "one-flow", "status").out == "open\n", "reading it is still the worker's"
 
 
+@pytest.mark.starts_process
 def test_the_commit_hook_answers_for_the_repo_the_commit_is_made_in(split: Path) -> None:
     """A commit is made of one repo's staged files: the hook in the code repo answers for nothing
     under `agent/`, which is the agent repo's to check, and the agent repo's own refuses there."""
@@ -1855,6 +1883,7 @@ def test_the_commit_hook_answers_for_the_repo_the_commit_is_made_in(split: Path)
     assert said.code == 1 and "is no ticket status" in said.out, said.said
 
 
+@pytest.mark.starts_process
 def test_one_repo_seen_from_a_worktree_is_still_one_repo(tickets: Path, repo: Path, tmp_path: Path) -> None:
     """A project whose `agent/` is not a repo of its own yet has one repo, whatever path it is read
     from: dispatch runs in the worktree a parent ticket is built in, and the merge `done` follows is
@@ -1926,6 +1955,7 @@ def test_a_range_names_which_of_the_two_repos_it_is_in(lamp: Project) -> None:
         assert says in lamp.set("one-flow", f"diff+={written}")
 
 
+@pytest.mark.starts_process
 def test_the_hook_installs_where_git_looks_for_one_from_any_worktree(repo: Path, tmp_path: Path) -> None:
     """One install covers every worktree of the repo, which is where dispatch stages its work."""
     worktree = tmp_path / "beside"
@@ -1937,6 +1967,7 @@ def test_the_hook_installs_where_git_looks_for_one_from_any_worktree(repo: Path,
     assert all((hooks / name).exists() for name in ("pre-commit", "post-commit", "post-merge"))
 
 
+@pytest.mark.starts_process
 def test_every_subcommand_is_in_the_help_the_interface_is_read_from(repo: Path) -> None:
     """`--help` is the reference for the interface, so it is run as a caller runs it."""
     said = subprocess.run([str(Path(tr.__file__).parents[2] / "bin" / "tracker"), "--help"],
@@ -1947,6 +1978,7 @@ def test_every_subcommand_is_in_the_help_the_interface_is_read_from(repo: Path) 
     assert "usage: tracker" in said.stdout, "the usage line names the command, not the script behind it"
 
 
+@pytest.mark.starts_process
 def test_a_close_out_review_filed_from_the_command_line_says_it_is_one(tickets: Path, repo: Path) -> None:
     ticket(tickets, "one-flow")
     said = run(repo, "new", "one-flow-review", "--priority", "1", "--size", "S", "--parent", "one-flow", "--close-out")
@@ -1971,6 +2003,7 @@ def test_the_check_says_how_many_files_it_refused(lamp: Project) -> None:
     assert lamp.check("one-flow", "one-flow").splitlines()[1:] == ["1 file refused"], "named twice, refused once"
 
 
+@pytest.mark.starts_process
 def test_a_staged_deletion_is_not_read_as_a_file(tickets: Path, repo: Path) -> None:
     """Retiring stages removals, and the commit that carries them runs the hook like any other."""
     ticket(tickets, "one-flow")
@@ -2012,6 +2045,7 @@ def quartz_of(listed: Project) -> InMemory:
     return listed.listed[Path("/quartz")]
 
 
+@pytest.mark.starts_process
 def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_trunk_and_check(tmp_path: Path) -> None:
     """The dotfiles' list: a repo's `retro` says nothing here, and a project with no list prints nothing."""
     project = Project(tmp_path / "lamp")
@@ -2239,6 +2273,7 @@ def status_and_ranges(ticket: tr.Ticket) -> tuple[str, list[str]]:
     return ticket.status, ticket.meta.get("diff", [])
 
 
+@pytest.mark.starts_process
 def test_a_round_waits_in_review_until_every_branch_has_merged_and_then_lands_with_a_range_in_each_repo(tmp_path: Path) -> None:
     """The landing in git and at the command line, its report among it; a merge in the code repo brings the agent branch's."""
     project = Project(tmp_path / "lamp")
@@ -2506,6 +2541,7 @@ def upstream(origin: Path, repo: str) -> str:
     return git(origin / f"{repo}.git", "rev-parse", "main").strip()
 
 
+@pytest.mark.starts_process
 def test_two_main_checkouts_writing_tickets_end_in_step_with_no_write_lost(machines: tuple[Machine, Machine, Path]) -> None:
     laptop, pc, origin = machines
     ticket(laptop.tickets, "from-the-laptop")
@@ -2520,6 +2556,7 @@ def test_two_main_checkouts_writing_tickets_end_in_step_with_no_write_lost(machi
     assert len(git(pc.agent, "rev-list", "--parents", "-n", "1", "main").split()) == 3, "a merge, not a rebase"
 
 
+@pytest.mark.starts_process
 def test_a_push_refused_because_the_other_machine_pushed_first_merges_its_commits_and_pushes_again(machines: tuple[Machine, Machine, Path]) -> None:
     laptop, pc, origin = machines
     ticket(laptop.tickets, "from-the-laptop")
@@ -2539,6 +2576,7 @@ def test_a_push_refused_because_the_other_machine_pushed_first_merges_its_commit
     assert {"file from-the-laptop", "file from-pc"} <= set(git(pc.agent, "log", "--format=%s").splitlines())
 
 
+@pytest.mark.starts_process
 def test_a_ticket_changed_on_both_machines_stops_the_merge_naming_it_and_pushes_nothing_until_it_is_resolved(machines: tuple[Machine, Machine, Path]) -> None:
     laptop, pc, origin = machines
     ticket(laptop.tickets, "shared", status="claimed")
@@ -2634,6 +2672,7 @@ def test_uncommitted_changes_a_merge_would_overwrite_stop_it_before_it_starts() 
     assert (up.here, up.there) == ({"mine"}, {"theirs"})
 
 
+@pytest.mark.starts_process
 def test_a_ticket_committed_by_path_beside_another_sessions_edit_is_pushed_and_the_edit_kept(machines: tuple[Machine, Machine, Path]) -> None:
     """How dispatch and the tracker commit: one file named, whatever else the checkout holds."""
     laptop, pc, origin = machines
@@ -2649,6 +2688,7 @@ def test_a_ticket_committed_by_path_beside_another_sessions_edit_is_pushed_and_t
     assert git(pc.agent, "status", "--porcelain").strip() == "M tickets/shared.md"
 
 
+@pytest.mark.starts_process
 def test_a_merge_in_the_agent_repo_is_pushed_as_it_is_made(machines: tuple[Machine, Machine, Path]) -> None:
     laptop, _, origin = machines
     git(laptop.agent, "checkout", "-q", "-b", "ticket/lamp")
@@ -2663,6 +2703,7 @@ def test_a_merge_in_the_agent_repo_is_pushed_as_it_is_made(machines: tuple[Machi
     assert upstream(origin, "agent") == tip(laptop.agent, "main"), merged.stderr
 
 
+@pytest.mark.starts_process
 def test_a_ticket_write_pulls_nothing_and_no_integration_branch_is_pushed(
         machines: tuple[Machine, Machine, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     """A tracker write commits on the tip it found, pulling nothing first; its commit's push is what
@@ -2686,6 +2727,7 @@ def test_a_ticket_write_pulls_nothing_and_no_integration_branch_is_pushed(
     assert upstream(origin, "code") == pushed
 
 
+@pytest.mark.starts_process
 def test_a_checkout_with_no_network_commits_as_today_and_pushes_once_it_is_back(machines: tuple[Machine, Machine, Path]) -> None:
     laptop, _, origin = machines
     before = upstream(origin, "agent")
@@ -2701,6 +2743,7 @@ def test_a_checkout_with_no_network_commits_as_today_and_pushes_once_it_is_back(
     assert upstream(origin, "agent") == tip(laptop.agent, "main")
 
 
+@pytest.mark.starts_process
 def test_a_remote_that_refuses_the_push_is_said_and_exits_1(machines: tuple[Machine, Machine, Path]) -> None:
     laptop, _, origin = machines
     hook = origin / "agent.git" / "hooks" / "pre-receive"
@@ -2714,6 +2757,7 @@ def test_a_remote_that_refuses_the_push_is_said_and_exits_1(machines: tuple[Mach
     assert said.code == 1 and "refused" in said.err, said.said
 
 
+@pytest.mark.starts_process
 def test_a_sync_that_cannot_read_where_its_branch_stands_says_so_and_exits_1(machines: tuple[Machine, Machine, Path]) -> None:
     """Its upstream's tracking branch is gone, so git cannot count what the push would take: the sync
     says it could not move, naming the checkout, as it says every outcome."""
@@ -2747,6 +2791,7 @@ def test_a_push_that_loses_the_race_every_round_gives_up_for_now() -> None:
     assert up.pushes == 3
 
 
+@pytest.mark.starts_process
 def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
         machines: tuple[Machine, Machine, Path], monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> None:
     """A captive portal answers nothing rather than refusing (`in_step.NETWORK_SECONDS`): the push is
@@ -2767,6 +2812,7 @@ def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
     awaited("portal.invalid", kill=True)
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("branch, linked", [("scratch", True), ("ticket/lamp", False)])
 def test_the_hook_pushes_only_the_main_checkout_on_a_branch_other_than_a_ticket_branch(
         machines: tuple[Machine, Machine, Path], tmp_path: Path, branch: str, linked: bool) -> None:
@@ -2784,6 +2830,7 @@ def test_the_hook_pushes_only_the_main_checkout_on_a_branch_other_than_a_ticket_
     assert git(origin / "agent.git", "rev-parse", branch).strip() == pushed
 
 
+@pytest.mark.starts_process
 def test_an_agent_repo_whose_branch_has_no_upstream_pushes_nothing_and_says_nothing(machines: tuple[Machine, Machine, Path]) -> None:
     laptop, _, origin = machines
     git(laptop.agent, "branch", "--unset-upstream")
@@ -2800,6 +2847,7 @@ def test_an_agent_repo_whose_branch_has_no_upstream_pushes_nothing_and_says_noth
     assert bare.returncode == 0 and "post-commit" not in bare.stderr, "no tracker on PATH, and still nothing to say"
 
 
+@pytest.mark.starts_process
 def test_the_sync_hook_in_a_code_repo_pushes_nothing(repo: Path, tmp_path: Path) -> None:
     """A project whose `agent/` is not a repo of its own yet commits its tickets in the code repo,
     and `tracker hook` there installs the sync hook too; only an agent repo pushes on its own."""
@@ -2816,6 +2864,7 @@ def test_the_sync_hook_in_a_code_repo_pushes_nothing(repo: Path, tmp_path: Path)
     assert git(origin, "rev-parse", "main").strip() == before
 
 
+@pytest.mark.starts_process
 def test_a_sync_hook_this_did_not_write_is_left_standing_and_the_rest_installed(repo: Path) -> None:
     hooks = repo / ".git" / "hooks"
     hooks.mkdir(parents=True, exist_ok=True)
@@ -2900,6 +2949,7 @@ def test_a_round_whose_branches_were_deleted_after_their_merge_lands_from_the_me
     assert "fetch it from the worker host first" in refused(lamp.land, "map-columns"), "a round never fetched is said so"
 
 
+@pytest.mark.starts_process
 def test_a_parents_accept_merges_the_agent_branch_of_a_round_it_ran_before_it_had_children(tmp_path: Path) -> None:
     """The accept in git and at the command line. A ticket built alone, then cut into a child for a second
     pass: its own report is on its `ticket/<slug>` agent branch, which no child's landing merges, and the
@@ -2985,6 +3035,7 @@ def merged_code(tmp_path: Path) -> Project:
     return project
 
 
+@pytest.mark.starts_process
 def test_an_agent_branch_that_does_not_merge_is_refused_and_nothing_is_written(tmp_path: Path) -> None:
     """`merge_agent`: a merge that conflicts is refused, and the main checkout never held it."""
     project = merged_code(tmp_path)
@@ -2995,6 +3046,7 @@ def test_an_agent_branch_that_does_not_merge_is_refused_and_nothing_is_written(t
     assert (project.tickets / "one-flow.md").read_text() == project.text("one-flow")
 
 
+@pytest.mark.starts_process
 def test_an_agent_branch_merged_past_an_uncommitted_change_in_the_main_checkout_is_refused_with_the_change_intact(tmp_path: Path) -> None:
     """`merge_agent`: the queue lands the merge and leaves a checkout whose uncommitted change is in its
     way off the branch, where a ticket file committed next would land on no branch; so nothing more is written."""
@@ -3008,6 +3060,7 @@ def test_an_agent_branch_merged_past_an_uncommitted_change_in_the_main_checkout_
     assert (project.tickets / "one-flow.md").read_text() == project.text("one-flow")
 
 
+@pytest.mark.starts_process
 def test_a_write_whose_commit_a_hook_refuses_is_refused_naming_the_command(split: Path) -> None:
     ticket(split / "agent" / "tickets", "one-flow")
     hook = split / "agent" / ".git" / "hooks" / "pre-commit"
@@ -3080,6 +3133,7 @@ def test_an_empty_assignment_drops_the_field(lamp: Project) -> None:
     assert lamp.set("warm", "parent=") == "" and "parent" not in lamp.text("warm")
 
 
+@pytest.mark.starts_process
 def test_every_write_leaves_the_ticket_it_wrote_committed(tmp_path: Path) -> None:
     """`land-takes-a-round-whole`'s third criterion: once a write exits 0, its ticket file has no
     change no commit holds, a hand edit it found there included."""
