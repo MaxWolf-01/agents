@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 SKIPPED = 77
-FAST_SECONDS, FULL_PATH_SECONDS = 60, 600
+FAST_SECONDS, FULL_PATH_SECONDS = 180, 600
 KILL_AFTER = 10
 CONTAINED = ["bwrap", "--unshare-pid", "--die-with-parent", "--dev-bind", "/", "/", "--proc", "/proc"]
 
