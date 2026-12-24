@@ -562,7 +562,7 @@ def pushed(world: World) -> list[tuple[str, str, str]]:
 
 
 def test_a_push_takes_this_branch_and_each_runs_listed_bases_to_every_host_with_a_run() -> None:
-    world = World()
+    world = World(tickets=[a_ticket(SLUG), a_ticket("here", repos=["Backend"])])
     listing_backend(world)
     world.recorded(("main", "long-retired", FAR), ("main", SLUG, FAR), ("main", "here", ME), ("lamp-ui", SLUG, "agent@near"))
     assert (world.play("push"), world.said) == (0, [])
