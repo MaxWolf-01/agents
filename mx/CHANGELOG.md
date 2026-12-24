@@ -1,3 +1,12 @@
+## 1.1.0
+
+- mx runs on Google's Antigravity CLI beside Claude Code
+  Everything mx knows of a base harness now sits in an adapter of its own under `mx/adapters/`, one file per operation: starting and resuming a session, its transcript, hooks, status line, quota, typing into its terminal, installing, a one-answer run. Claude Code, Antigravity and pi have one each, and no skill, prompt or core module names a base harness's fields or flags. Gemini works as a reviewer, a one-answer helper, a dispatched worker (not tried on a real ticket) and in an interactive session with a session page, a narrator and a critic. `pick-model` says which model takes which work. max's instructions, his permission policy and the model guide are one text each that every base harness loads. Auto mode and its rules are gone: sessions run with permissions bypassed and the policy in their instructions. A shell command past 30 s becomes a `job`, whose end is a message to the session.
+- The CLI library lives at the agents repo's root
+- The hint about earlier sessions is off until max has ruled on its design
+  A session told what was done before it thinks converges on it, which max pointed out on 2026-12-24. It ran in no release. The look for permissions stays on.
+- A new session hears who holds its subject
+
 ## 1.0.193
 
 - The real critic's check has its files, and a lasting session is a continual one
