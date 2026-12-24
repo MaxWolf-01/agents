@@ -4,7 +4,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "exports": {
-    "./cli": "./cli/cli.ts",
+    "./cli": "./mx/cli/cli.ts",
     "./tsconfig.json": "./tsconfig.json"
   },
   "devDependencies": {

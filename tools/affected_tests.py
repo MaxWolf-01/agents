@@ -8,7 +8,7 @@ files share resolves to the one beside the naming file when there is one, else t
 an ambiguous name runs more tests, never fewer. A change to what runs the tests or wraps what they
 test reaches every test (`reaches_every_test` says which files those are). The hypervisor's
 extension is a TypeScript package that `hypervisor/hv` starts: a change anywhere under
-`hypervisor/` reaches all of the extension's tests, and one under `cli/` all of the bun tests.
+`hypervisor/` reaches all of the extension's tests, and one under `mx/cli/` all of the bun tests.
 
 Prints one test path per line, nothing when no test is reached.
 """
@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MX = ROOT / "mx"
 HYPERVISOR = ROOT / "hypervisor"
-CLI = ROOT / "cli"
+CLI = MX / "cli"
 BUN_PACKAGE = [ROOT / name for name in ("package.json", "package-lock.json", "tsconfig.json")]
 # A path joined in Python (`SKILL / "dispatch"`) or written in a path (`$skill/../tracker/`), and a
 # word with a file suffix: the forms a file names another file in, and not the forms a plain word
@@ -85,9 +85,9 @@ def reach(test: Path, by_name: dict[str, list[Path]]) -> set[Path]:
 
 def reaches_every_test(path: Path) -> bool:
     """What runs the tests or wraps what they test: the Makefile, pytest.ini, the bun package's files, tools/, and mx/
-    outside its skills (the bin wrappers, the hooks, the plugin manifest)."""
+    outside its skills and the CLI library (the bin wrappers, the hooks, the plugin manifest)."""
     return (path in (ROOT / "Makefile", ROOT / "pytest.ini", *BUN_PACKAGE) or path.is_relative_to(ROOT / "tools")
-            or (path.is_relative_to(MX) and not path.is_relative_to(MX / "skills")))
+            or (path.is_relative_to(MX) and not path.is_relative_to(MX / "skills") and not path.is_relative_to(CLI)))
 
 
 def main() -> None:

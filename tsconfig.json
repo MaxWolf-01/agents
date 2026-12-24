@@ -15,5 +15,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["cli", "tools"]
+  "include": ["mx/cli", "tools"]
 }

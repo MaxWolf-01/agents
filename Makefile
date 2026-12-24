@@ -64,7 +64,7 @@ EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
 # The CLI library's: a real zsh asked for completions, and a second repo that installs this one.
-CLI_FULL_PATH := $(wildcard cli/*.full.ts)
+CLI_FULL_PATH := $(wildcard mx/cli/*.full.ts)
 
 # A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
 # `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Every stage runs, so one run names
@@ -91,7 +91,7 @@ test: $(EXTENSION)/node_modules node_modules
 	$(USER_SYSTEMD_STAGE) mx/ || s=1; \
 	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false || s=1; \
 	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; \
-	$(BUN_STAGE) ./cli ./tools || s=1; exit $$s
+	$(BUN_STAGE) ./mx/cli ./tools || s=1; exit $$s
 
 # The fast tests in the files this tree's changes since BASE reach (tools/affected_tests.py says how).
 # The recipe then prints the test-full-path command that runs those files' full-path checks.
@@ -102,7 +102,7 @@ test-affected:
 	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
 	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '^$(EXTENSION)/.*\.ts$$'); \
-	bun=$$(echo "$$tests" | grep -E '^(cli|tools)/.*\.ts$$'); full=; \
+	bun=$$(echo "$$tests" | grep -E '^(mx/cli|tools)/.*\.ts$$'); full=; \
 	if [ -n "$$py" ]; then \
 	  $(PYTEST_STAGE) -m 'not full_path and not user_systemd' $$py || s=1; \
 	  $(USER_SYSTEMD_STAGE) $$py || s=1; \
@@ -127,10 +127,10 @@ coverage:
 	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
-# Of the .ts files in TESTS, node runs the extension's and bun the ones under cli/; the rest go to pytest.
+# Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/cli/; the rest go to pytest.
 test-full-path: $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
-	bun=$$(printf '%s\n' $(TESTS) | grep '^cli/.*\.ts$$'); \
+	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/cli/.*\.ts$$'); \
 	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; \
 	{ [ -z "$$bun" ] || $(BUN_STAGE) $$(printf './%s ' $$bun); } || s=1; exit $$s
 

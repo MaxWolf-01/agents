@@ -3,9 +3,9 @@ import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { devDependencies } from "../package.json";
+import { devDependencies } from "../../package.json";
 
-const AGENTS = `${import.meta.dirname}/..`;
+const AGENTS = `${import.meta.dirname}/../..`;
 
 test("a repo naming this one at a commit has the library after bun install, for a script with no extension to run and to be type-checked against", () => {
   const repo = mkdtempSync(`${tmpdir()}/dependent-`);

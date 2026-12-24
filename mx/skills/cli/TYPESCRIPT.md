@@ -1,6 +1,6 @@
 # TypeScript CLIs: our own library on bun
 
-`@maxwolf-01/agents/cli` is one file, `cli/cli.ts` at the root of the [agents repo](https://github.com/MaxWolf-01/agents), which is the package.
+`@maxwolf-01/agents/cli` is one file, `mx/cli/cli.ts` in the [agents repo](https://github.com/MaxWolf-01/agents), whose root is the package.
 A command's arguments are one object of fields, and everything else comes from it: the handler's typed argument, each flag's name, `--help`, `--plain` and `--zsh-completion`.
 
 ```ts
@@ -50,7 +50,11 @@ await cli({
 - Two fields given the same `short` letter are not refused; the later one answers to it.
 - A command with a `json` field and no `schema` is a type error only when written through `command(…)` or `cli(…)`; a helper typed `Command<any>` escapes it.
 
-## Setting up a repo
+## In the mx plugin
+
+A script under `mx/` imports the library by relative path (`../cli/cli.ts`) and needs no install: an installed plugin is a copy of `mx/` alone.
+
+## Setting up another repo
 
 Pin the agents repo by full commit, and commit `package.json` and `bun.lock`:
 
