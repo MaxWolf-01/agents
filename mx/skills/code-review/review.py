@@ -544,16 +544,20 @@ def pinned(args: Args) -> tuple[Review, str]:
                   str(into / "ticket.md") if ticket else spec), context
 
 
+def templates() -> dict[str, str]:
+    return {path.stem: path.read_text().rstrip("\n") for path in (HERE / "prompts").glob("*.md")}
+
+
 def write_prompts(review: Review) -> None:
     """Every prompt before any reviewer, so a broken template fails the run rather than one reviewer of it."""
-    templates = {path.stem: path.read_text().rstrip("\n") for path in (HERE / "prompts").glob("*.md")}
+    parts = templates()
     repo_standards = [path for one in REPO_STANDARDS if (path := review.root / one).is_file()]
     for name in review.runs:
         standards = [path.resolve(strict=True) for path in sources(review, name, repo_standards)]
         # Full messages for the reviewer that reads the diff: the author's
         # account of the work, as orientation over it.
         commits = asked("log", *(["--oneline"] if name == "tests" else []), f"{review.base}..{review.head}")
-        review.prompt(name).write_text(render(review, name, templates, standards, commits), errors="surrogateescape")
+        review.prompt(name).write_text(render(review, name, parts, standards, commits), errors="surrogateescape")
         # The range is the same for the same branch state, and an earlier run's
         # report left in place would read as this run's.
         review.report(name).unlink(missing_ok=True)
@@ -575,14 +579,14 @@ def run_reviewers(review: Review) -> dict[str, int]:
     """Runs them all at once, to each one's exit status."""
     running = {}
     # Ctrl-C ends this script and leaves the reviewers it started at work.
-    on_interrupt = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     for name in review.runs:
         print(shown(review, name), file=sys.stderr, flush=True)
         cwd, command = launch(review, name)
         with review.prompt(name).open() as prompt, review.log(name).open("w") as log:
             one = subprocess.Popen(command, cwd=cwd, stdin=prompt, stdout=log, stderr=log, close_fds=False)
         running[one.pid] = name, one
-    signal.signal(signal.SIGINT, on_interrupt)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     statuses = {}
     while running:
         pid, ended = os.wait()
@@ -599,6 +603,9 @@ def run_reviewers(review: Review) -> dict[str, int]:
 
 
 def main(argv: list[str]) -> None:
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return
     review, context = pinned(parse(argv))
     (review.dir / "prompts").mkdir(parents=True, exist_ok=True)
     if review.ticket:
@@ -634,13 +641,9 @@ def main(argv: list[str]) -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] in (["-h"], ["--help"]):
-        print(__doc__.strip())
-        sys.exit()
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     try:
         main(sys.argv[1:])
     except (Refused, OSError) as why:
         say(str(why))
         sys.exit(1)
-    except KeyboardInterrupt:
-        sys.exit(128 + signal.SIGINT)
