@@ -237,7 +237,7 @@ def test_a_run_is_handed_no_path_into_the_hidden_runtime_directory_nor_to_the_ca
     seen, runtime = tmp_path / "seen", tmp_path / "runtime"
     runtime.mkdir()
     (tmp_path / "test_environment.py").write_text(ENVIRONMENT.format(seen=seen))
-    dropped = {"DOCKER_HOST": f"unix://{runtime}/docker.sock", "TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%1",
+    dropped = {"BASE": f"/elsewhere:{runtime}/base", "TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%1",
                "TMUX_TMPDIR": "/tmp/callers", "JOB_TMUX_SOCKET": "/tmp/tmux-1/default"}
     kept = {"XDG_RUNTIME_DIR": str(runtime), "ELSEWHERE": "/srv/socket"}
 
@@ -247,4 +247,5 @@ def test_a_run_is_handed_no_path_into_the_hidden_runtime_directory_nor_to_the_ca
 
     handed = json.loads(seen.read_text())
     assert not dropped.keys() & handed.keys()
+    assert [name for name, value in handed.items() if f"{runtime}/" in value] == ["PATH"]
     assert kept.items() <= handed.items()

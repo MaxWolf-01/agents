@@ -59,7 +59,7 @@ FILE_LIMIT ?= 2147483648
 LIMITED = prlimit --fsize=$(FILE_LIMIT)
 RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
 NO_USER_BUS = $(if $(RUNTIME_DIR),--perms 0700 --tmpfs $(RUNTIME_DIR)) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
-# So the run is handed no variable naming a path in that directory, nor one pointing at the caller's tmux server.
+# A contained run is handed no variable naming a path in RUNTIME_DIR, empty there, nor one pointing at the caller's tmux server.
 # PATH stays whatever it names: a run without it finds no command.
 IN_RUNTIME_DIR := $(if $(RUNTIME_DIR),$(foreach v,$(filter-out PATH,$(.VARIABLES)),$(if $(findstring environment,$(origin $v)),$(if $(findstring $(RUNTIME_DIR)/,$(value $v)),$v))))
 NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SOCKET $(IN_RUNTIME_DIR))
