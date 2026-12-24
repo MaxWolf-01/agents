@@ -374,13 +374,12 @@ const message = () => {
 }
 const drawReview = (list) => {
   const left = list.filter((r) => !goes(r.dataset.handle))
-  const stays = !left.length ? `<p class="left-out v-small">Every item has an answer.</p>`
-    : `<p class="left-out v-small">Not answered, so they stay: ${esc(left.map((r) => r.dataset.handle).join(", "))}</p>`
+  const stays = left.length ? `<p class="left-out v-small">Still open: ${esc(left.map((r) => r.dataset.handle).join(", "))}</p>` : ""
   const gone = orphans()
-  review.innerHTML = `<h3 class="v-h2">The batch, as the session gets it</h3>` + message() +
-    (gone.length ? `<p class="left-out v-small">Staged on items this page no longer shows, and sent with the rest: ${esc(gone.join(", "))}.</p>` : "") +
+  review.innerHTML = `<h3 class="v-h2">The batch</h3>` + message() +
+    (gone.length ? `<p class="left-out v-small">No longer on the page, sent too: ${esc(gone.join(", "))}</p>` : "") +
     stays +
-    `<p class="keys-row v-meta"><button type="button" class="key" data-key="Enter"><kbd>↵</kbd> ${hub ? "send" : "copy it: no hub frames this page to send it"}</button>` +
+    `<p class="keys-row v-meta"><button type="button" class="key" data-key="Enter"><kbd>↵</kbd> ${hub ? "send" : "copy"}</button>` +
     `<button type="button" class="key" data-key="Escape"><kbd>Esc</kbd> back</button></p>`
 }
 
@@ -389,7 +388,7 @@ const inBand = () => !!waiting && (waiting.contains(document.activeElement) || o
 const focusRow = (n) => {
   const list = stops()
   if (!list.length) return
-  stopped = false
+  goOn()
   at = Math.max(0, Math.min(list.length - 1, n))
   if (isPast(list[at])) pastList.open = true
   if (!waiting.contains(document.activeElement)) waiting.focus({ preventScroll: true })
@@ -400,7 +399,7 @@ const openCard = (n) => {
   const list = stops()
   if (!list[n] || !list[n].dataset.card) return false
   if (isPast(list[n])) pastList.open = true
-  stopped = false
+  goOn()
   at = n
   open = true
   reviewing = false
@@ -469,6 +468,7 @@ const send = async () => {
 // ] on the last item that waits stops once and says so; the next one goes on into the answered items, any other key
 // or a click between them sets the stop again
 let stopped = false
+const goOn = () => { if (stopped) say(""); stopped = false }
 const stopsAt = (row, next) => {
   if (stopped || !row || !next || isPast(row) || !isPast(next)) return false
   stopped = true
@@ -477,7 +477,7 @@ const stopsAt = (row, next) => {
 }
 // A key that acts on the tasks; false where it is not theirs, so the page's own takes it.
 const bandKey = (key) => {
-  if (key !== "]") stopped = false
+  if (key !== "]") goOn()
   if (reviewing) {
     if (key === "Enter") { send(); return true }
     if (key === "Escape" || key === "r") { reviewing = false; if (current() && current().dataset.card) openCard(at); else closeDialog(); return true }

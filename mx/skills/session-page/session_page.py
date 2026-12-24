@@ -2232,7 +2232,7 @@ def card_dialog(v: View) -> str:
     cards = [todo_card(t, i, outcome(i, settled)) if isinstance(i, ToDo) else decide_card(t, i, outcome(i, settled))
              for t in v.session.turns for i in (*t.questions, *t.todos)]
     return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">{"".join(cards)}
-  <section class="review" id="review" aria-label="the batch, as the session gets it" tabindex="-1" hidden></section>
+  <section class="review" id="review" aria-label="the batch" tabindex="-1" hidden></section>
 </div></div>"""
 
 
@@ -2318,7 +2318,7 @@ ANSWERED = f'<span class="answered-mark" role="img" aria-label="answered" data-t
 
 def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: str, meta: str, body: str, keys: str,
          out: Outcome | None, opens: str = "", data: dict[str, str] | None = None, noted: str = "note") -> str:
-    """One item as its card: its tag in the rail, its headline, its kind and where it came from, all
+    """One item as its card: its tag in the rail, its headline, where it came from, all
     of its context, and the keys that act on it. `handle` is what the batch names it by; `noted` is
     what n gives it, a note, or the answer itself where it offers no option to pick; `opens` is what
     o opens; `out` is how it was answered, which opens the card and makes it read-only, as page.js makes one whose
@@ -2332,7 +2332,7 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
   <div class="card-main">
     <div class="outcome">{answered}</div>
     <h3 class="v-h2">{headline}</h3>
-    <p class="v-meta from">{kind} · {meta}</p>
+    <p class="v-meta from">{meta}</p>
     <div class="card-body">{body}</div>
     <p class="keys-row past-keys v-meta">{opening}<span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>Esc</kbd> back</span></p>
     <p class="keys-row v-meta">{opening}{keys}<span><kbd>w</kbd> wait what</span><span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>
@@ -2358,7 +2358,7 @@ def decide_card(turn: Turn, q: Question | TicketQuestion, out: Outcome | None) -
         detail = f'<p class="q-detail">{inline(q.named.detail)}</p>' if q.named and q.named.detail else ""
         return card(cls="ticket", anchor=ticket_question_anchor(q), handle=q.handle, kind="decide", rail=q.tag,
                     headline=inline(q.headline), body=detail, noted="answer in words", out=out,
-                    meta=f"{ticket_link(q, opens=True)} · {asked_in(turn, 'put to you')}{'' if out else ' · it clears once its ticket records the ruling'}",
+                    meta=f"{ticket_link(q, opens=True)} · {asked_in(turn, 'put to you')}",
                     keys="", opens="open the ticket" if q.named else "")
     detail = f'<p class="q-detail">{inline(q.detail)}</p>' if q.detail else ""
     why = f'<p class="why v-small"><span class="v-meta">why</span> {inline(q.why)}</p>' if q.why else ""
@@ -2369,9 +2369,8 @@ def decide_card(turn: Turn, q: Question | TicketQuestion, out: Outcome | None) -
                     meta=meta, body=f'{detail}<p class="blind-test">blind · {artefact(test, "link open")}</p>{leaned(q)}',
                     keys="", opens="open the test", out=out, noted="the answer the test gave you")
     letters = "".join(o.letter for o in q.options)
-    keys = f'<span>{" ".join(f"<kbd>{o.letter}</kbd>" for o in q.options)} pick that option</span>'
     return card(cls="question", anchor=q.tag.lower(), handle=q.handle, kind="decide", rail=q.tag, headline=inline(q.headline),
-                meta=meta, body=detail + option_table(q, out.letter if out else "") + why + leaned(q), keys=keys, out=out, data={"options": letters})
+                meta=meta, body=detail + option_table(q, out.letter if out else "") + why + leaned(q), keys="", out=out, data={"options": letters})
 
 
 def for_ticket(q: Question) -> str:
@@ -2470,7 +2469,7 @@ def more(t: Turn) -> str:
     holds = " and ".join(["the details"] * bool(t.lead and t.details) + ["the agent's notes"] * bool(t.notes))
     return f"""{shown}
 <details class="said more">
-  <summary><span class="v-meta who">more</span><span class="preview">{holds}</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
+  <summary{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}><span class="v-meta who">more</span><span class="preview"></span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
   <div class="said-text">{folded}</div>
 </details>"""
 

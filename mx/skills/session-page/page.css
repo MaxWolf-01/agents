@@ -250,7 +250,6 @@ button.id:hover { color: var(--accent); }
    get its width. A phone shows the timeline as a sheet, which does not fold. */
 .column-head .grow { flex: 1; }
 .column:not(.folded) .when-folded { display: none; }
-@media (max-width: 44rem) { #fold-timeline { display: none; } }
 @media (min-width: 44.0625rem) {
   .column.folded > :not(.column-head, .now) { display: none; }
   .column.folded .now { grid-template-columns: auto; justify-content: center; }
@@ -352,6 +351,7 @@ button.id:hover { color: var(--accent); }
 .d-card:has(.card.past:not([hidden])) { background: var(--ground-2); }
 .answered-mark { display: none; color: var(--accent); vertical-align: -2px; }
 .past .answered-mark { display: inline-flex; margin-left: 0.2rem; }
+.d-card .card.past { grid-template-columns: 3.4rem minmax(0, 1fr); }
 .card.past .rail { color: var(--muted); white-space: nowrap; }
 .card.past h3 { margin-top: 0.9rem; font-size: 1rem; font-weight: 400; color: var(--muted); }
 .card.past .card-body, .card.past .card-body strong { color: var(--muted); }
@@ -362,7 +362,6 @@ button.id:hover { color: var(--accent); }
 .card .outcome { max-width: var(--measure); color: var(--strong); overflow-wrap: anywhere; }
 .card .outcome a { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .card.past .opttab tr[data-option] { cursor: default; }
-.card.past .opttab tr.chosen td:nth-child(2)::after { content: "your answer"; margin-left: 0.5rem; font: 400 0.72rem/1.5 var(--font-mono); color: var(--accent); white-space: nowrap; }
 .opttab td.l, .opttab td.g, .opttab td.c { color: var(--muted); width: 22%; font-size: 0.93em; }
 /* A card narrower than about three readable columns, as on a phone, stacks each option's leads to,
    gives and costs under its words, each named, rather than squeeze them beside it. A card that narrow
@@ -430,7 +429,7 @@ button.id:hover { color: var(--accent); }
 .chip:hover { border-color: var(--accent); }
 .chip a { color: var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 .chip:hover a { color: var(--accent); }
-.turn-body { padding: 0.1rem 0 2rem var(--rail); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
+.turn-body { padding: 0.1rem 0 2rem var(--rail); display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
 /* A table squeezed to the text's width wraps its cells; where it needs more, it spreads past the text to the right.
    One that starts below its turn's rail, which page.js marks .clear, spreads left too, over the rail's column: it is
    centred on the text as far as the room either side allows, and stops at the turn's edge, where the current turn's
@@ -497,7 +496,8 @@ body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-to
   .side { border-left: 0; overflow-y: auto; }
   .side .tasks { max-height: none; flex: 0 0 auto; overflow: visible; }
   .side .column { flex: none; overflow: visible; }
-  .column-head .newest { display: none; }
+  .column-head { display: none; }
+  .side .column { padding-top: 1rem; }
   .bar .newest, .view-toggle { display: inline-flex; }
   .card { grid-template-columns: 2.1rem minmax(0, 1fr); }
   .card-dialog { padding: 0; }

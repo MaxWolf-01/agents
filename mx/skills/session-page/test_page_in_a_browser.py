@@ -535,7 +535,7 @@ with sync_playwright() as pw:
                 page.evaluate("window.words = 'and go on'")
                 inner.evaluate("window.waitingWords()")  # what the hub tab calls as the user types in its box
                 out["review"] = inner.evaluate("document.querySelector('#review pre').textContent")
-                out["stays"] = inner.evaluate("[...document.querySelectorAll('#review p.left-out')].at(-1).textContent")
+                out["stays"] = inner.evaluate("[...document.querySelectorAll('#review p.left-out')].map((p) => p.textContent)")
                 out["before"] = page.evaluate("window.sent")
                 kept = page.evaluate("window.saved.length")
                 page.keyboard.press("Enter")
@@ -1737,7 +1737,7 @@ def test_the_keys_stage_each_kind_of_item_and_the_review_shows_the_batch(waiting
     assert reloaded["card"] == "q1", reloaded
     batch = "Q1: a, only after Friday]\nA1: done"
     assert review["review"] == batch and seen["copied"] == batch, (review, seen["copied"])
-    assert review["stays"] == "Every item has an answer.", review["stays"]
+    assert review["stays"] is None, review["stays"]
     assert back["review"] is None and back["card"] == "q1", back
     assert left["card"] is None and left["inBand"], left
     assert not out["inBand"] and not turns["inBand"], (out, turns)
@@ -1759,7 +1759,7 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     message = "Q1: b, kept by the hub\nover two lines\nA1: done\nagent/show/old/fig.html: the axis is off\n\nand go on"
     assert seen["typed"] == message[: -len(" on")] and seen["review"] == message and seen["before"] is None, seen
     assert seen["reviewing"] and not seen["reviewing_after"], "the hub's box reads whether the review is open to send what it shows"
-    assert seen["stays"] == "Every item has an answer.", seen["stays"]
+    assert seen["stays"] == ["No longer on the page, sent too: agent/show/old/fig.html"], seen["stays"]
     assert seen["sent"] == "Q1: b, kept by the hub\nover two lines\nagent/show/old/fig.html: the axis is off\n\nand go on", seen["sent"]
     assert seen["saved"]["staged"] == {"A1": {"act": "done"}} and set(seen["saved"]["sent"]) == {"Q1"}, seen["saved"]
     after = seen["after"]

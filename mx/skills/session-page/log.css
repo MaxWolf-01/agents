@@ -63,6 +63,7 @@
 .log .detail .path { color: var(--muted); font-size: 0.72rem; margin: 0.35rem 0 0.2rem; overflow-wrap: anywhere; }
 .log .detail pre.code { margin: 0 0 0.25rem; padding: 0.45rem 0.6rem; max-height: 24rem; overflow: auto; background: var(--ground-2); border-radius: var(--radius);
   white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 0.72rem; line-height: 1.5; border-left: 2px solid transparent; }
+.log .detail pre.code code { padding: 0; background: none; font-size: inherit; }
 .log .detail pre.del { background: light-dark(rgb(160 60 40 / 0.09), rgb(217 138 108 / 0.10)); border-left-color: light-dark(#a4523a, #c97a5c); }
 .log .detail pre.add { background: light-dark(rgb(66 103 36 / 0.09), rgb(117 162 82 / 0.11)); border-left-color: var(--accent); }
 /* an image a result held: its height is set before it loads, so the steps under it stay where they are as the log is drawn again */
