@@ -29,7 +29,7 @@ check: node_modules
 	@jq -r '.. | .command? // empty' $(AGY_HOOKS) | while read -r line; do \
 	  scripts=$$(echo "$$line" | grep -oE '(^| )\./[^ ]+') || { echo "$(AGY_HOOKS): no ./script in: $$line"; exit 1; }; \
 	  for c in $$scripts; do [ -x "mx/$$c" ] || { echo "$(AGY_HOOKS): mx/$${c#./} is not an executable file"; exit 1; }; done; done
-	@for f in mx/bin/*; do $$f --help >/dev/null || { echo "$$f --help failed"; exit 1; }; done
+	@for f in $$(find $(wildcard mx/bin mx/services bin) -maxdepth 1 ! -type d -executable); do $$f --help >/dev/null || { echo "$$f --help failed"; exit 1; }; done
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
@@ -38,7 +38,7 @@ check: node_modules
 	@uv run --quiet tools/show_conventions.py
 	@tools/model_guide.py --check
 	@$(BUN) tools/typecheck_scripts
-	@echo "manifests parse and carry one version, hooks point at executables, bin/ answers --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, the CLI library and every bun script under tools/ type-check"
+	@echo "manifests parse and carry one version, hooks point at executables, every command answers --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, the CLI library and every bun script under tools/ type-check"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
@@ -68,7 +68,7 @@ UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
 PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS)
 # The full-path checks test-full-path runs: every one, or those in the test files TESTS names on
 # the command line. Never read from the environment, so an exported TESTS cannot narrow a release.
-TESTS = mx/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
+TESTS = mx/ tests/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
 
 EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
@@ -90,15 +90,15 @@ BUN_ERRORS := '/^\# Unhandled error/,/^error: /{s/^error: (.*)/ERROR unhandled e
 PYTEST_REPORT := -vv -rfEs --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(WITH_KEYRING_BUS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
-USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
+USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT)
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test
 
 # The whole fast suite.
 test: $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); s=0; \
-	$(PYTEST_STAGE) -m 'not full_path and not user_systemd' mx/ || s=1; \
-	$(USER_SYSTEMD_STAGE) mx/ || s=1; \
+	$(PYTEST_STAGE) -m 'not full_path and not user_systemd' mx/ tests/ || s=1; \
+	$(USER_SYSTEMD_STAGE) -m 'user_systemd and not full_path' mx/ tests/ || s=1; \
 	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false || s=1; \
 	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; \
 	$(BUN_STAGE) ./mx/cli ./tools || s=1; exit $$s
@@ -111,11 +111,11 @@ test-affected:
 	@: >$(TEST_LOG); s=0; tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
 	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
-	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '^$(EXTENSION)/.*\.ts$$'); \
+	py=$$(echo "$$tests" | grep -E '\.(py|test)$$'); ts=$$(echo "$$tests" | grep '^$(EXTENSION)/.*\.ts$$'); \
 	bun=$$(echo "$$tests" | grep -E '^(mx/cli|tools)/.*\.ts$$'); full=; \
 	if [ -n "$$py" ]; then \
 	  $(PYTEST_STAGE) -m 'not full_path and not user_systemd' $$py || s=1; \
-	  $(USER_SYSTEMD_STAGE) $$py || s=1; \
+	  $(USER_SYSTEMD_STAGE) -m 'user_systemd and not full_path' $$py || s=1; \
 	  full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); fi; \
 	if [ -n "$$ts" ]; then \
 	  { $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts; } || s=1; \
@@ -142,7 +142,9 @@ test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 test-full-path: $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
 	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/cli/.*\.ts$$'); \
-	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; \
+	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m 'full_path and not user_systemd' $$py; } || s=1; \
+	{ [ -z "$$py" ] || $(USER_SYSTEMD_STAGE) -m 'full_path and user_systemd' $$py; } || s=1; \
+	{ [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; \
 	{ [ -z "$$bun" ] || $(BUN_STAGE) $$(printf './%s ' $$bun); } || s=1; exit $$s
 
 $(EXTENSION)/node_modules: $(EXTENSION)/package-lock.json

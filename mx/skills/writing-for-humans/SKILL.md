@@ -33,7 +33,6 @@ Cache only when the lookup is genuinely expensive, and then name the home so the
 
 As a rule of thumb, candidates for a text (titles, sentences, versions of a passage) go to the user one at a time, each judged good or bad on its own, since many fast judgments say more than one slow comparison.
 Write them to one file and serve it with `ratings`, whose `--help` says how; versions with blank lines inside them go in a folder, a file each, served with `--scale swipe`.
-Where `ratings` is not found, it is `bin/ratings` and `bin/ratings.html` in https://github.com/MaxWolf-01/dotfiles, kept side by side.
 Options that have to be seen beside each other, visual prototypes above all, stay side by side.
 
 ## Referencing by title

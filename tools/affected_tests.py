@@ -9,6 +9,8 @@ an ambiguous name runs more tests, never fewer. A change to what runs the tests 
 test reaches every test (`reaches_every_test` says which files those are). The hypervisor's
 extension is a TypeScript package that `hypervisor/hv` starts: a change anywhere under
 `hypervisor/` reaches all of the extension's tests, and one under `mx/cli/` all of the bun tests.
+A `.test` file under `tests/` is reached by a change to itself, to a script in the root `bin/`, and to what the
+`.test` files share.
 
 Prints one test path per line, nothing when no test is reached.
 """
@@ -24,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MX = ROOT / "mx"
 HYPERVISOR = ROOT / "hypervisor"
 CLI = MX / "cli"
+SCRIPT_TESTS = ROOT / "tests"
 BUN_PACKAGE = [ROOT / name for name in ("package.json", "package-lock.json", "tsconfig.json")]
 # A path joined in Python (`SKILL / "dispatch"`) or written in a path (`$skill/../tracker/`), and a
 # word with a file suffix: the forms a file names another file in, and not the forms a plain word
@@ -96,14 +99,17 @@ def main() -> None:
     tests = sorted(MX.rglob("test_*.py"))
     extension_tests = sorted(HYPERVISOR.glob("extension/tests/**/*.test.ts"))
     bun_tests = sorted([*CLI.glob("*.test.ts"), *ROOT.glob("tools/*.test.ts")])
+    script_tests = sorted(SCRIPT_TESTS.rglob("*.test"))
     if any(reaches_every_test(c) for c in changes):
-        hit = tests + extension_tests + bun_tests
+        hit = tests + script_tests + extension_tests + bun_tests
     else:
         by_name: dict[str, list[Path]] = defaultdict(list)
         for f in MX.rglob("*"):
             if f.is_file() and "__pycache__" not in f.parts:
                 by_name[f.name].append(f)
         hit = [t for t in tests if reach(t, by_name) & changes]
+        shared = any(c.is_relative_to(ROOT / "bin") or c.is_relative_to(SCRIPT_TESTS) and c.suffix != ".test" for c in changes)
+        hit += [t for t in script_tests if shared or t in changes]
         if any(c.is_relative_to(HYPERVISOR) and "node_modules" not in c.parts for c in changes):
             hit += extension_tests
         if any(c.is_relative_to(CLI) for c in changes):
