@@ -23,9 +23,11 @@ install:
 # test runs, `packages` has nothing it may fetch.
 OFFLINE = check test test-affected coverage test-full-path
 $(OFFLINE): private export UV_OFFLINE = 1
-# uv keeps both under HOME, where a check that moves HOME would find neither.
-$(OFFLINE): private export UV_CACHE_DIR := $(shell uv cache dir)
-$(OFFLINE): private export UV_PYTHON_INSTALL_DIR := $(shell uv python dir)
+# uv keeps its cache and its Pythons under HOME, where a check that moves HOME would find neither.
+UV_CACHE := $(shell uv cache dir)
+UV_PYTHONS := $(shell uv python dir)
+$(OFFLINE): private export UV_CACHE_DIR = $(UV_CACHE)
+$(OFFLINE): private export UV_PYTHON_INSTALL_DIR = $(UV_PYTHONS)
 export npm_config_prefer_offline = true
 
 packages:
@@ -118,7 +120,7 @@ PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
 USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m user_systemd
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
-# BUN_TIMEOUT, in ms, ends a wait that never ends. bun's own 5 s a busy host passes, and only the flag reaches every
+# BUN_TIMEOUT, in ms, ends a wait that never ends. A busy host can take longer than bun's own 5 s, and only the flag reaches every
 # file: bunfig.toml takes no timeout, and a preload's setDefaultTimeout holds for the first file alone (bun 1.4.5).
 BUN_TIMEOUT ?= 120000
 BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test --timeout $(BUN_TIMEOUT)

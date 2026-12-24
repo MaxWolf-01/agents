@@ -57,13 +57,20 @@ def test_a_network_that_does_not_give_what_the_cache_lacks_fails_naming_it(cache
     assert "uv run --with lamp true" in done.stderr and "no route to the index" in done.stderr
 
 
+def test_a_script_whose_packages_cannot_be_had_is_named_and_stops_no_run(cache_packages) -> None:
+    done, _ = cache_packages("playwright", down="1")
+    assert done.returncode == 0
+    assert "playwright" in done.stderr and "no route to the index" in done.stderr
+
+
 def test_a_make_target_fetches_first_and_runs_offline_on_the_cache_it_filled(tmp_path: Path) -> None:
     """The uv here notes UV_OFFLINE as it was called with, and is the real one otherwise."""
     (tmp_path / "test_handed.py").write_text(f"import json, os\n\ndef test_handed(): json.dump(dict(os.environ), open({str(tmp_path / 'handed')!r}, 'w'))\n")
     (tmp_path / "uv").write_text(f'#!/bin/sh\necho "${{UV_OFFLINE:-unset}} $*" >> {tmp_path}/calls\nexec {shutil.which("uv")} "$@"\n')
     (tmp_path / "uv").chmod(0o755)
     env = {name: value for name, value in os.environ.items() if name != "UV_OFFLINE"}  # an outer make's
-    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    kept = {name: subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip()
+            for name, what in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python"))}
 
     done = subprocess.run(["make", "-s", "test", "JOBS=0", f"TEST_LOG={tmp_path / 'log'}", f"TESTS={tmp_path / 'test_handed.py'}"], cwd=ROOT,
                           capture_output=True, text=True, timeout=120, env={**env, "PATH": f"{tmp_path}:{env['PATH']}"})
@@ -74,4 +81,4 @@ def test_a_make_target_fetches_first_and_runs_offline_on_the_cache_it_filled(tmp
     assert [calls[n][0] for n in fetched] == ["unset"], "it may go online"
     assert {offline for offline, _ in calls[fetched[0] + 1:]} == {"1"}, calls
     handed = json.loads((tmp_path / "handed").read_text())
-    assert (handed["UV_OFFLINE"], handed["UV_CACHE_DIR"]) == ("1", cache)
+    assert {"UV_OFFLINE": "1", **kept}.items() <= handed.items()
