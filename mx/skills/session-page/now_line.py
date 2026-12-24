@@ -4,8 +4,8 @@
 # dependencies = []
 # ///
 """The line at the top of the session page's tasks that says what the agent is working on: `now_line.py <session
-directory>`, which the live hook starts as a call begins and nothing waits for. A small model reads what the user said
-and the turn's steps so far, never the agent's own account of them, and its line goes into the live file (`LIVE`).
+directory>`, which the live hook starts as a call begins and nothing waits for. A small model reads what the user said,
+the turn's steps so far and what the agent said between them, and its line goes into the live file (`LIVE`).
 
 It is written only into the turn it was asked about, and only while nobody has said anything since: `heard` is what
 tells one turn from the next. How long a line then stands is the page's to say (log.js), as is what stands in its
@@ -31,7 +31,7 @@ assert CALL_S + model_call.GRACE_S < NOW_LINE_EVERY_S, "a call has ended before 
 
 STEPS = 80  # the newest steps the model reads
 
-SYSTEM = """You tell a person at a glance what a coding agent is doing for them right now. You see what they said and the agent's steps so far, newest last.
+SYSTEM = """You tell a person at a glance what a coding agent is doing for them right now. You see what they said and the agent's steps so far, newest last, among them what the agent said as it worked.
 Answer with one line and nothing else: five to nine words, a whole phrase, starting with a verb in -ing. It names the one goal the newest steps serve, not the last command.
 The person has not seen the code and runs several agents: say it in everyday words, as you would to a friend. Where they or the steps use a ticket's, a file's, a function's or a tool's name, say what the thing is instead.
 Good: Making a stopped upload carry on where it left off"""
@@ -67,17 +67,16 @@ def title_of(directory: Path) -> str:
 
 def prompt_of(title: str, live: dict) -> str:
     heard = "\n\n".join(f"{'They said' if h['user'] else 'Another session or a background job reported'}:\n{h['text']}" for h in live["heard"])
-    done = [s for s in live["steps"] if s["kind"] != "said"]
     return "\n\n".join(filter(None, [
         title and f"The session: {title}",
         heard,
-        "The agent's steps:\n" + "\n".join(step_line(s) for s in done[-STEPS:]),
+        "The agent's steps:\n" + "\n".join(step_line(s) for s in live["steps"][-STEPS:]),
         ASK,
     ]))
 
 
 def step_line(step: dict) -> str:
-    return f"- {step['verb']}: {step['subject'][:200]}"
+    return f"- {step['verb']}: {step['subject'][:400]}"
 
 
 def one_line(answer: str) -> str:

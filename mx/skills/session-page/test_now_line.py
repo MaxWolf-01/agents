@@ -43,7 +43,7 @@ def ask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., dict]:
     return run
 
 
-def test_the_model_reads_what_was_said_and_the_newest_steps(tmp_path: Path, ask: Callable[..., dict]) -> None:
+def test_the_model_reads_what_was_said_and_the_newest_steps_and_what_the_agent_says_of_them(tmp_path: Path, ask: Callable[..., dict]) -> None:
     (tmp_path / "session.md").write_text("# The upload that gets lost\n")
     turn(tmp_path, "fix the upload", "and say so in the log", steps=100)
     before = datetime.now(UTC)
@@ -52,8 +52,8 @@ def test_the_model_reads_what_was_said_and_the_newest_steps(tmp_path: Path, ask:
     assert before <= datetime.fromisoformat(live["now"]["asked"]) <= ask.at, "the page counts a line's age from here"
     prompt, how = ask.asked
     assert all(words in prompt for words in ("The upload that gets lost", "They said:\nfix the upload", "background job reported:\nand say so in the log", "ran: step 99"))
-    assert "ran: step 19\n" not in prompt and "ran: step 20\n" in prompt, "the newest eighty"
-    assert "Nearly there" not in prompt, "never the agent's own account"
+    assert "ran: step 20\n" not in prompt and "ran: step 21\n" in prompt, "the newest eighty"
+    assert prompt.index("ran: step 99") < prompt.index("said: Nearly there.")
 
 
 def test_an_answer_that_quotes_or_explains_its_line_gives_the_line_alone(tmp_path: Path, ask: Callable[..., dict]) -> None:

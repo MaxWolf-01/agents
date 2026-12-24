@@ -10,7 +10,7 @@ MODELS = {  # by the site that asks
     "narrator": "claude-opus-5-6",
     "critic": "claude-opus-5-6",
     "critic-report": "claude-opus-5-6",
-    "now-line": "claude-haiku-5-5",
+    "now-line": "claude-sonnet-5-6",
 }
 UNSAVED = {"now-line"}  # the sites that ask too often to keep each call's session; agy keeps every one, so a site on a model of its leaves this set
 GRACE_S = 5  # for model-runs to end the call at its limit and write its line
