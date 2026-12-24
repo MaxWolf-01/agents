@@ -2444,7 +2444,7 @@ def test_an_accepted_ticket_is_found_by_its_merge_once_its_branch_is_gone(toy: P
     assert not git(toy, "branch", "--list", "ticket/warm-preset").strip()
 
     assert git(toy, "log", "-1", "--format=%(trailers:key=Ticket,valueonly)", "main").strip() == "warm-preset"
-    assert tracker.merged_tip(tracker.GIT, toy, "warm-preset", ("main",)) == tip
+    assert tracker.merged_tip(tracker.git_at(toy), "warm-preset", ("main",)) == tip
 
 
 def test_an_accept_checks_with_the_command_it_is_given_in_place_of_the_makefile(toy: Path) -> None:
