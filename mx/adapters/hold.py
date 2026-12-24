@@ -1,6 +1,6 @@
 """Holds one unattended run for `model-runs`: starts it and ends it whole.
 
-Usage: hold.py <secs> <program> [<argument>...]
+Usage: hold.py <caller's pid> <secs> <program> [<argument>...]
 
 The program runs in a session with no terminal, on the caller's stdin, stdout and stderr, and its exit status is this
 one's. After <secs> (0 is no limit), on TERM, or once the caller has died, every process the program started gets TERM,
@@ -24,12 +24,14 @@ PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36  # linux/prctl.h
 HEARD = (signal.SIGCHLD, signal.SIGALRM, signal.SIGTERM)
 
 
-def hold(limit: str, program: str, *arguments: str) -> int:
+def hold(caller: str, limit: str, program: str, *arguments: str) -> int:
     signal.pthread_sigmask(signal.SIG_BLOCK, HEARD)
     # agy without a login opens a sign-in page in the browser where it has a controlling terminal, and fails where it has none.
     os.setsid()
     libc = ctypes.CDLL(None)
     libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+    if os.getppid() != int(caller):  # it died before its death was a signal
+        return 143
     libc.prctl(PR_SET_CHILD_SUBREAPER, 1)
     # python ignores these two as it starts, and a program it starts would too
     run = os.posix_spawn(program, [program, *arguments], os.environ, setsigmask=(), setsigdef=(signal.SIGPIPE, signal.SIGXFSZ))

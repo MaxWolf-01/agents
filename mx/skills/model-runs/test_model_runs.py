@@ -220,16 +220,16 @@ def test_a_timeout_ends_the_run_the_way_a_term_does_and_the_line_says_so(tmp_pat
     assert "whole number" in model_runs(tmp_path, "run", "--site", "x", "--timeout", "soon", *ON_CLAUDE).stderr
 
 
-@pytest.mark.parametrize("on", [ON_CLAUDE, ON_AGY], ids=["claude", "agy"])
-def test_a_timed_out_run_that_ignores_term_is_gone_with_a_child_in_a_session_of_its_own(tmp_path: Path, on: tuple) -> None:
+@pytest.mark.parametrize(("on", "at_term"), [(ON_CLAUDE, "exit 143"), (ON_AGY, "")], ids=["claude ends on TERM", "agy ignores TERM"])
+def test_a_timed_out_run_is_gone_with_a_child_that_ignores_term_in_a_session_of_its_own(tmp_path: Path, on: tuple, at_term: str) -> None:
     """An agy that asked for a sign-in outlived its limit by minutes and took a KILL. Both base harnesses give each
-    shell command a session of its own."""
+    shell command a session of its own, and one whose base harness has ended is nobody's child."""
     os.mkfifo(tmp_path / "ready")
     deaf = f"trap '' TERM; echo $$ > {tmp_path}/ready; while :; do sleep 600; done"
-    fake_claude(tmp_path, "", then=f"trap '{LIMIT_PASSES}' TERM\nsetsid bash -c \"{deaf.replace('$', chr(92) + '$')}\" &\n"
+    fake_claude(tmp_path, "", then=f"trap '{at_term}' TERM\nsetsid bash -c \"{deaf.replace('$', chr(92) + '$')}\" &\n"
                 f"read -r child < {tmp_path}/ready\necho $$ $child > {tmp_path}/pids\n{LIMIT_PASSES}\nwhile :; do sleep 600 & wait $!; done")
     (tmp_path / "bin/agy").symlink_to("claude")
-    done = model_runs(tmp_path, "run", "--site", "review", "--timeout", "600", *on)
+    done = model_runs(tmp_path, "run", "--site", "review", "--timeout", "600", *on, limit=30)
     assert done.returncode == 124, done.stderr
     assert [line["exit"] for line in lines(tmp_path)] == ["timeout"]
     left = [pid for pid in (tmp_path / "pids").read_text().split() if Path("/proc", pid).exists()]
@@ -269,6 +269,24 @@ def test_a_run_whose_model_runs_was_killed_ends(tmp_path: Path) -> None:
     proc.wait()
     assert select.select([ready], [], [], 60)[0] and not os.read(ready, 1), "a process of the run still holds the pipe"
     os.close(ready)
+
+
+def test_a_run_whose_model_runs_was_killed_before_its_holder_was_up_never_starts(tmp_path: Path) -> None:
+    fake_claude(tmp_path, "")
+    ready, ready_w = os.pipe()
+    slow = tmp_path / "bin" / "python3"
+    slow.write_text(f'#!/usr/bin/env bash\ncase $1 in *hold.py) echo >&{ready_w}; tail --pid=$PPID -f /dev/null;; esac\nexec {sys.executable} "$@"\n')
+    slow.chmod(0o755)
+    proc = subprocess.Popen([str(SCRIPT), "run", "--site", "worker", *ON_CLAUDE], cwd=tmp_path, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ready_w,),
+                            env={**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
+    os.close(ready_w)
+    assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "the holder never started"
+    proc.kill()
+    proc.wait()
+    assert select.select([ready], [], [], 60)[0] and not os.read(ready, 1), "a process of the run still holds the pipe"
+    os.close(ready)
+    assert not (tmp_path / "argv").exists()
 
 
 def slow_to_start(where: Path, first: str = ":") -> None:
@@ -930,7 +948,8 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
 
 
 @pytest.mark.full_path
-def test_a_real_agy_that_is_not_signed_in_fails_and_opens_no_sign_in(tmp_path: Path) -> None:
+@pytest.mark.parametrize("offline", [False, True], ids=["not signed in", "a login it cannot refresh offline"])
+def test_a_real_agy_without_a_working_login_fails_and_opens_no_sign_in(tmp_path: Path, offline: bool) -> None:
     """From a terminal on a desktop, which is where agy opens the page: over SSH it only prints the address."""
     if shutil.which("agy") is None:
         pytest.skip("no agy on PATH")
@@ -938,10 +957,18 @@ def test_a_real_agy_that_is_not_signed_in_fails_and_opens_no_sign_in(tmp_path: P
     bin_dir.mkdir()
     (bin_dir / "xdg-open").write_text(f"#!/bin/sh\ntouch {tmp_path}/opened\n")
     (bin_dir / "xdg-open").chmod(0o755)
+    log = tmp_path / ".gemini/antigravity-cli/cli.log"
+    log.parent.mkdir(parents=True)
+    if offline:
+        (log.parent / "antigravity-oauth-token").write_text(json.dumps({"auth_method": "consumer", "id_token_email": "t@example.invalid", "token": {
+            "access_token": "a", "token_type": "Bearer", "refresh_token": "r", "expiry": "2026-01-01T00:00:00Z", "expires_in": 3599}}))
+        (bin_dir / "agy").write_text(f'#!/bin/sh\nexec bwrap --unshare-net --dev-bind / / {shutil.which("agy")} "$@"\n')
+        (bin_dir / "agy").chmod(0o755)
     env = {name: value for name, value in os.environ.items() if not name.startswith("SSH_")} | {
         "HOME": str(tmp_path), "DISPLAY": ":0", "PATH": f"{bin_dir}:{os.environ['PATH']}", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null"}
     done = on_a_terminal("--site", "check", "--timeout", "30", *ON_AGY, cwd=tmp_path, env=env)
     assert done.returncode == 1 and "authentication required" in done.stderr
+    assert ("token refresh failed due to network error" in log.read_text()) == offline
     assert not (tmp_path / "opened").exists()
 
 

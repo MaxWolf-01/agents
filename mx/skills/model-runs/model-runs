@@ -229,7 +229,7 @@ run() {
     fi
     # The adapter becomes the base harness's process, under the holder that
     # ends it and all it started.
-    set -- "$python" "$adapters/hold.py" "${timeout:-0}" \
+    set -- "$python" "$adapters/hold.py" $$ "${timeout:-0}" \
         "$python" "$adapters/unattended.py" start "$scratch/run" "$site" "${needs[@]}"
     # TERM ends the run as `dispatch-ctl stop` does, and an interrupt the same
     # way: the holder gets TERM, the line then says `stopped` and
