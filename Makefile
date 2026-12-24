@@ -138,6 +138,8 @@ coverage:
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/cli/; the rest go to pytest.
+# Either pytest stage runs nothing where TESTS names files of the other's alone.
+test-full-path: PYTEST_PASSING = --passing 5
 test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 test-full-path: $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
