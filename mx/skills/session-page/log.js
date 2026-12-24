@@ -162,7 +162,7 @@
   // ---- the drawer
 
   const panel = Object.assign(document.createElement("aside"), { className: "log", id: "log" })
-  panel.setAttribute("aria-label", "the focused turn's tool calls")
+  panel.setAttribute("aria-label", "the log")
   document.body.append(panel)
   // its left edge is the tasks' left edge, whatever width they have (folded, the narrow layout's single
   // column), so it covers the tasks and the timeline whole; where they are hidden (a phone, on the turns), the window
@@ -265,7 +265,9 @@
     shownSteps = steps
     const did = steps.filter((s) => s.kind !== "said")
     const first = did[0], last = did[did.length - 1]
-    const span = !first ? "" : shownFor === LIVE ? running(first) : `<span class="took">${took(secs(first.at, last.done || last.at))}</span>`
+    // a turn begins with its message, ahead of its first step
+    const began = shownFor === LIVE && (window.liveCalls.heard?.[0] ?? first)
+    const span = began ? running(began) : !first ? "" : `<span class="took" data-tip="From the first step to the last">${took(secs(first.at, last.done || last.at))}</span>`
     const work = stretches(steps, shownFor === LIVE)
     const empty = shownFor === LIVE ? "no tool calls yet"
       : !settled ? "loading the tool calls…"
@@ -352,7 +354,8 @@
   // ---- what the agent does now, at the top of the timeline: the model's line (now_line.py) while it is a current one,
   // else the newest step in the words the log has for it
 
-  // on a phone the timeline is below the tasks, so its first entry stands over both
+  // on a phone, the width at which page.css shows one view at a time, the timeline is below the tasks, so its first
+  // entry stands over both
   const side = document.querySelector(".side"), phone = matchMedia("(max-width: 44rem)")
   const placeNow = () => (phone.matches ? side.prepend(nowRow) : columnHead.after(nowRow))
   placeNow()
@@ -425,7 +428,8 @@
     e.preventDefault()
     const block = b.closest("[data-block]")
     ;(block.querySelector(":scope > summary") ?? block).focus({ preventScroll: true })
-    if (!isOpen()) toggle(true)
+    toLive = false
+    isOpen() ? draw() : toggle(true)
   })
   nowRow.addEventListener("click", () => { toLive = !!window.liveCalls; isOpen() ? draw() : toggle(true) })
   poll()

@@ -1584,10 +1584,10 @@ KEYS = [
     ("Q", "fold or show the timeline"),
     ("r", "review the batch, from anywhere on the page: Enter there sends it as one message, Esc goes back"),
     ("1 to 9", "open the turn's nth artefact, or the open card's"),
-    ("l", "show or close the focused turn's tool calls; where none is picked, the turn under way's, else the newest turn's; "
-          "with them open, k on the newest turn goes on to the turn under way's"),
-    ("O", "the open tool calls' next level: a line per stretch of work, a row per step, everything"),
-    ("Tab", "hand the keys to the open tool calls and back; there j k walk its lines, o Enter open one, g g G first, last"),
+    ("l", "show or close the focused turn's log; where none is picked, the turn under way's, else the newest turn's; "
+          "with it open, k on the newest turn goes on to the turn under way's"),
+    ("O", "the open log's next level: a line per stretch of work, a row per step, everything"),
+    ("Tab", "hand the keys to the open log and back; there j k walk its lines, o Enter open one, g g G first, last"),
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
     ("Y", "copy the whole session as markdown: every message and turn, oldest first"),
     ("M", "the same, with each turn's times and tokens and each record's frontmatter"),
@@ -1636,6 +1636,7 @@ class Outcome:
     where: str  # where it was said, under the answer on its card; empty where `glance` says it
     letter: str = ""  # the option picked, where the answer opens with one
     replaced: bool = False
+    answered: bool = True  # not so where the item went with no answer: replaced, or let go by its ticket
 
 
 def outcome(item: Question | TicketQuestion | ToDo, settled: dict[str, Settled]) -> Outcome | None:
@@ -1648,29 +1649,32 @@ def outcome(item: Question | TicketQuestion | ToDo, settled: dict[str, Settled])
     kind = "to do · " if isinstance(item, ToDo) else ""
     if how.how == "superseded":
         link = f'replaced by <a href="#{how.value.lower()}">{how.value}</a>'
-        return Outcome(link, f'<p class="v-meta">{kind}{link} in turn {how.turn:02d}</p>', f"in turn {how.turn:02d}", replaced=True)
+        place = f"in turn {how.turn:02d}"
+        return Outcome(link, f'<p class="v-meta">{kind}{link} {place}</p>', place, replaced=True, answered=False)
     if how.how == "done":
         said = f"settled by the plan: {inline(how.value)}"
         return Outcome(said, f'<p class="v-meta">{kind}{said}</p>', "")
     if isinstance(item, ToDo):
-        return Outcome(esc(how.value), f'<p class="v-meta">{kind}{esc(how.value)} · {where(how, "cleared")}</p>', where(how, "cleared"))
+        place = where(how, "cleared")
+        return Outcome(esc(how.value), f'<p class="v-meta">{kind}{esc(how.value)} · {place}</p>', place)
     first, _, note = how.value.partition(",")
     option = next((o for o in item.options if o.letter == first.strip()), None)
     free = "" if option and how.value == option.letter else f'<p class="v-small free"><span class="v-meta">your answer</span> {esc(how.value)}</p>'
+    place = where(how, "answered")
     return Outcome(f"{option.letter} · {inline(option.text)}{f', {esc(note.strip())}' if note.strip() else ''}" if option else esc(how.value),
-                   f'{free}<p class="v-meta">{where(how, "answered")}</p>', where(how, "answered"), option.letter if option else "")
+                   f'{free}<p class="v-meta">{place}</p>', place, option.letter if option else "")
 
 
 def ruling(c: TicketQuestion) -> Outcome:
     """How a ticket's question that waits no longer was settled: its ruling, as the ticket records it, or that the
     ticket holds it no more."""
     if c.named is None:
-        return Outcome("no longer a question of its ticket", f'<p class="v-meta">{esc(c.handle)} is no longer a question of its ticket</p>', esc(c.handle))
+        return Outcome("no longer a question of its ticket", f'<p class="v-meta">{esc(c.handle)} is no longer a question of its ticket</p>', esc(c.handle), answered=False)
     if c.named.ruled is None:
-        return Outcome("its ticket is done with it unruled", f'<p class="v-meta">{ticket_link(c)} is done with it unruled</p>', ticket_link(c))
+        return Outcome("its ticket is done with it unruled", f'<p class="v-meta">{ticket_link(c)} is done with it unruled</p>', ticket_link(c), answered=False)
+    place = f"ruled {esc(c.named.ruled)} in {ticket_link(c)}"
     return Outcome(inline(c.named.answer), f'<p class="v-small free"><span class="v-meta">ruling</span> {inline(c.named.answer)}</p>'
-                                           f'<p class="v-meta">ruled {esc(c.named.ruled)} in {ticket_link(c)}</p>',
-                   f"ruled {esc(c.named.ruled)} in {ticket_link(c)}")
+                                           f'<p class="v-meta">{place}</p>', place)
 
 
 def page(session: Session, now: datetime) -> str:
@@ -2017,7 +2021,7 @@ def now_entry(plan: tuple[PlanStep, ...], now: datetime) -> str:
     between = (f'<span class="between"{tip("Runs in the background" + chr(10) + "whether or not a turn does")}>{ICONS["term"]}'
                f'<span>{strip_links(inline(background[0].text))}{more}</span></span>') if background else ""
     return (f'\n    <button type="button" class="now{" runs" if between else ""}" id="now" aria-controls="log" aria-expanded="false" '
-            f'aria-keyshortcuts="l" data-src="{LOG}?{now:%Y%m%d%H%M%S%f}" data-live="{LIVE}"{tip("Under way now" + chr(10) + "Opens its log (l).")}>'
+            f'aria-keyshortcuts="l" data-src="{LOG}?{now:%Y%m%d%H%M%S%f}" data-live="{LIVE}"{tip("Under way now" + chr(10) + "Opens its log.")}>'
             f'<span class="now-line"></span>{between}</button>')
 
 
@@ -2250,7 +2254,7 @@ def answered_list(session: Session) -> str:
 def past_row(item: Question | TicketQuestion | ToDo, out: Outcome | None) -> str:
     anchor = card_anchor(item)
     options = f' data-options="{"".join(o.letter for o in item.options)}"' if isinstance(item, Question) else ""
-    return (f'<div class="t-row past" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options}{"" if out else " hidden"}>'
+    return (f'<div class="t-row past{' answered' if out and out.answered else ''}" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options}{"" if out else " hidden"}>'
             f'<a class="qt v-num" href="#{anchor}">{item.tag}{ANSWERED}</a><span class="t-h">{row_headline(item)}</span>'
             f'<span class="t-said">{out.glance if out else ""}</span></div>')
 
@@ -2313,7 +2317,7 @@ def strip_links(html_text: str) -> str:
     return re.sub(r"</?a\b[^>]*>", "", html_text)
 
 
-ANSWERED = f'<span class="answered-mark" role="img" aria-label="answered" data-tip="Answered">{ICONS["done"]}</span>'  # beside the tag; the page shows it on what waits no longer
+ANSWERED = f'<span class="answered-mark" role="img" aria-label="answered" data-tip="Answered">{ICONS["done"]}</span>'  # beside the tag; the page shows it on what was answered
 
 
 def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: str, meta: str, body: str, keys: str,
@@ -2327,7 +2331,7 @@ def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: 
     answered = f'<p class="answer">{out.glance}</p>' + (f'<p class="v-meta">{out.where}</p>' if out.where else "") if out else ""
     attributes = "".join(f' data-{name}="{esc(value)}"' for name, value in {"handle": handle, "kind": kind, **(data or {})}.items())
     return f"""
-<article class="card {cls}{' past' if out else ''}" id="{anchor}"{attributes} tabindex="-1">
+<article class="card {cls}{' past' if out else ''}{' answered' if out and out.answered else ''}" id="{anchor}"{attributes} tabindex="-1">
   <span class="rail v-num">{rail}{ANSWERED}</span>
   <div class="card-main">
     <div class="outcome">{answered}</div>
@@ -2469,7 +2473,7 @@ def more(t: Turn) -> str:
     holds = " and ".join(["the details"] * bool(t.lead and t.details) + ["the agent's notes"] * bool(t.notes))
     return f"""{shown}
 <details class="said more">
-  <summary{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}><span class="v-meta who">more</span><span class="preview"></span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
+  <summary{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}><span class="v-meta who">more</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
   <div class="said-text">{folded}</div>
 </details>"""
 

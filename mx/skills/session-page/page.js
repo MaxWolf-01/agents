@@ -335,6 +335,7 @@ const drawPast = (row, n) => {
   if (!handles.has(h)) return
   const s = state.said[h] || {}, c = cardOf(row), said = [picked(row, s) || s.act, s.note].filter(Boolean).join(", ")
   row.querySelector(".t-said").textContent = said
+  ;[row, c].forEach((el) => el.classList.toggle("answered", sent))
   c.classList.toggle("past", sent)
   c.querySelector(".outcome").innerHTML = sent ? `${said && `<p class="answer">${esc(said)}</p>`}<p class="v-meta">sent</p>` : ""
   if (sent) c.querySelectorAll("tr[data-option]").forEach((tr) => tr.classList.toggle("chosen", tr.dataset.option === s.pick))

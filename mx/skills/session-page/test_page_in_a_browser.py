@@ -552,12 +552,16 @@ with sync_playwright() as pw:
                   return {count: l?.querySelector("summary b").textContent, open: l?.open, at: r?.dataset.handle ?? null, atPast: !!r?.matches(".past") && r.checkVisibility(),
                           listed: [...(l?.querySelectorAll(".t-row") ?? [])].filter((x) => !x.hidden).map((x) => [x.dataset.handle, x.querySelector(".t-said").textContent]),
                           card: c?.id ?? null, readOnly: !!c?.matches(".past"), outcome: c?.querySelector(".outcome").innerText ?? null,
+                          mark: !!c?.querySelector(".answered-mark").checkVisibility(),
+                          answerFirst: !!c && c.querySelector(".outcome").getBoundingClientRect().bottom > 0 && c.querySelector(".outcome").getBoundingClientRect().bottom <= c.querySelector("h3").getBoundingClientRect().top,
                           chosen: c ? [...c.querySelectorAll("tr.chosen")].map((x) => x.dataset.option) : [],
                           keys: c ? [...c.querySelectorAll(".keys-row")].filter((x) => x.checkVisibility()).map((x) => x.innerText.replace(/\\s+/g, " ").trim()) : []} })()'''
-                out["past"] = [inner.evaluate(PAST)]
+                TOAST = "document.querySelector('#toast.on')?.textContent ?? ''"
+                out["past"], out["toasts"] = [inner.evaluate(PAST)], [inner.evaluate(TOAST)]
                 for key in args.get("then", []):
                     inner.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
                     out["past"].append(inner.evaluate(PAST))
+                    out["toasts"].append(inner.evaluate(TOAST))
                 out["batch"] = inner.evaluate("window.waitingBatch()")
                 if args.get("elsewhere_after"):
                     page.evaluate("(d) => { window.kept = {...window.saved.at(-1), ...d}; window.restaged = false }", args["elsewhere_after"])
@@ -676,7 +680,7 @@ with sync_playwright() as pw:
         STEP = '''(verb) => [...document.querySelectorAll("#log .step")].find((s) => s.querySelector(".kind")?.dataset.tip === verb)'''
         out["closed"] = page.evaluate(SHOWN) | {"loaded": page.evaluate(LOADED)}
         page.keyboard.press("l")
-        page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
         page.click("#log [data-level=steps]")
         out["newest"] = page.evaluate(SHOWN) | {"loaded": page.evaluate(LOADED)}
         page.keyboard.press("j")
@@ -686,7 +690,7 @@ with sync_playwright() as pw:
 
         def opened(verb):
             page.evaluate(f"(verb) => ({STEP})(verb).querySelector('button').click()", verb)
-            page.wait_for_function(f"(verb) => ({STEP})(verb).querySelector('.detail [class^=hljs-]')", arg=verb, timeout=10000)
+            page.wait_for_function(f"(verb) => ({STEP})(verb).querySelector('.detail [class^=hljs-]')", arg=verb, timeout=60000)
             return page.evaluate(f'''(verb) => [...({STEP})(verb).querySelectorAll(".detail pre")].map((p) => ({{lang: p.dataset.lang,
                 cls: p.className, text: p.textContent, lit: !!p.querySelector("[class^=hljs-]"), more: !!p.nextElementSibling?.matches(".more")}}))''', verb)
         out["bash_size"] = page.evaluate(f'''[...({STEP})('ran').querySelectorAll('.size .amount')]
@@ -718,7 +722,7 @@ with sync_playwright() as pw:
         BLOCKS = '''[...document.querySelectorAll("#log .step")].map((s) => [s.querySelector(".subject").textContent,
           [...s.querySelectorAll("pre.code")].map((p) => ({text: p.textContent, lang: p.dataset.lang, lit: !!p.querySelector("[class^=hljs-]"), box: [p.getBoundingClientRect().top, p.getBoundingClientRect().height]}))])'''
         page.keyboard.press("l")
-        page.wait_for_function("document.querySelector('#log .stretch')", timeout=10000)
+        page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
         page.click("#log [data-level=everything]")
         for more in page.query_selector_all("#log .more"):
             more.click()
@@ -730,7 +734,7 @@ with sync_playwright() as pw:
             if step.query_selector(".subject").text_content() in args["named"]:
                 for pre in step.query_selector_all("pre.code:not([data-lang=''])"):
                     pre.scroll_into_view_if_needed()
-                    page.wait_for_function("(p) => p.querySelector('[class^=hljs-]')", arg=pre, timeout=10000)
+                    page.wait_for_function("(p) => p.querySelector('[class^=hljs-]')", arg=pre, timeout=60000)
         page.evaluate(f"{box}.scrollTop = 120")
         out["answered"] = page.evaluate(BLOCKS)
         out["scrolled"].append(page.evaluate(f"{box}.scrollTop"))
@@ -771,13 +775,13 @@ with sync_playwright() as pw:
                   details: [...log.querySelectorAll(".detail")].filter(seen).length,
                   over: [...log.querySelectorAll(".levels, .log-steps :not(pre *)")].filter((el) => seen(el) && el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.outerHTML.slice(0, 200))} })()'''
         page.keyboard.press("l")
-        page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
         out["opened"] = page.evaluate(SHOWN)
         for name, keys in args["walk"]:
             if keys == "reload":
                 page.reload()
                 page.keyboard.press("l")
-                page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
+                page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
             for key in keys.split() if keys != "reload" else []:
                 page.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
             out[name] = page.evaluate(SHOWN)
@@ -821,7 +825,12 @@ with sync_playwright() as pw:
         page.click("#now")
         page.wait_for_function("document.querySelector('#log.open .which > .now-line')", timeout=60000)
         out["clicked"] = page.evaluate(SHOWN)["which"]
-        out["moving"] = page.evaluate("document.getAnimations().length")
+        page.emulate_media(reduced_motion="no-preference")
+        out["moving"] = page.evaluate("document.getAnimations().map((a) => a.animationName).filter(Boolean)")
+        page.emulate_media(reduced_motion="reduce")
+        page.evaluate("document.querySelector('#t04 .turn-log').click()")
+        out["button"] = page.evaluate(SHOWN)["which"]
+        page.keyboard.press("k")
         out["edges"] = page.evaluate('[document.getElementById("log").getBoundingClientRect().left, document.querySelector(".tasks").getBoundingClientRect().left]')
         live.write_text("window.liveCalls = null\n")  # as the Stop hook leaves it
         page.wait_for_function("!document.querySelector('#log .which > .now-line')", timeout=60000)
@@ -846,6 +855,8 @@ with sync_playwright() as pw:
         page.click("#artefacts .chats > summary")
         page.wait_for_function("document.querySelector('#artefacts .chats > .group.cur')", timeout=60000)
         out["opened"] = page.evaluate(MARKED)
+        page.keyboard.press("l")
+        out["log"] = page.text_content("#log .which")
         page.reload()
         out["reloaded"] = page.evaluate(MARKED)
         page.click("#rest-landed > summary")
@@ -1493,6 +1504,7 @@ SEEN = {
 }
 
 
+@pytest.mark.starts_process
 def test_the_log_shows_each_text_as_received_and_colours_it_when_the_highlighter_comes(
     rendered: tuple[Path, Path], transcript: Path, tmp_path: Path
 ) -> None:
@@ -1578,11 +1590,13 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     assert re.fullmatch(r"make test\s+\S+…", seen["first"].pop("head")), "the head says what the agent does now and for how long, nothing else"
     assert seen["first"] == {"which": "make test", "buttons": ["summary", "steps", "everything"], "steps": [["ran", "make test", False]]}
     assert seen["second"]["steps"] == [["ran", "make check", True], ["ran", "make test", False]], "the newest on top"
-    assert seen["turn"]["which"].startswith("04 ") and seen["turn"]["buttons"] == ["summary", "steps", "everything"]
+    assert re.fullmatch(r"04\s+Round 3: the page is a container, and the spec gets a page of its own\s+9m 0s", seen["turn"]["head"]), "its number, headline and time"
+    assert seen["turn"]["buttons"] == ["summary", "steps", "everything"]
     assert (seen["back"]["which"], seen["back"]["steps"]) == (seen["second"]["which"], seen["second"]["steps"]), "k on the newest turn goes on to the turn under way"
     assert seen["newest_again"]["which"] == seen["turn"]["which"], "and j goes back to the newest turn"
     assert seen["now"] == "make check"
-    assert (seen["clicked"], seen["moving"]) == ("make check", 0), "a click on the now line shows the turn under way, a turn picked or not"
+    assert (seen["clicked"], seen["moving"]) == ("make check", []), "a click on the now line shows the turn under way, a turn picked or not"
+    assert seen["button"] == seen["turn"]["which"], "a turn's button shows that turn, though the log is on the one under way"
     assert seen["edges"][0] == seen["edges"][1], "the open log covers the tasks and the timeline whole"
     assert seen["ended"]["which"] == seen["turn"]["which"] and seen["now_after"] == "Measure the page"
     assert seen["begun"] == seen["ended"]["which"], "a click there between turns asks for no turn to come"
@@ -1613,6 +1627,7 @@ def test_a_chat_turn_folded_in_the_timeline_is_marked_on_the_fold(waiting_page: 
     waiting_page.write_text(render_session(waiting_page.parent, transcript))
     seen = probe(waiting_page, "chats")
     assert seen["rests"] == [["rest-next", False], ["rest-landed", True]], "each fold as the reader left it"
+    assert seen["log"] == "chat Noted.", "the log's head names a chat turn by its first line"
     assert seen["folded"] == {"open": False, "marked": ["2 chat replies"], "turn": ids[1]}
     assert seen["opened"] == seen["reloaded"] == {"open": True, "marked": [f"tl-{ids[1]}"], "turn": ids[1]}
 
@@ -1811,13 +1826,16 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
     seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
                  keys=["]", "a", "n", "type:on Monday", "Enter", "r"],
-                 then=["]", "]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "]", "]", "]", "click:#a1 .outcome a"])
-    sent, stop, onto, card, letter, click, note, replaced, back, waits, stop_open, on, _, led = seen["past"]
+                 then=["]", "]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "]", "]", "]", "click:#a1 .outcome a", "]", "[", "]"])
+    sent, stop, onto, card, letter, click, note, replaced, back, waits, stop_open, on, _, led, *stops = seen["past"]
+    says = "no more open: ] again for the answered ones"
     listed = [["Q1", "a · Push now, on Monday"], ["A1", "replaced by A2"]]
     assert (sent["listed"], sent["count"], sent["open"], sent["at"]) == (listed, "2", False, "A2"), sent
-    assert stop == sent, "the last item that waits holds the first ]"
+    assert stop == sent and seen["toasts"][1:3] == [says, ""], "the last item that waits holds the first ] and says why, until the next"
+    assert {s["card"] for s in stops} == {"a2"} and [seen["toasts"][n] for n in (-3, -1)] == [says, says], "another key sets the stop again"
     assert onto["at"] == "Q1" and onto["atPast"] and onto["open"], onto
     assert (card["card"], card["readOnly"], card["chosen"], card["outcome"]) == ("q1", True, ["a"], "a · Push now, on Monday\n\nsent"), card
+    assert (card["mark"], card["answerFirst"], waits["mark"], replaced["mark"], replaced["answerFirst"]) == (True, True, False, False, True)
     assert card["keys"] == ["[ ] items Esc back"], card
     assert letter == click == note == back == card and seen["batch"] == "", (letter, click, note, back)
     assert (replaced["card"], replaced["readOnly"], replaced["outcome"]) == ("a1", True, "replaced by A2\n\nin turn 02"), replaced

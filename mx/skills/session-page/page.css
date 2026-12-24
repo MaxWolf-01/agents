@@ -346,11 +346,11 @@ button.id:hover { color: var(--accent); }
 .opttab td.k { width: 2rem; font-family: var(--font-mono); color: var(--muted); }
 .opttab tr.chosen td { background: var(--wash); }
 .opttab tr.chosen td.k { color: var(--accent); }
-/* a card that waits no longer: a check beside its tag, its answer first, the rest quiet, the option picked marked, no key
+/* a card that waits no longer: a check beside its tag where it was answered, its answer first, the rest quiet, the option picked marked, no key
    that answers */
 .d-card:has(.card.past:not([hidden])) { background: var(--ground-2); }
 .answered-mark { display: none; color: var(--accent); vertical-align: -2px; }
-.past .answered-mark { display: inline-flex; margin-left: 0.2rem; }
+.answered > :is(.rail, .qt) > .answered-mark { display: inline-flex; margin-left: 0.2rem; }
 .d-card .card.past { grid-template-columns: 3.4rem minmax(0, 1fr); }
 .card.past .rail { color: var(--muted); white-space: nowrap; }
 .card.past h3 { margin-top: 0.9rem; font-size: 1rem; font-weight: 400; color: var(--muted); }
@@ -453,6 +453,7 @@ button.id:hover { color: var(--accent); }
 .said.you > summary .who { color: var(--accent); }
 .said.peer > summary .who { color: var(--body); }
 .said > summary .preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 0.92em; }
+.said.more > summary .count { grid-column: 3; }
 .said[open] > summary .preview { visibility: hidden; }
 .said > summary .count { display: inline-flex; gap: 0.7em; white-space: nowrap; }
 .said-text { margin: 0.5rem 0 0.25rem; padding-left: 1.1rem; border-left: 2px solid var(--edge); max-width: var(--measure); font-size: 0.95em; overflow-wrap: anywhere; }
@@ -486,7 +487,8 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
 .free { margin-top: 0.3rem; }
 
 /* On a phone one view at a time, the bar's button flipping them: the turns, or the tasks over the
-   timeline. The control to the newest turn moves into the bar, and what the agent does now over the tasks. */
+   timeline. The control to the newest turn moves into the bar, and what the agent does now over the tasks,
+   by log.js, which knows this width too. */
 .view-toggle { display: none; }
 body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-toggle .to-tasks { display: none; }
 @media (max-width: 44rem) {

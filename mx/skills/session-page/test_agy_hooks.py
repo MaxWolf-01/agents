@@ -236,7 +236,7 @@ def test_the_turn_under_way_shows_its_calls_until_it_ends(agy: Agy) -> None:
     call = {"id": "call_1", "name": "run_command", "args": {"CommandLine": "false", "toolSummary": "Fail"}}
     assert agy.run(live_hook.main, "PreToolUse", toolCall=call) == {}
     agy.run(live_hook.main, "PreInvocation", invocationNum=1)
-    assert live()["prompt"] == "the prompt" and [(s["verb"], s["subject"], s["done"]) for s in live()["steps"]] == [("ran", "Fail", None)]
+    assert live()["heard"][0]["text"] == "the prompt" and [(s["verb"], s["subject"], s["done"]) for s in live()["steps"]] == [("ran", "Fail", None)]
     agy.run(live_hook.main, "PostToolUse", toolCall=call, result="", error="exit 1")
     assert [(s["failed"], s["output"]) for s in live()["steps"]] == [(True, "exit 1")]
     agy.at += 120  # after the prompt's own hook, whose clock is this machine's

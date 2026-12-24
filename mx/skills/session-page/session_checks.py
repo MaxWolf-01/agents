@@ -215,7 +215,7 @@ def turns_on(page: str) -> dict[str, str]:
 
 def answered_rows(page: str) -> list[str]:
     """The rows the page lists as answered, the ones an item still waiting keeps hidden left out."""
-    return [row for tag, row in re.findall(r'<div ([^>]*\bclass="t-row past"[^>]*)>(.*?)</div>', page, re.S) if not re.search(r"\shidden\b", tag)]
+    return [row for tag, row in re.findall(r'<div ([^>]*\bclass="t-row past\b[^>]*)>(.*?)</div>', page, re.S) if not re.search(r"\shidden\b", tag)]
 
 
 def view_of(directory: Path, transcript: Path) -> View:

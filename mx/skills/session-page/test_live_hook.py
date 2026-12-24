@@ -170,7 +170,7 @@ def test_what_the_agent_says_stands_ahead_of_the_calls_it_said_it_before(directo
 
 def test_a_turn_begun_under_the_version_before_goes_on_with_its_calls(directory: Path, run: Callable[..., None]) -> None:
     """A release updates the plugin under turns that run: their live file says nothing of what was heard."""
-    live_hook.write(directory / LIVE, {"heard": [], "steps": []})
+    live_hook.write(directory / LIVE, {"prompt": "fix the log", "steps": []})
     run("PreToolUse", tool_name="Read", tool_input=READ, tool_use_id="a")
     assert [s["id"] for s in live(directory)["steps"]] == ["a"]
 
