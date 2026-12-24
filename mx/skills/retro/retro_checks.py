@@ -1,5 +1,5 @@
-"""What the checks of the retro's collect stage and of its run both build: the period's start, a
-session's transcript entry by entry, and a git repo committed to as max at a given date."""
+"""What the checks of the retro's scripts build: the period's start, a session's transcript entry by
+entry, a ticket, and git run as max."""
 
 import json
 import os
@@ -55,22 +55,9 @@ IDENTITY = {"GIT_AUTHOR_NAME": "max", "GIT_AUTHOR_EMAIL": "max@example.org", "GI
             "GIT_COMMITTER_EMAIL": "max@example.org", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
-def git(repo: Path, *args: str, when: datetime | None = None) -> str:
-    """What git prints, run in `repo` as max, at `when` where it is given."""
-    env = {**os.environ, **IDENTITY, **({"GIT_AUTHOR_DATE": when.isoformat(), "GIT_COMMITTER_DATE": when.isoformat()} if when else {})}
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env).stdout
-
-
-def commit(repo: Path, files: dict[str, str | None], message: str, when: datetime) -> None:
-    for name, text in files.items():
-        path = repo / name
-        if text is None:
-            git(repo, "rm", "-q", name)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        git(repo, "add", name)
-    git(repo, "commit", "-q", "-m", message, when=when)
+def git(repo: Path, *args: str) -> str:
+    """What git prints, run in `repo` as max."""
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env={**os.environ, **IDENTITY}).stdout
 
 
 def ticket(status: str, repos: tuple[str, ...] = ()) -> str:
