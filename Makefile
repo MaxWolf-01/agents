@@ -33,12 +33,12 @@ check: node_modules
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 $(CONTAINED) uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_leak_check.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@PYTHONDONTWRITEBYTECODE=1 $(CONTAINED) uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_forked.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_leak_check.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@uv run --quiet tools/show_conventions.py
 	@tools/model_guide.py --check
 	@$(BUN) tools/typecheck_scripts
-	@echo "manifests parse and carry one version, hooks point at executables, bin/ answers --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, the CLI library and every bun script under tools/ type-check"
+	@echo "manifests parse and carry one version, hooks point at executables, bin/ answers --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, the CLI library and every bun script under tools/ type-check, stages sharing a log each keep their output whole, a script run on a fork ends and speaks as one started by its path"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
@@ -54,21 +54,25 @@ BASE ?= master
 # runtime directory is empty there too: a process without the bus's address in its environment looks for the socket in it.
 # pytest's full-path checks are offered KEYRING_BUS, for one that drives a program signed in through the keyring.
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
-# marked user_systemd run outside it, in a stage of their own, and under FILE_LIMIT all the same.
+# marked user_systemd, full-path checks all, run outside it, in a stage of their own, and under FILE_LIMIT all the same.
 FILE_LIMIT ?= 2147483648
 LIMITED = prlimit --fsize=$(FILE_LIMIT)
 RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
 NO_USER_BUS = $(if $(RUNTIME_DIR),--perms 0700 --tmpfs $(RUNTIME_DIR)) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
-# The agent that signs commits is in the runtime directory, so git signs none here.
-UNSIGNED = --setenv GIT_CONFIG_COUNT 1 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false
-CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(NO_USER_BUS) $(UNSIGNED)
+# The agent that signs commits is in the runtime directory, so git signs none here. Nor does a commit start
+# git's background maintenance, which no repo a check makes lives long enough to need.
+GIT_SETTINGS = --setenv GIT_CONFIG_COUNT 2 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false \
+  --setenv GIT_CONFIG_KEY_1 maintenance.auto --setenv GIT_CONFIG_VALUE_1 false
+CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(NO_USER_BUS) $(GIT_SETTINGS)
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
-UV_RUN = env PYTHONDONTWRITEBYTECODE=1 nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
+UV_RUN = nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
-PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS)
-# The full-path checks test-full-path runs: every one, or those in the test files TESTS names on
-# the command line. Never read from the environment, so an exported TESTS cannot narrow a release.
+# worksteal: neighbouring checks take alike long, and the default scheduler hands a file's slow ones to one process.
+PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist worksteal
+# The test files a run is held to, where the command line names some: test runs their fast checks, test-full-path their
+# full-path ones. Never read from the environment, so an exported TESTS cannot narrow a release.
 TESTS = mx/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
+NAMED = $(if $(filter command line,$(origin TESTS)),$(strip $(TESTS)))
 
 EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
@@ -90,39 +94,39 @@ BUN_ERRORS := '/^\# Unhandled error/,/^error: /{s/^error: (.*)/ERROR unhandled e
 PYTEST_REPORT := -vv -rfEs --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(WITH_KEYRING_BUS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
-USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m 'user_systemd and not full_path'
+USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m user_systemd
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test
 
-# The whole fast suite.
-test: $(EXTENSION)/node_modules node_modules
-	@: >$(TEST_LOG); s=0; \
-	$(PYTEST_STAGE) -m 'not full_path and not user_systemd' mx/ || s=1; \
-	$(USER_SYSTEMD_STAGE) mx/ || s=1; \
-	$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false || s=1; \
-	$(NODE_STAGE) "$(EXTENSION)/tests/**/*.test.ts" || s=1; \
-	$(BUN_STAGE) ./mx/cli ./tools || s=1; exit $$s
+# What the fast suite runs, by the runner of each: the whole of it, or what TESTS names.
+FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/)
+FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
+FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./tools)
+
+# The fast suite, its stages side by side; the type check belongs to the whole suite alone. A shell starts a background
+# command deaf to Ctrl-C, hence the trap.
+# A run that was killed leaves its stages' own logs, which go once they are an hour old: a run under way may hold a newer one.
+# pytest exits 5 when it ran nothing: every check in the files named was a full-path one.
+test: PYTEST_PASSING = $(if $(NAMED),--passing 5)
+test: $(if $(FAST_NODE),$(EXTENSION)/node_modules) $(if $(FAST_BUN),node_modules)
+	@find $(dir $(TEST_LOG)) -maxdepth 1 -name '$(notdir $(TEST_LOG)).*' -mmin +60 -delete; : >$(TEST_LOG); s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
+	$(if $(NAMED),,$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false & beside="$$beside $$!";) \
+	$(if $(FAST_NODE),$(NODE_STAGE) $(FAST_NODE) & beside="$$beside $$!";) \
+	$(if $(FAST_BUN),$(BUN_STAGE) $(FAST_BUN) & beside="$$beside $$!";) \
+	$(if $(FAST_PYTEST),$(PYTEST_STAGE) -m 'not full_path' $(FAST_PYTEST) || s=1;) \
+	for stage in $$beside; do wait $$stage || s=1; done; exit $$s
 
 # The fast tests in the files this tree's changes since BASE reach (tools/affected_tests.py says how).
 # The recipe then prints the test-full-path command that runs those files' full-path checks.
-# pytest exits 5 when it ran nothing: every test it collected was a full-path check.
-test-affected: PYTEST_PASSING = --passing 5
 test-affected:
-	@: >$(TEST_LOG); s=0; tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
+	@s=0; tests=$$(BASE=$(BASE) uv run --quiet tools/affected_tests.py) || exit 1; \
 	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
-	py=$$(echo "$$tests" | grep '\.py$$'); ts=$$(echo "$$tests" | grep '^$(EXTENSION)/.*\.ts$$'); \
-	bun=$$(echo "$$tests" | grep -E '^(mx/cli|tools)/.*\.ts$$'); full=; \
-	if [ -n "$$py" ]; then \
-	  $(PYTEST_STAGE) -m 'not full_path and not user_systemd' $$py || s=1; \
-	  $(USER_SYSTEMD_STAGE) $$py || s=1; \
-	  full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); fi; \
-	if [ -n "$$ts" ]; then \
-	  { $(MAKE) -s $(EXTENSION)/node_modules && $(NODE_STAGE) $$ts; } || s=1; \
-	  full="$$full $(EXTENSION_FULL_PATH)"; fi; \
-	if [ -n "$$bun" ]; then \
-	  { $(MAKE) -s node_modules && $(BUN_STAGE) $$(printf './%s ' $$bun); } || s=1; \
-	  full="$$full $(CLI_FULL_PATH)"; fi; \
+	$(MAKE) -s test TESTS="$$(echo $$tests)" || s=1; \
+	py=$$(echo "$$tests" | grep '\.py$$'); full=; \
+	[ -z "$$py" ] || full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); \
+	! echo "$$tests" | grep -q '^$(EXTENSION)/.*\.ts$$' || full="$$full $(EXTENSION_FULL_PATH)"; \
+	! echo "$$tests" | grep -qE '^(mx/cli|tools)/.*\.ts$$' || full="$$full $(CLI_FULL_PATH)"; \
 	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""; \
 	exit $$s
 
@@ -130,11 +134,11 @@ test-affected:
 # environments `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py
 # and a directory holding coverage alone into them. TESTS on the command line names the test files to run instead, and
 # the report then holds no threshold, since a part of the suite runs a part of the code.
-coverage: COVERED = $(if $(filter command line,$(origin TESTS)),$(TESTS) --cov-fail-under=0,mx/)
+coverage: COVERED = $(if $(NAMED),$(NAMED) --cov-fail-under=0,mx/)
 coverage:
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_RUN) --with pytest-cov python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
-	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) \
+	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_RUN) --with pytest-cov pytest -p no:cacheprovider -n $(JOBS) --dist worksteal \
 	  -q -m 'not full_path' --cov --cov-report=term $(COVERED)
 
 # Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/cli/; the rest go to pytest.
@@ -142,7 +146,8 @@ test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 test-full-path: $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
 	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/cli/.*\.ts$$'); \
-	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m full_path $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; \
+	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m 'full_path and not user_systemd' $$py; } || s=1; \
+	{ [ -z "$$py" ] || $(USER_SYSTEMD_STAGE) $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; \
 	{ [ -z "$$bun" ] || $(BUN_STAGE) $$(printf './%s ' $$bun); } || s=1; exit $$s
 
 $(EXTENSION)/node_modules: $(EXTENSION)/package-lock.json

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+import forked
+
 SPAWN = Path(__file__).resolve().parent / "spawn"
 MX = SPAWN.parents[2]
 CALLER = "11111111-2222-3333-4444-555555555555"
@@ -55,10 +57,10 @@ def stub(tmp_path: Path) -> Path:
 
 def spawn(stub: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
     base = {k: v for k, v in os.environ.items() if k not in {"MX_ORIGIN_SESSION", "MX_SPAWNED"}}
-    return subprocess.run([str(SPAWN), *args], capture_output=True, text=True, cwd=stub / "work",
-                          env=base | {"PATH": f"{stub / 'bin'}:{os.environ['PATH']}", "STUB": str(stub),
-                                      "SPAWN_STATE_DIR": str(stub / "state"),
-                                      "MODEL_RUNS_LOG": str(stub / "runs.jsonl")} | CALLERS_SHELL | env)
+    return forked.run([SPAWN, *args], cwd=stub / "work",
+                      env=base | {"PATH": f"{stub / 'bin'}:{os.environ['PATH']}", "STUB": str(stub),
+                                  "SPAWN_STATE_DIR": str(stub / "state"),
+                                  "MODEL_RUNS_LOG": str(stub / "runs.jsonl")} | CALLERS_SHELL | env)
 
 
 def launched(stub: Path, *args: str, **env: str) -> subprocess.CompletedProcess:

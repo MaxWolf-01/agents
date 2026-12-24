@@ -130,9 +130,8 @@ def initialised(at: Path, branch: str = "main") -> Path:
     """A new repo at `at`, on `branch`, with no commit yet."""
     at.mkdir(parents=True, exist_ok=True)
     git(at, "init", "-q", "-b", branch, ".")
-    git(at, "config", "user.email", "checks@example.com")
-    git(at, "config", "user.name", "checks")
-    git(at, "config", "commit.gpgsign", "false")  # a check that moves HOME takes the signing key with it
+    with (at / ".git" / "config").open("a") as config:  # a check that moves HOME takes the signing key with it
+        config.write("[user]\n\temail = checks@example.com\n\tname = checks\n[commit]\n\tgpgsign = false\n")
     return at
 
 

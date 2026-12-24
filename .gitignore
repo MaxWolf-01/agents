@@ -10,3 +10,4 @@ node_modules/
 .coverage
 .coverage.*
 .test.log
+.test.log.*
