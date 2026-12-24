@@ -3,7 +3,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Check that every script in mx/bin/*.html parses, so a syntax error that stops a page from loading fails here.
+"""Check that every script in mx/bin/*.html and bin/*.html parses, so a syntax error that stops a page from loading fails here.
 
 Each inline script is parsed by node the way the browser takes it: a module as a module, any other as a classic script.
 JSON blocks hold a placeholder until their page is served, so they are left out.
@@ -15,7 +15,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from check import BIN, check, fail, finish, needs, passed  # noqa: E402
+from check import BIN, ROOT_BIN, check, fail, finish, needs, passed  # noqa: E402
 
 # Reads JS from stdin, and its kind, page and the line it starts on from argv; prints the parse error, if any.
 PARSE = """
@@ -68,7 +68,7 @@ needs("node")
 for kind, source, bad in [("module", "let a; let a;", True), ("module", "await 0; export {}", False),
                           ("classic", 'let a = "</b>"; let a;', True), ("classic", "with (a) b()", False)]:
     check(f"a {kind} script `{source}` {'fails' if bad else 'parses'}", bad, bool(errors(kind, "x.html", 1, source)))
-for page in sorted(BIN.glob("*.html")):
+for page in sorted([*BIN.glob("*.html"), *ROOT_BIN.glob("*.html")]):
     parser = Scripts()
     parser.feed(page.read_text())
     if not parser.found:

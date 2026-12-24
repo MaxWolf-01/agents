@@ -94,13 +94,14 @@ def finish() -> NoReturn:
 # --- what the code under test is reached through
 
 BIN = Path(__file__).resolve().parents[1] / "mx" / "bin"
+ROOT_BIN = Path(__file__).resolve().parents[1] / "bin"
 
 
-def bin_module(name: str, module: str = ""):
-    """mx/bin/<name> loaded as a module, registered as `module` (its name with _ for -) in sys.modules, where
-    dataclasses resolve their annotations. mx/bin/ is on $PATH, so the load leaves no __pycache__ there."""
+def bin_module(name: str, module: str = "", where: Path = BIN):
+    """<where>/<name> loaded as a module, registered as `module` (its name with _ for -) in sys.modules, where
+    dataclasses resolve their annotations. The directory is on $PATH, so the load leaves no __pycache__ there."""
     module = module or name.replace("-", "_")
-    loader = SourceFileLoader(module, str(BIN / name))
+    loader = SourceFileLoader(module, str(where / name))
     loaded = sys.modules[module] = importlib.util.module_from_spec(importlib.util.spec_from_loader(module, loader))
     writes, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
