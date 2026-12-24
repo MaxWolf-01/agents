@@ -252,6 +252,7 @@ def test_a_runner_that_is_no_file_stops_the_spawn_before_the_host_is_touched() -
 
 def test_a_first_spawn_stages_its_host_and_starts_the_worker_on_the_tickets_context() -> None:
     world = spawning()
+    world.recorded(("lamp-ui", "dim-preset", ME))
     assert world.play("ctl", "--host", FAR, "--setup-cmd", "make it", "spawn", SLUG, "opus", "--effort", "low") == 0
     assert world.remotes == {("code", "agent-far"): f"{FAR}:repos/dispatch/lamp.git", ("agent", "agent-far"): f"{FAR}:repos/dispatch/lamp-agent.git"}
     assert f"{FAR}$ bash {SCRATCH}/dispatch-ctl init lamp main '' '' '' main" in world.ran
@@ -259,7 +260,7 @@ def test_a_first_spawn_stages_its_host_and_starts_the_worker_on_the_tickets_cont
     assert [line for line in world.ran if " push " in line] == [
         f"git -C {AGENT} push -q --no-verify agent-far main", f"git -C {LAMP} push -q --no-verify agent-far main"]
     assert started(world) == [f"{FAR}$ env DISPATCH_HARNESS=claude bash {SCRATCH}/dispatch-ctl spawn {SLUG} opus --effort low"]
-    assert world.runs == [("main", SLUG, FAR)]
+    assert world.runs == [("lamp-ui", "dim-preset", ME), ("main", SLUG, FAR)]
     context = f"# {SLUG}, as it stands\n"
     assert world.files[ROUND / f"ticket-{SLUG}.md"] == context, "what the next round's is compared with"
     assert world.files[ROUND / f"prompt-{SLUG}.md"] == world.files[ROUND / f"context-{SLUG}.md"] == f"{context}\n## this round's message\n\nWork it.\n"
@@ -474,9 +475,11 @@ def test_a_spawn_on_the_machine_it_named_waits_there_and_keeps_its_record() -> N
     world = spawning()
     codes = iter([3, 1])
     world.answers["dispatch-ctl spawn"] = lambda: Done(next(codes))
+    recorded = []
+    world.waited = lambda: recorded.append(set(world.runs))
     assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 1
     assert world.waits == [("slot", 60)] and world.said == [f"no slot free on the machine of {FAR}; looking again in 60s"]
-    assert set(world.runs) == {("main", SLUG, FAR)}, "a failed spawn still says where to look"
+    assert recorded == [{("main", SLUG, FAR)}] and set(world.runs) == recorded[0], "a failed spawn still says where to look"
     assert ROUND / f"ticket-{SLUG}.md" not in world.files, "no round started on that context"
 
 
@@ -553,18 +556,31 @@ def test_a_wait_tries_a_host_it_lost_for_two_minutes_and_ends_as_the_run_did() -
     assert world.ran[-1].endswith(f"dispatch-ctl wait {SLUG} --stall 900") and len(world.waits) == 1
 
 
-def test_a_push_goes_to_every_host_with_a_run_and_one_failure_stops_none_of_the_rest() -> None:
-    world = World([a_ticket("broken", repos=["attic"]), a_ticket(SLUG)], answers={"push .*agent-near": 1})
+def pushed(world: World) -> list[tuple[str, str, str]]:
+    """Each push: the repo, the remote and what was pushed."""
+    return [(Path(words[2]).name, words[-2], words[-1]) for line in world.ran if " push " in line for words in [line.split()]]
+
+
+def test_a_push_takes_this_branch_and_each_runs_listed_bases_to_every_host_with_a_run() -> None:
+    world = World()
     listing_backend(world)
-    world.recorded(("main", "broken", "agent@near"), ("main", "long-retired", FAR), ("main", SLUG, FAR), ("main", "here", ME))
-    assert world.play("push") == 1
-    pushed = [line.split() for line in world.ran if " push " in line]
-    assert [(Path(words[2]).name, words[-2], words[-1]) for words in pushed] == [
-        ("agent", "agent-near", "main"), ("lamp", "agent-near", "main"), ("agent", "agent-far", "main"), ("lamp", "agent-far", "main"),
-        ("Backend", "agent-far-lamp", "+development:refs/heads/development")]
-    assert "broken's repos: names attic, which `tracker repos` does not list" in world.said
-    world.recorded(("main", SLUG, ME))
-    assert world.play("push") == 0 and not any(" push " in line for line in world.ran), "this machine's runs cut from the checkouts here"
+    world.recorded(("main", "long-retired", FAR), ("main", SLUG, FAR), ("main", "here", ME), ("lamp-ui", SLUG, "agent@near"))
+    assert (world.play("push"), world.said) == (0, [])
+    assert pushed(world) == [("agent", "agent-far", "main"), ("lamp", "agent-far", "main"),
+                             ("Backend", "agent-far-lamp", "+development:refs/heads/development")], "this machine cuts from the checkouts here"
+
+
+@pytest.mark.parametrize("broken, says", [
+    ({"answers": {"lamp push .*agent-near": 1}}, "pushing main of the code repo to agent@near failed: the lines above say why"),
+    ({"tickets": [a_ticket("broken", repos=["attic"]), a_ticket(SLUG)]}, "broken's repos: names attic, which `tracker repos` does not list"),
+    ({"tickets": [a_ticket("broken"), a_ticket(SLUG)], "tracker": {"data broken": None}}, "tracker refused data"),
+])
+def test_a_push_that_fails_for_one_host_or_ticket_stops_none_of_the_rest(broken: dict, says: str) -> None:
+    world = World(**broken)
+    listing_backend(world)
+    world.recorded(("main", "broken", "agent@near"), ("main", SLUG, FAR))
+    assert (world.play("push"), world.said) == (1, [says])
+    assert ("lamp", "agent-far", "main") in pushed(world) and ("Backend", "agent-far-lamp", "+development:refs/heads/development") in pushed(world)
 
 
 # ---- fetch -----------------------------------------------------------------------------------
@@ -944,6 +960,12 @@ def test_a_done_ticket_whose_branch_is_merged_into_no_branch_here_keeps_it_and_s
     assert BRANCH in world.repos[name].tips
 
 
+def test_a_done_ticket_with_a_round_still_unmerged_is_not_retired() -> None:
+    world = done("agent", unmerged=("code",))
+    world.tracker["land"] = landed(world, "code@base..code-tip", merged=False, status="done")
+    assert (world.play("review", SLUG), world.said) == (0, []) and len(world.runs) == 1
+
+
 def test_a_branch_git_does_not_delete_fails_the_retiring_and_one_already_gone_is_passed_over() -> None:
     world = done("agent", answers={"branch -q -D": 1})
     assert world.play("review", SLUG) == 1
@@ -1044,6 +1066,7 @@ def test_a_probe_first_retires_the_runs_of_tickets_done_or_gone_whose_work_merge
     assert [line for line in world.ran if line.endswith("dispatch-ctl probe")] == [
         f"{FAR}$ bash {SCRATCH}/dispatch-ctl probe", f"{FAR}$ bash .local/state/dispatch/lamp-lamp-ui/dispatch-ctl probe",
         f"{FAR}$ bash {SCRATCH}/dispatch-ctl probe"], "the sweep's two, then the probe asked for"
+    assert not world.on_stdout
     assert BRANCH not in world.repos["code"].tips
 
 

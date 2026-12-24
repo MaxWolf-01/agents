@@ -102,6 +102,8 @@ class World:
     said: list[str] = field(default_factory=list)
     printed: list[str] = field(default_factory=list)
     waits: list[tuple[str, int]] = field(default_factory=list)
+    waited: Callable[[], object] = lambda: None  # called at each wait
+    on_stdout: list[str] = field(default_factory=list)  # the commands whose own output went there
     boards: int = 0
     aside: int = 0  # how deep in steps whose output goes to stderr
 
@@ -122,7 +124,7 @@ class World:
 
     def play(self, *argv: str) -> int:
         """The exit status of `dispatch <argv>`, what it said and printed since the last one kept."""
-        self.ran, self.given, self.said, self.printed, self.waits = [], [], [], [], []
+        self.ran, self.given, self.said, self.printed, self.waits, self.on_stdout = [], [], [], [], [], []
         caller = steps.Caller(ME, Path("/home/agent"), self.env, Path("/mx/skills/dispatch"), 7, self.runner)
         try:
             return self.perform(steps.dispatched(argv[0], list(argv[1:]), caller))
@@ -146,6 +148,8 @@ class World:
         line = f"{at}$ {words[-1]}" if at else " ".join(words)
         self.ran.append(line)
         self.given.append(step)
+        if step.out == "shown" and not self.aside:
+            self.on_stdout.append(line)
         for pattern, answer in reversed(self.answers.items()):
             if re.search(pattern, line):
                 answer = answer() if callable(answer) else answer
@@ -259,6 +263,7 @@ class World:
     def on_wait(self, step: steps.Wait) -> None:
         self.said.append(step.line)
         self.waits.append((step.what, step.seconds))
+        self.waited()
 
     def on_become(self, step: steps.Become) -> None:
         self.ran.append(" ".join(step.command))

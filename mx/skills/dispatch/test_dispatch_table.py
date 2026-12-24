@@ -43,7 +43,7 @@ def test_a_table_with_no_workers_says_so_and_a_narrow_one_is_cut_to_the_width() 
 
 
 def test_the_running_workers_come_first_and_the_exited_ones_last_with_what_was_not_read_between() -> None:
-    drawn = table([exited("aaa"), dispatch_table.unanswered("agent@off", 255), row("zzz", host="zz@far")], 0, False)
+    drawn = table([row("aaa", "exited", age=0, idle=0), dispatch_table.unanswered("agent@off", 255), row("zzz", host="zz@far")], 0, False)
     assert [line.split()[3] for line in drawn.splitlines()[1:-2]] == ["running", "unreachable", "exited"]
     assert drawn.splitlines()[-1] == "1 running  1 exited  1 unreachable"
 
