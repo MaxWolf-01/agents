@@ -303,7 +303,6 @@ ONLY = {
     "claude": {
         "live_hook.py": "agy waits for a hook, so `agy_live.sh` starts it",
         "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
-        "first_message_hook.py": "a look takes several seconds: agy would wait for the hook, and hears no answer of one started in the background",
         "self_matching_pkill.py": "it refuses a call, and on agy any answer before a call decides its permission",
         "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
     },
