@@ -6,10 +6,11 @@
   font: 400 0.78rem/1.45 var(--font-mono); }
 .log.open { display: flex; }
 .log-head { flex: none; display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--edge); }
-.log-head .which { flex: 1; min-width: 0; color: var(--strong); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.log-head .which .hl { color: var(--muted); font-weight: 400; }
-.log-head .tally { flex: none; display: inline-flex; align-items: center; gap: 0.6rem; color: var(--muted); }
-.log-head .tally span { display: inline-flex; align-items: center; gap: 0.15rem; }
+.log-head .which { flex: 1; min-width: 0; color: var(--strong); font: 400 0.95rem/1.35 var(--font-body); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.log-head .which .v-num { margin-right: 0.35rem; color: var(--muted); font-size: 0.78rem; }
+/* the turn under way, by the mark it has in the timeline */
+.log-head .now-line::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 0.5rem; border-radius: 50%; background: var(--accent); }
+.log-head .took { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .log-head button { border: none; background: none; color: var(--muted); font: inherit; cursor: pointer; padding: 0.1rem 0.3rem; }
 .log-head button:hover { color: var(--accent); }
 .log-head .levels { flex: none; display: inline-flex; border: 1px solid var(--edge); border-radius: var(--radius); overflow: hidden; }
@@ -49,13 +50,6 @@
 .log .step .took { flex: none; color: var(--muted); opacity: 0.7; }
 .log .step .failed { flex: none; color: light-dark(#9c3d22, #d98a6c); }
 .log .step .took.running { color: var(--accent); opacity: 1; }
-/* the turn under way: a dot that breathes before its name in the head */
-.log-head .pulse { display: inline-block; flex: none; width: 0.5em; height: 0.5em; border-radius: 50%; background: var(--accent);
-  animation: log-pulse 1.6s ease-in-out infinite; }
-.log-head .pulse { margin-right: 0.45em; }
-@keyframes log-pulse { 50% { opacity: 0.25; } }
-@media (prefers-reduced-motion: reduce) { .log-head .pulse { animation: none; } }
-
 /* the step the keys are on, while the log holds them */
 .log.keyed .log-head { border-bottom-color: var(--accent); }
 .log :is(.stretch.cur > .stretch-head, .step.cur > button) { box-shadow: inset 2px 0 0 var(--accent); background: var(--wash-ink); }

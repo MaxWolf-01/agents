@@ -149,13 +149,14 @@
   let toLive = false, cursorWas
   const target = () => (window.liveCalls && (toLive || !cursor()) ? LIVE : focused())
   const LIVE = "live"
+  // a turn as the timeline has it: its number and headline, or `chat` and its reply's first line; the one under way by the
+  // now line, which drawNow writes
   const label = (b) => {
-    if (b === LIVE) return `<span class="pulse" aria-hidden="true"></span>live <span class="hl">· ${esc(window.liveCalls.prompt || "no prompt")}</span>`
+    if (b === LIVE) return '<span class="now-line"></span>'
     if (!b) return "no turn yet"
-    return `${esc(b.matches("details.turn") ? `turn ${b.id.slice(1)}` : "chat turn")} <span class="hl">· ${esc(gist(b))}</span>`
+    return `<span class="v-num">${b.matches("details.turn") ? b.id.slice(1) : "chat"}</span> ${esc(gist(b))}`
   }
-  // a turn's headline, or when a chat turn ended, its date and time
-  const gist = (b) => b.matches("details.turn") ? b.querySelector(".hl").textContent : b.querySelector(".rail .when").dataset.tip
+  const gist = (b) => group(b).querySelector(".hl").textContent
   let shownFor = null
 
   // what a step wrote and read, as the model sees it: a thought or a call's request written, and the call's result read
@@ -235,19 +236,19 @@
     shownSteps = steps
     const did = steps.filter((s) => s.kind !== "said")
     const first = did[0], last = did[did.length - 1]
-    const span = first ? took(secs(first.at, last.done || last.at)) : ""
+    const span = !first ? "" : shownFor === LIVE ? running(first) : `<span class="took">${took(secs(first.at, last.done || last.at))}</span>`
     const work = stretches(steps, shownFor === LIVE)
     const empty = shownFor === LIVE ? "no tool calls yet"
       : !window.toolCalls ? "the tool calls are not beside this page: the next turn's render writes them"
       : "no tool calls for this turn"
     panel.innerHTML = `
       <div class="log-head">
-        <span class="which" title="${esc(shownFor === LIVE ? window.liveCalls.prompt || "" : shownFor ? gist(shownFor) : "")}">${label(shownFor)}</span>
-        <span class="tally">${tallyOf(did)}${span ? `<span data-tip="From the first step to the last">${span}</span>` : ""}</span>
+        <span class="which">${label(shownFor)}</span>${span}
         <span class="levels" role="group" aria-label="how much the log shows" aria-keyshortcuts="O">${LEVELS.map((l) =>
           `<button type="button" data-level="${l}" aria-pressed="${l === level}" aria-label="${l}" data-tip="${SAYS[l]}${"\n"}O goes to the next level.">${icon(l)}</button>`).join("")}</span>
       </div>
       <div class="log-steps">${work.length ? work.map(stretch).reverse().join("") : `<p class="log-empty">${empty}</p>`}</div>`
+    drawNow()
     const box = panel.querySelector(".log-steps")
     box.querySelectorAll("[data-line]").forEach(show)
     at = kept?.line ? lines().findIndex((el) => el.dataset.line === kept.line) : -1

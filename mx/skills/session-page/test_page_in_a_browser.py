@@ -734,7 +734,7 @@ with sync_playwright() as pw:
         if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
             page.click("#view-toggle")
         SHOWN = '''(() => { const log = document.getElementById("log"), seen = (el) => el.checkVisibility()
-          return {which: log.querySelector(".which").textContent.split(" · ")[0], keyed: log.classList.contains("keyed"),
+          return {which: log.querySelector(".which").textContent.split(" ")[0], keyed: log.classList.contains("keyed"),
                   level: [...log.querySelectorAll("[data-level][aria-pressed=true]")].map((b) => b.dataset.level).join(),
                   lines: [...log.querySelectorAll(".name, .step .subject")].filter(seen).map((el) => el.textContent),
                   did: [...log.querySelectorAll(".did")].map((el) => [...el.children].map((c) => c.dataset.tip)),
@@ -758,7 +758,7 @@ with sync_playwright() as pw:
         context, page = open_page(1280, 800)
         live = Path(args["live"])
         SHOWN = '''(() => { const log = document.getElementById("log")
-          return {which: log.querySelector(".which").textContent, buttons: [...log.querySelectorAll(".log-head button")].map((b) => b.getAttribute("aria-label")),
+          return {which: log.querySelector(".which").textContent, head: log.querySelector(".log-head").innerText, buttons: [...log.querySelectorAll(".log-head button")].map((b) => b.getAttribute("aria-label")),
                   steps: [...log.querySelectorAll(".step")].map((s) => [s.querySelector(".kind").dataset.tip,
                     s.querySelector(".subject").textContent, s.querySelector(".took").classList.contains("running")])} })()'''
         live.write_text(args["first"])
@@ -791,11 +791,12 @@ with sync_playwright() as pw:
         out["now"] = page.inner_text("#now")
         page.keyboard.press("Escape")
         page.click("#now")
-        page.wait_for_function("document.querySelector('#log.open .which')?.textContent.startsWith('live')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log.open .which > .now-line')", timeout=60000)
         out["clicked"] = page.evaluate(SHOWN)["which"]
+        out["moving"] = page.evaluate("document.getAnimations().length")
         out["edges"] = page.evaluate('[document.getElementById("log").getBoundingClientRect().left, document.querySelector(".tasks").getBoundingClientRect().left]')
         live.write_text("window.liveCalls = null\n")  # as the Stop hook leaves it
-        page.wait_for_function("!document.querySelector('#log .which').textContent.startsWith('live')", timeout=60000)
+        page.wait_for_function("!document.querySelector('#log .which > .now-line')", timeout=60000)
         out["ended"] = page.evaluate(SHOWN)
         out["now_after"] = page.inner_text("#now")
         # a click there between turns, then a turn begins: the log stays on the turn it shows
@@ -1432,10 +1433,10 @@ def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple
     seen = probe(page, "log")
     assert seen["closed"] == {"open": False, "which": None, "steps": [], "loaded": False}
     newest = seen["newest"]
-    assert newest["open"] and newest["loaded"] and newest["which"].startswith("turn 04 · "), newest
+    assert newest["open"] and newest["loaded"] and newest["which"].startswith("04 "), newest
     assert [verb for verb, _ in newest["steps"][:1]] == ["wrote"], "the newest step on top: the Write of record 04"
     assert newest["steps"][1:] == [["read", "/repo/lines.py"], ["edited", "/repo/page.css"], ["ran", "Run the suite"]]
-    assert seen["after_jj"]["which"].startswith("turn 03 · ")
+    assert seen["after_jj"]["which"].startswith("03 ")
     assert [s for s in seen["after_jj"]["steps"] if s[0] == "thinking"] == [["thinking", "The grid wants a leading word."]]
     bash, ran = seen["bash"]
     assert (bash["lang"], bash["text"], bash["lit"], ran["text"]) == ("bash", "make test BASE=master", True, "321 passed")
@@ -1507,15 +1508,16 @@ def test_the_log_shows_the_turn_under_way_as_its_calls_come_in(rendered: tuple[P
     assert seen["summary"] == ["make test"], "it opens at summary, a stretch the agent said nothing before named by its call"
     assert seen["said"] == ["Next the checks.", long, "make test"], "what it says next is a line at once, and the opened one stays open"
     assert (seen["cut"], seen["whole"]) == ([True, 0], [False, 0]), "the page cuts a line to two rows, and at everything shows a text of one line whole, once"
-    assert seen["first"] == {"which": "live · make the log live", "buttons": ["summary", "steps", "everything"], "steps": [["ran", "make test", False]]}
+    assert re.fullmatch(r"make test\s+\S+…", seen["first"].pop("head")), "the head says what the agent does now and for how long, nothing else"
+    assert seen["first"] == {"which": "make test", "buttons": ["summary", "steps", "everything"], "steps": [["ran", "make test", False]]}
     assert seen["second"]["steps"] == [["ran", "make check", True], ["ran", "make test", False]], "the newest on top"
-    assert seen["turn"]["which"].startswith("turn 04 ") and seen["turn"]["buttons"] == ["summary", "steps", "everything"]
-    assert seen["back"] == seen["second"], "k on the newest turn goes on to the turn under way"
+    assert seen["turn"]["which"].startswith("04 ") and seen["turn"]["buttons"] == ["summary", "steps", "everything"]
+    assert (seen["back"]["which"], seen["back"]["steps"]) == (seen["second"]["which"], seen["second"]["steps"]), "k on the newest turn goes on to the turn under way"
     assert seen["newest_again"]["which"] == seen["turn"]["which"], "and j goes back to the newest turn"
     assert seen["now"] == "make check"
-    assert seen["clicked"] == "live · make the log live", "a click on the now line shows the turn under way, a turn picked or not"
+    assert (seen["clicked"], seen["moving"]) == ("make check", 0), "a click on the now line shows the turn under way, a turn picked or not"
     assert seen["edges"][0] == seen["edges"][1], "the open log covers the tasks and the timeline whole"
-    assert not seen["ended"]["which"].startswith("live") and seen["now_after"] == "Measure the page"
+    assert seen["ended"]["which"] == seen["turn"]["which"] and seen["now_after"] == "Measure the page"
     assert seen["begun"] == seen["ended"]["which"], "a click there between turns asks for no turn to come"
 
 
@@ -1644,7 +1646,7 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
     assert (lines("line"), seen["line"]["cur"], seen["line"]["keyed"]) == (lines("o"), stretches[:1], True), "a click opens a line and takes the keys"
     assert lines("shut") == stretches
     assert seen["clicked"]["level"] == "steps"
-    assert (seen["back"]["which"], seen["back"]["level"], seen["back"]["keyed"]) == ("turn 03", "steps", False), "one choice for every turn"
+    assert (seen["back"]["which"], seen["back"]["level"], seen["back"]["keyed"]) == ("03", "steps", False), "one choice for every turn"
     assert not [state["over"] for state in seen.values() if state["over"]], "a line leaves the window"
 
 
@@ -1820,7 +1822,7 @@ def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_pag
     assert seen["view"] == "tasks" and not seen["between"], seen
     assert seen["now"] == "Taking up your message", seen
     assert seen["opened"].endswith("agent/show/lint/texts.html"), seen
-    assert seen["log"].startswith("turn 01"), seen
+    assert seen["log"].startswith("01 "), seen
 
 
 @pytest.mark.starts_process
