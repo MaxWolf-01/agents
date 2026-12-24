@@ -114,7 +114,9 @@ PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
 USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m user_systemd
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
-BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test
+# The timeout, in ms, ends a wait that never ends. bun's own 5 s a busy host passes, and only the flag reaches every
+# file: bunfig.toml takes no timeout, and a preload's setDefaultTimeout holds for the first file alone (bun 1.4.5).
+BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test --timeout 120000
 
 # What the fast suite runs, by the runner of each: the whole of it, or what TESTS names.
 FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/)
