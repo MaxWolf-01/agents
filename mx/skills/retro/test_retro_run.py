@@ -198,6 +198,7 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     assert git(agent, "rev-parse", branch) == ticket_branch, "the report went to the main checkout, not the ticket's branch"
 
     assert [b["digests"] for b in json.loads((run / "batches.json").read_text())] == [[f"sessions/{read.sid}.md"]]
+    assert json.loads((run / "run.json").read_text())["code"] == {"agents-ticket": str(worktree)}, "not that of the repo `retro/repos` lists"
     assert "- 1.0.0 " in (run / "versions.md").read_text() and (run / "permissions/claude/auto-mode.json").is_file()
     fresh = (stub / "read fresh.argv").read_text().splitlines()
     assert "--restricted" in fresh and "--add-dir" not in fresh and "Bash" not in fresh[fresh.index("--tools") + 1]

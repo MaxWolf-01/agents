@@ -89,6 +89,7 @@ def test_the_starts_a_run_log_holds_are_its_started_lines_alone_whatever_a_messa
     log = (f"2026-10-12T02:00:01Z {decide.dirname(FIRST)} {line}\n"
            "2026-10-13T00:00:00Z 2026-10-13T000000Z failed: collect: git log exited 128: fatal: x\n"
            "hint:\n\nhint: see git help\n"
+           f"2026-10-13T00:00:00Z 2026-10-13T000000Z failed: collect: {decide.dirname(FIRST)} {line}\n"
            f"2026-10-14T00:00:00Z 2026-10-14T000000Z {decide.start_line(WORKFLOW, TERMS, resume=True, due='')}\n")
 
     assert decide.started(log) == [FIRST], "a resumed run started once"
@@ -264,6 +265,10 @@ def test_a_resumed_run_runs_the_stages_that_left_out_a_file(lost: list[str], run
     files = {name: text for name, text in WRITTEN.items() if name not in lost} | (dict.fromkeys(lost, "") if how == "empty" else {})
     assert names(decide.stages_to_run(WORKFLOW, True, files.get, "", "")) == runs
     assert names(decide.stages_to_run(WORKFLOW, False, files.get, "", "")) == names(list(WORKFLOW.stages)), "a new run runs them all"
+
+
+def test_a_resumed_run_runs_synthesis_again_where_its_output_failed_its_check() -> None:
+    assert names(decide.stages_to_run(WORKFLOW, True, (WRITTEN | synthesis("live", [FAST])).get, "", "")) == ["synthesize"]
 
 
 def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_whose_output_fails_its_check() -> None:

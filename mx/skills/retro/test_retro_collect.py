@@ -158,6 +158,12 @@ def test_a_digest_marks_what_max_did_to_a_turn_and_what_the_harness_did_to_it(tm
     assert "5 messages of max's" in digest, "hello, build the parser, parse dates too, and the docs, the quoted one"
 
 
+def test_another_sessions_message_is_none_of_maxs_wherever_an_adapter_says_it_came_from_one() -> None:
+    t = session().says("go on").add({"type": "user", "peers": [{"name": "", "text": "PEER-MARKER"}],
+                                     "message": {"role": "user", "content": "PEER-MARKER"}})
+    assert "PEER-MARKER" not in digest(t).text and digest(t).messages == 1
+
+
 def test_a_command_claude_code_runs_itself_is_no_message_of_maxs() -> None:
     """A local command (/reload-plugins, as the hub types it into a pane) reaches no model; a slash command
     that prompts the model is one of max's messages. Both as Claude Code 2.1.302 writes them."""
@@ -324,11 +330,14 @@ def test_the_older_sample_draws_from_two_to_eight_weeks_back_and_only_sessions_w
     inside = [started(timedelta(weeks=w, hours=3), "old") for w in (2, 4, 7)]
     silent = digest(session(start=UNTIL - timedelta(weeks=3)).answers("nobody spoke"))
     too_old, too_new = started(timedelta(weeks=9), "ancient"), started(timedelta(days=10), "recent")
-    this_week = started(3 * DAY, "now")
+    this_week, after_it = started(3 * DAY, "now"), started(-DAY, "too late")
+    ongoing = session(start=UNTIL - timedelta(weeks=3)).says("a month's work")
+    ongoing.at = SINCE + DAY
+    still_on = digest(ongoing.says("go on"))
 
-    period, older = retro_collect.chosen([*inside, silent, too_old, too_new, this_week], SINCE, UNTIL, None)
+    period, older = retro_collect.chosen([*inside, silent, too_old, too_new, this_week, after_it, still_on], SINCE, UNTIL, None)
 
-    assert period == [this_week] and older == [*inside, silent]
+    assert period == [this_week, still_on] and older == [*inside, silent]
     drawn = retro_collect.weighted_sample(older, retro_collect.SAMPLE_SIZE, random.Random(0))
     assert {d.sid for d in drawn} == {d.sid for d in inside}
 
@@ -404,6 +413,7 @@ def test_a_ticket_is_filed_changed_by_its_status_alone_or_deleted_by_what_its_di
     record = retro_collect.tickets_and_reports(Path("/proj/agent"), [
         (a_commit("file two"), diff("new", "+status: proposed", mode="new file mode 100644") + diff("bare", "+a note", mode="new file mode 100644")),
         (a_commit("name its repo"), diff("same", "-repos: [a]", "+repos: [b]")),
+        (a_commit("trim a space"), diff("same", "-status: open ", "+status: open")),
         (a_commit("rule on it"), diff("moved", "-status: proposed", "+status: open")),
         (a_commit("drop old"), diff("old", "-status: open", mode="deleted file mode 100644")),
     ], [(a_commit("import its report"), "show/moved/report.md", "\nFRICTION: no uv\n")])
