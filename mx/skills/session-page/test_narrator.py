@@ -501,7 +501,8 @@ def test_the_command_prints_the_record_or_the_questions_and_its_status_tells_whi
     assert (worked_example / "turns" / "05.md").exists() == (status == 0)
     assert {json.loads(line)["site"] for line in (where / "runs.jsonl").read_text().splitlines()} == {"narrator"}
     assert f"{NOTES.strip()}\n</notes>" in (where / "stdin").read_text()
-    assert narrator.INSTRUCTIONS.read_text() in (where / "argv").read_text().split("\0")
+    argv = (where / "argv").read_text().split("\0")
+    assert narrator.INSTRUCTIONS.read_text() in argv and argv[argv.index("--effort") + 1] == "low"
     if status == 1:
         assert ("overloaded" if answered is None else "Q8") in done.stderr
         assert str(narrator.INSTRUCTIONS) in done.stdout, "it says how to write the record by hand"
@@ -516,7 +517,7 @@ PRINTS = {
 }
 
 
-@pytest.mark.parametrize("site", ["narrator", "critic"])
+@pytest.mark.parametrize("site", ["narrator", "critic", "critic-report"])
 @pytest.mark.parametrize("model_named, program, events", [(m, *p) for m, p in PRINTS.items()], ids=PRINTS)
 def test_a_sites_model_is_the_one_line_that_names_it(
     site: str, model_named: str, program: str, events: list[dict], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
@@ -529,6 +530,7 @@ def test_a_sites_model_is_the_one_line_that_names_it(
     for name, value in {"PATH": f"{where}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path), "MODEL_RUNS_LOG": str(where / "runs.jsonl"),
                         "XDG_STATE_HOME": str(where / "state")}.items():
         monkeypatch.setenv(name, value)
+    assert site in model_call.MODELS
     monkeypatch.setitem(model_call.MODELS, site, model_named)
     assert ANSWER("You narrate.", "the page", site=site, effort="medium", timeout_s=60).strip() == RECORD
     argv = (where / "argv").read_text().split("\0")

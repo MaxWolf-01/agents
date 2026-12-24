@@ -40,6 +40,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
 import front_end  # noqa: E402
+import session_log  # noqa: E402
 from base_harness import Session as Recorded, entries_from_the_start, live_sessions, own_homes, recorded_sessions, title as kept_title  # noqa: E402
 from narrator import cards_of  # noqa: E402
 from session_page import (  # noqa: E402
@@ -359,9 +360,15 @@ def recent_sessions(but: str) -> list[Earlier]:
     recent = []
     for s in itertools.chain.from_iterable(map(recorded_sessions, own_homes())):
         last = datetime.fromtimestamp(s.transcript.stat().st_mtime).astimezone()
-        if last < since or s.id == but or not (opening := opening_of(s.transcript)) or left_out(opening[0]):
+        if last < since or s.id == but:
             continue
-        recent.append(Earlier(s, pages_directory(s.home, s.id), *opening, last))
+        try:
+            opening = opening_of(s.transcript)
+        except Exception as e:  # one session, or one base harness's change of format, keeps no other from being found
+            session_log.log(s.id, look="left out", why=repr(e)[:500])
+            continue
+        if opening and not left_out(opening[0]):
+            recent.append(Earlier(s, pages_directory(s.home, s.id), *opening, last))
     return sorted(recent, key=lambda s: s.last, reverse=True)
 
 

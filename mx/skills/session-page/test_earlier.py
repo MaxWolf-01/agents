@@ -9,10 +9,12 @@ over an account whose sessions each check writes. The models stand in at `earlie
 against a `claude` on PATH. The oracle is agent/tickets/a-new-session-hears-who-holds-its-subject.md.
 """
 
+import contextlib
 import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -22,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+import base_harness
 import critic
 import earlier
 import first_message_hook
@@ -186,7 +189,7 @@ def test_a_session_with_no_page_is_named_by_claude_codes_title_and_its_opening(h
     assert f'"session {LAMP[:8]}"' in told
 
 
-def agy_session(home: Path, session: str, typed: str, cwd: Path, interactive: bool = True) -> None:
+def agy_session(home: Path, session: str, typed: str, cwd: Path, interactive: bool = True, title: str = "") -> None:
     """A session as Antigravity and the registry its hooks keep leave it."""
     transcript = home / ".gemini" / "antigravity-cli" / "brain" / session / ".system_generated" / "logs" / "transcript_full.jsonl"
     transcript.parent.mkdir(parents=True)
@@ -197,15 +200,21 @@ def agy_session(home: Path, session: str, typed: str, cwd: Path, interactive: bo
     about = home / "state" / "mx" / "agy-sessions" / f"{session}.json"
     about.parent.mkdir(parents=True, exist_ok=True)
     about.write_text(json.dumps({"cwd": str(cwd), "interactive": interactive}))
+    with contextlib.closing(sqlite3.connect(home / ".gemini" / "antigravity-cli" / "conversation_summaries.db")) as database, database:
+        database.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT, title TEXT, parent_conversation_id TEXT)")
+        database.execute("INSERT INTO conversation_summaries VALUES (?, ?, '')", (session, title))
 
 
 def test_a_session_on_another_base_harness_is_found_and_a_run_nobody_sat_at_is_not(held, models, opened, project: Path, tmp_path: Path) -> None:
     held(LAMP, "the pump's lamp")
-    agy_session(tmp_path, PUMP, "the pump rattles", project)
+    agy_session(tmp_path, PUMP, "the pump rattles", project, title="Noise in the pump")
+    running = tmp_path / "state" / "mx" / "agy-running" / f"{os.getpid()}.json"
+    running.parent.mkdir()
+    running.write_text(json.dumps({"session": PUMP, "began": base_harness.began(os.getpid()), "state": "idle", "updated": 1, "changed": 1, "interactive": True}))
     agy_session(tmp_path, HOOVER, "the pump, reviewed by a program", project, interactive=False)
     prompts = models(pump=80)
     told = opened(MESSAGE)
-    assert "it opened with: the pump rattles" in told and f"agy --conversation {PUMP}" in told and f"claude --resume {LAMP}" in told
+    assert '"Noise in the pump", open, last active' in told and "it opened with: the pump rattles" in told and f"agy --conversation {PUMP}" in told and f"claude --resume {LAMP}" in told
     assert {session for session, *_ in looks()[0]["picks"]} == {PUMP, LAMP}
     assert any("its last answer ends: The bearing is worn." in prompt for _, prompt in prompts)
 
@@ -280,6 +289,7 @@ def test_only_the_first_message_starts_a_look(held, models, opened) -> None:
     held(PUMP, "the pump rattles", title="Quiet pump")
     models(pump=80)
     assert opened("/model opus") == "" and opened("<task-notification>done</task-notification>") == "" and looks() == []
+    assert opened('<cross-session-message from-name="x">the pump</cross-session-message>') == "" and looks() == []
     assert opened(MESSAGE) and len(looks()) == 1
     assert opened("the pump again") == "" and len(looks()) == 1
 
@@ -348,9 +358,22 @@ def test_a_look_through_the_tickets_that_fails_keeps_the_sessions_found(held, mo
     assert look["picks"] and "failed" not in look and "no network" in look["tickets_failed"]
 
 
-def test_a_transcript_no_reader_can_read_tells_the_session_nothing(held, opened, registry: Path) -> None:
-    transcript_of(registry.parent, PUMP).write_text('{"type": "user", "cwd": "/srv/pump"}\n[1]\n')
-    assert opened(MESSAGE) == "" and looks()[0]["failed"]
+def test_a_transcript_no_reader_can_read_is_logged_and_keeps_the_other_sessions_found(
+    held, models, opened, project: Path, registry: Path, tmp_path: Path) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump")
+    transcript_of(registry.parent, HOOVER).write_text('{"type": "user", "cwd": "/srv/pump"}\n[1]\n')
+    agy_session(tmp_path, LAMP, "the pump", project)
+    [of_agy] = (tmp_path / ".gemini").rglob("transcript_full.jsonl")
+    of_agy.write_text('{"step_index": 0, "type": "USER_INPUT"}\n')
+    models(pump=80)
+    assert "Quiet pump" in opened(MESSAGE) and "failed" not in looks()[0]
+    assert {e["session_id"] for e in session_log.entries() if e.get("look") == "left out"} == {HOOVER, LAMP}
+
+
+def test_a_look_that_cannot_start_tells_the_session_nothing_and_says_why(held, opened) -> None:
+    directory = held(PUMP, "the pump rattles", title="Quiet pump")
+    (directory / "session.md").write_bytes(b"# Quiet \xff pump\n")
+    assert opened(MESSAGE) == "" and "UnicodeDecodeError" in looks()[0]["failed"]
 
 
 def test_a_log_that_cannot_be_written_costs_the_session_nothing(held, models, opened, monkeypatch, tmp_path: Path) -> None:
@@ -554,6 +577,7 @@ def test_a_model_is_asked_and_answers_with_an_object_and_its_cost(claude, tmp_pa
     assert REAL_ASK("the system", "the prompt", earlier.PICKER) == ({"picks": []}, 0.004)
     argv = (tmp_path / "argv").read_text().splitlines()
     assert argv[argv.index("--model") + 1] == "claude-haiku-5-5" and argv[argv.index("--system-prompt") + 1] == "the system"
+    assert "--no-session-persistence" in argv, "a look leaves no session behind"
     assert (tmp_path / "stdin").read_text() == "the prompt"
 
 

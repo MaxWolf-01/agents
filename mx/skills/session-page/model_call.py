@@ -23,7 +23,7 @@ def answer(system: str, prompt: str, *, site: str, effort: str, timeout_s: int) 
     try:
         done = subprocess.run(
             [str(MODEL_RUNS), "run", "--site", site, "--timeout", str(timeout_s), "--model", MODELS[site], "--effort", effort,
-             "--system-prompt", system, "--bare", "--short-cache"],  # turns come further apart than either cache lasts
+             "--system-prompt", system, "--bare", "--short-cache"],  # the cheaper cache to write: turns come further apart than either lasts
             input=prompt, capture_output=True, text=True, timeout=timeout_s + GRACE_S,
         )
     except subprocess.TimeoutExpired:  # whose own words hold the whole system prompt

@@ -6,7 +6,8 @@
 """Async UserPromptSubmit hook: a new session's first message starts a look for who holds its subject (earlier.py).
 
 Claude Code hands what an async hook answers to the session at its next step, or with the next prompt where the turn is
-over, so the first answer waits for nothing. Antigravity waits for every hook, so agy's manifest does not run this one.
+over, so the first answer waits for nothing. Antigravity waits for every hook and hears nothing of one
+started in the background, so agy's manifest does not run this one.
 
 One file per session under $XDG_STATE_HOME/mx/first-message (~/.local/state/mx) says its first message is past. The
 handoff skill's checkpoint.py leaves it for a session a /clear hands a continuation handoff to, whose first message
