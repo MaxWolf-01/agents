@@ -84,7 +84,7 @@ A merge that is **Ship** or **Show** (the user's global CLAUDE.md, its git block
 
    Exit 0 with nothing printed is a merge that changes none. A path printed, or a failure, makes it Ask. The list is read from the trunk, so a branch cannot take its own paths off it. What the list holds is the user's call.
 2. **Mark it before it lands**: `tracker set <slug> unseen=true`, on the ticket whose branch reaches the trunk. The board then lists it as landed and not seen, and `tracker retire` keeps its tree, its show with it. A build that turns out not to land drops the field again (`unseen=`).
-3. **Clear it once the user has looked**: their `seen` on its show or its review page, or any word of theirs on what it built, is `tracker set <slug> unseen=`, then `tracker retire`.
+3. **Clear it once the user has looked**: any word of theirs on what it built, its show or its review page, is `tracker set <slug> unseen=`, then `tracker retire`.
 
 The ruling still comes, after the landing. An amend is a new ticket, since the old one is done. A reject is a `git revert -m 1` of the merge in each repo; where later work already builds on it, a new ticket that fixes it forward instead. A redo is that revert and a new ticket carrying the old one's brief and the user's reason.
 

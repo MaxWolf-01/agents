@@ -179,10 +179,10 @@ const isPast = (row) => row.matches(".past")
 const cardOf = (row) => (row && row.dataset.card ? document.getElementById(row.dataset.card) : null)
 const hub = (() => { try { return parent !== window && parent.hubWaiting && parent.hubWaiting.holds(window) ? parent.hubWaiting : null } catch { return null } })()
 const STAGED = "session-page:staged:" + document.getElementById("session-id").dataset.copy
-// staged: each item's answer by its handle, {pick, act, note}; seen: the artefacts marked seen, which
-// go in the batch; sent: when each item went in a batch, which keeps it off the tasks until a turn
-// that ended after the send is on the page; said: what each sent item was staged with, for its answered row
-let state = { staged: {}, seen: [], sent: {}, said: {}, earlier: [] }
+// staged: each item's answer by its handle, {pick, act, note}; sent: when each item went in a batch,
+// which keeps it off the tasks until a turn that ended after the send is on the page; said: what each
+// sent item was staged with, for its answered row
+let state = { staged: {}, sent: {}, said: {}, earlier: [] }
 let readable = true  // whether what the hub or this browser keeps could be read
 let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, before = "", pending = null
 const handles = new Set(rows.map((r) => r.dataset.handle))
@@ -197,13 +197,12 @@ const stopOf = (card) => stops().findIndex((r) => r.dataset.card === card)
 const carded = () => stops().filter((r) => r.dataset.card)
 const current = () => stops()[at] || null
 const st = (h) => state.staged[h] || {}
-const seenOf = (h) => state.seen.includes(h)
-const answer = (h) => [st(h).pick || st(h).act || (seenOf(h) ? "seen" : ""), st(h).note].filter(Boolean).join(", ")
+const answer = (h) => [st(h).pick || st(h).act, st(h).note].filter(Boolean).join(", ")
 const line = (h) => `${h}: ${answer(h)}`
-const goes = (h) => !!(state.staged[h] || seenOf(h))
+const goes = (h) => !!state.staged[h]
 // What was staged on an item this render no longer shows (a question settled meanwhile): kept until
 // it is sent, and sent after the rows' lines.
-const orphans = () => [...new Set([...Object.keys(state.staged), ...state.seen])].filter((h) => !handles.has(h))
+const orphans = () => Object.keys(state.staged).filter((h) => !handles.has(h))
 const batch = () => [...items().map((r) => r.dataset.handle).filter(goes), ...orphans()].map(line).join("\n")
 const words = () => (hub ? hub.words(window) : "").trim()
 
@@ -232,16 +231,7 @@ const stage = (h, patch, redraw = true) => {
 const toggle = (h, key, value) => stage(h, { [key]: st(h)[key] === value ? null : value, ...(key === "pick" && { act: null }) })
 // "something is off with it": the answer in place of any other, which the agent reads as RULES.md says
 const WAIT = "wait what"
-const waitWhat = (h) => {
-  state.seen = state.seen.filter((x) => x !== h)
-  stage(h, { pick: null, act: st(h).act === WAIT ? null : WAIT })
-}
-const see = (h, on = !seenOf(h)) => {
-  state.seen = state.seen.filter((x) => x !== h).concat(on ? [h] : [])
-  if (on && st(h).act) stage(h, { act: null }, false)  // seen says the opposite of dismissed and of wait what
-  persist()
-  draw()
-}
+const waitWhat = (h) => stage(h, { pick: null, act: st(h).act === WAIT ? null : WAIT })
 
 // What was staged before this render, less what no longer waits; a sent item comes back once a turn
 // ended after its send, since that turn says whether it settled.
@@ -249,7 +239,7 @@ const ended = [...document.querySelectorAll("[data-block][data-at]")].map((b) =>
 const adopt = (doc) => {
   if (!doc) return
   const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
-  state = { staged: doc.staged || {}, seen: (doc.seen || []).filter((h) => handles.has(h)), sent,
+  state = { staged: doc.staged || {}, sent,
             said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [] }
 }
 const read = !waiting ? Promise.resolve()
@@ -272,7 +262,7 @@ window.waitingChanged = () => {
   return read.then(() => saving).then(() => hub.load(window)).then((r) => {
     if (!r.ok || asked !== changes) return
     const typed = noting !== null ? st(noting).note : null, row = current()
-    adopt(r.staged || { staged: {}, seen: [], sent: {} })
+    adopt(r.staged || { staged: {}, sent: {} })
     // an open card stays open where the other browser sent its item, read-only from then on, and an answered row keeps the keys
     if (row) at = isPast(row) || (open && row.dataset.card) ? stopOf(row.dataset.card) : Math.min(at, items().length - 1)
     if (noting !== null) {
@@ -291,10 +281,9 @@ window.waitingStaged = () => (loaded ? items().filter((r) => goes(r.dataset.hand
 window.waitingSent = (text) => read.then(() => {
   // a line runs over several where its note does
   const sent = `\n${text}\n`, now = Date.now(), keys = inBand()
-  for (const h of new Set([...Object.keys(state.staged), ...state.seen])) if (sent.includes(`\n${line(h)}\n`)) {
+  for (const h of Object.keys(state.staged)) if (sent.includes(`\n${line(h)}\n`)) {
     if (handles.has(h)) { state.sent[h] = now; state.said[h] = st(h) }
     delete state.staged[h]
-    state.seen = state.seen.filter((x) => x !== h)
   }
   persist()
   // back to the first item still waiting, the keys kept in the tasks where the review had them
@@ -319,7 +308,7 @@ const picked = (row, s) => {
 }
 const staged = (row) => {
   const h = row.dataset.handle, s = st(h)
-  const what = picked(row, s) || s.act || (seenOf(h) ? "seen" : "")
+  const what = picked(row, s) || s.act
   return what || s.note ? `staged: ${[what, s.note && `note: ${s.note}`].filter(Boolean).join(" · ")}` : ""
 }
 const drawRow = (row, n) => {
@@ -327,24 +316,12 @@ const drawRow = (row, n) => {
   row.hidden = !!state.sent[h]
   row.classList.toggle("at", n === at)
   row.classList.toggle("st", goes(h))
-  row.classList.toggle("dismissed", s.act === "dismissed")
   row.querySelectorAll(".pill").forEach((p) => p.classList.toggle("on", p.dataset.pick === s.pick))
   row.querySelectorAll("[data-act=done], [data-act=dismissed]").forEach((b) => b.classList.toggle("on", b.dataset.act === s.act))
   row.querySelector("[data-act=wait]").classList.toggle("on", s.act === WAIT)
   const noteButton = row.querySelector("[data-act=note]")
   noteButton.classList.toggle("kept", !!s.note)
   noteButton.dataset.tip = s.note ? `Your note\n${s.note}` : "Add a note\nn works from anywhere on the page."
-  const seenButton = row.querySelector(".seen-btn")
-  if (seenButton) {
-    const on = seenOf(h)
-    seenButton.classList.toggle("on", on)
-    seenButton.setAttribute("aria-pressed", on)
-    seenButton.querySelector("span").textContent = on ? "Seen" : "Mark seen"
-    seenButton.dataset.tip = on ? "Marked seen\nIt stays until you send, so you can still undo it." : "Mark it seen\nIt leaves this list when you send, and the agent is told."
-    // the timeline marks it too, until the send takes it off the tasks
-    const target = row.querySelector("a[data-artefact]").dataset.artefact
-    column.querySelectorAll("a[data-artefact]").forEach((a) => { if (a.dataset.artefact === target) a.closest("li").classList.toggle("seen-staged", on) })
-  }
 }
 // an answered item's row; one sent since the render shows what was sent, on its row and its card
 const drawPast = (row, n) => {
@@ -393,9 +370,8 @@ const message = () => {
 }
 const drawReview = (list) => {
   const left = list.filter((r) => !goes(r.dataset.handle))
-  const named = (r) => (r.dataset.kind === "look" ? r.querySelector(".t-h").textContent : r.dataset.handle)
-  const stays = !left.length ? `<p class="left-out v-small">Every item has an answer, or was seen.</p>`
-    : `<p class="left-out v-small">Not answered, so they stay: ${esc(left.map(named).join(", "))}</p>`
+  const stays = !left.length ? `<p class="left-out v-small">Every item has an answer.</p>`
+    : `<p class="left-out v-small">Not answered, so they stay: ${esc(left.map((r) => r.dataset.handle).join(", "))}</p>`
   const gone = orphans()
   review.innerHTML = `<h3 class="v-h2">The batch, as the session gets it</h3>` + message() +
     (gone.length ? `<p class="left-out v-small">Staged on items this page no longer shows, and sent with the rest: ${esc(gone.join(", "))}.</p>` : "") +
@@ -452,7 +428,7 @@ const note = (row) => {
   noting = h
   before = st(h).note || ""
   const field = Object.assign(document.createElement("textarea"), { className: "note-in", value: before, rows: 1,
-    placeholder: `a note on ${row.dataset.kind === "look" ? "it" : h}; ↵ keeps it, ⇧↵ a new line, Esc drops the edit` })
+    placeholder: `a note on ${h}; ↵ keeps it, ⇧↵ a new line, Esc drops the edit` })
   const fit = () => { field.style.height = "auto"; field.style.height = `${field.scrollHeight + 2}px` }
   field.setAttribute("aria-label", "note")
   const done = (keep) => {
@@ -514,29 +490,27 @@ const bandKey = (key) => {
     return true
   }
   const h = row.dataset.handle, kind = row.dataset.kind
-  if (key === "Enter") { if (!open && !openCard(at) && kind === "look") row.querySelector("a.open").click(); return true }
+  if (key === "Enter") { if (!open) openCard(at); return true }
   if (key === "o" || key === "O") {
-    const link = kind === "look" ? row.querySelector("a.open") : cardOf(row) && cardOf(row).querySelector("a.open")
+    const link = cardOf(row) && cardOf(row).querySelector("a.open")
     // a shift click is what the hub takes for "in a browser tab of its own"
     if (link) link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: key === "O" }))
     return true
   }
   if (!loaded && /^[a-z]$/.test(key)) { say("what you staged is still being read"); return true }
   if (kind === "past") {
-    if (!"dxsnwu".includes(key) && !(row.dataset.options || "").includes(key)) return false
+    if (!"dxnwu".includes(key) && !(row.dataset.options || "").includes(key)) return false
     say(`${h} is answered: its card is read-only`)
     return true
   }
   if (kind === "decide" && key.length === 1 && (row.dataset.options || "").includes(key)) { toggle(h, "pick", key); return true }
   switch (key) {
     case "d": case "x":
-      if (kind === "look" && key === "x") { rowAct(row, "dismissed"); return true }
       if (kind !== "do") return false
       toggle(h, "act", key === "d" ? "done" : "dismissed"); return true
-    case "s": if (kind !== "look") return false; see(h); return true
     case "n": note(row); return true
     case "w": waitWhat(h); return true
-    case "u": stage(h, { pick: null, act: null, note: null }); if (kind === "look") see(h, false); return true
+    case "u": stage(h, { pick: null, act: null, note: null }); return true
   }
   return false
 }
@@ -544,12 +518,8 @@ const rowAct = (row, act) => {
   const h = row.dataset.handle
   at = items().indexOf(row)
   if (act === "note") note(row)
-  else if (act === "seen") see(h)
   else if (act === "wait") waitWhat(h)
-  else {
-    if (act === "dismissed" && seenOf(h)) see(h, false)
-    toggle(h, "act", act)
-  }
+  else toggle(h, "act", act)
 }
 // Q and the timeline head's chevron fold the timeline to a strip, which gives the turns, and a page beside them, its room
 const foldTimelineButton = document.getElementById("fold-timeline")
@@ -574,7 +544,7 @@ const onTasks = (e) => {
   if (row && t.closest(".pill")) { at = items().indexOf(row); toggle(row.dataset.handle, "pick", t.closest(".pill").dataset.pick); return }
   const option = t.closest("tr[data-option]")
   if (option && c && !c.matches(".past")) { const r = rows.find((x) => x.dataset.card === c.id); toggle(r.dataset.handle, "pick", option.dataset.option); return }
-  // a row's tag or words open its card; a link in it, an artefact's or a ticket's, opens what it names
+  // a row's tag or words open its card; a link in it, a ticket's, opens what it names
   if (row && !t.closest("a:not(.qt), button, input")) { e.preventDefault(); if (!openCard(stops().indexOf(row))) focusRow(stops().indexOf(row)) }
 }
 if (waiting) [waiting, dialog].forEach((el) => el.addEventListener("click", onTasks, true))

@@ -274,15 +274,7 @@ button.id:hover { color: var(--accent); }
 .pill { min-width: 1.6rem; height: 1.6rem; padding: 0 0.3rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--ground); color: var(--muted); font: 400 0.78rem/1 var(--font-mono); cursor: pointer; transition: color 150ms, border-color 150ms; }
 .pill:hover { color: var(--accent); border-color: var(--accent); }
 .pill.on { color: var(--ground); background: var(--accent); border-color: var(--accent); }
-.t-row.art { grid-template-columns: 2.9rem minmax(0, 1fr) auto auto; }
-.t-type { display: inline-flex; padding-top: 0.12rem; color: var(--muted); }
-.t-row .art-title { color: var(--accent); text-decoration: none; }
-.t-row .art-title:hover { text-decoration: underline; text-underline-offset: 3px; }
-.seen-btn { display: inline-flex; align-items: center; gap: 0.3rem; height: 1.6rem; padding: 0 0.55rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--ground); color: var(--muted); font: 400 0.75rem/1 var(--font-mono); white-space: nowrap; cursor: pointer; }
-.t-row.dismissed .art-title { color: var(--muted); text-decoration: line-through; }
-.seen-btn:hover { color: var(--accent); border-color: var(--accent); }
-.seen-btn.on { background: var(--accent); border-color: var(--accent); color: var(--ground); }
-.seen-btn .ico { width: 14px; height: 14px; }
+.t-type { display: inline-flex; color: var(--muted); }
 /* a row's note field, under the row and as wide as the column's content, lined up with the row's left edge */
 .note-in.t-note { margin: 0.2rem 0 0.4rem; width: 100%; }
 /* what was answered: folded to its count under what waits, a row its tag, its words and its answer */
@@ -309,13 +301,10 @@ button.id:hover { color: var(--accent); }
 .recap :is(th, td) code { overflow-wrap: anywhere; }
 .card .links { margin-top: 0.8rem; }
 /* the timeline: an artefact's type before it, and one the user looked at marked */
-.column li .t-type { padding: 0; margin-right: 0.3rem; vertical-align: -2px; }
+.column li .t-type { margin-right: 0.3rem; vertical-align: -2px; }
 /* the type and the link one cell, which the mark the hub puts before the link joins */
 .column .tl-art { display: flex; align-items: baseline; gap: 0.25rem; min-width: 0; }
 .column .tl-art a.artefact { flex: 1; min-width: 0; }
-.column li.seen a.artefact, .column li.seen-staged a.artefact { color: var(--muted); }
-.column li:is(.seen, .seen-staged) .t-type svg { display: none; }
-.column li:is(.seen, .seen-staged) .t-type::before { content: "✓"; display: inline-block; width: 15px; color: var(--accent); }
 .turn-log { display: none; }
 .card { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); font-size: 0.92rem; }
 .card[hidden] { display: none; }
@@ -486,7 +475,7 @@ body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-to
   .d-card { min-height: 100%; border: 0; border-radius: 0; padding: 1rem; }
   .t-row .t-acts { opacity: 1; }
   /* a row's words take the screen's width, its controls a line of their own under them */
-  .t-row, .t-row.art { grid-template-columns: 2.4rem minmax(0, 1fr) auto; row-gap: 0.2rem; }
+  .t-row { grid-template-columns: 2.4rem minmax(0, 1fr) auto; row-gap: 0.2rem; }
   .t-row .t-h { grid-column: 2 / 4; }
   .t-row .t-acts { grid-column: 2; grid-row: 2; margin-left: -0.35rem; }
   .t-row .t-pick { grid-column: 3; grid-row: 2; }

@@ -388,7 +388,6 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         spent=spent,
         plan=plan,
         earlier=read_earlier(directory),
-        looked=looked_at(turns, spoken),
     )
 
 
@@ -668,7 +667,7 @@ class Turn:
     # letter or the user's own words, and to the tag of the one that replaced it
     answered: dict[str, str] = field(default_factory=dict)
     superseded: dict[str, str] = field(default_factory=dict)
-    # the artefacts this turn's frontmatter retired from what the user is to look at, by path, to why or what replaced it
+    # the artefacts an older record's `superseded` retired from a list the page kept then, by path, to why or what replaced it
     retired: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -757,8 +756,6 @@ class Session:
     spent: dict[str, "Spent"] = field(default_factory=dict)  # what each turn consumed and produced, by the id of its block, as `log` divides it
     plan: tuple[PlanStep, ...] = ()  # the session's plan (`session_plan`), its steps in the file's order
     earlier: tuple[EarlierNote, ...] = ()  # the earlier sessions on its subject, the most relevant first
-    # each artefact path a line of the user's message named (seen, or a note on it), with when the newest such line was said
-    looked: dict[str, datetime] = field(default_factory=dict)
 
 
 # ---- reading the records ----------------------------------------------------
@@ -1561,7 +1558,6 @@ def log_script(session: "Session") -> str:
 
 ROOT: ContextVar[Path | None] = ContextVar("ROOT", default=None)  # the repo root of the page being rendered
 DIRECTORY: ContextVar[Path | None] = ContextVar("DIRECTORY", default=None)  # the directory of the session being rendered
-LOOKED: ContextVar[dict[str, datetime]] = ContextVar("LOOKED", default={})  # Session.looked, of the session being rendered
 # the hover preview of each question and to-do of the session being rendered, by its tag (`own_previews`)
 OWN: ContextVar[dict[str, str]] = ContextVar("OWN", default={})
 AGENT = tracker.TICKETS.parent  # the agent repo, from the repo root
@@ -1581,7 +1577,6 @@ KEYS = [
     ("Enter", "on an item: open its card, where [ ] move between the cards and Esc goes back"),
     ("a b c", "on a question: pick that option"),
     ("d x", "on a to-do: done, dismissed"),
-    ("o O s x", "on an artefact: open it, open it in a new tab, mark it seen, dismiss it; it leaves once the batch is sent"),
     ("n", "a note on the item in focus, from anywhere, or the answer in words where there is no option; Enter keeps it, Esc drops the edit"),
     ("w", "on an item: wait what, something is off with it, and the agent says it again; a note says what, where you know"),
     ("u", "on an item: clear what is staged"),
@@ -1614,34 +1609,6 @@ def open_todos(session: Session) -> list[tuple[Turn, ToDo]]:
     """The to-dos waiting on the user, with the turn that listed each, oldest first: those no later
     turn answered or superseded."""
     return [(t, d) for t in session.turns for d in t.todos if d.tag not in session.settled]
-
-
-def to_look_at(session: Session) -> list[tuple[Turn, Shown]]:
-    """The artefacts waiting for the user to look at, oldest first: every one a turn linked until a
-    line of the user's message names it, as the page's batch does once they marked it seen or noted
-    it, or a later turn's `superseded:` retires it. An artefact two turns linked waits once, under
-    the later, and one linked again after it left waits again."""
-    retired = {path: t.number for t in session.turns for path in t.retired}
-    found = {s.artefact: (t, s) for t in session.turns for s in shown_links(t, session.root, session.directory)
-             if s.artefact and not seen_since(session.looked, s.link.path, t) and retired.get(s.link.path, 0) <= t.number}
-    return list(found.values())
-
-
-def seen_since(looked: dict[str, datetime], path: str, turn: Turn) -> bool:
-    """Whether a line of the user's named `path` after `turn` linked it: a page rebuilt at its path and
-    linked again waits again."""
-    said = looked.get(path)
-    return said is not None and (turn.written is None or said > turn.written)
-
-
-ARTEFACT_LINE = re.compile(rf"^(\S+): *(?!{MISSED.pattern})\S", re.M)
-
-
-def looked_at(turns: list[Turn], messages: list[tuple[datetime, str]]) -> dict[str, datetime]:
-    """The paths of the turns' artefacts that a line of the user's messages names, in the form the
-    page's batch sends (`<path>: seen`, or a note on it), each with when it was last named."""
-    paths = {link.path for t in turns for link in t.artefacts}
-    return {m.group(1): at for at, text in sorted(messages, key=lambda m: m[0]) for m in ARTEFACT_LINE.finditer(text) if m.group(1) in paths}
 
 
 def own_previews(session: Session) -> dict[str, str]:
@@ -1707,11 +1674,10 @@ def ruling(c: TicketQuestion) -> Outcome:
 def page(session: Session, now: datetime) -> str:
     """The session page, with every path a record writes resolved from the session's repo root."""
     root, names, directory = ROOT.set(session.root), NAMES.set(qualified.cites(session.root / AGENT)), DIRECTORY.set(session.directory)
-    looked, own = LOOKED.set(session.looked), OWN.set(own_previews(session))
+    own = OWN.set(own_previews(session))
     try:
         return assemble(view(session), now)
     finally:
-        LOOKED.reset(looked)
         OWN.reset(own)
         ROOT.reset(root)
         NAMES.reset(names)
@@ -1762,7 +1728,6 @@ class View:
     rows: tuple[Row, ...]  # newest first, each chat turn among the numbered ones by its time
     waiting: tuple[tuple[Turn, Question | TicketQuestion], ...]  # open_questions
     todos: tuple[tuple[Turn, ToDo], ...]  # open_todos
-    looks: tuple[tuple[Turn, Shown], ...]  # to_look_at
     span: tuple[str, ...]  # the dates the turns fall on: one, or the first and the last; none with no turn
 
     @property
@@ -1786,7 +1751,6 @@ def view(session: Session) -> View:
         rows=rows,
         waiting=tuple(open_questions(session)),
         todos=tuple(open_todos(session)),
-        looks=tuple(to_look_at(session)),
         span=tuple(dates) if len(dates) < 2 else (dates[0], dates[-1]),
     )
 
@@ -2059,13 +2023,8 @@ def chat_group(r: Row) -> str:
 def timeline_row(r: Row) -> str:
     """What follows a turn's number in the timeline: its headline, then its artefacts."""
     headline = esc(strip_tags(inline(r.turn.headline)))
-    items = "".join(f'<li{seen_mark(s, r.turn)}>{opening_key(s)}<span class="tl-art">{type_icon(s.link.path)}{artefact(s, "artefact")}</span></li>' for s in r.artefacts)
+    items = "".join(f'<li>{opening_key(s)}<span class="tl-art">{type_icon(s.link.path)}{artefact(s, "artefact")}</span></li>' for s in r.artefacts)
     return f'<a class="hl" href="#t{r.key}" tabindex="-1" title="{headline}">{headline}</a>' + (f"<ol>{items}</ol>" if items else "")
-
-
-def seen_mark(s: Shown, turn: Turn) -> str:
-    """An artefact the user marked seen and sent, as the timeline marks it."""
-    return f' class="seen"{tip("You looked at it" + chr(10) + "and the agent was told")}' if seen_since(LOOKED.get(), s.link.path, turn) else ""
 
 
 def newest_control(rows: tuple[Row, ...]) -> str:
@@ -2114,7 +2073,6 @@ ICONS = {
     "note": svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
     "send": svg('<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/>'
                 '<path d="m21.854 2.147-10.94 10.939"/>'),
-    "eye": svg('<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>'),
     "play": svg('<polygon points="6 3 20 12 6 21 6 3"/>'),
     "term": svg('<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>', 13),
     "review": svg('<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>', 15),
@@ -2176,9 +2134,9 @@ STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "
 
 def tasks_column(v: View) -> str:
     """The tasks, in the order the user should look at them: what needs them, each call and to-do
-    under the plan step it holds up, those no step names first; the artefacts to look at; what is in
-    flight; what comes next; what has landed, newest first; what was answered, folded. The plan's steps are drawn as the plan nests them, a step the user holds
-    up at the top level. Every item's card waits in the page's dialog (`card_dialog`)."""
+    under the plan step it holds up, those no step names first; what is in flight; what comes next;
+    what has landed, newest first; what was answered, folded. The plan's steps are drawn as the plan
+    nests them, a step the user holds up at the top level. Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
     named = {tag for step in walk(v.session.plan) if step.state != "done" for tag in step.waits}
     sections: dict[str, list[str]] = {"needs": [row for handle, row in open_rows.items() if handle not in named], "doing": [], "next": []}
@@ -2198,7 +2156,6 @@ def tasks_column(v: View) -> str:
 
     for step in v.session.plan:
         visit(step, None, -1)
-    looks = [look_row(t, s) for t, s in v.looks]
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
     # the turn under way's newest steps, which log.js draws from the live hook's file while there is one
     working = ('<button type="button" class="live-log" id="working" hidden>'
@@ -2208,7 +2165,6 @@ def tasks_column(v: View) -> str:
     label = lambda text: f'<div class="t-label v-meta">{text}</div>'
     plan = sections["doing"] + sections["next"]
     body = ((label("waiting on you") + "".join(sections["needs"]) if sections["needs"] else "")
-            + (f'<div class="t-gap"></div>{label("to look at")}{"".join(looks)}' if looks else "")
             + f'<div class="t-gap"></div>{working}'
             + (label("the agent's plan") + "".join(sections["doing"])
                + ('<div class="t-gap"></div>' if sections["doing"] and sections["next"] else "") + "".join(sections["next"]) if plan else "")
@@ -2216,7 +2172,7 @@ def tasks_column(v: View) -> str:
             + answered_list(v.session))
     count = len(v.waiting) + len(v.todos)
     return f"""
-    <section class="tasks{'' if count or looks else ' quiet'}" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
+    <section class="tasks{'' if count else ' quiet'}" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
       <div class="t-head"><h2 class="t-title" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
       <div class="t-list">{body}</div>
     </section>"""
@@ -2304,18 +2260,6 @@ def todo_row(turn: Turn, d: ToDo) -> str:
     picks = (button("check", "d", "done", "Done" + chr(10) + "The batch tells the agent.")
              + button("x", "x", "dismissed", "Dismiss it" + chr(10) + "It leaves the list when you send."))
     return item_row(d.handle, "do", d.tag.lower(), d.tag, strip_links(inline(d.headline)), picks)
-
-
-def look_row(turn: Turn, s: Shown) -> str:
-    """An artefact to look at: it opens only when the user opens it, and leaves once they marked it
-    seen and sent the batch."""
-    return (f'<div class="t-row art" data-handle="{esc(s.link.path)}" data-kind="look">{type_icon(s.link.path)}'
-            f'<span class="t-h">{artefact(s, "art-title open")}</span>'
-            f'<span class="t-acts">{button("note", "n", "note", "Add a note on it")}'
-            f'{button("x", "x", "dismissed", "Dismiss it" + chr(10) + "You need not look at it. It leaves this list when you send, and the agent is told.")}'
-            f'<a class="ib" href="{esc(s.href)}" target="_blank" rel="noopener" aria-keyshortcuts="o" aria-label="open it"{tip("Open it" + chr(10) + "Nothing opens by itself.")}>{ICONS["open"]}</a></span>'
-            f'<span class="t-pick"><button type="button" class="seen-btn" data-act="seen" aria-pressed="false" aria-keyshortcuts="s"'
-            f'{tip("Mark it seen" + chr(10) + "It leaves this list when you send, and the agent is told.")}>{ICONS["eye"]}<span>Mark seen</span></button>{wait_button()}</span></div>')
 
 
 def strip_links(html_text: str) -> str:

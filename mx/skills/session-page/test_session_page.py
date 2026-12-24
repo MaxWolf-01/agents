@@ -1005,7 +1005,7 @@ def test_an_image_a_call_brought_back_is_one_file_beside_the_page(worked_example
     assert data not in script and data not in (worked_example / PAGE).read_text()
 
 
-# ---- what waits on the user beside the questions: to-dos and artefacts to look at -------------
+# ---- what waits on the user beside the questions: to-dos --------------------------------------
 # The oracle is agent/tickets/work-through-what-waits-one-item-at-a-time.md: its P1 (a to-do stays at
 # the top until a later record clears it), its decision that to-dos live in the turn record, and the
 # floor its D3 sets, among it a question's options as a table of what each gives and costs.
@@ -1114,15 +1114,13 @@ def test_a_line_of_the_users_message_in_the_pages_form_settles_its_item(tmp_path
 
 
 def test_a_wait_what_line_leaves_its_item_waiting(tmp_path: Path) -> None:
-    """session-page-wait-what-key#P2: `wait what` on a question, a to-do or an artefact, a note after it or not, and
-    typed in capitals too, says the item missed the user, so it waits for the agent to say it again; the same message's other lines settle theirs."""
+    """session-page-wait-what-key#P2: `wait what` on a question or a to-do, a note after it or not, and typed
+    in capitals too, says the item missed the user, so it waits for the agent to say it again; the same message's other lines settle theirs."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     write_transcript(transcript, ["Lint the repo", "Reword the message",
-                                  "Q1: wait what, the options read the same\nA3: Wait what\nagent/show/lint/texts.html: wait what\n"
-                                  "https://github.com/HELFERLINE/devops/issues/2: seen"])
+                                  "Q1: wait what, the options read the same\nA3: Wait what"])
     v = view_of(directory, transcript)
     assert waiting(v) == ["Q1"] and [d.handle for _, d in v.todos] == ["A3"]
-    assert [s.link.text for _, s in v.looks] == ["The six PR texts, reworded"]
 
 
 def test_a_question_leaves_the_top_once_the_plan_step_naming_it_is_done(tmp_path: Path) -> None:
@@ -1164,7 +1162,7 @@ def test_a_bare_tag_of_the_sessions_own_links_its_item_with_a_preview(tmp_path: 
 
 def test_every_icon_in_the_tasks_says_what_it_is_in_the_styled_tooltip(tmp_path: Path) -> None:
     """what-waits-on-you-rethought: an icon in the tasks column carries the page's own tooltip, never
-    the browser's; an artefact's icon names its type."""
+    the browser's; the icon of the artefact a plan step names says its type."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("doing Lint | job a subagent | see agent/show/lint/texts.html\nnext Post | waits A3\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
@@ -1172,30 +1170,29 @@ def test_every_icon_in_the_tasks_says_what_it_is_in_the_styled_tooltip(tmp_path:
     icons = re.findall(r"<(?:button|a|span)\b[^>]*>\s*(?:<span class=\"spin\">)?<svg", listed)
     assert icons and all("data-tip=" in i for i in icons), [i for i in icons if "data-tip=" not in i]
     assert "title=" not in "".join(icons)
-    assert re.search(r'class="t-type" data-tip="Page"', listed), "an html artefact's icon says it is a page"
+    assert re.search(r'data-artefact="[^"]*texts.html" data-tip="Page\n', listed), "an html artefact's icon says it is a page"
 
 
 def test_the_tasks_read_in_the_order_the_user_should_look(tmp_path: Path) -> None:
     """what-waits-on-you-rethought: top to bottom, what needs the user (a call no step names first,
-    then the step a call holds up with it under it), the artefacts to look at, what is in flight,
-    what comes next. A step whose going done will answer a call (`settles`) holds nothing up: it
+    then the step a call holds up with it under it), what is in flight, what comes next. A step whose going done will answer a call (`settles`) holds nothing up: it
     stays in flight, and the call waits at the top as one no step names."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("next Post the message\ndoing Rebase the stack | settles Q1\nwait Ask about it | waits A3\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ('data-handle="Q1"', "Ask about it", 'data-handle="A3"', "to look at", "Rebase the stack",
+    order = [tasks.index(mark) for mark in ('data-handle="Q1"', "Ask about it", 'data-handle="A3"', "Rebase the stack",
                                             "Post the message")]
     assert order == sorted(order), order
 
 
-def test_the_tasks_tell_what_landed_from_what_waits_and_what_is_there_to_look_at(tmp_path: Path) -> None:
-    """max, 2026-11-29, Q21: three things apart, what has landed or shipped with when, what waits on
-    him, and what is there to look at. A done step that landed nothing is drawn nowhere."""
+def test_the_tasks_tell_what_landed_from_what_waits(tmp_path: Path) -> None:
+    """max, 2026-11-29, Q21: what has landed or shipped, with when, apart from what waits on him.
+    A done step that landed nothing is drawn nowhere."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
     (directory / "plan").write_text("done Read the hook\ndone Merge the board fix | landed 2026-12-21 09:12\n"
                                     "doing Lint | landed 2026-12-20 08:00\n  done Release mx | landed 2026-12-22 14:05 | see agent/show/lint/texts.html\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
-    order = [tasks.index(mark) for mark in ("waiting on you", 'data-handle="Q1"', "to look at", "Lint<", ">landed<", "Release mx",
+    order = [tasks.index(mark) for mark in ("waiting on you", 'data-handle="Q1"', "Lint<", ">landed<", "Release mx",
                                             "2026-12-22 14:05", "Merge the board fix", "2026-12-21 09:12")]
     assert order == sorted(order), order
     assert "agent/show/lint/texts.html" in tasks[tasks.index("Release mx"):tasks.index("Merge the board fix")]
@@ -1214,43 +1211,29 @@ def test_a_question_lays_out_its_options_as_what_each_gives_and_costs(tmp_path: 
                     ["b", "Wait for the first review", "a reviewer sees one history", ""]]
 
 
-def test_an_artefact_waits_until_a_line_of_the_users_message_names_it(tmp_path: Path) -> None:
-    """what-waits-on-you-rethought: an artefact leaves only once the user marked it seen, or noted
-    it, and sent the batch; a message that does not name it leaves it waiting. One two turns linked
-    waits once, under the later; the timeline marks the one seen."""
+def test_an_artefact_is_found_under_its_turn_and_never_in_a_list_of_its_own(tmp_path: Path) -> None:
+    """the-page-says-now-and-next-and-loses-the-look-list: the tasks list no artefact a turn linked, and the
+    timeline lists every one of them, an older turn's too, under the turn that linked it."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    assert [(t.number, s.link.text) for t, s in view_of(directory, transcript).looks] == [(2, "The six PR texts, reworded"), (2, "devops#2")]
-    write_transcript(transcript, ["Lint the repo", "Reword the message", "agent/show/lint/texts.html: seen\nQ1: a"])
-    assert [(t.number, s.link.text) for t, s in view_of(directory, transcript).looks] == [(2, "devops#2")]
-    write_transcript(transcript, ["Lint the repo", "Reword the message",
-                                  "agent/show/lint/texts.html: seen\nhttps://github.com/HELFERLINE/devops/issues/2: the legend is wrong"])
-    assert view_of(directory, transcript).looks == (), "a note on an artefact sends it as looked at too"
-    timeline = elements(render_session(directory, transcript, now=NOW), "tl02")["tl02"]
-    assert re.search(r'<li class="seen"[^>]*>.*?The six PR texts, reworded', timeline) and "devops#2" in timeline
+    page = render_session(directory, transcript, now=NOW)
+    tasks = elements(page, QUESTIONS)[QUESTIONS]
+    assert "The six PR texts" not in tasks and "data-artefact" not in tasks
+    older, newest = (text_of(elements(page, turn)[turn]) for turn in ("tl01", "tl02"))
+    assert "The six PR texts" in older and "The six PR texts, reworded" in newest and "devops#2" in newest
 
 
-def test_a_record_retires_an_artefact_by_its_path_and_a_batch_sweeps_nothing(tmp_path: Path) -> None:
-    """what-waits-on-you-rethought, max's D4: an artefact leaves the tasks when a later record names
-    its path under `superseded:`, to why it is moot, and the turn says so; the timeline keeps it. A
-    batch that names neither artefact leaves both waiting. A link again after the retirement waits
-    again, and a path no earlier turn linked is refused at its line."""
+def test_an_older_record_that_retired_an_artefact_still_reads(tmp_path: Path) -> None:
+    """Records written while the page kept a list to look at name an artefact's path under `superseded:`, to why it
+    is moot: the turn still says so. A path no earlier turn linked is refused at its line."""
     directory, transcript = todo_session(tmp_path, transcript_turns=True)
-    write_transcript(transcript, ["Lint the repo", "Reword the message", "Q1: a\nA3: done"])
-    looks = lambda: [s.link.text for _, s in view_of(directory, transcript).looks]
-    assert looks() == ["The six PR texts, reworded", "devops#2"], "a batch swept an artefact away"
     (directory / "turns" / "03.md").write_text(
         "---\ndate: 2026-10-30\nsuperseded:\n  agent/show/lint/texts.html: you reviewed the texts on GitHub\n---\n\n# Pushed\n")
-    assert looks() == ["devops#2"]
     page = render_session(directory, transcript, now=NOW)
     assert "texts.html retired: you reviewed the texts on GitHub" in text_of(sections_of(page)["03"])
-    assert "The six PR texts, reworded" in elements(page, "tl02")["tl02"], "the timeline keeps a retired artefact"
-    (directory / "turns" / "04.md").write_text(
-        "---\ndate: 2026-10-31\n---\n\n# Reworded again\n\n## Links\n\n- [The texts, third take](agent/show/lint/texts.html): again\n")
-    assert looks() == ["devops#2", "The texts, third take"]
-    (directory / "turns" / "05.md").write_text("---\ndate: 2026-11-01\nsuperseded:\n  agent/show/lint/nope.html: moot\n---\n\n# Typo\n")
+    (directory / "turns" / "04.md").write_text("---\ndate: 2026-11-01\nsuperseded:\n  agent/show/lint/nope.html: moot\n---\n\n# Typo\n")
     with pytest.raises(RecordError, match="nope.html is no artefact an earlier turn linked") as refused:
         view_of(directory, transcript)
-    assert str(refused.value).startswith(f"{directory / 'turns' / '05.md'}:4: ")
+    assert str(refused.value).startswith(f"{directory / 'turns' / '04.md'}:4: ")
 
 
 def test_a_to_do_superseded_by_a_question_is_refused_as_a_to_do_supersedes_only_a_to_do(tmp_path: Path) -> None:

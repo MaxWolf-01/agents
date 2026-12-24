@@ -462,7 +462,7 @@ def test_the_examples_in_the_rules_are_ones_the_readers_take(tmp_path: Path) -> 
     turn = narrator.turn_from(notes, tmp_path)
     assert narrator.cards_of(notes.read_text())["Q7"].kind == "design"
     assert [(q.tag, q.ticket) for q in turn.questions] == [("Q7", "upload-retries D5")] and [t.tag for t in turn.todos] == ["A3"]
-    assert set(turn.answered) == {"Q3", "Q4", "A2"} and turn.superseded == {"Q5": "Q7"} and len(turn.retired) == 1
+    assert set(turn.answered) == {"Q3", "Q4", "A2"} and turn.superseded == {"Q5": "Q7"}
     assert [link.path for link in turn.links] == ["agent/show/upload-retries/before-after.html"]
 
 

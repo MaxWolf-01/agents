@@ -417,7 +417,6 @@ with sync_playwright() as pw:
           const card = document.querySelector("#card-dialog:not([hidden]) .card:not([hidden])")
           return {row: r ? r.dataset.handle : null, picked: r ? [...r.querySelectorAll(".pill.on")].map((p) => p.dataset.pick) : [],
                   act: r ? [...r.querySelectorAll(".ib.on")].map((b) => b.dataset.act) : [],
-                  seen: r && r.querySelector(".seen-btn") ? r.querySelector(".seen-btn").textContent : null,
                   note: r ? r.querySelector("[data-act=note]").dataset.tip : null,
                   staged: [...t.querySelectorAll(".t-row.st")].map((x) => x.dataset.handle),
                   badge: t.querySelector(".rv b")?.textContent ?? "", inBand: t.contains(document.activeElement),
@@ -440,14 +439,7 @@ with sync_playwright() as pw:
         step("d")                      # done, over it
         step("u")                      # cleared
         step("d")                      # done
-        step("]", "s")                 # the first artefact, marked seen
-        with context.expect_page(timeout=60000) as tab:
-            page.keyboard.press("o")   # opened, which marks nothing
-        tab.value.close()
-        out["steps"].append(["o", page.evaluate(STATE)])
-        step("n", "type:the legend is wrong", "Enter")
-        step("]", "n", "type:read", "Escape")  # the second artefact: a note opened and dropped
-        step("s")                      # and seen
+        step("n", "type:read", "Escape")  # a note opened and dropped
         page.reload()
         page.evaluate("document.fonts.ready")
         step("]", "Enter")             # the reload kept the batch; the question's card opens
@@ -522,7 +514,7 @@ with sync_playwright() as pw:
         # the row in focus, its wait-what button, and the open card's staged line
         STAGED = '''(() => { const r = document.querySelector("#open-questions .t-row.at"), c = document.querySelector("#card-dialog:not([hidden]) .card:not([hidden])")
           return {row: r?.dataset.handle ?? null, waitWhat: !!r?.querySelector("[data-act=wait].on"),
-                  picked: r ? [...r.querySelectorAll(".pill.on")].map((p) => p.dataset.pick) : [], seen: !!r?.querySelector(".seen-btn.on"),
+                  picked: r ? [...r.querySelectorAll(".pill.on")].map((p) => p.dataset.pick) : [],
                   card: c ? c.id : null, staged: c && !c.querySelector(".staged").hidden ? c.querySelector(".staged").textContent : null} })()'''
         try:
             context, page = open_page(1280, 900, fresh(server.server_address[1], args["tab"]))
@@ -799,7 +791,7 @@ with sync_playwright() as pw:
         page.wait_for_function("document.querySelector('.live .ring')", timeout=60000)
         out["marked"] = page.evaluate("document.getAnimations().length")
     elif scenario == "phone":
-        # a phone: the page opens on the tasks; an artefact opens from its row by a tap, a turn's tool calls by its
+        # a phone: the page opens on the tasks and the timeline; an artefact opens from its turn there by a tap, a turn's tool calls by its
         # button; and while the live hook's file is there, the tasks say a turn is running
         context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, reduced_motion="reduce")
         serve(context, default_root())
@@ -811,7 +803,7 @@ with sync_playwright() as pw:
         page.wait_for_function("document.getElementById('working').checkVisibility()", timeout=60000)
         out["working"] = page.inner_text("#working")
         with context.expect_page(timeout=60000) as tab:
-            page.tap("#open-questions .t-row.art a.open")
+            page.tap("#artefacts a.artefact")
         out["opened"] = tab.value.url
         tab.value.close()
         page.tap("#view-toggle")
@@ -849,8 +841,8 @@ def filler(number: int, questions: str = "") -> str:
     return f"---\ndate: 2026-09-24\n---\n\n# Filler turn {number}: a turn that links nothing\n\n{questions}## Details\n\n{details}\n"
 
 
-# A session waiting on the user for one item of each kind: a question with an option table, a to-do,
-# and two artefacts, every turn's since the transcript holds no message.
+# A session waiting on the user for one item of each kind, a question with an option table and a to-do, whose turn
+# links two artefacts.
 WAITING = (
     "---\ndate: 2026-10-29\n---\n\n# Unity's lint baseline cleared\n\n"
     "## Questions\n\n- [Q1] **Force-push devops #4 and #5 now?** nobody has reviewed them\n"
@@ -1503,29 +1495,23 @@ def test_the_log_takes_the_keys_to_walk_open_and_close_its_steps(rendered: tuple
 def test_the_keys_stage_each_kind_of_item_and_the_review_shows_the_batch(waiting_page: Path) -> None:
     """work-through-what-waits-one-item-at-a-time#P2, #P4 and #P5, in the tasks of
     what-waits-on-you-rethought, on a page no hub frames: ] goes into the tasks, a letter picks and
-    takes it back, d and x a to-do's, u clears, s marks an artefact seen and o opens it, marking
-    nothing; n a note that stays on the row it was opened on even with a ] typed in it, Esc in a note
-    drops the edit; a reload keeps it all; Enter opens a card; r reviews the batch, an artefact named
-    by its record's path and `seen`, and Enter copies it, since no hub sends it; Esc leaves the
-    review, the dialog, then the tasks; n with no item in focus says so; and r from the turns opens
-    the review in one key."""
+    takes it back, d and x a to-do's, u clears; n a note that stays on the row it was opened on even
+    with a ] typed in it, Esc in a note drops the edit; a reload keeps it all; Enter opens a card; r
+    reviews the batch, and Enter copies it, since no hub sends it; Esc leaves the review, the dialog,
+    then the tasks; n with no item in focus says so; and r from the turns opens the review in one key."""
     seen = probe(waiting_page, "stage")
-    (into, picked, over, unpicked, taken, noted, todo, dismissed, done, cleared, redone, looked, opened, looked_noted, dropped,
-     seen_too, reloaded, review, copied, back, left, out, turns, no_item, reviewed) = (s for _, s in seen["steps"])
+    (into, picked, over, unpicked, taken, noted, todo, dismissed, done, cleared, redone, dropped,
+     reloaded, review, copied, back, left, out, turns, no_item, reviewed) = (s for _, s in seen["steps"])
     assert [s["row"] for s in (into, picked, over, unpicked, taken, noted)] == ["Q1"] * 6 and into["inBand"], seen["steps"][:6]
     assert (picked["picked"], over["picked"], unpicked["picked"], taken["picked"]) == (["b"], ["a"], [], ["a"])
     assert noted["note"] == "Your note\nonly after Friday]", noted
     assert todo["row"] == "A1" and [s["act"] for s in (dismissed, done, cleared, redone)] == [["dismissed"], ["done"], [], ["done"]]
-    assert looked["row"] == "agent/show/lint/texts.html" and looked["seen"] == "Seen", looked
-    assert opened["seen"] == "Seen" and opened["inBand"], opened
-    assert looked_noted["note"] == "Your note\nthe legend is wrong", looked_noted
-    assert dropped["row"] == "agent/show/lint/diff.html" and dropped["note"].startswith("Add a note"), "Esc kept the note it was to drop"
-    assert seen_too["seen"] == "Seen"
-    assert reloaded["staged"] == ["Q1", "A1", "agent/show/lint/texts.html", "agent/show/lint/diff.html"] and reloaded["badge"] == "4", reloaded
+    assert dropped["row"] == "A1" and dropped["note"].startswith("Add a note"), "Esc kept the note it was to drop"
+    assert reloaded["staged"] == ["Q1", "A1"] and reloaded["badge"] == "2", reloaded
     assert reloaded["card"] == "q1", reloaded
-    batch = "Q1: a, only after Friday]\nA1: done\nagent/show/lint/texts.html: seen, the legend is wrong\nagent/show/lint/diff.html: seen"
+    batch = "Q1: a, only after Friday]\nA1: done"
     assert review["review"] == batch and seen["copied"] == batch, (review, seen["copied"])
-    assert review["stays"] == "Every item has an answer, or was seen.", review["stays"]
+    assert review["stays"] == "Every item has an answer.", review["stays"]
     assert back["review"] is None and back["card"] == "q1", back
     assert left["card"] is None and left["inBand"], left
     assert not out["inBand"] and not turns["inBand"], (out, turns)
@@ -1538,20 +1524,21 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     an item this render no longer shows among it; nothing goes before the review's Enter, which shows
     the batch with the box's words below it, as they stand when the box last changed; once the hub
     sent it, the lines it sent leave the tasks and the staging, and one it left out (A1's) stays
-    staged; the tasks start again at the first item still waiting, the keys in them."""
+    staged; the tasks start again at the first item still waiting, the keys in them. What an older page
+    marked seen there goes nowhere."""
     staged = {"Q1": {"pick": "b", "note": "kept by the hub\nover two lines"}, "agent/show/old/fig.html": {"note": "the axis is off"}}
-    kept = {"staged": staged, "seen": [], "sent": {}}
+    kept = {"staged": staged, "seen": ["agent/show/lint/texts.html"], "sent": {}}
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, kept), send=True, keys=["]", "]", "d", "r"])
     assert seen["loaded"]["picked"] == ["b"] and seen["loaded"]["note"] == "Your note\nkept by the hub\nover two lines", seen["loaded"]
     message = "Q1: b, kept by the hub\nover two lines\nA1: done\nagent/show/old/fig.html: the axis is off\n\nand go on"
     assert seen["typed"] == message[: -len(" on")] and seen["review"] == message and seen["before"] is None, seen
     assert seen["reviewing"] and not seen["reviewing_after"], "the hub's box reads whether the review is open to send what it shows"
-    assert seen["stays"] == "Not answered, so they stay: The six PR texts, The stack's diff", seen["stays"]
+    assert seen["stays"] == "Every item has an answer.", seen["stays"]
     assert seen["sent"] == "Q1: b, kept by the hub\nover two lines\nagent/show/old/fig.html: the axis is off\n\nand go on", seen["sent"]
     assert seen["saved"]["staged"] == {"A1": {"act": "done"}} and set(seen["saved"]["sent"]) == {"Q1"}, seen["saved"]
     after = seen["after"]
     assert (after["shown"], after["staged"], after["row"], after["badge"]) == (
-        ["A1", "agent/show/lint/texts.html", "agent/show/lint/diff.html"], ["A1"], "A1", "1"), after
+        ["A1"], ["A1"], "A1", "1"), after
     assert after["inBand"] and after["scroll"] == 0, after
 
 
@@ -1567,7 +1554,7 @@ def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_s
     (directory / "earlier.json").write_text(json.dumps({"sessions": [one, two]}))
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
     before = ["2026-12-01T10:00:00.000Z", "opened"]
-    kept = {"staged": {"Q1": {"pick": "b"}}, "seen": [], "sent": {}, "earlier": [before]}
+    kept = {"staged": {"Q1": {"pick": "b"}}, "sent": {}, "earlier": [before]}
     seen = probe(waiting_page, "earlier", root=str(directory), tab=hub_tab(waiting_page, kept), width=width, uses=9, copying=["y", "i", "E"],
                  steps=["e", "j", "j", "y", "k", "i", "Enter", "Escape", "E", "click:#earlier-open", "click:.intro .v-title", "e", "r", "Escape", "e", "j"])
     opened, down, end, _, up, _, _, closed, _, clicked, away, _, review, _, _, _ = seen["steps"]
@@ -1596,10 +1583,10 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
     directory = waiting_page.parent
     (directory / "turns" / "02.md").write_text("---\ndate: 2026-10-30\nsuperseded:\n  A1: A2\n---\n\n# Again\n\n## To do\n\n- [A2] **Review devops #4**\n")
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
-    seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, {"staged": {}, "seen": [], "sent": {}}), send=True,
+    seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
                  keys=["]", "a", "n", "type:on Monday", "Enter", "r"],
-                 then=["]", "]", "]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "]", "]", "click:#a1 .outcome a"])
-    sent, _, _, onto, card, letter, click, note, replaced, back, waits, _, _, led = seen["past"]
+                 then=["]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "]", "]", "click:#a1 .outcome a"])
+    sent, onto, card, letter, click, note, replaced, back, waits, _, _, led = seen["past"]
     listed = [["Q1", "a · Push now, on Monday"], ["A1", "replaced by A2"]]
     assert (sent["listed"], sent["count"], sent["open"], sent["at"]) == (listed, "2", False, "A2"), sent
     assert onto["at"] == "Q1" and onto["atPast"] and onto["open"], onto
@@ -1613,31 +1600,29 @@ def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_t
 @pytest.mark.starts_process
 def test_a_change_in_another_browser_leaves_the_keys_on_the_answered_row_they_were_on(waiting_page: Path) -> None:
     """The next letter would otherwise stage an answer on an item that waits, which the reader was not on."""
-    seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "seen": [], "sent": {}}), send=True,
-                 keys=["]", "a", "r"], then=["]", "]", "]"], elsewhere_after={"staged": {"A1": {"act": "done"}}})
+    seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
+                 keys=["]", "a", "r"], then=["]"], elsewhere_after={"staged": {"A1": {"act": "done"}}})
     assert seen["past"][-1]["at"] == "Q1" and seen["past"][-1]["atPast"], seen["past"]
     assert seen["told_after"]["at"] == "Q1" and seen["told_after"]["atPast"], seen["told_after"]
 
 
 @pytest.mark.starts_process
-def test_w_sends_wait_what_for_a_question_a_to_do_and_an_artefact(waiting_page: Path) -> None:
+def test_w_sends_wait_what_for_a_question_and_a_to_do(waiting_page: Path) -> None:
     """session-page-wait-what-key#P1 at the page's seam with the hub tab: w stages `wait what` on the item in focus, in
-    place of a pick or a seen mark, which in turn take it back; a second w takes it back too, and so does u. The open
+    place of a pick, which in turn takes it back; a second w takes it back too, and so does u. The open
     card shows it, and a note typed on the item goes on its line. The batch
-    the send carries holds Q1's and the artefact's lines; the hub's send leaves out A1's, as it does in every framed run."""
+    the send carries holds both lines; the hub's send leaves out A1's, as it does in every framed run."""
     keys = ["]", "w", "a", "w", "Enter", "n", "type:the options read the same", "Enter", "Escape",
-            "]", "w", "w", "w", "u", "w", "]", "w", "s", "w", "r"]
-    seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "seen": [], "sent": {}}),
+            "]", "w", "w", "w", "u", "w", "r"]
+    seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}),
                  send=True, keys=keys)
     steps = dict(zip(range(len(keys)), seen["steps"]))
     assert [(steps[n]["row"], steps[n]["waitWhat"], steps[n]["picked"]) for n in (1, 2, 3)] == [("Q1", True, []), ("Q1", False, ["a"]), ("Q1", True, [])]
     assert steps[4]["card"] == "q1" and steps[4]["staged"] == "staged: wait what", steps[4]
     assert steps[7]["staged"] == "staged: wait what · note: the options read the same", steps[7]
     assert [(steps[n]["row"], steps[n]["waitWhat"]) for n in range(10, 15)] == [("A1", True), ("A1", False), ("A1", True), ("A1", False), ("A1", True)]
-    texts = [(steps[n]["row"], steps[n]["waitWhat"], steps[n]["seen"]) for n in (16, 17, 18)]
-    assert texts == [("agent/show/lint/texts.html", *s) for s in ((True, False), (False, True), (True, False))], texts
-    assert seen["typed"] == "Q1: wait what, the options read the same\nA1: wait what\nagent/show/lint/texts.html: wait what\n\nand go"
-    assert seen["sent"] == "Q1: wait what, the options read the same\nagent/show/lint/texts.html: wait what\n\nand go on", seen["sent"]
+    assert seen["typed"] == "Q1: wait what, the options read the same\nA1: wait what\n\nand go"
+    assert seen["sent"] == "Q1: wait what, the options read the same\n\nand go on", seen["sent"]
     assert seen["past"][0]["listed"] == [], "an item the user wants said again was answered nowhere"
 
 
@@ -1645,7 +1630,7 @@ def test_w_sends_wait_what_for_a_question_a_to_do_and_an_artefact(waiting_page: 
 def test_a_change_staged_in_another_browser_shows_without_a_reload_and_leaves_a_note_being_typed(waiting_page: Path) -> None:
     """Told that another browser changed the staging, the page shows what the hub now holds. A note being typed stays as
     typed, its new lines too, the other browser's pick on that item taken beside it; and a staging the hub dropped empties the tasks."""
-    doc = lambda staged: {"staged": staged, "seen": [], "sent": {}}
+    doc = lambda staged: {"staged": staged, "sent": {}}
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, doc({})),
                  elsewhere=doc({"Q1": {"pick": "b"}}), while_noting=doc({"Q1": {"pick": "a", "note": "theirs"}}), emptied=None)
     assert (seen["loaded"]["staged"], seen["loaded"]["badge"]) == ([], ""), seen["loaded"]
@@ -1663,15 +1648,15 @@ def test_a_sent_item_comes_back_once_a_turn_ended_after_its_send(waiting_page: P
     page = waiting_page.read_text()
     assert 'data-at="' in page, "record 01 carries no time it ended"
     sent = {"Q1": 1790000000000, "A1": 1890000000000}  # 2026-09-21 and 2029-11-23, around 2026-09-23T01:36Z
-    tab = hub_tab(waiting_page, {"staged": {}, "seen": [], "sent": sent})
+    tab = hub_tab(waiting_page, {"staged": {}, "sent": sent})
     loaded = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=tab)["loaded"]
-    assert loaded["shown"] == ["Q1", "agent/show/lint/texts.html", "agent/show/lint/diff.html"], loaded
+    assert loaded["shown"] == ["Q1"], loaded
 
 
 @pytest.mark.starts_process
 def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_tasks_say_a_turn_runs(waiting_page: Path) -> None:
     """what-waits-on-you-rethought: no key reaches anything on a phone, so an artefact opens by a tap
-    on its row and a turn's tool calls by its button; the page opens on the tasks, which say a turn
+    on it in the timeline and a turn's tool calls by its button; the page opens on the tasks, which say a turn
     is running while the live hook's file is there."""
     calls = PREFIX + json.dumps({"prompt": "make the log live", "steps": []}) + "\n"
     seen = probe(waiting_page, "phone", live=str(waiting_page.parent / LIVE), calls=calls)
