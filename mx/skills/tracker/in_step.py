@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 # Set for every git command a sync runs: the merge it makes fires the merge hook, which would
 # otherwise start a sync of the checkout this one holds the lock of.
@@ -64,7 +64,7 @@ def sync(top: Path) -> Synced:
             merge = tried(top, "config", f"branch.{branch}.merge").stdout.strip() if branch else ""
             if not remote or not merge or remote == ".":  # detached, or a branch with no upstream
                 return Synced("skipped")
-            return in_step(top, branch, remote, merge)
+            return in_step(Checkout(top, branch, remote, merge))
     except Failed as failed:
         return Synced("refused", f"{top}: {failed}")
 
@@ -82,45 +82,99 @@ def underway_in(top: Path) -> str | None:
     return None
 
 
-def in_step(top: Path, branch: str, remote: str, merge: str) -> Synced:
+class Upstream(Protocol):
+    """A checkout's branch beside the branch it pushes to, as one sync asks and moves the two."""
+
+    top: Path
+    branch: str
+    remote: str
+
+    def ahead(self) -> int:
+        """The commits here that the upstream, as last fetched, lacks."""
+
+    def behind(self) -> int: ...
+
+    def push(self) -> subprocess.CompletedProcess: ...
+
+    def fetch(self) -> subprocess.CompletedProcess: ...
+
+    def merge(self) -> subprocess.CompletedProcess:
+        """The upstream, as last fetched, merged in here."""
+
+    def conflicting(self) -> list[str]:
+        """The files a stopped merge left in conflict."""
+
+
+def in_step(up: Upstream) -> Synced:
     """Push what the upstream lacks; where the other checkout pushed first, merge it and push again.
     With nothing to push, what the upstream has is merged in, which is a fast-forward."""
-    pulled = 0
+    pulled, here = 0, f"{up.top}: {up.branch}"
     for _ in range(ROUNDS):
-        if count(top, "@{u}..HEAD"):
-            pushed = tried(top, *NETWORK_CONFIG, "push", "--porcelain", remote, f"HEAD:{merge}", timeout=NETWORK_SECONDS)
+        if up.ahead():
+            pushed = up.push()
             if pushed.returncode == 0:
-                return Synced("pushed", f"{top}: {branch} pushed to {remote}" + (f", after merging {pulled} commit(s) from it" if pulled else ""))
+                return Synced("pushed", f"{here} pushed to {up.remote}" + (f", after merging {pulled} commit(s) from it" if pulled else ""))
             if not raced(pushed):
                 if any(line.startswith("To ") for line in pushed.stdout.splitlines()):  # it answered, and said no
-                    return Synced("refused", f"{top}: {remote} refused {branch}: {said_by(pushed)}")
-                return unreachable(top, branch, remote, pushed)
-        fetched = tried(top, *NETWORK_CONFIG, "fetch", "-q", remote, timeout=NETWORK_SECONDS)
+                    return Synced("refused", f"{up.top}: {up.remote} refused {up.branch}: {said_by(pushed)}")
+                return unreachable(up, pushed)
+        fetched = up.fetch()
         if fetched.returncode != 0:
-            return unreachable(top, branch, remote, fetched)
-        if not (behind := count(top, "HEAD..@{u}")):
-            if count(top, "@{u}..HEAD"):
+            return unreachable(up, fetched)
+        if not (behind := up.behind()):
+            if up.ahead():
                 continue  # the push raced a remote that has since settled: push again
-            return Synced("pulled", f"{top}: {branch} took {pulled} commit(s) from {remote}") if pulled else Synced("current")
-        merged = tried(top, "merge", "-q", "--no-edit", "@{u}")
+            return Synced("pulled", f"{here} took {pulled} commit(s) from {up.remote}") if pulled else Synced("current")
+        merged = up.merge()
         if merged.returncode != 0:
-            return stopped(top, branch, remote, merged)
+            return stopped(up, merged)
         pulled += behind
-    return Synced("refused", f"{top}: {remote} moved on before each of {ROUNDS} pushes of {branch}; `tracker sync` tries again")
+    return Synced("refused", f"{up.top}: {up.remote} moved on before each of {ROUNDS} pushes of {up.branch}; `tracker sync` tries again")
 
 
-def stopped(top: Path, branch: str, remote: str, merged: subprocess.CompletedProcess) -> Synced:
+def stopped(up: Upstream, merged: subprocess.CompletedProcess) -> Synced:
     """A merge of the upstream that did not go through: a conflict, left for whoever resolves it, or
     a merge git would not start, which changed nothing."""
-    if files := tried(top, "diff", "--name-only", "--diff-filter=U").stdout.split():
-        return Synced("conflict", f"{top}: {', '.join(files)} changed here and at {remote} both, so the merge of {remote}'s {branch} is stopped at the conflict and nothing was pushed; resolve it and commit, and the commit pushes")
-    return Synced("refused", f"{top}: the merge of {remote}'s {branch} did not run ({said_by(merged)}), so nothing was pushed; `tracker sync` once that is cleared")
+    if files := up.conflicting():
+        return Synced("conflict", f"{up.top}: {', '.join(files)} changed here and at {up.remote} both, so the merge of {up.remote}'s {up.branch} is stopped at the conflict and nothing was pushed; resolve it and commit, and the commit pushes")
+    return Synced("refused", f"{up.top}: the merge of {up.remote}'s {up.branch} did not run ({said_by(merged)}), so nothing was pushed; `tracker sync` once that is cleared")
 
 
-def unreachable(top: Path, branch: str, remote: str, failed: subprocess.CompletedProcess) -> Synced:
-    waiting = count(top, "@{u}..HEAD")
-    tail = f"; {waiting} commit(s) of {branch} wait here, and the next sync pushes them" if waiting else ""
-    return Synced("offline", f"{top}: {remote} did not answer ({said_by(failed)}){tail}")
+def unreachable(up: Upstream, failed: subprocess.CompletedProcess) -> Synced:
+    waiting = up.ahead()
+    tail = f"; {waiting} commit(s) of {up.branch} wait here, and the next sync pushes them" if waiting else ""
+    return Synced("offline", f"{up.top}: {up.remote} did not answer ({said_by(failed)}){tail}")
+
+
+@dataclass(frozen=True)
+class Checkout:
+    """The checkout at `top` as git answers for it, `into` being the ref its branch pushes to."""
+
+    top: Path
+    branch: str
+    remote: str
+    into: str
+
+    def ahead(self) -> int:
+        return self.count("@{u}..HEAD")
+
+    def behind(self) -> int:
+        return self.count("HEAD..@{u}")
+
+    def count(self, span: str) -> int:
+        return int(git(self.top, "rev-list", "--count", span).strip())
+
+    def push(self) -> subprocess.CompletedProcess:
+        return tried(self.top, *NETWORK_CONFIG, "push", "--porcelain", self.remote, f"HEAD:{self.into}", timeout=NETWORK_SECONDS)
+
+    def fetch(self) -> subprocess.CompletedProcess:
+        return tried(self.top, *NETWORK_CONFIG, "fetch", "-q", self.remote, timeout=NETWORK_SECONDS)
+
+    def merge(self) -> subprocess.CompletedProcess:
+        return tried(self.top, "merge", "-q", "--no-edit", "@{u}")
+
+    def conflicting(self) -> list[str]:
+        return tried(self.top, "diff", "--name-only", "--diff-filter=U").stdout.split()
 
 
 def raced(pushed: subprocess.CompletedProcess) -> bool:
@@ -134,10 +188,6 @@ def raced(pushed: subprocess.CompletedProcess) -> bool:
 def said_by(failed: subprocess.CompletedProcess) -> str:
     lines = [line.strip() for line in (failed.stderr + failed.stdout).splitlines() if line.strip() and not line.startswith(("To ", "Done"))]
     return lines[-1] if lines else f"exit {failed.returncode}"
-
-
-def count(top: Path, span: str) -> int:
-    return int(git(top, "rev-list", "--count", span).strip())
 
 
 @contextmanager

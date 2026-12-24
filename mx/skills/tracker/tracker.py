@@ -598,7 +598,7 @@ def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_ru
         merge: merge the agent branch whatever the rest of the round holds, once all of it has merged.
         dry_run: print what the landing would write, refusing what it would refuse, and write nothing.
     """
-    return landing(slug, merge=merge, dry_run=dry_run)
+    return land_round(slug, merge=merge, dry_run=dry_run)
 
 
 @app.command(name="accept")
@@ -626,21 +626,27 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     tracker = writing()
     parent = tracker.ticket(slug)
     if not tracker.children(slug):
-        return landing(slug, merge=True, accepting=True)
-    accepting, start, merged_own = acceptance(parent, tracker), parent, None
-    if accepting.merging:
-        start = taken_in(parent, tracker)[0]
-        for one in (start, *accepting.ruled):
-            refuse_open(one)  # the done this merge brings would be refused, and the merge stand
-        merge_agent(tracker.agent, slug)
-        merged_own = tracker.agent
-    with standing(merged_own, slug):
-        taken = accepted(start, accepting, tracker)
+        return land_round(slug, merge=True, accepting=True)
+    taken = ruled_whole(parent, tracker, merge_agent)
     save(tracker, f"{slug} landed, ruled whole", taken)
     for one in taken:
         tracker = tracker.with_ticket(one)
     printed(tracker, reversed(taken))
     return 0
+
+
+def ruled_whole(parent: Ticket, tracker: Tracker, merge_agent: Callable[[Repo, str], None]) -> list[Ticket]:
+    """The accept of a parent ticket ruled whole: every ticket it writes, as it leaves each, the parent
+    last. `merge_agent` lands the agent branch of a round the parent ran before it had children, once
+    nothing known holds the accept back."""
+    accepting, start = acceptance(parent, tracker), parent
+    if accepting.merging:
+        start = taken_in(parent, tracker)[0]
+        for one in (start, *accepting.ruled):
+            refuse_open(one)  # the done this merge brings would be refused, and the merge stand
+        merge_agent(tracker.agent, parent.slug)
+    with standing(tracker.agent if accepting.merging else None, parent.slug):
+        return accepted(start, accepting, tracker)
 
 
 @dataclass(frozen=True)
@@ -693,25 +699,41 @@ def standing(agent: Repo | None, slug: str) -> Iterator[None]:
         raise Refused([str(no), f"the agent branch ticket/{slug} merged into {branch_out(agent)} before that refusal, and that merge stands"])
 
 
-def landing(slug: str, merge: bool = False, dry_run: bool = False, accepting: bool = False) -> int:
+def land_round(slug: str, merge: bool = False, dry_run: bool = False, accepting: bool = False) -> int:
     """`land`, and `accept` of a ticket ruled alone, which also refuses what leaves it short of done."""
     tracker = here() if dry_run else writing()
     ticket = tracker.ticket(slug)
+    made = landing(ticket, tracker, merge, accepting, None if dry_run else merge_agent)
+    if made.after != ticket and not dry_run:
+        save(tracker, made.message, [made.after])
+    printed(tracker.with_ticket(made.after), [made.after], merged=all(one.merged for one in made.branches), merging=made.merging,
+            round=[{"repo": one.repo, "tip": one.tip, "merged": one.merged, "range": one.range} for one in made.branches])
+    return 0
+
+
+@dataclass(frozen=True)
+class Landing:
+    after: Ticket  # the ticket as the landing leaves it
+    message: str  # its commit's
+    branches: list[Branch]  # the round as it stands then
+    merging: bool  # whether the landing merges the agent branch
+
+
+def landing(ticket: Ticket, tracker: Tracker, merge: bool = False, accepting: bool = False,
+            merge_agent: Callable[[Repo, str], None] | None = None) -> Landing:
+    """The ticket's round taken whole. `merge_agent` lands its agent branch, once nothing known holds
+    the ticket back; without one, the landing is what it would be with that branch as it stands."""
     start, message = taken_in(ticket, tracker)
     found = round_to_land(start, tracker, merge, accepting)
-    branches, merges_now = found.branches, found.merging and not dry_run
+    branches, merges_now = found.branches, found.merging and merge_agent is not None
     if merges_now:
-        merge_agent(tracker.agent, slug)
+        merge_agent(tracker.agent, start.slug)
         branches = round_of(start, tracker)
     if branches and not any(one.range for one in branches):
-        print(f"tracker: no branch of {slug} carries a commit, so this round built nothing to review", file=sys.stderr)
-    with standing(tracker.agent if merges_now else None, slug):
+        print(f"tracker: no branch of {start.slug} carries a commit, so this round built nothing to review", file=sys.stderr)
+    with standing(tracker.agent if merges_now else None, start.slug):
         after, said = landed_as(start, branches, tracker, accepting)
-    if after != ticket and not dry_run:
-        save(tracker, said or message, [after])
-    printed(tracker.with_ticket(after), [after], merged=all(one.merged for one in branches), merging=found.merging,
-            round=[{"repo": one.repo, "tip": one.tip, "merged": one.merged, "range": one.range} for one in branches])
-    return 0
+    return Landing(after, said or message, branches, found.merging)
 
 
 @dataclass(frozen=True)
@@ -2626,6 +2648,12 @@ def tracker_of(root: Path, texts: dict[Path, str] | None = None, start: Path | N
     staged text of every ticket the index has, never the worktree's. `start` is where its code repo is
     looked for (`beside`), the working directory where none is given."""
     said = texts if texts is not None else {path: path.read_text() for path in sorted(root.glob("*.md"))}
+    code, agent = beside(root, start or Path.cwd())
+    return replace(indexed(root, said), code=code, agent=agent, repos_toml=listing_text(root), repo_at=rooted_at)
+
+
+def indexed(root: Path, said: dict[Path, str]) -> Tracker:
+    """The tracker holding the files `said` gives, with no repo beside it."""
     by_path = {path: read(path, text) for path, text in sorted(said.items())}
     tickets: dict[str, Ticket] = {}
     collisions: dict[str, list[Path]] = {}
@@ -2634,8 +2662,7 @@ def tracker_of(root: Path, texts: dict[Path, str] | None = None, start: Path | N
             collisions.setdefault(ticket.slug, [tickets[ticket.slug].path]).append(ticket.path)
         else:
             tickets[ticket.slug] = ticket
-    code, agent = beside(root, start or Path.cwd())
-    return Tracker(root, tickets, by_path, collisions, code=code, agent=agent, repos_toml=listing_text(root), repo_at=rooted_at)
+    return Tracker(root, tickets, by_path, collisions)
 
 
 def here() -> Tracker:
