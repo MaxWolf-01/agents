@@ -64,9 +64,10 @@ PASTE_CLIP = 600  # pasted text in a message of max's
 # A denial in a transcript that predates `toolDenialKind`: the harness's own wordings, not a shell's "Permission denied".
 DENIAL = re.compile(r"^(Permission to use \S+ has been denied|The user doesn't want to proceed)")
 CLASSIFIER_ALLOWED = "[classifier allowed]"  # a digest's mark on a call auto mode's classifier let run
-# An absolute path, or one from the home, in any string of a tool call's input: a field of its own, or a word of a
-# command or of a file's text.
+# An absolute path, or one from the home, as a word of a command or of a file's text.
 NAMED_PATH = re.compile(r"(?<![\w.~/$-])~?/[^\s\"'`;|&<>(){}\[\],]*")
+# A tool input's field that holds a path and nothing else, or a list of them, by its name: `file_path`, `paths`, `cwd`.
+PATH_FIELD = re.compile(r"(paths?|files?|cwd|dir|directory)$", re.I)
 PASTED = re.compile(r"(<pasted_content\b[^>]*>)(.*?)(</pasted_content>)", re.S)
 TODO_FILE = re.compile(r"todos?(\.\w+)?", re.I)  # a file name of max's TODO files at a repo's root
 IN_FLIGHT = tuple(s for s in tracker.STATUSES if s not in ("proposed", "done"))  # ruled on, not done yet
@@ -153,13 +154,16 @@ def collect_todos(run: Path, repos: list[Path]) -> None:
 
 
 def repo_names(repos: list[Path]) -> list[str]:
-    """Each repo's name in the run directory: its directory's, without a leading dot, numbered from
-    the second repo of that name on."""
-    names, out = Counter(), []
+    """Each repo's name in the run directory: its directory's, without a leading dot.
+    Where an earlier repo was given that name, the first free number from 2 on is added."""
+    out: list[str] = []
     for repo in repos:
-        name = repo.resolve().name.lstrip(".")
-        names[name] += 1
-        out.append(name if names[name] == 1 else f"{name}-{names[name]}")
+        name = given = repo.resolve().name.lstrip(".")
+        n = 1
+        while given in out:
+            n += 1
+            given = f"{name}-{n}"
+        out.append(given)
     return out
 
 
@@ -395,7 +399,7 @@ class _Inline:
         return map(f, *items)
 
 
-CACHE_FORMAT = 11  # raised when a cached digest's shape changes, so every cached digest is redone
+CACHE_FORMAT = 12  # raised when what a cached digest holds changes, so every cached digest is redone
 
 
 def cache_key(transcript: Path, records: list[Path]) -> list:
@@ -543,12 +547,18 @@ def digest(session: Session, records: list[Path]) -> Digest | None:
                   paths={day: sorted(named) for day, named in paths.items()} if interactive else {})
 
 
-def named_paths(value: object) -> Iterable[str]:
-    """The paths NAMED_PATH finds in every string of a tool call's input."""
+def named_paths(value: object, field: str = "") -> Iterable[str]:
+    """The paths in a tool call's input: a PATH_FIELD's whole, spaces included, and those
+    NAMED_PATH finds in every other string."""
     if isinstance(value, str):
-        yield from NAMED_PATH.findall(value)
-    for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
-        yield from named_paths(item)
+        whole = PATH_FIELD.search(field) and value.startswith(("/", "~/"))
+        yield from [value] if whole else NAMED_PATH.findall(value)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from named_paths(item, key)
+    elif isinstance(value, list):
+        for item in value:
+            yield from named_paths(item, field)
 
 
 def said(content: object) -> str:
