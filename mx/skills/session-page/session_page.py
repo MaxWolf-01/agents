@@ -563,6 +563,7 @@ class Question:
     blind: str = ""
     recap: str = ""  # markdown: what the question leans on, from its `- Recap:` sub-item, which the card shows whole
     links: tuple["Link", ...] = ()  # the artefacts it leans on, its link sub-items
+    unblocks: str = ""  # what goes on once it is answered, and roughly how much work that is, from its `- Unblocks:` sub-item
     ticket: str = ""  # `<slug> D2`, where the question is a ticket's or a worker's, put to the user as this Qn
     # the ticket's question as the tracker held it when the session was read (`held_in_tickets`);
     # None where there is no ticket, or it holds the question no longer
@@ -615,6 +616,7 @@ class ToDo:
     detail: str = ""
     recap: str = ""  # markdown, from its `- Recap:` sub-item, as a question's
     links: tuple["Link", ...] = ()  # the artefacts it leans on, its link sub-items
+    unblocks: str = ""  # what goes on once it is done, from its `- Unblocks:` sub-item, as a question's
 
     @property
     def handle(self) -> str:
@@ -1070,18 +1072,24 @@ TICKET = re.compile(rf"Ticket:\s*{TICKET_QUESTION.pattern}\s*")
 OPTION_PARTS = {"Gives": "gives", "Costs": "costs", "Leads to": "leads"}
 OPTION_PART = re.compile(f"({'|'.join(OPTION_PARTS)}):\\s*(.*)")
 RECAP = re.compile(r"Recap:\s*(.*)")
+UNBLOCKS = re.compile(r"Unblocks:\s*(.*)")
 LINK_TEXT = r"\[(.+?)\]\(([^()\s]+)\)(?::\s*(.*))?\s*"
 LEANED_ON = re.compile(LINK_TEXT)  # an artefact an item leans on, as a sub-item of it
 
 
 def leaned_on(path: Path, n: int, item: dict, sub: str, indent: int) -> dict | None:
-    """The part a `- Recap:` or a link sub-item adds to `item`, a question or a to-do, or None where
-    `sub` is neither. A recap keeps its lines, so a list or a quote under it renders as one."""
+    """The part a `- Recap:`, an `- Unblocks:` or a link sub-item adds to `item`, a question or a to-do, or None where
+    `sub` is none of them. A recap keeps its lines, so a list or a quote under it renders as one."""
     if r := RECAP.fullmatch(sub):
         if item["recap"] is not None:
             raise RecordError(path, n, f"a second Recap: under {item['tag']}")
         item["recap"] = {"text": r.group(1), "lines": [], "dash": indent}
         return item["recap"]
+    if u := UNBLOCKS.fullmatch(sub):
+        if item["unblocks"] is not None:
+            raise RecordError(path, n, f"a second Unblocks: under {item['tag']}")
+        item["unblocks"] = {"text": u.group(1)}
+        return item["unblocks"]
     if m := LEANED_ON.fullmatch(sub):
         if m.group(2).startswith("../"):
             raise RecordError(path, n, f"{m.group(2)} is neither a path from the repo root nor an absolute one")
@@ -1107,6 +1115,11 @@ def recap_of(item: dict) -> str:
     return "\n".join([r["text"], textwrap.dedent("\n".join(r["lines"]))]).strip()
 
 
+def leans_of(item: dict) -> dict:
+    """The fields a question and a to-do share: what the item leans on, and what it unblocks."""
+    return {"recap": recap_of(item), "links": links_of(item), "unblocks": item["unblocks"]["text"].strip() if item["unblocks"] else ""}
+
+
 def links_of(item: dict) -> tuple["Link", ...]:
     return tuple(Link(*part["link"], part["text"]) for part in item["links"])
 
@@ -1114,7 +1127,8 @@ def links_of(item: dict) -> tuple["Link", ...]:
 def read_questions(path: Path, start: int, text: str) -> tuple[Question | TicketQuestion, ...]:
     """`- [Q7] **headline** detail` items, each with `(a) text` options, at least two, as
     sub-items, and what the question leans on: a `Recap: text`, whose deeper lines are its
-    markdown, and `[text](path): note` links, its artefacts. An option may carry `Leads to:`,
+    markdown, and `[text](path): note` links, its artefacts. `Unblocks: text` says what goes on once
+    it is answered. An option may carry `Leads to:`,
     `Gives:` and `Costs:` sub-items of its own, which the page lays out as the columns of the
     question's table of options. A `Ticket: <slug> D3` sub-item puts the ticket's question to the
     user as this one. A line indented deeper than an item's `-` continues it.
@@ -1142,7 +1156,7 @@ def read_questions(path: Path, start: int, text: str) -> tuple[Question | Ticket
             raise RecordError(path, n, f"{items[-1].handle} is a ticket's question: its options and detail live in its ticket, not here")
         elif m := QUESTION_ITEM.fullmatch(line):
             part = {"tag": m.group(1), "headline": m.group(2), "text": m.group(3) or "", "options": [], "why": None,
-                    "blind": None, "ticket": None, "recap": None, "links": [], "line": n}
+                    "blind": None, "ticket": None, "recap": None, "unblocks": None, "links": [], "line": n}
             items.append(part)
             dash = 0
         elif line.startswith("- "):
@@ -1181,8 +1195,8 @@ def read_questions(path: Path, start: int, text: str) -> tuple[Question | Ticket
             elif (leaned := leaned_on(path, n, item, m.group(1), indent)) is not None:
                 part = leaned
             else:
-                raise RecordError(path, n, "a question's sub-item is an option `(a) text`, `Recap: text`, a link "
-                                           "`[text](path): note`, `Ticket: <slug> D3` or `Blind: path`")
+                raise RecordError(path, n, "a question's sub-item is an option `(a) text`, `Recap: text`, `Unblocks: text`, "
+                                           "a link `[text](path): note`, `Ticket: <slug> D3` or `Blind: path`")
         elif line.startswith(" ") and part is not None and indent > dash:
             continued(part, line)
         elif line.startswith(" ") and indent <= dash:
@@ -1196,7 +1210,7 @@ def read_questions(path: Path, start: int, text: str) -> tuple[Question | Ticket
         if isinstance(item, TicketQuestion):
             questions.append(item)
             continue
-        leans = {"recap": recap_of(item), "links": links_of(item), "ticket": item["ticket"] or ""}
+        leans = {**leans_of(item), "ticket": item["ticket"] or ""}
         if item["blind"] is not None:
             if item["options"] or item["why"] is not None:
                 raise RecordError(path, item["line"], f"{item['tag']} is blind: its options and why live in its test page, not here")
@@ -1219,7 +1233,7 @@ TODO_ITEM = re.compile(r"- \[(A\d+)\] \*\*(.+?)\*\*(?:\s+(.*))?")
 
 def read_todos(path: Path, start: int, text: str) -> tuple[ToDo, ...]:
     """`- [A2] **headline** detail` items; an indented line continues the detail. What a to-do leans
-    on is its sub-items, as a question's: a `Recap: text` and `[text](path): note` links."""
+    on is its sub-items, as a question's: a `Recap: text`, an `Unblocks: text` and `[text](path): note` links."""
     items: list[dict] = []
     part: dict | None = None
     for n, line in enumerate(text.split("\n"), start=start):
@@ -1229,7 +1243,7 @@ def read_todos(path: Path, start: int, text: str) -> tuple[ToDo, ...]:
             continue
         indent = len(line) - len(line.lstrip())
         if m := TODO_ITEM.fullmatch(line):
-            part = {"tag": m.group(1), "headline": m.group(2), "text": m.group(3) or "", "recap": None, "links": [], "dash": 0}
+            part = {"tag": m.group(1), "headline": m.group(2), "text": m.group(3) or "", "recap": None, "unblocks": None, "links": [], "dash": 0}
             items.append(part)
         elif items and part is not None and "lines" in part and indent > part["dash"]:
             continued(part, line)
@@ -1237,13 +1251,13 @@ def read_todos(path: Path, start: int, text: str) -> tuple[ToDo, ...]:
             part = leaned_on(path, n, items[-1], m.group(1), indent)
             if part is None:
                 raise RecordError(path, n, f"{items[-1]['tag']} is a to-do, whose sub-items are what it leans on: "
-                                           "a `Recap: text` and links `[text](path): note`")
+                                           "a `Recap: text`, an `Unblocks: text` and links `[text](path): note`")
             part.setdefault("dash", indent)
         elif line.startswith(" ") and part is not None:
             continued(part, line)
         else:
             raise RecordError(path, n, "a to-do is `- [A2] **what the user does** detail`")
-    return tuple(ToDo(i["tag"], i["headline"], i["text"], recap_of(i), links_of(i)) for i in items)
+    return tuple(ToDo(i["tag"], i["headline"], i["text"], **leans_of(i)) for i in items)
 
 
 TURN_LINK = re.compile(r"\]\(#t\d+\)")
@@ -2388,10 +2402,12 @@ def for_ticket(q: Question) -> str:
 
 
 def leaned(item: Question | ToDo) -> str:
-    """What a question or a to-do leans on, on its card: its recap, then its artefacts."""
+    """What a question or a to-do unblocks and leans on, on its card: what goes on once it is answered, its recap, then
+    its artefacts."""
+    unblocks = f'<p class="unblocks v-small"><span class="v-meta">unblocks</span> {inline(item.unblocks)}</p>' if item.unblocks else ""
     recap = f'<div class="recap prose">{block(item.recap)}</div>' if item.recap else ""
     shown = [Shown(link, href(link.path), resolved(link.path, ROOT.get(), DIRECTORY.get()), n if n <= 9 else None) for n, link in enumerate(item.links, 1)]
-    return recap + links(tuple(shown))
+    return unblocks + recap + links(tuple(shown))
 
 
 def option_table(q: Question, picked: str = "") -> str:

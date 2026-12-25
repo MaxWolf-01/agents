@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Inbox } from "./inbox.ts";
 import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
+import { type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
 import { EFFORTS, FAMILIES, KINDS, MODELS } from "./place.ts";
@@ -43,6 +44,63 @@ export function jarvisTool(config: JarvisConfig): ToolDefinition {
 		parameters: Type.Object({ message: Type.String({ description: "The message, as Jarvis reads it." }) }),
 		execute: async (_id, { message }) => answer(await tellJarvis(config, message)),
 	}) as ToolDefinition;
+}
+
+/** The tools for what waits on max: `waiting` lists it as the hub `config` names has it, and `judge` ranks it, in `store`'s judgments. `clock` tells the time. */
+export function queueTools(config: HubConfig, store: string, clock = Date.now): ToolDefinition[] {
+	/** The version of each item as waiting last showed it, which is what a judgment judges. */
+	const read = new Map<string, string>();
+	const grade = (what: string) => Type.Integer({ minimum: 0, maximum: 3, description: `${what}: 0 not at all, 1 a little, 2 much, 3 most.` });
+	return [
+		defineTool({
+			name: "waiting",
+			label: "Waiting on max",
+			description:
+				"What waits on max, in his hub's queue: the open questions and to-dos of his sessions and the things of his life with a deadline. Without an id, list everything, what is to judge first, each with its id, what an answer unblocks as the session that asks says it, and your judgment of it. With an id, that item whole, with what it rests on.",
+			parameters: Type.Object({ id: Type.Optional(Type.String({ description: "An item's id, as the list gives it." })) }),
+			execute: async (_id, { id }) => {
+				const { items, silent } = await waiting(config, store);
+				const missing = silent.length ? [`No answer from ${silent.join(", ")}: what waits there is missing here.`] : [];
+				const now = clock();
+				const chosen = id === undefined ? [...items.filter((item) => open(item, now)), ...items.filter((item) => !open(item, now))] : items.filter((item) => item.id === id);
+				for (const item of chosen) read.set(item.id, item.version);
+				const none = id === undefined ? "Nothing waits on max." : `Nothing with the id ${id} waits on max; waiting lists what does.`;
+				return answer([...(chosen.length ? chosen.map((item) => shownItem(item, now, id !== undefined)) : [none]), ...missing].join("\n\n"));
+			},
+		}),
+		defineTool({
+			name: "judge",
+			label: "Judge",
+			description: "Place things that wait on max in his hub's queue, which shows them in the order your grades give, each with its why and its step. A judgment replaces the item's earlier one. Answers with what is still to judge.",
+			parameters: Type.Object({
+				judgments: Type.Array(
+					Type.Object({
+						id: Type.String({ description: "The item's id, as waiting gives it." }),
+						urgent: grade("How much is lost by his answering later"),
+						important: grade("How much his answer is worth"),
+						why: Type.String({ minLength: 1, description: "One line max reads: why it sits where it does, from facts he can check." }),
+						step: Type.String({ minLength: 1, description: "One line max reads: the first thing he does for it, done in a few minutes." }),
+					}),
+					{ minItems: 1 },
+				),
+			}),
+			execute: async (_id, { judgments }) => {
+				const queue = await waiting(config, store);
+				const now = clock();
+				const { gone, changed } = judge(store, queue, judgments, read, now);
+				const judged = new Set(judgments.map(({ id }) => id).filter((id) => !gone.includes(id) && !changed.includes(id)));
+				const left = queue.items.filter((item) => open(item, now) && !judged.has(item.id)).map((item) => item.id);
+				return answer(
+					[
+						`Judged ${judged.size}.`,
+						...(gone.length ? [`These wait no longer: ${gone.join(", ")}.`] : []),
+						...(changed.length ? [`These are not as you last read them, so read them with waiting first: ${changed.join(", ")}.`] : []),
+						left.length ? `Still to judge: ${left.join(", ")}.` : "Everything that waits is judged.",
+					].join(" "),
+				);
+			},
+		}),
+	] as ToolDefinition[];
 }
 
 /**

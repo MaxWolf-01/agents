@@ -384,8 +384,8 @@ button.id:hover { color: var(--accent); }
 .opts .k { color: var(--muted); padding-top: 0.08rem; }
 .tag { font: 400 0.75rem/1 var(--font-mono); color: var(--muted); margin-left: 0.6rem; white-space: nowrap; }
 .tag.you { color: var(--accent); }
-.why { margin-top: 0.65rem; color: var(--muted); max-width: var(--measure); }
-.why .v-meta, .free .v-meta { margin-right: 0.35rem; }
+.why, .unblocks { margin-top: 0.65rem; color: var(--muted); max-width: var(--measure); }
+.why .v-meta, .unblocks .v-meta, .free .v-meta { margin-right: 0.35rem; }
 
 /* turns */
 .turn { border-top: 1px solid var(--edge); }

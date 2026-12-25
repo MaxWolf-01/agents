@@ -41,6 +41,7 @@ superseded:
   - Kind: design
   - Ticket: upload-retries D5
   - why now: the retry made failures silent; last week 4 of 210 uploads failed for good
+  - unblocks: the failure notice and its test, about 30 minutes; the rest goes on without it
   - (a) a notice in the app: seen at once; one more thing that pops up
   - (b) log only, as now: nobody learns a file is missing until they look for it
   - agent/show/upload-retries/options.html: both, rendered
@@ -48,6 +49,7 @@ superseded:
 ## To do
 
 - [A3] rotate the storage key; only the user can sign in to the provider; the old one was in a log until today
+  - unblocks: the deploy, 10 minutes
 
 ## Links
 
@@ -58,6 +60,7 @@ superseded:
 - **`answered`** maps a question the user answered in other words than an answer line to the option's letter, or to their own words, and a to-do they reported on to what they said (`done`, `dismissed`, their words). **`superseded`** maps a question or to-do to the one that replaced it, and retires an artefact the user no longer needs to see: its path, as a turn's Links wrote it, to why it is moot or what replaced it.
 - **Questions** holds only the calls the user must make (*What the user decides*, below). Each names what they asked for and the change you would make to it, with at least two options from the Pareto frontier of the space an expert would map, one `(a)` line each, saying what it leads to, gives and costs, none marked as yours. Its `Kind:` is `design` (how something is built, how far it goes, how it looks), `permission` (a step already made or fully described) or `fact` (what only the user knows or has). Give what the question rests on, whole: the user rules from its card alone. Where words fall short of the trade-offs, the comparison goes in an artefact (`/mx:show`) for the question or a group of questions, listed under it; where the options differ in what the user would see, that is the render of each, and the question is asked once it exists. Tags run `Q1`, `Q2`, … across the whole session. A **blind** question carries one sub-item, `- Blind: <path of its test page>`, in place of options: the page (`blind-test`) holds the options and your pick, if you made one, until the user reveals them.
 - **To do** holds what only the user can do for the work to go on: a review whose call is theirs (a design, a change to architecture or infrastructure), a message only they can send, a secret only they can type. It holds up only the work that depends on it: the rest goes on, and a turn ends on a to-do only once nothing else is left to do. A step your tools reach (a CLI, a browser, data you can make, a login in `with-secrets`, a sudo the user approves with a key touch through `job run --tty`) is yours. A to-do that needs something of the user's (a thing they own, an access, a step they may have taken already) asks for it first, as a question. Tags run `A1`, `A2`, … across the whole session. Its card stands alone as a question's does: give what happened and what the user needs, whole, with its material listed under it. A to-do waits in the page's tasks until it clears, so a turn lists one once, and a to-do that changed gets a new tag and supersedes the old.
+- **`unblocks`**, under a question or a to-do, says which work goes on once the user has answered and roughly how much of it, in your minutes or hours, or that nothing waits on it. What waits on them across all sessions is ranked by it, the most work for the least of their time first.
 - **Links** are the artifacts this turn made or moved, each a path and what it shows. The path is from the repo root; `show/<file>` for one in the session's own `show/`; absolute for one in another repo. A file or URL the user might open is named in the facts by its path too.
 - **A long message** gets read back: the notes hold how you read it: what you took as an ask and are doing, what you took as exploration and where each idea is now kept, by path (the design at hand, a ticket, a research note), and what you are leaving aside and why. Every ask and idea in the message is accounted for.
 - The user answers in one message, a line per item (`Q7: a` or their words, `A3: done` or `dismissed`, `<artifact path>: seen`, `dismissed` or a note), each line settling its item as the message lands; the next notes' `answered:` carries an answer given in other words. `Q7: wait what` means the item missed them: supersede it with one whose notes hold more context and the artefact it lacked, or, where the call was yours, make it and say so in `answered:`.

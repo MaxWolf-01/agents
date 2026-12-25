@@ -340,6 +340,8 @@ UNPARSEABLE = {
     "a second Recap": (
         "04.md", f"{ROUND_3}## Questions\n\n- [Q7] **What reviews the prose?**\n  - Recap: the hook.\n  - Recap: the hook again.\n"
                  "  - (a) A light review.\n  - (b) None.\n", 11),
+    "a second Unblocks": (
+        "04.md", f"{ROUND_3}## To do\n\n- [A1] **Review devops #3**\n  - Unblocks: the merge.\n  - Unblocks: the release.\n", 11),
     "a question's link that climbs out of the repo": (
         "04.md", f"{ROUND_3}## Questions\n\n- [Q7] **What reviews the prose?**\n  - [The round](../round.html): it\n"
                  "  - (a) A light review.\n  - (b) None.\n", 10),

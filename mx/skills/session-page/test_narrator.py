@@ -46,6 +46,7 @@ answered:
   - (a) delete it: 40 lines less
   - (b) keep it: the import still reads it
   - Ticket: ledger-banks D5
+  - unblocks: the ledger-banks build, about an hour
 
 ## Links
 
@@ -61,6 +62,7 @@ RECORD = """# The ledger has a second bank, and its tests have not run yet
   - (b) Keep it
     - Gives: the import goes on reading it
   - Ticket: ledger-banks D5
+  - Unblocks: the build of the banks, about an hour
 
 ## Links
 
@@ -367,6 +369,7 @@ BROKEN = {
     "a to-do the notes do not have": (RECORD.replace("## Links", "## To do\n\n- [A9] **Run the suite** it has not run\n\n## Links"), "A9"),
     "the options in another order": (RECORD.replace("(a) Delete it", "(b) Delete it").replace("(b) Keep it", "(a) Keep it"), "Q8"),
     "a question cut off from its ticket": (RECORD.replace("  - Ticket: ledger-banks D5\n", ""), "ledger-banks D5"),
+    "what an answer unblocks left out": (RECORD.replace("  - Unblocks: the build of the banks, about an hour\n", ""), "what Q8 unblocks"),
     "an artefact of the notes linked in its card alone": (RECORD.replace("- [Both banks](show/banks.html): side by side", "").replace(
         "  - Ticket", "  - [Both banks](show/banks.html): side by side\n  - Ticket"), "show/banks.html"),
     "a path the narrator made up": (RECORD.replace("`Bank` at", "[`Bank`](src/bank.py) at"), "src/bank.py"),

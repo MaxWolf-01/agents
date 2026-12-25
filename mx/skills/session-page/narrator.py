@@ -40,6 +40,7 @@ ASKED = "## Asked by the narrator"
 CARD_SECTIONS = ("Questions", "To do")
 CARD_ITEM = re.compile(r"- \[([QA]\d+)\]")
 KIND = re.compile(r"Kind:\s*(\S+)")
+UNBLOCKS_ITEM = re.compile(r"unblocks:\s*(\S.*)", re.I)
 OPTION_ITEM = re.compile(r"\s+- \(([a-z])\)")
 LINK_TARGET = re.compile(r"\]\(([^()\s]+)\)")
 
@@ -290,6 +291,7 @@ class Card:
     # the notes' alone: which kind of question it is, and the item as they write it
     kind: str = field(default="", compare=False, repr=False)
     text: str = field(default="", compare=False, repr=False)
+    unblocks: str = field(default="", compare=False, repr=False)  # in each one's own words
 
 
 def cards_of(text: str) -> dict[str, Card]:
@@ -310,7 +312,8 @@ def cards_of(text: str) -> dict[str, Card]:
 
     return {tag: Card(tuple(m.group(1) for line in under if (m := OPTION_ITEM.match(line))),
                       one(TICKET, under, lambda m: f"{m.group(1)} {m.group(2)}"), one(BLIND, under, lambda m: m.group(1)),
-                      one(KIND, under, lambda m: m.group(1)), "\n".join(under).strip())
+                      one(KIND, under, lambda m: m.group(1)), "\n".join(under).strip(),
+                      one(UNBLOCKS_ITEM, under, lambda m: m.group(1)))
             for tag, under in lines.items()}
 
 
@@ -373,6 +376,8 @@ def check_against_notes(record: Path, text: str, notes: str, shown: str) -> None
     for tag, card in wanted.items():
         if written[tag] != card:
             raise RecordError(record, None, f"{tag} has {written[tag]} in the record and {card} in the notes; the user's answer is read by these")
+        if card.unblocks and not written[tag].unblocks:
+            raise RecordError(record, None, f"the notes say what {tag} unblocks and the record has no `- Unblocks:` line for it")
     if unlinked := [path for path in links_in(notes) if path not in links_in(text)]:
         raise RecordError(record, None, f"the notes list {unlinked[0]} under ## Links and the record does not list it there")
     linked = set(LINK_TARGET.findall(text))

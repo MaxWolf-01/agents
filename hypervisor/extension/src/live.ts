@@ -1,8 +1,9 @@
 // The live hypervisor: this extension beside our pi-optchat fork, which holds the memory (`hv` starts pi with both). It
-// registers the session tools, the inbox, tell_jarvis, wait and the explorer's read tools, and makes them, with
+// registers the session tools, the inbox, tell_jarvis, waiting and judge, wait and the explorer's read tools, and makes them, with
 // OptChat's `zoom` and `date`, the whole active set: OptChat's own `spawn` and `tell` run pi subagents with pi's coding tools, which
 // lifelong-hypervisor#P4 rules out. A message waits in the inbox, listed on OptChat's status line, until the hypervisor
 // reads it; a ping reaches OptChat as a report and starts a turn, as does what wait and a background delegate post.
+// While it runs it follows the hub's queue of what waits on max, and a ping says when something there is to judge.
 // Every turn, max's, a report's or an explore step's, opens with what `turns.ts` tells of the time, and
 // every tool result ends with when it finished and how long it took.
 // Either way memory logs it as `work`, not as max's. Each message max types is saved as a numbered file and reaches
@@ -19,7 +20,8 @@ import { append } from "./journal.ts";
 import { fromEnvironment, type SessionConfig } from "./sessions.ts";
 import { background, waitTool } from "./pace.ts";
 import { save } from "./inputs.ts";
-import { inboxTool, jarvisTool, sessionTools } from "./tools.ts";
+import { type HubConfig, hubOf, watchQueue } from "./queue.ts";
+import { inboxTool, jarvisTool, queueTools, sessionTools } from "./tools.ts";
 import { took, turns } from "./turns.ts";
 import { watch } from "./watch.ts";
 
@@ -32,13 +34,14 @@ const STATUS_CHANNEL = "optchat:status";
 /** How often the watch takes the inbox's pings. */
 const WATCH_MS = 3000;
 
-/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed. `config.clock` tells the time. `config.usage` is OptChat's usage log for the profile, which an explore run's token cap reads. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says. */
-export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisConfig; clock?: () => number }): (pi: ExtensionAPI) => void {
+/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed; `judgments.json`, the place of each thing that waits on max (`queue.ts`), and `queue.jsonl`, a line for each failure to follow the hub. `config.clock` tells the time. `config.usage` is OptChat's usage log for the profile, which an explore run's token cap reads. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says, and `config.hub` where the container hub listens, by default its socket in `config.home`. */
+export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisConfig; hub?: HubConfig; clock?: () => number }): (pi: ExtensionAPI) => void {
 	const clock = config.clock ?? Date.now;
+	const hub = config.hub ?? hubOf(config.home);
 	return (pi) => {
 		const messages = inbox(config.store);
 		const work = background(messages);
-		const tools = [...sessionTools(config, work), inboxTool(messages), jarvisTool(config.jarvis ?? jarvisFromEnvironment()), waitTool(work), ...exploreTools(config)];
+		const tools = [...sessionTools(config, work), inboxTool(messages), jarvisTool(config.jarvis ?? jarvisFromEnvironment()), ...queueTools(hub, config.store, clock), waitTool(work), ...exploreTools(config)];
 		for (const tool of tools) pi.registerTool(tool);
 		pi.events.on(STATUS_CHANNEL, (data) => {
 			const line = messages.statusLine();
@@ -74,6 +77,7 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 			return { content: [...event.content, { type: "text" as const, text: `\n\n${took(started, clock())}` }], structuredContent: event.structuredContent };
 		});
 		let watching: ReturnType<typeof watch> | undefined;
+		let unfollow: (() => void) | undefined;
 		pi.on("session_start", () => {
 			time.started();
 			pi.setActiveTools([...MEMORY, ...tools.map((tool) => tool.name)]);
@@ -89,8 +93,11 @@ export function live(config: SessionConfig & { usage?: string; jarvis?: JarvisCo
 				},
 				(error) => void append(config.store, "watch.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}),
 			);
+			unfollow ??= watchQueue(hub, config.store, messages, (error) => void append(config.store, "queue.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}), { clock });
 		});
 		pi.on("session_shutdown", async () => {
+			unfollow?.();
+			unfollow = undefined;
 			watching?.stop();
 			watching = undefined;
 			// What still runs posts that it stopped, which the next session's watch delivers.
