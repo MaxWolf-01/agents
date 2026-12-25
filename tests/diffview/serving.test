@@ -39,6 +39,7 @@ for _ in $(seq 300); do curl -sf -o /dev/null "$hub/.health" && break; sleep 0.2
 
 . "$(dirname "${BASH_SOURCE[0]}")/../check.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/data.sh"
+with_hljs "$work"
 
 # a repo with three commits, so that HEAD~2..HEAD and HEAD~1..HEAD name different diffs
 repo="$work/repo"
