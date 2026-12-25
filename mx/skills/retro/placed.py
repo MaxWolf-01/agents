@@ -310,7 +310,7 @@ def copy(step: str, *args: str) -> str:
 def ran(step: str, command: Sequence[str], check: bool = True, given: str = "") -> str:
     done = subprocess.run(command, input=given, capture_output=True, text=True)
     if check and done.returncode:
-        said = "; ".join(line for line in done.stderr.splitlines() if line.strip())  # a run log's event is one line
+        said = "; ".join(line for line in done.stderr.splitlines() if line.strip())  # so the log's last line holds the step and the reason
         sys.exit(f"could not {step}: {said or f'exited {done.returncode}'}")
     sys.stderr.write(done.stderr)
     return done.stdout

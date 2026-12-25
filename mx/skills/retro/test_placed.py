@@ -34,7 +34,8 @@ echo "${host#*@}" >> "$STUB_LOG/reached"
 [ -e "$STUB_LOG/down" ] && { echo "ssh: connect to host $host: No route to host" >&2; exit 255; }
 cd "$WORKER" && export HOME=$WORKER
 case $* in *"rsync --server"*)
-    [ -e "$STUB_LOG/full" ] && { echo "rsync: [Receiver] mkstemp failed: No space left on device (28)" >&2; exit 11; }
+    echo >> "$STUB_LOG/copies"
+    [ "$(wc -l < "$STUB_LOG/copies")" = "$FAILING_COPY" ] && { echo "rsync: [Receiver] mkstemp failed: No space left on device (28)" >&2; exit 11; }
     sh -c "$*" < <(exec tee -a "$STUB_LOG/sent"); exit ;; esac
 sh -c "$*"  # no exec: what runs on a host outlives the ssh that started it
 """
@@ -499,11 +500,14 @@ def test_a_step_that_fails_on_the_host_is_logged_by_its_name_and_reason(worker: 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_copy_that_fails_is_logged_by_its_name_and_what_rsync_said(stub: Path, mine: Path) -> None:
-    (stub / "full").touch()
+@pytest.mark.parametrize(("nth", "step"), [(3, "send the repos to"), (6, "bring back the run directory from")])
+def test_a_copy_that_fails_is_logged_by_its_name_and_what_rsync_said(
+        stub: Path, mine: Path, monkeypatch: pytest.MonkeyPatch, nth: int, step: str) -> None:
+    (stub / "slots").write_text("held\n")
+    monkeypatch.setenv("FAILING_COPY", str(nth))
     assert ran(mine, "--place", "personal", "--since", SINCE.isoformat()).returncode == 1
     logged = last_logged(mine.parent)
-    assert "could not measure the run directory for agent@box: " in logged and "No space left on device" in logged
+    assert f"could not {step} agent@box: " in logged and "No space left on device" in logged
 
 
 @pytest.mark.starts_process
