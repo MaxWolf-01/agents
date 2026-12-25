@@ -131,10 +131,10 @@ def test_a_session_keeps_its_page_in_one_directory_whichever_worktree_it_ran_in(
     git(main / "agent", "init", "-q")
     directory = tmp_path / "claude-config/session-pages" / worked_example.name
     assert directory == worked_example
-    (directory / AGENT_REPO).unlink()  # its records, not yet tied to the agent repo
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", worked_example.name)
     monkeypatch.setattr(sys, "argv", ["session-page"])
     for cwd in (main, worktree, main / "agent" / "tickets"):
+        (directory / AGENT_REPO).unlink()  # its records, not yet tied to the agent repo
         monkeypatch.chdir(cwd)
         session_page.main()
         assert capsys.readouterr().out.splitlines()[0] == str(directory), cwd
