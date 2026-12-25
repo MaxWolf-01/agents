@@ -9,6 +9,7 @@ disk goes: main()'s own start-up (each unit's opened pages served again) runs on
 """
 
 import atexit
+import contextlib
 import http.client
 import importlib.machinery
 import itertools
@@ -124,9 +125,42 @@ def own_bin(plugin: Path, *names: str) -> Path:
     return plugin / "bin"
 
 
+class Job:
+    """A `job` at `at` that is this checkout's, notes each run in `calls`, and refuses with `why`, or `hangs`, while told to."""
+
+    def __init__(self, at: Path):
+        self.calls, self.refusal, self.hung = (at.with_name(f"job.{name}") for name in ("calls", "refusal", "hung"))
+        page(at, f"#!/usr/bin/env bash\necho >> {self.calls}\nif [ -p {self.hung} ]; then read -r < {self.hung}; fi\n"
+                 f"if [ -f {self.refusal} ]; then cat {self.refusal} >&2; exit 1; fi\n"
+                 f'exec {BIN / "job"} "$@"\n').chmod(0o755)
+
+    def refuses(self, why: str | None) -> None:
+        self.refusal.write_text(why) if why else self.refusal.unlink()
+
+    def hangs(self, on: bool) -> None:
+        """Whether a run waits before it does anything else, one under way going on once this says no."""
+        if on:
+            return os.mkfifo(self.hung)
+        with contextlib.suppress(OSError):  # none is under way
+            os.close(os.open(self.hung, os.O_WRONLY | os.O_NONBLOCK))
+        self.hung.unlink()
+
+    def asked(self) -> int:
+        """How often it ran since this was last asked."""
+        lines = len(self.calls.read_text().splitlines()) if self.calls.exists() else 0
+        self.calls.unlink(missing_ok=True)
+        return lines
+
+
 def started(pid: int | str = "self") -> str:
     """When the process started, as Claude Code's registry records it: /proc/<pid>/stat's starttime field."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+
+
+def born(pid: int) -> str:
+    """When the process started, as `job` records it of a runner: the boot, and started(); another's for one that ended."""
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    return f"{boot} {started(pid)}" if Path(f"/proc/{pid}/stat").exists() else f"{boot} 0"
 
 
 def newer_mx(home: Path) -> Path:
@@ -164,14 +198,21 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
 
 
 def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,
-        started: str = "2026-11-01T09:00:00+00:00", command: str = "sudo apt-get install -y pcscd", ended: bool = False) -> Path:
-    """A job as `job run` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
+        started: str = "2026-11-01T09:00:00+00:00", command: str = "sudo apt-get install -y pcscd", ended: bool = False,
+        origin: str = "", agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "") -> Path:
+    """A job as `job` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
     in mx/bin/job, whose shape this copies), naming
-    the session that started it (none where `session` is None) and whether it runs `--tty`, and the status line it
-    writes on exit where the job has `ended`. Its runner is this test's own process unless `pid` names another."""
+    the session that started it (none where `session` is None), the one its starter was spawned for (`origin`), the pid
+    and start of the process that session ran in (`agent`), and whether it runs `--tty`; the status line it
+    writes on exit where the job has `ended`; and the claim a `call` makes once it has `returned` without its job.
+    Its runner is this test's own process unless `pid` names another."""
     d = home / ".local/state/jobs" / name
-    page(d / "meta", f"pid={pid or os.getpid()}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\n"
-                     f"session={session or ''}\ncmd={command}\n")
+    address = json.dumps({"base": "claude", "unattended": False, "pid": agent[0], "started": agent[1], "session": session, "pane": ""}) if agent else ""
+    (d / "status").unlink(missing_ok=True)
+    if returned:
+        (d / "claim").mkdir(parents=True, exist_ok=True)
+    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\n"
+                     f"session={session or ''}\nagent={address}\nunknown=\norigin={origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
     if ended:
         page(d / "status", "exit=0 ended=2026-11-01T09:01:00Z secs=60\n")
     return d

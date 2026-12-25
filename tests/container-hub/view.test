@@ -2151,6 +2151,69 @@ def the_rails_view_from_the_keyboard(w: World) -> None:
 
 
 @scenario
+def a_session_waiting_on_its_jobs(w: World) -> None:
+    """An idle session with a job of its own still running waits on it: a sand dot on the rail, and its session page
+    lists each run at the top of its turns, the watchers after them (hub-reads-a-sessions-jobs-from-job). With
+    HUB_JOBS_SCREENSHOT set, the hub tab is photographed there."""
+    v = w.view
+    w.enter()
+    ago = lambda seconds: datetime.fromtimestamp(time.time() - seconds).astimezone().isoformat(timespec="seconds")
+    fakes.job(w.home, "review-watch", ORCHESTRATOR, tty=False, command="diffview main.. --watch --open", started=ago(1800))
+    fakes.job(w.home, "backend-wait", ORCHESTRATOR, tty=False, command="dispatch wait backend", started=ago(720))
+    fakes.job(w.home, "make-3f9a1c", ORCHESTRATOR, tty=False, command="bash -c 'eval make test-full-path'",
+              as_="make test-full-path", call=True, returned=True, started=ago(95))
+    mark = lambda: v.evaluate(f"""(m => m && [m.hasAttribute("data-runs"), m.dataset.tip])
+        (document.querySelector('#units button[data-session="{ORCHESTRATOR}"] .mark'))""")
+    settles("an idle session with jobs of its own running: a sand dot, saying which runs it waits on",
+            [True, "waiting on backend-wait; make-3f9a1c"], mark)
+    shown = lambda: v.evaluate(f"""(d => d && [[...d.querySelectorAll("#hub-runs li")].map(li => [li.firstChild.textContent,
+        li.querySelector("code").textContent]), d.querySelector("#hub-runs .watching")?.textContent ?? null])
+        ({SIDEBAR_PAGE}?.contentDocument)""")
+    settles("...its session page lists each run at the top of its turns, by name and command, the oldest first, and the "
+            "watchers after them", [[["backend-wait", "dispatch wait backend"], ["make-3f9a1c", "make test-full-path"]],
+                                    "also running until stopped: review-watch · 30m"], shown)
+    if shot := os.environ.get("HUB_JOBS_SCREENSHOT"):
+        v.evaluate(f"(runs => runs && (runs.open = true))({SIDEBAR_PAGE}.contentDocument.getElementById('hub-runs'))")
+        v.screenshot(path=shot)
+    for name in ("backend-wait", "make-3f9a1c"):
+        fakes.job(w.home, name, ORCHESTRATOR, tty=False, ended=True)
+    settles("...until its runs end, the watcher alone filling no dot", [False, []], lambda: [(mark() or [None])[0], (shown() or [None])[0]])
+
+
+@scenario
+def jobs_that_could_not_be_read(w: World) -> None:
+    """While `job running` fails, no idle session reads as one that waits on nothing: the rail says above its rows that the
+    jobs could not be read, and why, each idle row marks it, and the session page says it
+    (hub-reads-a-sessions-jobs-from-job). With HUB_UNREAD_SCREENSHOT set, the hub tab is photographed there."""
+    own_bin = fakes.own_bin(w.scratch / "plugin", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html")
+    jobs = fakes.Job(own_bin / "job")
+    why = "job: running: sed and perl have to be on PATH"
+    jobs.refuses(why)
+    w.kill_hub()
+    w.hub_args[0] = str(own_bin / "container-hub")
+    w.hub_args += ["--host", "laptop"]
+    w.start_hub()
+    v = w.view
+    v.reload()
+    v.wait_for_function("window.wc && ws.views().length === 2", timeout=30000)
+    w.enter()
+    rail = lambda: v.evaluate(f"""(b => b && [document.getElementById("jobs-unread").textContent, b.querySelector(".mark").hasAttribute("data-jobs-unread"),
+        b.querySelector(".mark").dataset.tip, b.querySelector(".ic.runs")?.textContent ?? null])
+        (document.querySelector('#units button[data-session="{ORCHESTRATOR}"]'))""")
+    settles("with `job running` failing, the rail says the jobs could not be read, and why, and an idle session's row marks "
+            "that it may wait on one", [f"the jobs on laptop could not be read: {why}", True,
+            f"idle, nothing on its page waits on you; its jobs could not be read, so it may wait on one that does not show: {why}", "?"], rail)
+    said = lambda: v.evaluate(f"""(d => d?.querySelector("#hub-runs summary .head")?.textContent ?? null)({SIDEBAR_PAGE}?.contentDocument)""")
+    settles("...and its session page says so at the top of its turns", "idle · its jobs could not be read", said)
+    if shot := os.environ.get("HUB_UNREAD_SCREENSHOT"):
+        v.evaluate(f"(runs => runs && (runs.open = true))({SIDEBAR_PAGE}.contentDocument.getElementById('hub-runs'))")
+        v.screenshot(path=shot)
+    jobs.refuses(None)
+    settles("...until its retry reads them", (["", False, "idle, nothing on its page waits on you", None], None),
+            lambda: (rail(), said()), within=20)
+
+
+@scenario
 def a_tty_job_waiting(w: World) -> None:
     """A session with a `job run --tty` job of its own running shows a purple dot on the rail, and the job's command
     where its status line goes, until the job ends (hub-shows-a-waiting-prompt)."""
@@ -2983,9 +3046,11 @@ def jump_and_close_panes(w: World) -> None:
     v.keyboard.press("Control+Alt+x")
     settles("a session that went to work between the two presses is not closed by the second: the hub says what now runs, "
             "and the press after closes it anyway", (1, at_work, before), lambda: (w.posted("close-panes"), acts()[1], all_panes()))
+    fakes.job(w.home, "bench", ANSWERING, tty=False, command="make bench")
     v.keyboard.press("Control+Alt+x")
     settles("...and confirmed by it, every pane the session runs in is closed, and no other",
             sorted(set(before) - {p.id, second}), all_panes)
+    settles("...the unit naming the job of its own that runs on", True, lambda: "; job bench still runs in its own tmux session" in p.how())
     settles("...after which its unit is an ended one, with nothing over its box", ("ended", None),
             lambda: (v.evaluate(f"wc.state.units.find(u => u.unit === {json.dumps(ANSWERING)}).state"), acts()))
 

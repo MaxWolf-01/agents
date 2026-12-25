@@ -7,7 +7,7 @@ import re
 import shlex
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +15,7 @@ import claude_sessions
 from base_harness import Copied, Indexed, SessionState, flags
 from looks import globbed, looked
 
-HOLDS = ("async_launched", "resumedAgentId", "derived-from", "api-request", "installed_plugins.json")
+HOLDS = ("api-request", "installed_plugins.json")
 NAME = "Claude Code"
 COPIED = Copied(".claude*", ("projects", "session-pages"), "sessions/*.json")
 HOME_VARIABLES = ("CLAUDE_CONFIG_DIR",)
@@ -163,15 +163,10 @@ def plugin_loaded(home: Path, session: str) -> str | None:
 
 TITLE_LINE = re.compile(rb'\{"type":"(?:ai|custom)-title"')
 USER_LINE = re.compile(rb'"type":"user"')
-LAUNCH_LINE = re.compile(rb'"run_in_background":\s*true')
-AGENT_LINE = re.compile(rb'"(?:status":"async_launched|resumedAgentId)"')
-NOTIFIED_LINE = re.compile(rb'<tool-use-id>')
-NOTIFIED = re.compile(r"<(?:tool-use|task)-id>(\S+?)</(?:tool-use|task)-id>")
 TURN_START = re.compile(rb'\{"type":"api-request",')
 TURN_END_LINE = re.compile(rb'"subtype":"turn_duration"')
 HANDOFF_WRITE = re.compile(rb'"file_path":\s*"([^"]*/handoffs/[^"/]+\.md)"')
 REFUSED_LINE = re.compile(rb'"content":"Unknown command: /')
-DERIVED_LINE = re.compile(rb'\{"type":"derived-from"')
 REFUSED = re.compile(r"Unknown command: (/\S+?)\.?(?:\s|$)")
 REFUSALS_KEPT = 5
 
@@ -200,7 +195,6 @@ class Read:
     upto: int = 0
     custom: str = ""
     ai: str = ""
-    agents: dict[str, str] = field(default_factory=dict)  # every agent the session launched, its description by its id
     found: SessionState = SessionState()
 
 
@@ -236,12 +230,10 @@ def reading(path: Path) -> SessionState | None:
             ai = line.get("aiTitle") or ai
     # a tool's result is most of a transcript's user lines, and the largest: never parsed
     prompts = [at for _, raw in lines_with(whole, USER_LINE) if b'"toolUseResult"' not in raw and (at := prompted_at(raw))]
-    background, agents, notified = still_running(whole, was.background, held.agents)
     named = [m[1].decode(errors="replace") for m in HANDOFF_WRITE.finditer(whole)]
     found = SessionState(title=custom or ai, prompted=max([was.prompted or 0, *prompts]) or None, ended=turn_marks(whole, was.ended),
-                    background=background, notified=was.notified | notified, cleared_from=cleared_from(whole) or was.cleared_from,
                     handoffs=tuple(dict.fromkeys([*was.handoffs, *named])), refused=(*was.refused, *refusals(whole))[-REFUSALS_KEPT:])
-    transcripts_read[path] = Read(st.st_size, st.st_mtime, held.upto + len(whole), custom, ai, agents, found)
+    transcripts_read[path] = Read(st.st_size, st.st_mtime, held.upto + len(whole), custom, ai, found)
     return found
 
 
@@ -259,78 +251,6 @@ def refusals(whole: bytes) -> list[dict]:
         if line.get("type") == "system" and not line.get("isSidechain") and isinstance(says, str) and (m := REFUSED.match(says)):
             found.append({"command": m[1], "says": says, "at": epoch_of(line.get("timestamp"))})
     return found
-
-
-def cleared_from(whole: bytes) -> str | None:
-    """The session these lines' session was cleared from, where they hold the line Claude Code 2.1.353 writes first
-    in a session a /clear started: {"type": "derived-from", "sessions": [{"id", "via": "clear"}]}."""
-    for _, raw in lines_with(whole, DERIVED_LINE, opens=True):
-        try:
-            sessions = json.loads(raw).get("sessions") or []
-        except ValueError:
-            continue
-        for s in sessions:
-            if isinstance(s, dict) and s.get("via") == "clear" and s.get("id"):
-                return str(s["id"])
-    return None
-
-
-def still_running(whole: bytes, before: dict[str, dict], agents: dict[str, str]) -> tuple[dict[str, dict], dict[str, str], frozenset]:
-    """The commands and agents a session left running in the background and no task notification has said the end of
-    yet, a command by the id of the tool call that started it, an agent by its own: {"what" (the description the
-    agent gave it), "command" (`agent` for an agent), "at"}; every agent the session launched, its description by
-    its id; and every id a notice in these lines names, which may be a run the session it was cleared from started.
-    An agent runs in the background where its call's result says it was launched so (`async_launched`), and again
-    from a SendMessage whose result says it resumed it (`resumedAgentId`). Claude Code notifies the session of
-    each one's end, naming the call that launched it and an agent's id; either appears in a later line only there."""
-    running, agents = dict(before), dict(agents)
-    events: list[tuple[int, str, dict | None]] = []  # (where in the lines, the id, what started there or None for an end)
-    for start, raw in lines_with(whole, LAUNCH_LINE):
-        try:
-            line = json.loads(raw)
-        except ValueError:
-            continue
-        if line.get("type") != "assistant":
-            continue
-        for call in (line.get("message") or {}).get("content") or []:
-            if not isinstance(call, dict):
-                continue
-            given = call.get("input") or {}
-            if call.get("type") == "tool_use" and call.get("name") == "Bash" and given.get("run_in_background") is True:
-                command = str(given.get("command") or "")
-                events.append((start, str(call.get("id")), {"what": str(given.get("description") or command.split("\n")[0]),
-                                                               "command": command, "at": epoch_of(line.get("timestamp"))}))
-    for start, raw in lines_with(whole, AGENT_LINE):
-        try:
-            line = json.loads(raw)
-        except ValueError:
-            continue
-        result = line.get("toolUseResult")
-        if line.get("type") != "user" or not isinstance(result, dict):
-            continue
-        if result.get("status") == "async_launched" and result.get("agentId"):
-            agent = str(result["agentId"])
-            agents[agent] = str(result.get("description") or "an agent")
-        elif result.get("resumedAgentId"):
-            agent = str(result["resumedAgentId"])
-        else:  # a command's output can quote either
-            continue
-        events.append((start, agent, {"what": agents.get(agent, "an agent"), "command": "agent", "at": epoch_of(line.get("timestamp"))}))
-    for start, raw in lines_with(whole, NOTIFIED_LINE):
-        try:
-            line = json.loads(raw)
-        except ValueError:
-            continue
-        said = (line.get("attachment") or {}).get("prompt") if line.get("type") == "attachment" else (line.get("message") or {}).get("content")
-        if line.get("type") in ("user", "attachment") and isinstance(said, str):
-            for notice in said.split("<task-notification>")[1:]:
-                events += [(start, ended, None) for ended in NOTIFIED.findall(notice.split("</task-notification>")[0])]
-    for _, key, started in sorted(events, key=lambda e: e[0]):  # an agent resumed after its end runs again
-        if started:
-            running[key] = started
-        else:
-            running.pop(key, None)
-    return running, agents, frozenset(key for _, key, started in events if not started)
 
 
 def turn_marks(whole: bytes, before: float | None) -> float | None:

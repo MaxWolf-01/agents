@@ -170,6 +170,8 @@
   .mark[data-state="idle"] { border: 1.5px solid var(--muted); }
   .mark[data-state="idle"][data-needs] { border: none; background: var(--accent); }
   .mark[data-state="idle"][data-runs] { border: none; background: var(--accent-2); }
+  /* idle, its jobs not read: whether it waits on one is not known */
+  .mark[data-state="idle"][data-jobs-unread] { border: 1.5px dashed var(--accent-2); }
   /* ready to hand off: two rings, this session and the one that takes over, the second overlapping it on its right; its
      offsets count from inside the mark's border, so it sits level with the mark */
   .mark[data-state="idle"][data-handoff] { --ink: var(--muted); position: relative; overflow: visible; width: 6.5px; height: 6.5px; margin-top: 6.75px; }
@@ -215,6 +217,8 @@
   .unit .ic.tty { color: var(--tty-job); }
   .unit .ic.blocked { color: var(--alarm); }
   .unit .ic.runs { color: var(--accent-2); }
+  #jobs-unread { padding: 4px 9px; font: 11px/1.45 var(--font-mono); color: var(--alarm); overflow-wrap: anywhere; white-space: pre-line; }
+  #jobs-unread:empty { display: none; }
   .unit .sid { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   /* the session's name: a click copies it, the row staying where it is */
   .unit [data-copy], #peek [data-copy] { cursor: pointer; border-radius: 3px; transition: color 150ms; }
@@ -919,6 +923,7 @@
     id="search" type="search" placeholder="find a session" autocomplete="off" spellcheck="false"></label><button id="view-button" data-cap="v" aria-label="the rail's view" title="the rail's view: its order, the sessions at work on top, grouping and filters (ctrl+alt+v)" aria-controls="view"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg></button></div><button
     id="start-button" data-cap="c" title="start a session (ctrl+alt+c)" aria-label="start a session" aria-controls="starter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
   <div id="view" hidden></div>
+  <div id="jobs-unread" role="status"></div>
   <div id="units"></div>
   <div id="aside-units"></div>
   <div id="host-moves"></div>
@@ -1336,9 +1341,11 @@ const needs = (u) => {
 // A session's `job run --tty` job that waits on what you type into it, in words: where its status line goes, on the rail.
 const waitsWords = (u) => `job ${u.tty_job.job} waits for you: ${u.tty_job.command}`;
 const saidLine = (u) => (u.tty_job ? waitsWords(u) : u.status_line);
-// An idle session's background commands, runs and watchers apart (container-hub's docstring defines both).
+// A session's running jobs, runs and watchers apart (container-hub's docstring defines both).
 const runs = (u) => (u?.background ?? []).filter((r) => !r.watcher);
 const watchers = (u) => (u?.background ?? []).filter((r) => r.watcher);
+// Why a session's jobs could not be read, in words, which leaves those above as last read; null where they were.
+const unreadJobs = (u) => u?.jobs_unread && !u.unreachable ? `its jobs could not be read, so it may wait on one that does not show: ${u.jobs_unread}` : null;
 // A page is named by its artefact; the unit already says which ticket it works on. A diff page's artefact is the
 // ticket's diff, so it is named "review" or "diff" first, which a narrow tab keeps.
 const shortTitle = (m) =>
@@ -2572,6 +2579,9 @@ function render() {
     return box;
   };
   drawUsage();
+  const unread = new Map(read.units.filter(unreadJobs).map((u) => [u.host ?? home, u.jobs_unread]));
+  const said = [...unread].map(([host, why]) => `the jobs on ${host} could not be read: ${why}`).join("\n");
+  if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
   landStarts();
   const hits = found();
   if (hits) listFound(hits, unitRow);
@@ -2603,7 +2613,7 @@ function render() {
 // A unit's state as a mark: a ring idle, turning while it works, filled where it needs you or waits on a run, red while
 // it is blocked in its terminal, two rings where it is ready to hand off. Nothing for an ended session.
 function drawMark(mark, u) {
-  for (const k of ["state", "needs", "runs", "handoff", "ttyJob", "unreachable"]) delete mark.dataset[k];
+  for (const k of ["state", "needs", "runs", "handoff", "ttyJob", "unreachable", "jobsUnread"]) delete mark.dataset[k];
   mark.title = "";
   if (!u?.state || u.state === "ended") return;
   mark.dataset.state = u.state;
@@ -2612,13 +2622,17 @@ function drawMark(mark, u) {
   if (why) mark.dataset.needs = "";
   const waiting = u.state === "idle" && waits.length;
   if (!why && waiting) mark.dataset.runs = "";
+  const unread = unreadJobs(u);
+  if (!why && !waiting && unread) mark.dataset.jobsUnread = "";
   mark.title = why ? `needs you: ${why.join(", ")}` : waiting ? `waiting on ${waits.map((r) => r.what).join("; ")}`
     : u.state === "idle" ? "idle, nothing on its page waits on you"
     : [STATE_WORDS[u.state] ?? u.state, u.waiting_for].filter(Boolean).join(": ");
   const ready = u.state === "idle" && u.handoff?.offer === "hand-off" && !u.handoff.behind && !u.handoff.unheard;
-  if (ready) { mark.dataset.handoff = ""; mark.title += "; ready to hand off"; }
+  if (ready && !("jobsUnread" in mark.dataset)) mark.dataset.handoff = "";
+  if (ready) mark.title += "; ready to hand off";
+  if (unread) mark.title += `; ${unread}`;
   if (u.tty_job) { // the purple dot alone, whatever else the state's own marks would draw; their words stay in the title
-    for (const k of ["needs", "runs", "handoff"]) delete mark.dataset[k];
+    for (const k of ["needs", "runs", "handoff", "jobsUnread"]) delete mark.dataset[k];
     mark.dataset.ttyJob = "";
     mark.title = `${waitsWords(u)}; ${mark.title}`;
   }
@@ -2769,7 +2783,9 @@ function rowIcons(u) {
   if (n.questions) out.push(item("question", String(n.questions), plural(n.questions, "open question"), "needs"));
   if (n.todos) out.push(item("todo", String(n.todos), plural(n.todos, "to-do"), "needs"));
   if (opened) out.push(item("page", String(opened), `${plural(opened, "page")} an agent opened since you were last here`, "new"));
-  if (waits.length) out.push(item("hourglass", String(waits.length), `waiting on ${waits.map((r) => r.what).join("; ")}`, "runs"));
+  const unread = u.state === "idle" && unreadJobs(u);
+  if (waits.length || unread) out.push(item("hourglass", `${waits.length || ""}${unread ? "?" : ""}`,
+    [waits.length && `waiting on ${waits.map((r) => r.what).join("; ")}`, unread].filter(Boolean).join("; "), "runs"));
   if (u.state === "idle" && u.handoff?.offer === "hand-off" && !u.handoff.behind && !u.handoff.unheard) out.push(item("handoff", "", "ready to hand off", "handoff"));
   // ago and ctx hold their column on a row that has neither, so the columns after them line up
   const when = span("ago", u.last ? ago(u.last) : "", u.last ? `last turn ended ${dayClock(u.last * 1000)}` : undefined);
@@ -4592,14 +4608,12 @@ const OFFERS = {
   write: { button: "write handoff", says: "no handoff yet", title: "asks the session to write its handoff and commit it" },
 };
 const offerOf = (u) => u?.unreachable ? null : u?.handoff;
-const offerShows = (u) => (h => h ? `${h.offer} ${h.path ?? ""} ${h.at ?? ""} ${!!h.behind} ${!!h.unheard} ${(h.runs ?? []).map(r => r.id)}` : "")(offerOf(u));
-// The runs the session left going, which a hand-off carries to the new session: "carries 1 shell, 1 job", each named
-// in its tip.
-function carried(runs) {
-  if (!runs?.length) return [];
-  const counts = Object.entries(Object.groupBy(runs, r => r.kind)).map(([kind, of]) => `${of.length} ${kind}${of.length > 1 ? "s" : ""}`);
-  return [Object.assign(document.createElement("span"), { className: "carries", textContent: `carries ${counts.join(", ")}`,
-    title: `a hand-off carries these to the new session, which the pickup line names:\n${runs.map(r => `${r.kind} ${r.command ?? r.what} (${r.id})`).join("\n")}` })];
+const offerShows = (u) => (h => h ? `${h.offer} ${h.path ?? ""} ${h.at ?? ""} ${!!h.behind} ${!!h.unheard} ${(h.jobs ?? []).map(j => j.job)}` : "")(offerOf(u));
+// The session's jobs a hand-off carries to the new session: "carries 2 jobs", each named in its tip.
+function carried(jobs) {
+  if (!jobs?.length) return [];
+  return [Object.assign(document.createElement("span"), { className: "carries", textContent: `carries ${jobs.length} job${jobs.length > 1 ? "s" : ""}`,
+    title: `a hand-off carries these to the new session, which the pickup line names:\n${jobs.map(j => `${j.command} (${j.job})`).join("\n")}` })];
 }
 function showOffer(box, u) {
   const h = offerOf(u);
@@ -4613,12 +4627,12 @@ function showOffer(box, u) {
     go.onclick = () => handOff(box, h, offer);
     return go;
   };
-  const runs = carried(h.runs);
-  if (!h.path) return box.offer.replaceChildren(...runs, Object.assign(button(h.offer), { title: `${OFFERS[h.offer].says}: ${OFFERS[h.offer].title}` }));
+  const jobs = carried(h.jobs);
+  if (!h.path) return box.offer.replaceChildren(...jobs, Object.assign(button(h.offer), { title: `${OFFERS[h.offer].says}: ${OFFERS[h.offer].title}` }));
   const said = h.behind ? "written before your last message" : h.offer === "update" ? "edited since its commit" : "committed";
   const link = Object.assign(document.createElement("a"), { href: h.url, textContent: "handoff", title: `${h.path}\n${said}` });
   link.onclick = (e) => { e.preventDefault(); route(new URL(h.url, location.href).href, box.unit); };
-  if (!h.behind && !h.unheard) return box.offer.replaceChildren(link, ...runs, button(h.offer));
+  if (!h.behind && !h.unheard) return box.offer.replaceChildren(link, ...jobs, button(h.offer));
   const go = button("hand-off");
   if (h.unheard) go.title = `a command it left running still runs, and the new session will not hear of its end\n${go.title}`;
   go.classList.add("behind");
@@ -4628,7 +4642,7 @@ function showOffer(box, u) {
     go.textContent = "hand off anyway? again to confirm";
     setTimeout(() => { go.textContent = OFFERS["hand-off"].button; }, CONFIRM_MS);
   };
-  box.offer.replaceChildren(link, ...runs, go, ...(h.behind ? [button("update")] : []));
+  box.offer.replaceChildren(link, ...jobs, go, ...(h.behind ? [button("update")] : []));
 }
 
 async function handOff(box, { path, at, behind, unheard }, offer) {
@@ -4996,7 +5010,8 @@ const RUNS_STYLE = `
   #hub-runs li { margin: 0 0 0.5rem; }
   #hub-runs li .age { display: block; margin-top: 0.1rem; }
   #hub-runs code { display: block; margin-top: 0.05rem; padding: 0; background: none; font-size: 0.78rem; color: var(--muted, gray); overflow-wrap: anywhere; }
-  #hub-runs .watching { margin-top: 0.2rem; }`;
+  #hub-runs .watching { margin-top: 0.2rem; }
+  #hub-runs .unread { color: var(--alarm, #b3402e); }`;
 
 // When a command started, the day too where that was before today, and how long it has run.
 const started = (at) => {
@@ -5007,25 +5022,28 @@ const started = (at) => {
 
 function showRuns(U, doc = sessionDoc(U)) {
   if (!ready(doc)) return;
-  const u = unit(U), waits = runs(u), quiet = watchers(u);
-  const drawn = JSON.stringify([waits, quiet, Math.floor(Date.now() / 60000)]);
+  const u = unit(U), waits = runs(u), quiet = watchers(u), unread = unreadJobs(u);
+  const drawn = JSON.stringify([waits, quiet, unread, u?.state, Math.floor(Date.now() / 60000)]);
   const was = doc.getElementById("hub-runs");
   if (was?.dataset.drawn === drawn) return;
   was?.remove();
-  if (!["idle", "busy"].includes(u?.state) || !waits.length) return;
+  if (!["idle", "busy"].includes(u?.state) || !(waits.length || unread)) return;
   addStyle(doc, "hub-block-style", BLOCK_STYLE);
   addStyle(doc, "hub-runs-style", RUNS_STYLE);
   const el = builder(doc);
   const n = waits.length, oldest = Math.min(...waits.map((r) => r.at || Infinity));
-  const what = n === 1 ? waits[0].what : `${n} background runs`;
+  const what = n === 1 ? waits[0].what : `${n} jobs`;
   const age = Number.isFinite(oldest) ? ` · ${shortTime(Math.max(0, Date.now() / 1000 - oldest))}` : "";
-  const section = el("details", { id: "hub-runs", ariaLabel: "what the session left running in the background", open: !!was?.open },
+  const doing = !n ? "" : u.state === "idle" ? " · waiting on " : " · also running ";
+  const section = el("details", { id: "hub-runs", ariaLabel: "the session's jobs that still run", open: !!was?.open },
     el("summary", { title: waits.map((r) => r.what).join("\n") }, el("span", { className: "mark" }),
       el("span", { className: "v-meta head" },
         el("span", { className: "who", textContent: u.state === "idle" ? "idle" : "working" }),
-        el("span", { textContent: u.state === "idle" ? " · waiting on " : " · also running " }),
-        el("span", { className: "what", textContent: what }), el("span", { textContent: age }))),
+        el("span", { textContent: doing }),
+        el("span", { className: "what", textContent: n ? what : "" }), el("span", { textContent: age }),
+        ...(unread ? [el("span", { className: "unread", textContent: " · its jobs could not be read" })] : []))),
     el("div", { className: "body" },
+      ...(unread ? [el("p", { className: "v-meta unread", textContent: `it may wait on one that does not show: ${u.jobs_unread}` })] : []),
       el("ul", {}, ...waits.map((r) => el("li", {}, r.what,
         el("span", { className: "v-meta age", textContent: r.at ? started(r.at) : "" }),
         el("code", { textContent: r.command })))),
@@ -5177,7 +5195,8 @@ function arm(box, runs) {
 const stillRun = (runs) => `${runs.join(", ")} still ${runs.length > 1 ? "run" : "runs"}`;
 // What a close that killed the session's panes could not end: the `job`s it started, each in a tmux session of its own.
 const leftWords = (a) => (!a.left?.length ? "" : a.left.length > 1 ? `; jobs ${a.left.join(", ")} still run, each in its own tmux session`
-  : `; job ${a.left[0]} still runs in its own tmux session`);
+  : `; job ${a.left[0]} still runs in its own tmux session`)
+  + (a.jobs_unread ? `; its jobs could not be read, so ${a.left?.length ? "others" : "some"} may still run: ${a.jobs_unread}` : "");
 async function closePanes(box) {
   const u = unit(box.unit);
   const why = paneRefusal(u);
