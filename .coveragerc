@@ -31,7 +31,6 @@ omit =
     mx/services/session-copies
     bin/claude-redact-secrets
     bin/container-hub-address
-    bin/quota-spender
 # A script its tests only start as a process, as test_checkpoint.py starts checkpoint.py, never takes its guard's false side.
 partial_also =
     if __name__ == .__main__.:
