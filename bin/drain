@@ -65,6 +65,7 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import json
+import math
 import os
 import queue
 import select
@@ -748,12 +749,15 @@ def limit(log: Log, budget: str, who: str, why: str, **changes: object) -> None:
     log.append("limit", who, why, budget=budget, **{"from": asdict(was), "to": asdict(now)})
 
 
-def expire(log: Log, now: float) -> None:
-    """Turns off each budget whose limits were set in a week that has reset."""
+def expire(log: Log, now: float, read: dict[str, dict] | None = None) -> None:
+    """Turns off each budget whose limits were set in a week that has reset, by its last reading or by one just `read`,
+    whose week may begin before the last said."""
     state = log.state
     for budget, limits in state.limits.items():
-        reset = (state.readings.get(budget) or {}).get("resets_at")
-        if limits.rate and not limits.every_week and reset and state.set_at[budget] < reset <= now:
+        before, new = state.readings.get(budget) or {"resets_at": None}, (read or {}).get(budget, {})
+        reset = before["resets_at"]
+        over = reset and (reset <= now or "used" in new and next_week(before, new))
+        if limits.rate and not limits.every_week and over and state.set_at[budget] < reset:
             limit(log, budget, "loop", "the week it was set for has reset", rate=0.0)
 
 
@@ -1026,11 +1030,11 @@ class Loop:
             def answer(code, out, error, asked, budgets=budgets) -> None:
                 try:
                     said = json.loads(out) if code == 0 else {}
-                    read = {b: said[b] for b in budgets}
+                    read = {b: checked_reading(said[b]) for b in budgets}
                 except (ValueError, TypeError, KeyError):
                     read = {b: {"error": (error or f"the meter exited {code} and said nothing of it")[-500:]} for b in budgets}
                 with self.log as log:
-                    expire(log, time.time())
+                    expire(log, time.time(), read)
                     log.append("reading", "loop", read_at=asked, budgets=read)
 
             self.ask(key, [*self.meter, *budgets], answer)
@@ -1103,6 +1107,18 @@ def load_jobs() -> tuple[dict[str, Job], list[str]]:
 
 
 # --- the meter
+
+
+def checked_reading(said: object) -> dict:
+    """What the meter said of a budget where the log can hold it, and else an error in its place."""
+    number = lambda x: type(x) in (int, float) and math.isfinite(x)
+    window = lambda w: (isinstance(w, dict) and number(w.get("used")) and "resets_at" in w
+                        and (w["resets_at"] is None or number(w["resets_at"])))
+    if isinstance(said, dict) and isinstance(said.get("error"), str):
+        return {"error": said["error"]}
+    if window(said) and "error" not in said and (said.get("five_hour") is None or window(said["five_hour"])):
+        return said
+    return {"error": f"the meter said {json.dumps(said)[:400]}"}
 
 
 def read_weeks(budgets: list[str]) -> dict[str, dict]:

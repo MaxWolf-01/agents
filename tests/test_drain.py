@@ -862,6 +862,33 @@ def test_a_job_that_cannot_count_what_is_left_is_broken_and_its_budget_not_dry(d
     assert {e["budget"] for e in desktop.log("start")} <= {BUDGET} and desktop.told == []
 
 
+def test_a_limit_ends_with_its_week_where_the_next_one_shows_before_the_reset_was_due(desktop: Desktop) -> None:
+    reset = desktop.stand.now + 3600
+
+    def meter(command: list[str]) -> tuple[int, str, str]:
+        over = desktop.stand.now > reset - 300
+        week = {"used": 0 if over else 60, "resets_at": reset + WEEK * over, "five_hour": None}
+        return 0, json.dumps({budget: week for budget in command[1:]}), ""
+
+    desktop.answers |= {"meter": meter, "left": (0, '{"new": 0, "backfill": 0}', "")}
+    desktop.own.says("set", BUDGET, "--rate", "25")
+    desktop.own.says("set", "agy/3p", "--rate", "5", "--every-week")
+    desktop.stand.run(lambda: desktop.stand.now > reset + 3600)
+    budgets = json.loads(desktop.own.says("status", "--json"))["budgets"]
+    assert (budgets[BUDGET]["rate"], budgets["agy/3p"]["rate"]) == (0, 5)
+
+
+@pytest.mark.parametrize("week", [
+    None, {"used": None, "resets_at": None}, {"used": 5}, {"used": float("nan"), "resets_at": None},
+    {"used": 5, "resets_at": "Sunday"}, {"used": 5, "resets_at": None, "five_hour": {"resets_at": None}}, {"error": None},
+])
+def test_a_reading_that_is_none_is_an_error_and_the_log_still_replays(desktop: Desktop, week: object) -> None:
+    desktop.answers["meter"] = lambda command: (0, json.dumps({budget: week for budget in command[1:]}), "")
+    desktop.own.says("set", BUDGET, "--rate", "10")
+    desktop.stand.run(lambda: bool(desktop.log("reading")))
+    assert "no reading of the week in the last 15 minutes: the meter said " in says_of(desktop.own)
+
+
 def test_the_hypervisor_is_told_once_of_what_others_changed_and_once_a_plan_that_a_budget_ran_dry(desktop: Desktop) -> None:
     desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97", "--who", "max")
     desktop.own.says("prompt", "mostly videos", "--who", "max")
