@@ -7,7 +7,7 @@
 # where the bugs live. `pgrep -f <pattern>` matches the waiting shell's own
 # command line and loops forever. `job wait` is that predicate, written once.
 #
-# Usage: job run  <name> [--cwd DIR] [--awake] [--tty] -- <command> [args...]
+# Usage: job run  <name> [--cwd DIR] [--awake] [--tty] [--as TEXT] -- <command> [args...]
 #        job call <name> [--within SECS | --no-window] [--as TEXT] -- <command> [args...]
 #        job wait <name> [wait-flags]
 #        job wait --status FILE --log FILE [--pid PID] [wait-flags]
@@ -50,6 +50,8 @@
 #          max, naming it and its command, with a button that switches his
 #          tmux client to its session (`notify`, where it is on PATH and a
 #          notification service answers).
+#          --as TEXT stands for the command in the job's messages (below) and in
+#          `job log`, on one line, uncut and with nothing in it redacted.
 #   call   starts <command> as `run` does and waits up to --within SECS
 #          (default 30) for it to end. A command that ends in time reads as
 #          if it had run in place: `call` prints its whole log, unredacted,
@@ -123,8 +125,8 @@
 # mx's `session-message`, found on the caller's PATH: once when it ends, and
 # while it runs, once at each of $JOB_REMIND_AT, seconds after its start
 # (default 1 h, 4 h, 12 h and 24 h). A message names the job, its command
-# shortened and its exit or its age, and never holds anything of its log. One
-# that does not reach the agent, the end's within $JOB_MESSAGE_WAIT seconds
+# shortened (or `run`'s --as text) and its exit or its age, and never holds
+# anything of its log. One that does not reach the agent, the end's within $JOB_MESSAGE_WAIT seconds
 # (default a day) and a reminder's before the next one is due, is kept in the
 # job's directory, and `job log` shows it with why. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
@@ -151,8 +153,9 @@
 #            terminal, else 0), session (the id of the agent's session that
 #            started it) and agent (the address a message reaches that
 #            session by, as `session-message` prints it), both empty when no
-#            agent did, unknown (why that could not be told, else empty), and
-#            cmd last. A job waits on max while its meta says tty=1, it has no
+#            agent did, unknown (why that could not be told, else empty), as
+#            (the text `run` was given with --as, else empty), and cmd last.
+#            A job waits on max while its meta says tty=1, it has no
 #            status file, and its runner lives
 #   kept     the messages that did not reach the agent, each under the line saying when and why
 #   tmux     the tmux session the run created, the only one job changes or
@@ -259,6 +262,7 @@ cmd_run() {
             --cwd)       cwd=${2:-} ; shift 2 || die "--cwd needs a directory" ;;
             --awake)     awake=1; shift ;;
             --tty)       tty=1; shift ;;
+            --as)        as=${2:-}; shift 2 || die "--as needs a text" ;;
             --)          shift; break ;;
             *)           die "run: unexpected argument '$1' (the command goes after --)" ;;
         esac
@@ -472,15 +476,16 @@ cmd_exec() {
     mapfile -d '' -t argv < "$dir/argv"
     rm -f "$dir/argv"
     set -- "${argv[@]:1}"
-    what=$(shorten "${argv[0]:-$*}")
+    what=$(shorten "${argv[0]:-$*}") label=
+    [ "$call" = 1 ] || [ -z "${argv[0]}" ] || what=$(one_line "${argv[0]}") label=$what
     PATH=$(caller_var PATH)
     agent= unknown=
     { IFS= read -r -t 5 agent_session && IFS= read -r agent && IFS= read -r unknown; } <> "$dir/agent" ||
         unknown="session-message address gave no answer in 5 s"
     rm -f "$dir/agent"
     message_wait=$(caller_var JOB_MESSAGE_WAIT) remind_at=$(caller_var JOB_REMIND_AT)
-    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nsession=%s\nagent=%s\nunknown=%s\ncmd=%s\n' \
-        "$$" "$(born_of $$)" "$(iso)" "$PWD" "$awake" "$tty" "$agent_session" "$agent" "$unknown" "$*" > "$meta"
+    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nsession=%s\nagent=%s\nunknown=%s\nas=%s\ncmd=%s\n' \
+        "$$" "$(born_of $$)" "$(iso)" "$PWD" "$awake" "$tty" "$agent_session" "$agent" "$unknown" "$label" "$*" > "$meta"
     started=$(now)
     notifies=0
     [ "$tty" = 1 ] && waits_on_max "$@"
@@ -636,12 +641,14 @@ message() {
         printf '%s  not sent: %s\n%s\n' "$(iso)" "$(tail -n 1 <<<"$why")" "$1" >> "$at/${kept##*/}"
 }
 
-# The command on one line, as a message names it: its secret-shaped tokens
-# redacted, a backtick that would end the message's code span early made a
-# quote, and cut at 60 characters.
+# <text> on one line, a backtick that would end a message's code span early made a quote.
+one_line() { printf '%s' "$1" | tr '\n\t`' "  '" | tr -s ' '; }
+
+# The command as a message names it: on one line, its secret-shaped tokens
+# redacted, and cut at 60 characters.
 shorten() {
     local one
-    one=$(printf '%s' "$1" | tr '\n\t`' "  '" | tr -s ' ' | redact)
+    one=$(one_line "$1" | redact)
     [ "${#one}" -le 60 ] && printf '%s' "$one" || printf '%s…' "${one:0:60}"
 }
 
@@ -937,7 +944,8 @@ cmd_log() {
             *)      lines=$1; shift ;;
         esac
     done
-    echo "$name $(job_state "$status" "$meta")  $(metaval cmd "$meta")" | redact
+    label=$(metaval as "$meta")
+    echo "$name $(job_state "$status" "$meta")  ${label:-$(metaval cmd "$meta" | redact)}"
     [ -f "$status" ] && cat "$status"
     if [ -f "$log" ]; then
         total=$(awk 'END { print NR }' "$log")

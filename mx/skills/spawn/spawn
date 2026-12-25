@@ -124,7 +124,8 @@ def main(args: Args) -> int:
     (run / "run").write_text(launch(run, needs, origin))
     (run / "run").chmod(0o755)
 
-    started = subprocess.run(["job", "run", args.name, "--cwd", str(args.cwd.resolve()), "--", str(run / "run")],
+    started = subprocess.run(["job", "run", args.name, "--cwd", str(args.cwd.resolve()),
+                              "--as", f"subagent {args.name}, its report at {report}", "--", str(run / "run")],
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     if started.returncode != 0:
         shutil.rmtree(run)

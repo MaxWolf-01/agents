@@ -22,13 +22,15 @@ CALLERS_SHELL = {"CLAUDECODE": "1", "CLAUDE_PID": "4242", "CLAUDE_EFFORT": "high
                  "CLAUDE_CODE_MESSAGING_SOCKET": "/run/user/1/cc-socks/4242.sock", "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
 AGYS_SHELL = {"ANTIGRAVITY_CONVERSATION_ID": "c-1", "ANTIGRAVITY_SOURCE_METADATA": "{}"}
 
-# A stand-in `job`: `run NAME --cwd DIR -- CMD` notes NAME and DIR, then runs CMD in DIR, its output to the job's log.
+# A stand-in `job`: `run NAME --cwd DIR --as TEXT -- CMD` notes NAME, DIR and TEXT, then runs CMD in DIR, its output
+# to the job's log.
 JOB = """#!/usr/bin/env bash
-[ "$1" = run ] || exit 9
-name=$2; cwd=$4; shift 5
+[ "$1 $3 $5 $7" = "run --cwd --as --" ] || exit 9
+name=$2; cwd=$4; as=$6; shift 7
 [ -e "$STUB/refuse" ] && { echo "job: job '$name' is running" >&2; exit 1; }
 mkdir -p "$STUB/jobs/$name"
 printf '%s\\n' "$cwd" > "$STUB/jobs/$name/cwd"
+printf '%s\\n' "$as" > "$STUB/jobs/$name/as"
 (cd "$cwd" && "$@") > "$STUB/jobs/$name/log" 2>&1
 echo $? > "$STUB/jobs/$name/exit"
 echo "started $name"
@@ -93,6 +95,7 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert (stub / "jobs" / "survey" / "cwd").read_text().strip() == str(stub / "elsewhere")
     assert (stub / "jobs" / "survey" / "log").read_text().splitlines()[-1] == f"report: {report}"
     assert (stub / "jobs" / "survey" / "exit").read_text().strip() == "0"
+    assert (stub / "jobs" / "survey" / "as").read_text().strip() == f"subagent survey, its report at {report}"
 
     argv, env, message = started(stub)
     assert argv[0] == "-p" and after(argv, "--model") == "opus" and after(argv, "--effort") == "low"
@@ -346,6 +349,7 @@ def test_an_interactive_session_spawns_a_subagent_and_hears_once_when_it_ends(tm
         returned = next(n for n, line in enumerate(s.lines()) if '"tool_result"' in line and "spawned heard" in line)
         assert returned < at, "spawn returned, with its report's path, before its subagent ended"
         assert "ended with exit 0" in s.lines()[at], (jobs / "heard" / "log").read_text()
+        assert f"`subagent heard, its report at {state / 'heard' / '1' / 'report.md'}`" in s.lines()[at]
         assert "fig" in (state / "heard" / "1" / "report.md").read_text().lower()
         s.until(s.idle, 300, "the turn the notice woke to end")
         told = [line for line in s.lines() if json.loads(line).get("type") == "user" and "Job heard ended" in line]
