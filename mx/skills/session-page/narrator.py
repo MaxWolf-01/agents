@@ -26,8 +26,8 @@ import critic
 import model_call
 import session_log
 from session_page import (
-    BLIND, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_links, check_ticket_questions,
-    check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session, read_transcript, said, sent, settle, settled_in,
+    BLIND, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_links, check_secrets,
+    check_ticket_questions, check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session, read_transcript, said, sent, settle, settled_in,
     tracker, turn_of, turn_starts,
 )
 
@@ -348,6 +348,7 @@ def check_notes(session: Session, notes: Path) -> None:
     settle([*(t for t in session.turns if t.number < turn.number), turn])
     check_ticket_questions(session.root, turn)
     check_links(session.root, session.directory, turn)
+    check_secrets(session, turn)
 
 
 def turn_from(notes: Path, root: Path) -> Turn:

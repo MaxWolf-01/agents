@@ -203,6 +203,36 @@ def test_a_record_linking_a_file_that_does_not_exist_goes_back_until_the_link_fi
     assert run(wrote(record, writing, "Edit")) == ""
 
 
+SECRETS = {
+    "in ~/.ssh": ".ssh/id_ed25519", "in ~/.dotfiles/secrets": ".dotfiles/secrets/api/token", "a project's .env": "repos/app/.env",
+    "a .env of one stage": "repos/app/.env.local",
+}
+LINKING = {
+    "under Links": ("## Links\n\n", "## Links\n\n- [The file]({path}): it\n"),
+    "as a path in the Details": ("## Details\n\n", "## Details\n\nIt is in `{path}`.\n\n"),
+}
+
+
+@pytest.mark.parametrize("section, linking", LINKING.values(), ids=LINKING)
+@pytest.mark.parametrize("secret", SECRETS.values(), ids=SECRETS)
+def test_a_record_linking_a_file_that_holds_a_secret_goes_back_until_it_only_names_it(
+    secret: str, section: str, linking: str, worked_example: Path, writing: Path, run: Callable[[dict], str],
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """The hub is never given such a file, so the writer is told its link opens nothing; plain text is no link."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    file = tmp_path / "home" / secret
+    file.parent.mkdir(parents=True)
+    file.touch()
+    record = worked_example / "turns" / "04.md"
+    text = record.read_text()
+    record.write_text(text.replace(section, linking.format(path=file), 1))
+    answer = run(wrote(record, writing))
+    assert answer.startswith(f"{record}:") and f"{file} holds a secret" in answer and END in answer
+    record.write_text(text.replace("## Details\n\n", f"## Details\n\nIt is in {file}.\n\n", 1))
+    assert run(wrote(record, writing, "Edit")) == ""
+
+
 def test_a_ticket_question_ruled_while_its_turn_runs_leaves_the_turns_later_writes_alone(
     worked_example: Path, transcript: Path, run: Callable[[dict], str],
 ) -> None:
