@@ -570,7 +570,8 @@ def mode_taken(here: Here, asked: Ctl, mode: str) -> Steps[None]:
 def forward(here: Here, host: str, args: Sequence[str], env: Sequence[str] = ()) -> Steps[int]:
     """`dispatch-ctl <args>` on <host>, with the worker's settings set here; unset, the host's
     default holds. Exit 3 is that machine with no room."""
-    settings = [f"{key}={value}" for key in ("DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if (value := here.caller.env.get(key))]
+    forwarded = ("DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT", "AGENT_FILE_LIMIT")
+    settings = [f"{key}={value}" for key in forwarded if (value := here.caller.env.get(key))]
     return (yield on_host(here, host, "env", *settings, *env, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", *args, shown=True)).code
 
 

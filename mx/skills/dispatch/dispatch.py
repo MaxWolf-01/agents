@@ -68,7 +68,7 @@ peek <worker> [lines]
                 a worker's pane, its last 100 lines by default.
 <worker> is a slug or a session name; one held twice lists the forms to type.
 
-Env: DISPATCH_PERMISSION_MODE and DISPATCH_EFFORT reach the worker;
+Env: DISPATCH_PERMISSION_MODE, DISPATCH_EFFORT, AGENT_FILE_LIMIT reach the worker;
 DISPATCH_RUNNER is a runner file here that a spawn or resume runs the worker
 on (`dispatch ctl --help`).
 """

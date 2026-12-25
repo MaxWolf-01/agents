@@ -269,9 +269,9 @@ def test_a_ctl_with_flags_alone_is_told_a_command_is_missing() -> None:
 
 @pytest.mark.parametrize("command", [("stop", SLUG), ("log", SLUG, "50"), ("wait", SLUG)])
 def test_a_command_about_a_run_goes_to_the_host_its_ticket_is_on_and_answers_as_dispatch_ctl_does(command: tuple[str, ...]) -> None:
-    world = on_far(answers={"dispatch-ctl": 5}, env={"DISPATCH_EFFORT": "low"})
+    world = on_far(answers={"dispatch-ctl": 5}, env={"DISPATCH_EFFORT": "low", "AGENT_FILE_LIMIT": "1G"})
     assert world.play("ctl", *command) == 5
-    assert world.ran[-1] == f"{FAR}$ env DISPATCH_EFFORT=low bash {SCRATCH}/dispatch-ctl {' '.join(command)}"
+    assert world.ran[-1] == f"{FAR}$ env DISPATCH_EFFORT=low AGENT_FILE_LIMIT=1G bash {SCRATCH}/dispatch-ctl {' '.join(command)}"
 
 
 def test_a_command_about_a_run_nothing_records_asks_for_its_host() -> None:

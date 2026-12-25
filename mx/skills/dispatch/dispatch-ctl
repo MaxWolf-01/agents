@@ -404,6 +404,7 @@ spawn() {
     local line
     printf -v line '%q ' DISPATCH_HARNESS="$harness" DISPATCH_PERMISSION_MODE="$mode" DISPATCH_EFFORT="$effort" \
         DISPATCH_CPU_WEIGHT="$cpu_weight" DISPATCH_KIND="$kind" ${because:+DISPATCH_BECAUSE="$because"} DISPATCH_PLUGIN_DIR="$plugin_dir" DISPATCH_CONTEXT="$context" \
+        AGENT_FILE_LIMIT="${AGENT_FILE_LIMIT:-}" \
         bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
     line=${own_env:+$own_env }${line% }
     [ -z "$start_by" ] || line="$(printf '%q ' "$python" "$here/start-numbers" begin "$start_by" "$start_number")&& $line"

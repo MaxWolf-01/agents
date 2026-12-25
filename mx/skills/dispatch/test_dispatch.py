@@ -32,6 +32,7 @@ import os
 import pty
 import pwd
 import re
+import resource
 import select
 import selectors
 import shutil
@@ -142,7 +143,7 @@ printf 'attempts=1 exit=0 report=yes""",
 FAKE_SSH = """#!/usr/bin/env bash
 while [[ ${1:-} == -* ]]; do case $1 in -o|-p|-i|-l) shift 2 ;; *) shift ;; esac; done
 shift
-unset DISPATCH_EFFORT DISPATCH_PERMISSION_MODE DISPATCH_RUNNER
+unset DISPATCH_EFFORT DISPATCH_PERMISSION_MODE DISPATCH_RUNNER AGENT_FILE_LIMIT
 words() { "$@" "printf '%s\\0' $line" 2>&1 < /dev/null; }
 line=$*
 if command -v zsh > /dev/null && ! cmp -s <(words bash -c) <(words zsh -f -c); then
@@ -358,6 +359,7 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
            "DISPATCH_PLUGIN_DIR": str(plugin), **extra}
     env.pop("DISPATCH_PERMISSION_MODE", None)
     env.pop("DISPATCH_EFFORT", None)
+    env.pop("AGENT_FILE_LIMIT", None)
     # The dispatcher's own .envrc may set it; a check that wants an account passes one.
     if "DISPATCH_ACCOUNT" not in extra:
         env.pop("DISPATCH_ACCOUNT", None)
@@ -471,13 +473,14 @@ REFUSED = {
 
 
 def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1", model: str = "",
-               cwd: Path | None = None, harness: str = "claude", **env: str | None) -> subprocess.CompletedProcess:
+               cwd: Path | None = None, harness: str = "claude", soft_fsize: int | None = None,
+               **env: str | None) -> subprocess.CompletedProcess:
     """The runner `runner` staged, started on its message as a spawn starts it, for warm-preset, with
     `args` after the run id, on `harness`. `claude` is the stub put first on PATH as that harness's
     program, FAKE_CLAUDE recording to `bin/<harness>.calls` unless given. HOME is the check's temp
     dir, DISPATCH_PLUGIN_DIR a fresh mx install and DISPATCH_EFFORT unset, and an agy worker's
     host is an isolated one with the permission mode that gives, unless `env` says otherwise; a None in it
-    unsets the variable."""
+    unsets the variable. `soft_fsize` starts the runner under that soft file-size limit, in bytes, below its hard one."""
     tmp_path = state.parent
     bin_dir = tmp_path / "bin"
     stub = bin_dir / f"{harness}-stub"
@@ -507,7 +510,9 @@ def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1",
             environ[key] = value
     return subprocess.run(
         ["bash", str(state / "run-worker.sh"), str(tmp_path / "message.md"), "warm-preset", model or MODELS[harness], run_id, *args],
-        cwd=cwd or tmp_path, capture_output=True, text=True, timeout=120, env=environ)
+        cwd=cwd or tmp_path, capture_output=True, text=True, timeout=120, env=environ,
+        preexec_fn=None if soft_fsize is None else lambda: resource.setrlimit(
+            resource.RLIMIT_FSIZE, (soft_fsize, resource.getrlimit(resource.RLIMIT_FSIZE)[1])))
 
 
 @pytest.fixture
@@ -772,6 +777,24 @@ def test_the_effort_set_in_the_orchestrators_environment_reaches_a_remote_host(t
     assert said.returncode == 0, said.stderr
     assert "effort=low" in said.stdout, said.stdout
     assert "stub: built warm-preset at low" in "".join(p.read_text() for p in state.glob("*.log"))
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_the_file_limit_set_in_the_orchestrators_environment_reaches_a_remote_hosts_runner(
+        toy: Path, staged: Path) -> None:
+    """`agent-sessions-write-no-file-past-50-gib`: AGENT_FILE_LIMIT names a worker's limit as it names
+    a session's, though ssh and the runner's tmux pane carry none of the caller's environment."""
+    (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
+        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s under %s\\n' \"$slug\" \"${AGENT_FILE_LIMIT:-unset}\""))
+    remote, env = fake_remote(toy)
+    # The host's tmux server, up before the spawn and so without the variable, as a real host's is.
+    subprocess.run(["tmux", "start-server", ";", "set-option", "-g", "exit-empty", "off"], env=env, check=True)
+    run(toy, "claim", "warm-preset")
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", host="agent@far", env={**env, "AGENT_FILE_LIMIT": "1G"})
+    state = waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main").parent
+    assert said.returncode == 0, said.stderr
+    assert "stub: built warm-preset under 1G" in "".join(p.read_text() for p in state.glob("*.log"))
 
 
 @pytest.mark.starts_process
@@ -1972,6 +1995,71 @@ def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runn
         subprocess.run(["kill", pid])
         pytest.fail(f"the worker's detached sleep (pid {pid}) outlived the run")
     os.close(alive)
+
+
+# On each attempt, the soft and hard file-size limits it runs under, in bytes, then the size of a
+# 2 MiB file it tries to write.
+WRITING_CLAUDE = """#!/bin/sh
+[ "$1" = --version ] && exit 0
+grep '^Max file size' /proc/self/limits | awk '{ print $4, $5 }' > LIMITS
+head -c 2097152 /dev/zero > WRITTEN 2> /dev/null
+stat -c %s WRITTEN >> LIMITS
+"""
+
+
+def limits_of(tmp_path: Path, runner: Path, harness: str = "claude", **env: str | None) -> list[str]:
+    """What an attempt of a worker started under `env` reports by WRITING_CLAUDE. The runner starts
+    under a soft limit of 64 KiB, below its hard one, so a limit it fails to set reads as 64 KiB."""
+    run_worker(runner, claude=WRITING_CLAUDE.replace("LIMITS", str(tmp_path / "limits")).replace(
+        "WRITTEN", str(tmp_path / "written")), soft_fsize=64 << 10, harness=harness, **env)
+    return (tmp_path / "limits").read_text().split()
+
+
+def hard_limit() -> str:
+    """This check's own hard file-size limit, in bytes, as /proc says it."""
+    (line,) = [l for l in Path("/proc/self/limits").read_text().splitlines() if l.startswith("Max file size")]
+    return line.split()[4]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("harness", ["claude", "agy"])
+@pytest.mark.parametrize("scoped", [False, pytest.param(True, marks=pytest.mark.user_systemd)])
+def test_a_worker_writes_no_file_past_agent_file_limit(tmp_path: Path, runner: Path, scoped: bool, harness: str) -> None:
+    """`agent-sessions-write-no-file-past-50-gib`: a command a worker's attempt runs is stopped at
+    AGENT_FILE_LIMIT, in an attempt's systemd scope or without one, and keeps the hard limit it was
+    started under, which is what lets it raise the soft one for itself."""
+    if scoped and not user_systemd():
+        pytest.skip("no user systemd manager here, so no attempt runs in a scope")
+    assert limits_of(tmp_path, runner, harness, AGENT_FILE_LIMIT="1M") == [str(1 << 20), hard_limit(), str(1 << 20)]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("given", [None, "4096K", "1G", "3145728", "unlimited"])
+def test_a_workers_file_limit_is_50_gib_unless_agent_file_limit_says_otherwise(
+        tmp_path: Path, runner: Path, given: str | None) -> None:
+    """The limit a worker runs under, held below the hard limit the runner was started under, which
+    a test run's own FILE_LIMIT may set below 50 GiB."""
+    hard = hard_limit()
+    wanted = {None: 50 << 30, "4096K": 4 << 20, "1G": 1 << 30, "3145728": 3 << 20, "unlimited": None}[given]
+    expected = hard if wanted is None or (hard != "unlimited" and wanted > int(hard)) else str(wanted)
+    assert limits_of(tmp_path, runner, AGENT_FILE_LIMIT=given)[0] == expected
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("given", ["lots", "50GB", "512", "99999999999T"])
+def test_a_runner_given_an_agent_file_limit_it_cannot_read_starts_no_worker(
+        tmp_path: Path, runner: Path, given: str) -> None:
+    """Neither a size of 1 KiB or more nor `unlimited`: a limit the runner cannot set as asked,
+    which would start the worker under another (0 KiB for 512 bytes) or none."""
+    done = run_worker(runner, AGENT_FILE_LIMIT=given)
+
+    assert done.returncode == 1
+    assert (runner / "run-1.status").read_text().startswith(
+        f"attempts=0 exit=1 report=no handoff=no session=- error=AGENT_FILE_LIMIT='{given}' is neither a size")
+    assert not (tmp_path / "bin" / "claude.calls").exists(), "claude ran"
 
 
 @pytest.mark.starts_process
