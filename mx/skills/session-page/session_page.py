@@ -913,7 +913,7 @@ def check_linked(session: "Session", turn: "Turn") -> None:
             why = (f"{file} holds a secret by its place, so the container hub is not given it and a link to it opens nothing there. "
                    "Name it in plain text, with no link and no backticks")
         elif made_page(file) and read_as(file.read_text(errors="replace")) is None:
-            why = f"nobody read {file} cold as it stands. Run `cold-read {file}` and act on each word it names"
+            why = f"nobody read {file} cold as it stands. Run `cold-read {file}` and act on what it names"
         else:
             continue
         n = next((n for n, line in enumerate(text.split("\n"), start=1) if file.name in line), None)

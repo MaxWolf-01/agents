@@ -520,7 +520,16 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
     return found
 
 
-def at_widths(page: Page, spec: Path, args: Args, slow: type[Exception],
+def address(spec: Path | str) -> str:
+    """Where a tab opens `spec`: a file, with the query and the fragment that follow its path, or an address as it stands."""
+    if str(spec).startswith(("http://", "https://")):
+        return str(spec)
+    head, mark, fragment = str(spec).partition("#")
+    path, _, query = head.partition("?")
+    return Path(path).resolve().as_uri() + (f"?{query}" if query else "") + mark + fragment
+
+
+def at_widths(page: Page, spec: Path | str, args: Args, slow: type[Exception],
               clock: Callable[[], float] = time.monotonic) -> Iterator[tuple[int, str]]:
     """Bring one address to each width in turn: at rest, in a window as tall as the page, at the top. Yields the
     width, and why the page never rested there, which ends the walk; empty where it did. A later width resizes the
@@ -529,16 +538,14 @@ def at_widths(page: Page, spec: Path, args: Args, slow: type[Exception],
 
     The patience is each width's, not each wait's: the rests and the scroll at one width share one
     deadline, and the load shares the first width's."""
-    head, mark, fragment = str(spec).partition("#")
-    path, _, query = head.partition("?")
-    url = Path(path).resolve().as_uri() + (f"?{query}" if query else "") + (mark + fragment)
     loading: set = set()
-    page.on("request", lambda r: loading.add(r))
+    # An event stream stays open for as long as its page does.
+    page.on("request", lambda r: loading.add(r) if r.resource_type != "eventsource" else None)
     page.on("requestfinished", lambda r: loading.discard(r))
     page.on("requestfailed", lambda r: loading.discard(r))
     left = args.patience
     try:
-        page.goto(url, timeout=args.patience * 1000)
+        page.goto(address(spec), timeout=args.patience * 1000)
     except slow:
         yield args.width, f"still loading after {args.patience:g}s"
         return

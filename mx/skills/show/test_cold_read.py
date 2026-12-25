@@ -1,14 +1,16 @@
 """Checks for cold-read and the mark it leaves.
 
 The seam is `main`, with a stand-in for the browser, which hands it a page's screens, and one for the reader, which
-hands it verdicts by entry; the page's words themselves are read in Chromium, a full-path check. The oracle is
+hands it an answer; the page's words themselves are read in Chromium, a full-path check. The oracle is
 cold-read's --help: what is listed, the exit codes, and a mark that holds for the page as it stands.
 """
 
 import json
 import socket
 import subprocess
+import threading
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,24 +40,28 @@ def screens(shown: list[dict], **opened: list[dict]) -> list[dict]:
     return [{"after": "", "words": shown}, *({"after": control, "words": new} for control, new in opened.items())]
 
 
-def verdict(entry: int, says: str = "strike", why: str = "the page shows it", least: str = "", instead: str = "") -> dict:
-    return {"entry": entry, "least": least, "does": "", "verdict": says, "why": why, "instead": instead}
+def found(entry: int, kind: str = "unclear", weight: int = 2, where: str = "the count", why: str = "Of what?", instead: str = "") -> dict:
+    return {"kind": kind, "entry": entry, "where": where, "why": why, "instead": instead, "weight": weight}
+
+
+def answer(*findings: dict) -> dict:
+    return {"came_for": "what waits on them", "findings": list(findings)}
 
 
 class Reader:
     """Answers each call with the next answers, or raises them where they are why there are none; keeps the prompts it was
     given and the pictures it could open."""
 
-    def __init__(self, *answers: list[dict] | Unread) -> None:
+    def __init__(self, *answers: dict | Unread) -> None:
         self.answers, self.prompts, self.pictures = list(answers), [], []
 
-    def __call__(self, prompt: str, shots: Path) -> list[dict]:
+    def __call__(self, prompt: str, shots: Path) -> dict:
         self.prompts.append(prompt)
         self.pictures.append(sorted(p.name for p in shots.iterdir()))
-        answer = self.answers.pop(0)
-        if isinstance(answer, Unread):
-            raise answer
-        return answer
+        given = self.answers.pop(0)
+        if isinstance(given, Unread):
+            raise given
+        return given
 
 
 def run(page: Path, capsys: pytest.CaptureFixture, shown: list[dict], read: Callable, pictures: tuple = (), **flags) -> tuple[int, dict]:
@@ -64,29 +70,37 @@ def run(page: Path, capsys: pytest.CaptureFixture, shown: list[dict], read: Call
             (shots / name).touch()
         return shown
 
-    code = main(Args(page, json=True, **flags), browse, read)
+    code = main(Args(str(page), json=True, **flags), browse, read)
     return code, json.loads(capsys.readouterr().out)
 
 
-def test_a_finding_names_the_word_it_is_about_and_what_stays_of_it(page: Path, capsys: pytest.CaptureFixture) -> None:
-    read = Reader([verdict(1, "pass"), verdict(2, why="the rows ask", least="60 more")])
+def test_words_that_can_go_are_named_with_what_stays_of_the_entry(page: Path, capsys: pytest.CaptureFixture) -> None:
+    read = Reader(answer(found(2, "strike", 2, "'ask you something'", "The rows ask.", "60 more")))
     code, said = run(page, capsys, screens(words("Two banks", "60 more ask you something")), read)
     assert (code, said["findings"]) == (1, [
-        {"verdict": "strike", "after": "", "kind": "text", "text": "60 more ask you something", "why": "the rows ask", "instead": "60 more"}])
+        {"kind": "strike", "stop": False, "after": "", "element": "text", "text": "60 more ask you something", "where": "'ask you something'",
+         "why": "The rows ask.", "instead": "60 more"}])
 
 
 def test_a_finding_on_a_screen_behind_a_click_names_the_control(page: Path, capsys: pytest.CaptureFixture) -> None:
-    read = Reader([verdict(3, "show", "What ticking does is unsaid.", instead="A count on the button.")])
+    read = Reader(answer(found(3, "control", 3, "the tick", "What ticking does is unsaid.", "A count on the button.")))
     code, said = run(page, capsys, screens(words("Two banks"), look=[*words("Hub rail"), {"kind": "checkbox", "text": ""}]), read)
     assert (code, said["findings"]) == (1, [
-        {"verdict": "show", "after": "look", "kind": "checkbox", "text": "", "why": "What ticking does is unsaid.", "instead": "A count on the button."}])
+        {"kind": "control", "stop": True, "after": "look", "element": "checkbox", "text": "", "where": "the tick",
+         "why": "What ticking does is unsaid.", "instead": "A count on the button."}])
     assert read.prompts[0].splitlines()[-3:] == ["A click on 'look' brings up:", "2. [text] Hub rail", "3. [checkbox] (no words)"]
 
 
+def test_the_stops_come_first_and_ten_are_named_none_of_them_one_the_reader_would_let_pass(page: Path, capsys: pytest.CaptureFixture) -> None:
+    given = answer(found(0, weight=1, where="let pass"), *(found(0, where=f"said {n}") for n in range(12)), found(0, weight=3, where="stop"))
+    _, said = run(page, capsys, screens(words("Two banks")), Reader(given))
+    assert [f["where"] for f in said["findings"]] == ["stop", *(f"said {n}" for n in range(9))]
+
+
 def test_an_edit_made_while_the_page_is_read_survives_and_the_page_counts_as_unread(page: Path, capsys: pytest.CaptureFixture) -> None:
-    def read(prompt: str, shots: Path) -> list[dict]:
+    def read(prompt: str, shots: Path) -> dict:
         page.write_text(PAGE.replace("Two", "Three"))
-        return []
+        return answer()
 
     code, said = run(page, capsys, screens(words("Two banks")), read)
     assert (code, said["unread"]) == (2, "the page changed while it was read")
@@ -96,7 +110,7 @@ def test_an_edit_made_while_the_page_is_read_survives_and_the_page_counts_as_unr
 def test_the_reader_gets_500_entries_of_the_page_and_40_of_each_other_screen_and_both_sides_hear_how_many_are_left(
     page: Path, capsys: pytest.CaptureFixture,
 ) -> None:
-    read = Reader([])
+    read = Reader(answer())
     shown = screens([{"kind": "checkbox", "text": ""}, *words("Seen", "Seen"), *words(*(f"row {n}" for n in range(600)))], look=words(*(f"item {n}" for n in range(50))))
 
     def browse(path: Path, shots: Path) -> list[dict]:
@@ -104,17 +118,17 @@ def test_the_reader_gets_500_entries_of_the_page_and_40_of_each_other_screen_and
             (shots / f"{n}.jpg").touch()
         return shown
 
-    main(Args(page), browse, read)
+    main(Args(str(page)), browse, read)
     lines = read.prompts[0].splitlines()
     assert [Path(line).name for line in lines[1:4]] == ["1.jpg", "2.jpg", "10.jpg"]
     assert "1. [checkbox] (no words)" in lines and "2. [text] Seen ×2" in lines
     assert "500. [text] row 497" in lines and "501. [text] item 0" in lines and lines[-2] == "540. [text] item 39"
     assert [line for line in lines if "not listed" in line] == ["102 more entries are not listed", "10 more entries are not listed"]
-    assert "540 entries, 1 of its screens behind a click, 112 more not listed, 0 to strike, 0 to show" in capsys.readouterr().err
+    assert "540 entries, 1 of its screens behind a click, 112 more not listed, 0 findings, 0 of them a stop" in capsys.readouterr().err
 
 
 def test_a_reader_that_gives_no_answer_is_asked_again_with_the_words_alone(page: Path, capsys: pytest.CaptureFixture) -> None:
-    read = Reader(Unread("the reader gave no answer: exit 124"), [verdict(1)])
+    read = Reader(Unread("the reader gave no answer: exit 124"), answer(found(1)))
     code, said = run(page, capsys, screens(words("Two banks")), read, pictures=("1.jpg",))
     assert (code, said["unread"], len(said["findings"])) == (1, "", 1)
     assert read.pictures == [["1.jpg"], []] and "1.jpg" not in read.prompts[1] and "1. [text] Two banks" in read.prompts[1]
@@ -127,12 +141,30 @@ def test_a_page_the_reader_answers_nothing_on_twice_is_unread_saying_why(page: P
     assert read_as(page.read_text()) == "unread: the reader gave no answer: exit 124"
 
 
-def test_a_finding_on_an_entry_that_is_not_there_is_none(page: Path, capsys: pytest.CaptureFixture) -> None:
-    assert run(page, capsys, screens(words("Two banks")), Reader([verdict(0), verdict(2)]))[0] == 0
+def test_a_finding_on_no_entry_keeps_the_place_the_reader_gave(page: Path, capsys: pytest.CaptureFixture) -> None:
+    _, said = run(page, capsys, screens(words("Two banks")), Reader(answer(found(0, where="the empty half"), found(2, where="the last row"))))
+    assert [(f["where"], f["element"], f["text"]) for f in said["findings"]] == [("the empty half", "", ""), ("the last row", "", "")]
+
+
+def test_a_page_with_nothing_to_say_of_it_exits_0(page: Path, capsys: pytest.CaptureFixture) -> None:
+    assert run(page, capsys, screens(words("Two banks")), Reader(answer(found(1, weight=1))))[0] == 0
+
+
+def test_an_app_is_read_at_its_address_and_nothing_is_written(tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    opened = []
+
+    def browse(page: str, shots: Path) -> list[dict]:
+        opened.append(page)
+        return screens(words("Two banks"))
+
+    assert main(Args("http://127.0.0.1:5199/?view=list", json=True), browse, Reader(answer(found(1)))) == 1
+    said = json.loads(capsys.readouterr().out)
+    assert opened == ["http://127.0.0.1:5199/?view=list"] == [said["page"]] and list(tmp_path.iterdir()) == []
 
 
 def test_a_read_marks_the_page_and_any_change_voids_the_mark(page: Path, capsys: pytest.CaptureFixture) -> None:
-    run(page, capsys, screens(words("Two banks")), Reader([verdict(1)]))
+    run(page, capsys, screens(words("Two banks")), Reader(answer(found(1))))
     text = page.read_text()
     assert read_as(text) == "read" and text.startswith("<!doctype html>")
     assert read_as(text.replace("Two", "Three")) is None and read_as(PAGE) is None
@@ -151,25 +183,31 @@ def test_a_page_nobody_could_read_says_why_and_exits_2(page: Path, capsys: pytes
     def restless(path: Path, shots: Path) -> list[dict]:
         raise Unread("the page was still moving after 20s")
 
-    assert main(Args(page), restless, Reader()) == 2
+    assert main(Args(str(page)), restless, Reader()) == 2
     assert "unread: the page was still moving after 20s" in capsys.readouterr().err
     assert read_as(page.read_text()) == "unread: the page was still moving after 20s"
 
 
+def test_an_unmarked_read_leaves_the_page_as_it_is(page: Path, capsys: pytest.CaptureFixture) -> None:
+    code, said = run(page, capsys, screens(words("Two banks")), Reader(answer(found(1))), unmarked=True)
+    assert (code, said["unread"], page.read_text()) == (1, "", PAGE)
+
+
 def test_words_lists_them_and_leaves_the_page_and_the_reader_alone(page: Path, capsys: pytest.CaptureFixture) -> None:
-    assert main(Args(page, words=True), lambda path, shots: screens(words("Two banks", "Seen", "Seen"), look=words("Hub rail")), Reader()) == 0
+    assert main(Args(str(page), words=True), lambda path, shots: screens(words("Two banks", "Seen", "Seen"), look=words("Hub rail")), Reader()) == 0
     out, err = capsys.readouterr()
     assert out.splitlines() == ["text         'Two banks'", "text         'Seen' ×2", "", "A click on 'look' brings up:", "text         'Hub rail'"]
     assert err == "3 entries, 1 of its screens behind a click\n" and page.read_text() == PAGE
 
 
 def test_findings_are_printed_with_where_they_stand_and_what_to_put_instead(page: Path, capsys: pytest.CaptureFixture) -> None:
-    read = Reader([verdict(1, why="The rows show it."), verdict(2, "show", "What ticking does is unsaid.", instead="A count on the button.")])
-    assert main(Args(page), lambda path, shots: screens(words("one at a time"), look=[{"kind": "checkbox", "text": ""}]), read) == 1
+    read = Reader(answer(found(2, "control", 3, "the tick", "What ticking does is unsaid.", "A count on the button."),
+                         found(1, "strike", 2, "'one at a time'", "The rows show it.")))
+    assert main(Args(str(page)), lambda path, shots: screens(words("one at a time"), look=[{"kind": "checkbox", "text": ""}]), read) == 1
     out, err = capsys.readouterr()
-    assert out.splitlines() == ["strike text 'one at a time': The rows show it.",
-                                "show   checkbox '' after 'look': What ticking does is unsaid. Instead: A count on the button."]
-    assert "1 to strike, 1 to show" in err
+    assert out.splitlines() == ["1. STOP control, the tick (after a click on 'look'): What ticking does is unsaid. Instead: A count on the button.",
+                                "2. strike, 'one at a time': The rows show it."]
+    assert "2 findings, 1 of them a stop" in err
 
 
 def test_the_reader_runs_on_the_strike_test_as_the_skill_words_it(tmp_path: Path) -> None:
@@ -177,9 +215,9 @@ def test_the_reader_runs_on_the_strike_test_as_the_skill_words_it(tmp_path: Path
 
     def model(command: list[str], **how) -> SimpleNamespace:
         ran.update(command=command, **how)
-        return SimpleNamespace(stdout=json.dumps({"structured_output": {"entries": [verdict(1)]}}), stderr="", returncode=0)
+        return SimpleNamespace(stdout=json.dumps({"structured_output": answer(found(1))}), stderr="", returncode=0)
 
-    assert cold_read.reader("the words", tmp_path, tmp_path / "page.html", model) == [verdict(1)]
+    assert cold_read.reader("the words", tmp_path, str(tmp_path / "page.html"), model) == answer(found(1))
     given = dict(zip(ran["command"], ran["command"][1:]))
     assert "## The strike test" in given["--system-prompt"] and "## Produce and present" not in given["--system-prompt"]
     assert ran["input"] == "the words" and given["--about"] == str(tmp_path / "page.html")
@@ -218,7 +256,7 @@ for (const b of document.querySelectorAll('.row')) b.onclick = () => { said.text
 """
 
 
-def words_of(page: Path) -> list[dict]:
+def words_of(page: Path | str) -> list[dict]:
     done = subprocess.run([str(SCRIPT), str(page), "--words", "--json"], capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)["screens"]
@@ -248,3 +286,57 @@ def test_a_page_whose_font_never_comes_is_read_without_it(tmp_path: Path) -> Non
         page = tmp_path / "page.html"
         page.write_text(f'<!doctype html><link rel="stylesheet" href="http://127.0.0.1:{silent.getsockname()[1]}/font.css"><p>Two banks</p>')
         assert [w["text"] for w in words_of(page)[0]["words"]] == ["Two banks"]
+
+
+APP = """<!doctype html><title>lamp</title><body><p id="lamp">off</p>
+<button onclick="fetch('/on', {method: 'POST'}).then(() => lamp.textContent = 'on', () => lamp.textContent = 'refused')">Switch</button>
+<button onclick="fetch('/log').then((r) => r.text()).then((t) => lamp.textContent = t)">Log</button>
+<script>new EventSource('/events'); fetch('/seen', {method: 'POST'})</script></body>"""
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_an_app_draws_itself_as_it_likes_and_a_click_in_it_reads_and_changes_nothing() -> None:
+    """The app holds an event stream open for as long as it is shown."""
+    asked, over = [], threading.Event()
+
+    class App(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append(f"GET {self.path}")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream" if self.path == "/events" else "text/html")
+            self.end_headers()
+            if self.path == "/events":
+                self.wfile.write(b": open\n\n")
+                self.wfile.flush()
+                over.wait(120)
+            else:
+                self.wfile.write(b"switched on at noon" if self.path == "/log" else APP.encode())
+
+        def do_POST(self) -> None:
+            asked.append(f"POST {self.path}")
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_: object) -> None: ...
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), App)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        first, *behind = words_of(f"http://127.0.0.1:{server.server_port}/")
+    finally:
+        over.set()
+        server.shutdown()
+        server.server_close()
+    assert [w["text"] for w in first["words"]] == ["off", "Switch", "Log"]
+    assert {s["after"]: [w["text"] for w in s["words"]] for s in behind} == {"Switch": ["refused"], "Log": ["switched on at noon"]}
+    assert "POST /seen" in asked and "POST /on" not in asked
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_page_that_never_comes_to_rest_is_read_as_it_stands(tmp_path: Path) -> None:
+    page = tmp_path / "page.html"
+    page.write_text("<!doctype html><p id=p>Two banks</p><script>let n = 0; setInterval(() => p.style.marginLeft = `${n++ % 90}px`, 20)</script>")
+    assert [w["text"] for w in words_of(page)[0]["words"]] == ["Two banks"]
