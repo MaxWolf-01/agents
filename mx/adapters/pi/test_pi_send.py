@@ -121,6 +121,12 @@ def test_a_pi_that_left_tmux_is_out_of_reach(pane: Pane, monkeypatch: pytest.Mon
     assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane) == (NO_WAY, f"no tmux pane holds pi process {os.getpid()}")
 
 
+def test_a_pi_that_was_closing_is_waited_for_too(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pane, "list_panes", lambda *_: "")
+    monkeypatch.setattr(pi_send, "ends", lambda *_: True)
+    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane)[1].endswith("waited 0s for it to come back")
+
+
 def test_a_resumed_session_is_heard_of_as_it_registers_and_not_at_the_next_look(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
     """Within the last BACKSTOP seconds of the deadline there is no next look."""
     held_here("another")
