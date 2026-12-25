@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from cold_stamp import marked
 import session_page
 import write_hook
 from stop_hook import END
@@ -35,7 +36,7 @@ def worked_example(worked_example: Path, tmp_path: Path) -> Path:
     back a record whose links point at nothing."""
     for link in (link for turn in session_page.read_turns(worked_example / "turns") for link in turn.links):
         (tmp_path / link.path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / link.path).touch()
+        (tmp_path / link.path).write_text(marked("<p>drawn</p>", "read"))
     return worked_example
 
 
@@ -199,8 +200,39 @@ def test_a_record_linking_a_file_that_does_not_exist_goes_back_until_the_link_fi
     assert END in answer
 
     (worked_example / "show").mkdir()
-    (worked_example / "show" / "rule.html").touch()
+    (worked_example / "show" / "rule.html").write_text(marked("<p>The rule</p>", "read"))
     assert run(wrote(record, writing, "Edit")) == ""
+
+
+@pytest.mark.parametrize("listed", ["## Links\n\n- [The page]({path}): it\n", "## Questions\n\n- [Q90] **Which one?**\n  - (a) One\n  - (b) Two\n  - [The page]({path}): both\n"],
+                         ids=["under Links", "under a question"])
+def test_a_record_putting_a_page_in_front_of_the_user_goes_back_until_the_page_was_read_cold(
+    listed: str, worked_example: Path, writing: Path, run: Callable[[dict], str],
+) -> None:
+    """A page changed since its read counts as unread; one whose read failed says so itself and passes."""
+    page = worked_example / "show" / "rule.html"
+    page.parent.mkdir()
+    record = worked_example / "turns" / "04.md"
+    heading = listed.split("\n")[0] + "\n\n"
+    record.write_text(record.read_text().replace(heading, listed.format(path="show/rule.html"), 1))
+    for unread in ("<p>The rule</p>", marked("<p>The rule</p>", "read").replace("rule", "rules")):
+        page.write_text(unread)
+        answer = run(wrote(record, writing))
+        assert answer.startswith(f"{record}:") and f"Run `cold-read {page}`" in answer and END in answer
+    for read in (marked("<p>The rule</p>", "read"), marked("<p>The rule</p>", "unread: no network")):
+        page.write_text(read)
+        assert run(wrote(record, writing, "Edit")) == ""
+
+
+def test_only_a_page_an_agent_wrote_for_the_user_needs_a_cold_read(tmp_path: Path) -> None:
+    """A diff's page and a file outside a show or prototype directory are a command's or nobody's."""
+    pages = {"show/x/index.html": "<p>", "prototypes/x/index.html": "<p>", "show/x/diff.html": '<head><meta name="diffview-code" content="ab">',
+             "show/x/figure.svg": "<svg/>", "board.html": "<p>"}
+    for path, text in pages.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    assert [path for path in pages if session_page.made_page(tmp_path / path)] == ["show/x/index.html", "prototypes/x/index.html"]
+    assert not session_page.made_page(tmp_path / "show/x/missing.html")
 
 
 SECRETS = {

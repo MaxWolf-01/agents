@@ -101,7 +101,7 @@ UNRECORDED = (
 )
 UNCHECKED = f"Fix the record, then {END}, as you would have without this error."
 # Why a record `check_written` refuses is sent back, for the log.
-UNFIT = "reference in words, retired form, ticket question not open or link to nothing or a secret"
+UNFIT = "reference in words, retired form, ticket question not open or link to nothing, a secret or a page not read cold"
 UNNARRATED = ("{notes} has no record, so the user cannot read this turn yet. Run `session-page narrate`, answer in the notes what it "
               f"asks, and {END}.")
 

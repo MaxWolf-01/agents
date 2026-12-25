@@ -59,8 +59,9 @@ from markdown_it.rules_core import linkify
 from markdown_it.rules_inline import linkify as linkify_inline
 from markdown_it.token import Token
 
-sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "tracker"), str(Path(__file__).resolve().parents[2] / "adapters")]
+sys.path[:0] = [str(Path(__file__).resolve().parent.parent / beside) for beside in ("tracker", "show", "../adapters")]
 import tracker  # noqa: E402  where a project's tickets are, and what a slug is
+from cold_stamp import read_as  # noqa: E402  what a page says of its cold read
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from base_harness import (  # noqa: E402  whose the session's directory is, and its transcript's entries
     account_of, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
@@ -890,7 +891,8 @@ def check_references(path: Path) -> None:
 def check_written(session: "Session", written: set[Path], turn: "Turn | None") -> None:
     """The checks a record gets as it is written, on the records `written` names by resolved path:
     each turn record points at the page by linking it, and the turn's own record is in the current
-    forms, puts to the user only ticket questions held open, and links only files that exist and hold no secret."""
+    forms, puts to the user only ticket questions held open, and links only files that exist and hold no secret, and
+    pages read cold."""
     for path in sorted(written):
         if path.parent == session.directory.resolve() / "turns":
             check_references(path)
@@ -899,6 +901,7 @@ def check_written(session: "Session", written: set[Path], turn: "Turn | None") -
         check_ticket_questions(session.root, turn)
         check_links(session.root, session.directory, turn)
         check_secrets(session, turn)
+        check_cold_reads(session.root, session.directory, turn)
 
 
 def check_secrets(session: "Session", turn: "Turn") -> None:
@@ -927,6 +930,29 @@ def check_links(root: Path, directory: Path, turn: "Turn") -> None:
         raise RecordError(turn.path, n, f"{link.path} is {file}, which does not exist. A link is a path from the repo root, "
                                         f"{ARTEFACTS}/<file> for an artefact in the session's own {directory / ARTEFACTS}, "
                                         "or an absolute one")
+
+
+def check_cold_reads(root: Path, directory: Path, turn: "Turn") -> None:
+    """Every page an agent made that the turn puts in front of the user, under ## Links or a question, was read cold
+    as it stands (`cold-read`). Where the read failed the page says so, and passes."""
+    leaned = (link for q in turn.questions if isinstance(q, Question) for link in q.links)
+    for link in (*turn.links, *leaned):
+        file = local_file(file_part(link.path), root, directory)
+        if made_page(file) and read_as(file.read_text(errors="replace")) is None:
+            n = next((n for n, line in enumerate(turn.path.read_text().split("\n"), start=1) if link.path in line), None)
+            raise RecordError(turn.path, n, f"nobody read {file} cold as it stands. Run `cold-read {file}` and act on each word it names")
+
+
+MADE_IN = {ARTEFACTS, "prototypes"}  # the directories an agent's own pages go in
+TOOL_MADE = '<meta name="diffview-code"'  # in the head of a page `diffview` renders, whose words are the diff's
+
+
+def made_page(file: Path) -> bool:
+    """Whether a file is a page an agent wrote for the user to read, rather than one a command of mx's rendered."""
+    if file.suffix != ".html" or not MADE_IN & set(file.parts) or not file.is_file():
+        return False
+    with file.open(errors="replace") as page:
+        return TOOL_MADE not in page.read(4096)
 
 
 def check_ticket_questions(root: Path, turn: "Turn") -> None:
