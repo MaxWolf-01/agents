@@ -83,7 +83,7 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Annotated, NoReturn, Union
+from typing import IO, Annotated, NoReturn, Union
 
 import tyro
 from tyro.conf import Positional, arg, subcommand
@@ -838,9 +838,11 @@ class Probe:
     """A command whose answer the loop waits for beside everything else."""
 
     child: subprocess.Popen
+    exited: int  # a pidfd, readable once the command has ended
+    out: IO[bytes]
+    err: IO[bytes]
     asked: float
     answer: Callable[[int | None, str, str, float], None]  # its exit code (None: it took too long), output, error, `asked`
-    out: bytes = b""
 
 
 class Loop:
@@ -970,31 +972,31 @@ class Loop:
 
     def ask(self, key: object, command: list[str], answer: Callable, given: str = "", aside: Iterable[str] = ()) -> None:
         now = self.asked[key] = time.time()
+        # Files, which take whatever is written: a full pipe would stop the command, and one a child of it holds never ends.
+        out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
         with tempfile.TemporaryFile() as stdin:
             stdin.write(given.encode())
             stdin.seek(0)
             try:
-                child = subprocess.Popen(command, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         cwd=Path.home(), start_new_session=True,
+                child = subprocess.Popen(command, stdin=stdin, stdout=out, stderr=err, cwd=Path.home(), start_new_session=True,
                                          env={**os.environ, "DRAIN_ASIDE": json.dumps(list(aside))})
             except OSError as e:
                 answer(-1, "", str(e), now)
                 return
-        self.probes[key] = Probe(child, now, answer)
-        self.selector.register(child.stdout, selectors.EVENT_READ, key)
+        self.probes[key] = Probe(child, os.pidfd_open(child.pid), out, err, now, answer)
+        self.selector.register(self.probes[key].exited, selectors.EVENT_READ, key)
 
     def hear(self, key: object) -> None:
-        probe = self.probes[key]
-        if chunk := os.read(probe.child.stdout.fileno(), 65536):
-            probe.out += chunk
-            return
-        self.selector.unregister(probe.child.stdout)
-        del self.probes[key]
-        error = probe.child.stderr.read().decode(errors="replace").strip()
-        code = probe.child.wait()
+        probe = self.probes.pop(key)
+        self.selector.unregister(probe.exited)
+        os.close(probe.exited)
+        code, said = probe.child.wait(), []
+        for file in (probe.out, probe.err):
+            with file:
+                file.seek(0)
+                said.append(file.read().decode(errors="replace"))
         late = code == -signal.SIGKILL
-        probe.answer(None if late else code, probe.out.decode(errors="replace"),
-                     f"no answer within {self.WITHIN} s" if late else error, probe.asked)
+        probe.answer(None if late else code, said[0], f"no answer within {self.WITHIN} s" if late else said[1].strip(), probe.asked)
 
     def read_meter(self, now: float) -> float | None:
         """Asks for the budgets whose reading is due, a command for each base harness's, and says when the next is."""

@@ -187,6 +187,25 @@ def test_a_pause_starts_nothing_more_and_a_stop_ends_what_runs_until_it_is_resum
     assert desk.paid() == Counter("12345678") and state["aside"] == []
 
 
+@pytest.mark.full_path
+@pytest.mark.starts_process
+@pytest.mark.parametrize("does", ["fills its stderr", "closes its stdout and stays"])
+def test_no_command_the_loop_asks_holds_it_up(desk: Desk, does: str) -> None:
+    os.mkfifo(desk.home / "stay")
+    meter = desk.home / "meter.py"
+    meter.write_text({
+        "fills its stderr": 'import sys\nif "claude/personal" in sys.argv: sys.exit("x" * 200_000 + "signed out")\n',
+        "closes its stdout and stays": 'import os, sys\nif "claude/personal" in sys.argv: os.close(1); open(sys.argv[1] + "/stay").read(); os._exit(1)\n',
+    }[does] + METER)
+    desk.drain("set", BUDGET, "--rate", "100000", "--until", "97")
+    # What the command that stays reads: it goes once the last writer, this one, has.
+    with open(os.open(desk.home / "stay", os.O_RDWR), "w"):
+        desk.start()
+        desk.until(lambda s: s["jobs"]["stand-in"]["done"] == 8, "eight items done")
+        if does == "fills its stderr":
+            desk.until(lambda s: (s["budgets"]["claude/personal"]["error"] or "").endswith("signed out"), "the meter's error")
+
+
 WEEK = 7 * 86400.0
 
 
@@ -586,7 +605,7 @@ class Stand:
     def __init__(self, does: Callable[[list[str], dict], tuple[int, str, str] | None], monkeypatch: pytest.MonkeyPatch):
         self.does, self.now, self.pids = does, 1_800_000_000.0, iter(range(10**8, 10**9))
         self.runners: dict[int, tuple[list[str], int, dict]] = {}
-        self.hangs: dict[int, list[int]] = {}  # the ends of what never ends, by pid
+        self.hangs: dict[int, list[int]] = {}  # the ends of the pidfds of what never ends, by pid
         self.until: Callable[[], bool] = lambda: True
         self.stops: set[int] = set()
         stand, kill = self, os.kill
@@ -601,15 +620,9 @@ class Stand:
                 if (answer := stand.does([*command, *([said] if said else [])], env or dict(os.environ))) is None:
                     stand.hangs[self.pid] = []
                 self.code, *texts = answer or (-9, "", "")
-                for name, file, text in zip(("stdout", "stderr"), (stdout, stderr), texts):
-                    if file == subprocess.PIPE:
-                        reader, writer = os.pipe()
-                        os.write(writer, text.encode())
-                        os.close(writer) if answer else stand.hangs[self.pid].append(writer)
-                        setattr(self, name, open(reader, "rb"))
-                    else:
-                        file.write(text.encode())
-                        file.flush()
+                for file, text in zip((stdout, stderr), texts):
+                    file.write(text.encode())
+                    file.flush()
 
             def wait(self) -> int:
                 return self.code
@@ -637,9 +650,12 @@ class Stand:
 
     def pidfd(self, pid: int) -> int:
         """Readable where the process has ended, as a pidfd is."""
-        if pid in self.hangs or pid in self.runners:
-            return os.pipe()[0]
-        return os.open("/dev/null", os.O_RDONLY)
+        ended, end = os.pipe()
+        if pid in self.hangs:
+            self.hangs[pid].append(end)
+        elif pid not in self.runners:
+            os.close(end)
+        return ended
 
     def work(self, pid: int) -> None:
         """Has a runner do its item."""
