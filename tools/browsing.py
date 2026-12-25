@@ -26,7 +26,7 @@ from pathlib import Path
 
 SERVED: dict[tuple[str, ...], subprocess.Popen] = {}
 """The browsing process of this one, by the command that contains it."""
-PACKAGES = ("playwright", "tyro")
+PACKAGES = ("playwright", "tyro", "pyyaml", "markdown-it-py[linkify]")
 MARK = "BROWSED_FOR"
 """In the environment of a script and of all it starts: which of the browsing process's scripts it is."""
 
@@ -79,6 +79,11 @@ def serve() -> None:
     null = os.open(os.devnull, os.O_RDWR)
     os.dup2(null, 0)
     os.dup2(null, 1)
+    # loaded for a script that forks container-hub from here (forked.py), with what that imports
+    import forked  # noqa: F401
+    import markdown_it  # noqa: F401
+    import tyro  # noqa: F401
+    import yaml  # noqa: F401
     from playwright import sync_api
 
     path, held = list(sys.path), set(sys.modules)

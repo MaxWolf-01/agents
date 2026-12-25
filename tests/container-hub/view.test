@@ -52,7 +52,7 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the fixtures a hub's world is written with)
-from check import BIN, Skip, check, chromium, fail, finish, free_port, needs, settles, skip, until  # noqa: E402
+from check import BIN, SCENARIOS, Skip, check, chromium, fail, finish, free_port, needs, scenario, settles, skip, until  # noqa: E402
 from fakes import SELF_STARTED, started  # noqa: E402
 
 sys.path.insert(0, fakes.ADAPTERS)
@@ -293,8 +293,7 @@ exit 1
         return next(m for m in self.hub_view(unit)["members"] if m["id"] == mid)
 
     def start_hub(self) -> None:
-        self.hub = subprocess.Popen(self.hub_args, env=self.env, stdout=subprocess.DEVNULL,
-                                    stderr=(self.scratch / "hub.log").open("a"), start_new_session=True)
+        self.hub = fakes.hub_process(self.hub_args, self.env, (self.scratch / "hub.log").open("a"))
 
         def listening() -> bool:
             try:
@@ -673,14 +672,6 @@ class Pane:
             f"<details class='said you'><summary>you</summary><div class='said-text'><div class='msg'><p>{m}</p></div></div></details>"
             for m in shown) + "</section>")
         self.w.opened(self.session_page, ANSWERING)
-
-
-SCENARIOS = {}
-
-
-def scenario(fn):
-    SCENARIOS[fn.__name__.replace("_", "-")] = fn
-    return fn
 
 
 # ---- a unit, its pages and the keys inside them
@@ -2704,8 +2695,8 @@ def a_sent_message_the_page_shows_otherwise(w: World) -> None:
     settles("...and leaves once the page shows a turn that ended after it was sent, whatever it shows of its words", False, held)
     at = int(time.time() * 1000)
     sent("/wrp", at)
-    block = lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate(
-        "(s => s && [s.dataset.state, s.querySelector('.state').textContent, s.querySelector('.refused')?.textContent ?? null])(document.getElementById('hub-sent'))")
+    block = reading(lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate(
+        "(s => s && [s.dataset.state, s.querySelector('.state').textContent, s.querySelector('.refused')?.textContent ?? null])(document.getElementById('hub-sent'))"))
     p.rendered("render 5", ended=datetime.fromtimestamp(at / 1000 - 60).astimezone().isoformat())
     settles("a slash command sent shows as not taken up yet", ["idle", "not taken up yet", None], block)
     transcript = w.home / ".claude/projects/-alpha" / f"{ANSWERING}.jsonl"
@@ -4598,10 +4589,10 @@ class Laptop:
                                  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')
 
     def start(self) -> None:
-        self.hub = subprocess.Popen(
+        self.hub = fakes.hub_process(
             [str(BIN / "container-hub"), "--socket", str(self.sock), "--url", "http://laptop.invalid", "--state", str(self.w.scratch / "lap-state"),
              "--host", "laptop", "--tmux-socket", str(self.w.tmux_socket)],
-            env={**self.w.env, "HOME": str(self.home)}, stdout=subprocess.DEVNULL, stderr=(self.w.scratch / "lap.log").open("a"), start_new_session=True)
+            {**self.w.env, "HOME": str(self.home)}, (self.w.scratch / "lap.log").open("a"))
         until(lambda: self.sock.exists() or self.hub.poll() is not None, "the laptop's hub to listen")
 
     def stop(self) -> None:
@@ -4823,9 +4814,8 @@ def numbers_told(w: World) -> None:
     env = {**w.env, "HOME": str(home)}
     fakes.page(home / ".claude/sessions/told.json", json.dumps({"pid": os.getpid(), "procStart": SELF_STARTED, "sessionId": TOLD,
                                                                  "status": "idle", "statusUpdatedAt": int(w.t0 * 1000) - 600_000}))
-    lap = subprocess.Popen([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
-                            "--state", str(w.scratch / "lap-state"), "--host", "laptop"],
-                           env=env, stdout=subprocess.DEVNULL, stderr=(w.scratch / "lap.log").open("a"), start_new_session=True)
+    lap = fakes.hub_process([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
+                             "--state", str(w.scratch / "lap-state"), "--host", "laptop"], env, (w.scratch / "lap.log").open("a"))
     on_laptop = lambda path, body: json.loads(subprocess.run(
         ["curl", "-sf", "--unix-socket", str(w.scratch / "lap.sock"), "-H", "Content-Type: application/json", "-d", json.dumps(body),
          f"http://hub{path}"], check=True, capture_output=True).stdout)
@@ -4969,9 +4959,9 @@ def a_session_moved(w: World) -> None:
         {"type": "user", "sessionId": MOVING, "cwd": str(w.home), "message": {"content": "go"}}) + "\n")
     page = fakes.page(home / ".claude/session-pages" / MOVING / "index.html", "<!doctype html><body><h1>moving</h1><p>its turns</p>")
     env = {**w.env, "HOME": str(home)}
-    laptop = subprocess.Popen([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
-                               "--state", str(w.scratch / "lap-state"), "--host", "laptop", "--tmux-socket", str(w.tmux_socket)],
-                              env=env, stdout=subprocess.DEVNULL, stderr=(w.scratch / "lap.log").open("a"), start_new_session=True)
+    laptop = fakes.hub_process([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
+                                "--state", str(w.scratch / "lap-state"), "--host", "laptop", "--tmux-socket", str(w.tmux_socket)],
+                               env, (w.scratch / "lap.log").open("a"))
     try:
         until(lambda: (w.scratch / "lap.sock").exists() or laptop.poll() is not None, "the laptop's hub to listen")
         subprocess.run(["curl", "-sf", "--unix-socket", str(w.scratch / "lap.sock"), "-H", "Content-Type: application/json", "-d",

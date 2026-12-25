@@ -206,6 +206,15 @@ atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 WORLDS: list["World"] = []
 
 
+def hub_process(argv: list[str], env: dict[str, str], stderr) -> "subprocess.Popen | forked.Started":
+    """container-hub started in a session of its own. A scenario in the browsing process (tools/browsing.py) forks it from
+    there, where what it imports is loaded, unless it is another copy than this checkout's."""
+    forked = sys.modules.get("forked") if "BROWSED_FOR" in os.environ else None
+    if forked and argv[0] == str(BIN / "container-hub"):
+        return forked.Started(argv, env, stderr.fileno())
+    return subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=stderr, start_new_session=True)
+
+
 class Hub:
     """A hub process on a HOME of its own under `scratch`, listening on its socket, with no tmux server to type into:
     a host as another host's hub reaches it."""
@@ -220,8 +229,7 @@ class Hub:
         self.proc = None
 
     def start(self) -> None:
-        self.proc = subprocess.Popen(self.argv, env=self.env, stdout=subprocess.DEVNULL, stderr=self.log.open("a"),
-                                     start_new_session=True)
+        self.proc = hub_process(self.argv, self.env, self.log.open("a"))
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline and self.proc.poll() is None:
             try:
