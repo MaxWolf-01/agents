@@ -392,7 +392,7 @@ def staged_files(aside: Path) -> list[Path]:
     with tarfile.open(aside / "adapters.tar", "w", dereference=True) as archive:
         archive.add(ADAPTERS, "adapters", filter=plain)
     return [SKILL / "dispatch-ctl", SKILL / "run-worker.sh", SKILL / "worker-prompt.md", SKILL.parent / "model-runs" / "model-runs",
-            SKILL.parent / "tracker" / "pre-commit", aside / "adapters.tar"]
+            SKILL.parent / "tracker" / "pre-commit", SKILL.parents[1] / "bin" / "job", aside / "adapters.tar"]
 
 
 # ---- ps --follow -------------------------------------------------------------

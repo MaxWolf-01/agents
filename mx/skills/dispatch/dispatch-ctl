@@ -37,7 +37,7 @@
 #                 nothing touched: the worktree holds a repo no spawn cut or
 #                 an uncommitted change; --force deletes them.
 # init, bare      `dispatch`'s staging.
-# A host needs git, tmux and jq; init also curl, and spawn uv and the model's base harness
+# A host needs git, tmux and jq; spawn also uv and the model's base harness
 # (`adapters/runs-on`), logged in; exit 1 says what it lacks.
 #
 # Env:
@@ -65,21 +65,12 @@ isolated=
 [ "$(sed -n '2,/^---$/s/^isolated: *//p' "$HOME/HOST.md" 2> /dev/null | head -1)" != true ] || isolated=1
 effort=${DISPATCH_EFFORT:-}
 cpu_weight=100
-job_url=https://raw.githubusercontent.com/MaxWolf-01/agents/master/mx/bin/job
 
 # Echoes a command that changes something before running it, so a step can be redone by hand.
 run() { echo "+ $*" >&2; "$@"; }
 die() { echo "dispatch-ctl: $1" >&2; exit 1; }
 
 cfg() { sed -n "s/^$1=//p" "$here/config" | head -1; }
-
-# Sets `job`: the first on PATH, else the copy `init` fetches.
-fetched_job=$HOME/.local/bin/job
-job_bin_path() { job=$(command -v job || echo "$fetched_job"); }
-job_bin() {
-    job_bin_path
-    [ -x "$job" ] || die "no \`job\` on this host; \`dispatch-ctl init\` installs it"
-}
 
 load() {
     [ -f "$here/config" ] || die "no config in $here; run: dispatch-ctl init <repo> <base>"
@@ -186,17 +177,17 @@ init() {
     elif ! cmp -s "$here/pre-commit" "$hooks/pre-commit"; then
         echo "init: $hooks/pre-commit is not the tracker's, so a worker's report is checked first at the import" >&2
     fi
-    # Refreshes the fetched `job` (wait_ runs it); one installed elsewhere may be read-only and
-    # stays. Compared with -ef, since PATH may spell the directory otherwise. The fetch lands in
-    # a file of its own and is renamed into place whole, so a failed or concurrent one breaks nothing.
-    job_bin_path
-    if [ "$job" -ef "$fetched_job" ] || [ "$job" = "$fetched_job" ]; then
-        run mkdir -p "$(dirname "$fetched_job")"
-        part=$(mktemp "$fetched_job.XXXXXX")
-        if ! { run curl -fsSL "$job_url" -o "$part" && run chmod 755 "$part" && run mv "$part" "$fetched_job"; }; then
+    # For the shells on this host; dispatch-ctl runs the staged one. A `job` installed elsewhere may be
+    # read-only and stays. Compared with -ef, since PATH may spell the directory otherwise. Renamed into
+    # place whole, so a concurrent `init` or a `job` starting meanwhile never meets half a file.
+    installed_job=$HOME/.local/bin/job
+    found_job=$(command -v job || echo "$installed_job")
+    if [ "$found_job" = "$installed_job" ] || [ "$found_job" -ef "$installed_job" ]; then
+        run mkdir -p "$(dirname "$installed_job")"
+        part=$(mktemp "$installed_job.XXXXXX")
+        if ! { run install -m 755 "$here/job" "$part" && run mv "$part" "$installed_job"; }; then
             rm -f "$part"
-            [ -x "$fetched_job" ] || die "could not fetch job from $job_url; dispatch-ctl wait runs on it"
-            echo "init: could not fetch job from $job_url; dispatch-ctl wait runs on the copy already at $fetched_job" >&2
+            die "could not install job at $installed_job"
         fi
     fi
     echo "initialised $here  base=$base  git=$git_dir  agent=$agent_dir@$agent_base  worktrees=$worktrees"
@@ -461,8 +452,7 @@ wait_() {
         state_line "$name" "$run_id" "$run_runner"
         return 1
     fi
-    job_bin
-    "$job" wait --status "$here/$run_id.status" --log "$here/$run_id.log" \
+    bash "$here/job" wait --status "$here/$run_id.status" --log "$here/$run_id.log" \
         ${pid:+--pid "$pid"} "$@" >/dev/null
     rc=$?
     state_line "$name" "$run_id" "$run_runner"
@@ -627,7 +617,7 @@ remove_jobs() {
     for dir in "${JOB_STATE_DIR:-$HOME/.local/state/jobs}"/*/; do
         cwd=$(sed -n 's/^cwd=//p' "$dir/meta" 2>/dev/null | head -1)
         case $cwd in
-            "$worktree"|"$worktree"/*) job_bin; run "$job" rm "$(basename "$dir")" ;;
+            "$worktree"|"$worktree"/*) run bash "$here/job" rm "$(basename "$dir")" ;;
         esac
     done
 }
