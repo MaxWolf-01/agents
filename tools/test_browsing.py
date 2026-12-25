@@ -63,6 +63,9 @@ def test_what_a_script_leaves_running_or_changes_is_gone_for_the_next(tmp_path: 
               "print(forked.Started([sys.argv[1]], os.environ, 2).pid)\n")
     left = browsing.run(["leaves", tmp_path / "hangs.py"], code=leaves, env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "tests"), "LAMP": "on"})
     assert left.returncode == 0, left.stderr
+    sleeps, forks = map(int, left.stdout.split())
+    assert sorted(browsing.LEFT) == sorted([sleeps, forks]) and browsing.LEFT[sleeps] == "sleep 600", "the leak check fails a test for these"
+    browsing.LEFT.clear()
     finds = "import os, sys, check\nprint(check.failures, '/left' in sys.path, 'LAMP' in os.environ, any(os.path.exists(f'/proc/{pid}') for pid in sys.argv[1:]))"
     found = browsing.run(["finds", *left.stdout.split()], code=finds, env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "tests")})
     assert found.stdout.split() == ["0", "False", "False", "False"], found.stderr
@@ -70,6 +73,7 @@ def test_what_a_script_leaves_running_or_changes_is_gone_for_the_next(tmp_path: 
 
 @pytest.mark.starts_process
 def test_one_past_its_timeout_is_stopped_and_the_next_runs() -> None:
+    browsing.run(["first"], code="")  # the time a browsing process takes to start is not the script's
     with pytest.raises(subprocess.TimeoutExpired) as late:
         browsing.run(["hangs"], code="import time\nprint('begun')\ntime.sleep(600)", timeout=5)
     assert "begun" in late.value.stdout

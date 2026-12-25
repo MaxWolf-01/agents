@@ -126,6 +126,7 @@ def leak_check() -> Iterator[set[int]]:
         before = set(ours())
     at = len(STARTED)
     SCANNED = at, before
+    browsing.LEFT.clear()
     try:
         yield before
     except BaseException:
@@ -133,7 +134,7 @@ def leak_check() -> Iterator[set[int]]:
         raise
     if started_none_since(at):
         return
-    if left := end_leftovers(before):
+    if left := browsing.LEFT | end_leftovers(before):
         pytest.fail("left running, now killed:\n" + "\n".join(f"  {pid}  {cmd[:400]}" for pid, cmd in left.items()),
                     pytrace=False)
 
@@ -157,7 +158,7 @@ def started_none_since(at: int) -> bool:
 
 def end_leftovers(before: set[int]) -> dict[int, str]:
     left = {pid: cmd for pid, cmd in ours().items() if pid not in before}
-    going = [pid for pid in left if dying(pid)]
+    going = [pid for pid in left if browsing.dying(pid)]
     gone = set(going) - set(still_running(going, within=10))
     left = {pid: cmd for pid, cmd in left.items() if pid not in gone}
     for pid in left:
@@ -206,22 +207,6 @@ def still_running(pids: list[int], within: float) -> list[int]:
     finally:
         for fd in fds:
             os.close(fd)
-
-
-PF_EXITING = 0x4
-SIGKILL_BIT = 1 << (signal.SIGKILL - 1)
-
-
-def dying(pid: int) -> bool:
-    """Whether pid is on its way out: exiting already (proc(5): stat's flags), or with a SIGKILL pending, which takes
-    it down the next time it is scheduled."""
-    try:
-        flags = int(Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()[6])
-        pending = [int(line.split()[1], 16) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
-                   if line.startswith(("SigPnd:", "ShdPnd:"))]
-    except (FileNotFoundError, ProcessLookupError):
-        return True
-    return bool(flags & PF_EXITING) or any(mask & SIGKILL_BIT for mask in pending)
 
 
 # Set in this process's environment before any fixture runs, so every process a test starts carries it, and keeps

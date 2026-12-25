@@ -115,18 +115,26 @@ def become(script: types.CodeType, args: list[str], cwd: Path | None, env: Mappi
         tempfile.tempdir = None  # read from TMPDIR once, which this process has just used
         if cwd is not None:
             os.chdir(cwd)
-        sys.argv = args
-        main = types.ModuleType("__main__")
-        main.__file__ = args[0]
-        sys.modules["__main__"] = main
-        exec(script, main.__dict__)
-        code = 0
-    except SystemExit as asked:
-        if isinstance(asked.code, str):
-            print(asked.code, file=sys.stderr)
-        code = asked.code if isinstance(asked.code, int) else int(asked.code is not None)
+        code = status_of(script, args)
     except BaseException:
         traceback.print_exc()
     finally:
         sys.stdout.flush()
         os._exit(code)
+
+
+def status_of(script: types.CodeType, args: list[str]) -> int:
+    """`script` run as `__main__` in this process, and the status Python would exit with after it."""
+    sys.argv = args
+    main = sys.modules["__main__"] = types.ModuleType("__main__")
+    main.__file__ = args[0]
+    try:
+        exec(script, main.__dict__)
+    except SystemExit as asked:
+        if isinstance(asked.code, str):
+            print(asked.code, file=sys.stderr)
+        return asked.code if isinstance(asked.code, int) else int(asked.code is not None)
+    except BaseException:
+        traceback.print_exc()
+        return 1
+    return 0

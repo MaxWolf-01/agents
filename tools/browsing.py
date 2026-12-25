@@ -29,6 +29,9 @@ import forked
 SERVED: dict[tuple[str, ...], subprocess.Popen] = {}
 """The browsing process of this one, by the command that contains it."""
 PACKAGES = ("playwright", "tyro", "pyyaml", "markdown-it-py[linkify]")
+LEFT: dict[int, str] = {}
+"""pid -> command line of what the scripts left running and was then killed; one started in a container ends with that, and is not in it.
+The leak check (conftest.py) empties it as a test starts and fails the test for what it holds after."""
 MARK = "BROWSED_FOR"
 """In the environment of a script and of all it starts: which of the browsing process's scripts it is."""
 
@@ -54,7 +57,10 @@ def run(argv: Sequence[str | Path], *, code: str | None = None, cwd: Path | None
         out, err = ((Path(said) / name).read_text(errors="replace") if (Path(said) / name).exists() else "" for name in ("out", "err"))
         if not answered:
             raise subprocess.TimeoutExpired(args, timeout, out, err)
-        return subprocess.CompletedProcess(args, int(answer) if answer else -signal.SIGKILL, out, err)
+        code, left = json.loads(answer or "[null, {}]")
+        if not within:
+            LEFT.update((int(pid), command) for pid, command in left.items())
+        return subprocess.CompletedProcess(args, code if answer else -signal.SIGKILL, out, err)
 
 
 def serving(within: tuple[str, ...]) -> subprocess.Popen:
@@ -99,14 +105,13 @@ def serve() -> None:
                     browser.close()  # its contexts
             for one, handler in signals.items():
                 signal.signal(one, handler)
-            end_started()
-            end_marked(mark)
+            left = end_started() | end_marked(mark)
             for name, module in list(sys.modules.items()):
                 file = getattr(module, "__file__", None)
                 if name not in held and file and not file.startswith((sys.prefix, sys.base_prefix)):
                     del sys.modules[name]  # the script's own modules, which it may have changed
             sys.path[:] = path
-            answers.write(b"%d\n" % code)
+            answers.write(json.dumps([code, left]).encode() + b"\n")
 
 
 def shared(sync_api: types.ModuleType, playwright: object) -> dict[str, object]:
@@ -134,62 +139,80 @@ def shared(sync_api: types.ModuleType, playwright: object) -> dict[str, object]:
 
 
 def ran(mark: str, args: list[str], code: str | None, cwd: str, env: dict[str, str], said: str) -> int:
-    status = 1
     os.environ.clear()
     os.environ.update(env, **{MARK: mark})
     tempfile.tempdir = None  # read from TMPDIR once
     os.chdir(cwd)
     script = args[0] if code is not None else os.path.realpath(args[0])
     sys.path[:0] = [os.path.dirname(script), *filter(None, env.get("PYTHONPATH", "").split(os.pathsep))]
-    sys.argv = args
     for fd, name in ((1, "out"), (2, "err")):
         to = os.open(os.path.join(said, name), os.O_WRONLY | os.O_CREAT, 0o600)
         os.dup2(to, fd)
         os.close(to)
     sys.stdout = io.TextIOWrapper(os.fdopen(1, "wb", buffering=0, closefd=False), encoding="utf-8", write_through=True)
     sys.stderr = io.TextIOWrapper(os.fdopen(2, "wb", buffering=0, closefd=False), encoding="utf-8", errors="backslashreplace", write_through=True)
-    main = types.ModuleType("__main__")
-    main.__file__ = args[0]
-    before, sys.modules["__main__"] = sys.modules["__main__"], main
+    before = sys.modules["__main__"]
     try:
-        exec(forked.compiled(script) if code is None else compile(code, args[0], "exec"), main.__dict__)
-        status = 0
-    except SystemExit as asked:
-        if isinstance(asked.code, str):
-            print(asked.code, file=sys.stderr)
-        status = asked.code if isinstance(asked.code, int) else int(asked.code is not None)
-    except BaseException:
+        status = forked.status_of(forked.compiled(script) if code is None else compile(code, args[0], "exec"), args)
+    except SyntaxError:
         traceback.print_exc()
+        status = 1
     sys.modules["__main__"] = before
     return status
 
 
-def end_started() -> None:
+def end_started() -> dict[int, str]:
     """What the script forked and left running, whose environment as /proc has it is this process's, with no mark."""
+    left = {}
     for one in forked.STARTED:
         if one.poll() is None:
+            left.update(running(one.pid))
             os.kill(one.pid, signal.SIGKILL)
             with contextlib.suppress(ProcessLookupError):  # it had not come to its own session yet
                 os.killpg(one.pid, signal.SIGKILL)
             one.wait()
     forked.STARTED.clear()
+    return left
 
 
-def end_marked(mark: str) -> None:
+def end_marked(mark: str) -> dict[int, str]:
     """Until none is found, since one may start another as it is looked for."""
     entry, own = f"\0{MARK}={mark}\0".encode(), str(os.getpid())
+    left = {}
     while True:
         found = []
         for process in Path("/proc").glob("[0-9]*"):
             with contextlib.suppress(OSError):
                 if process.name != own and entry in b"\0" + (process / "environ").read_bytes():
+                    left.update(running(int(process.name)))
                     os.kill(int(process.name), signal.SIGKILL)
                     found.append(process)
         if not found:
-            return
+            return left
         with contextlib.suppress(ChildProcessError):
             while os.waitpid(-1, os.WNOHANG)[0]:
                 pass
+
+
+def running(pid: int) -> dict[int, str]:
+    """pid -> its command line, unless it is on its way out."""
+    return {} if dying(pid) else {pid: Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()}
+
+
+PF_EXITING = 0x4
+SIGKILL_BIT = 1 << (signal.SIGKILL - 1)
+
+
+def dying(pid: int) -> bool:
+    """Whether pid is on its way out: exiting already (proc(5): stat's flags), or with a SIGKILL pending, which takes
+    it down the next time it is scheduled."""
+    try:
+        flags = int(Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()[6])
+        pending = [int(line.split()[1], 16) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+                   if line.startswith(("SigPnd:", "ShdPnd:"))]
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return bool(flags & PF_EXITING) or any(mask & SIGKILL_BIT for mask in pending)
 
 
 if __name__ == "__main__":
