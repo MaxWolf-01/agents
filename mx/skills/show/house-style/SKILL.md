@@ -80,6 +80,7 @@ Every page or app of max's that the user clicks, types into or reads more than o
 - **Nothing moves but what answers the user**: a colour on hover, an overlay fading in place. Nothing shifts the layout as it appears, a jump is instant, and `prefers-reduced-motion` turns the fades off.
 - **What is static stays static.** A control keeps its place when the content beside it changes length, so the hand finds it where it was: the changing part sits where it cannot push the control (below it, say) or is bounded (a fixed size, a scroll area).
 - **The page appears at once.** A slow part arrives when it is ready, in a place held for it, and a click or a key acts in the page before the server confirms it; where the server refuses, the page puts the thing back and says why.
+- **Done with an item puts it away.** The act that ends the work on an item closes what was open of it, one level, and takes the next one in hand; taken back, it has the item in hand again. It holds where the act leaves nothing to do there: ticking off a to-do folds its details and goes on to the next. It does not where the work may go on: moving a row up a list keeps that row in hand, since the next press may move it again.
 - **Focus always shows**, on everything Tab reaches.
 - **The page works at 700px wide**: nothing scrolls sideways and nothing is cut off.
 

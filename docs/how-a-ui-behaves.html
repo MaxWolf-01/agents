@@ -87,6 +87,10 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
 .list li { display: flex; align-items: baseline; gap: 1rem; padding: 0.4rem 0.625rem; border-radius: 3px; cursor: pointer; }
 .list li + li { border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); }
 .list li.hi { background: var(--wash); color: var(--accent); }
+.list.todo { min-height: 14rem; }
+.list.todo li { flex-wrap: wrap; }
+.list.todo .ticked { color: var(--muted); text-decoration: line-through; }
+.list.todo p { flex-basis: 100%; }
 .list.plain li:hover { color: var(--accent); }
 .menu-wrap { position: relative; display: inline-flex; }
 .menu { position: absolute; z-index: 5; top: calc(100% + 0.25rem); left: 0; display: none; min-width: 9rem; padding: 0.25rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); }
@@ -370,6 +374,30 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
     </div>
   </section>
 
+  <section class="rule" id="r11">
+    <p class="rule-text"><b>Done with an item puts it away.</b> The act that ends the work on an item closes what was open of it, one level, and takes the next one in hand; taken back, it has the item in hand again. It holds where the act leaves nothing to do there: ticking off a to-do folds its details and goes on to the next. It does not where the work may go on: moving a row up a list keeps that row in hand, since the next press may move it again.</p>
+    <div class="pair">
+      <div class="side">
+        <span class="v-meta label against">against the rule</span>
+        <p class="v-small muted do">Tick the open sheet: it stays open and in hand. Move it up twice: the second press moves another.</p>
+        <div class="cluster">
+          <button class="icon-button" id="r11-bad-tick" data-icon="check" aria-label="tick the sheet off"></button>
+          <button class="icon-button" id="r11-bad-up" data-icon="up" aria-label="move the sheet up"></button>
+        </div>
+        <ol class="list todo" id="r11-bad-list"></ol>
+      </div>
+      <div class="side">
+        <span class="v-meta label follows">follows the rule</span>
+        <p class="v-small muted do">Tick the open sheet, and tick again. Then move one up twice.</p>
+        <div class="cluster">
+          <button class="icon-button" id="r11-tick" data-icon="check" data-name="tick off" data-key="z" data-tip="Ticks the highlighted sheet off and goes on to the next. On a ticked one, takes the tick back."></button>
+          <button class="icon-button" id="r11-up" data-icon="up" data-name="move up" data-key="h" data-tip="Moves the highlighted sheet up one place."></button>
+        </div>
+        <ol class="list todo" id="r11-list"></ol>
+      </div>
+    </div>
+  </section>
+
   <section class="rule" id="r9">
     <p class="rule-text"><b>Focus always shows</b>, on everything Tab reaches.</p>
     <div class="pair">
@@ -443,6 +471,8 @@ const ICONS = {
   again: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
   star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>',
   save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  up: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
   left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
   comment: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
@@ -577,6 +607,35 @@ const rater = (prefix) => {
 }
 rater("r7-bad-")
 rater("r7-")
+
+/* The rule on being done: the same to-dos twice; the one in hand is open while it is unticked */
+const todo = (prefix, good) => {
+  const ol = $(prefix + "list"), sheets = CARDS.map(([no, name, note]) => ({ no, name, note, done: false }))
+  let hi = 0, open = true
+  const draw = () => {
+    ol.innerHTML = sheets.map((s, i) => `<li class="${i === hi ? "hi" : ""}" data-i="${i}"><span class="v-num">${s.no}</span><span class="${s.done ? "ticked" : ""}">${s.name}</span>${i === hi && open ? `<p class="v-small muted">${s.note}</p>` : ""}</li>`).join("")
+  }
+  $(prefix + "tick").addEventListener("click", () => {
+    const s = sheets[hi]
+    s.done = !s.done
+    if (good) {
+      const next = s.done ? [...sheets.keys()].map((i) => (hi + 1 + i) % sheets.length).find((i) => !sheets[i].done) : hi
+      open = next !== undefined
+      hi = next ?? hi
+    }
+    draw()
+  })
+  $(prefix + "up").addEventListener("click", () => {
+    if (hi === 0) return
+    sheets.splice(hi - 1, 0, ...sheets.splice(hi, 1))
+    if (good) hi--
+    draw()
+  })
+  ol.addEventListener("click", (e) => { const li = e.target.closest("li"); if (li) { open = +li.dataset.i !== hi || !open; hi = +li.dataset.i; draw() } })
+  draw()
+}
+todo("r11-bad-", false)
+todo("r11-", true)
 
 /* Rule 8: the server answers after 1.4s */
 const SERVER = 1400
