@@ -1,11 +1,11 @@
 # Explainer pages
 
-An HTML page as the artifact: side-by-side panels, an interactive figure, prose interleaved with figures the reader can poke at. One self-contained file, inline CSS with the house style's [`tokens.css`](house-style/tokens.css) inlined, JS only where the reader interacts. The register in `SKILL.md` binds; the look is the house's, a figure on the page included, and a page the reader pokes at behaves as the house style's How a UI behaves says.
+An HTML page as the artifact: side-by-side panels, an interactive figure, prose interleaved with figures the reader can poke at. One self-contained file, inline CSS with the house style's [`tokens.css`](house-style/tokens.css) and [`keys.js`](house-style/keys.js) inlined, other JS only where the reader interacts. The register in `SKILL.md` binds; the look is the house's, a figure on the page included, and a page the reader pokes at behaves as the house style's How a UI behaves says.
 
 ## Every page
 
 - Selector specificity: one class per block, no element selectors that can cancel a class's spacing.
-- A page names the session the reader resumes to get back to the conversation behind it: `session <first 8 of the id>` in its `v-meta` line, as a button that copies the command that resumes it; `session-page --resume` prints the id and the command, a line each.
+- A page names the session the reader resumes to get back to the conversation behind it: `session <first 8 of the id>` behind its `?`, as a button that copies the command that resumes it; `session-page --resume` prints the id and the command, a line each.
 
 ## Layouts that have worked
 

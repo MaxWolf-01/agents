@@ -513,19 +513,32 @@ with sync_playwright() as pw:
     seen["third"] = page.inner_text("#pos")
     seen["images"] = page.eval_on_selector_all("#sh-body .art img", "els => els.map(e => e.getAttribute('src'))")
     page.wait_for_selector("#cm .new textarea")
-    page.keyboard.press("n")
-    seen["n focuses"] = page.evaluate("document.activeElement.matches('#cm .new textarea')")
+    page.keyboard.press("m")
+    seen["m focuses"] = page.evaluate("document.activeElement.matches('#cm .new textarea')")
     page.keyboard.type("which repo is this?")
     page.keyboard.press("Control+Enter")
     page.wait_for_function("document.querySelector('#cm .cmt') !== null")
     page.keyboard.press("Escape")
-    page.keyboard.down("Control"); page.keyboard.down("Alt")
-    seen["held"] = page.eval_on_selector_all(".key-over", "els => els.map(e => e.textContent)")
-    page.keyboard.up("Alt"); page.keyboard.up("Control")
-    seen["let go"] = page.eval_on_selector_all(".key-over", "els => els.length")
+    text = lambda: page.inner_text("#cm .cmt .txt")
+    page.keyboard.press("e")
+    page.keyboard.type("no, ")
+    page.keyboard.press("Escape")
+    seen["edit left"] = [text(), page.locator("body.open").count()]
+    page.keyboard.press("e")
+    page.keyboard.press("Control+a")
+    page.keyboard.type("which tracker?")
+    page.keyboard.press("Control+Enter")
+    seen["edit saved"] = text()
+    page.wait_for_load_state("networkidle")
+    page.keyboard.down("Control")
+    page.wait_for_selector(".key-layer:popover-open")
+    seen["held"] = page.eval_on_selector_all(".key-layer kbd", "els => els.map(e => e.textContent)")
+    page.keyboard.up("Control")
+    seen["let go"] = page.locator(".key-layer:popover-open").count()
+    seen["title for the hub"] = json.loads(page.locator("#page-keys").text_content())["title"]
     page.keyboard.press("?")
-    page.wait_for_function("document.getElementById('help').open")
-    seen["list"] = page.evaluate("document.getElementById('help-keys').rows.length")
+    page.wait_for_selector(".page-card[open]")
+    seen["rulings"] = page.locator(".page-card details").count()
     seen["errors"] = errors
     browser.close()
 server.shutdown()
@@ -538,8 +551,8 @@ print(json.dumps(seen))
 def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_and_reaches_everything_by_key(
         agent: Path) -> None:
     """Acceptance criteria 2 and 4: j opens the first entry, its area beside its id, its timeline in its
-    sheet; the candidate's image shows in its; n opens a comment that the hub saves; Ctrl+Alt held shows
-    the keys and letting go hides them; ? lists them."""
+    sheet; the candidate's image shows in its; m opens a comment that the hub saves; Ctrl held shows
+    the keys and letting go hides them; ? opens the card, the rulings the run read in it."""
     for tool in ("uv", "chromium"):
         if not shutil.which(tool):
             pytest.skip(f"no {tool} to drive the page with")
@@ -554,37 +567,16 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     assert seen["pos"].startswith("F1 · dispatch")
     assert seen["timeline"] == "2026-10-12 live → 2026-10-19 taken up as faster-suite"
     assert seen["third"].startswith("A1 · hub") and seen["images"] == ["../show/hub/before-after.svg"]
-    assert seen["n focuses"]
+    assert seen["m focuses"]
     saved = json.loads((agent / "retro/report.html.state.json").read_text())
-    assert [(c["id"], c["entry"], c["text"]) for c in saved["comments"]] == [("C1", "A1", "which repo is this?")]
-    assert {"j", "k", "/", "g", "c", "y", "w", "?", "1", "a", "s", "n", "t"} <= set(seen["held"]), seen["held"]
+    assert [(c["id"], c["entry"], c["text"]) for c in saved["comments"]] == [("C1", "A1", "which tracker?")]
+    assert seen["edit left"] == ["which repo is this?", 1]
+    assert seen["edit saved"] == "which tracker?"
+    assert seen["title for the hub"] == "Workflow retro: agents"
+    assert {"j", "k", "/", "g", "c", "y", "f", "?", "1", "a", "s", "i", "m", "e", "d", "esc"} <= set(seen["held"]), seen["held"]
     assert seen["let go"] == 0
-    assert seen["list"] == len(report_page.PAGE_KEYS), "the ? list renders from page-keys"
+    assert seen["rulings"] == 1
     assert seen["errors"] == []
-
-
-# How the page's script names a key it handles, and how page-keys names it.
-SHOWN_AS = {"Escape": "Esc", "ArrowDown": "↓", "ArrowUp": "↑", "ArrowLeft": "←", "ArrowRight": "→",
-            "Enter": "Ctrl+Enter", "Control": "Ctrl+Alt", "Alt": "Ctrl+Alt"}
-
-
-def test_every_key_the_page_handles_is_in_its_page_keys_which_its_list_and_the_hub_read(report: Report) -> None:
-    """hub-lists-the-framed-pages-keys reads the page-keys block to list a framed page's keys; the page's
-    own `?` list renders from it, so a key missing there is missing from both."""
-    script = (Path(report_page.__file__).with_name("report_page.html")).read_text()
-    actions = script[script.index("const ACTIONS = {"):].split("};", 1)[0]
-    handled = set(re.findall(r"e\.key === '([^']+)'", script))
-    handled |= {a or b for a, b in re.findall(r"(?<![\w$.(])(?:'([^']+)'|\b([a-z])\b)\s*:", actions)}
-    handled |= set(re.findall(r"\b(Arrow\w+):", script))
-    if "/^[1-5]$/.test(e.key)" in script:
-        handled |= set("12345")
-    page, _ = rendered(report)
-    block = json.loads(re.search(r'<script type="application/json" id="page-keys">(.*?)</script>', page, re.S).group(1))
-    assert block["title"] == "Workflow retro: agents"
-    listed = {k for entry in block["keys"] for k in entry["keys"].split()}
-    assert all(entry["does"] for entry in block["keys"])
-    assert len(handled) > 20, handled
-    assert {SHOWN_AS.get(k, k) for k in handled} <= listed, {SHOWN_AS.get(k, k) for k in handled} - listed
 
 
 def test_the_rendered_page_holds_no_em_dash(report: Report) -> None:
