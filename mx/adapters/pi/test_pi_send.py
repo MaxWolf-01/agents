@@ -154,19 +154,43 @@ def test_mx_lists_no_pi_session_to_send_to() -> None:
 # ---- what a call of the session is told by its environment -------------------
 
 
+PI = {"MX_PI_PID": str(os.getppid()), "MX_PI_MODE": "tui", "MX_PI_PANE": "/tmp/tmux-1/default,1,0 %3", "PI_SESSION_ID": "s-pi",
+      "TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%3"}
+CLAUDE = {"CLAUDE_PID": str(2**22 + 1), "CLAUDE_CODE_SESSION_ID": "s-claude"}
+AGY = {"ANTIGRAVITY_CONVERSATION_ID": "s-agy"}
+"""What a base harness puts in the environment of its calls. Neither of the last two's processes is above this one, as in a
+job, whose command runs in its caller's environment under a tmux server."""
+OTHER_PANE = {"TMUX_PANE": "%9"}
+
+
 @pytest.fixture
 def call(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
-    """A call of a pi that was started from a Claude Code session, whose variables it inherits."""
-    for variable, value in {"MX_PI_PID": str(os.getppid()), "MX_PI_MODE": "tui", "PI_SESSION_ID": "s-pi",
-                            "CLAUDE_PID": "1", "CLAUDE_CODE_SESSION_ID": "s-outer"}.items():
+    for variable, value in PI.items():
         monkeypatch.setenv(variable, value)
     return monkeypatch
 
 
-def test_a_call_is_of_the_pi_nearest_above_it(call: pytest.MonkeyPatch) -> None:
+def test_a_call_names_its_pi(call: pytest.MonkeyPatch) -> None:
     assert json.loads(base_harness.address()) == {
         "base": "pi", "unattended": False, "pid": os.getppid(), "started": base_harness.began(os.getppid()), "session": "s-pi", "terminal": True}
-    assert (base_harness.session_id(), base_harness.resume_command("s-pi")) == ("s-pi", "pi --session s-pi")
+    assert base_harness.resume_command("s-pi") == "pi --session s-pi"
+
+
+@pytest.mark.parametrize("more, base, session", [
+    (CLAUDE | {"CLAUDE_PID": str(os.getppid()), "MX_PI_PID": "1"}, "claude", "s-claude"),
+    (CLAUDE | {"MX_PI_PID": "1"}, "claude", "s-claude"),
+    (AGY | {"MX_PI_PID": "1"}, "agy", "s-agy"),
+    ({"MX_PI_PID": "1"}, "pi", "s-pi"),
+    ({"TMUX": "", "TMUX_PANE": ""}, "pi", "s-pi"),
+    (OTHER_PANE, None, ""),
+    (OTHER_PANE | {"TMUX_PANE": "%3", "TMUX": "/tmp/tmux-1/other,2,0"}, None, ""),
+    (OTHER_PANE | AGY, "agy", "s-agy"),
+], ids=["claude started from a pi call", "a job of such a claude's", "a job of an agy's started from a pi call", "a job of pi's own",
+        "a call that left tmux", "a shell in a tmux server a pi call started", "the same pane of another server", "agy started in such a server"])
+def test_a_message_is_for_the_innermost_session(call: pytest.MonkeyPatch, more: dict, base: str | None, session: str) -> None:
+    for variable, value in more.items():
+        call.setenv(variable, value)
+    assert (json.loads(base_harness.address() or "{}").get("base"), base_harness.session_id()) == (base, session)
 
 
 @pytest.mark.parametrize("variable, value, terminal", [("MX_PI_MODE", "print", False), ("MX_SPAWNED", "1", True)])

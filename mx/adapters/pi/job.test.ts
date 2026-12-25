@@ -38,7 +38,11 @@ test("a call runs after pi's shell prefix, and its messages name the command alo
   expect([handed[handed.indexOf("--as") + 1], handed.at(-1)]).toEqual(["make test", "shopt -s expand_aliases\nmake test"]);
 });
 
-test("a call says which pi it is of, and finds the job beside the adapters first", () => {
-  const { env } = underJob(call("true", { PI_SESSION_ID: "s", MX_PI_PID: "1" }), "tui");
-  expect(env).toEqual({ PATH: `${import.meta.dirname.replace(/adapters\/pi$/, "bin")}:/bin`, PI_SESSION_ID: "s", MX_PI_PID: String(process.pid), MX_PI_MODE: "tui" });
+test("a call says which pi it is of and not which session pi was started from, and finds the job beside the adapters first", () => {
+  const outer = { CLAUDE_CODE_SESSION_ID: "s-claude", ANTIGRAVITY_CONVERSATION_ID: "s-agy", MX_PI_PID: "1", MX_PI_PANE: "/tmp/other,1,0 %1" };
+  const { env } = underJob(call("true", { ...outer, PI_SESSION_ID: "s", TMUX: "/tmp/tmux,1,0", TMUX_PANE: "%3" }), "tui");
+  expect(env).toEqual({
+    PATH: `${import.meta.dirname.replace(/adapters\/pi$/, "bin")}:/bin`, PI_SESSION_ID: "s", TMUX: "/tmp/tmux,1,0", TMUX_PANE: "%3",
+    MX_PI_PID: String(process.pid), MX_PI_MODE: "tui", MX_PI_PANE: "/tmp/tmux,1,0 %3",
+  });
 });

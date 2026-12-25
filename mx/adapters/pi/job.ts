@@ -30,14 +30,19 @@ export default function (pi: ExtensionAPI) {
 	});
 }
 
+/** Says that a call is of a Claude Code or an Antigravity session, which a pi started from one inherits. */
+const OUTER = ["CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"];
+
 /** A bash call of a pi in `mode` as it runs under `job call`: for 30 s where a message can say later how it ended, else to its end. */
 export function underJob({ command, cwd, env }: BashSpawnContext, mode: string, prefix = ""): BashSpawnContext {
 	const window = mode === "tui" && !env.MX_SPAWNED ? "--within 30" : "--no-window";
 	const whole = prefix ? `${prefix}\n${command}` : command;
+	const own = Object.fromEntries(Object.entries(env).filter(([name]) => !OUTER.includes(name)));
+	const pane = `${env.TMUX ?? ""} ${env.TMUX_PANE ?? ""}`;
 	return {
 		command: `exec job call ${jobName(command)} ${window} --as ${quoted(command)} -- bash -c ${quoted(whole)}`,
 		cwd,
-		env: { ...env, PATH: `${BIN}:${env.PATH}`, MX_PI_PID: String(process.pid), MX_PI_MODE: mode },
+		env: { ...own, PATH: `${BIN}:${env.PATH}`, MX_PI_PID: String(process.pid), MX_PI_MODE: mode, MX_PI_PANE: pane },
 	};
 }
 

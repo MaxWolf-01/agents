@@ -71,8 +71,8 @@ class Pi {
   }
 
   /** Starts it in a tmux session of its own, and returns once its editor is drawn. */
-  async start(...args: string[]): Promise<void> {
-    const vars = Object.entries(this.env()).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
+  async start(args: string[] = [], more: Record<string, string> = {}): Promise<void> {
+    const vars = Object.entries({ ...this.env(), ...more }).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
     this.pane = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", `${this.name}${args.length}`, "-x", "150", "-y", "40", "-c", this.work, ...vars,
       "node", PI, "--model", "stand-in/claude-opus-5-5", ...args).trim();
     await this.until("its editor", () => this.editor() !== undefined, 30_000);
@@ -158,6 +158,18 @@ test.concurrent("a call that ends in its window returns its output and exit code
   expect(JSON.stringify(pi.requests[0]!.system)).toContain(JSON.stringify(AWAIT_LINE).slice(1, -1));
 }, 120_000);
 
+test.concurrent("a pi started from a Claude Code session is the one its calls name, and a pane of a tmux server they start names none", async () => {
+  const asks = `tmux -L own-$PPID new-session -d "PATH=$PATH session-message address > pane; echo exit \\$? >> pane; touch asked"`;
+  const pi = await Pi.of("named", [`${asks}; until [ -e asked ]; do sleep 0.2; done; session-message address; cat pane`]);
+  await pi.start([], { CLAUDE_CODE_SESSION_ID: "s-outer", CLAUDE_PID: String(process.pid) });
+  await pi.type("go");
+  await pi.until("the call's result", () => pi.requests.length > 1, 20_000);
+  const running = readdirSync(path.join(pi.home, ".local/state/mx/pi-running"));
+  const said = textOf(last(pi.requests[1]!)).replaceAll("\\n", "\n").replaceAll('\\"', '"');
+  expect(said).toContain(`{"base": "pi", "unattended": false, "pid": ${parseInt(running[0]!)},`);
+  expect(said).toMatch(/\}\nexit 0\b/);
+}, 120_000);
+
 test.concurrent("a job's end reaches the session mid-turn, before the turn's answer", async () => {
   const pi = await Pi.of("mid-turn", [ON_WORD, "touch end; sleep 12"]);
   await pi.start();
@@ -217,7 +229,7 @@ test.concurrent("a job that ended while its session was closed reaches it once i
   await within("the end of the closed pi", () => !existsSync(`/proc/${parseInt(entry!)}`));
   writeFileSync(path.join(pi.work, "end"), "");
   await within("the job's end", () => pi.ended(job));
-  await pi.start("--session", session);
+  await pi.start(["--session", session]);
   expect((await pi.hears(job)).messages.some((m) => userText(m).trim() === "go")).toBe(true);
   expect(readdirSync(running)).not.toContain(entry);
 }, 120_000);

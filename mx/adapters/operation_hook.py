@@ -67,9 +67,12 @@ def read(hook: dict) -> Event:
 
 
 def current():
-    """The adapter of the session this process runs in."""
+    """The adapter of the session this process runs in. A command under `job` has no base harness above it, only its
+    caller's environment. pi's calls carry no other session's variables, so another's beside pi's is that of a session
+    started from a call of pi's, and pi, the last of NAMES, is taken only alone."""
     default, *_ = hooked = implementing("hook")
-    return nearest([adapter for adapter in hooked if adapter.present()], above()) or default
+    present = [adapter for adapter in hooked if adapter.present()]
+    return nearest(present, above()) or next(iter(present), default)
 
 
 def nearest(present: list, processes: Iterable[tuple[int, list[str]]]) -> object | None:

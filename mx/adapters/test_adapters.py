@@ -25,6 +25,9 @@ STAYS = {
     ("README.md", "--plugin-dir"): "the command line a developer of mx types, matched by nothing",
     # An agy started in a Claude Code session inherits its variables; unset, a hook's session is agy's alone.
     ("hooks.json", "CLAUDE_CODE_SESSION_ID"): "agy's manifest keeps it",
+    # So does a pi, whose extension unsets them for its calls.
+    ("adapters/pi/job.ts", "CLAUDE_CODE_SESSION_ID"): "pi's extension takes it out",
+    ("adapters/pi/job.ts", "ANTIGRAVITY_CONVERSATION_ID"): "pi's extension takes it out",
     ("bin/session-index", '.claude"'): "it indexes Claude Code's sessions alone, beside them",
     ("bin/session-index", "~/.claude"): "it indexes Claude Code's sessions alone, beside them",
     ("bin/extract-conversation.py", '.claude"'): "it reads Claude Code's transcripts alone",
@@ -53,7 +56,7 @@ def is_python(path: Path) -> bool:
 def is_check(path: Path) -> bool:
     """A test, a conftest, what checks share (`*_checks.py`), or a fixture, the demo tracker the board's checks render
     among them."""
-    return path.name.startswith("test_") or path.name in ("conftest.py", "demo_tracker.py") or path.stem.endswith("_checks") or "fixtures" in path.parts
+    return path.name.startswith("test_") or path.name in ("conftest.py", "demo_tracker.py") or path.stem.endswith("_checks") or path.name.endswith((".test.ts", ".full.ts")) or "fixtures" in path.parts
 
 
 def is_record(path: Path) -> bool:
