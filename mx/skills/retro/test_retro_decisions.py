@@ -122,9 +122,17 @@ KEPT = Terms(AGENTS, SINCE, FIRST, "the suite", [Path("/old/REPORT.md")], "base1
 
 
 def test_a_resumed_run_keeps_its_period_focus_seed_and_base() -> None:
-    kept = KEPT.kept({"agents": AGENTS})
+    kept = KEPT.kept({"agents": AGENTS}, [AGENTS, Path("/dotfiles")])
     assert decide.resumed(RUN, kept, AGENTS, REPORT, "base1", None, "", []) == KEPT
     assert json.loads(kept)["code"] == {"agents": "/agents"}, "what probe.py may run"
+    assert decide.kept_repos(kept) == [AGENTS, Path("/dotfiles")], "not what `retro/repos` lists by then"
+    assert decide.kept_repos('{"repo": "/agents"}') == [], "a run collected before run.json held them"
+
+
+def test_a_run_whose_stages_are_elsewhere_is_brought_back_though_the_report_moved_and_its_commit_is_refused() -> None:
+    terms = decide.resumed(RUN, KEPT.kept({}, []), AGENTS, REPORT, "base2", None, "", [], elsewhere=True)
+    assert terms == KEPT
+    assert "was committed to while the run ran" in decide.uncommittable(AGENT, terms.base, None, "base2", "")
 
 
 @pytest.mark.parametrize(("change", "says"), [
@@ -136,7 +144,7 @@ def test_a_resumed_run_keeps_its_period_focus_seed_and_base() -> None:
     ({"base": "base2"}, f"{REPORT} was committed to since {RUN.name} began"),
 ])
 def test_a_resume_of_a_run_it_cannot_continue_is_refused_naming_it(change: dict, says: str) -> None:
-    given = dict(run=RUN, kept=KEPT.kept({}), repo=AGENTS, report=REPORT, base="base1", since=None, focus="", seed=[])
+    given = dict(run=RUN, kept=KEPT.kept({}, []), repo=AGENTS, report=REPORT, base="base1", since=None, focus="", seed=[])
     with pytest.raises(SystemExit) as refused:
         decide.resumed(**given | change)
     assert str(refused.value).startswith(says)
@@ -292,6 +300,87 @@ def test_the_periods_sessions_are_batched_a_project_together_and_the_older_sampl
 
 def test_a_first_run_has_no_earlier_report() -> None:
     assert decide.earlier_reports("", "", {}) == {}
+
+
+# ── where the stages run ─────────────────────────────────────────────────────
+# The ticket's rule (the-retros-run-off-the-laptop): the machine a run takes follows what is free, and never
+# is one that holds max's own files.
+
+TARGETS = json.dumps([dict(target="agent@pc", account="personal"), dict(target="agent@xmg19", account="personal"),
+                      dict(target="agent-hl@pc", account="helferline"), dict(target="max@zephylux", account=None)])
+
+
+def test_a_run_takes_the_first_free_host_that_isolates_its_worker() -> None:
+    listing = "max@zephylux\tnot isolated\nagent@xmg19\tisolated\nagent@pc\tisolated\n"
+    assert decide.isolated_host("personal", TARGETS, 0, listing) == "agent@xmg19"
+    assert decide.isolated_host("personal", TARGETS, 0, "max@zephylux\tnot isolated\n") == "", "none free now, one may be later"
+    assert decide.isolated_host("personal", TARGETS, 3, "") == ""
+
+
+@pytest.mark.parametrize(("account", "status", "says"), [
+    ("work", 0, "no worker host is on the account work"),
+    ("", 0, "no worker host is on the account an empty --place names"),
+    ("personal", 1, "`hosts place personal` names no host for the stages"),
+])
+def test_a_placement_no_wait_would_end_is_refused(account: str, status: int, says: str) -> None:
+    with pytest.raises(SystemExit) as refused:
+        decide.isolated_host(account, TARGETS, status, "max@zephylux\tnot isolated\n")
+    assert str(refused.value).startswith(says)
+
+
+def test_a_placed_run_goes_on_with_the_stages_an_earlier_one_left_and_refuses_what_it_would_drop() -> None:
+    def goes_on(left: Path | None, **asked: object) -> bool:
+        return decide.picked_up(left, "agent@pc", **dict(resume=None, since=None, focus="", seed=[]) | asked)
+
+    assert goes_on(RUN) and not goes_on(None) and not goes_on(None, focus="the hub")
+    assert not goes_on(RUN, resume=RUN), "asked for by name"
+    for other in (dict(since=SINCE), dict(focus="the hub"), dict(seed=[Path("/x")]), dict(resume=RUN.with_name("another"))):
+        with pytest.raises(SystemExit, match=f"^the stages of {RUN} are still on agent@pc: "):
+            goes_on(RUN, **other)
+
+
+def test_what_the_other_host_runs_is_the_rest_of_this_run_on_the_models_it_was_given_and_no_commit() -> None:
+    assert decide.stages_command(AGENTS, RUN, "", "") == ["skills/retro/retro_run.py", "/agents", "--resume", str(RUN), "--stages-only"]
+    assert decide.stages_command(AGENTS, RUN, "claude-sonnet-5-5", "medium")[5:] == ["--model", "claude-sonnet-5-5", "--effort", "medium"]
+
+
+def test_a_path_outside_the_home_cannot_go_to_another_host() -> None:
+    home = Path("/home/max")
+    assert decide.outside(home, [home / "agents", home / "data/runs/x"]) == ""
+    assert decide.outside(home, [home / "agents", Path("/srv/quartz")]).startswith("/srv/quartz is outside /home/max")
+
+
+def ended(status: str, *printed: str) -> decide.Ended:
+    return decide.Ended.of("\n".join(["host-slots: slot 6 of 8 taken", *printed, status]) + "\n")
+
+
+def test_the_log_takes_in_what_a_run_logged_elsewhere_and_not_that_it_was_resumed_there() -> None:
+    mine = [f"2026-10-12T02:10:00Z {RUN.name} {event}" for event in ("resumed: workflow retro of /agents", "read-fresh done", "lens-pass done")]
+    there = ended("0", mine[0], mine[1], "a warning", mine[2], "")
+    assert there.logged(RUN.name) == mine[1:] and there.ran
+
+
+@pytest.mark.parametrize(("status", "ran", "says"), [
+    ("full", False, ""),
+    ("gone", False, "the stages on agent@pc left nothing there: "),
+    ("", True, "the stages on agent@pc were cut off: "),
+    ("1", True, "the stages on agent@pc exited 1: "),
+])
+def test_stages_that_ended_elsewhere_unfinished_fail_the_run_unless_the_host_was_full(status: str, ran: bool, says: str) -> None:
+    there = ended(status, "lens-pass exited 1")
+    assert there.ran == ran
+    assert there.failed("agent@pc", WORKFLOW.stages[3:]) == (says and f"{says}lens-pass exited 1")
+    assert there.failed("agent@pc", []) == "", "every file it owes is there, whatever the status"
+
+
+def test_an_answer_with_nothing_printed_still_carries_its_status() -> None:
+    assert decide.Ended.of("gone\n") == decide.Ended("", "gone")
+    assert decide.Ended.of("\n\n").failed("agent@pc", WORKFLOW.stages) == "the stages on agent@pc were cut off: they printed nothing"
+
+
+def test_a_silent_hosts_run_is_kept_for_the_next_check_which_gives_it_up() -> None:
+    assert "the next run with --place looks for its stages there" in decide.given_up("agent@pc", ".cache/retro/x", last_try=False)
+    assert "the run is given up, and ~/.cache/retro/x stays there" in decide.given_up("agent@pc", ".cache/retro/x", last_try=True)
 
 
 # ── the commit ───────────────────────────────────────────────────────────────
