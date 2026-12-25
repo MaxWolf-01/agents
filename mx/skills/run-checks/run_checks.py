@@ -7,7 +7,7 @@
 
     run-checks [options] <command> [args...]
 
-The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour. Without a machines list (`hosts --help`) this machine is the only one.
+The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour, or not at all once a run of the call has failed. Without a machines list (`hosts --help`) this machine is the only one.
 
 The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` may use that much memory and no more.
 
@@ -63,6 +63,7 @@ export TMPDIR CHECK_OFFERS CHECK_REPORT=$tree/report
 echo "systemctl --user stop $unit.scope 2> /dev/null; rm -rf $TMPDIR" > stop
 : > report
 if [ -e only ]; then export CHECK_ONLY=$tree/only; else unset CHECK_ONLY; fi
+unset PYTEST_CURRENT_TEST  # a call made by a test is no part of that test's run
 export PYTHONPATH=$tree/plugin${PYTHONPATH:+:$PYTHONPATH} PYTEST_ADDOPTS="-p check_needs${PYTEST_ADDOPTS:+ $PYTEST_ADDOPTS}"
 if systemctl --user show-environment > /dev/null 2>&1; then
     held=(systemd-run --user --scope --quiet --collect --unit="$unit" -p TimeoutStopSec=10)
@@ -226,7 +227,7 @@ def forget_old_logs() -> None:
 
 def start(asked: Asked, top: Path, upcoming: Next, state: State) -> bool:
     """Start the run on the machine placed for it, `state.out` naming it; False where none takes it."""
-    if not (machine := placed(asked.account, upcoming)):
+    if not (machine := placed(asked.account, upcoming, patient=not any(run.status for run in state.runs))):
         return False
     host, tree = machine["target"], f"checks-{asked.key[:8]}-{time.time_ns() // 1_000_000}"
     say(f"{asked.commit[:12]} goes to {host}" + (f" for {counted(len(upcoming.only))}: {', '.join(map(named, upcoming.only))}" if upcoming.only else ""))
@@ -295,8 +296,8 @@ def bring(asked: Asked, top: Path, host: str, tree: str, number: int) -> None:
 # ---- where a run goes --------------------------------------------------------
 
 
-def placed(account: str, upcoming: Next) -> dict | None:
-    """The reading (`hosts place --json`) of the machine the run goes to; None where none takes it."""
+def placed(account: str, upcoming: Next, patient: bool) -> dict | None:
+    """The reading (`hosts place --json`) of the machine the run goes to; None where none takes it, now or, if `patient`, within the hour."""
     since, asking = time.monotonic(), [HOSTS, "place", account, "--json", *(word for need in upcoming.needs for word in ("--needs", need))]
     while True:
         asked = subprocess.run(asking, capture_output=True, text=True)
@@ -306,7 +307,7 @@ def placed(account: str, upcoming: Next) -> dict | None:
             return this_machine(upcoming.needs)
         if asked.returncode not in (UNPLACED, WAITS):
             sys.exit(f"`hosts place` failed: {asked.stderr.strip()}")
-        if asked.returncode == UNPLACED or time.monotonic() - since > on_host.GIVE_UP:
+        if asked.returncode == UNPLACED or not patient or time.monotonic() - since > on_host.GIVE_UP:
             print(asked.stderr, end="", file=sys.stderr)
             return None
         say(f"no machine that offers {' '.join(upcoming.needs) or 'a slot'} is free; looking again in {SLOT_WAIT}s")

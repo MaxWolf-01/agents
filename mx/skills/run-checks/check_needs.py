@@ -11,6 +11,8 @@ the reason naming it.
   `{"test", "ran": true}`. Another test runner's tests take part by writing the same lines.
 - CHECK_ONLY: a file of test ids, one a line, which are the only ones to run; a pytest that has none of them passes.
 
+A pytest that a test starts is no part of the run: it reports nothing and runs all it was given.
+
 A project whose tests are to say what they lack when run by hand names it in its conftest: `pytest_plugins = ["check_needs"]`."""
 
 import functools
@@ -100,5 +102,8 @@ class Needs:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        for name in ("CHECK_REPORT", "CHECK_ONLY"):
+            os.environ.pop(name, None)
     config.addinivalue_line("markers", MARK)
     config.pluginmanager.register(Needs(config))

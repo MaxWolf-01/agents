@@ -111,7 +111,8 @@ fi
 bash "$PWD/script" "$@" 9>&-
 echo $? > status
 """
-START = f'cd ~/{RUNS}/"$1" && shift && cat > run && exec 9> lock && flock -n 9 && {{ setsid bash "$PWD/run" "$@" > out 2>&1 < /dev/null & echo $! > pid; }}'
+# A shell starts what it leaves in the background deaf to Ctrl-C, which a test may send.
+START = f'cd ~/{RUNS}/"$1" && shift && cat > run && exec 9> lock && flock -n 9 && {{ env --default-signal=INT,QUIT setsid bash "$PWD/run" "$@" > out 2>&1 < /dev/null & echo $! > pid; }}'
 # Prints what the run prints, from byte $2 on, until it has ended. A pid is the run's only while the lock is held: after a
 # reboot it may be anyone's. Fails, as a host that does not answer, while the home is locked: the tree is still in it.
 FOLLOW = f"""[ -d "$HOME" ] || exit 1

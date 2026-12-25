@@ -42,6 +42,7 @@ def ran(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch):
     def run(offers: str, *args: str, only: str = "") -> tuple[pytest.RunResult, list[dict]]:
         report.write_text("")
         monkeypatch.setenv("CHECK_OFFERS", offers)
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)  # which would make the pytest under test one that a test started
         if only:
             (pytester.path / "only").write_text(only)
             monkeypatch.setenv("CHECK_ONLY", str(pytester.path / "only"))

@@ -215,7 +215,7 @@ release-major: PART = major
 # nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
 # the environment, so an exported RELEASE_CHECK cannot narrow a release.
 # On a machine that takes the tests the first one left, run-checks sets CHECK_ONLY, and only their files run.
-RELEASE_CHECK = if [ -n "$$CHECK_ONLY" ]; then make test-full-path TESTS="$$(sed s/::.*// "$$CHECK_ONLY" | sort -u | xargs)"; else make check test test-full-path; fi
+RELEASE_CHECK = if [ -n "$$CHECK_ONLY" ]; then make test test-full-path TESTS="$$(sed s/::.*// "$$CHECK_ONLY" | sort -u | xargs)"; else make check test test-full-path; fi
 # The memory the whole of it is held to, so that a run which leaks ends alone and not with the machine's other work.
 RELEASE_NEEDS = mem=16G
 

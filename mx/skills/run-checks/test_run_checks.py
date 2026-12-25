@@ -128,6 +128,15 @@ def test_a_test_runs_on_the_machine_that_has_what_it_needs_and_one_no_machine_ha
     assert run(repo, "--needs", "camera", "true").returncode == 125
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_call_that_failed_waits_for_no_busy_machine(repo: Path) -> None:
+    executable(repo.parent / "machines/gpus/bin/host-slots", '#!/bin/sh\n[ "$1" = count ] && echo 4 4\nexit 0\n')
+    commit(repo, "test_t.py", TESTS + "\ndef test_broken(): assert False\n")
+    done = run(repo, "uv", "run", "--quiet", "--with", "pytest", "pytest", "-q")
+    assert done.returncode == 1 and "ran nowhere: test_t.py::test_forward (needs gpu)" in done.stderr, done.stderr
+
+
 @pytest.fixture
 def held(repo: Path) -> Callable[[], tuple[subprocess.Popen[str], Path]]:
     """Starts a call whose command waits for `go`, and hands it on once the command has printed that it runs."""

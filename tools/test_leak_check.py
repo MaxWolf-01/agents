@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-CONFTEST = (Path(__file__).resolve().parent.parent / "conftest.py").read_text()
+ROOT = Path(__file__).resolve().parent.parent
+CONFTEST = (ROOT / "conftest.py").read_text()
 
 STAND_INS = """
 import multiprocessing, os, subprocess, time
@@ -93,7 +94,7 @@ def ran(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[str, str]]:
     (d / "conftest.py").write_text(CONFTEST)
     (d / "test_stand_ins.py").write_text(STAND_INS)
     done = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-rA", "--rootdir", d, d],
-                          cwd=d, env={**os.environ, "TAG": tag, "PYTHONPATH": str(Path(__file__).parent)}, capture_output=True, text=True, timeout=120)
+                          cwd=d, env={**os.environ, "TAG": tag, "PYTHONPATH": f"{ROOT}/tools:{ROOT}/mx/skills/run-checks"}, capture_output=True, text=True, timeout=120)
     yield done.stdout, tag
     subprocess.run(["pkill", "-KILL", "-f", rf"^sleep 600\.{tag}"])
 
