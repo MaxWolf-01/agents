@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: full-path (tmux)
 # Drive `job wait`, on a job and on files alone, and `job call` through everything that can go wrong under a wait: what
 # they say is how the run ended, it comes within a second, and they do nothing until then.
 #

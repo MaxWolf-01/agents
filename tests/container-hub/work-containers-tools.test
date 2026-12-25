@@ -1,5 +1,4 @@
 #!/usr/bin/env -S uv run --script --quiet
-# tier: full-path (a live hub, container-hub open and diffview as processes)
 # /// script
 # requires-python = ">=3.12"
 # dependencies = ["tyro"]

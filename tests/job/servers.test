@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: full-path (tmux)
 # A job changes and closes the tmux session its own run created and no other, wherever its environment points.
 #
 # Two throwaway servers, A and B. Beside every job, the server it is not on gets a session of the same name, whose

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: full-path (tmux)
 # runs outside the namespace: sudo, which refuses to run under the no_new_privs bubblewrap sets
 # Drive mx/bin/job through every way a job can end. Run it directly; no framework.
 #

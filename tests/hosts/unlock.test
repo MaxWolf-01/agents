@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: fast
 # Drive `hosts unlock` (mx/bin/hosts) against a machines list of its own, with a stand-in ssh that logs what it was asked
 # and what it was handed, and a stand-in sops that decrypts a secret to its own path. Run it directly; no framework.
 #

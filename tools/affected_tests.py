@@ -1,4 +1,4 @@
-"""The test files a change can reach, which `make test-affected` runs.
+"""The test files a change can reach: `make test-affected` runs their fast tests and names those that hold full-path checks.
 
 A change is every file that differs between the working tree and its merge-base with $BASE
 (default master), committed or not, untracked included. A test file reaches every file it names,

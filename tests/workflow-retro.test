@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: fast
 # Drive mx/services/workflow-retro against a stub retro and check the job run log line each ending
 # leaves. Run it directly; no framework.
 #

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: full-path (nix, a VM on KVM that suspends)
 # A job's end, a wait's deadline and a call's window that a suspend runs over are told at the resume. The VM is
 # suspend-vm.nix. Its driver runs here and not in a nix build, whose users may be kept from /dev/kvm: a VM without it is
 # too slow to time anything in.

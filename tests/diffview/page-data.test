@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: fast
 # Drive mx/bin/diffview and check the page it renders. Run it directly; no framework.
 #
 # The contract under test: both source modes (git range, OLD=NEW paths) produce a

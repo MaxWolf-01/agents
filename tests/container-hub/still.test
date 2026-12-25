@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: fast
 # The hub tab draws no frames while nothing changes: no animation in mx/bin/container-hub.html runs forever, so a tab
 # left open on working sessions costs the compositor nothing.
 set -euo pipefail

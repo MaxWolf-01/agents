@@ -1,5 +1,4 @@
 #!/usr/bin/env -S uv run --script --quiet
-# tier: full-path (a live hub, tmux)
 # /// script
 # requires-python = ">=3.12"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]  # the hub's own, whose module this loads

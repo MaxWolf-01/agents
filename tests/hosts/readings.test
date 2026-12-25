@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: fast
 # Drive mx/bin/hosts with a stand-in ssh that plays each host's answer locally. Run it directly; no framework.
 #
 # What an orchestrator relies on: a host whose /home is locked shows as locked, with the command that unlocks it,

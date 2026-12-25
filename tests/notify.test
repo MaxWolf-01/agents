@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: fast
 # Drive mx/bin/notify against a stand-in for the desktop's notification service on a private session bus
 # (fake-notifications.sh). Run it directly; no framework.
 #

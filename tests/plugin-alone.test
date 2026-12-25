@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: full-path (tmux)
 # The plugin as another machine has it: a copy of mx/ with nothing around it, and a home with nothing in it. `job run`,
 # `diffview` and `container-hub open` work there.
 

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: fast
 # Drive tests/check.sh and tests/check.py through small test files of their own, and check the exit code each
 # hands the runner: 0 when every check passed, 1 when one failed, 77 with its reason when the file skipped.
 #

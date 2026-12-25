@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: fast
 # Check bin/mx-plugin-update's run log against a stand-in for this repo's install.
 
 set -uo pipefail

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: full-path (a live hub over its socket and HTTP)
 # Drive mx/bin/diffview where it reaches the container hub, and the summary it has written after the page. Run it
 # directly; no framework. What diffview renders is page-data.test's.
 

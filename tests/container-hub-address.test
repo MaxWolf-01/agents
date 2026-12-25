@@ -1,5 +1,4 @@
 #!/usr/bin/env -S uv run --script --quiet
-# tier: full-path (npx, wrangler dev, Chromium, the network)
 # /// script
 # requires-python = ">=3.12"
 # dependencies = ["playwright>=1.50", "tyro>=1.0.14"]

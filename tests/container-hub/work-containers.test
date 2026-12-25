@@ -1,5 +1,4 @@
 #!/usr/bin/env -S uv run --script --quiet
-# tier: fast
 # /// script
 # requires-python = ">=3.12"
 # dependencies = ["hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]  # and the hub's own, whose module this loads

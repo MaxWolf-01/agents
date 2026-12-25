@@ -3,7 +3,6 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro"]
 # ///
-# tier: fast
 """The quota spender's promises: the pace line and the drain's mode in each of its regions (P1, P3); what the
 hypervisor is told, and when; the week read from a reply's rate-limit headers, never guessed; the drain's tickets
 found by their filing commit's trailer and its burn split from max's against a hand-computed log (P4); and the

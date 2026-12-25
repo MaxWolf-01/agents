@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# tier: fast
 # Run `hosts backups` (mx/bin/hosts) on machines lists of its own. Run it directly; no framework.
 #
 # What a watchdog relies on: each backup is named under the host whose entry lists it; a backup two hosts run is

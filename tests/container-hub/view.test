@@ -1,5 +1,4 @@
 #!/usr/bin/env -S uv run --script --quiet
-# tier: full-path (Chromium, tmux, a live hub)
 # /// script
 # requires-python = ">=3.12"
 # dependencies = ["playwright", "tyro>=1.0.14"]
