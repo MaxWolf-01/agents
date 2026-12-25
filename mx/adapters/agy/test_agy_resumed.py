@@ -18,6 +18,7 @@ import base_harness
 
 ROOT = Path(__file__).resolve().parents[3]
 COMMAND = "job run resumed-check -- sh -c 'until [ -e go ]; do sleep 0.2; done'"
+NOTICE = "Job resumed-check ended with exit 0"
 
 pytestmark = [pytest.mark.full_path, pytest.mark.skipif(not shutil.which("agy"), reason="needs agy")]
 
@@ -26,12 +27,15 @@ class Model(BaseHTTPRequestHandler):
     """Runs COMMAND when the user says so, and answers anything else with a word
     (https://ai.google.dev/api/generate-content)."""
 
+    heard: list[str] = []  # what the user said last, at each call
+
     def do_GET(self) -> None:
         self.answer("application/json", {})
 
     def do_POST(self) -> None:
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         last = (asked.get("contents") or [{"parts": []}])[-1]["parts"]
+        self.heard.append(json.dumps(last))
         wants = "start the job" in json.dumps(last) and not any("functionResponse" in part for part in last)
         part = {"functionCall": {"name": "run_command", "args": {
             "CommandLine": COMMAND, "WaitMsBeforeAsync": 5000, "toolSummary": "Run it"}}} if wants else {"text": "noted"}
@@ -91,7 +95,7 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
                         "TMUX_TMPDIR": sockets,  # tmp_path is too long for a socket's path
                         "JOB_STATE_DIR": str(own_home / "jobs"), "PATH": f"{ROOT / 'mx/bin'}:{os.environ['PATH']}"}.items():
         monkeypatch.setenv(name, value)
-    yield (started := Sessions(work))
+    yield Sessions(work)
     subprocess.run(["tmux", "kill-server"], capture_output=True)
     model.shutdown()
     model.server_close()
@@ -113,5 +117,9 @@ def test_a_session_closed_as_its_job_ends_hears_of_it_once_resumed(sessions: Ses
     (sessions.cwd / "go").touch()
     subprocess.run(["job", "wait", "resumed-check", "--deadline", "30"], check=True, capture_output=True)
     sessions.start("--conversation", session)
-    sessions.until(lambda: "Job resumed-check ended with exit 0" in sessions.terminal.screen(sessions.pane), "end notice")
+    sessions.until(lambda: any(NOTICE in said for said in Model.heard), "end notice")
+    runner = next(line.removeprefix("pid=") for line in (job / "meta").read_text().splitlines() if line.startswith("pid="))
+    sessions.until(lambda: not Path("/proc", runner).exists(), "end of the job's runner")
+    sessions.until(lambda: sessions.terminal.holds_nothing(sessions.pane), "input box")
+    assert sessions.terminal.screen(sessions.pane).count(NOTICE) == 1
     assert not (job / "kept").exists()

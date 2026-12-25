@@ -11,6 +11,7 @@ A process that resumes the session has another address and another token, so wha
 import contextlib
 import os
 import subprocess
+import time
 from pathlib import Path
 
 from agy import agy_directory, home
@@ -35,15 +36,15 @@ def address() -> dict:
 
 
 def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, returns: bool = True) -> tuple[int, str]:
-    pid, why = address["pid"], ""
+    pid, why, by = address["pid"], "", time.monotonic() + deadline
     if pid and began(pid) == address["started"]:
         to, why = reached(address, open_in(pid))
         if to and not (why := refused(text, to, deadline)):
             return SENT, to
-    if not pid or why and not ends(pid):
+    if not pid or why and not (returns and ends(pid, by)):
         return NO_WAY, why or f"no agy process was found that runs session {address['session']}"
     terminal = Terminal(tmux)
-    return typed(terminal.quoted(text), lambda: place(address, tmux, returns), terminal, deadline)
+    return typed(terminal.quoted(text), lambda: place(address, tmux, returns), terminal, max(by - time.monotonic(), 0))
 
 
 def refused(text: str, to: str, deadline: float) -> str:

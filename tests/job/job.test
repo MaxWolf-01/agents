@@ -861,6 +861,7 @@ check "and goes into the pane the session is resumed in" \
 
 JOB_REMIND_AT=1 closed s-4 "$job" run jt-closed-reminded -- sh -c 'until [ -e "$0" ]; do sleep 0.1; done' "$scratch/heard-one" >/dev/null
 waiting "Job jt-closed-reminded is still running"
+check "a reminder waits for the closed session" 0 $?
 resume s-4
 for _ in $(seq 100); do [ -s "$back" ] && break; sleep 0.1; done
 touch "$scratch/heard-one"
@@ -871,8 +872,10 @@ Job jt-closed-reminded ended with exit 0 after … s|' "$(heard "$back" | sed 's
 
 JOB_REMIND_AT=1 closed s-5 "$job" run jt-closed-ended -- sh -c 'until [ -e "$0" ]; do sleep 0.1; done' "$scratch/reminder-waits" >/dev/null
 waiting "Job jt-closed-ended is still running"
+check "a reminder waits as its job runs on" 0 $?
 touch "$scratch/reminder-waits"
 waiting "Job jt-closed-ended ended"
+check "the end waits after it" 0 $?
 resume s-5
 told jt-closed-ended
 check "a reminder the session was not back for before the job ended goes with it, and the end alone arrives" \
@@ -880,6 +883,7 @@ check "a reminder the session was not back for before the job ended goes with it
 
 closed s-6 "$job" run jt-closed-replaced -- true >/dev/null
 waiting "Job jt-closed-replaced ended"
+check "the end of a run that will be replaced waits" 0 $?
 first=$(runner jt-closed-replaced)
 "$job" run jt-closed-replaced -- true >/dev/null
 timeout 10 tail --pid="$first" -f /dev/null

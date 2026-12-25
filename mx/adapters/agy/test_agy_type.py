@@ -7,10 +7,12 @@ import os
 import re
 import subprocess
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+import agy_send
 import base_harness
 import operation_type
 
@@ -65,7 +67,7 @@ class Pane:
 
     def display_message(self, args, given) -> str:
         if ";" not in args:
-            return {"#{pane_in_mode}": str(int(self.copy_mode)), "#{pane_pid}": str(os.getpid())}[args[-1]]
+            return {"#{pane_in_mode}": str(int(self.copy_mode)), "#{pane_pid}": str(os.getpid()), "#{pane_pipe}": "1"}[args[-1]]
         assert [a for a in args[3:] if a != "-e"] == ["#{cursor_flag} #{cursor_y}", ";", "capture-pane", "-p", "-t", "%7"]
         lines, cursor = self.drawn()
         screen = "\n".join(lines)
@@ -234,3 +236,14 @@ def test_a_tmux_that_refuses_is_said(pane: Pane, terminal: base_harness.Terminal
 def test_a_pane_is_idle_where_its_session_is(terminal: base_harness.Terminal, session: Callable[[str], None], state: str, idle: bool) -> None:
     session(state)
     assert (terminal.idle_in("%7"), terminal.idle_in("%8")) == (idle, False)
+
+
+def test_a_message_to_a_closed_session_goes_into_the_pane_it_is_resumed_in(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agy_send, "placed", lambda session: replace(session, pane="%7"))
+    [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
+    registry.mkdir(parents=True)
+    (registry / f"{os.getpid()}.json").write_text(json.dumps(
+        {"session": "s", "began": base_harness.began(os.getpid()), "state": "idle", "interactive": True, "changed": 1, "updated": 1}))
+    closed = {"pid": 2**22 + 1, "started": "1", "session": "s", "alone": True}  # past the highest pid Linux gives
+    assert agy_send.deliver("Job build ended.", closed, 0, pane) == (base_harness.SENT, "%7")
+    assert pane.sent == ["Job build ended."]

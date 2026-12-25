@@ -46,6 +46,8 @@ def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: fl
                 with terminal.typing:
                     if at.pane and at.takes and terminal.holds_nothing(at.pane):
                         failed = terminal.paste(at.pane, text)
+                        while signal.sigtimedwait(STOPS, 0):  # heard now, it would call a message unsent that has gone
+                            pass
                         return (failed.code if isinstance(failed, NotTaken) else NO_WAY if failed else SENT), failed or at.pane
             finally:
                 signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
@@ -54,15 +56,15 @@ def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: fl
                     NO_WAY, f"{at.why}; waited {deadline:.0f}s for it to come back")
 
 
-def ends(pid: int) -> bool:
-    """Whether the process has ended, or does within CLOSING seconds. One that runs on is no session that closes: it is
-    out of reach where it is."""
+def ends(pid: int, by: float) -> bool:
+    """Whether the process has ended, or does within CLOSING seconds and before the monotonic clock reads `by`. One that
+    runs on is no session that closes: it is out of reach where it is."""
     try:
         process = os.pidfd_open(pid)
     except ProcessLookupError:
         return True
     try:
-        return bool(select.select([process], [], [], CLOSING)[0])
+        return bool(select.select([process], [], [], max(min(CLOSING, by - time.monotonic()), 0))[0])
     finally:
         os.close(process)
 
@@ -72,7 +74,7 @@ IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x2, 0x8, 0x80, 0
 
 class Wake:
     """What ends a wait for a clear input box, or for a closed session: output in the session's pane, which tmux copies
-    to a FIFO here (`pipe-pane`), and a change in a registry directory, which the kernel tells of (inotify(7))."""
+    to a FIFO here (`pipe-pane`), the end of that pane, and a change in a registry directory, which the kernel tells of (inotify(7))."""
 
     def __init__(self, tmux: Tmux, deadline: float) -> None:
         self.tmux, self.ends = tmux, time.monotonic() + deadline
@@ -84,8 +86,6 @@ class Wake:
         self.fifo = self.dir / "output"
         os.mkfifo(self.fifo)
         self.output = os.open(self.fifo, os.O_RDONLY | os.O_NONBLOCK)
-        # Held open by this process too, so the FIFO never reads as ended once tmux's copy of the output goes.
-        self.holder = os.open(self.fifo, os.O_WRONLY)
         libc = ctypes.CDLL(None, use_errno=True)
         self.changes = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
         for directory in registries():
@@ -108,17 +108,26 @@ class Wake:
         """Whether there is reason to look again before the deadline."""
         if (seconds := self.ends - time.monotonic()) <= 0:
             return False
-        ready, _, _ = select.select([self.output, self.changes], [], [], min(seconds, BACKSTOP) if not self.piped else seconds)
+        heard = [self.changes, self.output] if self.piped else [self.changes]
+        ready, _, _ = select.select(heard, [], [], seconds if self.piped else min(seconds, BACKSTOP))
         if not ready:
             return not self.piped and seconds > BACKSTOP
         time.sleep(COALESCE)
-        for fd in (self.output, self.changes):
+        for fd in ready:
             try:
-                while True:
-                    os.read(fd, 65536)
+                while os.read(fd, 65536):
+                    pass
+                self.reopen()
             except BlockingIOError:
                 pass
         return True
+
+    def reopen(self) -> None:
+        """tmux's copy of the output has ended, as it does with the pane. A FIFO whose writer went reads as ended until it
+        is opened anew."""
+        os.close(self.output)
+        self.output = os.open(self.fifo, os.O_RDONLY | os.O_NONBLOCK)
+        self.piped = ""
 
     def unpipe(self) -> None:
         if self.piped:
@@ -127,7 +136,7 @@ class Wake:
 
     def __exit__(self, *_) -> None:
         self.unpipe()
-        for fd in (self.output, self.holder, self.changes):
+        for fd in (self.output, self.changes):
             os.close(fd)
         self.fifo.unlink(missing_ok=True)
         self.dir.rmdir()

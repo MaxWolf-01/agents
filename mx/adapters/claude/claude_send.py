@@ -3,6 +3,7 @@
 import json
 import os
 import socket
+import time
 from pathlib import Path
 
 from base_harness import LiveSession, Tmux, Unreachable, began, own_tmux
@@ -57,15 +58,15 @@ def address() -> dict:
 
 def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, returns: bool = True) -> tuple[int, str]:
     """Type the message into the session's pane, as its user would: the one it is resumed in, where it was closed."""
-    terminal = Terminal(tmux)
-    return typed(terminal.quoted(text), lambda: place(terminal, address, returns), terminal, deadline)
+    terminal, by = Terminal(tmux), time.monotonic() + deadline
+    return typed(terminal.quoted(text), lambda: place(terminal, address, returns, by), terminal, deadline)
 
 
-def place(terminal: Terminal, address: dict, returns: bool) -> Place:
+def place(terminal: Terminal, address: dict, returns: bool, by: float) -> Place:
     """An entry has no status while Claude Code starts, when it loses the Enter of a prompt pasted into it."""
     pane, entry, why = terminal.find(**address)
     pid, known = address["pid"], bool(address["pid"] and address["session"])
-    closed = returns and known and (not runs(pid, address["started"]) or not pane and ends(pid))
+    closed = returns and known and (not runs(pid, address["started"]) or not pane and ends(pid, by))
     if pane and str(entry.get("entrypoint", "")).startswith("sdk"):
         pane, why = "", f"the session in tmux pane {pane} runs without a terminal to type into"
-    return Place(pane, why, closed, takes=not entry or entry.get("status") not in (None, "waiting"))
+    return Place(pane, why, closed and not pane, takes=not entry or entry.get("status") not in (None, "waiting"))

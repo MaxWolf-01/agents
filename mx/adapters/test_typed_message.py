@@ -1,6 +1,7 @@
 """When a message typed into a session's pane goes, what it waits for, and what is said where it does not go. The session,
 its terminal and what ends each wait are stand-ins. Run: make test, or pytest on this file."""
 
+import math
 import os
 import signal
 from contextlib import nullcontext
@@ -37,11 +38,9 @@ class Terminal:
 
 
 @pytest.fixture
-def listened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The pane listened to at each look."""
-    panes: list[str] = []
-    monkeypatch.setattr(typed_message.Wake, "listen", lambda self, pane: panes.append(pane))
-    return panes
+def unheard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No pane's output is listened to."""
+    monkeypatch.setattr(typed_message.Wake, "listen", lambda self, pane: None)
 
 
 # Each is where the session is at each look, one more as each wait ends, until the deadline ends the last; and how the message went.
@@ -58,30 +57,35 @@ WENT = {
 
 @pytest.mark.parametrize("places, went", WENT.values(), ids=WENT)
 def test_a_message_goes_once_the_session_is_in_a_pane_and_nothing_is_in_its_way(
-        own_home: Path, monkeypatch: pytest.MonkeyPatch, listened: list[str], places: list[Place], went: tuple[int, str]) -> None:
+        own_home: Path, monkeypatch: pytest.MonkeyPatch, unheard: None, places: list[Place], went: tuple[int, str]) -> None:
     left, terminal = iter(places), Terminal({"%1"})
     waits = iter([True] * (len(places) - 1))
     monkeypatch.setattr(typed_message.Wake, "wait", lambda self: next(waits, False))
     assert typed("Job build ended.", lambda: next(left), terminal, 40) == went
     assert terminal.sent == ([(went[1], "Job build ended.")] if went[0] == SENT else [])
     assert list(left) == [], "it looked again after each wait"
-    assert listened == [place.pane for place in places if place.pane or place.closed]
 
 
 @pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP])
-def test_a_stop_waits_until_the_message_is_sent(own_home: Path, listened: list[str], stop: signal.Signals) -> None:
-    """Half typed, it would wait for the user's next Enter."""
-    terminal, seen = Terminal(set()), []
-    terminal.during = lambda: os.kill(os.getpid(), stop)
-    before = signal.signal(stop, lambda *_: seen.append(list(terminal.sent)))
+def test_a_stop_amid_the_paste_neither_cuts_it_nor_calls_it_unsent(own_home: Path, unheard: None, stop: signal.Signals) -> None:
+    """Half typed, it would wait for the user's next Enter; called unsent, it would be kept as well."""
+    def stopped(*_: object) -> None:
+        raise SystemExit("stopped")
+
+    terminal = Terminal(set())
+    terminal.during = lambda: signal.raise_signal(stop)
+    before = signal.signal(stop, stopped)
     try:
         assert typed("Job build ended.", lambda: Place("%7"), terminal, 0) == (SENT, "%7")
+        assert terminal.sent == [("%7", "Job build ended.")]
+        with pytest.raises(SystemExit):
+            signal.raise_signal(stop)  # one that comes later is heard
     finally:
         signal.signal(stop, before)
-    assert seen == [[("%7", "Job build ended.")]]
 
 
 def test_a_process_that_runs_on_is_no_session_that_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not ends(os.getpid(), by=0)
+    assert ends(2**22 + 1, by=0)  # past the highest pid Linux gives
     monkeypatch.setattr(typed_message, "CLOSING", 0)
-    assert not ends(os.getpid())
-    assert ends(2**22 + 1)  # past the highest pid Linux gives
+    assert not ends(os.getpid(), by=math.inf)

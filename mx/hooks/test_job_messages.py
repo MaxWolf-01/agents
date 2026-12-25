@@ -76,8 +76,10 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_resumed_in_ano
         s.ended("resumed-check")
         s.until(lambda: notice_in(s.lines(), "resumed-check") is not None, 120, "end notice in the resumed pane", "resumed-check")
 
-        s.turn("Run `job run closed-check -- sleep 20` with Bash, then reply with one word, and stop.")
+        s.turn("Run `job run closed-check -- sh -c 'until [ -e closed ]; do sleep 1; done'` with Bash, then reply with "
+               "one word, and stop.")
         s.tmux("kill-pane", "-t", s.pane)
+        (tmp_path / "closed").touch()
         s.ended("closed-check")
         assert notice_in(s.lines(), "closed-check") is None, "the job ended while its session was closed"
         time.sleep(5)  # an absence: a message with no session to wait for is kept at once

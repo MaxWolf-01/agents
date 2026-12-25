@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,7 @@ class Pane:
         self.reading = 0  # screens an image is still being read for
         self.buffer, self.pid = "", os.getpid()
         self.typed: list[str] = []  # what the user makes of the box next, each once the one before was looked at
+        self.dies = False  # once its output is listened to
         self.fifo, self.piped = "", False
 
     def __call__(self, command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
@@ -57,6 +59,9 @@ class Pane:
             self.box = self.typed.pop(0)
             with open(self.fifo, "w") as output:  # the pane's output, as tmux copies it to who listens
                 output.write("drawn")
+        if self.piped and self.dies:
+            open(self.fifo, "w").close()  # tmux ends the command it copies the output to
+            self.pid = 1
         reading, self.reading = self.reading, max(self.reading - 1, 0)
         return f"❯ /model\n\n{RULE}\n❯ {held}\n{RULE}\n{claude_type.PASTING if reading else FOOTER}"
 
@@ -92,7 +97,6 @@ def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
     monkeypatch.setattr(claude_type, "SETTLED", 0.06)
     monkeypatch.setattr(typed_message, "COALESCE", 0)
-    monkeypatch.setattr(typed_message, "CLOSING", 0)
     monkeypatch.setattr(operation_type, "LOCK", own_home / "lock")
     register(own_home)
     return Pane()
@@ -177,6 +181,24 @@ def test_a_message_goes_into_the_pane_a_closed_session_is_resumed_in(pane: Pane,
     assert pane.sent == ["Job build ended."]
 
 
+def test_a_registry_made_after_the_wait_began_is_seen(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kernel tells of no directory that was not there to be watched."""
+    monkeypatch.setattr(typed_message, "BACKSTOP", 0.05)
+    (tmp_path / ".claude").rename(tmp_path / "none")
+    resumed = threading.Timer(0.2, register, [tmp_path])
+    resumed.start()
+    assert send(pane, deadline=20, **CLOSED, pane="") == (SENT, "%7")
+    resumed.join()
+
+
+def test_a_pane_that_dies_over_a_draft_ends_the_wait_for_its_box(pane: Pane) -> None:
+    """No registry entry need change with it: a killed process leaves its own."""
+    pane.box, pane.dies = "half typed", True
+    to = {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": SESSION, "pane": "%7"}
+    code, said = claude_send.deliver("Job build ended.", to, typed_message.BACKSTOP - 2, pane, returns=False)
+    assert code == NO_WAY and "no tmux pane holds" in said
+
+
 def test_a_session_that_is_starting_takes_no_message_yet(pane: Pane, tmp_path: Path) -> None:
     """Claude Code lost the Enter of a prompt pasted into it then (2.1.316)."""
     register(tmp_path, status=None)
@@ -184,14 +206,19 @@ def test_a_session_that_is_starting_takes_no_message_yet(pane: Pane, tmp_path: P
 
 
 def test_only_a_session_known_to_have_closed_is_waited_for(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    waited = lambda **address: "come back" in send(pane, **address)[1]
+
+    def waited(**address: object) -> bool:
+        code, why = send(pane, **address)
+        assert code == NO_WAY
+        return "come back" in why
+
     register(tmp_path, sessionId="another")
     assert waited(**CLOSED)
     assert not waited(**CLOSED, session=""), "there is nothing to know it by"
     assert not waited(pid=0, started=None), "its process was never known, so it may run"
     pane.pid = 1
     assert not waited(), "it runs, in no pane"
-    monkeypatch.setattr(claude_send, "ends", lambda pid: pid == os.getpid())
+    monkeypatch.setattr(claude_send, "ends", lambda pid, by: pid == os.getpid() and by <= time.monotonic())
     assert waited(), "its pane closed, and its process was on its way out"
 
 
@@ -294,7 +321,7 @@ def test_the_address_a_command_of_the_session_prints_finds_it(tmp_path: Path) ->
     (tmp_path / "tmux").chmod(0o755)
     message = Path(__file__).resolve().parents[2] / "bin" / "session-message"
     env = os.environ | {"CLAUDE_CONFIG_DIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_PID": str(os.getpid()), "TMUX_PANE": "%7",
-                        "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+                        "PATH": f"{tmp_path}:{os.environ['PATH']}", "CLAUDE_CODE_SESSION_ATTENDED": "1", "MX_SPAWNED": ""}
     run = lambda *args: subprocess.run([message, *args], capture_output=True, text=True, env=env)
     session, printed = run("address").stdout.splitlines()
     address = json.loads(printed)

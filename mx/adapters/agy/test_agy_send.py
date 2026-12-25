@@ -6,6 +6,7 @@ this file."""
 import json
 import os
 import subprocess
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -15,7 +16,6 @@ import pytest
 import base_harness
 import agy_send
 import forked
-import typed_message
 from base_harness import NO_WAY
 from typed_message import Place
 
@@ -106,10 +106,10 @@ GONE = f"agy process {2**22 + 1} has ended, and no tmux pane holds session {FIRS
 
 def test_a_session_whose_process_was_closing_is_waited_for_too(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """agy lets go of the conversation before its process ends."""
-    monkeypatch.setattr(agy_send, "ends", lambda pid: pid == os.getpid())
+    monkeypatch.setattr(agy_send, "ends", lambda pid, by: pid == os.getpid() and by <= time.monotonic())
     closing = CLOSED | {"pid": os.getpid(), "started": base_harness.began(os.getpid())}
     assert agy_send.deliver("Job build ended.", closing, 0, pane_of(1))[1].endswith("waited 0s for it to come back")
-    monkeypatch.setattr(agy_send, "ends", lambda pid: False)
+    monkeypatch.setattr(agy_send, "ends", lambda pid, by: False)
     assert agy_send.deliver("Job build ended.", closing, 0, pane_of(1)) == (
         NO_WAY, f"agy process {os.getpid()} no longer has session {FIRST} open, and has 0 others")
 
@@ -150,7 +150,7 @@ def test_a_closed_session_is_the_running_one_with_its_id(running: Callable[..., 
 
 
 @pytest.mark.parametrize("address", [CLOSED, CLOSED | {"pid": os.getpid()}], ids=["ended", "its pid given to another process"])
-def test_a_message_to_a_closed_session_is_typed_not_sent_to_the_process(own_home: Path, address: dict) -> None:
+def test_a_closed_session_is_waited_for_whatever_runs_under_its_pid(own_home: Path, address: dict) -> None:
     assert agy_send.deliver("Job build ended.", address, 0, pane_of(1)) == (
         NO_WAY, GONE.replace(str(CLOSED["pid"]), str(address["pid"])) + "; waited 0s for it to come back")
 
@@ -165,18 +165,17 @@ def holding(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     presence = own_home / ".gemini" / "antigravity-cli" / "presence"
     presence.mkdir(parents=True)
     monkeypatch.setenv("ANTIGRAVITY_AGENTAPI_EXE", str(own_home / "agy-exe"))
-    monkeypatch.setattr(typed_message, "CLOSING", 0)
     with (presence / f"{FIRST}.lock").open("w"):
         yield json.dumps({"base": "agy", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": FIRST, "alone": True})
 
 
 @pytest.mark.starts_process
 def test_what_agy_refuses_is_said(own_home: Path, holding: str) -> None:
-    code, why = base_harness.deliver("Job build ended.", holding, 5)
+    code, why = base_harness.deliver("Job build ended.", holding, 0)
     assert code == 3 and why.startswith("agentapi: ") and str(own_home / "agy-exe") in why
     (own_home / "agy-exe").write_text("#!/bin/sh\necho '{\"error\":' '\"connection refused\"}'; exit 1\n")
     (own_home / "agy-exe").chmod(0o755)
-    assert base_harness.deliver("Job build ended.", holding, 5) == (3, 'agentapi: {"error": "connection refused"}')
+    assert base_harness.deliver("Job build ended.", holding, 0) == (3, 'agentapi: {"error": "connection refused"}')
 
 
 def test_a_command_with_no_agy_above_it_has_a_session_no_message_reaches(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
