@@ -10,7 +10,7 @@
 # setup-token in his secrets, each start writes it there and keeps the file's other providers; while it has none, pi
 # keeps whatever the file holds.
 #
-# A profile pi-optchat kept until now is copied to `<profile>.before-memtree` beside it before its first start here.
+# A profile only pi-optchat has written is copied to `<profile>.before-memtree` beside it before the start.
 # `hv explore N [direction] [options]` runs explore steps in the TUI, starting it when it does not run (`hv explore --help`).
 # `hv tell [--ping] <message>` leaves the hypervisor a message; orchestrators run it to report back (`hv tell --help`). A ping
 # reaches it only while it runs, so `hv tell --ping` starts it, in its window, when it does not run, and takes nobody there.
@@ -29,26 +29,6 @@ token_file=$HOME/.dotfiles/secrets/creds/env/claude-personal.env
 running() { tmux has-session -t =hypervisor:=hv 2>/dev/null; }
 
 detached=
-if [[ ${1:-} =~ ^(-h|--help)$ ]]; then
-	cat <<-'EOF'
-	hv: start the hypervisor (pi's TUI with its extension) in the tmux window `hv` of the session `hypervisor`,
-	or attach to it where it runs.
-
-	Usage:
-	  hv                                     start the hypervisor or attach to it
-	  hv explore N [direction] [options]     run N explore steps in the TUI, starting it when it does not run
-	  hv tell [--ping] <message>             leave the hypervisor a message; --ping starts it when it does not run
-	  hv fetch                               bring Jarvis's messages to the hypervisor into its inbox
-	  hv mail                                print what the hypervisor and Jarvis sent each other, as one timeline
-
-	Each subcommand takes --help.
-
-	Environment:
-	  HV_STORE    where everything lives (default ~/.local/share/hypervisor)
-	  HV_PROFILE  the profile that is the hypervisor's memory (default hv)
-	EOF
-	exit 0
-fi
 if [[ ${1:-} == tell ]]; then
 	shift
 	HV_STORE=$store node "$extension/src/hv-tell.ts" "$@" || exit

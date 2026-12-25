@@ -18,7 +18,7 @@ import { usageLog } from "./usage.ts";
 
 export interface Remembering {
 	/** Saves what max typed before pi takes it, `queued` where a turn runs. Says why where it could not, and the hypervisor must not see the message. */
-	typed(text: string, queued: boolean): string | undefined;
+	typed(text: string, images: ImageContent[], queued: boolean): Promise<string | undefined>;
 	/** `zoom` and `date`, by which the hypervisor reads its memory. */
 	tools: ToolDefinition[];
 	/** Saves a report and starts a turn on it, or hands it to the turn that runs. `false` where it was not saved. */
@@ -38,8 +38,10 @@ interface Open {
 	inputs: ReturnType<typeof pending>;
 	reports: ReturnType<typeof pending>;
 	log: ReturnType<typeof usageLog>;
-	/** What a start found unanswered, and the message it went out again in. */
-	again?: { text: string; items: (Pending & { kind: Kind; receipt: string })[] };
+	/** What the start found unanswered. */
+	unanswered: (Pending & { kind: Kind; receipt: string })[];
+	/** The message it went out again in. */
+	again?: string;
 	/** The run's messages, and the ids of those logged before its view was taken. */
 	run: Message[];
 	carried: number[];
@@ -54,11 +56,13 @@ interface Open {
 }
 
 const reportReceipt = ({ id }: Pending) => `report:id:${id}`;
+/** Whether `content` is the message `text`, under which pi puts notes on the images it resized or left out. */
+const typedIn = (content: Parameters<typeof textOf>[0], text: string) => textOf(content) === text || textOf(content).startsWith(`${text}\n\n[Image`);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * Keeps the hypervisor's memory in the directory `dir`, in the files memtree and pi-optchat share.
- * `opening` gives the lines a turn opens with, and `status` what the harness has to add to one.
+ * `opening` gives the lines a turn opens with, which it then shows, and `status` what the harness has to add to one.
  */
 export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: string; opening: () => string; status: () => string | undefined }): Remembering {
 	let open: Open | undefined;
@@ -80,6 +84,10 @@ export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: s
 			const log = usageLog(path.join(dir, "usage.jsonl"), ctx.sessionManager.getSessionId());
 			const inputs = pending(path.join(dir, "pending-inputs.json"));
 			const reports = pending(path.join(dir, "pending-reports.json"));
+			const unanswered = [
+				...inputs.unread().map((item) => ({ ...item, kind: "user" as const, receipt: item.id })),
+				...reports.unread().map((item) => ({ ...item, kind: "work" as const, receipt: reportReceipt(item) })),
+			].sort((a, b) => a.date.localeCompare(b.date));
 			const shown = () => {
 				const { messages, done, total, failing, error } = memory.status;
 				const lines = done < total ? `, ${done} of ${total} lines written` : "";
@@ -100,7 +108,7 @@ export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: s
 			});
 			shown();
 			const opened: Open = {
-				memory, inputs, reports, log, run: [], carried: [], refs: new Map(), previous: [], killed: false,
+				memory, inputs, reports, log, unanswered, run: [], carried: [], refs: new Map(), previous: [], killed: false,
 				async close() {
 					for (const signal of KILLS) process.off(signal, kill);
 					await memory.close();
@@ -120,14 +128,11 @@ export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: s
 
 	/** Sends what the last process left unanswered, as one message. */
 	const sendAgain = (o: Open) => {
-		const items = [
-			...o.inputs.unread().map((item) => ({ ...item, kind: "user" as const, receipt: item.id })),
-			...o.reports.unread().map((item) => ({ ...item, kind: "work" as const, receipt: reportReceipt(item) })),
-		].sort((a, b) => a.date.localeCompare(b.date));
-		if (!items.length) return;
+		if (!o.unanswered.length) return;
 		const note = "You stopped before you had answered what follows. Your view shows what you had done about it by then.";
-		o.again = { items, text: [opening(), note, ...items.map((item) => item.text)].join("\n\n") };
-		pi.sendUserMessage(o.again.text, { deliverAs: "followUp" });
+		o.again = [opening(), note, ...o.unanswered.map(({ text }) => text)].join("\n\n");
+		const images = o.unanswered.flatMap((item) => o.memory.images((item.images ?? []).join("\n")));
+		pi.sendUserMessage([{ type: "text", text: o.again }, ...images], { deliverAs: "followUp" });
 	};
 
 	/** Logs a message, one that a start sent again only where the log lacks it, and returns the ids of what it says. */
@@ -139,6 +144,11 @@ export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: s
 
 	/** Logs what `from`, a message pi finished, says. */
 	const logged = async (o: Open, from: Parameters<typeof said>[0]): Promise<number[]> => {
+		if (from.role === "user" && o.again !== undefined && typedIn(from.content, o.again)) {
+			const { unanswered } = o;
+			for (const { id } of unanswered) (o.inputs.take((item) => item.id === id), o.reports.take((item) => item.id === id));
+			return unanswered.flatMap(({ kind, text, images = [], date, receipt }) => remember(o, [{ kind, text: [text, ...images].join("\n") }], date, receipt));
+		}
 		const date = new Date("timestamp" in from ? from.timestamp : Date.now()).toISOString();
 		// A page of zoom names the images that come with it, which memory keeps already.
 		if ((from.role === "user" || from.role === "toolResult") && typeof from.content !== "string" && !(from.role === "toolResult" && from.toolName === "zoom"))
@@ -150,14 +160,7 @@ export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: s
 			return remember(o, lines, date, report && reportReceipt(report));
 		}
 		if (from.role !== "user") return remember(o, lines, date);
-		const text = textOf(from.content);
-		if (o.again?.text === text) {
-			const { items } = o.again;
-			for (const { id } of items) (o.inputs.take((item) => item.id === id), o.reports.take((item) => item.id === id));
-			return items.flatMap(({ kind, text, date, receipt }) => remember(o, [{ kind, text }], date, receipt));
-		}
-		// pi puts notes on an image it resized or left out under the message.
-		const input = o.inputs.take((item) => text === item.text || text.startsWith(`${item.text}\n\n[Image`));
+		const input = o.inputs.take((item) => typedIn(from.content, item.text));
 		return remember(o, lines, date, input?.id);
 	};
 
@@ -247,11 +250,14 @@ export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: s
 	});
 	return {
 		tools: memoryTools(() => held().memory),
-		typed(text, queued) {
-			if (!open) return closed;
-			if (open.fault) return open.fault;
+		async typed(text, images, queued) {
+			const o = open;
+			if (!o) return closed;
+			if (o.fault) return o.fault;
 			try {
-				open.inputs.add(text, queued);
+				const refs: string[] = [];
+				for (const image of images) refs.push(await o.memory.keep(image));
+				o.inputs.add(text, queued, refs);
 				return undefined;
 			} catch (error) {
 				return `The message could not be saved: ${message(error)}`;

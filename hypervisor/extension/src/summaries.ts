@@ -19,7 +19,6 @@ export function summaries(ctx: ExtensionContext, tools: () => Tool[], log: Usage
 			model,
 			{ systemPrompt: ask.system, messages: ask.messages.map((message) => piMessage(message, model)), tools: tools() },
 			{
-				sessionId: "hypervisor-summaries",
 				signal,
 				...(effort === "off" ? {} : { reasoning: effort }),
 				onPayload: (payload) => (model.api === "anthropic-messages" ? cachePayload(payload, { end: false }) : payload),

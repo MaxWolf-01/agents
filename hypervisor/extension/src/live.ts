@@ -37,26 +37,30 @@ export function live(config: SessionConfig & { profile?: string; jarvis?: Jarvis
 		const work = background(messages);
 		const tools = [...sessionTools(config, work), inboxTool(messages), jarvisTool(config.jarvis ?? jarvisFromEnvironment()), ...queueTools(hub, config.store, clock), waitTool(work), ...exploreTools(config)];
 		const time = turns(config.store, clock, (error) => void append(config.store, "time.jsonl", { at: new Date(clock()).toISOString(), error: String(error) }).catch(() => {}));
-		const memory = remembering(pi, { dir: profile, opening: time.opening, status: messages.statusLine });
+		const memory = remembering(pi, { dir: profile, opening: () => open(), status: messages.statusLine });
 		tools.push(...memory.tools);
 		for (const tool of tools) pi.registerTool(tool);
 		/** The openings max's messages went out with, so one pi hands back to the editor and he sends again gets only a new one. */
 		const opened = new Set<string>();
-		const open = () => {
-			const opening = time.opening();
+		const showed = (opening: string) => {
 			time.shown();
 			opened.add(opening);
 			return opening;
 		};
+		const open = () => showed(time.opening());
 		pi.on("input", async (event, ctx) => {
 			// What another extension sends, a ping or a report among them, is not max's.
 			if (event.source === "extension" || !event.text.trim()) return { action: "continue" };
 			const given = [...opened].find((opening) => event.text.startsWith(`${opening}\n\n`));
 			const text = given === undefined ? event.text : event.text.slice(given.length + 2);
 			const saved = await save(config.home, text);
-			const typed = `${open()}\n\n${saved}`;
-			const refused = memory.typed(typed, event.streamingBehavior !== undefined);
-			if (refused === undefined) return { action: "transform", text: typed };
+			const opening = time.opening();
+			const typed = `${opening}\n\n${saved}`;
+			const refused = await memory.typed(typed, event.images ?? [], event.streamingBehavior !== undefined);
+			if (refused === undefined) {
+				showed(opening);
+				return { action: "transform", text: typed };
+			}
 			ctx.ui.notify(refused, "error");
 			ctx.ui.setEditorText(event.text);
 			return { action: "handled" };

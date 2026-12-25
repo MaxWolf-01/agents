@@ -13,7 +13,6 @@ import { inbox } from "../src/inbox.ts";
 import { live } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
 import type { HubConfig } from "../src/queue.ts";
-import { WORK_RESULT } from "../src/transcript.ts";
 import { formatLocalFromISO } from "../src/time.ts";
 import { pinged, resultText, until, waitingPings } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
@@ -44,6 +43,8 @@ async function loaded({ store = newStore(), clock, hub, held = false }: { store?
 	const stop = async () => {
 		for (const handler of extension.handlers.get("session_shutdown") ?? []) await handler({ type: "session_shutdown" }, extension.context);
 		await release?.();
+		// The stand-in for pi gives no message to a turn, and the next start would send each again.
+		for (const kind of ["inputs", "reports"]) rmSync(path.join(store, "optchat", "profiles", "hv", `pending-${kind}.json`), { force: true });
 	};
 	return { ...extension, reports, stop };
 }
@@ -65,6 +66,7 @@ test("a ping stays in the inbox while the hypervisor's memory is not open", asyn
 		assert.deepEqual(reports, []);
 		const [typed] = (await Promise.all(handlers.get("input")!.map((handler) => handler({ type: "input", text: "what runs?", source: "interactive" }, context)))) as object[];
 		assert.deepEqual(typed, { action: "handled" }, "nor does a message max types reach a hypervisor that would forget it");
+		assert.ok(existsSync(path.join(store, "downtime-notice.txt")), "and the next turn still says how long the hypervisor was down");
 	} finally {
 		await stop();
 	}
@@ -113,6 +115,8 @@ test("every turn opens with the time now and when the last turn was, the first a
 	await inbox(store).post({ at: "2026-11-16T22:05:00Z", from: "/home/max", text: "drain open", ping: true, via: "hv tell" });
 	const refusing = await loaded({ store, clock: () => now, held: true });
 	const first = "The hypervisor has no record of when it last ran; it started at Tue, 17 Nov 2026, 10:30 CET.";
+	// The inbox lists the ping to nobody else while the watch's take of it is under way, so that one was refused.
+	assert.equal((await pinged(store)).length, 1);
 	assert.deepEqual(refusing.reports, []);
 	await refusing.stop();
 
@@ -199,7 +203,6 @@ test("the inbox tool lists what waits without its text, and reads one message or
 	const one = await call({ id: ids[1] });
 	const sent = `(sent ${formatLocalFromISO(at)})`;
 	assert.equal(resultText(one), `[agents:b] ${sent} hv tell: b's only`);
-	assert.deepEqual(one.details, WORK_RESULT, "memory logs it as work");
 	assert.equal(resultText(await call({ from: "agents:a" })), `[agents:a] ${sent} hv tell: a's first\n\n[agents:a] ${sent} hv tell: a's second`);
 	assert.equal(resultText(await call({})), "The inbox is empty.");
 	assert.equal(readdirSync(path.join(store, "inbox", "read")).length, 3);

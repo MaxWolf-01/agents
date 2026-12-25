@@ -6,6 +6,8 @@ export interface Pending {
 	id: string;
 	text: string;
 	date: string;
+	/** Memory's refs to the images it came with. */
+	images?: string[];
 }
 
 /**
@@ -24,8 +26,8 @@ export function pending(file: string) {
 	};
 	return {
 		/** On disk once it returns. */
-		add(text: string, inQueue: boolean): Pending {
-			const item = { id: randomUUID(), text, date: new Date().toISOString() };
+		add(text: string, inQueue: boolean, images: string[] = []): Pending {
+			const item = { id: randomUUID(), text, date: new Date().toISOString(), ...(images.length ? { images } : {}) };
 			save([...items, item]);
 			if (inQueue) queued.add(item.id);
 			return item;
@@ -59,9 +61,9 @@ function read(file: string): Pending[] {
 	}
 	const saved = JSON.parse(text) as (string | Partial<Pending>)[];
 	return saved.map((item) => {
-		const { id = randomUUID(), text, date = new Date().toISOString() } = typeof item === "string" ? { text: item } : item;
+		const { id = randomUUID(), text, date = new Date().toISOString(), images } = typeof item === "string" ? { text: item } : item;
 		if (typeof text !== "string") throw new Error(`${file} holds a message without its text.`);
-		return { id, text, date };
+		return { id, text, date, ...(images ? { images } : {}) };
 	});
 }
 

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -17,6 +17,8 @@ import { isSummary, type Reply, type Request, standInAnthropic, standInModels, t
 
 const PI = path.resolve(import.meta.dirname, "../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 const LIVE = path.resolve(import.meta.dirname, "../src/live.ts");
+/** A memory pi-optchat 0.16.1 wrote, of made-up chat: every kind of message, one image, and lines its summaries wrote. */
+const FIXTURE = path.resolve(import.meta.dirname, "fixtures/pi-optchat-memory");
 const GOLDEN = path.resolve(import.meta.dirname, "golden/turn.txt");
 /** A 1x1 PNG. */
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -31,7 +33,7 @@ interface Entry {
 type Event = { type: string; method?: string; message?: string; notifyType?: string };
 
 /** A hypervisor of the test's own, whose turns `answer` answers and whose summaries `line` does. */
-async function hypervisor(t: TestContext, answer: (request: Request, n: number) => Reply, line: () => Reply = () => ({ text: "a line of memory" })) {
+async function hypervisor(t: TestContext, answer: (request: Request, n: number) => Reply) {
 	const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-memory-")));
 	const [home, store, agent] = ["home", "store", "agent"].map((name) => path.join(dir, name));
 	const memory = path.join(store, "optchat", "profiles", "hv");
@@ -39,7 +41,7 @@ async function hypervisor(t: TestContext, answer: (request: Request, n: number) 
 	const turns: Request[] = [];
 	const summaries: Request[] = [];
 	const anthropic = await standInAnthropic((request) => {
-		if (isSummary(request)) return summaries.push(request), line();
+		if (isSummary(request)) return summaries.push(request), { text: "a line of memory" };
 		return answer(request, turns.push(request));
 	});
 	standInModels(agent, anthropic.url);
@@ -65,6 +67,7 @@ async function hypervisor(t: TestContext, answer: (request: Request, n: number) 
 		const send = (command: object) => child.stdin.write(`${JSON.stringify(command)}\n`);
 		return {
 			events,
+			send,
 			type: (message: string, extra: object = {}) => send({ type: "prompt", message, ...extra }),
 			settled: async (count: number) => assert.ok(await until(() => events.filter(({ type }) => type === "agent_settled").length >= count, 20_000), `${count} turns never settled: ${JSON.stringify(events.filter(({ method }) => method === "notify"))}`),
 			end: () => (child.stdin.end(), closed),
@@ -72,7 +75,7 @@ async function hypervisor(t: TestContext, answer: (request: Request, n: number) 
 		};
 	};
 	const lines = <T>(sub: string) => readdirSync(path.join(memory, sub)).sort().flatMap((name) => readFileSync(path.join(memory, sub, name), "utf8").trim().split("\n").map((text) => JSON.parse(text) as T));
-	return { store, memory, turns, summaries, start, log: () => lines<Entry>("main"), usage: () => readFileSync(path.join(memory, "usage.jsonl"), "utf8").trim().split("\n").map((text) => JSON.parse(text)) };
+	return { store, memory, turns, summaries, start, log: () => lines<Entry>("main"), pending: (kind: string) => (existsSync(path.join(memory, `pending-${kind}.json`)) ? readFileSync(path.join(memory, `pending-${kind}.json`), "utf8") : ""), usage: () => readFileSync(path.join(memory, "usage.jsonl"), "utf8").trim().split("\n").map((text) => JSON.parse(text)) };
 }
 
 /** What a request says, without the view. */
@@ -108,6 +111,7 @@ test("a turn sends the view, the exchange before it, the new message and what wa
 	const sent = unmarked(first.messages).slice(0, -1);
 	assert.deepEqual(unmarked(second.messages).slice(0, sent.length), sent);
 	assert.match(words(second), /what runs\?/, "zoom opens the first message");
+	assert.match(JSON.stringify(second.messages.at(-1)), /"cache_control":\{"type":"ephemeral","ttl":"1h"\}/, "the next request reads this one's tool result from the cache");
 });
 
 test("what is said is logged in order with its kind and committed, and every call's cost is logged", async (t) => {
@@ -142,8 +146,8 @@ test("P2: a message max typed is saved before the model answers it, and one a cr
 	assert.ok(await until(() => hv.turns.length === 1, 20_000));
 	assert.match(hv.log()[0].text, /what runs\?/, "on disk while the model is still answering");
 	// This one waits in pi's queue behind the turn, where memory does not log it yet.
-	first.type("and what waits?", { streamingBehavior: "steer" });
-	assert.ok(await until(() => readFileSync(path.join(hv.memory, "pending-inputs.json"), "utf8").includes("and what waits?")));
+	first.type("and what waits?", { streamingBehavior: "steer", images: [{ type: "image", data: PIXEL, mimeType: "image/png" }] });
+	assert.ok(await until(() => hv.pending("inputs").includes("and what waits?")));
 	await first.kill("SIGKILL");
 
 	const second = hv.start();
@@ -155,13 +159,33 @@ test("P2: a message max typed is saved before the model answers it, and one a cr
 	await third.settled(1);
 	assert.match(words(hv.turns[2]), /what runs\?[^]*and what waits\?/);
 	assert.deepEqual(hv.log().filter(({ kind }) => kind === "user").map(({ text }) => /what (runs|waits)\?/.exec(text)?.[1]), ["runs", "waits"]);
+	assert.match(hv.log().findLast(({ kind }) => kind === "user")!.text, /what waits\?[^]*\[image [0-9a-f]{16}\]$/, "with the image that came with it");
+	third.type("go on");
+	await third.settled(2);
+	assert.doesNotMatch(words(hv.turns[3]).split("made-up answer 3").at(-1)!, /was not running/, "the answer to them has said so");
 	await third.end();
 
 	const fourth = hv.start();
 	fourth.type("thanks");
 	await fourth.settled(1);
 	await fourth.end();
-	assert.equal(hv.turns.length, 4, "what was answered is not answered again");
+	assert.equal(hv.turns.length, 5, "what was answered is not answered again");
+});
+
+test("a message max types, or a ping that arrives, as the hypervisor starts is sent once, and one Escape hands back to the editor is not answered by the next start", async (t) => {
+	const hv = await hypervisor(t, (_, n) => ({ text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
+	await inbox(hv.store).post({ at: new Date().toISOString(), from: "agents:board-fix", text: "the migration needs max", ping: true });
+	const first = hv.start();
+	assert.ok(await until(() => hv.turns.length === 1, 20_000));
+	assert.doesNotMatch(words(hv.turns[0]), /You stopped before/);
+	first.type("never mind this one", { streamingBehavior: "steer" });
+	assert.ok(await until(() => hv.pending("inputs").includes("never mind")));
+	first.send({ type: "clear_queue" });
+	first.send({ type: "abort" });
+	await first.settled(1);
+	await first.end();
+	assert.equal(hv.turns.length, 1);
+	for (const kind of ["inputs", "reports"]) assert.equal(hv.pending(kind), "[]");
 });
 
 test("a ping the hypervisor had not answered when it crashed is answered after the next start, and is in memory once, as work", async (t) => {
@@ -217,12 +241,32 @@ test("a report Escape cleared from pi's queue before a turn read it is sent agai
 		assert.equal(sent.length, 2, "one a turn read is done with");
 		chmodSync(dir, 0o500);
 		assert.equal(memory.report("[wait] and 20 more."), false, "one that cannot be saved stays with its sender");
-		assert.match(memory.typed("what runs?", false)!, /could not be saved/);
+		assert.match((await memory.typed("what runs?", [], false))!, /could not be saved/);
 	} finally {
 		chmodSync(dir, 0o700);
 		await fire({ type: "session_shutdown" });
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("P1: a memory pi-optchat wrote goes on as it was, its messages, lines and image untouched and none written again", async (t) => {
+	const hv = await hypervisor(t, () => ({ text: "made-up answer" }));
+	cpSync(FIXTURE, hv.memory, { recursive: true });
+	const pi = hv.start();
+	pi.type("go on");
+	await pi.settled(1);
+	await pi.end();
+	const view = textOf(hv.turns[0].messages[0]);
+	const written = ["main", "tree"].flatMap((sub) => readdirSync(path.join(FIXTURE, sub)).map((name) => path.join(sub, name)));
+	for (const file of written) {
+		const was = readFileSync(path.join(FIXTURE, file), "utf8");
+		assert.equal(readFileSync(path.join(hv.memory, file), "utf8").slice(0, was.length), was, file);
+	}
+	const lines = written.filter((file) => file.startsWith("tree")).flatMap((file) => readFileSync(path.join(FIXTURE, file), "utf8").trim().split("\n").map((text) => JSON.parse(text) as { l: number; i: number; text: string }));
+	assert.ok(lines.some(({ l }) => l > 0));
+	for (const { i, text } of lines.filter(({ l }) => l === 0)) assert.ok(view.includes(`\n${i}+1|${text.replace(/\s*\n\s*/g, " ")}\n`), `message ${i}'s line is in the view`);
+	assert.deepEqual(readdirSync(path.join(hv.memory, "images")), readdirSync(path.join(FIXTURE, "images")));
+	assert.equal(hv.summaries.length, 0);
 });
 
 test("what pi-optchat left unanswered is answered too", async (t) => {

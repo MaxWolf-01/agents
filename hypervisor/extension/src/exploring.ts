@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { append } from "./journal.ts";
 import { type Week, weekFromHeaders } from "./quota.ts";
+import { textOf } from "./transcript.ts";
 import { costSince } from "./usage.ts";
 
 export const USAGE =
@@ -261,9 +262,4 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 			void explore(request, ctx);
 		},
 	});
-}
-
-/** A message's text, as pi holds it: a string, or its text parts. */
-function textOf(content: string | { type: string; text?: string }[]): string {
-	return typeof content === "string" ? content : content.flatMap((part) => (part.type === "text" && part.text !== undefined ? [part.text] : [])).join("\n");
 }
