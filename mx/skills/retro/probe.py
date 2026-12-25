@@ -75,9 +75,8 @@ KEPT = ("LANG", "LOCALE_ARCHIVE", "NIX_LD", "NIX_LD_LIBRARY_PATH", "UV_PYTHON_PR
 SOFTWARE = (Path("/usr"), Path("/nix/store"))
 ETC = ("passwd", "group", "nsswitch.conf", "localtime", "ld.so.cache", "alternatives", "ssl/certs/ca-certificates.crt")
 # Runs in the scope, `$0` the bounds it was asked for: a host whose systemd may not set one leaves it unset and says nothing.
-# The kill of the whole group is set here, not by OOMPolicy=kill: that ends the unit with the result `oom-kill`, and GNOME tells
-# the user of each such unit that an application was stopped.
-# It is set on a cgroup inside the scope, since systemd puts the scope's own memory.oom.group back to 0 at every daemon-reload.
+# GNOME tells the user of each unit whose result is `oom-kill`, which OOMPolicy=kill makes it, so the group kill is set here.
+# systemd puts the scope's own memory.oom.group back to 0 at every daemon-reload, and leaves alone one in a cgroup inside it.
 BOUNDED = """at=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
 is=$(cd "$at" && cat memory.max memory.swap.max pids.max | paste -sd ' ')
 [ "$is" = "$0" ] || { echo "the scope's bounds are '$is', not '$0'"; exit 1; }
