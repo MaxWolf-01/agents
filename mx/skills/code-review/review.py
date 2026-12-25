@@ -131,6 +131,44 @@ class Refused(Exception):
     """Why this review does not run, or what a caller has to do about one that did."""
 
 
+def main(argv: list[str]) -> None:
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return
+    review, context = pinned(parse(argv))
+    (review.dir / "prompts").mkdir(parents=True, exist_ok=True)
+    # One review of a range at a time. This script holds the range's lock on a
+    # descriptor every process it starts inherits, down to the test runs of the
+    # Tests reviewer. The kernel releases the lock when the last of them exits,
+    # after a kill -9, a crash or a reboot as much as after a clean end. So a run
+    # that can take it knows nothing of an earlier run is alive in the range.
+    with (review.dir / ".lock").open("w") as lock:
+        if not locked(lock):
+            raise Refused(f"a review of {review.range} is running: its processes hold {lock.name} (fuser -v {lock.name} names them)")
+        os.set_inheritable(lock.fileno(), True)
+        clear_left_checkouts(review)
+        if review.ticket:
+            Path(review.spec).write_text(context, errors="surrogateescape")
+        write_prompts(review)
+        # After the prompts, so a template this run cannot render costs nothing:
+        # the checkout outlives only a run that started.
+        if "tests" in review.runs:
+            give_checkout(review)
+        say(opening(review))
+        statuses = run_reviewers(review)
+        missing = []
+        for name in review.runs:
+            report, log = review.report(name), review.log(name)
+            reported = report.is_file() and report.stat().st_size > 0
+            if failed := failure(review, name, statuses[name], reported, log.read_text(errors="replace")):
+                missing.append(name)
+                say(failed)
+            else:
+                print(report)
+        if missing:
+            raise Refused(f"re-run what is missing, before HEAD moves: {rerun(review, missing)}")
+
+
 # What the caller asked for
 
 
@@ -589,44 +627,6 @@ def run_reviewers(review: Review) -> dict[str, int]:
         if name == "tests":
             drop(review.checkout)
     return statuses
-
-
-def main(argv: list[str]) -> None:
-    if argv[:1] in (["-h"], ["--help"]):
-        print(__doc__.strip())
-        return
-    review, context = pinned(parse(argv))
-    (review.dir / "prompts").mkdir(parents=True, exist_ok=True)
-    # One review of a range at a time. This script holds the range's lock on a
-    # descriptor every process it starts inherits, down to the test runs of the
-    # Tests reviewer. The kernel releases the lock when the last of them exits,
-    # after a kill -9, a crash or a reboot as much as after a clean end. So a run
-    # that can take it knows nothing of an earlier run is alive in the range.
-    with (review.dir / ".lock").open("w") as lock:
-        if not locked(lock):
-            raise Refused(f"a review of {review.range} is running: its processes hold {lock.name} (fuser -v {lock.name} names them)")
-        os.set_inheritable(lock.fileno(), True)
-        clear_left_checkouts(review)
-        if review.ticket:
-            Path(review.spec).write_text(context, errors="surrogateescape")
-        write_prompts(review)
-        # After the prompts, so a template this run cannot render costs nothing:
-        # the checkout outlives only a run that started.
-        if "tests" in review.runs:
-            give_checkout(review)
-        say(opening(review))
-        statuses = run_reviewers(review)
-        missing = []
-        for name in review.runs:
-            report, log = review.report(name), review.log(name)
-            reported = report.is_file() and report.stat().st_size > 0
-            if failed := failure(review, name, statuses[name], reported, log.read_text(errors="replace")):
-                missing.append(name)
-                say(failed)
-            else:
-                print(report)
-        if missing:
-            raise Refused(f"re-run what is missing, before HEAD moves: {rerun(review, missing)}")
 
 
 if __name__ == "__main__":
