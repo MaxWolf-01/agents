@@ -1677,7 +1677,10 @@ const visit = (key, at = now()) => unit(key)?.unreachable || unit(key)?.found ||
 
 function enter(U) {
   if (U === current) return;
-  if (!begun) begunElsewhere();
+  if (!begun) { // before the tab could start in a peer's unit (begin)
+    begun = true;
+    if (asked) history.replaceState(null, "", "/");
+  }
   restore(false); // whoever moves you frames where you go
   const board = boardOf();
   handed = null; // the board follows you to the unit's own tree
@@ -5206,7 +5209,7 @@ async function saveInto(area, host, key, files, say) {
     while (was.slice(was.length - tail) !== now.slice(now.length - tail)) tail--;
     while (head < Math.min(was.length, now.length) - tail && was[head] === now[head]) head++;
     const end = was.length - tail, by = now.length - was.length;
-    if (from < to ? head < to && end > from : head < from && end > from) from = to = Math.min(head, from); // typed over: what was typed stays, after the place
+    if (head < to && end > from) from = to = Math.min(head, from); // typed over: what was typed stays, after the place
     else if (from < to ? end <= from : head < from) { from += by; to += by; }
     was = now;
   };
@@ -6490,11 +6493,6 @@ function begin() {
   else if (start) frameUnit(start);
   if (arrived && !phone() && !waited) ws.focus(arrived.id);
   if (phone()) waited ? drawPhone() : startPhone(arrived);
-}
-// You went to a unit, or home, before the tab could start in the peer's.
-function begunElsewhere() {
-  begun = true;
-  if (asked) history.replaceState(null, "", "/");
 }
 if (answered) begin();
 
