@@ -837,17 +837,20 @@ def hours(noon: datetime, read: list[str], ratio: float = 12.0, ticket: Path | N
     figure = lambda key, label, chart=False, band=None: {"key": key, "head": key, "label": label, "says": label, "chart": chart, "band": band}
     figures = [figure("ratio", "agent hours per hour of yours", True, ["ratio_low", "ratio_high"]),
                figure("landed_per_hour", "landed hours per hour of yours", True), figure("waiting_hours", "hours waiting on you", True),
-               figure("any_agent_hours_a_day", "hours a day with an agent at work", True), figure("ratio_low", "low"), figure("ratio_high", "high"),
-               figure("worker_hours", "building"), figure("review_hours", "reviewing"), figure("retro_hours", "the retro"), figure("rest_hours", "the rest")]
+               figure("any_agent_hours_a_day", "hours a day with an agent at work", True), figure("ratio_low", "low"), figure("ratio_high", "high")]
     done = {"ratio": ratio, "landed_per_hour": 6.0, "waiting_hours": 0.0, "any_agent_hours_a_day": 0.23, "ratio_low": 9.6, "ratio_high": 16.0,
-            "worker_hours": 0.8, "review_hours": 0.0, "retro_hours": 0.0, "rest_hours": 0.8, "agent_hours": 1.6}
-    idle = {key: None if key in ("ratio", "ratio_low", "ratio_high", "landed_per_hour") else 0.0 for key in done}
+            "agent_hours": 1.6, "activity": {"worker": {"waiting": 0.6, "held": 0.2}, "session": {"thinking": 0.8}}}
+    idle = {key: None if key in ("ratio", "ratio_low", "ratio_high", "landed_per_hour") else 0.0 for key in done} | {"activity": {}}
+    named = lambda **names: [{"key": key, "name": name} for key, name in names.items()]
     monday = lambda day: day.replace(hour=0) - timedelta(days=day.weekday())
     starts = [monday(datetime.now().replace(minute=0, second=0, microsecond=0)) - timedelta(weeks=n) for n in reversed(range(8))]
     week = lambda start: {"from": start.timestamp(), "to": (start + timedelta(weeks=1)).timestamp(), **(done if start == monday(noon) else idle)}
     return {"at": time.time(), "read": read, "note": "Your hours are a guess: 4 minutes before and after each message you typed.",
             "figures": figures, "last_7_days": {"from": time.time() - 7 * 86400, "to": time.time(), **done}, "weeks": [week(s) for s in starts],
-            "split": {"label": "agent hours by kind", "says": "by kind", "of": ["worker_hours", "review_hours", "retro_hours", "rest_hours"]},
+            "activity": {"roles": named(worker="Workers", session="Sessions with you", review="Reviews"), "sleep_known_since": 0, "groups": [
+                {"key": "model", "name": "Model at work", "work": True, "parts": named(thinking="Thinking and answering")},
+                {"key": "waiting", "name": "Waiting for others or a clock", "work": True, "parts": named(waiting="A clock or a condition")},
+                {"key": "still", "name": "Standing still", "work": False, "parts": named(held="A quick call left open for over 5 minutes")}]},
             "tickets": [{"title": "Ship the lamp", "slug": "shipped", "repo": "proj", "path": str(ticket), "hours": 0.8, "became": "landed"}] if ticket else []}
 
 
@@ -873,15 +876,27 @@ def agent_hours(w: World) -> None:
                 "agent was at work, each with its last 7 days, as the host that reads the most homes counts them",
                 [["agent hours per hour of yours", "12.0"], ["landed hours per hour of yours", "6.0"], ["hours waiting on you", "0.0"],
                  ["hours a day with an agent at work", "0.2"]], charts, within=30)
-        check("...and says how your hours are guessed", True, w.homepage("h.querySelector('.agent-hours p').textContent.includes('4 minutes before and after each message you typed')"))
+        check("...and says how your hours are guessed", True, w.homepage("h.querySelector('.agent-hours > p').textContent.includes('4 minutes before and after each message you typed')"))
         check("...the rail says nothing of them", False, v.evaluate("/agent hours|yours/.test(document.getElementById('rail').innerText)"))
         monday = lambda day: v.evaluate("d => new Date(...d).toLocaleDateString([], { day: 'numeric', month: 'short' })",
                                         [(m := day - timedelta(days=day.weekday())).year, m.month - 1, m.day])
         weeks = lambda: w.homepage("[...h.querySelectorAll('.agent-hours figure[data-key=ratio] .week title')].map(t => t.textContent)")
         check("a point of a line says its week and its number, with the band of the guess", f"week from {monday(noon)}: 12.0 (9.6 to 16.0)",
               weeks()[-1 if monday(noon) == monday(datetime.now()) else -2])
-        check("...beside them the hours split by kind of run, the last 7 days of each", ["building 0.8", "reviewing 0.0", "the retro 0.0", "the rest 0.8"],
-              w.homepage("[...h.querySelectorAll('.agent-hours .split .legend span')].map(s => s.textContent)"))
+        went = lambda js: w.homepage(f"[...h.querySelectorAll('.went {js}')].map(e => e.textContent)")
+        check("...under them what the hours went on, by who the agent was, the hours that stood still in no number", [["Workers", "0.6 h"], ["Sessions with you", "0.8 h"]],
+              w.homepage("[...h.querySelectorAll('.went .role')].map(r => [...r.children].slice(0, 2).map(c => c.textContent))"))
+        check("...which add up to the agent hours with those that stood still, named", True, went(".sum")[0].startswith(
+            "The last 7 days' 1.6 agent hours are 1.4 at work and 0.2 standing still (0.2 a quick call left open for over 5 minutes)."))
+        parts = lambda: w.homepage("[...h.querySelectorAll('.went .parts:not([hidden])')].map(p => p.innerText.split('\\n').filter(Boolean))")
+        check("...a role's parts folded away", [], parts())
+        v.locator("#home .went .role", has_text="Workers").click()
+        check("...until a click on it", [["A clock or a condition", "0.6 h", "75%", "A quick call left open for over 5 minutes", "0.2 h", "25%"]], parts())
+        bars = lambda: w.homepage("[...h.querySelectorAll('.went .stack b')].map(b => b.textContent)")
+        check("the weeks' bars are of every role, what stood still in a bar of its own", (["1.4"], 1),
+              (bars(), w.homepage("h.querySelectorAll('.went .columns .still i').length")))
+        v.locator("#home .went .choices button", has_text="Sessions with you").click()
+        settles("...and of the one picked, which keeps the keyboard", (["0.8"], "Sessions with you"), lambda: (bars(), v.evaluate("document.activeElement.textContent")))
         worked = lambda: w.homepage("[...h.querySelectorAll('.agent-hours .worked tr')].map(r => [...r.cells].map(c => c.textContent))")
         check("...and the tickets that took the most work, by title, with what became of each", [["Ship the lamp", "proj", "0.8 h", "landed"]], worked())
         with v.context.expect_page(timeout=30000) as opened:
@@ -900,9 +915,12 @@ def agent_hours(w: World) -> None:
         w.registered(ORCHESTRATOR, time.time(), "busy")
         until(lambda: v.locator("#drawn-before").count() == 0, "the homepage redrawn")
         v.keyboard.press("Enter")
-        settles("...and enter copies both tables as text, the homepage redrawn since or not", True,
-                lambda: v.evaluate("navigator.clipboard.readText()") == "\n".join(["\t".join(r) for r in shown()] + [
-                    "", "ticket\trepo\thours\t", "Ship the lamp\tproj\t0.8\tlanded"]))
+        went_tables = lambda: w.homepage("[...h.querySelectorAll('.went-table')].map(t => [...t.rows].map(r => [...r.cells].map(c => c.textContent)))")
+        check("...then the same hours by week and what they went on, and by role", (["last 7 days", "1.6"], ["all", "0.8", "0.8", "0.0"]),
+              ((h := went_tables()) and [h[0][1][0], h[0][1][-1]], h[1][-1][:4]))
+        settles("...and enter copies every table as text, the homepage redrawn since or not", True,
+                lambda: v.evaluate("navigator.clipboard.readText()") == "\n".join([*("\t".join(r) for t in [shown(), *went_tables()] for r in [*t, []]),
+                    "ticket\trepo\thours\t", "Ship the lamp\tproj\t0.8\tlanded"]))
         check("...the tickets under the weeks in it too", 1, len(worked()))
         v.locator("#home .agent-hours .turn").click()
         settles("a click turns it back into the lines", 4, lambda: len(charts()))

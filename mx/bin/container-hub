@@ -348,10 +348,10 @@ shows every limit, each a meter in the tone of its pace with a tick at the share
 would stand spread evenly over the window; and under them, while the quota spender runs on a host the hub reads, what it
 is doing (`quota-spender --help`). The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.
 
-The homepage draws the agent hours by week that --agent-hours counts, a line per figure and a bar per week split by the kind
-of run, as the host that reads the most homes last counted them, each hour anew. Beside them stand the tickets that took
-the most work in the last 7 days, each a link to its file on that host. Ctrl+alt+y, or a click on "table", turns the
-charts into a table that copies as text with the tickets.
+The homepage draws the agent hours by week that --agent-hours counts: a line per figure, what the hours went on by week
+and by role, and the tickets that took the most work in the last 7 days, each a link to its file. The host that reads
+the most homes counts them, each hour anew. Ctrl+alt+y, or a click on "table", turns the charts into tables that copy as
+text with the tickets.
 
 The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
 {"dir": its account directory, "paths": [the directories whose projects start under it], "colour": blue, violet, cyan,
@@ -565,9 +565,12 @@ class Args:
     """The command, as a shell would split it, that prints the agent hours by week as JSON, which the homepage draws; with
     none, it draws none. The JSON: {"at": epoch seconds, "read": ["<machine>/<user>", ...], "note": how they are counted,
     "figures": [{"key", "head", "label", "says", "chart": whether to draw it over time, "band": [low key, high key] or
-    null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "split": {"label", "says", "of": the keys of the
-    figures it adds up from}, "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK
-    {"from": epoch, "to": epoch, and each figure's number under its key}, "agent_hours" among them."""
+    null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "activity": what the hours went on, {"roles":
+    [{"key", "name"}, ...], "groups": [{"key", "name", "work": false for hours that stood still, "parts": [{"key",
+    "name"}, ...]}, ...], "sleep_known_since": epoch, or null where the hours a host slept through are never known},
+    "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK {"from": epoch, "to": epoch,
+    "activity": {role key: {part key: hours}}, and each figure's number under its key}, "agent_hours" among them. Without
+    "activity", it draws the figures and the tickets alone."""
 
 
 # --------------------------------------------------------------------------
