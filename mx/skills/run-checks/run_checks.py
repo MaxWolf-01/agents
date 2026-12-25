@@ -210,9 +210,9 @@ def carried_out(asked: Asked, top: Path) -> list[Run]:
                 follow(asked, top, state)
         except Stopped as stopped:
             if state.out:
-                say(f"ending the run on {state.out['host']}")
                 on_host.remove(state.out["host"], state.out["tree"])
             state.path.unlink(missing_ok=True)
+            say("stopped, and the run with it")  # last: whoever stopped this may have closed stderr
             sys.exit(128 + stopped.args[0])
         state.path.unlink(missing_ok=True)
         return state.runs
