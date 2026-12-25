@@ -2784,6 +2784,38 @@ def files_into_the_box(w: World) -> None:
 
 
 @scenario
+def typing_while_a_pasted_file_is_saved(w: World) -> None:
+    """What you type while the hub saves a pasted file stays whole and the cursor where the typing left it, the path
+    landing where you pasted."""
+    p, held = w.pane(), []
+    w.view.route("**/api/drop?*", held.append)
+
+    def pasted(text: str, at: int, *keys: str) -> tuple[str, str]:
+        """The box holding `text`, a file pasted `at` a place in it, and `keys` typed before the hub has saved it: the
+        text around the path, and what of it is before the cursor."""
+        p.focus()
+        with w.view.expect_request("**/api/drop?*"):
+            w.view.evaluate(f"""(() => {{
+                const area = {BOX}.querySelector('textarea'), dt = new DataTransfer();
+                area.select(); document.execCommand('insertText', false, {json.dumps(text)});
+                area.setSelectionRange({at}, {at});
+                dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'image.png', {{ type: 'image/png' }}));
+                area.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: dt, bubbles: true, cancelable: true }}));
+            }})()""")
+        for key in keys:
+            w.view.keyboard.press(key) if key in ("Home", "End") else w.view.keyboard.type(key)
+        held.pop().continue_()
+        w.view.wait_for_function(f"{BOX}.querySelector('textarea').value.includes('-image.png')")
+        got = w.view.evaluate(f"(a => [a.value, a.value.slice(0, a.selectionStart)])({BOX}.querySelector('textarea'))")
+        return tuple(re.sub(r"/\S+-image\.png", "PATH", part) for part in got)
+
+    check("typed on from the place, the words stay whole after the path, the cursor at their end",
+          ("then PATH look", "then PATH look"), pasted("then ", 5, "look"))
+    check("typed at the end and then at the start, both stay, the cursor at the start's",
+          ("please see PATH for this now", "please "), pasted("see  for this", 4, "End", " now", "Home", "please "))
+
+
+@scenario
 def a_long_message_sent(w: World) -> None:
     p = w.pane()
     long = "\n\n".join(f"paragraph {i} of a long message" for i in range(30))
