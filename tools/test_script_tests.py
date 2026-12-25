@@ -77,9 +77,12 @@ def test_every_file_is_a_full_path_check_and_every_scenario_one_of_its_own() -> 
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "--co", "-m", which, "tests"],
         cwd=ROOT, capture_output=True, text=True, timeout=120).stdout, re.M) for which in ("full_path", "not full_path")]
     assert ({file for file, _ in held}, fast) == ({str(file.relative_to(ROOT)) for file in (ROOT / "tests").rglob("*.test")}, [])
-    offered = subprocess.run([ROOT / "tests/container-hub/view.test", "--help"], capture_output=True, text=True, timeout=120).stdout
-    scenarios = [name for file, name in held if file == "tests/container-hub/view.test"]
-    assert len(scenarios) > 1 and all(name in offered for name in scenarios)
+    split = {file for file, _ in held if "\n@scenario" in (ROOT / file).read_text()}
+    helps = {file: subprocess.Popen([ROOT / file, "--help"], stdout=subprocess.PIPE, text=True, env=os.environ | {"COLUMNS": "100000"}) for file in split}
+    said = {file: told.communicate(timeout=120)[0] for file, told in helps.items()}
+    offered = {file: re.search(r"none is named: ([a-z][^\n]*)|\{([^}]*)\}", text) for file, text in said.items()}
+    offered = {file: re.split(", ?", found[1] or found[2]) for file, found in offered.items()}
+    assert offered == {file: [name for of, name in held if of == file] for file in split} != {}
 
 
 @pytest.mark.parametrize(("base", "tree", "added"), [

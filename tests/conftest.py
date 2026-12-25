@@ -83,7 +83,7 @@ class Script(pytest.Item):
     def browsed(self, scratch: str) -> subprocess.CompletedProcess[str]:
         try:
             ran = browsing.run(self.command, env=os.environ | {"TMPDIR": scratch, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null"},
-                               timeout=SECONDS, within=[] if self.outside else CONTAINED)
+                               timeout=SECONDS, within=CONTAINED)
         except subprocess.TimeoutExpired as late:
             ran = subprocess.CompletedProcess(self.command, 124, late.stdout, late.stderr)
         return subprocess.CompletedProcess(self.command, ran.returncode, ran.stdout + ran.stderr)

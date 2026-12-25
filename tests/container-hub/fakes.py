@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from check import BIN, bin_module, uv_homes  # tests/ is on sys.path in every test that imports this
 
@@ -55,6 +56,9 @@ def compiled_once(compile_source):
 
     return source_to_code
 
+
+if TYPE_CHECKING:
+    import forked
 
 importlib.machinery.SourceFileLoader.source_to_code = compiled_once(importlib.machinery.SourceFileLoader.source_to_code)
 
@@ -206,7 +210,7 @@ atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 WORLDS: list["World"] = []
 
 
-def hub_process(argv: list[str], env: dict[str, str], stderr) -> subprocess.Popen:
+def hub_process(argv: list[str], env: dict[str, str], stderr) -> "subprocess.Popen | forked.Started":
     """container-hub started in a session of its own. A scenario in the browsing process (tools/browsing.py) forks it from
     there, where what it imports is loaded, unless it is another copy than this checkout's."""
     forked = sys.modules.get("forked") if "BROWSED_FOR" in os.environ else None
