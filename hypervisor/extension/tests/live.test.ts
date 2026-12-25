@@ -49,12 +49,12 @@ async function loaded({ store = newStore(), clock, hub, held = false }: { store?
 	return { ...extension, reports, stop };
 }
 
-test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, the inbox, tell_jarvis, waiting and judge, wait and the explorer's read tools", async () => {
+test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, the inbox, plan_drain, tell_jarvis, waiting and judge, wait and the explorer's read tools", async () => {
 	const { active, stop } = await loaded();
 	await stop();
 	const SESSIONS = ["start_session", "tell_session", "look", "delegate"];
 	const READ = ["read", "ls", "find", "grep", "memex"];
-	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "inbox", "tell_jarvis", "waiting", "judge", "wait", ...READ].sort());
+	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "wait", ...READ].sort());
 });
 
 test("a ping stays in the inbox while the hypervisor's memory is not open", async () => {

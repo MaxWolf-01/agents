@@ -1,5 +1,4 @@
-# The quota spender's settings (`quota-spender --help`). What the drain is spent on is the hypervisor's guidance:
-# hypervisor/live/instructions.md, Usage drain, and the kinds' costs in hypervisor/live/drain-kinds.toml.
+# The quota spender's settings (`quota-spender --help`). 
 
 # The accounts drained are private: `quota-spender --help` says where they are listed.
 

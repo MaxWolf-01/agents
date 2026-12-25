@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { drainStatus, writePlan } from "./drain.ts";
 import type { Inbox } from "./inbox.ts";
 import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
 import { type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
@@ -41,6 +42,38 @@ export function jarvisTool(config: JarvisConfig): ToolDefinition {
 			"Leave Jarvis, max's life assistant on his VPS, a message. It waits in Jarvis's inbox until Jarvis's next wake. What Jarvis sends you waits in your inbox, from jarvis.",
 		parameters: Type.Object({ message: Type.String({ description: "The message, as Jarvis reads it." }) }),
 		execute: async (_id, { message }) => answer(await tellJarvis(config, message)),
+	}) as ToolDefinition;
+}
+
+/** The plan_drain tool: what the drain does, and the plan it works by. */
+export function drainTool(home: string): ToolDefinition {
+	return defineTool({
+		name: "plan_drain",
+		label: "Plan the drain",
+		description:
+			"The drain, which runs background jobs out of what each subscription's week has left. Without a plan: max's prompt, his limits, what each budget does and why, each job with what it has left and an item costs, and the plan as it stands. With one: replace the whole plan, and answer with the same.",
+		parameters: Type.Object({
+			plan: Type.Optional(
+				Type.Array(
+					Type.Object({
+						budget: Type.String({ description: "A budget, as the drain names it." }),
+						jobs: Type.Array(
+							Type.Object({
+								job: Type.String({ description: "A job that may run on the budget." }),
+								items: Type.Optional(Type.Integer({ minimum: 1, description: "How many items of it at most; until nothing is left if not given." })),
+							}),
+							{ description: "Best first: the first that has something left runs." },
+						),
+					}),
+					{ description: "Every budget that is to do something. One left out runs nothing." },
+				),
+			),
+			why: Type.Optional(Type.String({ description: "One line for the drain's log: what in max's words or the limits made you plan it so." })),
+		}),
+		execute: async (_id, { plan, why }, signal) => {
+			if (plan) await writePlan(home, plan, why ?? "", signal);
+			return answer(await drainStatus(home, signal));
+		},
 	}) as ToolDefinition;
 }
 
@@ -115,7 +148,6 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 		model: Type.Optional(Type.String({ description: `A model to use in the default's place, by its full name, such as ${MODELS.join(" or ")}: the one max named, or one you have a reason for.` })),
 		effort: Type.Optional(Type.Unsafe<string>({ type: "string", enum: EFFORTS, description: "Another effort than the kind's default, where you have a reason: medium for more sophisticated code, say." })),
 		wrote: Type.Optional(Type.Unsafe<string>({ type: "string", enum: FAMILIES, description: "For a review: the family of models that wrote what it judges, claude if not given. The other family reviews it." })),
-		drain: Type.Optional(Type.String({ description: "For work of a usage drain: the drain's subscription, as look lists it. The work stays on it." })),
 	};
 	return [
 		defineTool({
