@@ -4011,9 +4011,9 @@ function wentFor(h, found) {
 
 async function sortPurposes(host) {
   if (sortAsked) return;
-  sortAsked = Date.now();
+  const asked = sortAsked = Date.now();
   render();
-  setTimeout(() => { if (sortAsked) { sortAsked = 0; render(); } }, SORT_HEARD_MS);
+  setTimeout(() => { if (sortAsked === asked) { sortAsked = 0; render(); } }, SORT_HEARD_MS);
   const said = await post(host, "/api/sort-purposes", {});
   if (said.ok) return;
   sortAsked = 0;

@@ -573,11 +573,12 @@ class Args:
     "activity", it draws the figures and the tickets alone."""
     sort_purposes: str = ""
     """The command, as a shell would split it, that starts a sorting of a sample of the agents' hours by what they were for
-    and returns at once, which a press on the homepage runs; with none, the homepage has no button for it. What it sorts
-    is read from ~/.local/state/sort-purposes/state.json, with or without the command: {"result": {"at", "runs": {role
-    key: how many}, "cost": USD, "purposes": [{"key", "name", "says"}, ...], "hours": {role key: {purpose key: hours}}} or
-    null, "failed": {"at", "why"} or null, "running": {"pid", "started": that process's start time in /proc, "at"} or
-    null}, each "at" in epoch seconds, a role key worker or session."""
+    and returns at once, which a press on the homepage runs; with none, the homepage has no button for it. Started again
+    before the first says it is running, it has to start no second one. What it sorts is read from
+    ~/.local/state/sort-purposes/state.json, with or without the command, and drawn beside the "activity" of --agent-hours:
+    {"result": {"at", "runs": {"worker": how many, "session": how many}, "cost": USD, "purposes": [{"key", "name", "says"},
+    ...], "hours": {"worker" or "session": {purpose key: hours}}} or null, "failed": {"at", "why"} or null, "running":
+    {"pid", "started": that process's start time in /proc, "at"} or null}, each "at" in epoch seconds."""
 
 
 # --------------------------------------------------------------------------
@@ -1265,16 +1266,16 @@ def purposes_state() -> dict | None:
     return {"result": state.get("result"), "failed": state.get("failed"), "running": running, "can_sort": bool(SORT_PURPOSES)}
 
 
-def sort_purposes() -> tuple[int, dict]:
+def sort_purposes(run=subprocess.run) -> tuple[int, dict]:
     if not SORT_PURPOSES:
         return 409, {"error": f"{HOST} sorts no hours by purpose: its hub has no --sort-purposes"}
     if (state := purposes_state()) and state["running"]:
         return 409, {"error": "a sorting is under way"}
     try:
-        run = subprocess.run(shlex.split(SORT_PURPOSES), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
+        ran = run(shlex.split(SORT_PURPOSES), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 502, {"error": f"the sorting did not start: {e}"}
-    return (502, {"error": f"the sorting did not start: {run.stderr.strip()[-300:]}"}) if run.returncode else (200, {"ok": True})
+    return (502, {"error": f"the sorting did not start: {ran.stderr.strip()[-300:]}"}) if ran.returncode else (200, {"ok": True})
 
 
 def agent_hours() -> dict | None:

@@ -832,8 +832,12 @@ def a_look_stays_with_its_report(w: World) -> None:
            v.evaluate("!document.activeElement.matches('.seen') || document.activeElement === [...document.querySelectorAll('.seen')].at(-1)")))
 
 
+SLEEP_KNOWN = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=20)
+
+
 def hours(noon: datetime, read: list[str], ratio: float = 12.0, ticket: Path | None = None) -> dict:
-    """What the command that counts the agent hours prints, `noon` a time in the one week anything was done in."""
+    """What the command that counts the agent hours prints, `noon` a time in the one week anything was done in, whose hours
+    are not those of the last 7 days."""
     figure = lambda key, label, chart=False, band=None: {"key": key, "head": key, "label": label, "says": label, "chart": chart, "band": band}
     figures = [figure("ratio", "agent hours per hour of yours", True, ["ratio_low", "ratio_high"]),
                figure("landed_per_hour", "landed hours per hour of yours", True), figure("waiting_hours", "hours waiting on you", True),
@@ -843,14 +847,15 @@ def hours(noon: datetime, read: list[str], ratio: float = 12.0, ticket: Path | N
     idle = {key: None if key in ("ratio", "ratio_low", "ratio_high", "landed_per_hour") else 0.0 for key in done} | {"activity": {}}
     named = lambda **names: [{"key": key, "name": name} for key, name in names.items()]
     monday = lambda day: day.replace(hour=0) - timedelta(days=day.weekday())
+    lately = done | {"agent_hours": 3.0, "activity": {"worker": {"waiting": 1.2, "asleep": 0.5, "held": 0.3}, "session": {"thinking": 1.0}}}
     starts = [monday(datetime.now().replace(minute=0, second=0, microsecond=0)) - timedelta(weeks=n) for n in reversed(range(8))]
     week = lambda start: {"from": start.timestamp(), "to": (start + timedelta(weeks=1)).timestamp(), **(done if start == monday(noon) else idle)}
     return {"at": time.time(), "read": read, "note": "Your hours are a guess: 4 minutes before and after each message you typed.",
-            "figures": figures, "last_7_days": {"from": time.time() - 7 * 86400, "to": time.time(), **done}, "weeks": [week(s) for s in starts],
-            "activity": {"roles": named(worker="Workers", session="Sessions with you", review="Reviews"), "sleep_known_since": 0, "groups": [
+            "figures": figures, "last_7_days": {"from": time.time() - 7 * 86400, "to": time.time(), **lately}, "weeks": [week(s) for s in starts],
+            "activity": {"roles": named(worker="Workers", session="Sessions with you", review="Reviews"), "sleep_known_since": SLEEP_KNOWN.timestamp(), "groups": [
                 {"key": "model", "name": "Model at work", "work": True, "parts": named(thinking="Thinking and answering")},
                 {"key": "waiting", "name": "Waiting for others or a clock", "work": True, "parts": named(waiting="A clock or a condition")},
-                {"key": "still", "name": "Standing still", "work": False, "parts": named(held="A quick call left open for over 5 minutes")}]},
+                {"key": "still", "name": "Standing still", "work": False, "parts": named(asleep="Laptop asleep", held="A quick call left open for over 5 minutes")}]},
             "tickets": [{"title": "Ship the lamp", "slug": "shipped", "repo": "proj", "path": str(ticket), "hours": 0.8, "became": "landed"}] if ticket else []}
 
 
@@ -868,27 +873,36 @@ def purposes_view(w: World, pc: fakes.Hub) -> None:
     button = lambda: w.homepage("(b => [b.textContent, b.disabled, h.querySelector('.went .price').textContent])(h.querySelector('.went .start'))")
     settles("what the hours were for says that nothing was sorted yet, and what a sorting costs", (["sort a fresh sample", False, "costs under $2"], True),
             lambda: (button(), "No sample has been sorted yet." in w.homepage("h.querySelector('.went').textContent")))
+    fakes.page(w.scratch / "refuses", "")
+    v.locator("#home .went .start").click()
+    settles("a press that starts none gives the button back and says why", (["sort a fresh sample", False, "costs under $2"], True),
+            lambda: (button(), "the sorting did not start: no such unit" in v.evaluate("document.getElementById('log').textContent")))
+    (w.scratch / "refuses").unlink()
     v.locator("#home .went .start").click()
     settles("a press starts one on the host that counted, and holds the button", (["sorting", True, "starting"], "started\n"),
             lambda: (button(), (w.scratch / "begun").read_text() if (w.scratch / "begun").exists() else ""))
+    now, sorted_at = time.time(), time.time() - 3 * 86400
     with subprocess.Popen(["sleep", "600"]) as sorter:
-        now = time.time()
-        sorting(running={"pid": sorter.pid, "started": fakes.started(sorter.pid), "at": now})
-        settles("...while it runs, the button is held in every tab", True, lambda: button()[:2] == ["sorting", True] and button()[2].startswith("at work since"))
-        check("...and a press sent anyway is refused", 409, fakes.request(pc.socket, "POST", "/api/sort-purposes", {}, {"X-Hub-Token": (w.scratch / "pc/state/token").read_text().strip()})[0])
-        sorter.kill()
-    result = {"at": now, "runs": {"worker": 16, "session": 14}, "steps": 4600, "cost": 1.254,
+        try:
+            sorting(running={"pid": sorter.pid, "started": fakes.started(sorter.pid), "at": now})
+            settles("...and once the hub says it runs, since when", True, lambda: button()[:2] == ["sorting", True] and button()[2].startswith("at work since"))
+        finally:
+            sorter.kill()
+    when = lambda at: v.evaluate("""at => new Intl.DateTimeFormat([],
+        { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at * 1000)""", at)
+    result = {"at": sorted_at, "runs": {"worker": 16, "session": 14}, "steps": 4600, "cost": 1.254,
               "hours": {"worker": {"understand": 1, "make": 2, "check": 5}, "session": {"understand": 3, "unclear": 1}},
               "purposes": [{"key": k, "name": k.capitalize(), "says": f"says {k}"} for k in ("understand", "make", "check", "unclear")]}
     sorting(result=result)
     shares = lambda: w.homepage("[...h.querySelectorAll('.went .purpose')].map(p => p.innerText.split(/\\s*\\n\\s*/).filter(Boolean).join(' '))")
     settles("its result is drawn as shares, for the workers and for his sessions", ["Workers Understand 13% Make 25% Check 63%", "Sessions with you Understand 75% Unclear 25%"], shares)
     says = lambda: w.homepage("[...h.querySelectorAll('.went p')].map(p => p.textContent).join(' ')")
-    check("...on how many runs, and at what price the next comes", (True, "costs about $1.25, as the last one did, and never over $2"),
-          ("in 30 runs drawn at random" in says() and "16 of workers, 14 sessions with you" in says(), button()[2]))
-    sorting(result=result, failed={"at": now + 60, "why": "the model sorted 0 of 30 runs"})
-    settles("a sorting that failed leaves the last result and says so", (2, True),
-            lambda: (len(shares()), "failed: the model sorted 0 of 30 runs. What stands here is the one before it." in says()))
+    check("...on how many runs, from when, and at what price the next comes", (True, "costs about $1.25, as the last one did, and never over $2"),
+          (f"in 30 runs drawn at random from the 7 days before {when(sorted_at)}: 16 of workers, 14 sessions with you." in says(), button()[2]))
+    sorting(result=result, failed={"at": now, "why": "the model sorted 0 of 30 runs"})
+    settles("a sorting that failed leaves the last result with its date and says when and why", (2, True, True),
+            lambda: (len(shares()), f"from the 7 days before {when(sorted_at)}:" in says(),
+                     f"The sorting of {when(now)} failed: the model sorted 0 of 30 runs. What stands here is the one before it." in says()))
     v.locator("#home .went .views button", has_text="what the agent hours went on").click()
 
 
@@ -900,7 +914,7 @@ def agent_hours(w: World) -> None:
     noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)  # no week begins near it
     # what starts a sorting on pc: it counts its starts, and the test says what the sorting writes
     begin = w.scratch / "begin"
-    fakes.page(begin, f"#!/bin/sh\necho started >> {w.scratch}/begun\n")
+    fakes.page(begin, f"#!/bin/sh\n[ ! -e {w.scratch}/refuses ] || {{ echo no such unit >&2; exit 5; }}\necho started >> {w.scratch}/begun\n")
     begin.chmod(0o755)
     shipped = w.scratch / "pc/home/proj/agent/tickets/shipped.md"
     counted = lambda host, **said: f"cat {fakes.page(w.scratch / f'{host}-hours.json', json.dumps(hours(noon, **said)))}"
@@ -920,20 +934,21 @@ def agent_hours(w: World) -> None:
                  ["hours a day with an agent at work", "0.2"]], charts, within=30)
         check("...and says how your hours are guessed", True, w.homepage("h.querySelector('.agent-hours > p').textContent.includes('4 minutes before and after each message you typed')"))
         check("...the rail says nothing of them", False, v.evaluate("/agent hours|yours/.test(document.getElementById('rail').innerText)"))
-        monday = lambda day: v.evaluate("d => new Date(...d).toLocaleDateString([], { day: 'numeric', month: 'short' })",
-                                        [(m := day - timedelta(days=day.weekday())).year, m.month - 1, m.day])
+        day_of = lambda day: v.evaluate("d => new Date(...d).toLocaleDateString([], { day: 'numeric', month: 'short' })", [day.year, day.month - 1, day.day])
+        monday = lambda day: day_of(day - timedelta(days=day.weekday()))
         weeks = lambda: w.homepage("[...h.querySelectorAll('.agent-hours figure[data-key=ratio] .week title')].map(t => t.textContent)")
         check("a point of a line says its week and its number, with the band of the guess", f"week from {monday(noon)}: 12.0 (9.6 to 16.0)",
               weeks()[-1 if monday(noon) == monday(datetime.now()) else -2])
         went = lambda js: w.homepage(f"[...h.querySelectorAll('.went {js}')].map(e => e.textContent)")
-        check("...under them what the hours went on, by who the agent was, the hours that stood still in no number", [["Workers", "0.6 h"], ["Sessions with you", "0.8 h"]],
+        check("...under them what the hours went on, by who the agent was, the hours that stood still in no number", [["Workers", "1.2 h"], ["Sessions with you", "1.0 h"]],
               w.homepage("[...h.querySelectorAll('.went .role')].map(r => [...r.children].slice(0, 2).map(c => c.textContent))"))
-        check("...which add up to the agent hours with those that stood still, named", True, went(".sum")[0].startswith(
-            "The last 7 days' 1.6 agent hours are 1.4 at work and 0.2 standing still (0.2 a quick call left open for over 5 minutes)."))
+        check("...which add up to the agent hours with those that stood still, named, and since when sleep is known",
+              ["The last 7 days' 3.0 agent hours are 2.2 at work and 0.8 standing still (0.5 laptop asleep, 0.3 a quick call left open for over 5 minutes). "
+               f"When pc slept is known from {day_of(SLEEP_KNOWN)} on; hours it slept through before count as the call that was open."], went(".sum"))
         parts = lambda: w.homepage("[...h.querySelectorAll('.went .parts:not([hidden])')].map(p => p.innerText.split('\\n').filter(Boolean))")
         check("...a role's parts folded away", [], parts())
         v.locator("#home .went .role", has_text="Workers").click()
-        check("...until a click on it", [["A clock or a condition", "0.6 h", "75%", "A quick call left open for over 5 minutes", "0.2 h", "25%"]], parts())
+        check("...until a click on it", [["A clock or a condition", "1.2 h", "60%", "Laptop asleep", "0.5 h", "25%", "A quick call left open for over 5 minutes", "0.3 h", "15%"]], parts())
         bars = lambda: w.homepage("[...h.querySelectorAll('.went .stack b')].map(b => b.textContent)")
         check("the weeks' bars are of every role, what stood still in a bar of its own", (["1.4"], 1),
               (bars(), w.homepage("h.querySelectorAll('.went .columns .still i').length")))
@@ -959,8 +974,15 @@ def agent_hours(w: World) -> None:
         until(lambda: v.locator("#drawn-before").count() == 0, "the homepage redrawn")
         v.keyboard.press("Enter")
         went_tables = lambda: w.homepage("[...h.querySelectorAll('.went-table')].map(t => [...t.rows].map(r => [...r.cells].map(c => c.textContent)))")
-        check("...then the same hours by week and what they went on, and by role", (["last 7 days", "1.6"], ["all", "0.8", "0.8", "0.0"], ["Check", "5.0", "0.0"]),
-              ((h := went_tables()) and [h[0][1][0], h[0][1][-1]], h[1][-1][:4], h[2][3]))
+        by_week, by_role, by_purpose = went_tables()
+        check("...then the same hours by week and what they went on", (
+            ["agent hours, week from", "Model at work", "Waiting for others or a clock", "Standing still", "all"],
+            ["last 7 days", "1.0", "1.2", "0.8", "3.0"], [[monday(noon), "0.8", "0.6", "0.2", "1.6"]]),
+              (by_week[0], by_week[1], [row for row in by_week[2:] if row[0] == monday(noon)]))
+        check("...by role", (["agent hours, last 7 days", "Workers", "Sessions with you", "Reviews"], [
+            ["Thinking and answering", "0.0", "1.0", "0.0"], ["A clock or a condition", "1.2", "0.0", "0.0"], ["Laptop asleep", "0.5", "0.0", "0.0"],
+            ["A quick call left open for over 5 minutes", "0.3", "0.0", "0.0"], ["all", "2.0", "1.0", "0.0"]]), (by_role[0], by_role[1:]))
+        check("...and by what they were for", (["Workers", "Sessions with you"], ["Check", "5.0", "0.0"]), (by_purpose[0][1:], by_purpose[3]))
         settles("...and enter copies every table as text, the homepage redrawn since or not", True,
                 lambda: v.evaluate("navigator.clipboard.readText()") == "\n".join([*("\t".join(r) for t in [shown(), *went_tables()] for r in [*t, []]),
                     "ticket\trepo\thours\t", "Ship the lamp\tproj\t0.8\tlanded"]))
@@ -971,6 +993,22 @@ def agent_hours(w: World) -> None:
         settles("...and to the table again", 10, lambda: len(shown()))
     finally:
         pc.stop()
+
+
+@scenario
+def agent_hours_that_say_not_what_they_went_on(w: World) -> None:
+    """the-hub-shows-what-agents-time-goes-on: the hub and the program that counts are installed apart, so it may be an older one."""
+    noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    said = hours(noon, read=["laptop/max"])
+    del said["activity"]
+    w.kill_hub()
+    w.hub_args += ["--agent-hours", f"cat {fakes.page(w.scratch / 'hours.json', json.dumps(said))}"]
+    w.start_hub()
+    w.view.reload()
+    drawn = lambda: w.homepage("[h.querySelectorAll('.agent-hours .lines figure').length, h.querySelectorAll('.went').length]")
+    settles("hours counted by a program that does not say what they went on are drawn as the figures alone", [4, 0], drawn, within=30)
+    w.view.keyboard.press("Control+Alt+y")
+    settles("...and as their one table", [1, 0], lambda: w.homepage("[h.querySelectorAll('.weeks').length, h.querySelectorAll('.went-table').length]"))
 
 
 @scenario
