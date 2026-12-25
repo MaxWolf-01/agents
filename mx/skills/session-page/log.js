@@ -446,7 +446,7 @@
     if (!isOpen() || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
     if (e.key === "Tab" && !e.shiftKey) steer(!keyed)
     else if (e.key === "O") setLevel(LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.length])
-    else if (!keyed && e.key === "k" && window.liveCalls && cursor() && cursor() === blocks[0]) { toLive = true; draw() }
+    else if (!keyed && e.key === "k" && window.liveCalls && cursor() && cursor() === blocks[0] && !foldHere()) { toLive = true; draw() }
     else if (!keyed && e.key === "j" && toLive && window.liveCalls) { toLive = false; draw() }
     else if (!keyed) return
     else if (e.key === "j") point(at + 1)

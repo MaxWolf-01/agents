@@ -1574,21 +1574,22 @@ AGENT = tracker.TICKETS.parent  # the agent repo, from the repo root
 NAMES: ContextVar[Callable[[re.Match], qualified.Cited | None] | None] = ContextVar("NAMES", default=None)
 
 KEYS = [
-    ("j k", "next, previous turn"),
-    ("Enter", "open or close the turn"),
+    ("j k", "next, previous turn, and each fold on the way"),
+    ("Enter", "open or close the turn, or the fold in focus; o does it on a fold too"),
     ("o", "open or close every turn"),
     ("m", "open or close the rest of the turn: its details and the agent's notes"),
     ("g g", "the top turn, the timeline at its top"),
     ("G", "the last turn, the timeline at its end"),
     ("N", "the newest turn"),
     ("t 0 7", "turn 07, by the number it shows"),
-    ("[ ]", "the previous, next item of the tasks: the keys below act on it; [ on the first takes the tasks to their top; ] past the last stops once, then goes on to the answered ones, which are read-only"),
+    ("[ ]", "the previous, next item or fold of the tasks: the keys below act on it, and Enter or o opens and closes a fold; [ on the first takes the tasks to their top"),
     ("Enter", "on an item: open its card, where [ ] move between the cards and Esc goes back"),
     ("a b c", "on a question: pick that option"),
     ("d x", "on a to-do: done, dismissed"),
     ("n", "a note on the item in focus, from anywhere, or the answer in words where there is no option; Enter keeps it, Esc drops the edit"),
     ("w", "on an item: wait what, something is off with it, and the agent says it again; a note says what, where you know"),
     ("u", "on an item: clear what is staged"),
+    ("A", "open or close the answered items, which are read-only, from anywhere"),
     ("q", "fold or show the tasks"),
     ("Q", "fold or show the timeline"),
     ("r", "review the batch, from anywhere on the page: Enter there sends it as one message, Esc goes back"),
@@ -2057,7 +2058,7 @@ def folded_chats(rows: list[Row]) -> str:
     if len(rows) < 2:
         return "".join(map(chat_group, rows))
     return f"""
-    <details class="chats"><summary class="group chat"><span class="turn-ref"></span><span class="tl"><span class="hl">{len(rows)} chat replies</span></span></summary>{"".join(map(chat_group, rows))}
+    <details class="chats"><summary class="group chat fold-head"><span class="turn-ref">{CHEVRON}</span><span class="tl"><span class="hl">{len(rows)} chat replies</span></span></summary>{"".join(map(chat_group, rows))}
     </details>"""
 
 
@@ -2149,6 +2150,7 @@ ICONS = {
     "what": svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
     "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
 }
+CHEVRON = svg('<path d="m9 18 6-6-6-6"/>', 14).replace('class="ico"', 'class="ico chev"')  # at the head of every fold, turned down while it is open
 # What an artefact is, by its path, as its icon says: (the icon, its name in the tooltip).
 TYPES = (
     (re.compile(r"(^|/)diffviews/[^/]*\.html?$|review[^/]*\.html?$", re.I), "review", "Review page"),
@@ -2188,7 +2190,7 @@ NEXT = 3  # the steps to come that the column shows before the rest is asked for
 
 def rest_of(section: str, says: str, rows: str) -> str:
     """The rows of a section past those it shows, folded."""
-    return f'<details class="rest" id="rest-{section}"><summary class="v-meta">{says}</summary>{rows}</details>'
+    return f'<details class="rest" id="rest-{section}"><summary class="fold-head v-meta">{CHEVRON}<span>{says}</span></summary>{rows}</details>'
 
 
 def landed_steps(landed: list[PlanStep]) -> str:
@@ -2200,7 +2202,7 @@ def landed_steps(landed: list[PlanStep]) -> str:
 def next_steps(coming: list[str], under_way: list[str]) -> str:
     """The plan's steps to come, the first NEXT of them shown, the others and those under way folded."""
     rest = coming[NEXT:]
-    says = " · ".join([f"{len(rest)} more"] * bool(rest) + [f"{len(under_way)} under way"] * bool(under_way))
+    says = ", ".join([f"{len(rest)} more"] * bool(rest) + [f"{len(under_way)} under way"] * bool(under_way))
     folded = rest_of("next", says, "".join(rest) + ('<div class="t-gap"></div>' if rest and under_way else "") + "".join(under_way)) if says else ""
     return ('<div class="t-gap"></div>' if coming or folded else "") + "".join(coming[:NEXT]) + folded
 
@@ -2261,7 +2263,7 @@ def answered_list(session: Session) -> str:
     if not items:
         return ""
     count = sum(out is not None for _, out in items)
-    return (f'<details class="past-list"{"" if count else " hidden"}><summary class="v-meta">answered <b class="v-num">{count}</b></summary>'
+    return (f'<details class="past-list"{"" if count else " hidden"}><summary class="fold-head v-meta" aria-keyshortcuts="A">{CHEVRON}<span>answered <b class="v-num">{count}</b></span></summary>'
             f'{"".join(past_row(i, out) for i, out in items)}</details>')
 
 
@@ -2487,7 +2489,7 @@ def more(t: Turn) -> str:
     holds = " and ".join(["the details"] * bool(t.lead and t.details) + ["the agent's notes"] * bool(t.notes))
     return f"""{shown}
 <details class="said more">
-  <summary{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}><span class="v-meta who">more</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
+  <summary class="fold-head" aria-keyshortcuts="m"{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}>{CHEVRON}<span class="v-meta who">more</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
   <div class="said-text">{folded}</div>
 </details>"""
 
@@ -2604,7 +2606,7 @@ def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> 
         for m in messages)
     return f"""
 <details class="{cls}">
-  <summary><span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
+  <summary class="fold-head">{CHEVRON}<span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
   <div class="said-text">{parts}</div>
 </details>"""
 

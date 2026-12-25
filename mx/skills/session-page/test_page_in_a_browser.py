@@ -141,13 +141,14 @@ with sync_playwright() as pw:
             return url
 
         out["walk"] = []
-        for key in ("j", "j", "k"):
+        for key in ("j", "j", "j", "k", "k"):  # an open turn's fold is a stop between it and the next
             page.keyboard.press(key)
             out["walk"].append([key, *where()])
         # what a click handler of the hub's would see: the artefact each key clicked
         page.evaluate('''window.clicked = []; document.addEventListener("click", (e) => {
             const a = e.target.closest("a[data-artefact]"); if (a) clicked.push(a.dataset.artefact) }, true)''')
         out["opened"] = {"t04 1": opened("1"), "t04 2": opened("2")}
+        page.keyboard.press("j")
         page.keyboard.press("j")
         out["opened"]["t03 1"] = opened("1")
         out["clicked"] = page.evaluate("clicked")
@@ -549,19 +550,17 @@ with sync_playwright() as pw:
                 # the answered items under what waits, and the card open on one
                 PAST = '''(() => { const l = document.querySelector(".past-list"), r = document.querySelector("#open-questions .t-row.at")
                   const c = document.querySelector("#card-dialog:not([hidden]) .card:not([hidden])")
-                  return {count: l?.querySelector("summary b").textContent, open: l?.open, at: r?.dataset.handle ?? null, atPast: !!r?.matches(".past") && r.checkVisibility(),
+                  return {count: l?.querySelector("summary b").textContent, open: l?.open, at: r?.dataset.handle ?? null, onHead: !!l?.querySelector(".fold-head.at"), atPast: !!r?.matches(".past") && r.checkVisibility(),
                           listed: [...(l?.querySelectorAll(".t-row") ?? [])].filter((x) => !x.hidden).map((x) => [x.dataset.handle, x.querySelector(".t-said").textContent]),
                           card: c?.id ?? null, readOnly: !!c?.matches(".past"), outcome: c?.querySelector(".outcome").innerText ?? null,
                           mark: !!c?.querySelector(".answered-mark").checkVisibility(),
                           answerFirst: !!c && c.querySelector(".outcome").getBoundingClientRect().bottom > 0 && c.querySelector(".outcome").getBoundingClientRect().bottom <= c.querySelector("h3").getBoundingClientRect().top,
                           chosen: c ? [...c.querySelectorAll("tr.chosen")].map((x) => x.dataset.option) : [],
                           keys: c ? [...c.querySelectorAll(".keys-row")].filter((x) => x.checkVisibility()).map((x) => x.innerText.replace(/\\s+/g, " ").trim()) : []} })()'''
-                TOAST = "document.querySelector('#toast.on')?.textContent ?? ''"
-                out["past"], out["toasts"] = [inner.evaluate(PAST)], [inner.evaluate(TOAST)]
+                out["past"] = [inner.evaluate(PAST)]
                 for key in args.get("then", []):
                     inner.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
                     out["past"].append(inner.evaluate(PAST))
-                    out["toasts"].append(inner.evaluate(TOAST))
                 out["batch"] = inner.evaluate("window.waitingBatch()")
                 if args.get("elsewhere_after"):
                     page.evaluate("(d) => { window.kept = {...window.saved.at(-1), ...d}; window.restaged = false }", args["elsewhere_after"])
@@ -685,7 +684,8 @@ with sync_playwright() as pw:
         out["newest"] = page.evaluate(SHOWN) | {"loaded": page.evaluate(LOADED)}
         page.keyboard.press("j")
         page.keyboard.press("j")
-        out["after_jj"] = page.evaluate(SHOWN)
+        page.keyboard.press("j")
+        out["after_jjj"] = page.evaluate(SHOWN)
         page.keyboard.press("k")
 
         def opened(verb):
@@ -861,12 +861,12 @@ with sync_playwright() as pw:
         # the chat replies folded between two records: which row wears the cursor's mark, and what a reload keeps
         context, page = open_page(1400, 800)
         MARKED = '''(() => { const fold = document.querySelector("#artefacts .chats")
-          return {open: fold.open, marked: [...document.querySelectorAll("#artefacts .group.cur")].map((g) => g.id || g.textContent), turn: document.querySelector(".blk.cur")?.id} })()'''
+          return {open: fold.open, marked: [...document.querySelectorAll("#artefacts .group.cur")].map((g) => g.id || g.textContent.trim()), turn: document.querySelector(".blk.cur")?.id} })()'''
         page.keyboard.press("j")
         page.keyboard.press("j")
         out["folded"] = page.evaluate(MARKED)
         page.click("#artefacts .chats > summary")
-        page.wait_for_function("document.querySelector('#artefacts .chats > .group.cur')", timeout=60000)
+        page.wait_for_function("document.querySelector('#artefacts .chats').open", timeout=60000)
         out["opened"] = page.evaluate(MARKED)
         page.keyboard.press("l")
         out["log"] = page.text_content("#log .which")
@@ -875,6 +875,51 @@ with sync_playwright() as pw:
         page.click("#rest-landed > summary")
         page.reload()
         out["rests"] = page.evaluate("[...document.querySelectorAll('.rest')].map((d) => [d.id, d.open])")
+    elif scenario == "folds":
+        context, page = open_page(args["width"], 1400)
+        HEADS = [".said.more", "#rest-next", "#rest-landed", ".past-list", "#artefacts .chats"]
+        ink = lambda head, part="": head.evaluate("(el, part) => getComputedStyle(part ? el.querySelector(part) : el).color", part)
+        # the colours at rest and under the pointer, with no fade between them
+        page.add_style_tag(content="*, *::before, *::after { transition: none !important }")
+        accent = page.evaluate("getComputedStyle(document.querySelector('.qt')).color")
+        out["heads"] = []
+        for fold in HEADS:
+            if not page.is_visible(f"{fold} > .fold-head"):  # a phone shows the turns or the tasks and the timeline
+                page.click("#view-toggle")
+            head = page.locator(f"{fold} > .fold-head")
+            is_open = lambda: page.evaluate("(f) => document.querySelector(f).open", fold)
+            page.mouse.move(0, 0)
+            seen = {"says": " ".join(head.evaluate("(h) => [...h.children].filter((c) => !c.matches('.count')).map((c) => c.textContent.trim()).join(' ')").split()),
+                    "ink": ink(head), "chevron": ink(head, ".chev"), "accent": accent, "marker": head.evaluate("(h) => getComputedStyle(h).listStyleType")}
+            flat = head.evaluate("(h) => getComputedStyle(h.querySelector('.chev')).transform")
+            box = head.bounding_box()
+            page.mouse.click(box["x"] + box["width"] - 3, box["y"] + 6)
+            seen["hover"], seen["opened"] = ink(head, ".chev"), is_open()
+            seen["turned"] = head.evaluate("(h) => getComputedStyle(h.querySelector('.chev')).transform") != flat
+            page.mouse.click(box["x"] + box["width"] - 3, box["y"] + 6)
+            seen["closed"] = not is_open()
+            out["heads"].append(seen)
+        page.reload()
+        AT = '''(() => { const h = document.querySelector("#open-questions .fold-head.at")
+          return h ? [h.textContent.trim(), h.parentElement.open] : [document.querySelector("#open-questions .t-row.at")?.dataset.handle, null] })()'''
+        out["tasks"] = []
+        for key in ("]", "]", "]", "]", "]", "Enter", "o", "Enter", "]", "[", "o"):
+            page.keyboard.press(key)
+            out["tasks"].append(page.evaluate(AT))
+        page.keyboard.press("Escape")
+        page.keyboard.press("g")
+        page.keyboard.press("g")
+        TURNS = '''(() => { const said = document.querySelector("#turns-pane .fold-head.at"), run = document.querySelector("#artefacts .fold-head.cur")
+          const f = said ?? run, row = document.querySelector("#artefacts .chats > section.cur")
+          return [document.querySelector(".blk.cur")?.id.replace(/^t/, ""), f ? [said ? "more" : f.textContent.trim(), ...(f.parentElement.open ? ["open"] : [])] : row ? ["row"] : []] })()'''
+        out["turns"] = []
+        for key in ("j", "j", "Enter", "j", "j", "k", "o", "j", "j", "j", "k"):
+            page.keyboard.press(key)
+            out["turns"].append(page.evaluate(TURNS))
+        out["A"] = []
+        for _ in range(2):
+            page.keyboard.press("A")
+            out["A"].append(page.evaluate(AT))
     elif scenario == "now":
         # what the now line says of each live file at a moment, the page's clock set there, and where it stands
         context, page = open_page(args["width"], 800)
@@ -1147,14 +1192,14 @@ def test_the_chips_and_keys_work_in_a_browser(rendered: tuple[Path, Path]) -> No
         ["t02", ["The grid, the session page sketch and Q1 to Q3"]],
         ["t01", []],
     ]
-    assert seen["walk"] == [["j", "t04", "tl04"], ["j", "t03", "tl03"], ["k", "t04", "tl04"]]
+    assert seen["walk"] == [[key, f"t{at}", f"tl{at}"] for key, at in (("j", "04"), ("j", "04"), ("j", "03"), ("k", "04"), ("k", "04"))]
     url = lambda path: (root / path).as_uri()
     assert seen["opened"] == {"t04 1": url(ARTEFACTS[2]), "t04 2": url(ARTEFACTS[3]), "t03 1": url(ARTEFACTS[1])}
     assert seen["clicked"] == [str(root / ARTEFACTS[i]) for i in (2, 3, 1)]
     assert seen["toast"] == "turn 03 has no artefact 2"
     assert seen["copied"] == SESSION, "a click on the session id did not copy it whole"
     assert seen["title_scrolls"], "the title stays put while the turns scroll"
-    for keys in ("N", "n", "t 0 7", "[ ]", "q", "r", "c", "y", "Y", "M", "l", "o", "O", "Ctrl Alt"):
+    for keys in ("N", "n", "t 0 7", "[ ]", "A", "q", "r", "c", "y", "Y", "M", "l", "o", "O", "Ctrl Alt"):
         assert keys in seen["help"], f"the key list has no {keys}: {seen['help']}"
     assert (seen["o"], seen["oo"]) == ([True] * 4, [False] * 4), "o opens every turn, then closes every turn"
     assert {"?", "N", "r"} <= set(seen["held"]), f"Ctrl+Alt held shows each control's key over it: {seen['held']}"
@@ -1488,8 +1533,8 @@ def test_the_log_opens_on_demand_on_the_focused_turns_tool_calls(rendered: tuple
     assert newest["open"] and newest["loaded"] and newest["which"].startswith("04 "), newest
     assert [verb for verb, _ in newest["steps"][:1]] == ["wrote"], "the newest step on top: the Write of record 04"
     assert newest["steps"][1:] == [["read", "/repo/lines.py"], ["edited", "/repo/page.css"], ["ran", "Run the suite"]]
-    assert seen["after_jj"]["which"].startswith("03 ")
-    assert [s for s in seen["after_jj"]["steps"] if s[0] == "thinking"] == [["thinking", "The grid wants a leading word."]]
+    assert seen["after_jjj"]["which"].startswith("03 ")
+    assert [s for s in seen["after_jjj"]["steps"] if s[0] == "thinking"] == [["thinking", "The grid wants a leading word."]]
     bash, ran = seen["bash"]
     assert (bash["lang"], bash["text"], bash["lit"], ran["text"]) == ("bash", "make test BASE=master", True, "321 passed")
     assert seen["bash_size"] == [["#g-wrote", "65 B"], ["#g-read", "10 B"]], "the result it consumed and the request it produced, as compact JSON"
@@ -1656,7 +1701,40 @@ def test_a_chat_turn_folded_in_the_timeline_is_marked_on_the_fold(waiting_page: 
     assert seen["rests"] == [["rest-next", False], ["rest-landed", True]], "each fold as the reader left it"
     assert seen["log"] == "chat Noted.", "the log's head names a chat turn by its first line"
     assert seen["folded"] == {"open": False, "marked": ["2 chat replies"], "turn": ids[1]}
-    assert seen["opened"] == seen["reloaded"] == {"open": True, "marked": [f"tl-{ids[1]}"], "turn": ids[1]}
+    assert seen["opened"] == seen["reloaded"] == {"open": True, "marked": ["2 chat replies"], "turn": ids[1]}
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("width", [1400, 530])
+def test_every_fold_is_one_kind_of_row_that_its_columns_keys_stop_at_and_open(waiting_page: Path, tmp_path: Path, width: int) -> None:
+    """the-page-says-now-and-next-and-loses-the-look-list, max on the third round: the plan's rest, what landed, the
+    answered items, the timeline's chat replies and a turn's more. Each head opens at a click anywhere along its row and
+    answers the pointer; ] walks the tasks' heads after the items and j the turns' and the timeline's, Enter and o open
+    and close the one the keys are on; closed, a run of chat replies is one stop; A opens the answered ones from anywhere."""
+    directory, transcript = waiting_page.parent, tmp_path / "transcript.jsonl"
+    (directory / "turns" / "02.md").write_text("---\ndate: 2026-10-30\nanswered:\n  Q1: a\n---\n\n# Again\n\nIt is done.\n\n## Details\n\n- how it went\n")
+    before = transcript.read_text()
+    with_write(transcript, "Write", directory / "turns" / "02.md")
+    transcript.write_text(before + transcript.read_text().removeprefix(before).replace("T01:36", "T01:46"))
+    first, second = (t.written for t in read_session(directory, transcript).turns)
+    older, newer = (chat_path(directory / "turns", first + (second - first) * n / 3) for n in (1, 2))
+    for path in (older, newer):
+        path.write_text(chat_record("Noted.", first))
+    (directory / "plan").write_text(FOLDED_PLAN)
+    waiting_page.write_text(render_session(directory, transcript))
+    seen = probe(waiting_page, "folds", width=width)
+    names = ["more", "1 more", "1 more", "answered 1", "2 chat replies"]
+    assert [head["says"] for head in seen["heads"]] == names, seen["heads"]
+    for head in seen["heads"]:
+        assert head["opened"] and head["closed"] and head["hover"] == head["accent"] != head["ink"], head
+        assert head["chevron"] == head["ink"] and head["turned"] and head["marker"] == "none", head
+    tasks = seen["tasks"]
+    assert [step[0] for step in tasks[:5]] == ["A1", "1 more", "1 more", "answered 1", "answered 1"], "a closed fold's head is the last stop"
+    assert [step[1] for step in tasks[4:8]] == [False, True, False, True], "Enter, o, Enter"
+    assert tasks[8][0] == "Q1" and tasks[9] == ["answered 1", True] and tasks[10] == ["answered 1", False], "into what it holds, back, and closed"
+    assert seen["turns"] == [["02", []], ["02", ["more"]], ["02", ["more", "open"]], [newer.stem, ["2 chat replies"]], ["01", []], [newer.stem, ["2 chat replies"]],
+                             [newer.stem, ["2 chat replies", "open"]], [newer.stem, ["row"]], [older.stem, ["row"]], ["01", []], [older.stem, ["row"]]]
+    assert seen["A"] == [["answered 1", True], ["answered 1", False]], "from the turns"
 
 
 @pytest.mark.starts_process
@@ -1736,7 +1814,7 @@ def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_line
     write_page(read_session(page.parent, spoken), datetime.now())
     seen = probe(page, "log_keys", width=width, walk=[
         ["tab", "Tab"], ["o", "o"], ["j", "j"], ["enter", "Enter"], ["steps", "O"], ["walked", "G"], ["everything", "O"], ["reloaded", "reload"],
-        ["around", "O"], ["bottom", "Tab G"], ["up", "k"], ["top", "G g g"], ["line", "Tab click:.stretch-head"], ["shut", "click:.stretch-head"], ["clicked", "click:[data-level=steps]"], ["back", "Tab j j"]])
+        ["around", "O"], ["bottom", "Tab G"], ["up", "k"], ["top", "G g g"], ["line", "Tab click:.stretch-head"], ["shut", "click:.stretch-head"], ["clicked", "click:[data-level=steps]"], ["back", "Tab j j j"]])
     stretches, calls = ["The page is found. It is red. Now I am making it green.", "Run the suite"], [str(page.parent.name) + "/turns/04.md", "/repo/lines.py", "/repo/page.css"]
     lines = lambda name: [line if "/turns/" not in line else calls[0] for line in seen[name]["lines"]]
     assert (seen["opened"]["level"], lines("opened"), seen["opened"]["said"]) == ("summary", stretches, []), "it opens at summary, the newest on top"
@@ -1845,36 +1923,36 @@ def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_s
 @pytest.mark.starts_process
 def test_an_item_is_among_the_answered_ones_as_it_is_sent_and_the_keys_step_on_to_them(waiting_page: Path, tmp_path: Path) -> None:
     """answered-questions-stay-browsable: the send moves Q1 to the answered items, with what was sent, before any
-    render; ] past the last item that waits stops there once, then unfolds them and goes on; Enter opens the whole card, the pick marked,
-    read-only: a letter, a click on an option and the note key stage nothing. In the dialog [ and ] step across both.
+    render; ] past the last item that waits stops on their fold, which Enter opens; Enter on one opens the whole card, the pick marked,
+    read-only: a letter, a click on an option and the note key stage nothing. In the dialog [ and ] step from card to card, and out to the fold between both.
     A1, replaced by A2, says so, and the link in its card opens A2's."""
     directory = waiting_page.parent
     (directory / "turns" / "02.md").write_text("---\ndate: 2026-10-30\nsuperseded:\n  A1: A2\n---\n\n# Again\n\n## To do\n\n- [A2] **Review devops #4**\n")
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
     seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
                  keys=["]", "a", "n", "type:on Monday", "Enter", "r"],
-                 then=["]", "]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "]", "]", "]", "click:#a1 .outcome a", "]", "[", "]"])
-    sent, stop, onto, card, letter, click, note, replaced, back, waits, stop_open, on, _, led, *stops = seen["past"]
-    says = "no more open: ] again for the answered ones"
+                 then=["]", "]", "Enter", "]", "Enter", "b", "click:#q1 tr[data-option=b]", "n", "]", "[", "[", "[", "Enter", "]", "]", "]", "Enter", "click:#a1 .outcome a"])
+    sent, head, held, unfolded, onto, card, letter, click, note, replaced, back, up, waits, a2, led, first, second, a1, linked = seen["past"]
     listed = [["Q1", "a · Push now, on Monday"], ["A1", "replaced by A2"]]
-    assert (sent["listed"], sent["count"], sent["open"], sent["at"]) == (listed, "2", False, "A2"), sent
-    assert stop == sent and seen["toasts"][1:3] == [says, ""], "the last item that waits holds the first ] and says why, until the next"
-    assert {s["card"] for s in stops} == {"a2"} and [seen["toasts"][n] for n in (-3, -1)] == [says, says], "another key sets the stop again"
-    assert onto["at"] == "Q1" and onto["atPast"] and onto["open"], onto
+    assert (sent["listed"], sent["count"], sent["open"], sent["at"], sent["onHead"]) == (listed, "2", False, "A2", False), sent
+    assert head == held and (head["at"], head["onHead"], head["open"]) == (None, True, False), "past the last item that waits stands the fold, closed until Enter"
+    assert (unfolded["onHead"], unfolded["open"]) == (True, True), unfolded
+    assert onto["at"] == "Q1" and onto["atPast"] and not onto["onHead"], onto
     assert (card["card"], card["readOnly"], card["chosen"], card["outcome"]) == ("q1", True, ["a"], "a · Push now, on Monday\n\nsent"), card
-    assert (card["mark"], card["answerFirst"], waits["mark"], replaced["mark"], replaced["answerFirst"]) == (True, True, False, False, True)
+    assert (card["mark"], card["answerFirst"], a2["mark"], replaced["mark"], replaced["answerFirst"]) == (True, True, False, False, True)
     assert card["keys"] == ["[ ] items Esc back"], card
     assert letter == click == note == back == card and seen["batch"] == "", (letter, click, note, back)
     assert (replaced["card"], replaced["readOnly"], replaced["outcome"]) == ("a1", True, "replaced by A2\n\nin turn 02"), replaced
-    assert (stop_open["card"], on["card"]) == ("a2", "q1"), "so does the card open on it"
-    assert (waits["card"], waits["readOnly"]) == (led["card"], led["readOnly"]) == ("a2", False), (waits, led)
+    assert (up["card"], up["onHead"], waits["at"]) == (led["card"], led["onHead"], "A2") == (None, True, "A2"), "from a card, either way, the fold's head stands between"
+    assert (first["at"], second["at"], a1["card"]) == ("Q1", "A1", "a1")
+    assert (a2["card"], a2["readOnly"]) == (linked["card"], linked["readOnly"]) == ("a2", False), (a2, linked)
 
 
 @pytest.mark.starts_process
 def test_a_change_in_another_browser_leaves_the_keys_on_the_answered_row_they_were_on(waiting_page: Path) -> None:
     """The next letter would otherwise stage an answer on an item that waits, which the reader was not on."""
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), send=True,
-                 keys=["]", "a", "r"], then=["]", "]"], elsewhere_after={"staged": {"A1": {"act": "done"}}})
+                 keys=["]", "a", "r"], then=["]", "Enter", "]"], elsewhere_after={"staged": {"A1": {"act": "done"}}})
     assert seen["past"][-1]["at"] == "Q1" and seen["past"][-1]["atPast"], seen["past"]
     assert seen["told_after"]["at"] == "Q1" and seen["told_after"]["atPast"], seen["told_after"]
 

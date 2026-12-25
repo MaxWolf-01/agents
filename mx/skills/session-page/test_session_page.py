@@ -1190,7 +1190,7 @@ def test_three_next_steps_show_in_the_plans_order_and_the_rest_one_click_away(tm
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
     shown, folded = tasks[tasks.index("One"):tasks.index("</details>")].split('<details class="rest" id="rest-next">')
     assert re.findall("One|Two|Three|Four|Five|Zero", text_of(shown)) == ["One", "Two", "Three"]
-    assert text_of(folded) == "2 more · 1 under way Four Five Zero"
+    assert text_of(folded) == "2 more, 1 under way Four Five Zero"
     (directory / "plan").write_text("next One\n")
     tasks = elements(render_session(directory, transcript, now=NOW), QUESTIONS)[QUESTIONS]
     assert "One" in tasks and "rest-next" not in tasks
