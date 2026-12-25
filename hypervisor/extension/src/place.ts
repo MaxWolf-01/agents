@@ -31,8 +31,6 @@ export interface Work {
 	effort?: string;
 	/** The family of models that wrote what a review judges. */
 	wrote?: string;
-	/** The subscription of the usage drain it is part of. */
-	drain?: string;
 }
 
 /** Where a piece of work goes: the arguments that have mx's `sessions` start it there, and where that is and why. */
@@ -61,9 +59,9 @@ const NAME = /^[A-Za-z0-9][\w./-]*$/;
  * Where `work` goes. `runs` is how it runs: in a `window`, where max can be asked, or as a `task`, where nobody can.
  * Throws where nothing can start, with why and, for work that waits, when its subscription resets.
  */
-export async function place(home: string, { kind, account, model, effort, wrote, drain }: Work, runs: "window" | "task", signal?: AbortSignal): Promise<Place> {
-	const given = Object.entries({ account, model, wrote, drain }).flatMap(([flag, name]) => (name === undefined ? [] : [`--${flag}`, name]));
-	for (const name of [kind, account, model, effort, wrote, drain]) if (name !== undefined && !NAME.test(name)) throw new Error(`"${name}" is no name pick-model takes`);
+export async function place(home: string, { kind, account, model, effort, wrote }: Work, runs: "window" | "task", signal?: AbortSignal): Promise<Place> {
+	const given = Object.entries({ account, model, wrote }).flatMap(([flag, name]) => (name === undefined ? [] : [`--${flag}`, name]));
+	for (const name of [kind, account, model, effort, wrote]) if (name !== undefined && !NAME.test(name)) throw new Error(`"${name}" is no name pick-model takes`);
 	// It exits non-zero where nothing can start, its answer still on stdout.
 	const pick = parsed(await run(PICK_MODEL, [kind, "--runs", runs, ...given, "--json"], { env: { ...process.env, HOME: home }, signal, anyExit: true }));
 	const standing = (which: string) => Object.entries(pick.readings).filter(([, one]) => one.standing === which);

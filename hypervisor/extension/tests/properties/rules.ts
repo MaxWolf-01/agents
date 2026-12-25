@@ -193,7 +193,7 @@ const NAME = "[A-Za-z0-9][\\w./-]*";
 /** What `pick-model` answers with and `sessions` starts a session on. */
 const PLACE = `--model ${NAME} --effort (low|medium|high|xhigh)( --account ${NAME})?`;
 /** What a tool may ask of mx's `pick-model`: where one piece of work goes, or what each subscription has left. */
-const PICK_MODEL = new RegExp(`^(--plain|[a-z]+ --runs (window|task)( --account ${NAME})?( --model ${NAME})?( --wrote (claude|gemini))?( --drain ${NAME})? --json)$`);
+const PICK_MODEL = new RegExp(`^(--plain|[a-z]+ --runs (window|task)( --account ${NAME})?( --model ${NAME})?( --wrote (claude|gemini))? --json)$`);
 /** An interactive agy session: its model, its effort and its prompt, and nothing that widens what it may do. */
 function agySession(args: string[]): boolean {
 	return args.length === 6 && /^--model gemini-\S+ --effort (low|medium|high|xhigh) --prompt-interactive$/.test(args.slice(0, 5).join(" "));

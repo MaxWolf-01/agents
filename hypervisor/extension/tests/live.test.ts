@@ -54,7 +54,7 @@ test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the sessio
 	await stop();
 	const SESSIONS = ["start_session", "tell_session", "look", "delegate"];
 	const READ = ["read", "ls", "find", "grep", "memex"];
-	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "inbox", "tell_jarvis", "waiting", "judge", "wait", ...READ].sort());
+	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "wait", ...READ].sort());
 });
 
 test("a ping stays in the inbox while the hypervisor's memory is not open", async () => {

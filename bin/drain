@@ -35,6 +35,11 @@ Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), w
     reading {"read_at": when the meter was asked, "budgets": {budget: {"used", "resets_at", "five_hour": {"used", "resets_at"} | null} | {"error": str}}}
     left    {"job", "budget", "new", "backfill"} or {"job", "budget", "error"}
     retry   {"job", "item": str|null}
+    told    {"about": "change"|"dry", "upto": lines of the log it covers, "budgets": [str], "said": str}
+    untold  {"error": str}
+
+The loop runs $DRAIN_TELL (default `hv tell --ping`) with a message for the hypervisor on its stdin, once when somebody but the
+hypervisor changed the prompt or a limit, and once a plan when a budget has nothing left to do.
 
 `status --json`, and each line of `watch`:
     {"running": bool, "prompt": str, "plan": plan, "errors": [str],
@@ -54,6 +59,8 @@ Examples:
 
 import ctypes
 import fcntl
+import importlib.machinery
+import importlib.util
 import json
 import os
 import queue
@@ -92,6 +99,9 @@ UNSEEN = {"claude/personal": 1.0, "agy/gemini": 0.1, "agy/3p": 0.1}
 POLL = float(os.environ.get("DRAIN_POLL") or 120)  # seconds between readings while a budget is open; no meter pushes
 IDLE_POLL = 3600
 LEFT_EVERY = 600  # seconds after which a job with nothing left is asked again; nothing tells when it has more
+SETTLE = float(os.environ.get("DRAIN_SETTLE") or 15)  # seconds after a change, so that several made together are told as one
+TELL_AGAIN = 300  # seconds after a message that did not get through
+HYPERVISOR = "hypervisor"  # as the log's `who`; what it changes it is not told of
 OFFLINE_WAIT = 60  # seconds a budget waits after an item found the connection gone
 GRACE = 10  # seconds a stopped item has to end by itself
 
@@ -154,8 +164,15 @@ class State:
     failures: dict = field(default_factory=dict)  # by (job, item): how often, and the last error
     aside: dict = field(default_factory=dict)  # the errors of items set aside, by (job, item); item None is the job
     in_a_row: dict = field(default_factory=dict)  # by job: items set aside since one was last done
+    lines: int = 0
+    news: list = field(default_factory=list)  # (line, at, what changed) the hypervisor was not told of
+    dry_told: set = field(default_factory=set)  # budgets it was told have nothing left, since the plan was written
+    untold: str | None = None  # why the last message did not get through
 
     def fold(self, e: dict) -> None:
+        self.lines += 1
+        if e["type"] in ("limit", "prompt") and e["who"] != HYPERVISOR and e["from"] != e["to"]:
+            self.news.append((self.lines, e["at"], changed(e)))
         if handler := getattr(self, f"on_{e['type']}", None):
             handler(e)
 
@@ -169,7 +186,7 @@ class State:
         self.prompt = e["to"]
 
     def on_plan(self, e: dict) -> None:
-        self.plan, self.made = e["to"], {}
+        self.plan, self.made, self.dry_told = e["to"], {}, set()
         for run in self.runs.values():
             run.entry = None  # a place in the plan before
 
@@ -219,6 +236,15 @@ class State:
         for key in [k for k in self.left if k[1] == e["job"]]:
             self.left[key] = None
 
+    def on_told(self, e: dict) -> None:
+        self.untold = None
+        self.dry_told |= set(e["budgets"])
+        if e["about"] == "change":
+            self.news = [n for n in self.news if n[0] > e["upto"]]
+
+    def on_untold(self, e: dict) -> None:
+        self.untold = e["error"]
+
     def on_left(self, e: dict) -> None:
         self.left[e["budget"], e["job"]] = {k: e[k] for k in ("new", "backfill", "error") if k in e}
 
@@ -264,6 +290,15 @@ class State:
 
     def on(self, budget: str) -> list[Running]:
         return [r for r in self.runs.values() if r.budget == budget]
+
+
+def changed(e: dict) -> str:
+    """A change of a limit or the prompt, in words."""
+    why = f" ({e['why']})" if e["why"] else ""
+    if e["type"] == "prompt":
+        return f"{e['who']} set the prompt to {json.dumps(e['to'], ensure_ascii=False)}{why}"
+    moved = ", ".join(f"{k} {e['from'][k]} -> {v}" for k, v in e["to"].items() if e["from"][k] != v)
+    return f"{e['who']} set {e['budget']}: {moved}{why}"
 
 
 # --- the decision
@@ -411,6 +446,15 @@ def limit(log: Log, budget: str, who: str, why: str, **changes: object) -> None:
     log.append("limit", who, why, budget=budget, **{"from": asdict(was), "to": asdict(now)})
 
 
+def expire(log: Log, now: float) -> None:
+    """Turns off each budget whose limits were set in a week that has reset."""
+    state = log.state
+    for budget, limits in state.limits.items():
+        reset = (state.readings.get(budget) or {}).get("resets_at")
+        if limits.rate and not limits.every_week and reset and state.set_at[budget] < reset <= now:
+            limit(log, budget, "loop", "the week it was set for has reset", rate=0.0)
+
+
 # --- an item, which outlives the loop
 
 
@@ -518,6 +562,7 @@ class Loop:
         except BlockingIOError:
             die("a loop runs already; `drain status` shows what it does")
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
+        self.teller = shlex.split(os.environ.get("DRAIN_TELL") or "hv tell --ping")
         self.log = Log()
         self.selector = selectors.DefaultSelector()
         self.notify = Inotify(DIR)
@@ -547,7 +592,7 @@ class Loop:
     def step(self, now: float) -> float | None:
         """Does everything that is due, and says when something next is."""
         with self.log as log:
-            self.expire(now)
+            expire(log, now)
             self.bury()
             for run in set(log.state.runs) - self.watched:
                 self.watch(run)
@@ -558,8 +603,8 @@ class Loop:
                 self.asked["job", error] = now
                 print(f"drain: {error}", file=sys.stderr, flush=True)
         dues = [self.read_meter(now), self.count_left(jobs, now)]
-        for budget in BUDGETS:
-            dues.append(self.start(jobs, budget))
+        dues += [self.start(jobs, budget) for budget in BUDGETS]
+        dues.append(self.tell(jobs, now))
         for key, probe in list(self.probes.items()):
             if probe.asked + self.WITHIN <= now:
                 os.killpg(probe.child.pid, signal.SIGKILL)
@@ -607,26 +652,52 @@ class Loop:
                                 error="its process ended without a word")
                 forget(run)
 
-    # - the limits' week
+    # - the hypervisor
 
-    def expire(self, now: float) -> None:
-        """Turns off a budget whose limits were set in a week that has reset."""
+    def tell(self, jobs: dict[str, Job], now: float) -> float | None:
+        """Tells the hypervisor the next thing it has to know, and says when something may be to tell."""
         state = self.log.state
-        for budget, limits in state.limits.items():
-            reset = (state.readings.get(budget) or {}).get("resets_at")
-            if limits.rate and not limits.every_week and reset and state.set_at[budget] < reset <= now:
-                limit(self.log, budget, "loop", "the week it was set for has reset", rate=0.0)
+        if "tell" in self.probes:
+            return None
+        dry = [b for b in BUDGETS if b not in state.dry_told
+               and isinstance(found := decide(state, jobs, b, now), Wait) and found.dry]
+        if not state.news and not dry:
+            return None
+        due = state.news[-1][1] + SETTLE if state.news else now
+        if state.untold:
+            due = max(due, self.asked.get("tell", 0.0) + TELL_AGAIN)
+        if due > now:
+            return due
+        said = ("; ".join(n[2] for n in state.news) if state.news else
+                f"nothing is left to do on {', '.join(dry)}, and that budget is open")
+        said = f"The drain: {said}. Look with plan_drain and write its plan, by your instructions' The drain."
+        fields = {"about": "change" if state.news else "dry", "upto": state.lines, "budgets": [] if state.news else dry, "said": said}
+
+        def answer(code, out, error, asked) -> None:
+            with self.log as log:
+                if code == 0:
+                    log.append("told", "loop", **fields)
+                elif (why := (error or f"exit {code}")[-500:]) != log.state.untold:
+                    log.append("untold", "loop", error=why)
+
+        self.ask("tell", self.teller, answer, given=said)
+        return None
 
     # - what the loop asks
 
-    def ask(self, key: object, command: list[str], answer: Callable) -> None:
+    def ask(self, key: object, command: list[str], answer: Callable, given: str = "") -> None:
         now = self.asked[key] = time.time()
         try:
-            child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, cwd=Path.home(), start_new_session=True)
         except OSError as e:
             answer(-1, "", str(e), now)
             return
+        try:
+            with child.stdin:
+                child.stdin.write(given.encode())
+        except BrokenPipeError:
+            pass  # it ended without reading, and its exit says why
         self.probes[key] = Probe(child, now, answer)
         self.selector.register(child.stdout, selectors.EVENT_READ, key)
 
@@ -665,7 +736,7 @@ class Loop:
                 if read is None:
                     read = {b: {"error": (error or f"the meter exited {code}")[-500:]} for b in budgets}
                 with self.log as log:
-                    self.expire(time.time())
+                    expire(log, time.time())
                     log.append("reading", "loop", read_at=asked, budgets=read)
 
             self.ask(key, [*self.meter, *budgets], answer)
@@ -750,10 +821,29 @@ def read_weeks(budgets: list[str]) -> dict[str, dict]:
     for adapter in implementing("quota"):
         if not any(b.startswith(adapter.name + "/") for b in budgets):
             continue
-        for plan in adapter.plans(lambda account: None):
-            if (budget := f"{adapter.name}/{plan.account}") in found:
-                found[budget] = week_of_plan(plan)
+        # A login of this host is asked before the account's setup-token, whose reading is a paid call of one token.
+        for held in (lambda account: None, token_week):
+            for plan in adapter.plans(held):
+                if "error" in found.get(budget := f"{adapter.name}/{plan.account}", {}):
+                    found[budget] = week_of_plan(plan)
+            if adapter.name != "claude" or not any("error" in found[b] for b in budgets if b.startswith("claude/")):
+                break
     return found
+
+
+def token_week(account: str) -> dict:
+    """The week of a Claude account from its setup-token, by the quota spender's reading."""
+    from base_harness import Unread
+
+    path = str(REPO / "bin/quota-spender")
+    loader = importlib.machinery.SourceFileLoader("quota_spender", path)
+    spender = sys.modules["quota_spender"] = importlib.util.module_from_spec(importlib.util.spec_from_loader("quota_spender", loader))
+    sys.dont_write_bytecode = True  # its cache would land in bin/
+    loader.exec_module(spender)
+    try:
+        return spender.read_week(spender.account_token(account))
+    except spender.UsageUnread as e:
+        raise Unread(str(e)) from None
 
 
 def week_of_plan(plan: object) -> dict:
@@ -771,6 +861,8 @@ def status(state: State, now: float) -> dict:
     if state.plan is not None:
         errors += [f"the plan names {e['job']} on {b}, which no job file allows" for b, entries in state.plan.items()
                    for e in entries if b not in getattr(jobs.get(e["job"]), "budgets", ())]
+    if state.untold:
+        errors.append(f"the hypervisor could not be told: {state.untold}")
     budgets = {}
     for b in BUDGETS:
         reading, recent, found = state.readings.get(b) or {}, state.recent[b], decide(state, jobs, b, now)

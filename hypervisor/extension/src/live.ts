@@ -20,7 +20,7 @@ import { background, waitTool } from "./pace.ts";
 import { save } from "./inputs.ts";
 import { type HubConfig, hubOf, watchQueue } from "./queue.ts";
 import { remembering } from "./remembering.ts";
-import { inboxTool, jarvisTool, queueTools, sessionTools } from "./tools.ts";
+import { drainTool, inboxTool, jarvisTool, queueTools, sessionTools } from "./tools.ts";
 import { took, turns } from "./turns.ts";
 import { watch } from "./watch.ts";
 
@@ -35,7 +35,7 @@ export function live(config: SessionConfig & { profile?: string; jarvis?: Jarvis
 	return (pi) => {
 		const messages = inbox(config.store);
 		const work = background(messages);
-		const tools = [...sessionTools(config, work), inboxTool(messages), jarvisTool(config.jarvis ?? jarvisFromEnvironment()), ...queueTools(hub, config.store, clock), waitTool(work), ...exploreTools(config)];
+		const tools = [...sessionTools(config, work), inboxTool(messages), drainTool(config.home), jarvisTool(config.jarvis ?? jarvisFromEnvironment()), ...queueTools(hub, config.store, clock), waitTool(work), ...exploreTools(config)];
 		const time = turns(config.store, clock, (error) => void append(config.store, "time.jsonl", { at: new Date(clock()).toISOString(), error: String(error) }).catch(() => {}));
 		const memory = remembering(pi, { dir: profile, opening: () => open(), status: messages.statusLine });
 		tools.push(...memory.tools);
