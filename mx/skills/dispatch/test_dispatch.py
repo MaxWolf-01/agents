@@ -506,6 +506,8 @@ def skill_copy(toy: Path) -> Path:
     (skill / "tracker").symlink_to(SKILL.parent / "tracker")
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
+    (toy.parent / "bin").mkdir(exist_ok=True)
+    (toy.parent / "bin" / "job").symlink_to(SKILL.resolve().parents[1] / "bin" / "job")
     (skill / "dispatch" / "run-worker.sh").write_text(RUNNER)
     if not (toy.parent / "adapters").exists():
         (toy.parent / "adapters").symlink_to(SKILL.resolve().parents[1] / "adapters")
@@ -3259,6 +3261,8 @@ def test_the_first_spawn_on_a_remote_host_stages_it_whole(toy: Path, staged: Pat
     assert config["agentbase"] == "plans"
     with tarfile.open(remote / ".local" / "state" / "dispatch" / "lamp-main" / "adapters.tar") as adapters:
         assert "adapters/unattended.py" in adapters.getnames()
+    staged_job = remote / ".local" / "state" / "dispatch" / "lamp-main" / "job"
+    assert staged_job.read_text() == (SKILL.parents[1] / "bin" / "job").read_text()
     worktree = remote / "repos" / "dispatch" / "lamp-warm-preset"
     assert git(worktree, "branch", "--show-current").strip() == "ticket/warm-preset"
     assert git(worktree / "agent", "branch", "--show-current").strip() == "ticket/warm-preset"
@@ -3295,26 +3299,19 @@ STALE_JOB = "#!/bin/sh\necho stale\n"
 CURRENT_JOB = "#!/bin/sh\necho current\n"
 
 
-def init_with_job(toy: Path, job_dir: Path, fetch_fails: bool = False, on_path: str = "") -> subprocess.CompletedProcess:
-    """`dispatch-ctl init` on a host whose first `job` on PATH is a stale one in `job_dir`, behind a
-    `curl` that serves CURRENT_JOB, or fails as an unreachable network does. `on_path` is how PATH
-    spells `job_dir`, itself unless given."""
+def init_with_job(toy: Path, job_dir: Path, on_path: str = "") -> subprocess.CompletedProcess:
+    """`dispatch-ctl init`, CURRENT_JOB staged beside it, on a host whose first `job` on PATH is a stale
+    one in `job_dir`. `on_path` is how PATH spells `job_dir`, itself unless given."""
     scratch = toy.parent / "scratch"
     scratch.mkdir()
     shutil.copy(SKILL / "dispatch-ctl", scratch / "dispatch-ctl")
     shutil.copy(SKILL.parent / "tracker" / "pre-commit", scratch / "pre-commit")
+    (scratch / "job").write_text(CURRENT_JOB)
     job_dir.mkdir(parents=True, exist_ok=True)
     (job_dir / "job").write_text(STALE_JOB)
     (job_dir / "job").chmod(0o755)
-    fakes = toy.parent / "fakes"
-    fakes.mkdir()
-    served = toy.parent / "served-job"
-    served.write_text(CURRENT_JOB)
-    curl = "exit 22" if fetch_fails else f'while [ "$1" != -o ]; do shift; done; cp "{served}" "$2"'
-    (fakes / "curl").write_text(f"#!/bin/sh\n{curl}\n")
-    (fakes / "curl").chmod(0o755)
     env = environment(toy)
-    env["PATH"] = f"{on_path or job_dir}:{fakes}:{env['PATH']}"
+    env["PATH"] = f"{on_path or job_dir}:{env['PATH']}"
     repos = toy.parent / "repos"
     return subprocess.run(["bash", str(scratch / "dispatch-ctl"), "init", "lamp", "main", str(repos / "lamp.git"),
                            str(repos), str(repos / "lamp-agent.git"), "main"],
@@ -3323,17 +3320,18 @@ def init_with_job(toy: Path, job_dir: Path, fetch_fails: bool = False, on_path: 
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("spelling", ["as HOME spells it", "through a symlink"])
-def test_init_brings_the_job_it_fetched_current(toy: Path, spelling: str) -> None:
+def test_init_brings_the_job_it_installed_current(toy: Path, spelling: str) -> None:
     """`dispatch-init-refreshes-fetched-job`: a host whose `job` is the copy at ~/.local/bin/job
-    has the current one after `init`, however PATH spells that directory."""
-    fetched = toy.parent / "home" / ".local" / "bin"
+    has the one staged beside `dispatch-ctl` after `init`, however PATH spells that directory."""
+    installed = toy.parent / "home" / ".local" / "bin"
     on_path = {"as HOME spells it": "", "through a symlink": str(toy.parent / "linked-bin")}[spelling]
     if spelling == "through a symlink":
-        (toy.parent / "linked-bin").symlink_to(fetched)
-    said = init_with_job(toy, fetched, on_path=on_path)
+        (toy.parent / "linked-bin").symlink_to(installed)
+    said = init_with_job(toy, installed, on_path=on_path)
     assert said.returncode == 0, said.stderr
-    assert (fetched / "job").read_text() == CURRENT_JOB
-    assert os.access(fetched / "job", os.X_OK)
+    assert (installed / "job").read_text() == CURRENT_JOB
+    assert os.access(installed / "job", os.X_OK)
+    assert [p.name for p in installed.iterdir()] == ["job"]
 
 
 @pytest.mark.starts_process
@@ -3345,17 +3343,6 @@ def test_init_leaves_a_job_elsewhere_on_path_alone(toy: Path) -> None:
     assert said.returncode == 0, said.stderr
     assert (elsewhere / "job").read_text() == STALE_JOB
     assert not (toy.parent / "home" / ".local" / "bin" / "job").exists()
-
-
-@pytest.mark.starts_process
-def test_init_that_cannot_fetch_job_keeps_the_copy_it_has_and_says_so(toy: Path) -> None:
-    """`dispatch-init-refreshes-fetched-job`: the copy a failed fetch leaves still runs the wait loop."""
-    fetched = toy.parent / "home" / ".local" / "bin"
-    said = init_with_job(toy, fetched, fetch_fails=True)
-    assert said.returncode == 0, said.stderr
-    assert (fetched / "job").read_text() == STALE_JOB
-    assert "could not fetch job" in said.stderr, said.stderr
-    assert sorted(p.name for p in fetched.iterdir()) == ["job"]
 
 
 @pytest.mark.starts_process
