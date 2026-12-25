@@ -82,6 +82,7 @@ def test_a_make_target_fetches_first_and_runs_offline_on_the_cache_it_filled(tmp
     fetched = [n for n, (_, asked) in enumerate(calls) if "cache_packages.py" in asked]
     assert [calls[n][0] for n in fetched] == ["unset"], "it may go online"
     assert ["1", "run --quiet -"] in calls, "the repo's scripts are looked at too"
-    assert {offline for offline, _ in calls[fetched[0] + 1:]} == {"1"}, calls
+    # The fetch asks with 0 for what the cache lacks; a call left to its default could go online unasked.
+    assert "unset" not in {offline for offline, _ in calls[fetched[0] + 1:]}, calls
     handed = json.loads((tmp_path / "handed").read_text())
     assert {"UV_OFFLINE": "1", **kept}.items() <= handed.items()
