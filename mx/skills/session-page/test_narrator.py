@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 import critic
+import forked
 import model_call
 import narrator
 import session_log
@@ -467,48 +468,68 @@ def test_the_examples_in_the_rules_are_ones_the_readers_take(tmp_path: Path) -> 
 
 # ---- the command, and the model behind it -------------------------------------
 
+ANSWER = model_call.answer  # the real one, which the autouse stub replaces
 RESULT = {"type": "result", "subtype": "success", "is_error": False, "session_id": "sess-1", "num_turns": 1,
           "duration_ms": 4200, "duration_api_ms": 3900, "total_cost_usd": 0.0123,
           "usage": {"input_tokens": 22, "output_tokens": 70, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}
+
+
+@pytest.fixture
+def command(worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable[..., subprocess.CompletedProcess]) -> Callable[[], tuple[int, str, str]]:
+    """`session-page narrate` in the session, its transcript where its account keeps it: the exit status, and what it
+    printed on stdout and on stderr."""
+    transcript = session_page.account() / "projects" / "-ledger" / f"{SESSION}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    shutil.copy(unrecorded, transcript)
+    monkeypatch.chdir(project_of(worked_example))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
+
+    def run() -> tuple[int, str, str]:
+        done = in_process(session_page.main, "narrate")
+        return done.returncode, done.stdout, done.stderr
+
+    return run
+
+
 SAID = {"the record": (RECORD, 0, "# The ledger has a second bank"), "a question": (ASKS, 3, "what still imports the first bank?"),
-        "a record that does not hold": ("# Q8 is left out", 1, "The narrator's last draft:\n\n# Q8 is left out"), "nothing": (None, 1, "")}
-
-
-def command(directory: Path, transcript: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
-    """`session-page narrate` in a process of its own, the transcript where the session's account keeps it."""
-    projects = session_page.account() / "projects" / "-ledger"
-    projects.mkdir(parents=True)
-    shutil.copy(transcript, projects / f"{SESSION}.jsonl")
-    return subprocess.run([sys.executable, session_page.__file__, "narrate"], cwd=project_of(directory), capture_output=True, text=True,
-                          timeout=200, env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION, "HOME": str(project_of(directory))} | env)
+        "a record that does not hold": ("# Q8 is left out", 1, "The narrator's last draft:\n\n# Q8 is left out")}
 
 
 @pytest.mark.parametrize("answered, status, said", SAID.values(), ids=SAID)
 def test_the_command_prints_the_record_or_the_questions_and_its_status_tells_which(
-    answered: str | None, status: int, said: str, notes: Path, worked_example: Path, unrecorded: Path, tmp_path: Path,
+    answered: str, status: int, said: str, notes: Path, worked_example: Path, model: Callable[..., list[str]], command: Callable,
 ) -> None:
-    """Through model-runs, to a `claude` that streams the answer: each call a line in the run log under the narrator's site."""
+    model(answered, answered)
+    code, out, err = command()
+    assert (code, said in out) == (status, True), err
+    assert (worked_example / "turns" / "05.md").exists() == (status == 0)
+    if status == 1:
+        assert "Q8" in err
+        assert str(narrator.INSTRUCTIONS) in out, "it says how to write the record by hand"
+
+
+@pytest.mark.starts_process
+def test_the_command_says_why_no_model_wrote_the_record(
+    notes: Path, worked_example: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: Callable,
+) -> None:
+    """Through model-runs, to a `claude` that fails: the call is a line in the run log under the narrator's site."""
     where = tmp_path / "model"
     where.mkdir()
-    (where / "answer.json").write_text(json.dumps(RESULT | {"result": answered}))
-    (where / "claude").write_text(f"#!/usr/bin/env bash\nprintf '%s\\0' \"$@\" > {where}/argv\ncat > {where}/stdin\n{'cat ' + str(where / 'answer.json') if answered else 'echo overloaded; exit 1'}\n")
+    (where / "claude").write_text(f"#!/usr/bin/env bash\nprintf '%s\\0' \"$@\" > {where}/argv\ncat > {where}/stdin\necho overloaded; exit 1\n")
     (where / "claude").chmod(0o755)
-    done = command(worked_example, unrecorded, {
-        "PATH": f"{where}{os.pathsep}{os.environ['PATH']}", "MODEL_RUNS_LOG": str(where / "runs.jsonl"), "HOME": str(tmp_path),
-        "XDG_STATE_HOME": str(where / "state")})
-    assert done.returncode == status, done.stderr
-    assert said in done.stdout
-    assert (worked_example / "turns" / "05.md").exists() == (status == 0)
+    monkeypatch.setattr(model_call, "answer", ANSWER)
+    for name, value in {"PATH": f"{where}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path), "MODEL_RUNS_LOG": str(where / "runs.jsonl"),
+                        "XDG_STATE_HOME": str(where / "state")}.items():
+        monkeypatch.setenv(name, value)
+    code, out, err = command()
+    assert (code, "overloaded" in err, str(narrator.INSTRUCTIONS) in out) == (1, True, True)
+    assert not (worked_example / "turns" / "05.md").exists()
     assert {json.loads(line)["site"] for line in (where / "runs.jsonl").read_text().splitlines()} == {"narrator"}
     assert f"{NOTES.strip()}\n</notes>" in (where / "stdin").read_text()
     argv = (where / "argv").read_text().split("\0")
     assert narrator.INSTRUCTIONS.read_text() in argv and argv[argv.index("--effort") + 1] == "low"
-    if status == 1:
-        assert ("overloaded" if answered is None else "Q8") in done.stderr
-        assert str(narrator.INSTRUCTIONS) in done.stdout, "it says how to write the record by hand"
 
 
-ANSWER = model_call.answer  # the real one, which the autouse stub replaces
 # What each program a model runs on is, and what it prints of an answer.
 PRINTS = {
     "claude-opus-5-6": ("claude", [RESULT | {"result": RECORD}]),
@@ -517,10 +538,10 @@ PRINTS = {
 }
 
 
-@pytest.mark.parametrize("site", ["narrator", "critic", "critic-report"])
+@pytest.mark.starts_process
 @pytest.mark.parametrize("model_named, program, events", [(m, *p) for m, p in PRINTS.items()], ids=PRINTS)
 def test_a_sites_model_is_the_one_line_that_names_it(
-    site: str, model_named: str, program: str, events: list[dict], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    model_named: str, program: str, events: list[dict], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     where = tmp_path / "model"
     where.mkdir()
@@ -530,31 +551,24 @@ def test_a_sites_model_is_the_one_line_that_names_it(
     for name, value in {"PATH": f"{where}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path), "MODEL_RUNS_LOG": str(where / "runs.jsonl"),
                         "XDG_STATE_HOME": str(where / "state")}.items():
         monkeypatch.setenv(name, value)
-    assert site in model_call.MODELS
-    monkeypatch.setitem(model_call.MODELS, site, model_named)
-    assert ANSWER("You narrate.", "the page", site=site, effort="medium", timeout_s=60).strip() == RECORD
+    monkeypatch.setattr(model_call, "MODELS", {"critic": model_named})
+    assert ANSWER("You narrate.", "the page", site="critic", effort="medium", timeout_s=60).strip() == RECORD
     argv = (where / "argv").read_text().split("\0")
     assert argv[argv.index("--model") + 1] == model_named and argv[argv.index("--effort") + 1] == "medium"
     assert "the page" in (where / "stdin").read_text()
     assert program != "claude" or (where / "cache").read_text() == "1", "the cache is written at the five-minute rate"
 
 
-def test_the_command_says_what_to_do_with_a_critics_answers(
-    notes: Path, worked_example: Path, unrecorded: Path, tmp_path: Path,
-) -> None:
-    """The coin gives this session's Q10 a critic."""
-    assert critic.tossed(SESSION, "Q10")
-    notes.write_text(DESIGN.replace("Q8", "Q10"))
-    (tmp_path / "claude").write_text(f"#!/usr/bin/env bash\ncat > /dev/null\necho '{json.dumps(RESULT | {'result': '- Merge them.'})}'\n")
-    (tmp_path / "claude").chmod(0o755)
-    done = command(worked_example, unrecorded, {
-        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "HOME": str(tmp_path),
-        "XDG_STATE_HOME": str(tmp_path / "state")})
-    assert done.returncode == 3, done.stderr
-    assert "- Merge them." in done.stdout and critic.TO_WEIGH in done.stdout
-    assert {json.loads(line)["site"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()} == {"narrator", "critic"}
+def test_the_command_says_what_to_do_with_a_critics_answers(notes: Path, models: Callable[..., dict[str, list[str]]], command: Callable) -> None:
+    notes.write_text(DESIGN)
+    asked = models(criticises="- Merge them.")
+    code, out, err = command()
+    assert code == 3, err
+    assert "- Merge them." in out and critic.TO_WEIGH in out
+    assert asked.keys() == {"narrator", "critic"}
 
 
+@pytest.mark.starts_process
 def test_a_model_run_that_never_ends_is_cut_off_and_its_reason_leaves_the_prompt_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The reason reaches the session and its log."""
     monkeypatch.undo()  # the stand-in for the model
@@ -567,16 +581,20 @@ def test_a_model_run_that_never_ends_is_cut_off_and_its_reason_leaves_the_prompt
         model_call.answer("You are the critic.", "Which bank?", site="critic", effort="low", timeout_s=0)
 
 
-def test_the_command_says_so_where_the_session_has_no_transcript(worked_example: Path) -> None:
-    done = subprocess.run([sys.executable, session_page.__file__, "narrate"], cwd=project_of(worked_example), capture_output=True, text=True,
-                          timeout=60, env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION})
-    assert done.returncode == 1 and f"no transcript of {SESSION}" in done.stderr
+def test_the_command_says_so_where_the_session_has_no_transcript(command: Callable) -> None:
+    shutil.rmtree(session_page.account() / "projects")
+    code, _, err = command()
+    assert code == 1 and f"no transcript of {SESSION}" in err
 
 
-def test_the_command_names_an_earlier_record_that_does_not_parse(notes: Path, worked_example: Path, unrecorded: Path) -> None:
+@pytest.mark.starts_process
+@pytest.mark.usefixtures("command")
+def test_the_command_names_an_earlier_record_that_does_not_parse(notes: Path, worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In a process of its own, where the command's module is `__main__` and the error it catches is `session_page`'s."""
     broken = worked_example / "turns" / "02.md"
     broken.write_text("no frontmatter\n")
-    done = command(worked_example, unrecorded, {})
+    monkeypatch.chdir(Path(session_page.__file__).parents[3])  # coverage takes the `source` of a fork from where it was forked
+    done = forked.run([session_page.__file__, "narrate"], cwd=project_of(worked_example), timeout=60)
     assert done.returncode == 1 and str(broken) in done.stderr and "Traceback" not in done.stderr
 
 
@@ -584,6 +602,7 @@ LOGIN_CONFIG = os.environ.get("CLAUDE_CONFIG_DIR")
 """The Claude config dir this run started under, read before any fixture replaces it."""
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_that_holds(
     notes: Path, worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,

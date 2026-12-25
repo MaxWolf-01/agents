@@ -65,16 +65,16 @@ BARE_NAMES: dict[str, str] = {
         "session-page",
     ),
     **dict.fromkeys(
-        "worker-prompt.md dispatch-ctl dispatch dispatch.py landing.py dispatch-ps run-worker.sh dispatch_checks.py "
-        "test_dispatch.py test_dispatch_ps.py test_landing.py".split(),
+        "worker-prompt.md dispatch-ctl dispatch dispatch.py dispatch_steps.py dispatch_table.py landing.py dispatch-ps "
+        "run-worker.sh dispatch_checks.py test_dispatch.py test_dispatch_steps.py test_dispatch_table.py test_dispatch_ps.py test_landing.py".split(),
         "dispatch",
     ),
-    **dict.fromkeys("tracker.py commit_graph.py board.py board_page.py briefing.py test_tracker.py".split(), "tracker"),
+    **dict.fromkeys("tracker.py history.py board.py board_page.py briefing.py test_tracker.py test_history.py".split(), "tracker"),
     **dict.fromkeys(
-        "retro_collect.py retro_run.py test_retro_run.py lens-pass.md synthesize.md go-deep.md".split(),
+        "retro_collect.py retro_decisions.py retro_run.py test_retro_decisions.py test_retro_run.py lens-pass.md synthesize.md go-deep.md".split(),
         "retro",
     ),
-    **dict.fromkeys("TEST-SMELLS.md review test_review.py standards.md".split(), "code-review"),
+    **dict.fromkeys("TEST-SMELLS.md review review.py test_review.py standards.md".split(), "code-review"),
     **dict.fromkeys("blind_test.py lint_pages.py render_lint.py test_render_lint.py".split(), "show"),
     **dict.fromkeys("checkpoint.py pickup.py".split(), "handoff"),
     "CATALOGUE.md": "writing-for-humans",
@@ -709,13 +709,11 @@ def answered_in(texts: list[str]) -> set[str]:
     return {i for t in texts for i in ANSWERED.findall(t)}
 
 
-def open_comments(report: Path, state: dict | None) -> str:
-    """max's comments on the page that are neither deleted nor answered in any version of the report,
-    as markdown grouped by entry, for a run's stages to read."""
-    text = report.read_text()
-    entries = load(text)[4]
-    titles = {e.id or e.anchor.upper(): plain(e.title) for e in entries}
-    answered = answered_in([t for v in versions(report) for t in (v.text, v.message)] + [text])
+def open_comments(text: str, committed: list[Version], state: dict | None) -> str:
+    """max's comments on the page that are neither deleted nor answered in the report's `text` or any
+    committed version of it, as markdown grouped by entry, for a run's stages to read."""
+    titles = {e.id or e.anchor.upper(): plain(e.title) for e in load(text)[4]}
+    answered = answered_in([t for v in committed for t in (v.text, v.message)] + [text])
     pending = [c for c in (state or {}).get("comments", []) if not c.get("deleted") and c["id"] not in answered]
     if not pending:
         return "No comment of max's on the report's page is open.\n"
@@ -738,14 +736,20 @@ def open_comments(report: Path, state: dict | None) -> str:
 
 def render(report: Path, page: Path) -> None:
     """Write the page of `report` to `page`."""
-    text = report.read_text()
+    saved_at = state_file(page)
+    page.write_text(page_of(report.read_text(), versions(report), json.loads(saved_at.read_text()) if saved_at.is_file() else None,
+                            repo_root(report), page.resolve()))
+
+
+def page_of(text: str, committed: list[Version], saved: dict | None, root: Path, page: Path) -> str:
+    """The page at `page` of a report with this `text`, given its committed versions, the comments
+    saved on the page and the root of the repo its artefacts' paths start from."""
     title, run_line, intro, sections, entries = load(text)
     by_id = {e.id: e for e in entries if e.id}
     ids = set(by_id)
     for i in set(ID_RE.findall(dict(sections).get("Top recommendation", ""))) & ids:
         by_id[i].in_top = True
 
-    committed = versions(report)
     history = [(v.date, load(v.text)[4]) for v in committed]
     if not committed or committed[-1].text != text:
         history.append((run_date(run_line) or "this version", entries))
@@ -780,7 +784,6 @@ def render(report: Path, page: Path) -> None:
         + (changes_block(changes, prev_run) if changes else "")
         + f'<details class="fold prose"><summary aria-keyshortcuts="r">Rulings read before this run</summary>{linkify(md.render(intro), ids)}</details>'
     )
-    root = repo_root(report)
     data = {
         e.anchor: {
             "id": e.id or e.anchor.upper(),
@@ -789,18 +792,16 @@ def render(report: Path, page: Path) -> None:
             "rank": e.rank,
             "group": e.group,
             "line": lines.get(e.id, []),
-            "art": artefacts(e, root, page.resolve().parent),
+            "art": artefacts(e, root, page.parent),
         }
         for e in entries
     }
     for a, e in dropped.items():
         data[a] = {"id": e.id, "title": plain(e.title), "kind": "dropped", "rank": 0, "group": "",
                    "prev": prev_html(e, ids), "prevRun": prev_run, "line": lines.get(e.id, []), "art": []}
-    saved_at = state_file(page)
-    saved = json.loads(saved_at.read_text()) if saved_at.is_file() else None
-    page_data = {"entries": data, "run": run_date(run_line), "title": title, "key": str(page.resolve()),
+    page_data = {"entries": data, "run": run_date(run_line), "title": title, "key": str(page),
                  "saved": saved, "answered": sorted(answered_in([t for v in committed for t in (v.text, v.message)] + [text]))}
-    page.write_text(
+    return (
         TEMPLATE.replace("__TITLE__", html.escape(f"{title}, {run_date(run_line)}"))
         .replace("__HEADER__", header)
         .replace("__AREAS__", area_pills)
@@ -845,11 +846,10 @@ TOKENS = Path(__file__).resolve().parent.parent / "show" / "house-style" / "toke
 TEMPLATE = Path(__file__).with_name("report_page.html").read_text().replace("__TOKENS__", TOKENS.read_text())
 
 
-def changes_text(report: Path) -> str:
+def changes_text(text: str, committed: list[Version]) -> str:
     """What changed since the report's previous committed version, entry by entry by id, as the page
     derives it, one line per entry."""
-    text = report.read_text()
-    previous = previous_of(versions(report), text)
+    previous = previous_of(committed, text)
     if previous is None:
         return "No earlier committed version of the report differs from it.\n"
     _, prev_line, _, _, prev_entries = load(previous.text)
@@ -873,7 +873,7 @@ def cli(
         page: The HTML page to write; comments saved beside it, in <page>.state.json, are baked in. Without it, the script prints what changed since the report's previous committed version, entry by entry, as the page shows it.
     """
     if page is None:
-        print(changes_text(report), end="")
+        print(changes_text(report.read_text(), versions(report)), end="")
     else:
         render(report, page)
 

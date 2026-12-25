@@ -1,0 +1,377 @@
+"""Checks for what a retro's run decides (`retro_decisions.py`), each rule called with values: no check
+starts a process, reads a file or looks at the clock. The oracles are the retro's own tickets
+(retro-semi-automated, retro-runs-after-ten-merges, retro-take-ups-reach-a-worker-without-max) and
+`retro_run.py --help`. That a run does what is decided here is test_retro_run.py's.
+Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[linkify].
+"""
+
+import fnmatch
+import json
+import subprocess
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+import retro_decisions as decide
+from retro_checks import SINCE
+from retro_collect import stamp
+from retro_decisions import REPO, WORKFLOW, Reach, Terms
+
+FIRST = datetime(2026, 10, 12, 2, tzinfo=UTC)
+DAY, WEEK = timedelta(days=1), timedelta(weeks=1)
+AGENTS, AGENT, RUN = Path("/agents"), Path("/agents/agent"), Path("/data/agents/runs/2026-10-12T020000Z")
+REPORT = AGENT / "retro/report.md"
+TERMS = Terms(AGENTS, SINCE, FIRST, "", [], "base1")
+
+
+# ── whether it is due ────────────────────────────────────────────────────────
+# The ticket's rule (retro-runs-after-ten-merges): the count of merges, the starts of earlier runs and
+# the newest commit.
+
+A_COMMIT = f"a commit at {stamp(FIRST)} in /repo (0123abc)"
+
+
+EAST = timezone(timedelta(hours=10))
+"""A host ten hours east of UTC, whose day starts at 14:00 UTC."""
+
+
+def test_a_gated_run_waits_for_its_number_of_merges() -> None:
+    assert decide.gate(10, 9, FIRST, FIRST + DAY, [], A_COMMIT) == ("", (
+        f"9 of 10 merges into its trunks since {stamp(FIRST)}, "
+        f"and its 14-day backstop falls due at {stamp(FIRST + 14 * DAY)}"))
+    assert decide.gate(10, 10, FIRST, FIRST + DAY, [], A_COMMIT) == (
+        f"10 merges into its trunks since {stamp(FIRST)}", "")
+
+
+def test_a_day_with_many_merges_starts_one_run() -> None:
+    ran = [FIRST + DAY]  # 12:00 on the host
+    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=11), ran, A_COMMIT, EAST) == ("", (
+        f"due (20 merges into its trunks since {stamp(FIRST + DAY)}), "
+        f"but 1 run started today, the most it takes")), "13:00 UTC is the same host day as 02:00 UTC, 12:00 and 23:00 there"
+    assert decide.gate(10, 20, FIRST + DAY, FIRST + DAY + timedelta(hours=13), ran, A_COMMIT, EAST)[0], \
+        "15:00 UTC is the next host day, though the same UTC day"
+
+
+def test_no_more_than_three_gated_runs_start_in_any_seven_days() -> None:
+    starts, ran = [], []
+    for day in range(1, 9):
+        now = FIRST + day * DAY
+        due, held = decide.gate(1, 1, now - DAY, now, starts, A_COMMIT)
+        if due:
+            ran.append(day)
+            starts.append(now)
+        else:
+            last_held = held
+
+    assert ran == [1, 2, 3, 8], "day 8's seven days hold days 2 and 3 alone"
+    assert last_held.endswith("but 3 runs started in the 7 days to today, the most it takes")
+
+
+def test_a_gated_run_with_a_commit_and_too_few_merges_is_due_fourteen_days_after_its_last_and_with_no_commit_never() -> None:
+    assert decide.gate(10, 0, FIRST, FIRST + 13 * DAY, [], A_COMMIT)[0] == ""
+    assert decide.gate(10, 0, FIRST, FIRST + 14 * DAY, [], A_COMMIT) == (f"the 14-day backstop, with {A_COMMIT}", "")
+    assert decide.gate(10, 0, FIRST, FIRST + 60 * DAY, [], "") == ("", (
+        f"0 of 10 merges into its trunks since {stamp(FIRST)}, and with no commit since then, no backstop either"))
+
+
+def test_the_starts_a_run_log_holds_are_its_started_lines_alone_whatever_a_message_runs_over() -> None:
+    line = decide.start_line(WORKFLOW, TERMS, resume=False, due="")
+    log = (f"2026-10-12T02:00:01Z {decide.dirname(FIRST)} {line}\n"
+           "2026-10-13T00:00:00Z 2026-10-13T000000Z failed: collect: git log exited 128: fatal: x\n"
+           "hint:\n\nhint: see git help\n"
+           f"2026-10-13T00:00:00Z 2026-10-13T000000Z failed: collect: {decide.dirname(FIRST)} {line}\n"
+           f"2026-10-14T00:00:00Z 2026-10-14T000000Z {decide.start_line(WORKFLOW, TERMS, resume=True, due='')}\n")
+
+    assert decide.started(log) == [FIRST], "a resumed run started once"
+    assert decide.started("") == []
+
+
+def test_a_runs_first_line_says_what_it_is_of_and_why_it_is_due() -> None:
+    focused = Terms(AGENTS, SINCE, FIRST, "the backup scripts", [], None)
+    assert decide.start_line(REPO, focused, resume=False, due="3 merges") == (
+        "started: repo retro of /agents, 2026-10-05T00:00:00Z to 2026-10-12T02:00:00Z, focus: the backup scripts; due: 3 merges")
+
+
+def test_the_code_a_workflow_retro_reads_is_the_agents_repos_and_a_repo_retros_every_repos() -> None:
+    """The repos `retro/repos` lists are read for their git; their code, and so their merges, are not."""
+    assert decide.code_of(WORKFLOW, [AGENTS, Path("/dotfiles")]) == [AGENTS]
+    assert decide.code_of(REPO, [Path("/dotfiles"), Path("/quartz")]) == [Path("/dotfiles"), Path("/quartz")]
+
+
+# ── the terms a run keeps ────────────────────────────────────────────────────
+
+
+def start(kind: decide.Kind, last: datetime | None = None, since: datetime | None = None) -> datetime:
+    return decide.period_start(kind, REPORT, last, FIRST, since, decide.FIRST_WEEKS)
+
+
+@pytest.mark.parametrize("kind", [WORKFLOW, REPO])
+def test_a_period_starts_where_the_last_run_ended_or_at_since(kind: decide.Kind) -> None:
+    assert start(kind, last=SINCE) == SINCE
+    assert start(kind, last=SINCE, since=SINCE - DAY) == SINCE - DAY
+
+
+def test_a_repo_retros_first_run_takes_the_eight_weeks_before_it_and_a_workflow_retros_is_refused() -> None:
+    assert start(REPO) == FIRST - timedelta(weeks=8)
+    with pytest.raises(SystemExit, match="^no earlier run of this retro in /agents/agent/retro/report.md's history: pass --since$"):
+        start(WORKFLOW)
+
+
+KEPT = Terms(AGENTS, SINCE, FIRST, "the suite", [Path("/old/REPORT.md")], "base1")
+
+
+def test_a_resumed_run_keeps_its_period_focus_seed_and_base() -> None:
+    kept = KEPT.kept({"agents": AGENTS})
+    assert decide.resumed(RUN, kept, AGENTS, REPORT, "base1", None, "", []) == KEPT
+    assert json.loads(kept)["code"] == {"agents": "/agents"}, "what probe.py may run"
+
+
+@pytest.mark.parametrize(("change", "says"), [
+    ({"kept": None}, f"{RUN} holds no run.json"),
+    ({"since": SINCE - WEEK}, f"{RUN} keeps its own period, focus and seed"),
+    ({"focus": "the hub"}, f"{RUN} keeps its own period, focus and seed"),
+    ({"seed": [Path("/x")]}, f"{RUN} keeps its own period, focus and seed"),
+    ({"repo": Path("/dotfiles")}, f"{RUN} is a run of /agents, not of /dotfiles"),
+    ({"base": "base2"}, f"{REPORT} was committed to since {RUN.name} began"),
+])
+def test_a_resume_of_a_run_it_cannot_continue_is_refused_naming_it(change: dict, says: str) -> None:
+    given = dict(run=RUN, kept=KEPT.kept({}), repo=AGENTS, report=REPORT, base="base1", since=None, focus="", seed=[])
+    with pytest.raises(SystemExit) as refused:
+        decide.resumed(**given | change)
+    assert str(refused.value).startswith(says)
+
+
+# ── what a stage may touch ───────────────────────────────────────────────────
+
+
+def asked(stage: decide.Stage, within: Reach, need: str) -> list[str]:
+    """The values of one need on a stage's command line."""
+    return [arg.split("=", 1)[1] for arg in decide.launch(stage, RUN, within) if arg.startswith(f"--{need}=")]
+
+
+def refused(command: str, stage: decide.Stage, within: Reach) -> bool:
+    """Whether a stage's command is refused, as `model-runs` holds it: `*` matches any text, a refusal
+    wins over a listed command, and a command nobody listed is refused, with nobody to ask."""
+    def matches(need: str) -> bool:
+        return any(fnmatch.fnmatchcase(command, pattern) for pattern in asked(stage, within, need))
+    return matches("refuse") or not matches("command")
+
+
+HOME = Path("/home/u")
+QUARTZ, DOTFILES = HOME / "quartz", HOME / ".dotfiles"
+KINDS = {WORKFLOW: decide.reach(WORKFLOW, [AGENTS, DOTFILES], [AGENT, DOTFILES / "agent"]),
+         REPO: decide.reach(REPO, [DOTFILES, QUARTZ], [DOTFILES / "agent"])}
+STAGES = [pytest.param(kind, stage, id=f"{kind.name}: {stage.name}") for kind in KINDS for stage in kind.stages]
+
+
+@pytest.mark.parametrize(("kind", "stage"), STAGES)
+def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_reads(kind: decide.Kind, stage: decide.Stage) -> None:
+    within = KINDS[kind]
+    assert asked(stage, within, "writes") == [str(RUN)]
+    for d in within.git:
+        for command in ("push", "status", "diff /dev/null /etc/hosts", "log --output=/x", "blame --contents /x -- a"):
+            assert refused(f"git -C {d} {command}", stage, within), command
+        assert refused(f"git -C {d} log -p -- a", stage, within) == stage.fresh
+    assert refused(f"rm -rf {RUN}", stage, within) and refused("git -C /elsewhere log", stage, within)
+    line = decide.launch(stage, RUN, within)
+    assert line[line.index("--inherit") + 1] == "nothing"
+
+
+@pytest.mark.parametrize(("kind", "stage"), STAGES)
+def test_read_fresh_reads_its_run_directory_alone_and_the_later_stages_the_repos_their_trackers_and_the_skills(
+        kind: decide.Kind, stage: decide.Stage) -> None:
+    repos = {WORKFLOW: [AGENTS, DOTFILES, AGENT, DOTFILES / "agent"], REPO: [DOTFILES, QUARTZ, DOTFILES / "agent"]}[kind]
+    assert stage.fresh == (stage is kind.stages[0])
+    assert asked(stage, KINDS[kind], "reads") == [str(d) for d in ([RUN] if stage.fresh else [RUN, *repos, decide.HERE.parent])]
+
+
+def test_a_repo_retros_stages_reach_no_session_page_of_its_agent_repos_and_a_workflow_retros_do() -> None:
+    sessions = DOTFILES / "agent/sessions"
+    for stage in REPO.stages[1:]:
+        assert asked(stage, KINDS[REPO], "hides") == [str(sessions)]
+        assert refused(f"git -C {DOTFILES / 'agent'} show HEAD:sessions/0123abcd/session.md", stage, KINDS[REPO])
+        assert not refused(f"git -C {QUARTZ} log -p -- quartz.config.ts", stage, KINDS[REPO]), "a listed repo's history is read"
+    for stage in WORKFLOW.stages[1:]:
+        assert asked(stage, KINDS[WORKFLOW], "hides") == []
+        assert not refused(f"git -C {AGENT} show HEAD:sessions/0123abcd/session.md", stage, KINDS[WORKFLOW])
+
+
+@pytest.mark.parametrize(("kind", "stage"), STAGES)
+def test_the_lens_pass_alone_may_run_the_probes_and_on_its_own_run_directory_alone(kind: decide.Kind, stage: decide.Stage) -> None:
+    command, lens = f"{decide.PROBE} {RUN}", stage.name == "lens-pass"
+    assert refused(command, stage, KINDS[kind]) == (not lens)
+    assert refused(f"{decide.PROBE} /data", stage, KINDS[kind]) and refused(f"{command}; rm -rf {RUN}", stage, KINDS[kind])
+    assert asked(stage, KINDS[kind], "command-timeout") == ([str(decide.STAGE_TIMEOUT)] if lens else []), \
+        "the probes take an hour and more, which is cut off otherwise"
+    assert decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS])["probe"] == command, "the prompt names the command its rule allows"
+
+
+def test_a_prompt_names_the_repos_the_code_and_the_focus_and_an_unknown_name_in_one_is_an_error() -> None:
+    repos = [AGENTS, DOTFILES]
+    workflow = decide.prompt_values(WORKFLOW, TERMS, RUN, AGENT, repos)
+    assert (workflow["repos"], workflow["code"]) == ("- /agents\n- /home/u/.dotfiles", "- /agents")
+    assert workflow["focus"] == "max named no focus for this run." and "every interactive session" in workflow["sessions"]
+    repo = decide.prompt_values(REPO, KEPT, RUN, AGENT, repos)
+    assert repo["code"] == repo["repos"] and '"the suite"' in repo["focus"] and "worked in its repos" in repo["sessions"]
+    assert decide.render("{{kind}} of {{repo}}, {{since}}", workflow) == "workflow retro of /agents, 2026-10-05T00:00:00Z"
+    with pytest.raises(KeyError):
+        decide.render("{{nobody}}", workflow)
+
+
+# ── which stages run, and what one lacks ─────────────────────────────────────
+
+
+def names(stages: list[decide.Stage]) -> list[str]:
+    return [stage.name for stage in stages]
+
+
+def test_a_workflow_retro_runs_its_deep_dives_and_a_repo_retro_none() -> None:
+    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "follow-up", "go-deep", "lens-pass", "synthesize"]
+    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "follow-up", "lens-pass", "synthesize"]
+
+
+def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
+    own, named = (decide.stages_to_run(WORKFLOW, False, {}.get, *given) for given in (("", ""), ("claude-sonnet-5-5", "medium")))
+    assert [(s.model, s.effort) for s in own] == [(s.model, s.effort) for s in WORKFLOW.stages]
+    assert {(s.model, s.effort) for s in named} == {("claude-sonnet-5-5", "medium")}
+    line = decide.launch(named[1], RUN, KINDS[WORKFLOW])
+    assert [line[line.index(flag) + 1] for flag in ("--model", "--subagents", "--effort")] == ["claude-sonnet-5-5", "claude-sonnet-5-5", "medium"]
+
+
+WRITTEN = {"batches.json": '[{"name": "batch-01"}, {"name": "sample-01"}]',
+           **dict.fromkeys(("notes/batch-01.md", "notes/sample-01.md", "notes/git.md", "follow-up.md", "deep/leading-words.md",
+                            "deep/permissions.md", "lens-pass/architecture.md", "lens-pass/bloat.md", "lens-pass/tests.md",
+                            "lens-pass/footguns.md", "lens-pass/escaped-defects.md", "report.md", "changes.md"), "written\n"),
+           "take-ups.json": "[]\n"}
+
+
+@pytest.mark.parametrize(("lost", "runs"), [
+    ([], []),
+    (["notes/sample-01.md"], ["read-fresh"]),
+    (["deep/permissions.md", "report.md"], ["go-deep", "synthesize"]),
+])
+@pytest.mark.parametrize("how", ["left out", "empty"])
+def test_a_resumed_run_runs_the_stages_that_left_out_a_file(lost: list[str], runs: list[str], how: str) -> None:
+    files = {name: text for name, text in WRITTEN.items() if name not in lost} | (dict.fromkeys(lost, "") if how == "empty" else {})
+    assert names(decide.stages_to_run(WORKFLOW, True, files.get, "", "")) == runs
+    assert names(decide.stages_to_run(WORKFLOW, False, files.get, "", "")) == names(list(WORKFLOW.stages)), "a new run runs them all"
+
+
+def test_a_resumed_run_runs_synthesis_again_where_its_output_failed_its_check() -> None:
+    assert names(decide.stages_to_run(WORKFLOW, True, (WRITTEN | synthesis("live", [FAST])).get, "", "")) == ["synthesize"]
+
+
+def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_whose_output_fails_its_check() -> None:
+    fresh, synthesis = WORKFLOW.stages[0], WORKFLOW.stages[-1]
+    assert decide.went_wrong(fresh, 0, WRITTEN.get) == decide.went_wrong(synthesis, 0, WRITTEN.get) == ""
+    assert decide.went_wrong(fresh, 143, WRITTEN.get) == "exited 143"
+    assert decide.went_wrong(fresh, 0, {"batches.json": WRITTEN["batches.json"], "notes/batch-01.md": "x"}.get) == \
+        "left out notes/sample-01.md, notes/git.md"
+    broken = WRITTEN | {"take-ups.json": "{"}
+    assert decide.went_wrong(synthesis, 0, broken.get).startswith("wrote what fails its check: take-ups.json is no list of take-ups (")
+
+
+def test_the_periods_sessions_are_batched_a_project_together_and_the_older_samples_in_batches_of_their_own() -> None:
+    third = decide.BATCH_CHARS // 3 + 1  # two fit in a batch, three do not
+    rows = [dict(id=sid, set="sessions", project=f"/repos/{project}", start=f"2026-10-06T{hour:02d}:00:00Z")
+            for sid, project, hour in (("b2", "b", 12), ("a1", "a", 9), ("b1", "b", 10), ("a2", "a", 11))]
+    rows += [dict(id=f"day{day}", set="sample", project="/repos/a", start=f"2026-09-0{day}T09:00:00Z") for day in (5, 4, 3, 2, 1)]
+    size = {"sample/day5.md": decide.BATCH_CHARS + 1}
+
+    batches = decide.batches(rows, lambda digest: size.get(digest, third))
+
+    assert [(b["name"], b["digests"], b["chars"]) for b in batches] == [
+        ("batch-01", ["sessions/a1.md", "sessions/a2.md"], 2 * third),
+        ("batch-02", ["sessions/b1.md", "sessions/b2.md"], 2 * third),
+        ("sample-01", ["sample/day1.md", "sample/day2.md"], 2 * third),
+        ("sample-02", ["sample/day3.md", "sample/day4.md"], 2 * third),
+        ("sample-03", ["sample/day5.md"], decide.BATCH_CHARS + 1),
+    ]
+
+
+def test_a_first_run_has_no_earlier_report() -> None:
+    assert decide.earlier_reports("", "", {}) == {}
+
+
+# ── the commit ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("change", "says"), [
+    ({}, ""),
+    ({"underway": "a merge"}, "/agents/agent is in the middle of a merge"),
+    ({"head": "verdict"}, "/agents/agent/retro/report.md was committed to while the run ran"),
+    ({"base": None}, "/agents/agent/retro/report.md was committed to while the run ran"),
+    ({"status": "M  retro/report.md\n M retro/report.html\n"}, "retro/report.md, retro/report.html has changes of its own in /agents/agent"),
+])
+def test_a_report_is_not_committed_over_an_operation_under_way_or_a_verdict_written_into_it(change: dict, says: str) -> None:
+    assert decide.uncommittable(**dict(agent=AGENT, base="base1", underway=None, head="base1", status="") | change) == says
+
+
+def test_the_commits_body_is_the_why_of_each_change_and_its_trailers_the_period() -> None:
+    assert decide.commit_message(WORKFLOW, TERMS, "- F1 sharpened\n\n") == (
+        "retro: the workflow retro of 2026-10-05 to 2026-10-12\n\n- F1 sharpened\n\n"
+        "Retro-since: 2026-10-05T00:00:00Z\nRetro-until: 2026-10-12T02:00:00Z\n")
+
+
+def test_what_failed_is_said_with_what_git_printed_or_by_its_type() -> None:
+    locked = subprocess.CalledProcessError(128, ["git", "-C", "/agents/agent", "commit", "-m", "x"], "", "fatal: index.lock exists\n")
+    hook = subprocess.CalledProcessError(1, ["git", "-C", "/agents/agent", "commit"], "the hook says no\n", "")
+    assert decide.failure(locked) == "git -C /agents/agent commit -m x exited 128: fatal: index.lock exists"
+    assert decide.failure(FileNotFoundError("no seed")) == "FileNotFoundError: no seed"
+    assert decide.uncommitted(locked) == "git commit failed (fatal: index.lock exists)"
+    assert decide.uncommitted(hook) == "git commit failed (the hook says no)"
+    assert decide.uncommitted(KeyError("F1")) == "its page failed (KeyError: 'F1')"
+
+
+# ── max's take-ups ───────────────────────────────────────────────────────────
+
+FAST = dict(entry="F1", comment="C1", slug="fast-suite", title="Run the suite in parallel", priority=2, size="S",
+            brief="The suite takes nine minutes.\n", criteria=["Under two minutes", "No test is skipped"])
+
+
+def synthesis(state: str, asked: object, changes: str = "- F1: C1 took it up", comments: str = "- C1, 2026-10-14, on the run of x: fix this",
+              current: str = "live") -> dict[str, str]:
+    """The files synthesis's check reads: F1 in `state` now and in `current` in the report before."""
+    report = "# Workflow retro: agents\n\nRun x\n\n## Findings\n\n### F1 The suite is slow\n\n- **State**: {}\n"
+    return {"report.md": report.format(state), "previous/current.md": report.format(current), "previous/comments.md": comments,
+            "changes.md": changes, "take-ups.json": json.dumps(asked)}
+
+
+@pytest.mark.parametrize(("files", "says"), [
+    (synthesis("taken up as fast-suite", [FAST]), []),
+    (synthesis("live", [], changes="- C1 read as context"), []),
+    (synthesis("taken up as fast-suite", [FAST], comments="", current="to take up, C1"), []),  # an older run left it to a session to file
+    (synthesis("live", [FAST]), ["F1's State does not say `taken up as fast-suite`"]),
+    (synthesis("to take up, C1", []), ["F1's State is `to take up, C1`, and the run files a take-up itself"]),
+    (synthesis("live", [], changes="- F1 sharpened, C11"), ["changes.md does not say how it read C1"]),
+    (synthesis("taken up as fast-suite", [FAST | {"comment": "C9"}]), ["fast-suite answers C9, which is no open comment of max's"]),
+    (synthesis("live", [{"entry": "F1"}]), ["take-ups.json is no list of take-ups ("]),
+])
+def test_a_synthesis_whose_take_ups_and_report_disagree_is_named_where_they_do(files: dict[str, str], says: list[str]) -> None:
+    found = decide.take_up_problems(files.get)
+    assert len(found) == len(says) and all(f.startswith(s) for f, s in zip(found, says)), found
+
+
+COMMENTS = [{"id": "C1", "at": "2026-10-14T09:00:00Z", "text": "definitely fix this\n\nplease"}]
+[TAKE_UP] = decide.take_ups(json.dumps([FAST]))
+
+
+def test_a_ticket_is_filed_open_its_brief_opening_on_the_entry_the_report_and_maxs_words() -> None:
+    assert decide.filing(TAKE_UP, COMMENTS, "", FIRST + WEEK) == decide.Filing(
+        ["fast-suite", "--status", "open", "--priority", "2", "--size", "S", "--title", "Run the suite in parallel",
+         "--message", "file fast-suite: max took up the retro's F1 in C1"],
+        "From the retro's F1, `retro/report.md` of 2026-10-19, which max took up in his comment C1 on its page, 2026-10-14:\n\n"
+        "> definitely fix this\n>\n> please\n\nThe suite takes nine minutes.\n",
+        "- [ ] Under two minutes\n- [ ] No test is skipped\n")
+
+
+def test_a_ticket_already_filed_for_the_same_entry_and_comment_is_not_filed_again() -> None:
+    filed = "---\nstatus: open\n---\n\n# Run it\n\n## Brief\n\n" + decide.filing(TAKE_UP, COMMENTS, "", FIRST).brief
+    assert decide.filing(TAKE_UP, COMMENTS, filed, FIRST + WEEK) == ""
+    assert isinstance(decide.filing(TAKE_UP, COMMENTS, filed.replace("comment C1", "comment C2"), FIRST), decide.Filing), \
+        "the tracker refuses a slug another ticket holds"
+
+
+def test_a_take_up_of_a_comment_the_page_lost_is_not_filed_without_maxs_words() -> None:
+    assert decide.filing(TAKE_UP, [], "", FIRST) == "fast-suite takes up C1, which the page's comments do not hold"

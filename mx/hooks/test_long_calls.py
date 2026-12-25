@@ -27,6 +27,7 @@ def ran(log: Path) -> list[str]:
     return sorted(c for c in log.read_text().splitlines() if c != "a shell call")
 
 
+@pytest.mark.starts_process
 def test_in_auto_mode_calls_in_one_response_are_judged_as_written_and_run_under_job(jobs: dict, tmp_path: Path) -> None:
     """Auto mode judges each call of a response as the agent wrote it: it runs those it allows under `job call`, and
     refuses the one it must by the agent's own command."""
@@ -57,6 +58,7 @@ def test_in_auto_mode_calls_in_one_response_are_judged_as_written_and_run_under_
     assert ran(log) == sorted(c for c, _ in bash_results(lines) if c != rm), "each it allowed ran under `job call`"
 
 
+@pytest.mark.starts_process
 def test_a_call_past_30s_comes_back_as_a_job_and_so_does_a_wait_on_it(jobs: dict, tmp_path: Path) -> None:
     """A `job wait` is a call like any other, back after 30 s with the job it runs as. A `cd` carries to the next call,
     as it does run in place."""
@@ -74,6 +76,7 @@ def test_a_call_past_30s_comes_back_as_a_job_and_so_does_a_wait_on_it(jobs: dict
     assert waited and "is still running after 30s" in waited[0], said
 
 
+@pytest.mark.starts_process
 def test_a_call_past_10k_characters_returns_its_exit_its_size_and_a_file_failing_or_not(jobs: dict,
                                                                                          tmp_path: Path) -> None:
     """Neither of Claude Code's own cuts applies: a call past 10k returns one line in place of its output, and the
@@ -93,6 +96,7 @@ def test_a_call_past_10k_characters_returns_its_exit_its_size_and_a_file_failing
     assert "Exit code 3" in said["seq 1 2000; exit 3"] and short in said["seq 1 2000; exit 3"], "failing or not"
 
 
+@pytest.mark.starts_process
 def test_a_spawned_session_runs_its_calls_under_job_to_their_end(jobs: dict, tmp_path: Path) -> None:
     """A spawned session's calls run under `job call` with no window: one past the 30 s window blocks to its end, and
     one past 10k returns the one line with its file."""
@@ -108,6 +112,7 @@ def test_a_spawned_session_runs_its_calls_under_job_to_their_end(jobs: dict, tmp
     assert ran(log) == sorted(c for c, _ in bash_results(lines)), "each ran under `job call`"
 
 
+@pytest.mark.starts_process
 def test_a_call_that_asks_for_the_terminal_returns_at_once_and_waits_in_its_pane(jobs: dict, tmp_path: Path) -> None:
     """A command that reads from the terminal is stopped by the kernel as it asks: the call comes back at once with
     the job waiting for input in its pane, not after its window as a job that never ends."""

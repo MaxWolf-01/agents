@@ -62,6 +62,7 @@ def restless(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[Callable[
     awaited("chrome_crashpad_handler", within=10)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_run_that_kills_its_browsers_leaves_a_concurrent_runs_alive(tmp_path: Path, restless) -> None:
     """Two runs on one host at once, one named by MX_RUN and one by the directory it ran in: the
@@ -87,6 +88,7 @@ def test_a_run_that_kills_its_browsers_leaves_a_concurrent_runs_alive(tmp_path: 
         bystander.wait()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_run_is_mx_run_where_set_and_the_working_directory_where_not(tmp_path: Path, restless) -> None:
     """`browsers` with no run names the one its caller is in, the same way a launch does."""
@@ -112,6 +114,7 @@ def launches(text: str, shell: bool) -> Iterator[tuple[int, str]]:
             yield text.count("\n", 0, m.start()) + 1, m.group(1)
 
 
+@pytest.mark.starts_process
 def test_every_browser_mx_launches_carries_its_run() -> None:
     """A launch site that leaves the tag off makes a browser no run can kill but by name."""
     tracked = subprocess.run(["git", "ls-files", "mx", "docs"], cwd=REPO, capture_output=True, text=True,

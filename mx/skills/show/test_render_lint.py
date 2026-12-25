@@ -174,6 +174,7 @@ def png_size(path: Path) -> tuple[int, int]:
     return int.from_bytes(header[:4]), int.from_bytes(header[4:])
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("face", [NARROW, WIDE])
 def test_board_row_marks_at_their_own_offsets_collide_and_the_tag_box_cuts_its_tag_off(tmp_path, face):
     """Each long title runs under the badge in its row, and the feature tag too long for its box is
@@ -189,6 +190,7 @@ def test_board_row_marks_at_their_own_offsets_collide_and_the_tag_box_cuts_its_t
     assert code == 1
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("face", [NARROW, WIDE])
 def test_the_same_board_row_marks_on_a_grid_collide_nowhere(tmp_path, face):
     """The tag its box still cuts off is truncated by design, which never fails a run."""
@@ -197,6 +199,7 @@ def test_the_same_board_row_marks_on_a_grid_collide_nowhere(tmp_path, face):
     assert code == 0
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("face, advance", [(NARROW, 965 / 2000), (WIDE, 600 / 1000)])
 def test_a_check_measures_the_face_it_brings_and_not_the_hosts(tmp_path, face, advance):
     """Thirty 16px x's run thirty of the face's own advances, read from the font file: 965 of
@@ -208,6 +211,7 @@ def test_a_check_measures_the_face_it_brings_and_not_the_hosts(tmp_path, face, a
     assert abs(findings[0]["by"] - (30 * advance * 16 - 80)) <= 0.2, findings[0]["by"]
 
 
+@pytest.mark.starts_process
 def test_a_line_wider_than_its_box_escapes_it(tmp_path):
     """The kind the board's no-overlap Property leans on hardest and the one nothing here read: a
     line of text wider than the box holding it, with nothing set to hide the rest. What the reader
@@ -218,6 +222,7 @@ def test_a_line_wider_than_its_box_escapes_it(tmp_path):
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_the_same_line_in_a_box_wide_enough_passes(tmp_path):
     code, findings = lint(tmp_path, '<div style="width:400px;white-space:nowrap">A title far too long for it</div>')
     assert findings == []
@@ -229,6 +234,7 @@ def row(width: int) -> str:
     return f'<div style="white-space:nowrap"><span style="display:inline-block;width:{width}px">A row {width}px wide</span></div>'
 
 
+@pytest.mark.starts_process
 def test_a_row_that_fits_the_window_escapes_the_narrow_page_only_when_asked_to_look(tmp_path):
     """800px fits a 1400px window and the same window at 150% zoom, which lays out 933px, and does
     not fit 700px."""
@@ -238,6 +244,7 @@ def test_a_row_that_fits_the_window_escapes_the_narrow_page_only_when_asked_to_l
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_row_too_wide_at_zoom_is_reported_once_at_the_first_width_it_escapes(tmp_path):
     """1000px escapes 933px and 700px alike, and is one finding."""
     code, findings = lint(tmp_path, row(1000), "--narrow")
@@ -245,6 +252,7 @@ def test_a_row_too_wide_at_zoom_is_reported_once_at_the_first_width_it_escapes(t
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_labels_that_take_no_pointer_still_collide(tmp_path):
     """The reader sees text the pointer passes through, so hit-testing it must not lose it, however
     firmly the page says so."""
@@ -254,6 +262,7 @@ def test_labels_that_take_no_pointer_still_collide(tmp_path):
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_labels_under_a_pseudo_element_that_takes_the_pointer_still_collide(tmp_path):
     """A transparent layer a page draws as ::after over its labels hides none of them."""
     code, findings = lint(
@@ -265,6 +274,7 @@ def test_labels_under_a_pseudo_element_that_takes_the_pointer_still_collide(tmp_
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_labels_a_box_paints_past_its_edge_collide(tmp_path):
     """overflow-clip-margin paints what a box holds past its own edge, which only the engine knows."""
     code, findings = lint(
@@ -280,6 +290,7 @@ def test_labels_a_box_paints_past_its_edge_collide(tmp_path):
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_two_labels_drawn_over_each_other_collide(tmp_path):
     code, findings = lint(tmp_path, TWO_LABELS.format(one=10, two=12))
     assert kinds(findings) == ["overlap"]
@@ -287,12 +298,14 @@ def test_two_labels_drawn_over_each_other_collide(tmp_path):
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_the_same_two_labels_apart_pass(tmp_path):
     code, findings = lint(tmp_path, TWO_LABELS.format(one=10, two=34))
     assert findings == []
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_text_inside_a_parent_does_not_overlap_it(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -305,6 +318,7 @@ def test_text_inside_a_parent_does_not_overlap_it(tmp_path):
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_a_clipped_title_is_reported_and_the_run_still_passes(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -318,6 +332,7 @@ def test_a_clipped_title_is_reported_and_the_run_still_passes(tmp_path):
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_a_clipped_text_names_every_box_that_cuts_it(tmp_path):
     """A text set to truncate in a box of its own can still be cut by a box around it, which is a
     different finding: the cutters tell the two apart, the box that cuts less included. A box
@@ -346,6 +361,7 @@ def monospace(chars: int, box: str) -> str:
     return f'<div style="width:80px;overflow:hidden;white-space:nowrap;font-family:\'{WIDE}\';{box}"><span>{"x" * chars}</span></div>'
 
 
+@pytest.mark.starts_process
 def test_a_clipped_finding_measures_its_cut_to_the_pixel(tmp_path):
     """A monospace line twice as long runs exactly one line's width further, so the longer one is
     cut by twice the shorter one's cut plus the 80px of box the shorter one filled. A border on the
@@ -356,6 +372,7 @@ def test_a_clipped_finding_measures_its_cut_to_the_pixel(tmp_path):
     assert bordered == one
 
 
+@pytest.mark.starts_process
 def test_a_text_in_two_boxes_that_cut_the_same_side_names_both(tmp_path):
     """The inner box cuts the line where it ends, and the narrower box around it cuts 20px more of
     what that left showing: the size is the most either cut, the inner one's, the same as without
@@ -372,12 +389,14 @@ def test_a_text_in_two_boxes_that_cut_the_same_side_names_both(tmp_path):
     assert nested["by"] == alone["by"]
 
 
+@pytest.mark.starts_process
 def test_a_box_whose_clip_margin_holds_its_line_cuts_none_of_it(tmp_path):
     code, findings = lint(tmp_path, '<div style="width:80px;overflow:clip;overflow-clip-margin:200px;white-space:nowrap">A line past its box</div>')
     assert findings == []
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_text_a_clip_leaves_nothing_of_is_hidden_rather_than_clipped(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -390,6 +409,7 @@ def test_text_a_clip_leaves_nothing_of_is_hidden_rather_than_clipped(tmp_path):
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_a_folded_disclosure_holds_no_visible_text(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -403,12 +423,14 @@ def test_a_folded_disclosure_holds_no_visible_text(tmp_path):
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_an_open_disclosure_still_has_its_text_measured(tmp_path):
     code, findings = lint(tmp_path, f"<details open><summary>Ticket one</summary>{TWO_LABELS.format(one=10, two=12)}</details>")
     assert kinds(findings) == ["overlap"]
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_text_in_a_box_that_generates_none_is_measured(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -423,6 +445,7 @@ def test_text_in_a_box_that_generates_none_is_measured(tmp_path):
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_box_less_element_hides_its_text_by_visibility_and_not_by_opacity(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -439,6 +462,7 @@ def test_a_box_less_element_hides_its_text_by_visibility_and_not_by_opacity(tmp_
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_section_the_browser_renders_late_is_measured(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -451,6 +475,7 @@ def test_a_section_the_browser_renders_late_is_measured(tmp_path):
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_labels_an_intersection_observer_places_once_in_view_are_measured(tmp_path):
     """The observer's callback comes on a rendering update of the browser's own, which the page's
     clock does not drive."""
@@ -472,6 +497,7 @@ def test_labels_an_intersection_observer_places_once_in_view_are_measured(tmp_pa
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_labels_a_lazy_image_pushes_apart_once_loaded_are_not_reported(tmp_path):
     """A lazy image's load starts once the browser renders it in view, after the page loaded."""
     (tmp_path / "tall.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="28"/>')
@@ -490,6 +516,7 @@ def test_labels_a_lazy_image_pushes_apart_once_loaded_are_not_reported(tmp_path)
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_a_static_box_does_not_clip_the_labels_absolutely_positioned_inside_it(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -505,6 +532,7 @@ def test_a_static_box_does_not_clip_the_labels_absolutely_positioned_inside_it(t
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_positioned_box_does_clip_what_it_holds(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -518,6 +546,7 @@ def test_a_positioned_box_does_clip_what_it_holds(tmp_path):
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_a_box_that_holds_what_it_positions_clips_it_however_it_holds_it(tmp_path):
     held = "perspective:500px", "backdrop-filter:blur(1px)", "translate:0 0", "offset-path:circle(1px)", "will-change:Transform"
     code, findings = lint(
@@ -535,6 +564,7 @@ def test_a_box_that_holds_what_it_positions_clips_it_however_it_holds_it(tmp_pat
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_the_page_itself_clips_what_it_pushes_out_of_the_viewport(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -548,6 +578,7 @@ def test_the_page_itself_clips_what_it_pushes_out_of_the_viewport(tmp_path):
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_the_page_does_not_clip_what_it_keeps_in_the_viewport(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -561,18 +592,21 @@ def test_the_page_does_not_clip_what_it_keeps_in_the_viewport(tmp_path):
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_page_that_scrolls_down_shows_what_a_viewport_sized_layout_puts_below_the_fold(tmp_path):
     code, findings = lint(tmp_path, "<style>body { overflow-x: hidden }</style>" + TWO_SCREENS)
     assert kinds(findings) == ["overlap"]
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_page_that_cannot_scroll_down_hides_it(tmp_path):
     code, findings = lint(tmp_path, "<style>html { overflow: hidden }</style>" + TWO_SCREENS)
     assert findings == []
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_a_page_that_scrolls_sideways_shows_what_stands_off_to_the_right(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -586,6 +620,7 @@ def test_a_page_that_scrolls_sideways_shows_what_stands_off_to_the_right(tmp_pat
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_box_holds_what_will_change_says_it_will_position_and_not_what_merely_reads_like_it(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -606,6 +641,7 @@ def test_a_box_holds_what_will_change_says_it_will_position_and_not_what_merely_
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_finding_below_the_first_screen_still_gets_its_crop(tmp_path):
     code, findings = lint(tmp_path, TWO_SCREENS, crops=tmp_path / "crops")
     assert code == 1
@@ -618,6 +654,7 @@ def test_a_finding_below_the_first_screen_still_gets_its_crop(tmp_path):
     assert abs(wide - (box["w"] + 48)) <= 1 and abs(tall - (box["h"] + 48)) <= 1, (wide, tall, box)
 
 
+@pytest.mark.starts_process
 def test_a_page_still_moving_once_its_requests_are_done_is_measured_once_it_stops(tmp_path):
     """The board's own failure, as one page: the labels are stacked when the requests stop and
     apart a moment later, so a run that measures once the requests stop reads a collision nobody sees."""
@@ -626,12 +663,14 @@ def test_a_page_still_moving_once_its_requests_are_done_is_measured_once_it_stop
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_a_page_that_settles_into_a_collision_still_reports_it(tmp_path):
     code, findings = lint(tmp_path, settles(top_at_first=34, top_at_rest=12))
     assert kinds(findings) == ["overlap"]
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_page_that_never_stops_moving_is_unmeasurable(tmp_path):
     """Distinct from a finding and from the run itself failing: nothing on the page was measured,
     so a clean result would be a lie and an overlap would be an accident of timing."""
@@ -641,6 +680,7 @@ def test_a_page_that_never_stops_moving_is_unmeasurable(tmp_path):
     assert code == 2
 
 
+@pytest.mark.starts_process
 def test_what_an_address_scrolls_under_fixed_chrome_is_no_finding(tmp_path):
     """A page is read at the top, where its chrome belongs; the fragment in an address decides
     what the reader scrolls to, not what the page puts under its own bar."""
@@ -649,6 +689,7 @@ def test_what_an_address_scrolls_under_fixed_chrome_is_no_finding(tmp_path):
     assert code == 0
 
 
+@pytest.mark.starts_process
 def test_the_same_chrome_over_the_top_of_the_page_still_collides(tmp_path):
     code, findings = lint(tmp_path, FIXED_CHROME.format(above=""), at="#note")
     assert kinds(findings) == ["overlap"]
@@ -656,6 +697,7 @@ def test_the_same_chrome_over_the_top_of_the_page_still_collides(tmp_path):
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_card_painted_over_a_text_is_no_finding_and_two_visible_texts_are(tmp_path):
     """An overlap is a collision only where the browser paints both texts. The note under the card
     is not one a reader can see crossed, so it is not one the tool reports; the pair beside it,
@@ -676,6 +718,7 @@ def test_a_card_painted_over_a_text_is_no_finding_and_two_visible_texts_are(tmp_
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_finding_names_the_element_it_was_measured_on(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -685,6 +728,7 @@ def test_a_finding_names_the_element_it_was_measured_on(tmp_path):
     assert code == 1
 
 
+@pytest.mark.starts_process
 def test_a_scrolling_box_cuts_nothing_off(tmp_path):
     code, findings = lint(
         tmp_path,
@@ -740,6 +784,7 @@ def remote() -> Iterator[Remote]:
     r.server.shutdown()
 
 
+@pytest.mark.starts_process
 def test_a_page_measured_from_its_copies_no_longer_waits_on_the_server_they_came_from(tmp_path, remote):
     cache = tmp_path / "cache"
     code, findings = lint(tmp_path, remote.page, "--cache", str(cache))
@@ -751,6 +796,7 @@ def test_a_page_measured_from_its_copies_no_longer_waits_on_the_server_they_came
     assert kinds(findings) == ["overlap"] and code == 1
 
 
+@pytest.mark.starts_process
 def test_a_script_behind_a_redirect_is_kept_with_the_redirect(tmp_path, remote):
     moved, cache = remote.page.replace("labels.js", "moved.js"), str(tmp_path / "cache")
     code, findings = lint(tmp_path, moved, "--cache", cache)
@@ -759,6 +805,7 @@ def test_a_script_behind_a_redirect_is_kept_with_the_redirect(tmp_path, remote):
     assert kinds(findings) == ["overlap"] and code == 1, "the redirect was not kept, so the page lost its script offline"
 
 
+@pytest.mark.starts_process
 def test_with_the_network_cut_off_a_page_without_its_copy_is_measured_without_the_script(tmp_path, remote):
     remote.hanging.set()
     code, findings = lint(tmp_path, remote.page, "--cache", str(tmp_path / "cache"), env={"MX_PAGE_CACHE_OFFLINE": "1"})

@@ -156,6 +156,7 @@ def named(found: dict[int, list[dict]]) -> str:
     )
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("view", VIEWS)
 @pytest.mark.parametrize("width", WIDTHS)
@@ -182,6 +183,7 @@ DEFECTS = {
 }
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("width", WIDTHS)
 def test_defects_put_back_into_the_board_are_reported_at_every_band_width(transcribed: Demo, tmp_path: Path, path_with: Callable[..., Path], width: int) -> None:
@@ -235,6 +237,7 @@ def probe(page: Path, width: int, env: dict[str, str]) -> dict:
 
 # the row beside the graph panel, the row on its own, and the row reflowed; and the first of them
 # with no graph engine to draw with
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize(("width", "offline"), [(1500, False), (1100, False), (920, False), (1500, True)])
 def test_every_mark_shows_its_words_on_hover_inside_the_viewport(transcribed: Demo, tmp_path: Path, width: int, offline: bool, path_with: Callable[..., Path]) -> None:
@@ -332,6 +335,7 @@ def graph_probe(page: Path, env: dict[str, str]) -> dict:
     return json.loads(done.stdout)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("offline", [False, True])
 def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window(transcribed: Demo, tmp_path: Path, offline: bool, path_with: Callable[..., Path]) -> None:
@@ -443,6 +447,7 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
     assert {width: f for width in (450, 900, 1600) if (f := lint([str(doc)], width))} == {}
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine_did_not_load(transcribed: Demo, tmp_path: Path) -> None:
     """The ticket's acceptance criterion: a file whose bytes differ from its pinned hash is refused,
@@ -468,6 +473,7 @@ def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine
     assert seen["rest"] == {"folded": True, "scheme": "night", "errors": []}, f"the rest of the board: {seen['rest']}"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_an_open_tab_says_the_board_is_stale_while_the_watchers_passes_fail(transcribed: Demo, tmp_path: Path) -> None:
     """`board-watcher-restarts-on-new-code#P3`: the note shows in a tab already open, without

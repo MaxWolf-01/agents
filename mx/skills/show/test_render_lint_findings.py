@@ -239,11 +239,13 @@ def run(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(LINT), *args], capture_output=True, text=True, timeout=60)
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("args, code", [((), 3), (("--help",), 0)], ids=["no page", "help"])
 def test_a_usage_error_is_the_run_failing_and_help_is_not(args, code):
     assert run(*args).returncode == code
 
 
+@pytest.mark.starts_process
 def test_a_run_that_fails_exits_3_saying_why(tmp_path):
     """The crops directory cannot be made under a file."""
     (tmp_path / "file").write_text("")

@@ -36,10 +36,10 @@ def main() -> None:
     if status.session:
         with suppress(OSError):
             keep_status(adapter, status, now)
-    print(f"{who(status)}\n{use(status, now)}")
+    print(f"{who(status, git(status.cwd))}\n{use(status, now)}")
 
 
-def who(status: Status) -> str:
+def who(status: Status, repo: str) -> str:
     user, host = pwd.getpwuid(os.geteuid()).pw_name, socket.gethostname().partition(".")[0]
     row = f"{DIM}{status.session} │{END} " if status.session else ""
     row += f"{CYAN}[{WHITE}{host}{CYAN}]{END} {WHITE}{user}{END} {GREEN}in{END} \033[33;1m{status.cwd.name}{END}"
@@ -47,7 +47,7 @@ def who(status: Status) -> str:
         row += f" {GREEN}with{END} {CYAN}{status.model}{END}"
     if status.effort:
         row += f" {DIM}({status.effort}){END}"
-    if repo := git(status.cwd):
+    if repo:
         row += f" {DIM}│{END} {MAGENTA}{repo}{END}"
     if status.lasted is not None:
         row += f" {DIM}│{END} {WHITE}{length(status.lasted)}{END}"
@@ -102,10 +102,14 @@ def tokens(count: int) -> str:
 
 
 def git(directory: Path) -> str:
-    """The branch, the commits ahead of its upstream and behind it, and the files staged, modified and untracked; empty
-    where no branch is checked out."""
-    said = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch"], capture_output=True, text=True, check=False,
-                          cwd=directory if directory.is_dir() else None).stdout.splitlines()
+    """How the repo at `directory` stands."""
+    return standing(subprocess.run(["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch"], capture_output=True, text=True, check=False,
+                                   cwd=directory if directory.is_dir() else None).stdout.splitlines())
+
+
+def standing(said: list[str]) -> str:
+    """The branch, the commits ahead of its upstream and behind it, and the files staged, modified and untracked, from what
+    `git status` says; empty where no branch is checked out."""
     head = {key: value for key, _, value in (line[2:].partition(" ") for line in said if line.startswith("# "))}
     branch = head.get("branch.head", "(detached)")
     if branch == "(detached)":

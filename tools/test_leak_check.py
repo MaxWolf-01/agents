@@ -19,10 +19,12 @@ import pytest
 TAG = os.environ["TAG"]
 
 
+@pytest.mark.starts_process
 def test_leaves_a_process_in_a_session_of_its_own():
     subprocess.Popen(["setsid", "sleep", f"600.{TAG}1"])
 
 
+@pytest.mark.starts_process
 def test_leaves_a_daemon_that_double_forked():
     subprocess.run(["bash", "-c", f"( setsid sleep 600.{TAG}2 & ) &"])
 
@@ -38,16 +40,19 @@ def follow():
     proc.kill()
 
 
+@pytest.mark.starts_process
 def test_whose_cleanup_raises_before_its_kill(follow):
     assert follow.poll() is None
 
 
+@pytest.mark.starts_process
 def test_that_ends_what_it_started():
     proc = subprocess.Popen(["sleep", "600"])
     proc.kill()
     proc.wait()
 
 
+@pytest.mark.starts_process
 def test_that_kills_a_process_group_and_moves_on():
     '''The kernel takes a killed process down after the kill returns, the later the more memory it holds.'''
     held = "import sys; held = bytearray(512 * 2**20); print(flush=True); sys.stdin.read()"
@@ -64,6 +69,7 @@ def server():
     proc.wait()
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("n", [1, 2])
 def test_using_a_process_a_module_fixture_holds(server, n):
     assert server.poll() is None
@@ -89,6 +95,7 @@ def outcome(report: str, test: str) -> str:
     return [line.split()[0] for line in report.splitlines() if f"::{test} " in line + " " and line.split()[0].isupper()][-1]
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("test", "sleep"), [("test_leaves_a_process_in_a_session_of_its_own", 1),
                                              ("test_leaves_a_daemon_that_double_forked", 2),
                                              ("test_whose_cleanup_raises_before_its_kill", 3)])
@@ -99,6 +106,7 @@ def test_a_test_that_leaves_a_process_running_fails_naming_it_and_it_is_killed(r
     assert subprocess.run(["pgrep", "-f", f"^sleep 600\\.{tag}{sleep}$"]).returncode == 1
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("test", ["test_that_ends_what_it_started", "test_that_kills_a_process_group_and_moves_on",
                                   "test_using_a_process_a_module_fixture_holds[1]",
                                   "test_using_a_process_a_module_fixture_holds[2]"])

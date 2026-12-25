@@ -63,7 +63,7 @@ TEST = """make -n test JOBS=1 TESTS=any-TESTS | grep -q TESTS || { echo "FAILED:
 exec make -s test JOBS=1 TESTS="$*\""""
 VERDICTS = "verdicts.txt"
 SPENT = "seconds-spent"  # beside the groups: how long each group that ran took, a line each
-BUDGET = 60 * 60  # seconds; the lens pass has retro_run.STAGE_TIMEOUT for all its code lenses
+BUDGET = 60 * 60  # seconds; the lens pass has retro_decisions.STAGE_TIMEOUT for all its code lenses
 RUN_TIMEOUT = 600  # seconds one patch's tests may take
 MEMORY = min(8 << 30, (os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 4) >> 30 << 30)
 """Bytes a group may hold, every file it writes included."""

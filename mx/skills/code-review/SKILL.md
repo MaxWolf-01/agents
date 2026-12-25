@@ -32,7 +32,7 @@ The script gathers the standards sources by what the diff touches, and the promp
 
 ### 4. Run the reviewers
 
-`review`, beside this file and on `PATH`, runs them. `review --help` is the manual: run it before your first review.
+`review`, on `PATH` and `review.py` beside this file, runs them. `review --help` is the manual: run it before your first review.
 
 It takes minutes and narrates one line per reviewer, so run it where you can watch it (`/mx:tmux`). Your judgment is how hard the reviewers work, scaled to the work:
 

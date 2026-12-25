@@ -4,7 +4,7 @@
 # ///
 """Checks for the board's reading of a tracker. Run: uv run test_board.py
 
-Four seams: the tracker loader (a fixture tracker on disk in, ticket state out), the graph
+Four seams: the tracker loader (a project held in memory in, ticket state out), the graph
 sources (which tickets become nodes, in which class, joined by which edges), the board's values
 (`board.view`: the groups, and each row with its marks, its questions, its copy buttons and the
 blocks it reads as opened; `board.read`: what a render reads, GitHub and the briefing included),
@@ -42,7 +42,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,18 +73,21 @@ from board import (
 import briefing
 import github
 from briefing import CADENCE, QUIET, Briefing, cache_path
-from demo_tracker import S1, S2, S3, S4, Demo, build as build_demo
+from demo_tracker import S1, S2, S4, Demo, build as build_demo
+from history import InMemory, must, run_git
+from project_checks import ROOT, Project, built, commit, merged
 from demo_tracker import commit as demo_commit, git as demo_git, transcript as write_transcript
 
+READ_AT = datetime(2026, 9, 21, 9, 30)
 TREE = "lamp-ui"  # a hyphen, so a slugged id and the raw slug can be told apart
 
 
-def ticket(
-    path: Path, status: str, blocked_by: list[str] | None = None, parent: str | None = None,
+def ticket_text(
+    slug: str, status: str, blocked_by: list[str] | None = None, parent: str | None = None,
     needs_user: bool = False, gh: list[str] | None = None, priority: int | None = 2,
     size: str | None = "S", brief: str | None = None, name: str | None = None, unseen: bool = False,
-) -> None:
-    """One ticket file the tracker's rules accept, at `path`; its slug is the file's stem."""
+) -> str:
+    """One ticket file the tracker's rules accept."""
     lines = ["---", f"status: {status}"]
     if parent:
         lines.append(f"parent: {parent}")
@@ -100,29 +103,54 @@ def ticket(
         lines.append(f"priority: {priority}")
     if size:
         lines.append(f"size: {size}")
-    lines += ["---", "", f"# {name or path.stem.replace('-', ' ')}", "", "## Brief", ""]
+    lines += ["---", "", f"# {name or slug.replace('-', ' ')}", "", "## Brief", ""]
     if brief:
         lines += [brief, ""]
     lines += ["## What to build", "", "Cut from the worker's closing comment on first: the `suite` is slow.", ""]
-    path.write_text("\n".join(lines))
+    return "\n".join(lines)
+
+
+def ticket(path: Path, status: str, **said: object) -> None:
+    """The ticket file at `path`, its slug the file's stem."""
+    path.write_text(ticket_text(path.stem, status, **said))
+
+
+def at(slug: str) -> Path:
+    """Where a project held in memory has a ticket's file."""
+    return ROOT / tracker_module.TICKETS / f"{slug}.md"
+
 
 
 @pytest.fixture
-def tracker(tmp_path: Path) -> Path:
+def held() -> Project:
+    """A project with no ticket yet, held in memory."""
+    return Project()
+
+
+@pytest.fixture
+def lamp(held: Project) -> Project:
     """A flat tracker: one tree of seven tickets under `lamp-ui`, and three tickets in no tree."""
+    held.texts[at(TREE)] = ticket_text(TREE, "open", priority=1, size="L", name="Feat")
+    held.texts[at("first")] = ticket_text("first", "done", parent=TREE)
+    held.texts[at("second")] = ticket_text("second", "open", parent=TREE)
+    held.texts[at("faster-suite")] = ticket_text("faster-suite", "proposed", parent=TREE, blocked_by=["second"])
+    held.texts[at("uses-fast-suite")] = ticket_text("uses-fast-suite", "open", parent=TREE, blocked_by=["faster-suite"])
+    held.texts[at("after-first")] = ticket_text("after-first", "open", parent=TREE, blocked_by=["first"])
+    held.texts[at("needs-chore")] = ticket_text("needs-chore", "open", parent=TREE, blocked_by=["small-chore"])
+    held.texts[at("built")] = ticket_text("built", "review", parent=TREE, blocked_by=["first"], gh=["acme/backend#317", "acme/helix#412"])
+    held.texts[at("loose-idea")] = ticket_text("loose-idea", "proposed", blocked_by=["second"])
+    held.texts[at("small-chore")] = ticket_text("small-chore", "open")
+    held.texts[at("quoted")] = ticket_text("quoted", "open", blocked_by=["first"], name='Say "no limit" plainly')
+    return held
+
+
+@pytest.fixture
+def tracker(tmp_path: Path, lamp: Project) -> Path:
+    """`lamp`'s ticket files in a directory."""
     root = tmp_path / "repo" / "agent" / "tickets"
     root.mkdir(parents=True)
-    ticket(root / f"{TREE}.md", "open", priority=1, size="L", name="Feat")
-    ticket(root / "first.md", "done", parent=TREE)
-    ticket(root / "second.md", "open", parent=TREE)
-    ticket(root / "faster-suite.md", "proposed", parent=TREE, blocked_by=["second"])
-    ticket(root / "uses-fast-suite.md", "open", parent=TREE, blocked_by=["faster-suite"])
-    ticket(root / "after-first.md", "open", parent=TREE, blocked_by=["first"])
-    ticket(root / "needs-chore.md", "open", parent=TREE, blocked_by=["small-chore"])
-    ticket(root / "built.md", "review", parent=TREE, blocked_by=["first"], gh=["acme/backend#317", "acme/helix#412"])
-    ticket(root / "loose-idea.md", "proposed", blocked_by=["second"])
-    ticket(root / "small-chore.md", "open")
-    ticket(root / "quoted.md", "open", blocked_by=["first"], name='Say "no limit" plainly')
+    for path, text in lamp.texts.items():
+        (root / path.name).write_text(text)
     return root
 
 
@@ -155,19 +183,37 @@ def stub_diffview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[
     return stub
 
 
-def load(root: Path, repo: Path | None = None) -> dict[str, board.Ticket]:
-    """The tracker as the board reads it, by slug, its links written from the tracker's directory."""
-    return {t.slug: t for t in load_tickets(root, repo, root.parent)}
+def shown(held: Project, reviewed: Collection[str] = (), shows: Mapping[str, Mapping[Path, bool]] = {}) -> list[board.Ticket]:
+    """The project's tickets as the board shows them, with the review pages and the show directories beside them."""
+    return board.tickets_of(held.tracker, board.Beside({}, reviewed, shows), ROOT / "agent")
 
 
-def view_of(root: Path, repo: Path | None = None) -> board.View:
-    """The board's values for the tracker at `root`, with no answer from GitHub."""
+def load(held: Project) -> dict[str, board.Ticket]:
+    return {t.slug: t for t in shown(held)}
+
+
+def view_of(held: Project, reviewed: Collection[str] = (), shows: Mapping[str, Mapping[Path, bool]] = {}) -> board.View:
+    """The board's values for the project, with no answer from GitHub."""
+    return board.view(shown(held, reviewed, shows))
+
+
+def view_on_disk(root: Path, repo: Path) -> board.View:
+    """The board's values for the tracker at `root`, with the sessions of `repo`'s commits."""
     return board.view(load_tickets(root, repo, root.parent))
 
 
-def page_of(root: Path) -> str:
+@pytest.fixture(scope="session")
+def demo_view(demo: Demo) -> board.View:
+    """The board's values for the demo tracker and this machine's transcripts of it, read once per run."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("CLAUDE_CONFIG_DIR", str(demo.transcripts.parent))
+        board.recorded_here.cache_clear()
+        return view_on_disk(demo.root, demo.repo)
+
+
+def page_of(held: Project) -> str:
     """The page itself, for the checks that pin its markup."""
-    return render_page(Reading("demo", load_tickets(root, None, root.parent), ""), stamp="s", stamp_src="s.js")
+    return render_page(Reading("demo", shown(held), "", READ_AT), stamp="s", stamp_src="s.js")
 
 
 def rows_in(seen: board.View, group: str) -> set[str]:
@@ -219,8 +265,8 @@ def row_copies(row: board.Row) -> list[board.Copy]:
 # ---- loader ---------------------------------------------------------------
 
 
-def test_a_proposed_ticket_is_off_the_frontier_whatever_blocks_it(tracker: Path) -> None:
-    read = load(tracker)
+def test_a_proposed_ticket_is_off_the_frontier_whatever_blocks_it(lamp: Project) -> None:
+    read = load(lamp)
     assert read["faster-suite"].status == "proposed"
     assert read["loose-idea"].status == "proposed"
     assert sorted(slug for slug, t in read.items() if t.status == "open") == [
@@ -228,66 +274,64 @@ def test_a_proposed_ticket_is_off_the_frontier_whatever_blocks_it(tracker: Path)
     ]
 
 
-def test_a_ticket_waiting_on_a_proposal_is_blocked_until_the_ruling_lands_as_done(tracker: Path) -> None:
-    assert load(tracker)["uses-fast-suite"].status == "blocked"
-    ticket(tracker / "faster-suite.md", "open", parent=TREE, blocked_by=["second"])
-    assert load(tracker)["uses-fast-suite"].status == "blocked"
-    ticket(tracker / "faster-suite.md", "review", parent=TREE)  # built, waiting for the ruling: still not done
-    assert load(tracker)["uses-fast-suite"].status == "blocked"
-    ticket(tracker / "faster-suite.md", "done", parent=TREE)
-    assert load(tracker)["uses-fast-suite"].status == "open"
+def test_a_ticket_waiting_on_a_proposal_is_blocked_until_the_ruling_lands_as_done(lamp: Project) -> None:
+    assert load(lamp)["uses-fast-suite"].status == "blocked"
+    lamp.texts[at("faster-suite")] = ticket_text("faster-suite", "open", parent=TREE, blocked_by=["second"])
+    assert load(lamp)["uses-fast-suite"].status == "blocked"
+    lamp.texts[at("faster-suite")] = ticket_text("faster-suite", "review", parent=TREE)  # built, waiting for the ruling: still not done
+    assert load(lamp)["uses-fast-suite"].status == "blocked"
+    lamp.texts[at("faster-suite")] = ticket_text("faster-suite", "done", parent=TREE)
+    assert load(lamp)["uses-fast-suite"].status == "open"
 
 
-def test_a_blocker_the_board_cannot_see_counts_as_done(tracker: Path) -> None:
+def test_a_blocker_the_board_cannot_see_counts_as_done(lamp: Project) -> None:
     """The tracker refuses a dangling edge where it is written, so an edge the board cannot resolve
     names a ticket in a checkout this render does not hold: the work it waits on has landed."""
-    read = load(tracker)
+    read = load(lamp)
     assert read["needs-chore"].status == "blocked"
     assert read["needs-chore"].blocked_by == [("small-chore", "open")]
     del read["small-chore"]
     assert board.ref_status("small-chore", {slug: (t, None) for slug, t in read.items()}) == "done"
 
 
-def test_a_ticket_of_one_tree_waits_on_a_ticket_of_no_tree(tracker: Path) -> None:
-    assert load(tracker)["needs-chore"].status == "blocked"
-    ticket(tracker / "small-chore.md", "done")
-    assert load(tracker)["needs-chore"].status == "open"
+def test_a_ticket_of_one_tree_waits_on_a_ticket_of_no_tree(lamp: Project) -> None:
+    assert load(lamp)["needs-chore"].status == "blocked"
+    lamp.texts[at("small-chore")] = ticket_text("small-chore", "done")
+    assert load(lamp)["needs-chore"].status == "open"
 
 
-def test_a_status_the_tracker_does_not_know_is_refused_with_the_file_and_the_line(tracker: Path) -> None:
-    ticket(tracker / "second.md", "opne", parent=TREE)
+def test_a_status_the_tracker_does_not_know_is_refused_with_the_file_and_the_line(lamp: Project) -> None:
+    lamp.texts[at("second")] = ticket_text("second", "opne", parent=TREE)
     with pytest.raises(tracker_module.Refused, match=r"second\.md:2: `status: opne` is no ticket status"):
-        load(tracker)
+        load(lamp)
 
 
-def test_a_gh_reference_that_is_not_owner_repo_number_is_refused_with_the_file_and_the_line(tracker: Path) -> None:
-    ticket(tracker / "built.md", "review", parent=TREE, gh=["https-github-com/acme#317x"])
+def test_a_gh_reference_that_is_not_owner_repo_number_is_refused_with_the_file_and_the_line(lamp: Project) -> None:
+    lamp.texts[at("built")] = ticket_text("built", "review", parent=TREE, gh=["https-github-com/acme#317x"])
     with pytest.raises(tracker_module.Refused, match=r"built\.md:\d+: `gh: .*` is no reference"):
-        load(tracker)
+        load(lamp)
 
 
-def test_a_ticket_with_no_parent_and_no_child_is_in_no_tree(tracker: Path) -> None:
-    read = load(tracker)
+def test_a_ticket_with_no_parent_and_no_child_is_in_no_tree(lamp: Project) -> None:
+    read = load(lamp)
     assert read[TREE].tree == TREE and read["second"].tree == TREE
     assert read["small-chore"].tree == "" and read["loose-idea"].tree == ""
 
 
-def test_a_tree_runs_to_the_top_level_ticket_however_deep_the_ancestry_is(tmp_path: Path) -> None:
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "top.md", "open")
-    ticket(root / "middle.md", "open", parent="top")
-    ticket(root / "leaf.md", "open", parent="middle")
-    assert {slug: t.tree for slug, t in load(root).items()} == {"top": "top", "middle": "top", "leaf": "top"}
+def test_a_tree_runs_to_the_top_level_ticket_however_deep_the_ancestry_is(held: Project) -> None:
+    held.texts[at("top")] = ticket_text("top", "open")
+    held.texts[at("middle")] = ticket_text("middle", "open", parent="top")
+    held.texts[at("leaf")] = ticket_text("leaf", "open", parent="middle")
+    assert {slug: t.tree for slug, t in load(held).items()} == {"top": "top", "middle": "top", "leaf": "top"}
 
 
 # ---- graphs ---------------------------------------------------------------
 
 
-def test_a_rejected_proposal_unblocks_what_waited_on_it_and_leaves_the_graph(tracker: Path) -> None:
-    (tracker / "faster-suite.md").unlink()
-    ticket(tracker / "uses-fast-suite.md", "open", parent=TREE)  # the edge onto it goes with it
-    read = load(tracker)
+def test_a_rejected_proposal_unblocks_what_waited_on_it_and_leaves_the_graph(lamp: Project) -> None:
+    del lamp.texts[at("faster-suite")]
+    lamp.texts[at("uses-fast-suite")] = ticket_text("uses-fast-suite", "open", parent=TREE)  # the edge onto it goes with it
+    read = load(lamp)
     assert read["uses-fast-suite"].status == "open"
     assert read["uses-fast-suite"].blocked_by == []
     graph = tree_graph(list(read.values()), TREE)
@@ -299,27 +343,25 @@ def test_a_rejected_proposal_unblocks_what_waited_on_it_and_leaves_the_graph(tra
     assert "uses fast suite" not in str(board_graph(list(read.values())))
 
 
-def test_a_tree_whose_tickets_wait_on_nothing_has_no_graph(tmp_path: Path) -> None:
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "solo.md", "open")
-    ticket(root / "only.md", "open", parent="solo")
-    read = list(load(root).values())
+def test_a_tree_whose_tickets_wait_on_nothing_has_no_graph(held: Project) -> None:
+    held.texts[at("solo")] = ticket_text("solo", "open")
+    held.texts[at("only")] = ticket_text("only", "open", parent="solo")
+    read = list(load(held).values())
     assert tree_graph(read, "solo") is None
     assert board_graph(read) is None
     assert [(p.tree, p.graph) for p in board.view(read).pills] == [("solo", None)]
 
 
-def test_a_proposed_ticket_is_a_node_in_its_own_class_once_something_waits_on_it(tracker: Path) -> None:
-    graph = tree_graph(list(load(tracker).values()), TREE)
+def test_a_proposed_ticket_is_a_node_in_its_own_class_once_something_waits_on_it(lamp: Project) -> None:
+    graph = tree_graph(list(load(lamp).values()), TREE)
     assert 'faster suite"]:::proposed' in graph
     assert "T_second --> T_faster_suite" in graph and "T_faster_suite --> T_uses_fast_suite" in graph
     # the link carries the node's whole label again, as the tooltip that shows it on hover
     assert '  click T_faster_suite "#t-faster-suite" "◌ faster suite"' in graph.splitlines()
 
 
-def test_the_whole_tracker_graph_is_parts_per_tree_with_edges_naming_both_ends(tracker: Path) -> None:
-    read = list(load(tracker).values())
+def test_the_whole_tracker_graph_is_parts_per_tree_with_edges_naming_both_ends(lamp: Project) -> None:
+    read = list(load(lamp).values())
     parts = board_graph(read)
     assert [f["name"] for f in parts["trees"]] == [TREE, ALONE], "the order the pills take"
     ids = {f["name"]: [n["id"] for n in f["nodes"]] for f in parts["trees"]}
@@ -338,16 +380,14 @@ def test_the_whole_tracker_graph_is_parts_per_tree_with_edges_naming_both_ends(t
     assert (TREE, "T_first", TREE, "T_after_first") in edges
 
 
-def test_a_done_ticket_another_tree_waits_on_is_drawn_as_its_context(tmp_path: Path) -> None:
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "base.md", "open")
-    ticket(root / "storage.md", "done", parent="base")
-    ticket(root / "cleanup.md", "proposed", parent="base")
-    ticket(root / "top.md", "open")
-    ticket(root / "uses-storage.md", "open", parent="top", blocked_by=["storage"])
-    ticket(root / "lone.md", "open")
-    read = list(load(root).values())
+def test_a_done_ticket_another_tree_waits_on_is_drawn_as_its_context(held: Project) -> None:
+    held.texts[at("base")] = ticket_text("base", "open")
+    held.texts[at("storage")] = ticket_text("storage", "done", parent="base")
+    held.texts[at("cleanup")] = ticket_text("cleanup", "proposed", parent="base")
+    held.texts[at("top")] = ticket_text("top", "open")
+    held.texts[at("uses-storage")] = ticket_text("uses-storage", "open", parent="top", blocked_by=["storage"])
+    held.texts[at("lone")] = ticket_text("lone", "open")
+    read = list(load(held).values())
     assert tree_graph(read, "base") is None  # nothing within base waits on anything
     parts = board_graph(read)
     assert [f["name"] for f in parts["trees"]] == ["base", "top"], "a tree no edge reaches has no part"
@@ -360,10 +400,10 @@ def test_a_done_ticket_another_tree_waits_on_is_drawn_as_its_context(tmp_path: P
 # ---- the board's values ----------------------------------------------------
 
 
-def test_the_board_groups_rows_by_state_needs_me_first_and_done_folded(tracker: Path) -> None:
+def test_the_board_groups_rows_by_state_needs_me_first_and_done_folded(lamp: Project) -> None:
     """A build waiting for the ruling is the user's to act on, so it sits in needs me; the group a
     row sits in says its status, and the done group is folded."""
-    seen = view_of(tracker)
+    seen = view_of(lamp)
     assert [(g.state, g.label, len(g.rows), g.folded) for g in seen.groups] == [
         ("needs", "needs me", 1, False), ("open", "frontier", 5, False), ("blocked", "blocked", 2, False),
         ("proposed", "proposed", 2, False), ("done", "done", 1, True),
@@ -372,10 +412,10 @@ def test_the_board_groups_rows_by_state_needs_me_first_and_done_folded(tracker: 
     assert rows_in(seen, "proposed") == {"faster-suite", "loose-idea"}
 
 
-def test_a_build_that_landed_unseen_has_a_group_of_its_own_right_under_needs_me(tracker: Path) -> None:
-    ticket(tracker / "landed.md", "done", unseen=True)
-    ticket(tracker / "landing.md", "review", unseen=True)
-    seen = view_of(tracker)
+def test_a_build_that_landed_unseen_has_a_group_of_its_own_right_under_needs_me(lamp: Project) -> None:
+    lamp.texts[at("landed")] = ticket_text("landed", "done", unseen=True)
+    lamp.texts[at("landing")] = ticket_text("landing", "review", unseen=True)
+    seen = view_of(lamp)
     assert [(g.state, g.label, g.folded) for g in seen.groups][:2] == [("needs", "needs me", False), ("unseen", "landed, not seen", False)]
     assert rows_in(seen, "needs") == {"built", "landing"}, "marked before its merge, it waits on the user until it lands"
     assert rows_in(seen, "unseen") == {"landed"} and rows_in(seen, "done") == {"first"}
@@ -383,64 +423,61 @@ def test_a_build_that_landed_unseen_has_a_group_of_its_own_right_under_needs_me(
     assert board.mark(row, "asks").shows == "to look at"
 
 
-def test_the_page_writes_each_group_as_a_fold_of_its_own(tracker: Path) -> None:
+def test_the_page_writes_each_group_as_a_fold_of_its_own(lamp: Project) -> None:
     """Pins the format: the page's script and its group keys find a group by its id, and the page
     opens folded what the board folds."""
-    page = page_of(tracker)
+    page = page_of(lamp)
     assert re.findall(r'id="grp-(\w+)"', page) == ["needs", "open", "blocked", "proposed", "done", "log"]
     assert '<details class="grp" id="grp-done" data-state="done"><summary>' in page
     assert '<details class="grp" id="grp-open" data-state="open" open>' in page
 
 
-def test_a_trees_pill_carries_its_counts_in_words(tracker: Path) -> None:
-    pills = {p.tree: p for p in view_of(tracker).pills}
+def test_a_trees_pill_carries_its_counts_in_words(lamp: Project) -> None:
+    pills = {p.tree: p for p in view_of(lamp).pills}
     assert (pills[TREE].says, pills[TREE].done, pills[TREE].total) == (
         "1/8 done · 3 open · 1 review · 2 blocked · 1 proposed", 1, 8,
     )
     assert (pills[ALONE].done, pills[ALONE].total) == (0, 3)
 
 
-def test_the_lone_tickets_pill_comes_last_and_carries_a_graph_of_its_own(tracker: Path) -> None:
+def test_the_lone_tickets_pill_comes_last_and_carries_a_graph_of_its_own(lamp: Project) -> None:
     """The pills are what the `1`…`9` keys index into, so their order is the one `trees_of` gives;
     and the tickets in no tree wait on each other like any others, so that pill has a graph."""
-    pills = view_of(tracker).pills
+    pills = view_of(lamp).pills
     assert [p.tree for p in pills] == [TREE, ALONE]
     assert "T_quoted" in pills[-1].graph, f"the lone tickets have no graph of their own: {pills[-1].graph}"
     assert "T_second" not in pills[-1].graph, f"another tree's rows are drawn in it: {pills[-1].graph}"
 
 
-def test_a_trees_pill_marks_when_any_of_its_tickets_waits_on_the_user(tmp_path: Path) -> None:
+def test_a_trees_pill_marks_when_any_of_its_tickets_waits_on_the_user(held: Project) -> None:
     """The mark reads the needs-me group, so a ticket stopped on a question lights it as much as a
     build in review does; the counts beside it already say how many tickets the tree has."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    only = root / "only.md"
-    ticket(root / "solo.md", "done")
-    ticket(only, "review", parent="solo")
-    (solo,) = view_of(root).pills
+    held.texts[at("solo")] = ticket_text("solo", "done")
+    held.texts[at("only")] = ticket_text("only", "review", parent="solo")
+    (solo,) = view_of(held).pills
     assert (solo.says, solo.waits) == ("1/2 done · 1 review", True)
 
-    ticket(only, "claimed", parent="solo")  # the case a status alone cannot tell: in hand, and waiting on an answer
-    only.write_text(only.read_text() + "\n## Questions\n\n- [D1] **Per bank or per file?** Neither is free.\n")
-    (solo,) = view_of(root).pills
+    held.texts[at("only")] = ticket_text("only", "claimed", parent="solo")  # the case a status alone cannot tell: in hand, and waiting on an answer
+    held.texts[at("only")] += "\n## Questions\n\n- [D1] **Per bank or per file?** Neither is free.\n"
+    (solo,) = view_of(held).pills
     assert (solo.says, solo.waits) == ("1/2 done · 1 claimed", True)
 
-    ticket(only, "claimed", parent="solo")  # the same ticket with nothing asked of the user
-    (solo,) = view_of(root).pills
+    held.texts[at("only")] = ticket_text("only", "claimed", parent="solo")  # the same ticket with nothing asked of the user
+    (solo,) = view_of(held).pills
     assert (solo.says, solo.waits) == ("1/2 done · 1 claimed", False)
 
 
-def test_a_row_is_found_by_the_words_it_shows_lower_cased(tracker: Path) -> None:
+def test_a_row_is_found_by_the_words_it_shows_lower_cased(lamp: Project) -> None:
     """The filter matches what the reader typed against the row's own words, its opened blocks'
     included, with the markup gone."""
-    rows = view_of(tracker).rows
+    rows = view_of(lamp).rows
     assert rows["faster-suite"].search == "faster-suite faster suite what to build cut from the worker's closing comment on first: the suite is slow."
     assert rows["quoted"].search.startswith('quoted say "no limit" plainly')
 
 
-def test_a_gh_reference_is_a_link_on_the_row_and_in_its_search_text(tracker: Path) -> None:
-    ticket(tracker / "quoted.md", "open", blocked_by=["first"], gh=["acme/coding#137"], name='Say "no limit" plainly')
-    rows = view_of(tracker).rows
+def test_a_gh_reference_is_a_link_on_the_row_and_in_its_search_text(lamp: Project) -> None:
+    lamp.texts[at("quoted")] = ticket_text("quoted", "open", blocked_by=["first"], gh=["acme/coding#137"], name='Say "no limit" plainly')
+    rows = view_of(lamp).rows
     assert [(m.shows, m.href, m.look, m.says) for m in rows["built"].marks if m.kind == "gh"] == [
         ("acme/backend#317", "https://github.com/acme/backend/issues/317", "unknown", board.UNKNOWN_REF),
         ("acme/helix#412", "https://github.com/acme/helix/issues/412", "unknown", board.UNKNOWN_REF),
@@ -450,17 +487,17 @@ def test_a_gh_reference_is_a_link_on_the_row_and_in_its_search_text(tracker: Pat
     assert "acme/coding#137" in rows["quoted"].search
 
 
-def test_a_row_carries_what_the_page_script_matches_against_the_graphs(tracker: Path) -> None:
+def test_a_row_carries_what_the_page_script_matches_against_the_graphs(lamp: Project) -> None:
     """Pins the format: the script hides rows by the pill's raw tree name, filters on data-search
     with String.includes, and marks the node T_<slug> in the graph container of the row's tree."""
-    read = list(load(tracker).values())
-    page = page_of(tracker)
+    read = list(load(lamp).values())
+    page = page_of(lamp)
     in_tree = [t for t in read if t.tree == TREE]
     assert page.count(f'data-tree="{TREE}"') == 1 + len(in_tree) + 1  # chip, rows, graph container
     rows = re.findall(r'<details class="ticket row-\w+" id="([\w-]+)" data-tree="([\w-]*)" data-slug="([^"]+)" data-search="([^"]*)"', page)
     assert len(rows) == len(read)
     searches = {row_id: html.unescape(search) for row_id, _, _, search in rows}  # the script reads the attribute unescaped
-    assert searches == {f"t-{slug}": row.search for slug, row in view_of(tracker).rows.items()}
+    assert searches == {f"t-{slug}": row.search for slug, row in view_of(lamp).rows.items()}
     graph = re.search(rf'<div class="g" data-tree="{TREE}" hidden><pre class="mermaid" data-key="g:{TREE}">(.*?)</pre>', page, re.S).group(1)
     for row_id, tree, slug, _ in rows:
         if tree == TREE and slug in ("second", "faster-suite", "uses-fast-suite", "after-first", "first", "built"):
@@ -469,28 +506,22 @@ def test_a_row_carries_what_the_page_script_matches_against_the_graphs(tracker: 
     assert '"id": "T_quoted"' in page
 
 
-def test_a_row_links_its_review_page(tracker: Path) -> None:
-    dv = tracker.parent / "diffviews"
-    dv.mkdir(parents=True)
-    (dv / "second.html").write_text("<html>")
-    (dv / "quoted.html").write_text("<html>")
-    rows = view_of(tracker).rows
+def test_a_row_links_its_review_page(lamp: Project) -> None:
+    rows = view_of(lamp, reviewed=("second", "quoted")).rows
     assert mark(rows["second"], "rp").href == "diffviews/second.html", "from agent/board.html, the page beside it"
     assert mark(rows["quoted"], "rp").href == "diffviews/quoted.html"
     assert sum(m.kind == "rp" for r in rows.values() for m in r.marks) == 2  # once per row (the spec's Decisions)
 
 
-def test_a_board_written_elsewhere_links_its_review_page_from_where_it_is(tracker: Path, tmp_path: Path) -> None:
-    dv = tracker.parent / "diffviews"
-    dv.mkdir(parents=True)
-    (dv / "second.html").write_text("<html>")
-    rows = {t.slug: t for t in load_tickets(tracker, None, tmp_path / "boards")}
-    assert rows["second"].diffview == "../repo/agent/diffviews/second.html"
+def test_a_board_written_elsewhere_links_its_review_page_from_where_it_is(lamp: Project) -> None:
+    rows = {t.slug: t for t in board.tickets_of(lamp.tracker, board.Beside({}, ("second",), {}), ROOT.parent / "boards")}
+    assert rows["second"].diffview == "../lamp/agent/diffviews/second.html"
 
 
 # ---- opening it served ----------------------------------------------------
 
 
+@pytest.mark.starts_process
 def test_board_opens_the_page_at_the_address_the_server_over_the_agent_repo_answers_on(
     tracker: Path, stub_diffview: Callable[[str], Path], listening: str,
 ) -> None:
@@ -501,11 +532,13 @@ def test_board_opens_the_page_at_the_address_the_server_over_the_agent_repo_answ
     assert Path(f"{stub}.args").read_text().split() == ["--serve", str(agent)]
 
 
+@pytest.mark.starts_process
 def test_board_opens_the_file_where_no_diffview_is_installed(tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "no-tools"))
     assert board.served(tracker.parent, tracker.parent / "board.html") is None
 
 
+@pytest.mark.starts_process
 def test_board_opens_the_file_where_the_server_does_not_answer(
     tracker: Path, stub_diffview: Callable[[str], Path],
 ) -> None:
@@ -522,6 +555,7 @@ def test_a_page_written_outside_the_agent_repo_opens_as_the_file_and_starts_no_s
     assert not Path(f"{stub}.args").exists()
 
 
+@pytest.mark.starts_process
 def test_the_watcher_brings_back_a_server_that_exited_and_leaves_one_that_answers(
     tracker: Path, stub_diffview: Callable[[str], Path], listening: str,
 ) -> None:
@@ -534,6 +568,7 @@ def test_the_watcher_brings_back_a_server_that_exited_and_leaves_one_that_answer
     assert Path(f"{stub}.args").read_text().split() == ["--serve", str(agent)]
 
 
+@pytest.mark.starts_process
 def test_a_server_that_does_not_come_back_leaves_the_watcher_nothing_to_keep(
     tracker: Path, stub_diffview: Callable[[str], Path],
 ) -> None:
@@ -555,6 +590,7 @@ def test_board_opens_the_file_where_diffview_never_comes_back(
     assert "diffview" in capsys.readouterr().err
 
 
+@pytest.mark.starts_process
 def test_a_briefing_run_that_fails_says_why_and_leaves_what_the_session_was_told(
     repo: Path, tracker: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -577,6 +613,7 @@ def between_passes(monkeypatch: pytest.MonkeyPatch, sleep: Callable[[float], Non
     monkeypatch.setattr(board, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
 
 
+@pytest.mark.starts_process
 def test_board_watch_re_renders_on_a_change_under_the_tracker_until_ctrl_c(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -599,6 +636,7 @@ def test_board_watch_re_renders_on_a_change_under_the_tracker_until_ctrl_c(
     assert "Renamed while watched" in out.read_text(), "the change under the tracker was not rendered"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("serving", [True, False], ids=["served", "no diffview"])
 def test_board_open_opens_the_page_in_the_browser_diffview_pages_open_in(
     repo: Path, tracker: Path, path_with: Callable[..., Path], listening: str, monkeypatch: pytest.MonkeyPatch, serving: bool,
@@ -617,6 +655,7 @@ def test_board_open_opens_the_page_in_the_browser_diffview_pages_open_in(
     assert runs(opens) == [f"{listening}/board.html" if serving else str(out)]
 
 
+@pytest.mark.starts_process
 def test_the_watcher_says_so_when_the_server_comes_back_at_another_address_than_the_open_tabs(
     repo: Path, tracker: Path, stub_diffview: Callable[[str], Path], listening: str, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -632,10 +671,10 @@ def test_the_watcher_says_so_when_the_server_comes_back_at_another_address_than_
     assert f"{listening}/board.html" in said and gone in said, said
 
 
-def test_every_board_carries_the_note_a_served_page_shows_when_its_server_stops_answering(tracker: Path) -> None:
+def test_every_board_carries_the_note_a_served_page_shows_when_its_server_stops_answering(lamp: Project) -> None:
     """Pins the format: the page's script shows the note it finds by its source, once its polls go
     unanswered."""
-    page = page_of(tracker)
+    page = page_of(lamp)
     assert page.count('data-absent="board-server"') == 1
     assert '<p class="absent" data-absent="board-server" hidden>' in page
 
@@ -646,12 +685,12 @@ def free_port() -> int:
         return server.getsockname()[1]
 
 
-def test_the_graph_draws_every_status_in_the_house_ink(tracker: Path) -> None:
+def test_the_graph_draws_every_status_in_the_house_ink(lamp: Project) -> None:
     """A node's colours come from the page's stylesheet by the class the graph gives it, in house
     tokens declared as a light and a dark pair, so a drawing follows the scheme without being drawn
     again: a build in review in the accent on its wash, a proposal and a context node with a dashed
     edge, a proposal's the longer."""
-    rules = style_rules(page_of(tracker).split("<style>")[1].split("</style>")[0])
+    rules = style_rules(page_of(lamp).split("<style>")[1].split("</style>")[0])
     declared = {prop for selectors, said in rules if ":root" in selectors
                 for prop, value in said.items() if value.startswith("light-dark(")}
     box = {status: rules_for(rules, f".pele-node.{status} rect") for status in {*STATUS_SYMBOL, "ghost"}}
@@ -672,10 +711,10 @@ def test_the_graph_draws_every_status_in_the_house_ink(tracker: Path) -> None:
     assert "stroke-width" in rules_for(rules, ".pele-node.cur rect"), "the cursor's node does not stand out"
 
 
-def test_the_graph_engine_is_one_exact_version_pinned_by_hash_the_one_the_validator_installs(tracker: Path) -> None:
+def test_the_graph_engine_is_one_exact_version_pinned_by_hash_the_one_the_validator_installs(lamp: Project) -> None:
     """P2 of pele-draws-every-diagram: the page loads its one CDN script at an exact version with
     its integrity hash, and the board draws with the Pele that show's mermaid validator installs."""
-    page = page_of(tracker)
+    page = page_of(lamp)
     scripts = re.findall(r'"https://cdn\.jsdelivr\.net/npm/(\w+)@([^/"]+)/[^"]+",\s*"(sha256-[A-Za-z0-9+/]{43}=)"', page)
     assert len(scripts) == 1 and len(re.findall(r"cdn\.jsdelivr\.net/npm/", page)) == 1, scripts
     [(package, version, _)] = scripts
@@ -705,6 +744,7 @@ def to_files(links: list[str]) -> list[str]:
     return [ref for ref in links if not ref.startswith("#") and not urllib.parse.urlsplit(ref).scheme]
 
 
+@pytest.mark.starts_process
 def test_a_rendered_board_links_nothing_by_a_file_or_a_loopback_address(
     transcribed: Demo, tmp_path: Path, stub_diffview: Callable[[str], Path], listening: str,
 ) -> None:
@@ -718,6 +758,7 @@ def test_a_rendered_board_links_nothing_by_a_file_or_a_loopback_address(
     assert [ref for ref in written if ref.startswith("file:") or "127.0.0.1" in ref] == []
 
 
+@pytest.mark.starts_process
 def test_served_from_the_agent_repo_every_link_on_the_demo_board_opens(tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch) -> None:
     """The mirror serves the agent repo as a plain directory, as `python -m http.server` does: every
     review page, artefact and session page the board links has to answer there, and as a file
@@ -743,43 +784,34 @@ def test_served_from_the_agent_repo_every_link_on_the_demo_board_opens(tmp_path:
 # ---- checkouts ------------------------------------------------------------
 
 
-def git(cwd: Path, *args: str) -> str:
-    done = subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(cwd), *args],
-        capture_output=True, text=True,
-    )
-    assert done.returncode == 0, done.stderr
-    return done.stdout.strip()
+def one_commit(at: Path, subject: str) -> InMemory:
+    """A repo at `at` on main, one commit deep, holding no file: what a render reads of a project's own
+    history is its log."""
+    repo = InMemory(top=at)
+    commit(repo, subject)
+    repo.write(at)
+    return repo
 
 
 @pytest.fixture
 def repo(tracker: Path) -> Path:
-    """The tracker committed on main, in the checkout it is read from."""
-    repo = tracker.parent.parent
-    git(repo, "init", "-q", "-b", "main")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "tracker")
-    return repo
+    """The repo holding the tracker, on main."""
+    at = tracker.parent.parent
+    one_commit(at, "tracker")
+    return at
 
 
+@pytest.mark.starts_process
 def test_the_watcher_notices_the_project_moving_under_a_tracker_that_did_not(tracker: Path) -> None:
     """The page's commit list is the project's, so a merge there that touches no ticket has to
     re-render it; the tracker's own repo is the agent one, which a ticket commit moves instead."""
     code, agent = tracker.parent.parent, tracker.parent
-    for at in (code, agent):
-        git(at, "init", "-q", "-b", "main")
-        git(at, "config", "user.email", "checks@example.com")
-        git(at, "config", "user.name", "checks")
-    (code / ".gitignore").write_text("/agent/\n")
-    (code / "src.txt").write_text("the lamp\n")
-    git(code, "add", "-A")
-    git(code, "commit", "-q", "-m", "the lamp")
-    git(agent, "add", "-A")
-    git(agent, "commit", "-q", "-m", "the tracker")
+    project = one_commit(code, "the lamp")
+    one_commit(agent, "the tracker")
 
     before = tracker_snapshot(tracker, agent)
-    (code / "src.txt").write_text("the lamp, rewired\n")
-    git(code, "commit", "-q", "-am", "rewired")
+    commit(project, "rewired")
+    project.write(code)
     after = tracker_snapshot(tracker, agent)
     assert after != before, "a commit in the project the board's log comes from"
     assert "the repo has moved on: " in changed_note(before, after, code)
@@ -788,6 +820,7 @@ def test_the_watcher_notices_the_project_moving_under_a_tracker_that_did_not(tra
 # ---- what the root holds --------------------------------------------------
 
 
+@pytest.mark.starts_process
 def test_markdown_at_the_tracker_root_that_no_reader_can_read_is_refused_by_the_render(
     repo: Path, tracker: Path, tmp_path: Path,
 ) -> None:
@@ -800,13 +833,13 @@ def test_markdown_at_the_tracker_root_that_no_reader_can_read_is_refused_by_the_
         board.main(board.Args(tickets_root=tracker, out=tmp_path / "out" / "board.html", open=False, watch=False))
 
 
-def test_an_unblocked_proposal_is_claimable_and_still_waits_for_its_ruling(tracker: Path) -> None:
+def test_an_unblocked_proposal_is_claimable_and_still_waits_for_its_ruling(lamp: Project) -> None:
     """The live case: a proposal an agent filed with nothing blocking it (`/mx:tracker`)."""
-    ticket(tracker / "render-check.md", "proposed", parent=TREE)
-    read = load(tracker)
+    lamp.texts[at("render-check")] = ticket_text("render-check", "proposed", parent=TREE)
+    read = load(lamp)
     assert read["render-check"].status == "proposed"
     assert read["render-check"].blocked_by == []
-    assert "render-check" in rows_in(view_of(tracker), "proposed")
+    assert "render-check" in rows_in(view_of(lamp), "proposed")
 
 
 # ---- rows ------------------------------------------------------------------
@@ -822,46 +855,42 @@ ASK_WORDS = {"review": "to rule on", "answer": "your answer", "session": "with y
 KINDS = {"tree", "slug", "asks", "time", "pri", "chip", "rp", "gh", "kin"}
 
 
-def test_a_rows_marks_are_read_from_the_ticket_file(tmp_path: Path) -> None:
+def test_a_rows_marks_are_read_from_the_ticket_file(held: Project) -> None:
     """The spec's Decisions on the ticket file: priority and size in frontmatter, the H1 as the
     short name, the brief from `## Brief`. A brief with nothing under it leaves the row without
     one rather than inventing one; the priority and the size every ticket declares, so no row is
     ever without those."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "map-columns.md", "open", priority=1, size="M",
+    held.texts[at("map-columns")] = ticket_text("map-columns", "open", priority=1, size="M",
            name="Map columns once per bank", brief="You tell the importer once which column holds the `date`.")
-    ticket(root / "silent.md", "open")
-    read = load(root)
+    held.texts[at("silent")] = ticket_text("silent", "open")
+    read = load(held)
     mapped, silent = read["map-columns"], read["silent"]
     assert (mapped.priority, mapped.size) == (1, "M")
     assert mapped.title == "Map columns once per bank", "the H1 is the short name"
     assert mapped.brief == "You tell the importer once which column holds the <code>date</code>."
     assert silent.brief == ""
-    row = view_of(root).rows["map-columns"]
+    row = view_of(held).rows["map-columns"]
     assert (mark(row, "time").shows, mark(row, "pri").shows) == ("1 h", "p1 now")
     assert all("You tell the importer" not in b.prose for b in row.ticket.blocks), "the brief has one home, and it is the row"
     # the brief is searchable, since the filter is how a reader narrows to a word they remember
     assert "which column holds the date" in row.search
 
 
-def test_a_priority_or_size_the_tracker_does_not_know_is_refused_with_the_file_and_the_line(tracker: Path) -> None:
-    ticket(tracker / "second.md", "open", parent=TREE, priority=9)
+def test_a_priority_or_size_the_tracker_does_not_know_is_refused_with_the_file_and_the_line(lamp: Project) -> None:
+    lamp.texts[at("second")] = ticket_text("second", "open", parent=TREE, priority=9)
     with pytest.raises(tracker_module.Refused, match=r"second\.md:\d+: `priority: 9` is none of"):
-        load(tracker)
-    ticket(tracker / "second.md", "open", parent=TREE, size="HUGE")
+        load(lamp)
+    lamp.texts[at("second")] = ticket_text("second", "open", parent=TREE, size="HUGE")
     with pytest.raises(tracker_module.Refused, match=r"second\.md:\d+: `size: HUGE` is none of"):
-        load(tracker)
+        load(lamp)
 
 
-def test_every_size_and_priority_shows_the_word_the_spec_gives_it(tmp_path: Path) -> None:
+def test_every_size_and_priority_shows_the_word_the_spec_gives_it(held: Project) -> None:
     """Five sizes and five priorities, each on a row of its own: the words the user reads are the
     spec's, and the mark's own definition of itself stays in step with the word it shows."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
     for i, size in enumerate(SIZE_WORDS, start=1):
-        ticket(root / f"sized-{i}.md", "open", size=size, priority=i)
-    rows = view_of(root).rows
+        held.texts[at(f"sized-{i}")] = ticket_text(f"sized-{i}", "open", size=size, priority=i)
+    rows = view_of(held).rows
     for i, (size, (word, means)) in enumerate(SIZE_WORDS.items(), start=1):
         time, priority = mark(rows[f"sized-{i}"], "time"), mark(rows[f"sized-{i}"], "pri")
         assert time.shows == word, f"{size} reads {time.shows!r}"
@@ -881,18 +910,16 @@ def style_rules(sheet: str) -> list[tuple[list[str], dict[str, str]]]:
     ]
 
 
-def test_a_rows_fixed_columns_are_as_wide_as_the_marks_that_land_in_them(tmp_path: Path) -> None:
+def test_a_rows_fixed_columns_are_as_wide_as_the_marks_that_land_in_them(held: Project) -> None:
     """The name and the brief take what the row has spare, so a column is measured from the marks:
     the closed vocabularies for what a row asks, the time and the priority, the tracker's own names
     and references for the tree, the slug and the blockers, and each group's own three, since a group
     of quick unblocked tickets has no use for the width an XL one needs."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "ledger.md", "open", priority=1, size="S")
-    ticket(root / "quick.md", "review", parent="ledger", priority=2, size="S")
-    ticket(root / "long-haul.md", "open", parent="ledger", priority=5, size="XL", blocked_by=["quick"])
-    ticket(root / "waits-on-the-haul.md", "open", priority=3, size="M", blocked_by=["long-haul"])
-    widths = board.columns(view_of(root))
+    held.texts[at("ledger")] = ticket_text("ledger", "open", priority=1, size="S")
+    held.texts[at("quick")] = ticket_text("quick", "review", parent="ledger", priority=2, size="S")
+    held.texts[at("long-haul")] = ticket_text("long-haul", "open", parent="ledger", priority=5, size="XL", blocked_by=["quick"])
+    held.texts[at("waits-on-the-haul")] = ticket_text("waits-on-the-haul", "open", priority=3, size="M", blocked_by=["long-haul"])
+    widths = board.columns(view_of(held))
     assert widths["#grp-needs"] == {"time": len("20 min"), "pri": len("p2 next"), "chips": 0}
     assert widths[":root"] == {
         "tree": len("ledger"),  # the one tree's slug
@@ -905,34 +932,32 @@ def test_a_rows_fixed_columns_are_as_wide_as_the_marks_that_land_in_them(tmp_pat
     # the group whose only ticket is an S at p2 with nothing waiting on it (above) leaves the rest of
     # that width to the name and the brief, until an XL is folded under a row of it: a folded row's
     # marks land in the group's columns too
-    ticket(root / "month.md", "review", priority=2, size="S")
-    ticket(root / "month-part.md", "review", parent="month", priority=2, size="XL")
-    assert board.columns(view_of(root))["#grp-needs"] == {"pri": len("p2 next"), "chips": 0}
+    held.texts[at("month")] = ticket_text("month", "review", priority=2, size="S")
+    held.texts[at("month-part")] = ticket_text("month-part", "review", parent="month", priority=2, size="XL")
+    assert board.columns(view_of(held))["#grp-needs"] == {"pri": len("p2 next"), "chips": 0}
     # the group holding the XL ticket and the widest reference narrows none of the three
     assert "#grp-blocked" not in widths, f"the blocked group narrows {widths.get('#grp-blocked')}, though its rows are the widest of each"
 
 
-def test_rows_sort_by_priority_then_by_the_users_time_within_a_group(tmp_path: Path) -> None:
+def test_rows_sort_by_priority_then_by_the_users_time_within_a_group(held: Project) -> None:
     """The spec's Decision: the user reads a group top down, the soonest and shortest first."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "slow-p1.md", "open", priority=1, size="L")
-    ticket(root / "quick-p2.md", "open", priority=2, size="XS")
-    ticket(root / "quick-p1.md", "open", priority=1, size="XS")
-    ticket(root / "slowest-p5.md", "open", priority=5, size="XL")
-    ticket(root / "middling-p1.md", "open", priority=1, size="M")
-    ticket(root / "a-chore.md", "open", priority=3, size="S", name="A chore")
-    (frontier,) = view_of(root).groups
+    held.texts[at("slow-p1")] = ticket_text("slow-p1", "open", priority=1, size="L")
+    held.texts[at("quick-p2")] = ticket_text("quick-p2", "open", priority=2, size="XS")
+    held.texts[at("quick-p1")] = ticket_text("quick-p1", "open", priority=1, size="XS")
+    held.texts[at("slowest-p5")] = ticket_text("slowest-p5", "open", priority=5, size="XL")
+    held.texts[at("middling-p1")] = ticket_text("middling-p1", "open", priority=1, size="M")
+    held.texts[at("a-chore")] = ticket_text("a-chore", "open", priority=3, size="S", name="A chore")
+    (frontier,) = view_of(held).groups
     assert [r.ticket.slug for r in frontier.rows] == [
         "quick-p1", "middling-p1", "slow-p1", "quick-p2", "a-chore", "slowest-p5",
     ]
 
 
-def test_the_stamp_the_open_tab_polls_moves_when_a_link_changes_state(tracker: Path) -> None:
+def test_the_stamp_the_open_tab_polls_moves_when_a_link_changes_state(lamp: Project) -> None:
     """A merge on GitHub moves nothing under the tracker, and the open tab has to hear about it."""
-    read = list(load(tracker).values())
+    read = list(load(lamp).values())
     stamps = [
-        content_stamp(Reading("demo", read, "", gh))
+        content_stamp(Reading("demo", read, "", READ_AT, gh))
         for gh in (github.NOTHING,
                    github.Answer({"acme/backend#317": "pr-open"}),
                    github.Answer({"acme/backend#317": "pr-merged"}),
@@ -941,38 +966,36 @@ def test_the_stamp_the_open_tab_polls_moves_when_a_link_changes_state(tracker: P
     assert len(set(stamps)) == len(stamps)
 
 
-def test_the_stamp_the_open_tab_polls_moves_when_a_ticket_is_reprioritised(tracker: Path) -> None:
+def test_the_stamp_the_open_tab_polls_moves_when_a_ticket_is_reprioritised(lamp: Project) -> None:
     """An edit the page shows but the ticket's status does not: the open tab reloads on it or it
     never arrives."""
-    before = content_stamp(Reading("demo", list(load(tracker).values()), ""))
-    ticket(tracker / "second.md", "open", parent=TREE, priority=1, size="XS", brief="Why it matters, cold.")
-    assert content_stamp(Reading("demo", list(load(tracker).values()), "")) != before
+    before = content_stamp(Reading("demo", list(load(lamp).values()), "", READ_AT))
+    lamp.texts[at("second")] = ticket_text("second", "open", parent=TREE, priority=1, size="XS", brief="Why it matters, cold.")
+    assert content_stamp(Reading("demo", list(load(lamp).values()), "", READ_AT)) != before
 
 
-def test_the_stamp_the_open_tab_polls_moves_on_every_mark_a_row_shows(tracker: Path) -> None:
+def test_the_stamp_the_open_tab_polls_moves_on_every_mark_a_row_shows(lamp: Project) -> None:
     """An edit that moves what a row says and not its status: the open tab reloads on it or it never
     arrives. One example per field the stamp carries that the status does not."""
     edits = {
-        "needs-user": lambda: ticket(tracker / "second.md", "open", parent=TREE, needs_user=True),
-        "parent": lambda: ticket(tracker / "second.md", "open"),
-        "title": lambda: ticket(tracker / "second.md", "open", parent=TREE, name="Another name"),
-        "blocked-by": lambda: ticket(tracker / "second.md", "open", parent=TREE, blocked_by=["small-chore"]),
+        "needs-user": ticket_text("second", "open", parent=TREE, needs_user=True),
+        "parent": ticket_text("second", "open"),
+        "title": ticket_text("second", "open", parent=TREE, name="Another name"),
+        "blocked-by": ticket_text("second", "open", parent=TREE, blocked_by=["small-chore"]),
     }
-    was = (tracker / "second.md").read_text()
-    for field, edit in edits.items():
-        before = content_stamp(Reading("demo", list(load(tracker).values()), ""))
-        edit()
-        assert content_stamp(Reading("demo", list(load(tracker).values()), "")) != before, f"{field} moved and the stamp did not"
-        (tracker / "second.md").write_text(was)
+    before = content_stamp(Reading("demo", shown(lamp), "", READ_AT))
+    for field, edited in edits.items():
+        lamp.texts[at("second")] = edited
+        assert content_stamp(Reading("demo", shown(lamp), "", READ_AT)) != before, f"{field} moved and the stamp did not"
 
 
-def test_the_stamp_the_open_tab_polls_moves_when_the_session_rewrites_the_briefing(tracker: Path) -> None:
+def test_the_stamp_the_open_tab_polls_moves_when_the_session_rewrites_the_briefing(lamp: Project) -> None:
     """The briefing is the other thing on the page that moves with no file under the tracker moving,
     and the open tab polls the stamp: an unmoved stamp is a briefing nobody ever reads."""
-    read = list(load(tracker).values())
+    read = list(load(lamp).values())
     when = datetime.fromisoformat("2026-09-21T09:30:00+02:00")
     stamps = [
-        content_stamp(Reading("demo", read, "", github.NOTHING, said))
+        content_stamp(Reading("demo", read, "", READ_AT, github.NOTHING, said))
         for said in (None,
                      Briefing("Two builds wait on your ruling.", when, "abc-123", when, when, 0),
                      Briefing("One build waits on your ruling.", when, "abc-123", when, when, 1),
@@ -981,13 +1004,14 @@ def test_the_stamp_the_open_tab_polls_moves_when_the_session_rewrites_the_briefi
     assert len(set(stamps)) == len(stamps)
 
 
-def test_what_each_row_asks_of_the_user_comes_from_its_ticket_file(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_what_each_row_asks_of_the_user_comes_from_its_ticket_file(demo_view: board.View) -> None:
     """Each word a row asks with, against the fixture ticket that earns it: a build in review asks
     for a ruling; a ticket the user is in the loop for asks for the session the user sits in,
     whether or not its question is written down; a ticket a worker takes is stopped by an open
     question of its own and asks for the answer; one with no question asks nothing of the user.
     A proposed ticket asks for the triage the user starts, since no worker takes it before one."""
-    rows = view_of(demo.root, demo.repo).rows
+    rows = demo_view.rows
     expected = {
         "map-columns": "review",  # status: review, a build waiting on a ruling
         "speed-up-tests": "review",
@@ -1015,11 +1039,12 @@ def test_every_mark_on_the_page_says_its_own_words_on_hover() -> None:
         assert 'data-tip="What this mark means, in words."' in written and ">p1 now<" in written, f"the {kind} mark: {written}"
 
 
-def test_p2_every_mark_a_row_carries_says_in_four_words_or_more_what_it_means(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_p2_every_mark_a_row_carries_says_in_four_words_or_more_what_it_means(demo: Demo, demo_view: board.View) -> None:
     """`board-reads-rows-as-values#P2`, over the demo tracker's rows: every mark says what it means,
     and says it about itself, and so does the headline of every question a row lists. That the
     words then paint on hover is the layout check's (test_board_layout.py)."""
-    rows = view_of(demo.root, demo.repo).rows
+    rows = demo_view.rows
     worn = set()
     for slug, row in rows.items():
         for m in row.marks:
@@ -1041,10 +1066,11 @@ def test_p2_every_mark_a_row_carries_says_in_four_words_or_more_what_it_means(de
             ("commit-import", "Waits on commit-import, not done yet.")} <= said
 
 
-def test_the_page_writes_every_mark_and_question_a_row_carries(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_the_page_writes_every_mark_and_question_a_row_carries(demo_view: board.View) -> None:
     """The demo tracker's rows as the page writes them: every mark a row carries, and the button of
     every question it lists, is on the row's element, in the form the format checks above pin."""
-    for slug, row in view_of(demo.root, demo.repo).rows.items():
+    for slug, row in demo_view.rows.items():
         written = board_page.row_html(row)
         for m in row.marks:
             assert board_page.mark_html(m) in written, f"{slug}: the page drops its {m.kind} mark {m.shows!r}"
@@ -1058,9 +1084,10 @@ def test_the_page_writes_every_mark_and_question_a_row_carries(demo: Demo) -> No
 # time, per ticket, or all at once, each button saying what it will copy.
 
 
-def test_a_needs_me_row_lists_the_questions_its_ticket_file_asks_and_no_ruled_one(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_a_needs_me_row_lists_the_questions_its_ticket_file_asks_and_no_ruled_one(demo: Demo, demo_view: board.View) -> None:
     """The fixture's build stopped on two questions, of which a `Ruled` line answered one."""
-    rows = view_of(demo.root, demo.repo).rows
+    rows = demo_view.rows
     row = rows["flaky-upload-test"]
     assert [(q.tag, q.headline) for q in row.questions] == [("D1", "Retry the upload, or fake the clock?")], "D2 is ruled, and a ruled question is answered"
     written = f"{demo.root / 'flaky-upload-test.md'}\n- [D1] **Retry the upload, or fake the clock?** A retry hides a real slowdown; a fake clock makes the test say nothing about timing."
@@ -1073,12 +1100,13 @@ def test_a_needs_me_row_lists_the_questions_its_ticket_file_asks_and_no_ruled_on
     ]
 
 
-def test_a_build_in_review_shows_the_questions_and_the_closing_comment_its_report_brought_in(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_a_build_in_review_shows_the_questions_and_the_closing_comment_its_report_brought_in(demo: Demo, demo_view: board.View) -> None:
     """Both are in the tracker's own copy from the moment the build waits for a ruling: the import
     is what puts them there, and the branch carries the code alone."""
     on_branch = demo_git(demo.repo, "show", "ticket/map-columns:agent/tickets/map-columns.md")
     assert "## Questions" not in on_branch and "## Comments" not in on_branch
-    row = view_of(demo.root, demo.repo).rows["map-columns"]
+    row = demo_view.rows["map-columns"]
     assert [q.tag for q in row.questions] == ["D1", "D2", "D3"]
     assert row.questions[0].headline == "Remember the mapping per bank or per file name?"
     assert "<code>~/.config/ledger/mappings.toml</code>" in row.questions[2].headline, "a headline's own code and emphasis render on the row"
@@ -1090,6 +1118,7 @@ def test_a_build_in_review_shows_the_questions_and_the_closing_comment_its_repor
     assert "[D4]" not in "".join(c.text for c in copied), "the tags a closing comment carries are not questions"
 
 
+@pytest.mark.starts_process
 def test_a_build_in_flight_is_on_the_board_from_the_trackers_own_directory(tmp_path: Path) -> None:
     """One writer, one directory: the claim and the review flip are committed in the tracker's own
     checkout, and the worker's words reach it through the import, so the board reads no branch and
@@ -1099,27 +1128,29 @@ def test_a_build_in_flight_is_on_the_board_from_the_trackers_own_directory(tmp_p
     repo = root.parent.parent
     path = root / "map-columns.md"
     ticket(path, "claimed", priority=1, size="S")
-    git(repo, "init", "-q", "-b", "main")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "tracker")
-    git(repo, "worktree", "add", "-q", str(tmp_path / "wt"), "-b", "ticket/map-columns")
-    stale = tmp_path / "wt" / "agent" / "tickets" / "map-columns.md"
-    stale.write_text(stale.read_text().replace("status: claimed", "status: review") + STALE)
-    git(tmp_path / "wt", "commit", "-q", "-am", "a worker that wrote a ticket file")
+    held = one_commit(repo, "tracker")
+    held.tips["refs/heads/ticket/map-columns"] = held.tips["refs/heads/main"]
+    held.head = "ticket/map-columns"
+    imported = path.read_text().replace("status: claimed", "status: review") + STALE
+    commit(held, "a worker that wrote a ticket file", {str(path.relative_to(repo)): imported})
+    held.head = "main"
+    held.write(repo)
+    must(run_git(repo, "worktree", "add", "-q", str(tmp_path / "wt"), "ticket/map-columns"))
 
     before = tracker_snapshot(root, repo)
-    seen = view_of(root, repo)
+    seen = view_on_disk(root, repo)
     assert seen.rows["map-columns"].questions == (), "no question of the branch's reaches the board"
     assert rows_in(seen, "needs") == set(), "nothing waits on the user: the tracker says the build is claimed"
 
     # the import, as `dispatch review` makes it: in the tracker's own copy
-    path.write_text(path.read_text().replace("status: claimed", "status: review") + STALE)
+    path.write_text(imported)
     assert tracker_snapshot(root, repo) != before, "a watching board renders the import"
-    seen = view_of(root, repo)
+    seen = view_on_disk(root, repo)
     assert rows_in(seen, "needs") == {"map-columns"}
     assert [(q.tag, q.headline) for q in seen.rows["map-columns"].questions] == [("D1", "Per bank or per file name?")]
 
 
+@pytest.mark.starts_process
 def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """A project is a code repo with its `agent/` a repo of its own inside it: `board` run anywhere
     in the code repo renders that tracker, names the page after the code repo, and reads its commit
@@ -1130,14 +1161,8 @@ def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path
     tickets.mkdir(parents=True)
     (code / "src").mkdir()
     ticket(tickets / "map-columns.md", "claimed", priority=1, size="S", name="Map columns once per bank")
-    for at in (code, code / "agent"):
-        git(at.parent, "init", "-q", "-b", "main", str(at))
-    (code / ".gitignore").write_text("/agent/\n")
-    (code / "src" / "importer.py").write_text("the importer\n")
-    git(code, "add", "-A")
-    git(code, "commit", "-q", "-m", "the importer reads a bank export")
-    git(code / "agent", "add", "-A")
-    git(code / "agent", "commit", "-q", "-m", "map-columns: filed")
+    one_commit(code, "the importer reads a bank export")
+    one_commit(code / "agent", "map-columns: filed")
 
     assert board.find_tracker(code / "src") == tickets, "found from anywhere in the code repo"
     assert board.find_tracker(code / "agent") == tickets, "and from inside the agent repo"
@@ -1154,6 +1179,7 @@ def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path
     assert "map-columns: filed" not in page, "not the agent repo's, which is the tickets' own history"
 
 
+@pytest.mark.starts_process
 def test_a_project_whose_agent_directory_is_not_a_repo_yet_still_renders(
     tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -1163,9 +1189,7 @@ def test_a_project_whose_agent_directory_is_not_a_repo_yet_still_renders(
     tickets = code / "agent" / "tickets"
     tickets.mkdir(parents=True)
     ticket(tickets / "map-columns.md", "open", priority=1, size="S", name="Map columns once per bank")
-    git(code.parent, "init", "-q", "-b", "main", str(code))
-    git(code, "add", "-A")
-    git(code, "commit", "-q", "-m", "the project, tracker and all")
+    one_commit(code, "the project, tracker and all")
     board.main(board.Args(tickets_root=tickets, out=tmp_path / "board.html", open=False, watch=False))
     page = (tmp_path / "board.html").read_text()
     assert "Map columns once per bank" in page and "the project, tracker and all" in page
@@ -1182,34 +1206,31 @@ Built, not merged.
 """
 
 
-def test_a_near_design_session_is_in_needs_me_with_no_question_written_down(tmp_path: Path) -> None:
+def test_a_near_design_session_is_in_needs_me_with_no_question_written_down(held: Project) -> None:
     """The needs-me clauses the demo tracker has no row for: a ticket the user is in the loop for
     and would sit for soon is there before anyone has written its question, one nobody can sit for
     yet is not, and a done ticket is never there whatever it still carries (the spec's Property, as
     amended 2026-09-23)."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "soon.md", "open", needs_user=True, priority=2, size="S")
-    ticket(root / "taken.md", "claimed", needs_user=True, priority=1, size="S")
-    ticket(root / "someday.md", "open", needs_user=True, priority=3, size="S")
-    ticket(root / "shipped.md", "done", priority=1, size="S")
-    (root / "shipped.md").write_text(
-        (root / "shipped.md").read_text() + "\n## Questions\n\n- [D1] **Left open when it landed?** Nobody ruled.\n"
-    )
-    seen = view_of(root)
+    held.texts[at("soon")] = ticket_text("soon", "open", needs_user=True, priority=2, size="S")
+    held.texts[at("taken")] = ticket_text("taken", "claimed", needs_user=True, priority=1, size="S")
+    held.texts[at("someday")] = ticket_text("someday", "open", needs_user=True, priority=3, size="S")
+    held.texts[at("shipped")] = ticket_text("shipped", "done", priority=1, size="S")
+    held.texts[at("shipped")] += "\n## Questions\n\n- [D1] **Left open when it landed?** Nobody ruled.\n"
+    seen = view_of(held)
     assert rows_in(seen, "needs") == {"soon"}
     assert seen.rows["shipped"].questions == (), "a question left on a done ticket is a leftover, not a call"
     assert copies(seen) == [], "the done group grew a copy-all for a question no row on the board shows"
 
 
-def test_p1_every_copy_button_a_row_carries_shows_what_it_copies(transcribed: Demo) -> None:
+@pytest.mark.starts_process
+def test_p1_every_copy_button_a_row_carries_shows_what_it_copies(transcribed: Demo, demo_view: board.View) -> None:
     """`board-reads-rows-as-values#P1`, over the demo tracker's rows: the words a button shows on
     hover are what its click puts on the clipboard, cut off only where they run long.
 
     The tracker is the one with its transcripts where this machine keeps its own, since the button
     that copies a resume command is only made for a session the board can name, and a check that
     read the tracker without them would hold the Property for four kinds of button out of five."""
-    seen = view_of(transcribed.root, transcribed.repo)
+    seen = demo_view
     found = copies(seen)
     assert {c.kind for c in found} == {"qcopy", "qall", "qgroup", "runcopy", "resume"}
     # the copy-alls run past the cap on any host; this keeps a single question's button cut by
@@ -1254,9 +1275,10 @@ def test_a_copy_button_carries_what_it_copies_and_what_it_shows_onto_the_page() 
     )
 
 
-def test_the_needs_me_groups_copy_button_holds_every_open_question_under_its_tickets_path(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_the_needs_me_groups_copy_button_holds_every_open_question_under_its_tickets_path(demo: Demo, demo_view: board.View) -> None:
     """What the user pastes into an editor to answer a board's worth of questions at once."""
-    seen = view_of(demo.root, demo.repo)
+    seen = demo_view
     assert [g.state for g in seen.groups if g.copy] == ["needs"]
     (text,) = [g.copy.text for g in seen.groups if g.copy]
     blocks = [one.splitlines() for one in text.split("\n\n")]
@@ -1295,10 +1317,11 @@ def made(row: board.Row) -> list[tuple[str, str, str]]:
     return [(a.name, a.href, a.run.text if a.run else "") for a in (held.artefacts if held else ())]
 
 
-def test_an_opened_ticket_reads_as_blocks_in_one_order(transcribed: Demo) -> None:
+@pytest.mark.starts_process
+def test_an_opened_ticket_reads_as_blocks_in_one_order(demo_view: board.View) -> None:
     """The build in review, which has one of every block: its questions, the sessions that worked
     on it, its artefacts, then its own sections as the file writes them, the comments last."""
-    row = view_of(transcribed.root, transcribed.repo).rows["map-columns"]
+    row = demo_view.rows["map-columns"]
     assert labels(row) == [
         "questions", "sessions on this machine", "artefacts", "what to build", "acceptance criteria", "comments",
     ]
@@ -1307,10 +1330,11 @@ def test_an_opened_ticket_reads_as_blocks_in_one_order(transcribed: Demo) -> Non
     assert all("You tell the importer once" not in b.prose for b in row.ticket.blocks)
 
 
-def test_an_opened_ticket_carries_every_question_with_its_detail_and_the_ruling_on_it(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_an_opened_ticket_carries_every_question_with_its_detail_and_the_ruling_on_it(demo_view: board.View) -> None:
     """The row shows the open headlines; the ticket shows all of them, the detail it had no room
     for, and what the user ruled on the ones that are answered."""
-    row = view_of(demo.root, demo.repo).rows["flaky-upload-test"]
+    row = demo_view.rows["flaky-upload-test"]
     assert asked(row) == [
         {"tag": "D1", "head": "Retry the upload, or fake the clock?",
          "detail": "A retry hides a real slowdown; a fake clock makes the test say nothing about timing."},
@@ -1321,42 +1345,42 @@ def test_an_opened_ticket_carries_every_question_with_its_detail_and_the_ruling_
     assert [q.tag for q in row.questions] == ["D1"], "the row lists the open one and no more"
 
 
-def test_an_opened_ticket_copies_each_open_question_where_the_folded_row_does(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_an_opened_ticket_copies_each_open_question_where_the_folded_row_does(demo: Demo, demo_view: board.View) -> None:
     """An opened row lists its questions once: the list under the name goes (the page's style) and
     the block carries the same buttons beside the detail, copying the same line under the same
     path. The row's copy-all goes with the list it copies."""
-    rows = view_of(demo.root, demo.repo).rows
+    rows = demo_view.rows
     row = rows["flaky-upload-test"]
     written = (f"{demo.root / 'flaky-upload-test.md'}\n- [D1] **Retry the upload, or fake the clock?**"
                " A retry hides a real slowdown; a fake clock makes the test say nothing about timing.")
-    assert [c.text for c in row_copies(row)] == [written], "the question as the file writes it, under its path"
-    assert row_copies(row) == [q.copy for q in row.questions], "the same button, and none on the question a ruling answered"
+    asked = [c for c in row_copies(row) if c.kind != "resume"]
+    assert [c.text for c in asked] == [written], "the question as the file writes it, under its path"
+    assert asked == [q.copy for q in row.questions], "the same button, and none on the question a ruling answered"
     three = rows["map-columns"]
-    assert [c.kind for c in row_copies(three)] == ["qcopy", "qcopy", "qcopy", "runcopy"]
+    assert [c.kind for c in row_copies(three) if c.kind != "resume"] == ["qcopy", "qcopy", "qcopy", "runcopy"]
     assert row_copies(three)[:3] == [q.copy for q in three.questions], "a question is copied the same way wherever the button for it sits"
     assert three.copy_all.kind == "qall"
 
 
-def test_a_blocked_rows_questions_carry_the_same_buttons_in_both_places(tmp_path: Path) -> None:
+def test_a_blocked_rows_questions_carry_the_same_buttons_in_both_places(held: Project) -> None:
     """A ticket's blocks are made from the status its file declares, and the board derives
     `blocked` from its blockers afterwards; the row and the block read the two. They have to agree
     on which questions carry a copy button, which they do while only a done ticket loses them."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "store.md", "open", priority=1, size="S")
-    ticket(root / "waiting.md", "open", blocked_by=["store"], priority=1, size="S")
-    waiting = root / "waiting.md"
-    waiting.write_text(waiting.read_text() + "\n## Questions\n\n- [D1] **Which store?** The one that travels.\n")
-    row = view_of(root).rows["waiting"]
+    held.texts[at("store")] = ticket_text("store", "open", priority=1, size="S")
+    held.texts[at("waiting")] = ticket_text("waiting", "open", blocked_by=["store"], priority=1, size="S")
+    held.texts[at("waiting")] += "\n## Questions\n\n- [D1] **Which store?** The one that travels.\n"
+    row = view_of(held).rows["waiting"]
     assert row.ticket.status == "blocked", "the fixture no longer exercises a derived status"
-    assert [c.text for c in row_copies(row)] == [f"{waiting}\n- [D1] **Which store?** The one that travels."]
+    assert [c.text for c in row_copies(row)] == [f"{at('waiting')}\n- [D1] **Which store?** The one that travels."]
     assert row_copies(row) == [q.copy for q in row.questions], "the two readings of the status disagree"
 
 
-def test_a_tickets_artefacts_are_read_from_its_show_directory(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_a_tickets_artefacts_are_read_from_its_show_directory(demo_view: board.View) -> None:
     """Every file in it as a link, and the one that runs on a button that copies the command
     running it from the repo root. Nothing in the ticket declares either: the directory is read."""
-    rows = view_of(demo.root, demo.repo).rows
+    rows = demo_view.rows
     assert made(rows["map-columns"]) == [
         ("mapping.svg", "show/map-columns/mapping.svg", ""),
         ("walkthrough", "show/map-columns/walkthrough", "agent/show/map-columns/walkthrough"),
@@ -1368,21 +1392,19 @@ def test_a_tickets_artefacts_are_read_from_its_show_directory(demo: Demo) -> Non
     assert "artefacts" not in labels(rows["flaky-upload-test"]), "nothing has been built on it yet"
 
 
-def test_what_a_show_directory_offers_an_opened_ticket(tmp_path: Path) -> None:
+def test_what_a_show_directory_offers_an_opened_ticket(held: Project) -> None:
     """Every file under it keeps the path that names it, a file that runs carries the command and
     one that does not carries none, and what a run regenerates under out/ is no artefact. Nothing
     names a show directory's files, so a name with a space in it is one a paste has to survive."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "map-columns.md", "review")
-    ticket(root / "view-list.md", "open")
-    show = tmp_path / "agent" / "show"
-    put(show / "map-columns" / "walkthrough", "#!/bin/sh\necho two imports\n", runs=True)
-    put(show / "map-columns" / "render sample", "#!/bin/sh\necho a sample\n", runs=True)
-    put(show / "map-columns" / "shots" / "mapping.svg", "<svg/>")
-    put(show / "map-columns" / "out" / "frame-01.png", "generated")
-    put(show / "view-list" / "layouts.svg", "<svg/>")
-    rows = view_of(root).rows
+    held.texts[at("map-columns")] = ticket_text("map-columns", "review")
+    held.texts[at("view-list")] = ticket_text("view-list", "open")
+    show = ROOT / "agent" / "show"
+    found = [show / "map-columns" / name for name in ("walkthrough", "render sample", "shots/mapping.svg", "out/frame-01.png")]
+    shows = {
+        "map-columns": {file: not file.suffix for file in board.artefacts(show / "map-columns", found)},
+        "view-list": {show / "view-list" / "layouts.svg": False},
+    }
+    rows = view_of(held, shows=shows).rows
     assert made(rows["map-columns"]) == [
         ("render sample", "show/map-columns/render%20sample", "'agent/show/map-columns/render sample'"),
         ("shots/mapping.svg", "show/map-columns/shots/mapping.svg", ""),
@@ -1393,17 +1415,17 @@ def test_what_a_show_directory_offers_an_opened_ticket(tmp_path: Path) -> None:
     ]
 
 
-def test_a_parent_ticket_lists_its_own_show_directory(tmp_path: Path) -> None:
+def test_a_parent_ticket_lists_its_own_show_directory(held: Project) -> None:
     """Where a tree's show lives (/mx:show, WORKFLOW.md): the parent ticket's own directory. A parent is read
     like any other ticket, so its children's show directories are theirs and none of its own."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "csv-import.md", "open")
-    ticket(root / "map-columns.md", "review", parent="csv-import")
-    show = tmp_path / "agent" / "show"
-    put(show / "csv-import" / "index.html", "<html>the tree</html>")
-    put(show / "map-columns" / "mapping.svg", "<svg/>")
-    rows = view_of(root).rows
+    held.texts[at("csv-import")] = ticket_text("csv-import", "open")
+    held.texts[at("map-columns")] = ticket_text("map-columns", "review", parent="csv-import")
+    show = ROOT / "agent" / "show"
+    shows = {
+        "csv-import": {show / "csv-import" / "index.html": False},
+        "map-columns": {show / "map-columns" / "mapping.svg": False},
+    }
+    rows = view_of(held, shows=shows).rows
     assert made(rows["csv-import"]) == [
         ("index.html", "show/csv-import/index.html", ""),
     ]
@@ -1423,11 +1445,12 @@ def test_the_page_folds_the_comments_away_as_history() -> None:
     )
 
 
-def test_the_acceptance_criteria_read_as_a_checklist(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_the_acceptance_criteria_read_as_a_checklist(demo_view: board.View) -> None:
     """Pins the format of the criteria, which the page's style reads a criterion as met or not by:
     the build in review met one criterion on its branch and left the other, and neither reads as a
     line opening with a bracket."""
-    criteria = block(view_of(demo.root, demo.repo).rows["map-columns"], "acceptance criteria").prose
+    criteria = block(demo_view.rows["map-columns"], "acceptance criteria").prose
     assert criteria.count('<li class="tick met"') == 1 and criteria.count('<li class="tick"') == 1
     met, _, unmet = criteria.partition('<li class="tick"')
     assert "The second import from a bank asks nothing" in met, "the criterion its branch ticked reads as met"
@@ -1435,14 +1458,12 @@ def test_the_acceptance_criteria_read_as_a_checklist(demo: Demo) -> None:
     assert "[x]" not in criteria and "[ ]" not in criteria
 
 
-def test_an_opened_ticket_leaves_none_of_the_file_behind(tmp_path: Path) -> None:
+def test_an_opened_ticket_leaves_none_of_the_file_behind(held: Project) -> None:
     """A ticket writes the sections it needs: one opens with its provenance under no heading of its
     own, answers under a heading the board has no word for, and says more in its `## Questions`
     section than its items. Each keeps the place the file gives it, and a `##` line inside a fence
     is code the ticket quotes, not a heading that splits it."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    (root / "pick-a-format.md").write_text(
+    held.texts[at("pick-a-format")] = (
         "---\nstatus: review\npriority: 2\nsize: S\n---\n\n# A wire format\n\n"
         "Proposed by the orchestrator from duplicate-rule's closing comment.\n\n"
         "## Brief\n\nWhich format the two services speak.\n\n"
@@ -1452,7 +1473,7 @@ def test_an_opened_ticket_leaves_none_of_the_file_behind(tmp_path: Path) -> None
         "## Comments\n\nThe worker's closing comment quoted the shape of a ticket:\n\n"
         "```markdown\n## Questions\n\n- [D1] **A question?** Its detail.\n```\n"
     )
-    row = view_of(root).rows["pick-a-format"]
+    row = view_of(held).rows["pick-a-format"]
     assert labels(row) == ["questions", None, "answer", "comments"], "the provenance line, under no heading of its own"
     assert "The two are coupled" in block(row, "questions").prose, "what the questions section says besides its items"
     assert "Proposed by the orchestrator" in block(row, None).prose
@@ -1461,35 +1482,31 @@ def test_an_opened_ticket_leaves_none_of_the_file_behind(tmp_path: Path) -> None
     assert "## Questions" in block(row, "comments").prose, "the fenced sample is quoted, not read as a section of its own"
 
 
-def test_a_nested_list_renders_nested_at_the_indent_its_writers_use(tmp_path: Path) -> None:
+def test_a_nested_list_renders_nested_at_the_indent_its_writers_use(held: Project) -> None:
     """The board's half of the parent ticket's incident: a writer indents a question's options three
     spaces, as GitHub and CommonMark take them, and the board rendered them as flat items."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    (root / "pick-a-store.md").write_text(
+    held.texts[at("pick-a-store")] = (
         "---\nstatus: open\npriority: 2\nsize: S\n---\n\n# Where a view lives\n\n"
         "## Brief\n\nIn the ledger file or beside it.\n\n"
         "## What to build\n\n- The two stores:\n   - the ledger file, which travels with the data\n"
         "   - a file beside it, which does not\n"
     )
-    written = block(view_of(root).rows["pick-a-store"], "what to build").prose
+    written = block(view_of(held).rows["pick-a-store"], "what to build").prose
     assert re.search(r"<li>The two stores:\s*<ul>", written), f"the three-space nesting rendered flat: {written}"
 
 
-def test_a_ticket_that_says_less_gets_fewer_blocks(tmp_path: Path) -> None:
+def test_a_ticket_that_says_less_gets_fewer_blocks(held: Project) -> None:
     """The board invents no block: a ticket with no artefacts and no comments opens as what it does
     say, a question with no detail shows none, and a checkbox outside the acceptance criteria is
     the ticket's own writing rather than a criterion."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    (root / "skip-imported-rows.md").write_text(
+    held.texts[at("skip-imported-rows")] = (
         "---\nstatus: open\npriority: 2\nsize: S\n---\n\n# Skip rows already imported\n\n"
         "## Brief\n\nImporting the same export twice adds nothing the second time.\n\n"
         "## What to build\n\nA row matches on date, amount and payee. The report then reads:\n\n"
         "- [ ] 12 rows added\n- [x] 3 rows skipped\n\n"
         "## Questions\n\n- [D1] **Match on the payee too, or only date and amount?**\n"
     )
-    row = view_of(root).rows["skip-imported-rows"]
+    row = view_of(held).rows["skip-imported-rows"]
     assert labels(row) == ["questions", "what to build"], "no artefacts, and nothing folded away"
     assert asked(row) == [{"tag": "D1", "head": "Match on the payee too, or only date and amount?"}]
     written = block(row, "what to build").prose
@@ -1497,6 +1514,7 @@ def test_a_ticket_that_says_less_gets_fewer_blocks(tmp_path: Path) -> None:
     assert "[x] 3 rows skipped" in written, "the ticket's own words, as it wrote them"
 
 
+@pytest.mark.starts_process
 def test_the_watcher_notices_an_artefact_landing_in_a_show_directory(repo: Path, tracker: Path) -> None:
     """A session writing a show moves no file under the tracker, and the artefacts are what an
     opened ticket would otherwise never show. A file made executable is a button appearing on the
@@ -1511,6 +1529,7 @@ def test_the_watcher_notices_an_artefact_landing_in_a_show_directory(repo: Path,
     assert tracker_snapshot(tracker, repo) != written
 
 
+@pytest.mark.starts_process
 def test_a_qualified_tag_on_the_board_links_to_what_it_names_or_is_struck_where_that_is_gone(
     repo: Path, tracker: Path, tmp_path: Path,
 ) -> None:
@@ -1557,6 +1576,14 @@ NEW = "f1e2d3c4-4444-4444-8444-444444444444"  # committed before Claude Code had
 LOOKALIKE = "agent/show/demo/tickets/map-columns.md"  # same name, same directory name, another file
 
 
+def by_session(repo: InMemory, sid: str, when: str, what: str, files: dict[str, str | None]) -> None:
+    """A commit on the branch `repo` has out, written on the day `when`, naming the session that made it; none where `sid` is empty."""
+    ref = f"refs/heads/{repo.head}"
+    noon = int(datetime.fromisoformat(f"{when}T12:00:00+00:00").timestamp())
+    repo.tips[ref] = repo.commit(what + (f"\n\nSession: {sid}" if sid else ""), *filter(None, [repo.tips.get(ref)]),
+                                 files=files, at=len(repo.graph), authored=noon)
+
+
 @pytest.fixture
 def worked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     """(the tracker, its repo) of a ticket four sessions committed on: one on the main branch, one
@@ -1566,40 +1593,36 @@ def worked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
     the main branch has a session page; the one too new to have a title ran in the same directory
     and has none.
 
-    The repo's path carries a space, which a resume command has to survive. It uses the demo
-    tracker's git helpers rather than this file's, since only those pin a commit's date.
+    The repo's path carries a space, which a resume command has to survive.
     """
-    repo = tmp_path / "the ledger"
-    root = repo / "agent" / "tickets"
+    at = tmp_path / "the ledger"
+    root = at / "agent" / "tickets"
     root.mkdir(parents=True)
-    demo_git(repo, "init", "-q", "-b", "master")
     ticket(root / "map-columns.md", "open")
-    demo_commit(repo, HERE, "2026-09-14T10:00:00+02:00", "map-columns: filed", "agent/tickets")
-    append(root / "map-columns.md", "\nOne mapping per bank.\n")
-    demo_commit(repo, HERE, "2026-09-16T09:00:00+02:00", "map-columns: one mapping per bank", "agent/tickets")
-
-    demo_git(repo, "checkout", "-q", "-b", "ticket/map-columns")
-    append(root / "map-columns.md", "\nRead from the header row.\n")
-    demo_commit(repo, AWAY, "2026-09-17T11:00:00+02:00", "map-columns: the mapping step", "agent/tickets")
-    append(root / "map-columns.md", "\nAsked once per bank.\n")
-    demo_commit(repo, NAMED, "2026-09-18T12:00:00+02:00", "map-columns: for review", "agent/tickets")
-    append(root / "map-columns.md", "\nThe header row names the bank.\n")
-    demo_commit(repo, NEW, "2026-09-19T08:00:00+02:00", "map-columns: the header row names the bank", "agent/tickets")
-    demo_git(repo, "checkout", "-q", "master")
-
     ticket(root / "view-list.md", "open")
-    demo_git(repo, "add", "--", "agent/tickets")
-    demo_git(repo, "commit", "-q", "-m", "view-list: filed before the hook")
-    put(repo / LOOKALIKE, "---\nstatus: open\n---\n\n# A fixture tracker's own ticket\n")
-    demo_commit(repo, HERE, "2026-09-20T10:00:00+02:00", "a demo tracker for the docs", "agent/show")
+    named, filed = "agent/tickets/map-columns.md", (root / "map-columns.md").read_text()
+    repo = InMemory(head="master", top=at)
+    by_session(repo, HERE, "2026-09-14", "map-columns: filed", {named: filed})
+    by_session(repo, HERE, "2026-09-16", "map-columns: one mapping per bank", {named: filed + "\nOne mapping per bank.\n"})
+
+    repo.tips["refs/heads/ticket/map-columns"] = repo.tips["refs/heads/master"]
+    repo.head = "ticket/map-columns"
+    for sid, when, line in ((AWAY, "2026-09-17", "Read from the header row."), (NAMED, "2026-09-18", "Asked once per bank."),
+                            (NEW, "2026-09-19", "The header row names the bank.")):
+        by_session(repo, sid, when, "map-columns: the mapping step", {named: f"{filed}\n{line}\n"})
+    repo.head = "master"
+
+    by_session(repo, "", "2026-09-19", "view-list: filed before the hook", {"agent/tickets/view-list.md": (root / "view-list.md").read_text()})
+    by_session(repo, HERE, "2026-09-20", "a demo tracker for the docs", {LOOKALIKE: "---\nstatus: open\n---\n\n# A fixture tracker's own ticket\n"})
+    repo.write(at)
 
     written = tmp_path / "claude" / "projects"
-    write_transcript(written, HERE, str(repo), "Ledger imports")
+    write_transcript(written, HERE, str(at), "Ledger imports")
     write_transcript(written, NAMED, str(tmp_path / "gone"), "Wave 1 of csv-import", "Mapping the Sparkasse export")
-    write_transcript(written, NEW, str(repo), "")
+    write_transcript(written, NEW, str(at), "")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(written.parent))
-    put(repo / "agent" / "sessions" / HERE / "index.html", "<!doctype html>\n<title>Ledger imports</title>\n")
-    return root, repo
+    put(at / "agent" / "sessions" / HERE / "index.html", "<!doctype html>\n<title>Ledger imports</title>\n")
+    return root, at
 
 
 def append(path: Path, text: str) -> None:
@@ -1622,6 +1645,7 @@ def rows_read(root: Path, repo: Path, out: Path) -> dict[str, board.Row]:
     return board.view(board.read(root, repo, out).tickets).rows
 
 
+@pytest.mark.starts_process
 def test_a_tickets_sessions_come_from_the_trailers_on_every_branch(worked: tuple[Path, Path]) -> None:
     """The one that worked on the ticket branch is listed beside the one that worked on master: a
     build's commits are on its own branch until the merge. The worker on another host is not, a
@@ -1636,6 +1660,12 @@ def test_a_tickets_sessions_come_from_the_trailers_on_every_branch(worked: tuple
     assert ticket_sessions(root / "view-list.md", repo) == [], "no trailer says which session committed it"
 
 
+@pytest.mark.starts_process
+def test_a_ticket_in_no_checkout_lists_no_session(worked: tuple[Path, Path], tmp_path: Path) -> None:
+    assert ticket_sessions(tmp_path / "map-columns.md", worked[1]) == []
+
+
+@pytest.mark.starts_process
 def test_a_session_shows_the_name_it_was_given_over_the_one_it_was_written(worked: tuple[Path, Path]) -> None:
     """The title is the session's `/rename` name where it has one, else Claude Code's own, else the
     id, which is all a session has before its first title is written."""
@@ -1644,6 +1674,7 @@ def test_a_session_shows_the_name_it_was_given_over_the_one_it_was_written(worke
     assert titles == {HERE: "Ledger imports", NAMED: "Mapping the Sparkasse export", NEW: NEW}
 
 
+@pytest.mark.starts_process
 def test_an_opened_ticket_lists_its_sessions_with_the_command_that_resumes_each(worked: tuple[Path, Path], tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """What the user reads to recognise the session they want, and clicks to close their tmux panes:
     the title, the days it committed on the ticket, and the command that picks it up again. The one
@@ -1667,6 +1698,7 @@ def pages_in(row: board.Row) -> list[tuple[str, str]]:
     return [(s.title, s.page) for s in sessions_in(row) if s.page]
 
 
+@pytest.mark.starts_process
 def test_a_session_with_a_page_carries_it_and_one_without_carries_none(worked: tuple[Path, Path]) -> None:
     """board-links-session-pages, at the board's loader: the page is the one the session-page
     renderer writes under the directory the session ran in. The session sharing that directory
@@ -1676,6 +1708,7 @@ def test_a_session_with_a_page_carries_it_and_one_without_carries_none(worked: t
     assert pages == {HERE: repo / "agent" / "sessions" / HERE / "index.html", NAMED: None, NEW: None}
 
 
+@pytest.mark.starts_process
 def test_a_session_carries_the_page_its_account_keeps_over_one_an_earlier_mx_left_in_the_agent_repo(
     worked: tuple[Path, Path],
 ) -> None:
@@ -1689,6 +1722,7 @@ def test_a_session_carries_the_page_its_account_keeps_over_one_an_earlier_mx_lef
     assert pages == {HERE: kept, NAMED: None, NEW: None}
 
 
+@pytest.mark.starts_process
 def test_a_session_whose_worktree_is_gone_carries_the_page_its_ticket_s_project_keeps(worked: tuple[Path, Path]) -> None:
     """The page outlives the worktree dispatch removed: it sits in the agent repo of the project
     the ticket is in, which the session's gone directory no longer names."""
@@ -1698,6 +1732,7 @@ def test_a_session_whose_worktree_is_gone_carries_the_page_its_ticket_s_project_
     assert named.page == repo / "agent" / "sessions" / NAMED / "index.html"
 
 
+@pytest.mark.starts_process
 def test_a_session_that_moved_project_carries_the_page_it_wrote_in_the_later_one(worked: tuple[Path, Path]) -> None:
     """The page is written in the agent repo of the project the session was in when its turn
     ended: one that started in the repo and went on in another project has its page there, and its
@@ -1713,6 +1748,7 @@ def test_a_session_that_moved_project_carries_the_page_it_wrote_in_the_later_one
     assert moved.resume == f"cd '{repo}' && claude --resume {NEW}"
 
 
+@pytest.mark.starts_process
 def test_a_session_in_a_worktree_carries_the_page_its_project_keeps_in_the_main_checkout(worked: tuple[Path, Path]) -> None:
     """A linked worktree of the code repo holds no `agent/`: the page of a session that went on in
     one is in the main checkout's, where the Stop hook writes it (session-stop-hook)."""
@@ -1727,6 +1763,7 @@ def test_a_session_in_a_worktree_carries_the_page_its_project_keeps_in_the_main_
     assert not (worktree / "agent" / "sessions").exists()
 
 
+@pytest.mark.starts_process
 def test_an_opened_ticket_links_the_page_of_each_session_that_has_one(worked: tuple[Path, Path], path_with: Callable[..., Path]) -> None:
     """A session with no page shows no link, and its resume button is there all the same."""
     root, repo = worked
@@ -1745,6 +1782,7 @@ def test_the_page_opens_a_session_page_in_a_tab_of_its_own_and_says_so() -> None
     assert f'<a class="spage" href="sessions/abc/index.html" target="_blank" data-tip="{html.escape(board_page.PAGE_TIP)}">page</a><span class="copier resume"' in written
 
 
+@pytest.mark.starts_process
 def test_a_session_page_in_another_projects_agent_repo_is_not_linked(worked: tuple[Path, Path], path_with: Callable[..., Path]) -> None:
     """The board is served from its own agent repo, so no link it writes reaches a page kept in
     another project's: the session is listed with its resume button and no page link."""
@@ -1761,6 +1799,7 @@ def test_a_session_page_in_another_projects_agent_repo_is_not_linked(worked: tup
     assert len(sessions_in(row)) == 3
 
 
+@pytest.mark.starts_process
 def test_a_session_that_commits_between_two_renders_is_on_the_second(worked: tuple[Path, Path], tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """The board reads the log again on every render: a session working while the board watches is
     on the ticket by the next one."""
@@ -1772,6 +1811,7 @@ def test_a_session_that_commits_between_two_renders_is_on_the_second(worked: tup
     assert [s.title for s in sessions_in(rows_read(root, repo, out)["view-list"])] == ["Ledger imports"]
 
 
+@pytest.mark.starts_process
 def test_a_transcript_written_between_two_renders_is_read_by_the_second(worked: tuple[Path, Path], tmp_path: Path) -> None:
     """The board lists the transcripts again on every render: a session that reaches this machine
     while the board watches is resumable from the next one."""
@@ -1784,6 +1824,7 @@ def test_a_transcript_written_between_two_renders_is_read_by_the_second(worked: 
     assert "Back on this machine" in [s.title for s in sessions_in(rows_read(root, repo, out)["map-columns"])]
 
 
+@pytest.mark.starts_process
 def test_a_render_asks_git_each_question_once_however_many_tickets_ask_it(
     worked: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1793,9 +1834,7 @@ def test_a_render_asks_git_each_question_once_however_many_tickets_ask_it(
     ticket(root / "lamp.md", "claimed")
     for slug in ("warm", "cool", "dim", "bright"):
         ticket(root / f"{slug}.md", "review", parent="lamp", blocked_by=["warm"] if slug != "warm" else None)
-    demo_git(repo, "add", "--", "agent/tickets")
-    demo_git(repo, "commit", "-q", "-m", "the lamp tree")
-    demo_git(repo, "branch", "lamp")
+    must(run_git(repo, "branch", "lamp"))
     shim, log = tmp_path / "shim", tmp_path / "git.calls"
     shim.mkdir()
     (shim / "git").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\nexec "{shutil.which("git")}" "$@"\n')
@@ -1807,6 +1846,7 @@ def test_a_render_asks_git_each_question_once_however_many_tickets_ask_it(
     assert [call for call in set(asked) if asked.count(call) > 1] == []
 
 
+@pytest.mark.starts_process
 def test_the_button_that_resumes_a_session_shows_the_command_it_copies(worked: tuple[Path, Path], tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """The spec's reviewed Property, at the button this slice adds: what it says on hover is what
     the click puts on the clipboard, and its note names the session the way the reader knows it."""
@@ -1821,6 +1861,7 @@ def test_the_button_that_resumes_a_session_shows_the_command_it_copies(worked: t
         assert s.title in s.resume.note, f"the note says {s.resume.note!r} of a session the reader knows as {s.title!r}"
 
 
+@pytest.mark.starts_process
 def test_a_resume_command_longer_than_a_button_shows_is_cut_where_every_other_one_is(worked: tuple[Path, Path], tmp_path: Path, path_with: Callable[..., Path]) -> None:
     """A working directory nested deep enough to run past what a button shows: the words are cut
     with an ellipsis, as a question's are, rather than spilling into the row."""
@@ -1834,11 +1875,12 @@ def test_a_resume_command_longer_than_a_button_shows_is_cut_where_every_other_on
     assert shown.endswith("\u2026") and text.startswith(shown[:-1])
 
 
-def test_the_demo_trackers_ticket_lists_the_sessions_this_machine_can_resume(transcribed: Demo) -> None:
+@pytest.mark.starts_process
+def test_the_demo_trackers_ticket_lists_the_sessions_this_machine_can_resume(transcribed: Demo, demo_view: board.View) -> None:
     """The fixture's build in review: four sessions on its commits, the two with a transcript here
     listed with their titles, the worker on another host left out. The second ran in a worktree
     dispatch has since removed, so its command resumes it where the reader stands."""
-    rows = view_of(transcribed.root, transcribed.repo).rows
+    rows = demo_view.rows
     row = rows["map-columns"]
     assert [(s.title, s.when, s.resume.text) for s in sessions_in(row)] == [
         ("Grilling the CSV import", "2026-09-14", f"cd {transcribed.repo} && claude --resume {S1}"),
@@ -1848,6 +1890,7 @@ def test_the_demo_trackers_ticket_lists_the_sessions_this_machine_can_resume(tra
     assert [title for title, _ in pages_in(row)] == ["Grilling the CSV import"], "only the grilling needed a page"
 
 
+@pytest.mark.starts_process
 def test_the_demo_tracker_script_builds_a_tracker_and_prints_its_root(tmp_path: Path) -> None:
     """How a person gets the demo to look at (the script's docstring): `demo_tracker.py <dest>`
     builds it and prints the tracker root, which the board is pointed at."""
@@ -1869,47 +1912,47 @@ def moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     it was for, and one renamed twice.
 
     Beside the three sessions named above, AWAY edits one under its first path, so a carried session
-    the board cannot resume has somewhere to show; and the second rename is the user's own `git mv`,
-    under no session at all.
+    the board cannot resume has somewhere to show; the second rename is the user's own `git mv`,
+    under no session at all; and the last commit's trailer runs on to a line of its own.
     """
-    repo = tmp_path / "the ledger"
-    root = repo / "agent" / "tickets"
+    at = tmp_path / "the ledger"
+    root = at / "agent" / "tickets"
     root.mkdir(parents=True)
-    demo_git(repo, "init", "-q", "-b", "master")
-    ticket(root / "split-rows.md", "open")
-    ticket(root / "name-columns.md", "open")
-    demo_commit(repo, FILED, "2026-09-14T10:00:00+02:00", "two csv tickets filed", "agent/tickets")
-    append(root / "split-rows.md", "\nOne row per transaction.\n")
-    demo_commit(repo, AWAY, "2026-09-15T11:00:00+02:00", "split-rows: one row per transaction", "agent/tickets")
-
-    demo_git(repo, "mv", "agent/tickets/split-rows.md", "agent/tickets/row-splitting.md")
-    demo_git(repo, "mv", "agent/tickets/name-columns.md", "agent/tickets/header-naming.md")
-    demo_commit(repo, GRILLED, "2026-09-16T09:00:00+02:00", "the two tickets renamed for what they do", "agent/tickets")
-    append(root / "header-naming.md", "\nThe header row names the bank.\n")
+    ticket(root / "row-splitting.md", "open")
+    ticket(root / "header-row.md", "open")
+    rows, header = ((root / f"{slug}.md").read_text() for slug in ("row-splitting", "header-row"))
+    below = "agent/tickets"
+    repo = InMemory(head="master", top=at)
+    by_session(repo, FILED, "2026-09-14", "two csv tickets filed", {f"{below}/split-rows.md": rows, f"{below}/name-columns.md": header})
+    by_session(repo, AWAY, "2026-09-15", "split-rows: one row per transaction", {f"{below}/split-rows.md": (rows := rows + "\nOne row per transaction.\n")})
+    by_session(repo, GRILLED, "2026-09-16", "the two tickets renamed for what they do", {
+        f"{below}/split-rows.md": None, f"{below}/row-splitting.md": rows, f"{below}/name-columns.md": None, f"{below}/header-naming.md": header,
+    })
     # written during the grilling and cherry-picked over after the move, so the walk reaches it
     # after the commit whose date it has to widen the span back from
-    demo_commit(repo, GRILLED, "2026-09-15T16:00:00+02:00", "header-naming: the header row", "agent/tickets")
-
-    demo_git(repo, "mv", "agent/tickets/header-naming.md", "agent/tickets/header-row.md")
-    demo_git(repo, "commit", "-q", "-m", "header-row: named again")  # moved by hand, no session
-    append(root / "header-row.md", "\nAsked once per bank.\n")
-    demo_commit(repo, LATER, "2026-09-19T08:00:00+02:00", "header-row: asked once per bank", "agent/tickets")
+    by_session(repo, GRILLED, "2026-09-15", "header-naming: the header row", {f"{below}/header-naming.md": (header := header + "\nThe header row names the bank.\n")})
+    by_session(repo, "", "2026-09-17", "header-row: named again", {f"{below}/header-naming.md": None, f"{below}/header-row.md": header})
+    by_session(repo, f"{LATER}\n  resumed", "2026-09-19", "header-row: asked once per bank", {f"{below}/header-row.md": header + "\nAsked once per bank.\n"})
+    repo.write(at)
 
     written = tmp_path / "claude" / "projects"
     for sid, title in ((FILED, "Filing the csv tickets"), (GRILLED, "Grilling the csv import"), (LATER, "The header row")):
-        write_transcript(written, sid, str(repo), title)
+        write_transcript(written, sid, str(at), title)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(written.parent))
-    return root, repo
+    return root, at
 
 
+@pytest.mark.starts_process
 def test_a_ticket_that_moved_lists_the_sessions_from_under_its_old_path(moved: tuple[Path, Path]) -> None:
     """A moved ticket is one ticket: git records the move, so the session that filed it is listed on
-    it wherever it now sits, and a chain of two moves carries both earlier paths."""
+    it wherever it now sits, and a chain of two moves carries both earlier paths. A carried session
+    with no transcript on this machine is left out as any other is."""
     root, repo = moved
     once = ticket_sessions(root / "row-splitting.md", repo)
     assert [(s.id, s.first, s.last) for s in once] == [
         (FILED, "2026-09-14", "2026-09-14"), (GRILLED, "2026-09-16", "2026-09-16"),
     ], "the session that filed it as agent/tickets/split-rows.md worked on this ticket"
+    assert AWAY in board.session_log(repo)["agent/tickets/row-splitting.md"], "it committed on the ticket under its first path"
     twice = ticket_sessions(root / "header-row.md", repo)
     assert [(s.id, s.first, s.last) for s in twice] == [
         (FILED, "2026-09-14", "2026-09-14"),
@@ -1918,64 +1961,37 @@ def test_a_ticket_that_moved_lists_the_sessions_from_under_its_old_path(moved: t
     ], "under each of its three names, the second rename itself under no session"
 
 
-def test_a_session_the_board_cannot_resume_is_left_off_a_moved_ticket_too(moved: tuple[Path, Path]) -> None:
-    """The Property that a listed session has a transcript on this machine, over a carried session:
-    AWAY worked on the ticket under its first path and has no transcript here."""
-    root, repo = moved
-    under = board.session_log(repo)["agent/tickets/row-splitting.md"]
-    assert AWAY in under, "it committed on the ticket while it was agent/tickets/split-rows.md"
-    assert AWAY not in {s.id for s in ticket_sessions(root / "row-splitting.md", repo)}
+def sessions_after(*commits: tuple[str, ...]) -> dict[str, list[str]]:
+    """The sessions each file lists once `commits` follow the one that filed split-rows.md and the
+    one that renamed it row-splitting.md, each commit its session and the files git says it changed."""
+    moved = ((FILED, "A\tsplit-rows.md"), (GRILLED, "R100\tsplit-rows.md\trow-splitting.md"), *commits)
+    log = "\n".join("\x1e2026-09-14 " + sid + "\n\n" + "\n".join(names) for sid, *names in moved)
+    return {name: list(sessions) for name, sessions in board.sessions_by_file(log).items()}
 
 
-def test_a_move_on_one_branch_leaves_the_sessions_on_the_path_another_branch_still_has(
-    moved: tuple[Path, Path],
-) -> None:
+def test_a_move_on_one_branch_leaves_the_sessions_on_the_path_another_branch_still_has() -> None:
     """A move is a fact of the branch that made it, and the walk is over every branch at once. The
     ticket a worker moves on its own branch keeps its sessions where the main checkout still has
     it, until the merge."""
-    root, repo = moved
-    demo_git(repo, "checkout", "-q", "-b", "ticket/row-splitting")
-    demo_git(repo, "mv", "agent/tickets/row-splitting.md", "agent/tickets/split-rows.md")
-    demo_commit(repo, LATER, "2026-09-21T10:00:00+02:00", "row-splitting: named again on its branch", "agent/tickets")
-    demo_git(repo, "checkout", "-q", "master")
-    assert [s.id for s in ticket_sessions(root / "row-splitting.md", repo)] == [FILED, GRILLED], (
-        "the path master still holds the ticket at, whose board the move has not reached"
-    )
-    assert [s.id for s in ticket_sessions(root / "split-rows.md", repo)] == [FILED, GRILLED, LATER]
+    after = sessions_after((LATER, "R100\trow-splitting.md\tsplit-rows.md"))
+    assert after["row-splitting.md"] == [FILED, GRILLED], "the path master still holds the ticket at, whose board the move has not reached"
+    assert after["split-rows.md"] == [FILED, GRILLED, LATER]
 
 
-def test_a_ticket_born_at_a_path_another_left_lists_only_its_own_sessions(moved: tuple[Path, Path]) -> None:
+def test_a_ticket_born_at_a_path_another_left_lists_only_its_own_sessions() -> None:
     """A ticket filed at a path a move freed is another ticket, and inherits nothing from the one
     that moved away."""
-    root, repo = moved
-    ticket(root / "split-rows.md", "open")  # a second ticket, named for the gap the first one left
-    demo_commit(repo, LATER, "2026-09-20T10:00:00+02:00", "split-rows: filed again", "agent/tickets")
-    assert [s.id for s in ticket_sessions(root / "split-rows.md", repo)] == [LATER]
+    assert sessions_after((LATER, "A\tsplit-rows.md"))["split-rows.md"] == [LATER]
 
 
-def test_a_ticket_moved_onto_a_path_another_left_carries_its_own_sessions_alone(moved: tuple[Path, Path]) -> None:
+def test_a_ticket_moved_onto_a_path_another_left_carries_its_own_sessions_alone() -> None:
     """A path one ticket left is not the ticket that moves into it: the arriving ticket brings the
     sessions from where it came and none of what the path held before."""
-    root, repo = moved
-    ticket(root / "duplicate-rule.md", "open")  # a ticket of its own, filed where nothing had been
-    demo_commit(repo, LATER, "2026-09-20T09:00:00+02:00", "duplicate-rule: filed", "agent/tickets")
-    demo_git(repo, "mv", "agent/tickets/duplicate-rule.md", "agent/tickets/name-columns.md")
-    demo_git(repo, "commit", "-q", "-m", "duplicate-rule: renamed for the column it rules on")
-    assert [s.id for s in ticket_sessions(root / "name-columns.md", repo)] == [LATER], (
-        "the sessions that worked on the ticket that was at this path until the grilling moved it"
-    )
+    after = sessions_after((LATER, "A\tduplicate-rule.md"), ("", "R100\tduplicate-rule.md\tsplit-rows.md"))
+    assert after["split-rows.md"] == [LATER], "the sessions that worked on the ticket that was at this path until the grilling moved it"
 
 
-def test_a_commit_message_line_that_names_no_file_does_not_stop_the_walk(moved: tuple[Path, Path]) -> None:
-    """What the log prints under a commit is its files, except where a trailer's value runs on to a
-    line of its own, which git folds into the value and the format string prints as written."""
-    root, repo = moved
-    append(root / "header-row.md", "\nThe bank is asked for once.\n")
-    demo_git(repo, "add", "--", "agent/tickets")
-    demo_git(repo, "commit", "-q", "-m", "header-row: the bank is asked for once", "-m", f"Session: {LATER}\n  resumed")
-    assert [s.id for s in ticket_sessions(root / "header-row.md", repo)] == [FILED, GRILLED, LATER]
-
-
+@pytest.mark.starts_process
 def test_the_sessions_of_every_ticket_come_from_one_pass_over_the_repo(
     moved: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2052,11 +2068,17 @@ STATED = {
 
 
 @pytest.fixture
-def referenced(tracker: Path) -> Path:
+def referenced(lamp: Project) -> Project:
     """The tracker with a ticket naming a reference in every state the board tells apart, beside
     the two its `built` ticket already names."""
-    ticket(tracker / "small-chore.md", "open", gh=[ref for ref in STATED if not ref.endswith(("#317", "#412"))])
-    return tracker
+    lamp.texts[at("small-chore")] = ticket_text("small-chore", "open", gh=[ref for ref in STATED if not ref.endswith(("#317", "#412"))])
+    return lamp
+
+
+def asked_github(held: Project, out: Path) -> Reading:
+    """What a render of the page `out` reads, GitHub's answer in it."""
+    tickets = shown(held)
+    return Reading("demo", tickets, "", READ_AT, github.resolve(board.gh_shown(tickets), github.cache_path(out)))
 
 
 def gh_answering(path_with: Callable[..., Path], answer: dict, said: str = "") -> Path:
@@ -2084,18 +2106,14 @@ def queries(record: Path) -> list[str]:
     return [r for r in runs(record) if "graphql" in r]
 
 
-def stamp_of(out: Path) -> str:
-    """The stamp the open tab polls against, which moves when anything the page shows moves."""
-    return Path(f"{out}.stamp.js").read_text()
-
-
+@pytest.mark.starts_process
 def test_a_reference_wears_the_state_github_gives_it_and_says_it_in_words(
-    repo: Path, referenced: Path, tmp_path: Path, path_with: Callable[..., Path]
+    referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     """Every state the board tells apart, from one answer, and the words each says on hover: which
     of the two it is, and which state it is in."""
     gh_answering(path_with, ANSWERED)
-    reading = board.read(referenced, repo, tmp_path / "board.html")
+    reading = asked_github(referenced, tmp_path / "board.html")
     marks = gh_marks(reading)
     assert {ref: state for ref, (state, _) in marks.items()} == STATED
     assert "merged" in marks["acme/backend#4"][1], "a merged pull request reads as merged without opening it"
@@ -2120,21 +2138,23 @@ def test_the_query_asks_for_the_two_states_under_names_of_their_own() -> None:
     assert not re.findall(r"(?<!: )\bstate\b", asked), f"{asked}: a state asked for under its own name merges the two enums"
 
 
+@pytest.mark.starts_process
 def test_a_reference_written_in_another_case_wears_its_state_all_the_same(
-    repo: Path, referenced: Path, tmp_path: Path, path_with: Callable[..., Path]
+    referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     """GitHub answers under the repository's canonical name; the row looks its reference up by the
     string its own file holds, and a repository name is the same name in any case."""
-    ticket(referenced / "loose-idea.md", "proposed", gh=["ACME/Backend#4"])
+    referenced.texts[at("loose-idea")] = ticket_text("loose-idea", "proposed", gh=["ACME/Backend#4"])
     gh_answering(path_with, ANSWERED)
-    assert gh_marks(board.read(referenced, repo, tmp_path / "board.html"))["ACME/Backend#4"][0] == "pr-merged"
+    assert gh_marks(asked_github(referenced, tmp_path / "board.html"))["ACME/Backend#4"][0] == "pr-merged"
 
 
+@pytest.mark.starts_process
 def test_one_query_per_render_resolves_every_reference_in_every_repository(
-    repo: Path, referenced: Path, tmp_path: Path, path_with: Callable[..., Path]
+    referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     record = gh_answering(path_with, ANSWERED)
-    render(referenced, repo, tmp_path / "board.html")
+    asked_github(referenced, tmp_path / "board.html")
     (asked,) = queries(record)
     assert runs(record) == [asked], "one gh for the render, which is the query"
     assert 'repository(owner: "acme", name: "backend")' in asked
@@ -2142,15 +2162,16 @@ def test_one_query_per_render_resolves_every_reference_in_every_repository(
     assert asked.count("issueOrPullRequest") == len(STATED), "one field per reference, whichever of the two it is"
 
 
+@pytest.mark.starts_process
 def test_an_answer_carrying_data_is_read_though_gh_calls_the_request_failed(
-    repo: Path, referenced: Path, tmp_path: Path, path_with: Callable[..., Path]
+    referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     """A repository the account cannot see answers as null and makes gh exit non-zero, while the
     rest of the answer stands: those links stay bare, and the board asked and was answered, so the
     page has no absence to report."""
     partial = {"data": {"r0": ANSWERED["data"]["r0"], "r1": None}}
     gh_answering(path_with, partial, said="gh: Could not resolve to a Repository with the name 'acme/helix'.")
-    reading = board.read(referenced, repo, tmp_path / "board.html")
+    reading = asked_github(referenced, tmp_path / "board.html")
     marks = gh_marks(reading)
     assert marks["acme/backend#4"][0] == "pr-merged"
     assert [marks[ref][0] for ref in ("acme/helix#6", "acme/helix#7")] == ["unknown", "unknown"]
@@ -2158,100 +2179,95 @@ def test_an_answer_carrying_data_is_read_though_gh_calls_the_request_failed(
     assert "github" not in sources(reading)
 
 
+@pytest.mark.starts_process
 def test_the_page_says_why_github_did_not_answer_in_ghs_own_words(
-    repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
+    lamp: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     """An answer with no data in it is no answer: a token GitHub refuses, a network that is not
     there. What gh said is what the user has to fix, so the note carries it."""
     gh_answering(path_with, {"message": "Bad credentials", "status": "401"}, said="gh: Bad credentials (HTTP 401)")
-    reading = board.read(tracker, repo, tmp_path / "board.html")
+    reading = asked_github(lamp, tmp_path / "board.html")
     (said,) = [a.words for a in board.absences(reading) if a.source == "github"]
     assert "Bad credentials" in said
     assert gh_marks(reading)["acme/backend#317"] == ("unknown", board.UNKNOWN_REF)
 
 
+@pytest.mark.starts_process
 def test_a_reference_filed_after_the_last_query_is_asked_about_at_once(
-    repo: Path, referenced: Path, tmp_path: Path, path_with: Callable[..., Path]
+    referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     """The cached answer serves the references it was asked about; a ticket filed with one it was
     not is worth the query it costs, rather than a window bare."""
     record = gh_answering(path_with, ANSWERED)
     out = tmp_path / "board.html"
-    render(referenced, repo, out)
-    ticket(referenced / "loose-idea.md", "proposed", gh=["acme/coding#9"])
-    render(referenced, repo, out)
+    asked_github(referenced, out)
+    referenced.texts[at("loose-idea")] = ticket_text("loose-idea", "proposed", gh=["acme/coding#9"])
+    asked_github(referenced, out)
     assert len(queries(record)) == 2
     assert queries(record)[1].count("issueOrPullRequest") == len(STATED) + 1
 
 
+@pytest.mark.starts_process
 def test_an_answer_older_than_its_lifetime_is_asked_again(
-    repo: Path, referenced: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+    referenced: Project, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The clock is what ages an answer, so the check moves the lifetime rather than the file: what
     the cache holds is the module's own business."""
     record = gh_answering(path_with, ANSWERED)
     out = tmp_path / "board.html"
-    render(referenced, repo, out)
+    asked_github(referenced, out)
     monkeypatch.setattr(github, "LIFETIME", timedelta(0))
-    render(referenced, repo, out)
+    asked_github(referenced, out)
     assert len(queries(record)) == 2
 
 
+@pytest.mark.starts_process
 def test_a_cached_answer_dresses_the_links_the_render_it_served_did_not_ask_about(
-    repo: Path, referenced: Path, tmp_path: Path, path_with: Callable[..., Path]
+    referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     """What the cache is for: the second render shows every state the first one was told, and says
     nothing about an absence, having wanted nothing."""
     record = gh_answering(path_with, ANSWERED)
     out = tmp_path / "board.html"
-    render(referenced, repo, out)
-    first = stamp_of(out)
-    render(referenced, repo, out)
-    assert len(queries(record)) == 1
-    assert stamp_of(out) == first, "the tab has nothing to reload for"
-    served = board.read(referenced, repo, out)
+    first = content_stamp(asked_github(referenced, out))
+    served = asked_github(referenced, out)
+    assert content_stamp(served) == first, "the tab has nothing to reload for"
     assert len(queries(record)) == 1
     assert {ref: state for ref, (state, _) in gh_marks(served).items()} == STATED
     assert "github" not in sources(served)
 
 
+@pytest.mark.starts_process
 def test_a_tracker_that_changed_without_its_references_changing_asks_nothing(
-    repo: Path, referenced: Path, tmp_path: Path, path_with: Callable[..., Path]
+    referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     """The watcher's everyday render: a claim, a ruling, a brief rewritten, and the same references
     on the rows."""
     record = gh_answering(path_with, ANSWERED)
     out = tmp_path / "board.html"
-    render(referenced, repo, out)
-    was = stamp_of(out)
-    ticket(referenced / "small-chore.md", "claimed", gh=[ref for ref in STATED if not ref.endswith(("#317", "#412"))])
-    render(referenced, repo, out)
+    asked_github(referenced, out)
+    referenced.texts[at("small-chore")] = ticket_text("small-chore", "claimed", gh=[ref for ref in STATED if not ref.endswith(("#317", "#412"))])
+    asked_github(referenced, out)
     assert len(queries(record)) == 1
-    assert stamp_of(out) != was, "the render did happen"
 
 
 def test_a_tracker_naming_no_pull_request_or_issue_asks_nothing_and_says_nothing(
-    tmp_path: Path, path_with: Callable[..., Path]
+    held: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     """A board with no GitHub reference on it has no source to miss, as a tracker with no review
     page rendered has no server to miss. Its own tracker, since the fixture's `built` ticket names
     two references of its own."""
     record = gh_answering(path_with, ANSWERED)
-    root = tmp_path / "repo" / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "only.md", "open")
-    repo = root.parent.parent
-    git(repo, "init", "-q", "-b", "main")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "tracker")
-    reading = board.read(root, repo, tmp_path / "board.html")
+    held.texts[at("only")] = ticket_text("only", "open")
+    reading = asked_github(held, tmp_path / "board.html")
     assert queries(record) == []
     assert "github" not in sources(reading)
     assert gh_marks(reading) == {}
 
 
+@pytest.mark.starts_process
 def test_a_cache_this_version_cannot_read_is_asked_past(
-    repo: Path, referenced: Path, tmp_path: Path, path_with: Callable[..., Path]
+    referenced: Project, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
     """A cache half-written by a killed render, or written by a board that held other fields: the
     render asks again rather than failing on it."""
@@ -2259,19 +2275,20 @@ def test_a_cache_this_version_cannot_read_is_asked_past(
     out = tmp_path / "board.html"
     github.cache_path(out).parent.mkdir(parents=True, exist_ok=True)
     github.cache_path(out).write_text('{"asked": "2026-09-23T')
-    reading = board.read(referenced, repo, out)
+    reading = asked_github(referenced, out)
     assert len(queries(record)) == 1
     assert gh_marks(reading)["acme/backend#4"][0] == "pr-merged"
 
 
+@pytest.mark.starts_process
 def test_a_gh_that_never_answers_leaves_the_render_to_go_on_without_it(
-    repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+    lamp: Project, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A render waits TIMEOUT for GitHub and no longer: a board that hung on a hung request would
     take its watcher with it."""
     monkeypatch.setattr(github, "TIMEOUT", 0.5)
     path_with("gh", "while :; do :; done")
-    reading = board.read(tracker, repo, tmp_path / "board.html")
+    reading = asked_github(lamp, tmp_path / "board.html")
     assert sources(reading).count("github") == 1
     assert gh_marks(reading)["acme/backend#317"][0] == "unknown"
 
@@ -2297,30 +2314,28 @@ def test_every_state_a_link_can_wear_has_a_look_of_its_own_on_the_page() -> None
 
 
 @pytest.fixture
-def ranked(tmp_path: Path) -> Path:
+def ranked(held: Project) -> Project:
     """A tracker whose frontier separates the three things the fallback orders by: two tickets at
     one priority differing in what they unblock, two differing in the user's time, and one at a
     lower priority that unblocks more than any of them."""
-    root = tmp_path / "repo" / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "hub.md", "open", priority=1, size="M", name="The hub")
-    ticket(root / "quick.md", "open", priority=1, size="XS", name="The quick one")
-    ticket(root / "slow.md", "open", priority=1, size="L", name="The slow one")
-    ticket(root / "later.md", "open", priority=2, size="XS", name="The later one")
-    ticket(root / "waits.md", "open", blocked_by=["hub", "later"], priority=1, size="XS", name="Waits on the hub")
-    ticket(root / "waits-too.md", "open", blocked_by=["hub", "later"], priority=1, size="XS", name="Waits as well")
-    ticket(root / "third.md", "open", blocked_by=["later"], priority=1, size="XS", name="Waits on the later one")
-    ticket(root / "built.md", "review", priority=2, size="S", name="A build to rule on")
-    ticket(root / "shape.md", "open", needs_user=True, priority=1, size="S", name="A shape to pick")
-    ticket(root / "grill.md", "open", needs_user=True, priority=2, size="S", name="A shape to talk through")
-    (root / "asked.md").write_text(
+    held.texts[at("hub")] = ticket_text("hub", "open", priority=1, size="M", name="The hub")
+    held.texts[at("quick")] = ticket_text("quick", "open", priority=1, size="XS", name="The quick one")
+    held.texts[at("slow")] = ticket_text("slow", "open", priority=1, size="L", name="The slow one")
+    held.texts[at("later")] = ticket_text("later", "open", priority=2, size="XS", name="The later one")
+    held.texts[at("waits")] = ticket_text("waits", "open", blocked_by=["hub", "later"], priority=1, size="XS", name="Waits on the hub")
+    held.texts[at("waits-too")] = ticket_text("waits-too", "open", blocked_by=["hub", "later"], priority=1, size="XS", name="Waits as well")
+    held.texts[at("third")] = ticket_text("third", "open", blocked_by=["later"], priority=1, size="XS", name="Waits on the later one")
+    held.texts[at("built")] = ticket_text("built", "review", priority=2, size="S", name="A build to rule on")
+    held.texts[at("shape")] = ticket_text("shape", "open", needs_user=True, priority=1, size="S", name="A shape to pick")
+    held.texts[at("grill")] = ticket_text("grill", "open", needs_user=True, priority=2, size="S", name="A shape to talk through")
+    held.texts[at("asked")] = (
         "---\nstatus: open\npriority: 3\nsize: S\n---\n\n# Stopped on a word\n\n## Brief\n\nWhat it is, cold.\n\n"
         "## Questions\n\n- [D1] **Retry, or fake the clock?** Either way it is four seconds.\n"
     )
-    return root
+    return held
 
 
-def test_the_board_says_what_waits_on_the_user_until_a_session_writes_a_briefing(ranked: Path) -> None:
+def test_the_board_says_what_waits_on_the_user_until_a_session_writes_a_briefing(ranked: Project) -> None:
     """The spec's fallback: the counts the prototype's sentence gives, and no model behind them."""
     said = board.fallback(view_of(ranked))
     assert said.startswith(
@@ -2328,7 +2343,7 @@ def test_the_board_says_what_waits_on_the_user_until_a_session_writes_a_briefing
     ), f"both near tickets the user is in the loop for are counted: {said}"
 
 
-def test_the_fallback_orders_the_next_picks_by_priority_then_what_they_unlock_then_your_time(ranked: Path) -> None:
+def test_the_fallback_orders_the_next_picks_by_priority_then_what_they_unlock_then_your_time(ranked: Project) -> None:
     """Three picks, in the order the spec names: priority, then what accepting one unblocks, then
     the user's own time on it."""
     said = board.fallback(view_of(ranked))
@@ -2337,6 +2352,7 @@ def test_the_fallback_orders_the_next_picks_by_priority_then_what_they_unlock_th
     assert picks[0][1] == "now · accepting it unblocks two · 1 h of yours"
 
 
+@pytest.mark.starts_process
 def test_the_briefing_the_cache_holds_is_what_the_board_shows_with_the_time_it_was_written(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2355,6 +2371,7 @@ def test_the_briefing_the_cache_holds_is_what_the_board_shows_with_the_time_it_w
         "the hover words do not carry both windows"
 
 
+@pytest.mark.starts_process
 def test_a_watched_board_re_renders_on_a_briefing_the_session_rewrote(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2375,6 +2392,7 @@ def test_a_watched_board_re_renders_on_a_briefing_the_session_rewrote(
     assert "Two builds wait on your ruling." in out.read_text()
 
 
+@pytest.mark.starts_process
 def test_a_watched_board_re_renders_on_a_change_under_the_tracker_and_tells_the_session_of_a_status(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2437,6 +2455,7 @@ def status_moved(
     return session.changed_at != told
 
 
+@pytest.mark.starts_process
 def test_a_briefing_the_session_wrote_does_not_disarm_githubs_clock(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2468,6 +2487,7 @@ def test_a_briefing_the_session_wrote_does_not_disarm_githubs_clock(
     assert out.stat().st_mtime_ns == rendered, "and having had that render, the same answer asks for no other"
 
 
+@pytest.mark.starts_process
 def test_a_run_of_the_model_that_answers_nothing_reaches_the_open_tab(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2492,6 +2512,7 @@ def test_a_run_of_the_model_that_answers_nothing_reaches_the_open_tab(
     assert out.read_text().count("it answered nothing") == 1, "the page does not say the run answered nothing, once"
 
 
+@pytest.mark.starts_process
 def test_a_quiet_pass_of_the_watcher_makes_no_model_call(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2526,6 +2547,7 @@ def test_githubs_answer_arms_the_watchers_clock_once_per_answer() -> None:
     assert not run_out(None, None), "and a board that has asked nothing has no clock to run out"
 
 
+@pytest.mark.starts_process
 def test_the_watcher_runs_the_model_once_a_cadence_and_keeps_what_it_was_told_until_it_answers(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2579,6 +2601,7 @@ def test_the_watcher_runs_the_model_once_a_cadence_and_keeps_what_it_was_told_un
     assert sources(board.read(tracker, repo, out)).count("model") == 1
 
 
+@pytest.mark.starts_process
 def test_the_watcher_starts_no_model_run_while_one_is_in_flight_or_while_the_tracker_is_still_moving(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2619,6 +2642,7 @@ def polled(out: Path) -> dict[str, object]:
     return {name: json.loads(value) for name, value in re.findall(r"^window\.__board(\w+) = (.*);$", said, re.M)}
 
 
+@pytest.mark.starts_process
 def test_failing_passes_say_each_error_once_and_mark_the_open_board_stale_until_one_succeeds(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -2661,6 +2685,7 @@ def test_failing_passes_say_each_error_once_and_mark_the_open_board_stale_until_
     assert polled(out)["Stale"] is None
 
 
+@pytest.mark.starts_process
 def test_a_failing_pass_with_no_page_to_mark_stale_leaves_the_watcher_running(repo: Path, tracker: Path, tmp_path: Path) -> None:
     """`restamp`: no page drawn yet, so no tab to tell; the pass fails as any failing pass does, and
     the watcher goes on to the next one."""
@@ -2678,6 +2703,7 @@ def test_the_watcher_watches_every_module_it_loaded() -> None:
     assert {"board.py", "tracker.py", "briefing.py", "github.py"} <= {path.name for path, _, _ in board.CODE}
 
 
+@pytest.mark.starts_process
 def test_new_code_is_tried_through_its_shebang_and_answers_with_the_last_line_it_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`starts`: None where the script on disk starts, else the last line it said, so the watcher
     hands itself on only to code that starts."""
@@ -2695,6 +2721,7 @@ class Stopped(Exception):
     """Raised by a check's own sleep to end a watcher's loop."""
 
 
+@pytest.mark.starts_process
 def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_within_a_pass_once_it_starts(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -2738,6 +2765,7 @@ def test_the_watcher_tries_changed_code_once_per_change_and_hands_itself_on_with
     assert board.watch(watching, tracker, repo, out).seen.snapshot, "handed on without the pass it was in"
 
 
+@pytest.mark.starts_process
 def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watcher_hands_on(
     repo: Path, tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_with: Callable[..., Path],
 ) -> None:
@@ -2759,6 +2787,7 @@ def test_code_that_moved_again_while_it_was_tried_is_tried_again_before_the_watc
     assert tried == ["FIELDS = ('status',)\n", "FIELDS = ('status', 'repos')\n"]
 
 
+@pytest.mark.starts_process
 def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing_schedule(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch,
     listening: str,
@@ -2792,6 +2821,7 @@ def test_a_watcher_restarted_on_new_code_keeps_its_tabs_address_and_its_briefing
     assert out.stat().st_mtime_ns != rendered, "the new code's first pass did not draw the page"
 
 
+@pytest.mark.starts_process
 def test_a_hand_over_the_new_code_cannot_read_keeps_the_tabs_address(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2804,6 +2834,7 @@ def test_a_hand_over_the_new_code_cannot_read_keeps_the_tabs_address(
     assert not held.exists()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
@@ -2852,6 +2883,7 @@ def test_a_running_watcher_runs_the_code_changed_under_it_and_keeps_its_tab(
     assert "Traceback" not in log, log
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_watcher_stopped_with_its_process_group_ends_with_the_briefing_run_it_started(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path],
@@ -2963,6 +2995,7 @@ def launched(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen]:
     return started
 
 
+@pytest.mark.starts_process
 def test_a_cache_file_the_board_cannot_read_leaves_it_the_boards_own_count(
     repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -2975,6 +3008,7 @@ def test_a_cache_file_the_board_cannot_read_leaves_it_the_boards_own_count(
     assert board.briefed(reading.briefing, board.view(reading.tickets)).text.startswith("One build to rule on waits on you.")
 
 
+@pytest.mark.starts_process
 def test_the_briefing_session_is_given_every_ticket_the_board_shows_and_the_file_to_read_it_in(demo: Demo) -> None:
     """What a fresh session starts from: the tracker as the board computes it, which is every row's
     marks, its brief, its open questions and the file the rest of it is in."""
@@ -3003,23 +3037,24 @@ def test_the_briefing_session_is_given_every_ticket_the_board_shows_and_the_file
     assert "## alone\nexport-to-xlsx \u00b7 blocked \u00b7 build \u00b7 p4 later \u00b7 20 min \u00b7 Export to Excel \u00b7 " in state
 
 
-def test_a_tracker_change_reaches_the_session_as_the_files_that_moved(tmp_path: Path) -> None:
-    """What a ping tells the session. Its own copy of the demo tracker: this check moves files under
-    it, and the shared fixture is read by every later check in this file and the next."""
-    own = build_demo(tmp_path / "demo")
-    before = tracker_snapshot(own.root, own.repo)
-    assert changed_note(before, before, own.repo) == "something under the tracker was touched without changing"
+@pytest.mark.starts_process
+def test_a_tracker_change_reaches_the_session_as_the_files_that_moved(tracker: Path) -> None:
+    """What a ping tells the session."""
+    code = tracker.parent.parent
+    project = one_commit(code, "the lamp")
+    before = tracker_snapshot(tracker, code)
+    assert changed_note(before, before, code) == "something under the tracker was touched without changing"
 
-    ticket(own.root / "new-slice.md", "open", parent="csv-import")
-    (own.root / "upgrade-python.md").unlink()
-    faster = own.root / "speed-up-tests.md"
-    faster.write_text(faster.read_text() + "\n## Questions\n\n- [D9] **Is the template rebuilt often enough?**\n")
-    demo_commit(own.repo, S3, "2026-09-23T09:00:00+02:00", "tickets: a slice filed, a chore retired", "agent/tickets")
-    note = changed_note(before, tracker_snapshot(own.root, own.repo), own.repo)
+    ticket(tracker / "new-slice.md", "open", parent=TREE)
+    (tracker / "small-chore.md").unlink()
+    append(tracker / "second.md", "\n## Questions\n\n- [D9] **Is the template rebuilt often enough?**\n")
+    commit(project, "tickets: a slice filed, a chore retired")
+    project.write(code)
+    note = changed_note(before, tracker_snapshot(tracker, code), code)
 
     assert "new: agent/tickets/new-slice.md" in note
-    assert "gone: agent/tickets/upgrade-python.md" in note
-    assert "changed: agent/tickets/speed-up-tests.md" in note
+    assert "gone: agent/tickets/small-chore.md" in note
+    assert "changed: agent/tickets/second.md" in note
     assert "the repo has moved on: " in note and "a slice filed, a chore retired" in note
 
 
@@ -3042,11 +3077,12 @@ NEEDS_ME = {
 }
 
 
-def test_the_needs_me_group_holds_exactly_the_tickets_that_wait_on_the_user(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_the_needs_me_group_holds_exactly_the_tickets_that_wait_on_the_user(demo_view: board.View) -> None:
     """Who waits on the user, at the seam the ticket's Testing seams name: a fixture tracker on disk
     in, groups out. map-columns carries its questions in the tracker's own copy, where the import
     left them."""
-    seen = view_of(demo.root, demo.repo)
+    seen = demo_view
     assert rows_in(seen, "needs") == NEEDS_ME
     assert "read-the-bank-formats" not in rows_in(seen, "needs"), "a worker's ticket with nothing open"
 
@@ -3057,9 +3093,10 @@ def test_the_needs_me_group_holds_exactly_the_tickets_that_wait_on_the_user(demo
 # its children under it.
 
 
-def test_a_leaf_merged_into_a_parent_still_being_built_waits_in_its_tree_not_on_the_user(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_a_leaf_merged_into_a_parent_still_being_built_waits_in_its_tree_not_on_the_user(demo_view: board.View) -> None:
     """duplicate-rule is in review, merged into the branch of csv-import, which is still claimed."""
-    seen = view_of(demo.root, demo.repo)
+    seen = demo_view
     assert "needs" in [g.state for g in seen.groups]
     assert "duplicate-rule" not in anywhere_in(seen, "needs")
     assert "csv-import" in rows_in(seen, "claimed")
@@ -3069,11 +3106,12 @@ def test_a_leaf_merged_into_a_parent_still_being_built_waits_in_its_tree_not_on_
     assert mark(parent, "kin").shows == "1 child ticket"
 
 
-def test_a_parent_at_its_close_out_is_one_needs_me_row_with_its_children_folded_under_it(demo: Demo) -> None:
+@pytest.mark.starts_process
+def test_a_parent_at_its_close_out_is_one_needs_me_row_with_its_children_folded_under_it(demo: Demo, demo_view: board.View) -> None:
     """month-close is in review with carry-balances and lock-period. The group counts the parent
     as one row, and the parent's row asks carry-balances' question, which the button copying the
     group's questions copies with the rest."""
-    seen = view_of(demo.root, demo.repo)
+    seen = demo_view
     children = {"carry-balances", "lock-period"}
     assert "month-close" in rows_in(seen, "needs")
     assert not children & {one for g in seen.groups for one in rows_in(seen, g.state)}
@@ -3088,88 +3126,82 @@ def test_a_parent_at_its_close_out_is_one_needs_me_row_with_its_children_folded_
     assert f"{demo.root / 'carry-balances.md'}\n- [D1] **{asked}**" in needs.copy.text
 
 
-def test_the_fallback_counts_the_questions_a_parent_at_its_close_out_asks_for_its_children(tracker: Path) -> None:
+def test_the_fallback_counts_the_questions_a_parent_at_its_close_out_asks_for_its_children(lamp: Project) -> None:
     """lamp-ui at its close-out, `built` under it asking one question: the sentence counts it, as
     the parent's row asks it."""
-    ticket(tracker / f"{TREE}.md", "review", priority=1, size="L", name="Feat")
-    built = tracker / "built.md"
-    built.write_text(built.read_text() + "\n## Questions\n\n- [D1] **Keep the suite serial?** It is slow.\n")
-    said = board.fallback(view_of(tracker))
+    lamp.texts[at(TREE)] = ticket_text(TREE, "review", priority=1, size="L", name="Feat")
+    lamp.texts[at("built")] += "\n## Questions\n\n- [D1] **Keep the suite serial?** It is slow.\n"
+    said = board.fallback(view_of(lamp))
     assert said.startswith("One build to rule on and one question wanting a word wait on you."), said
 
 
-def test_a_parent_still_being_built_asks_its_own_questions_and_not_a_merged_childs(tracker: Path, repo: Path) -> None:
+def test_a_parent_still_being_built_asks_its_own_questions_and_not_a_merged_childs(lamp: Project) -> None:
     """lamp-ui is claimed and asks one question; `built`, merged into its branch, asks another,
     which waits for the close-out. The sentence, the row and the group's button all count the
     parent's one."""
-    ticket(tracker / f"{TREE}.md", "claimed", priority=1, size="L", name="Feat")
+    lamp.texts[at(TREE)] = ticket_text(TREE, "claimed", priority=1, size="L", name="Feat")
     for slug, question in ((TREE, "Split the lamp from the ui?"), ("built", "Keep the suite serial?")):
-        path = tracker / f"{slug}.md"
-        path.write_text(path.read_text() + f"\n## Questions\n\n- [D1] **{question}** It is open.\n")
-    built_on_its_branch(repo)
-    merged_into_the_tree(repo)
-    seen = view_of(tracker)
+        lamp.texts[at(slug)] += f"\n## Questions\n\n- [D1] **{question}** It is open.\n"
+    built_on_its_branch(lamp)
+    merged_into_the_tree(lamp)
+    seen = view_of(lamp)
     assert [(q.tag, q.headline) for q in seen.rows[TREE].questions] == [("D1", "Split the lamp from the ui?")]
     (group,) = [g.copy for g in seen.groups if g.copy]
     assert "Keep the suite serial?" not in group.text and group.note == "1 question", group.note
     assert board.fallback(seen).startswith("One question wanting a word waits on you.")
 
 
-def test_a_rows_copy_all_names_the_file_its_questions_are_on(tracker: Path) -> None:
+def test_a_rows_copy_all_names_the_file_its_questions_are_on(lamp: Project) -> None:
     """lamp-ui at its close-out asks nothing itself; `built` under it asks two: the row's copy-all
     button says it copied built's."""
-    ticket(tracker / f"{TREE}.md", "review", priority=1, size="L", name="Feat")
-    built = tracker / "built.md"
-    built.write_text(built.read_text() + "\n## Questions\n\n- [D1] **One?** It is open.\n- [D2] **Two?** It is open.\n")
-    copy_all = view_of(tracker).rows[TREE].copy_all
-    assert copy_all.text.startswith(str(built)) and copy_all.note == "2 questions of built.md", copy_all.note
+    lamp.texts[at(TREE)] = ticket_text(TREE, "review", priority=1, size="L", name="Feat")
+    lamp.texts[at("built")] += "\n## Questions\n\n- [D1] **One?** It is open.\n- [D2] **Two?** It is open.\n"
+    copy_all = view_of(lamp).rows[TREE].copy_all
+    assert copy_all.text.startswith(str(at("built"))) and copy_all.note == "2 questions of built.md", copy_all.note
 
 
-def built_on_its_branch(repo: Path) -> None:
-    """`built`'s round: lamp-ui's branch cut from main, and ticket/built one commit ahead of it."""
-    git(repo, "branch", TREE)
-    git(repo, "checkout", "-q", "-b", "ticket/built", TREE)
-    (repo / "built.txt").write_text("the build\n")
-    git(repo, "add", "built.txt")
-    git(repo, "commit", "-q", "-m", "built")
-    git(repo, "checkout", "-q", "main")
+def built_on_its_branch(held: Project) -> None:
+    """`built`'s round: in each repo, lamp-ui's branch cut from main and ticket/built one commit ahead of it."""
+    for repo in (held.code, held.agent):
+        repo.tips[f"refs/heads/{TREE}"] = repo.tips["refs/heads/main"]
+        built(repo, "ticket/built", TREE, "built")
 
 
-def merged_into_the_tree(repo: Path) -> None:
+def merged_into_the_tree(held: Project) -> None:
     """The orchestrator's read passing `built`: ticket/built merged --no-ff into lamp-ui's branch."""
-    git(repo, "checkout", "-q", TREE)
-    git(repo, "merge", "-q", "--no-ff", "-m", "merge built", "ticket/built")
-    git(repo, "checkout", "-q", "main")
+    for repo in (held.code, held.agent):
+        repo.head = TREE
+        merged(repo, "ticket/built")
+        repo.head = "main"
 
 
-def test_a_child_in_review_folds_under_its_parent_once_merged_into_its_branch(tracker: Path, repo: Path) -> None:
+def test_a_child_in_review_folds_under_its_parent_once_merged_into_its_branch(lamp: Project) -> None:
     """The same rule at the tracker's seam, before and after the merge the orchestrator's read
     makes: `built` is in review under lamp-ui, which is still being built."""
-    built_on_its_branch(repo)
-    assert "built" in rows_in(view_of(tracker), "needs"), "not merged yet: it waits for the orchestrator's read"
-    merged_into_the_tree(repo)
-    seen = view_of(tracker)
+    built_on_its_branch(lamp)
+    assert "built" in rows_in(view_of(lamp), "needs"), "not merged yet: it waits for the orchestrator's read"
+    merged_into_the_tree(lamp)
+    seen = view_of(lamp)
     assert "built" not in anywhere_in(seen, "needs")
     assert [r.ticket.slug for r in seen.rows[TREE].kids] == ["built"]
 
 
-def test_a_sibling_merged_into_the_parents_branch_blocks_nothing(tracker: Path, repo: Path) -> None:
+def test_a_sibling_merged_into_the_parents_branch_blocks_nothing(lamp: Project) -> None:
     """The board's blocked is the frontier's: `after-built` waits on `built`, its sibling under
     lamp-ui in review. It is blocked until `built` merges into lamp-ui's branch, open from then on."""
-    ticket(tracker / "after-built.md", "open", parent=TREE, blocked_by=["built"])
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "after-built")
-    built_on_its_branch(repo)
-    assert load(tracker)["after-built"].status == "blocked", "not merged yet: nothing may build on it"
-    merged_into_the_tree(repo)
-    assert load(tracker)["after-built"].status == "open"
-    seen = view_of(tracker)
+    lamp.texts[at("after-built")] = ticket_text("after-built", "open", parent=TREE, blocked_by=["built"])
+    built_on_its_branch(lamp)
+    assert load(lamp)["after-built"].status == "blocked", "not merged yet: nothing may build on it"
+    merged_into_the_tree(lamp)
+    assert load(lamp)["after-built"].status == "open"
+    seen = view_of(lamp)
     assert "after-built" in rows_in(seen, "open")
     assert "in review and merged into the parent ticket's branch" in mark(seen.rows["after-built"], "chip").says, (
         "the chip of a blocker that frees it says so, rather than that the row still waits"
     )
 
 
+@pytest.mark.starts_process
 def test_every_session_listed_on_a_ticket_has_a_transcript_on_this_machine(transcribed: Demo) -> None:
     demo = transcribed
     path = demo.root / "map-columns.md"
@@ -3180,56 +3212,41 @@ def test_every_session_listed_on_a_ticket_has_a_transcript_on_this_machine(trans
     assert [s.cwd for s in listed] == [demo.sessions[s.id]["cwd"] for s in listed]
 
 
-def test_the_board_renders_with_no_transcripts_and_says_the_absence_once(demo: Demo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_with: Callable[..., Path]) -> None:
+@pytest.mark.starts_process
+def test_the_board_renders_without_any_optional_source_and_says_each_absence_once(
+    worked: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_with: Callable[..., Path],
+) -> None:
+    root, repo = worked
+    ticket(root / "built.md", "review", gh=["acme/backend#317"])
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-transcripts"))
     monkeypatch.setenv("HOME", str(tmp_path / "no-transcripts"))
-    reading = board.read(demo.root, demo.repo, tmp_path / "board.html")
-    assert sources(reading).count("transcripts") == 1
+    reading = board.read(root, repo, tmp_path / "board.html")
+    assert sorted(sources(reading)) == ["github", "model", "transcripts"], "no review page is rendered, so no server is missed"
+    assert gh_marks(reading)["acme/backend#317"][0] == "unknown", "the references stay on the row, bare"
     assert not any(b.worked for t in reading.tickets for b in t.blocks), "no session is resumable without a transcript"
 
 
-def test_the_board_renders_without_github_and_says_the_absence_once(repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]) -> None:
-    reading = board.read(tracker, repo, tmp_path / "board.html")
-    assert sources(reading).count("github") == 1
-    assert gh_marks(reading)["acme/backend#317"][0] == "unknown", "the references stay on the row, bare"
-
-
-def test_the_board_renders_without_the_model_and_says_the_absence_once(repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]) -> None:
-    assert sources(board.read(tracker, repo, tmp_path / "board.html")).count("model") == 1
-
-
-def test_a_board_linking_a_review_page_carries_the_note_it_shows_when_opened_as_a_file(repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]) -> None:
+def test_a_board_linking_a_review_page_carries_the_note_it_shows_when_opened_as_a_file(lamp: Project) -> None:
     """Whether the review pages save is a matter of how the board was opened, which only the open
     page knows: the render writes the note hidden, once, and the page shows it as a file."""
-    dv = tracker.parent / "diffviews"
-    dv.mkdir(parents=True)
-    (dv / "quoted.html").write_text("<html>")
-    notes = [a for a in board.absences(board.read(tracker, repo, tmp_path / "board.html")) if a.source == "review-page-server"]
-    assert [a.hidden for a in notes] == [True]
+    tickets = shown(lamp, reviewed=("quoted",))
+    assert [(a.source, a.hidden) for a in board.absences(Reading("demo", tickets, "", READ_AT))] == [("review-page-server", True)]
 
 
-def test_a_tracker_with_no_review_pages_rendered_says_nothing_about_the_server(repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path]) -> None:
-    """Nothing has been sent for review yet, so there is no page a server could be answering for:
-    the absence the Property names is the server for pages that exist."""
-    assert "review-page-server" not in sources(board.read(tracker, repo, tmp_path / "board.html"))
-
-
-def test_a_done_blocker_is_the_same_dashed_context_in_a_tree_and_out_of_one(tmp_path: Path) -> None:
+def test_a_done_blocker_is_the_same_dashed_context_in_a_tree_and_out_of_one(held: Project) -> None:
     """The whole tracker's graph draws a done ticket a live one waits on as its dashed context. A
     ticket in no tree is one of those: dropping it takes the edge with it, and a reader looking at
     the graph to see what a ticket rests on gets a complete answer for one and silence for the
     other."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "ledger.md", "open")
-    ticket(root / "waits-on-a-chore.md", "open", parent="ledger", blocked_by=["done-chore"])
-    ticket(root / "waits-on-a-tree.md", "open", parent="ledger", blocked_by=["landed"])
+    held.texts[at("ledger")] = ticket_text("ledger", "open")
+    held.texts[at("waits-on-a-chore")] = ticket_text("waits-on-a-chore", "open", parent="ledger", blocked_by=["done-chore"])
+    held.texts[at("waits-on-a-tree")] = ticket_text("waits-on-a-tree", "open", parent="ledger", blocked_by=["landed"])
     # a second waiter on the same done chore, since the list of waits holds one entry per waiter
-    ticket(root / "waits-on-it-too.md", "open", parent="ledger", blocked_by=["done-chore"])
-    ticket(root / "other.md", "open")
-    ticket(root / "landed.md", "done", parent="other")
-    ticket(root / "done-chore.md", "done")
-    parts = board_graph(list(load(root).values()))
+    held.texts[at("waits-on-it-too")] = ticket_text("waits-on-it-too", "open", parent="ledger", blocked_by=["done-chore"])
+    held.texts[at("other")] = ticket_text("other", "open")
+    held.texts[at("landed")] = ticket_text("landed", "done", parent="other")
+    held.texts[at("done-chore")] = ticket_text("done-chore", "done")
+    parts = board_graph(list(load(held).values()))
     assert parts, "nothing waits on anything"
     lines = [line for part in parts["trees"] for node in part["nodes"] for line in node["lines"]]
     ghosts = [line for line in lines if ":::ghost" in line]
@@ -3238,24 +3255,23 @@ def test_a_done_blocker_is_the_same_dashed_context_in_a_tree_and_out_of_one(tmp_
     assert len(drawn) == len(set(drawn)) == 3, f"an edge into a done blocker was dropped or doubled: {drawn}"
 
 
-def test_what_a_ticket_unblocks_is_counted_once_per_ticket_that_waits_on_it(tmp_path: Path) -> None:
+def test_what_a_ticket_unblocks_is_counted_once_per_ticket_that_waits_on_it(held: Project) -> None:
     """The count behind the briefing's next picks and the graph's edges are the same edges, or the
     page contradicts itself."""
-    root = tmp_path / "agent" / "tickets"
-    root.mkdir(parents=True)
-    ticket(root / "hub.md", "open")
-    ticket(root / "the-hub.md", "open", parent="hub")
-    ticket(root / "dep.md", "open")
-    ticket(root / "waits-first.md", "open", parent="dep", blocked_by=["the-hub"])
-    ticket(root / "waits-second.md", "open", parent="dep", blocked_by=["the-hub"])
-    ticket(root / "waits-alone.md", "open", blocked_by=["the-hub"])  # a ticket in no tree waits too
-    read = list(load(root).values())
+    held.texts[at("hub")] = ticket_text("hub", "open")
+    held.texts[at("the-hub")] = ticket_text("the-hub", "open", parent="hub")
+    held.texts[at("dep")] = ticket_text("dep", "open")
+    held.texts[at("waits-first")] = ticket_text("waits-first", "open", parent="dep", blocked_by=["the-hub"])
+    held.texts[at("waits-second")] = ticket_text("waits-second", "open", parent="dep", blocked_by=["the-hub"])
+    held.texts[at("waits-alone")] = ticket_text("waits-alone", "open", blocked_by=["the-hub"])  # a ticket in no tree waits too
+    read = list(load(held).values())
     said = board.fallback(board.view(read))
     assert "accepting it unblocks three" in said, f"the waiters counted apart in the picks: {said}"
     parts = board_graph(read)
     assert parts and len(parts["edges"]) == 3, "and the graph drew edges the count does not agree with"
 
 
+@pytest.mark.starts_process
 def test_a_render_writes_nothing_beside_the_board_that_says_anything_about_a_ticket(
     demo: Demo, tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:

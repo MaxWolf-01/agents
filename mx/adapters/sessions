@@ -120,8 +120,12 @@ def answer(opening: Callable[[], base_harness.Opening]) -> None:
         sys.exit(str(why))
 
 
-if __name__ == "__main__":
+def main() -> None:
     try:
         app.cli(description=__doc__)
     except subprocess.CalledProcessError as failed:
         sys.exit(f"{' '.join(failed.cmd)} failed: {failed.stderr.strip()}")
+
+
+if __name__ == "__main__":
+    main()
