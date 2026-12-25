@@ -34,7 +34,9 @@
 #          jobs <project>-<activity> (api-migrate, docs-build); the name is
 #          also what shows up in `tmux ls`. The command runs in the caller's
 #          environment, so `FOO=1 job run ...` and a `nix develop` shell's
-#          PATH reach it as they would a command run in place.
+#          PATH reach it as they would a command run in place, and under the
+#          caller's file-size limit (`ulimit -f`), soft and hard, where the
+#          tmux server's hard limit allows it.
 #          --awake wraps the command in `nosleep`, where that is on PATH, for a finite job that has
 #          to survive a closed lid: a laptop measures idleness as no keyboard
 #          input, so a detached pane crunching for an hour gets suspended on
@@ -704,8 +706,8 @@ start() {
     # command asking for the terminal, which a shell cannot undo.
     # The shell enters the directory itself, and not by -c: tmux reads a format in the directory it is given, so it takes
     # `C#Sharp` for another name, and starts the pane in the home directory, without a word, where it finds none.
-    line=$(printf 'CDPATH= cd -- %q || exit 1; resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_ASK_FIRST=%q JOB_UNTIL_STOPPED=%q JOB_ONLY_FAILURE=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
-        "$cwd" "$state_root" "$awake" "$tty" "$ask_first" "$until_stopped" "$only_failure" "$call" "$$" "$BASH" "$self" "$name")
+    line=$(printf 'CDPATH= cd -- %q || exit 1; resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_ASK_FIRST=%q JOB_UNTIL_STOPPED=%q JOB_ONLY_FAILURE=%q JOB_CALL=%q JOB_CALLER=%q JOB_FSIZE=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
+        "$cwd" "$state_root" "$awake" "$tty" "$ask_first" "$until_stopped" "$only_failure" "$call" "$$" "$(ulimit -S -f):$(ulimit -H -f)" "$BASH" "$self" "$name")
     tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" \
         /usr/bin/env --default-signal=TTIN,TTOU "$BASH" -mc "$line" > "$session_file" {starting}>&- || {
         tmux has-session -t "=$session" 2>/dev/null && die "a tmux session $session exists that this job has no record of creating; close it or pick another name"
@@ -879,6 +881,11 @@ cmd_exec() {
     session_id=\$${TMUX##*,} socket=${TMUX%,*} pane_id=$TMUX_PANE
     server_pid=${socket##*,} socket=${socket%,*}
     runner=$$
+    # The pane inherits the tmux server's limits, not the caller's. Soft first, so
+    # a hard limit lowered below the server's soft one is not refused; a caller's
+    # limit above the server's hard one stays at the server's.
+    ulimit -S -f "${JOB_FSIZE%%:*}" 2>/dev/null
+    ulimit -H -f "${JOB_FSIZE#*:}" 2>/dev/null
     load_caller_env
     caller_var PATH PATH
     mapfile -d '' -t argv < "$dir/argv"
