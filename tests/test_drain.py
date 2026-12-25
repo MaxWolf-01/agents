@@ -849,6 +849,19 @@ def test_a_stop_ends_the_command_of_a_runner_that_was_killed_and_passes_over_wha
     assert killed == [(6, signal.SIGKILL)]
 
 
+def test_a_job_that_cannot_count_what_is_left_is_broken_and_its_budget_not_dry(desktop: Desktop) -> None:
+    desktop.own.job("stand-in", f'command = "job"\nbudgets = ["{BUDGET}", "claude/personal"]\n')
+    desktop.answers["left"] = lambda command: (1, "", "no such file") if BUDGET in command else (0, '{"new": 8, "backfill": 0}', "")
+    for budget in (BUDGET, "claude/personal"):
+        desktop.own.says("set", budget, "--rate", "10", "--who", "hypervisor")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_005_000)
+    said = json.loads(desktop.own.says("status", "--json"))
+    assert said["errors"] == [f"stand-in cannot count what is left on {BUDGET}: no such file"]
+    assert {said["budgets"][b]["says"] for b in (BUDGET, "claude/personal")} == {"stand-in cannot count what is left: no such file"}
+    # Before its first count a job may run, on the budget it prefers.
+    assert {e["budget"] for e in desktop.log("start")} <= {BUDGET} and desktop.told == []
+
+
 def test_the_hypervisor_is_told_once_of_what_others_changed_and_once_a_plan_that_a_budget_ran_dry(desktop: Desktop) -> None:
     desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97", "--who", "max")
     desktop.own.says("prompt", "mostly videos", "--who", "max")
@@ -871,7 +884,8 @@ def test_a_drain_whose_commands_all_fail_says_so_and_starts_nothing(desktop: Des
     desktop.answers |= {"meter": (0, "[]", ""), "left": (4, "", "no route"), "tell": None}
     desktop.stand.run(lambda: desktop.stand.now > 1_800_015_000)
     said = json.loads(desktop.own.says("status", "--json"))
-    assert said["errors"] == ["the hypervisor could not be told: no answer within 120 s"] and desktop.log("start") == []
+    assert said["errors"] == [*(f"{job} cannot count what is left on {BUDGET}: --left printed no count" for job in ("stand-in", "unsaid")),
+                              "the hypervisor could not be told: no answer within 120 s"] and desktop.log("start") == []
     assert said["jobs"]["stand-in"]["left"] == {BUDGET: {"error": "--left printed no count"}}
     assert [e["error"] for e in desktop.log("untold")] == ["exit 1", "no hv", "no answer within 120 s"], "the same failure is one line"
     errors = list(dict.fromkeys(e["budgets"][BUDGET]["error"] for e in desktop.log("reading") if BUDGET in e["budgets"]))

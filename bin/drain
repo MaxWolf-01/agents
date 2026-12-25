@@ -637,25 +637,34 @@ def closed(state: State, budget: str, now: float) -> Wait | None:
     return None
 
 
-def candidates(state: State, jobs: dict[str, Job], budget: str, now: float) -> list[Start]:
+def candidates(state: State, jobs: dict[str, Job], budget: str, now: float) -> tuple[list[Start], dict[str, str]]:
     """What may run on the budget, in order: its plan's entries, or, with no plan, the jobs that have nothing to do on a
-    budget they prefer, or find it closed."""
+    budget they prefer, or find it closed. And by job, why it could not count what is left, which keeps it from running."""
+    turns = []  # each start, and the budgets that come before this one or are it
     if state.plan is not None:
-        found = []
         for i, entry in enumerate(state.plan.get(budget, [])):
             claimed = state.made.get((budget, i), 0) + sum(r.entry == i for r in state.on(budget))
             if entry.get("items") is None or claimed < entry["items"]:
-                found.append(Start(entry["job"], i))
+                turns.append((Start(entry["job"], i), [budget]))
     else:
-        found = [Start(name, None) for name, job in jobs.items() if budget in job.budgets and
-                 all(closed(state, b, now) or not has_left(state.left.get((b, name)))
-                     for b in job.budgets[:job.budgets.index(budget)])]
-    return [s for s in found if s.job in jobs and budget in jobs[s.job].budgets and (s.job, None) not in state.aside
-            and has_left(state.left.get((budget, s.job)))]
-
-
-def has_left(count: dict | None) -> bool:
-    return count is None or ("error" not in count and count["new"] + count["backfill"] > 0)
+        for name, job in jobs.items():
+            if budget in job.budgets:
+                preferred = job.budgets[:job.budgets.index(budget)]
+                turns.append((Start(name, None), [*(b for b in preferred if not closed(state, b, now)), budget]))
+    found, broken = [], {}
+    for start, budgets in turns:
+        if start.job not in jobs or budget not in jobs[start.job].budgets or (start.job, None) in state.aside:
+            continue
+        for b in budgets:
+            count = state.left.get((b, start.job))  # None where not known, and then it may have something
+            if count and "error" in count:
+                broken[start.job] = count["error"]
+            elif count and count["new"] + count["backfill"] <= 0:
+                continue
+            elif b == budget:
+                found.append(start)
+            break
+    return found, broken
 
 
 def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start | Wait:
@@ -664,7 +673,10 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
     running, limits, reading = state.on(budget), state.limits[budget], state.readings[budget]
     if len(running) >= AT_ONCE:
         return Wait(f"{AT_ONCE} items run, the most at once")
-    if not (found := candidates(state, jobs, budget, now)):
+    found, broken = candidates(state, jobs, budget, now)
+    if not found and broken:
+        return Wait("; ".join(f"{job} cannot count what is left: {error}" for job, error in broken.items()))
+    if not found:
         return Wait("nothing is left to do", dry=not running)
     start = found[0]
     if state.cost(budget, start.job) is None and any(r.job == start.job for r in [*running, *state.ended] if r.budget == budget):
@@ -1150,6 +1162,8 @@ def status(state: State, now: float) -> dict:
     if state.plan is not None:
         errors += [f"the plan names {e['job']} on {b}, which no job file allows" for b, entries in state.plan.items()
                    for e in entries if b not in getattr(jobs.get(e["job"]), "budgets", ())]
+    errors += [f"{name} cannot count what is left on {b}: {count['error']}" for name, job in jobs.items() for b in job.budgets
+               if (count := state.left.get((b, name))) and "error" in count]
     if state.untold:
         errors.append(f"the hypervisor could not be told: {state.untold}")
     budgets = {}
