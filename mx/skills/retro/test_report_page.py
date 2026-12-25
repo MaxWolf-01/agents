@@ -518,12 +518,23 @@ with sync_playwright() as pw:
     page.keyboard.press("Control+Enter")
     page.wait_for_function("document.querySelector('#cm .cmt') !== null")
     page.keyboard.press("Escape")
+    text = lambda: page.inner_text("#cm .cmt .txt")
+    page.keyboard.press("e")
+    page.keyboard.type("no, ")
     page.keyboard.press("Escape")
+    seen["edit left"] = [text(), page.locator("body.open").count()]
+    page.keyboard.press("e")
+    page.keyboard.press("Control+a")
+    page.keyboard.type("which tracker?")
+    page.keyboard.press("Control+Enter")
+    seen["edit saved"] = text()
+    page.wait_for_load_state("networkidle")
     page.keyboard.down("Control")
     page.wait_for_selector(".key-layer:popover-open")
     seen["held"] = page.eval_on_selector_all(".key-layer kbd", "els => els.map(e => e.textContent)")
     page.keyboard.up("Control")
     seen["let go"] = page.locator(".key-layer:popover-open").count()
+    seen["title for the hub"] = json.loads(page.locator("#page-keys").text_content())["title"]
     page.keyboard.press("?")
     page.wait_for_selector(".page-card[open]")
     seen["rulings"] = page.locator(".page-card details").count()
@@ -558,8 +569,11 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     assert seen["third"].startswith("A1 · hub") and seen["images"] == ["../show/hub/before-after.svg"]
     assert seen["m focuses"]
     saved = json.loads((agent / "retro/report.html.state.json").read_text())
-    assert [(c["id"], c["entry"], c["text"]) for c in saved["comments"]] == [("C1", "A1", "which repo is this?")]
-    assert {"j", "k", "/", "g", "c", "y", "f", "?", "1", "a", "s", "i"} <= set(seen["held"]), seen["held"]
+    assert [(c["id"], c["entry"], c["text"]) for c in saved["comments"]] == [("C1", "A1", "which tracker?")]
+    assert seen["edit left"] == ["which repo is this?", 1]
+    assert seen["edit saved"] == "which tracker?"
+    assert seen["title for the hub"] == "Workflow retro: agents"
+    assert {"j", "k", "/", "g", "c", "y", "f", "?", "1", "a", "s", "i", "m", "e", "d", "esc"} <= set(seen["held"]), seen["held"]
     assert seen["let go"] == 0
     assert seen["rulings"] == 1
     assert seen["errors"] == []

@@ -10,8 +10,8 @@
 
    key   an event's `key`, or several; "ctrl+Enter" is the one chord
    does  what it does, in a few words
-   at    where it shows: a selector, or a function giving the element; the key works while that element is on the page
-         and enabled
+   at    where it shows: a selector for a control the page always has, or a function giving the element, where there
+         is one now; the key works while that element is visible and enabled
    run   what it does, given the event; without one it clicks the element, or focuses a field */
 {
   // With Ctrl held, Chromium or Firefox closes, opens or quits on these before the page hears of it.
@@ -68,6 +68,7 @@
       .map(({ key, ...rest }) => ({ ...rest, keys: [key].flat() }))
     for (const { keys, does, at } of list) for (const key of keys) {
       if (!key || !does || !at) throw new Error(`pageKeys: ${key || does} needs a key, what it does and where it shows`)
+      if (typeof at === "string" && !document.querySelector(at)) throw new Error(`pageKeys: ${key} has nothing at ${at}`)
       if (BROWSERS_OWN.includes(key)) throw new Error(`pageKeys: ${key} is the browser's while Ctrl is held; take another key`)
       if (key.includes("+") && key.length > 1 && key !== "ctrl+Enter") throw new Error(`pageKeys: ${key} is a chord, and ctrl+Enter is the only one`)
     }
@@ -88,7 +89,7 @@
 
     const tool = scheme.closest(".tool")
     if (tool) {
-      const beside = node("span", tool.className, button, node("div", "tip", node("p", "v-small", "about this page")))
+      const beside = node("span", tool.className, button, node("div", "tip", node("p", "v-small", "about this page ", chip("?"))))
       beside.lastChild.setAttribute("role", "tooltip")
       tool.before(beside)
     } else {
@@ -147,7 +148,8 @@
         else strip.append(...keys.map(({ key, does }) => node("span", "", chip(key), does)))
       }
       layer.replaceChildren(...placed.map(({ spot }) => spot), ...(strip.childElementCount ? [strip] : []))
-      if (!shown()) layer.showPopover()
+      if (shown()) layer.hidePopover()
+      layer.showPopover() // above a dialog that opened since
       for (const { right, middle, spot } of placed) {
         const beside = right + 2, over = right - spot.offsetWidth - 4
         spot.style.left = `${beside + spot.offsetWidth + 4 > innerWidth ? over : beside}px`
@@ -168,9 +170,9 @@
       clearTimeout(timer)
       if (e.key === "Shift") return
       const held = e.ctrlKey || e.metaKey
-      const key = held && e.key === "Enter" ? "ctrl+Enter" : e.key
-      const reaches = !e.defaultPrevented && !e.isComposing && !e.altKey && (!held || shown() || key === "ctrl+Enter")
-      const hit = reaches && working().get(key)
+      const copies = held && e.key === "c" && !getSelection().isCollapsed
+      const now = copies || e.defaultPrevented || e.isComposing || e.altKey ? new Map() : working()
+      const hit = (held && e.key === "Enter" && now.get("ctrl+Enter")) || ((!held || shown()) && now.get(e.key))
       if (!hit) return hide()
       e.preventDefault()
       if (hit.entry.run) hit.entry.run(e)
@@ -184,7 +186,7 @@
     addEventListener("blur", hide)
     for (const moved of ["scroll", "resize", "transitionend"]) addEventListener(moved, redraw, true)
 
-    for (const { keys, at } of list) if (typeof at === "string") document.querySelector(at)?.closest(".tool")?.querySelector(".tip > :first-child")?.append(" ", ...keys.map(chip))
-    button.closest(".tool")?.querySelector(".tip > :first-child").append(" ", chip("?"))
+    // The tooltip of a control names its key.
+    for (const { keys, at } of list) if (typeof at === "string") document.querySelector(at).closest(".tool")?.querySelector(".tip > :first-child")?.append(" ", ...keys.map(chip))
   }
 }

@@ -1,5 +1,5 @@
 """A page that wears the house style's keys.js binds no key of its own: one bound beside the list would work
-unshown and unlisted. Run: pytest test_house_keys.py."""
+unshown and unlisted. Run: pytest test_house_keys.py, or `make check`."""
 
 from pathlib import Path
 
