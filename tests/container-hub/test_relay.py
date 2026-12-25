@@ -52,8 +52,9 @@ def test_the_relay_lets_go_of_the_page_looked_at_longest_ago_first(w: InProcess,
     assert peer.brought == ["/a", "/b", "/c", "/b"]
 
 
-def test_only_a_peer_that_says_nothing_has_its_units_answered_without_asking_it(w: InProcess) -> None:
-    def met(failed: Exception | None) -> bool:
-        w.hub.heard("laptop", 0.0, failed)
-        return "laptop" in w.hub.PEER_FAILED
-    assert [met(failed) for failed in (TimeoutError(), ConnectionRefusedError(), TimeoutError(), None)] == [True, False, True, False]
+def test_a_page_too_large_to_keep_costs_none_of_those_kept(w: InProcess, peer: Peer, monkeypatch: pytest.MonkeyPatch) -> None:
+    peer.pages["/b"] = bytes(range(256))
+    monkeypatch.setattr(w.hub, "ANSWERS_HOLD", 100)
+    for target in ("/a", "/b", "/a"):
+        w.hub.peer_get("laptop", target, {}, 1)
+    assert peer.brought == ["/a", "/b"]

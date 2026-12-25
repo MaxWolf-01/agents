@@ -22,6 +22,7 @@ import socketserver
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -290,11 +291,18 @@ try:
             lambda: kept_by_pc.exists() and f"/api/u/{SECOND}" in json.loads(kept_by_pc.read_text()))
     line.hold()
     request("GET", "/h/laptop/api/hub")
-    asked = len(line.asked)
+    asked = time.monotonic()
     status, _, unit = request("GET", f"/h/laptop/api/u/{SECOND}")
-    check("with the laptop just found silent, its unit is answered at once from what pc kept, the laptop not asked again",
-          (200, SECOND, True, 0), (status, unit.get("session"), bool(unit.get("unreachable")), len(line.asked) - asked))
+    check("with the laptop just found silent, its unit is answered at once from what pc kept",
+          (200, SECOND, True, True), (status, unit.get("session"), bool(unit.get("unreachable")), time.monotonic() - asked < 2))
+    settles("...and its stream says, on its own, that the laptop is slow, and goes on", ("unreachable", True),
+            lambda: (heard[-1]["type"], heard[-1].get("slow")), within=30)
     line.let_go()
+    request("GET", "/h/laptop/api/hub")
+    check("the laptop answering again, its unit is live", False, "unreachable" in request("GET", f"/h/laptop/api/u/{SECOND}")[2])
+    request("POST", "/api/open", {"target": str(shown), "session": SECOND}, to=laptop.socket)
+    settles("...and the same stream says so and carries its events", ["reached", "added"],
+            lambda: [e["type"] for e in heard[1:][-8:] if e["type"] in ("reached", "added")][-2:])
     laptop.stop()
     status, _, index = request("GET", "/h/laptop/api/hub")
     check("with the laptop down, its index is what it last answered, marked unreachable, its sessions not ended",

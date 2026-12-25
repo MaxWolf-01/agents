@@ -1113,6 +1113,21 @@ function local(change, what, body, then = null) {
   renumber(state);
   send(p);
 }
+// What this browser's hub tabs ask of a peer goes one request at a time of each `kind`: a "read", which the relay gives up
+// within seconds, a "change" or a "page", which it waits on for minutes. A browser opens at most six connections to one
+// HTTP/1.1 origin, for all its tabs, and those a peer that answers none holds are lost to this host. Beside the three go
+// this hub's event stream and the peer's, which leaves this host one. A page on an insecure origin has no locks, and each
+// tab there waits on its own.
+const lanes = new Map();
+function alone(kind, host, act) {
+  if (!host || host === home) return act();
+  const lane = `hub:${kind}:${host}`;
+  if (navigator.locks) return navigator.locks.request(lane, act);
+  const turn = (lanes.get(lane) ?? Promise.resolve()).then(act);
+  lanes.set(lane, turn.catch(() => {}));
+  return turn;
+}
+const ask = (host, url, how) => alone(how ? "change" : "read", host, () => fetch(url, how));
 // One after another to each host: a hub takes each request on a thread of its own, so a close and the reopen right after
 // it sent at once could land the other way round, and the hub would keep the page closed.
 const turns = new Map(); // host -> the last request in turn there
@@ -1125,7 +1140,7 @@ function inTurn(host, act) {
 }
 function send(p) {
   p.unsent = false;
-  inTurn(hostOf(p.body.unit), () => fetch(`${base(hostOf(p.body.unit))}/api/${p.what}`, { method: "POST",
+  inTurn(hostOf(p.body.unit), () => ask(hostOf(p.body.unit), `${base(hostOf(p.body.unit))}/api/${p.what}`, { method: "POST",
     headers: { "Content-Type": "application/json", "X-Hub-Token": TOKEN }, body: JSON.stringify(outgoing(p.body)) })
     .then(async (r) => {
       if (!r.ok) note(`the hub refused ${p.what} (${r.status})`);
@@ -1211,7 +1226,7 @@ async function ownIndex() {
 async function peerIndex(host) {
   const since = tellings;
   try {
-    const r = await fetch(`${base(host)}/api/hub`), got = await r.json();
+    const r = await ask(host, `${base(host)}/api/hub`), got = await r.json();
     peerReads.set(host, r.ok ? withTold(host, got, since) : { units: [], usage: [], unreachable: got.unreachable ?? { at: null, why: got.error } });
     return true;
   } catch {
@@ -1278,9 +1293,8 @@ function merged(own, others) {
 }
 
 // The details of a host's units laid out, read where the tab holds none yet, where `again` names the unit, and where what
-// it holds was kept from before the host answered; others are let go. A peer's come one after another, the unit you are in
-// first, each drawn as it comes: a browser opens at most six connections to one HTTP/1.1 origin, and one request for each
-// unit to a peer that answers none would leave this host no connection. False where a newer read of the peer cut it short.
+// it holds was kept from before the host answered; others are let go. A peer's come one after another (alone), the unit you
+// are in first, each drawn as it comes. False where a newer read of the peer cut it short.
 async function hold(peer, { again } = { again: new Set() }) {
   const mine = laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => (b === current) - (a === current));
   for (const U of details.keys()) if (peerOf(U) === peer && !mine.includes(U)) details.delete(U);
@@ -1289,17 +1303,17 @@ async function hold(peer, { again } = { again: new Set() }) {
   const fetched = async (U) => {
     again.delete(U);
     try {
-      const r = await fetch(`${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`);
+      const r = await ask(hostOf(U), `${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`);
       if (r.ok) details.set(U, hosted(hostOf(U), await r.json()));
       else details.delete(U); // gone since the index was read
     } catch {} // the hub is down: held as it was, and read again once it is back
   };
   if (!peer) return await Promise.all(wanted.map(fetched)), true;
   for (const U of wanted) {
-    if (readers.get(peer).next) return false;
     await fetched(U);
     derive();
     draw();
+    if (readers.get(peer).next && U !== wanted.at(-1)) return false; // each read brings one, however fast its events come
   }
   return true;
 }
@@ -1898,12 +1912,15 @@ function route(href, U, win = window, el = null) {
   const target = toHost(host, href.startsWith(`${location.origin}/`) ? href.slice(location.origin.length) : href);
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
   // stays open. What it sends next waits while the hub asks another origin whether it may be framed.
-  inTurn(host, () => fetch(`${base(host)}/api/open`, { method: "POST", headers: { "Content-Type": "application/json" },
+  inTurn(host, () => ask(host, `${base(host)}/api/open`, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...(hostOf(U) === host && { unit: keyOf(U) }), target, by: "user", ...(phone() && { aside: true }) }) })
     // a link to the copy of another host's session page names that host's unit (`host`), as this tab keys it
     .then((r) => r.json()).then((r) => (r.host ? { ...r, unit: keyIn(r.host, r.unit) } : hosted(host, r))).then((r) => {
       if (r.board) return openBoard(r.board, U);
-      if (r.unit && r.unit !== U) return refresh([], hostOf(r.unit)).then(() => frameUnit(r.unit));
+      if (r.unit && r.unit !== U) {
+        const going = refresh([], hostOf(r.unit)).then(() => frameUnit(r.unit));
+        return hostOf(r.unit) === host ? going : undefined; // what goes to this host next waits on no other
+      }
       if (r.copy) return copy(r.copy, win, el);
       if (r.error) return note(`not opened: ${r.error}`);
       if (phone() && r.id) return refresh([r.unit], hostOf(r.unit)).then(() => {
@@ -2524,18 +2541,38 @@ const whenIdle = window.requestIdleCallback
 function loadFrame(frame) {
   const view = unloaded.get(frame);
   unloaded.delete(frame);
-  loading.set(frame, view);
-  frame.src = view.params.url;
+  loadIn(frame, view);
 }
-// A peer's come one at a time, and one out of sight only while it answers: a page it does not answer holds a connection
-// (hold) until the relay gives it up.
+// A peer's page has its lane to itself until it has loaded, or has taken PAGE_WAIT from a peer that answers a read
+// meanwhile: a page slow to draw holds up no other.
+const PAGE_WAIT = 1000;
+const inLane = new Map(); // a frame on its way -> what lets its lane go
+function loadIn(frame, view) {
+  loading.set(frame, view);
+  const host = peerOf(view.params.group);
+  const shown = view.params.kind !== "session" && view.params.group === current;
+  alone("page", host, () => {
+    if (!loading.has(frame)) return;
+    if (host && shown && view.params.group !== current) { // you went on while it waited
+      loading.delete(frame);
+      unloaded.set(frame, view);
+      return loadShown();
+    }
+    frame.src = view.params.url;
+    if (!host) return;
+    return new Promise((leave) => {
+      inLane.set(frame, { host, leave });
+      setTimeout(() => inLane.has(frame) && refresh([], host).then(() => heldOf(host).unreachable || leave()), PAGE_WAIT);
+    });
+  });
+}
+// A peer's out of sight load only while it answers.
 function loadShown() {
   if (phone()) return;
   const peer = ([, view]) => peerOf(view.params.group), coming = (host) => [...loading].some((x) => peer(x) === host);
-  const may = (x) => !peer(x) || !coming(peer(x));
-  for (const x of unloaded) if ((!x[1].params.group || x[1].params.group === current) && may(x)) loadFrame(x[0]);
+  for (const [frame, view] of unloaded) if (!view.params.group || view.params.group === current) loadFrame(frame);
   const next = () => (phone() || coming(null) ? null : [...unloaded].sort((a, b) => !!peer(a) - !!peer(b))
-    .find((x) => may(x) && !unit(x[1].params.group)?.unreachable));
+    .find((x) => (!peer(x) || !coming(peer(x))) && !unit(x[1].params.group)?.unreachable));
   if (idling || !next()) return;
   idling = true;
   whenIdle(() => {
@@ -2546,6 +2583,8 @@ function loadShown() {
 }
 // A frame's load, or its leaving the tab before one.
 function loaded(frame) {
+  inLane.get(frame)?.leave();
+  inLane.delete(frame);
   if (loading.delete(frame)) loadShown();
 }
 const blank = (iframe) => { try { return iframe.contentDocument?.URL === "about:blank"; } catch { return false; } };
@@ -4068,7 +4107,7 @@ let foundUnit = null; // the key of the session gone to from the search that no 
 function readIndexes() {
   return indexing ??= Promise.all([home, ...peers].map(async (host) => {
     try {
-      const r = await fetch(`${base(host)}/api/sessions`);
+      const r = await ask(host, `${base(host)}/api/sessions`);
       if (!r.ok) return;
       const got = await r.json();
       indexes.set(host, { unread: got.unread, sessions: got.sessions.map(([session, title, account, last]) => ({
@@ -4439,12 +4478,16 @@ function drawSession() {
   if (!u) return;
   if (!sessionPages.has(u.unit) && u.session_page) {
     const element = document.createElement("div");
-    const iframe = Object.assign(document.createElement("iframe"), { src: u.session_page.url, title: `session · ${u.title}` });
+    const iframe = Object.assign(document.createElement("iframe"), { title: `session · ${u.title}` });
     const view = { id: null, title: `session · ${u.title}`, element, params: { url: u.session_page.url, group: u.unit, kind: "session" },
       written: u.session_page.written, setBadge() {} };
     framed.set(iframe, view);
-    loading.set(iframe, view); // the desk's other units wait on it too
-    iframe.addEventListener("load", () => { wire(iframe, view); loaded(iframe); });
+    loadIn(iframe, view); // the desk's other units wait on it too
+    iframe.addEventListener("load", () => {
+      if (blank(iframe)) return; // as mount has it
+      wire(iframe, view);
+      loaded(iframe);
+    });
     element.append(iframe);
     $("session-frames").append(element);
     wireKeys(iframe, view);
@@ -4508,11 +4551,7 @@ function keepDraft(box, wait = DRAFT_SAVE_MS) {
   clearTimeout(box.saveAfter);
   box.saveAfter = setTimeout(() => saveDraft(box), wait);
 }
-// To a peer in turn with what else goes there, over one connection (hold).
-const postDraft = (box, body) => {
-  const ask = () => post(hostOf(box.unit), "/api/draft", body);
-  return peerOf(box.unit) ? inTurn(hostOf(box.unit), ask) : ask();
-};
+const postDraft = (box, body) => alone("change", hostOf(box.unit), () => post(hostOf(box.unit), "/api/draft", body));
 // One write at a time, so the hub ends on the newest words; a box that changed meanwhile saves again.
 async function saveDraft(box) {
   if (box.saving) return void (box.saveAgain = true);
@@ -5198,7 +5237,9 @@ const attach = (box, files) => saveInto(box.area, hostOf(box.unit), keyOf(box.un
 // `files` saved by the hub of `host`, for the unit keyed `key` (none: a session about to start), their paths put into
 // `area` in place of what was selected as they came; `say` reports how it goes. Typing goes on meanwhile: the place moves
 // with the text around it, and the cursor stays where the typing has it.
+let pastes = 0, putting = 0; // counted, so of two at one place the later's path goes after the earlier's, whichever is saved first
 async function saveInto(area, host, key, files, say) {
+  const n = ++pastes;
   area.focus();
   let { selectionStart: from, selectionEnd: to, value: was } = area;
   // One edit since `was`, as the browser leaves it: the cursor at its end.
@@ -5210,7 +5251,7 @@ async function saveInto(area, host, key, files, say) {
     while (head < Math.min(was.length, now.length) - tail && was[head] === now[head]) head++;
     const end = was.length - tail, by = now.length - was.length;
     if (head < to && end > from) from = to = Math.min(head, from); // typed over: what was typed stays, after the place
-    else if (from < to ? end <= from : head < from) { from += by; to += by; }
+    else if (from < to ? end <= from : head < from || (head === from && putting && putting < n)) { from += by; to += by; }
     was = now;
   };
   area.addEventListener("input", edited);
@@ -5231,6 +5272,7 @@ async function saveInto(area, host, key, files, say) {
   const after = to < was.length && !/\s/.test(was[to]) ? " " : "";
   const put = before + paths.join(" ") + after;
   const cursor = [area.selectionStart, area.selectionEnd].map((at) => (at < from ? at : Math.max(at, to) + put.length - (to - from)));
+  putting = n;
   if (document.activeElement === area) { // the browser's own editing, which ctrl+z undoes
     area.setSelectionRange(from, to);
     document.execCommand("insertText", false, put);
@@ -5238,6 +5280,7 @@ async function saveInto(area, host, key, files, say) {
     area.setRangeText(put, from, to);
     area.dispatchEvent(new Event("input", { bubbles: true }));
   }
+  putting = 0;
   area.setSelectionRange(...cursor);
   say(`saved: ${paths.join(" ")}`);
 }
@@ -6005,7 +6048,7 @@ async function openStarter(repo = null) {
   $("start-projects").replaceChildren(); // a start submitted before the offers are read again finds no project picked
   say("");
   const hosts = answering(), at = start.at = acted, asked = start.asked = new Map(hosts.map((h) =>
-    [h, hubFetch(`${base(h)}/api/start`).then((r) => (r.ok ? r.json() : null)).catch(() => null)]));
+    [h, ask(h, `${base(h)}/api/start`).then((r) => (r.ok ? r.json() : null)).catch(() => null)]));
   start.offers = new Map();
   // This host's offer opens the form; a peer's joins it as it comes, bringing its defaults only where you did nothing yet.
   const offered = async (host) => {
@@ -6636,6 +6679,7 @@ function listenTo(host) {
     if (ev.type === "reached" || ev.type === "unreachable") {
       note(ev.type === "reached" ? `${host} answers` : silent(host, ev.slow));
       if (ev.type === "reached") {
+        for (const on of inLane.values()) if (on.host === host) on.leave();
         showAgain(host);
         tellPages({ type: "again" });
         underWayAgain(host);
@@ -6653,8 +6697,9 @@ async function heard(ev, host = home) {
   if (ev.type === "numbers") return layOver(null, ev);
   if (ev.type === "launch") return launchAt(ev);
   if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
-  const inLayout = !!ws.view(vid(ev.unit, ev.id));
+  const inLayout = !!ws?.view(vid(ev.unit, ev.id));
   await refresh(ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) ? [ev.unit] : []), host);
+  if (!ws) return; // the workspace starts on what is read by then
   // a click answered already; a hidden account's agent puts nothing over the tab
   const hidden = (U) => hiddenAccounts.has(read.units.find((u) => u.unit === U)?.account);
   if (ev.type === "board") return ev.by === "user" || hidden(ev.unit) ? render() : openBoard(ev.url, ev.unit, false);

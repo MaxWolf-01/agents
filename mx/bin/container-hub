@@ -259,14 +259,15 @@ peer answered to a GET stays in the relay's memory with its ETag, and asked agai
 changed. The relay keeps what the peer last answered to its rail's index and to each of its units' details on disk too,
 under --state, and reads a unit's details itself where no tab has. Where the peer does not answer, those reads are
 answered from what it kept, marked "unreachable", so the tab shows the peer's units as they were last read and not
-as ended; anything else is refused, saying so. A unit's details are answered so at once, the peer not asked, while the
-last request to it timed out. A peer that takes the request and says nothing for as long as the
+as ended; anything else is refused, saying so. A unit's details are answered so at once, the peer not asked, while its
+index timed out last. A peer that takes the request and says nothing for as long as the
 relay waits, though it answered within the last SILENT_STREAM seconds, is slow, which the mark says, and the tab with
 it, and is waited on longer until it answers in time again; one silent for longer, or whose socket refuses or closes,
 is gone. A dot beside "hub" on the rail is yellow while a peer is slow, and grey while one is gone, its tip
 naming each and why; there is none while every host answers. The peer's event stream then sends one event, {"type": "unreachable", "slow"}, and ends, for the
 tab to open again in a few seconds; a stream that reaches the peer starts with {"type": "reached"}. A stream whose
-peer falls silent for longer than its keepalive takes says the peer is slow in the same event, and goes on.
+peer falls silent for longer than its keepalive takes says the peer is slow in the same event, and goes on, and says
+{"type": "reached"} once the peer speaks again.
 
 A peer that does not answer is read from its session copies too, which `session-copies` pulls to this host (--copies):
 the copy of the peer's sessions run by this hub's own user, as the pull recorded it. Each unit whose session the copy
@@ -5002,18 +5003,18 @@ LONG_WAIT = 330.0
 diff renders on its first open in up to 300."""
 SILENT_STREAM = 45.0
 """Seconds of silence after which a peer's event stream counts as gone: three of its --keepalive at the default."""
-SLOW_STREAM = 20.0
-"""Seconds of silence after which the relay tells the tab that the peer answers too slowly: one of its --keepalive at the
-default, and READ_WAIT."""
+SLOW_STREAM = 15.0 + READ_WAIT
+"""Seconds of silence after which the relay tells the tab that the peer answers too slowly: its --keepalive at the
+default, and the wait a read has."""
 PEER_HEARD: dict[str, float] = {}
 """When each peer last answered anything, its event stream included, by time.monotonic()."""
 SLOW_PEERS: set[str] = set()
 """The peers whose last request timed out while they were slow, and that have not answered one within READ_WAIT
 since."""
 PEER_FAILED: dict[str, tuple[Exception, float]] = {}
-"""The peers whose last request timed out, each with why and the seconds it was waited on. Its units' details are
-answered from what the relay keeps until the peer answers something, so a tab reading them all waits out one wait and
-not one a unit."""
+"""The peers whose index timed out, each with why and the seconds it was waited on. Its units' details are answered from
+what the relay keeps until the peer answers something, so a tab reading them all waits out one wait and not one a
+unit."""
 ANSWERS: collections.OrderedDict[tuple[str, str], tuple[http.client.HTTPMessage, bytes]] = collections.OrderedDict()
 """The last body each peer answered to a GET, as it came, with its headers, by host and target, the latest used last:
 asked again with its ETag, the peer sends a body only where it changed."""
@@ -5069,7 +5070,7 @@ def peer_get(host: str, target: str, headers: dict[str, str], timeout: float) ->
     status, got, body = peer_request(host, "GET", target, {**headers, "Accept-Encoding": "gzip"}, None, timeout)
     if status == 304 and held:
         status, (got, body) = 200, held
-    if status == 200 and got.get("ETag"):
+    if status == 200 and got.get("ETag") and len(body) <= ANSWERS_HOLD:
         with relay_lock:
             ANSWERS[host, target] = got, body
             ANSWERS.move_to_end((host, target))
@@ -5087,12 +5088,7 @@ def heard(host: str, asked_at: float, failed: Exception | None = None) -> bool:
         PEER_FAILED.pop(host, None)
         if now - asked_at <= READ_WAIT:
             SLOW_PEERS.discard(host)
-        return host in SLOW_PEERS
-    if isinstance(failed, TimeoutError):
-        PEER_FAILED[host] = failed, round(now - asked_at)
-    else:  # refused at once: asking costs nothing
-        PEER_FAILED.pop(host, None)
-    if slow(host, failed):
+    elif slow(host, failed):
         SLOW_PEERS.add(host)
     else:
         SLOW_PEERS.discard(host)
@@ -6000,6 +5996,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not (tokened and status == 403):  # a token the peer made anew since it was asked
                     break
         except (OSError, http.client.HTTPException, ValueError, KeyError, EOFError) as e:
+            if asked == "/api/hub" and isinstance(e, TimeoutError):  # one refused costs nothing to ask again
+                PEER_FAILED[host] = e, wait
             return self.unreachable(host, asked, method, e, wait)
         if status == 304:  # the browser holds the body
             return self.not_modified(got)
@@ -6104,7 +6102,7 @@ class Handler(BaseHTTPRequestHandler):
                 if peer in ready:
                     if not (got := peer.recv(65536)):
                         return
-                    self.wfile.write(got)
+                    self.wfile.write((b'data: {"type": "reached"}\n\n' if said_slow else b"") + got)
                     self.wfile.flush()
                     last, said_slow = time.monotonic(), False
                     PEER_HEARD[host] = last

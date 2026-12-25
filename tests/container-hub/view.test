@@ -2789,30 +2789,53 @@ def typing_while_a_pasted_file_is_saved(w: World) -> None:
     landing where you pasted."""
     p, held = w.pane(), []
     w.view.route("**/api/drop?*", held.append)
+    area = f"{BOX}.querySelector('textarea')"
 
-    def pasted(text: str, at: int, *keys: str) -> tuple[str, str]:
-        """The box holding `text`, a file pasted `at` a place in it, and `keys` typed before the hub has saved it: the
-        text around the path, and what of it is before the cursor."""
-        p.focus()
-        with w.view.expect_request("**/api/drop?*"):
+    def paste(name: str) -> None:
+        with w.view.expect_request(f"**/api/drop?*{name}"):
             w.view.evaluate(f"""(() => {{
-                const area = {BOX}.querySelector('textarea'), dt = new DataTransfer();
-                area.select(); document.execCommand('insertText', false, {json.dumps(text)});
-                area.setSelectionRange({at}, {at});
-                dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'image.png', {{ type: 'image/png' }}));
+                const area = {area}, dt = new DataTransfer();
+                dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], {json.dumps(name)}, {{ type: 'image/png' }}));
                 area.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: dt, bubbles: true, cancelable: true }}));
             }})()""")
+
+    def holding(text: str, at: int, to: int) -> None:
+        p.focus()
+        w.view.evaluate(f"(a => {{ a.select(); document.execCommand('insertText', false, {json.dumps(text)}); a.setSelectionRange({at}, {to}); }})({area})")
+
+    def saved(which: int = 0) -> tuple[str, str]:
+        """What the box holds once the hub has saved the held file `which`, its path by the file's name, and what of it
+        is before the cursor."""
+        before = w.view.evaluate(f"{area}.value")
+        held.pop(which).continue_()
+        w.view.wait_for_function(f"{area}.value !== {json.dumps(before)}")
+        return tuple(re.sub(r"/\S+-(\w+)\.png", r"<\1>", part) for part in
+                     w.view.evaluate(f"(a => [a.value, a.value.slice(0, a.selectionStart)])({area})"))
+
+    def pasted(text: str, at: int, to: int, *keys: str) -> tuple[str, str]:
+        """A file pasted over what is from `at` to `to` in `text`, and `keys` typed before the hub has saved it."""
+        holding(text, at, to)
+        paste("shot.png")
         for key in keys:
             w.view.keyboard.press(key) if key in ("Home", "End") else w.view.keyboard.type(key)
-        held.pop().continue_()
-        w.view.wait_for_function(f"{BOX}.querySelector('textarea').value.includes('-image.png')")
-        got = w.view.evaluate(f"(a => [a.value, a.value.slice(0, a.selectionStart)])({BOX}.querySelector('textarea'))")
-        return tuple(re.sub(r"/\S+-image\.png", "PATH", part) for part in got)
+        return saved()
 
     check("typed on from the place, the words stay whole after the path, the cursor at their end",
-          ("then PATH look", "then PATH look"), pasted("then ", 5, "look"))
+          ("then <shot> look", "then <shot> look"), pasted("then ", 5, 5, "look"))
     check("typed at the end and then at the start, both stay, the cursor at the start's",
-          ("please see PATH for this now", "please "), pasted("see  for this", 4, "End", " now", "Home", "please "))
+          ("please see <shot> for this now", "please "), pasted("see  for this", 4, 4, "End", " now", "Home", "please "))
+    check("typed over the words pasted over, what was typed stays, after the path", ("see <shot> that now", "see <shot> that"),
+          pasted("see this now", 4, 8, "that"))
+    holding("see ", 4, 4)
+    paste("one.png")
+    paste("two.png")
+    saved(1)
+    check("two files pasted one after the other land in that order, the second saved first", "see <one> <two>", saved()[0])
+    holding("see ", 4, 4)
+    paste("shot.png")
+    w.view.focus("#search")
+    check("with the keyboard elsewhere by the time it is saved, the path lands all the same", "see <shot>", saved()[0])
+    check("...and the keyboard stays there", "search", w.view.evaluate("document.activeElement.id"))
 
 
 @scenario
@@ -4753,7 +4776,7 @@ def a_peer_down(w: World) -> None:
           .filter(f => f.getAttribute('src')?.startsWith('/h/laptop/') && !f.closest('.figure')).map(f => {
             const d = f.contentDocument, own = d?.querySelector('meta[name="hub-unreachable"]');
             return [f.getAttribute('src').split('/').pop(), own ? d.querySelector('h1').textContent : null];
-          }).concat([...document.querySelectorAll('#work .figure')].filter(b => b.querySelector('img').getAttribute('src').startsWith('/h/laptop/'))
+          }).concat([...document.querySelectorAll('#work .figure')].filter(b => b.querySelector('img').getAttribute('src')?.startsWith('/h/laptop/'))
             .map(b => ['figure.svg', b.querySelector('.unreachable')?.contentDocument?.querySelector('h1')?.textContent ?? null])).sort()""")
         figures = lambda page: page.evaluate("document.querySelectorAll('#work .figure img').length")
         desk = w.fresh_tab()
@@ -4892,15 +4915,12 @@ def slow_line(w: World):
 ON_RAIL = "(host => wc.state.units.filter(u => u.host === host && u.session && document.querySelector(`#rail .nav[data-session=\"${u.session}\"]`)).length)"
 
 
-def median(times: list[float]) -> float:
-    return sorted(times)[len(times) // 2]
-
-
 def soon(what: str, times: list[float], free: list[float], within: float = LOCAL_WITHIN) -> None:
-    """Whether what was timed took `within` seconds at most, by its median, or on a host too busy for that, twice what
-    it takes there with the line `free`."""
+    """Whether none of what was timed took more than `within` seconds, or on a host too busy for that, than twice what
+    the longest takes there with the line `free`."""
     ms = lambda some: ", ".join(f"{t * 1000:.0f}" for t in some)
-    check(f"{what} ({ms(times)} ms; with the line free {ms(free)})", True, median(times) < max(within, 2 * median(free)))
+    busy = "" if max(times) < within else f", this host too busy for {within * 1000:.0f} ms, so held against that"
+    check(f"{what} ({ms(times)} ms; with the line free {ms(free)}{busy})", True, max(times) < max(within, 2 * max(free)))
 
 
 def told_of_pc(w: World, page) -> list[float]:
@@ -4959,15 +4979,20 @@ def a_peer_that_answers_nothing(w: World) -> None:
         page.close()
         line.hold()
         w.view.keyboard.press("Control+Alt+c")
-        settles("the start form opens with this host's offer, the keyboard in its line", (True, "start-line"),
-                lambda: (w.view.evaluate("document.getElementById('starter').open"), w.view.evaluate(FOCUSED)), within=3)
+        settles("the start form opens with this host's offer, the keyboard in its line", (["pc"], "start-line"),
+                lambda: (starts_on(w), w.view.evaluate(FOCUSED)), within=3)
+        w.view.keyboard.type("~/typed/meanwhile")
+        line.let_go()
+        settles("...and the laptop's joins what you typed meanwhile, once it comes", (["pc", "laptop"], "~/typed/meanwhile", "start-line"),
+                lambda: (starts_on(w), w.view.evaluate("document.getElementById('start-line').value"), w.view.evaluate(FOCUSED)))
         w.view.keyboard.press("Escape")
+        line.hold()
         soon("an event of this host is on the rail", told_of_pc(w, w.view), told)
         page, took = opened_afresh(w)
         soon("a tab opened now shows this host's sessions within a second of its own hub's answer", [took], [opened], 1)
         soon("...a click on one shows its page", gone_to(page, SECOND, ORCHESTRATOR), clicks)
         soon("...and the next event of this host is on its rail", told_of_pc(w, page), told)
-        until(lambda: page.evaluate("document.querySelector('#rail .conn').dataset.peers") or None, "the tab to say the laptop does not answer")
+        page.wait_for_function("document.querySelector('#rail .conn').dataset.tip?.includes('nothing within')", timeout=30000)
         soon("...once the relay has given the laptop up, too", told_of_pc(w, page), told)
         line.let_go()
         settles("once the laptop answers, its sessions are numbered on the rail, and its pages in the layout", [len(FAR)] * 2, lambda: page.evaluate(
@@ -5013,9 +5038,10 @@ def going_home_from_a_peer_that_stopped(w: World) -> None:
         settles("a tab opened there starts in it, once the laptop answers", far, lambda: w.current(page), within=20)
         w.frame_at("/far-1.html", page)
         line.hold()
-        page.locator(f'#units button[data-session="{FAR[3]}"] .name').click()
-        until(lambda: w.current(page) == f"laptop/{FAR[3]}", "the laptop's other unit")
-        soon("from a session of the laptop's whose page is on its way, a click on one of this host's shows its page",
+        for session in FAR[2:]:
+            page.locator(f'#units button[data-session="{session}"] .name').click()
+            until(lambda: w.current(page) == f"laptop/{session}", "the laptop's other unit")
+        soon("after four of the laptop's sessions, their pages on their way, a click on one of this host's shows its page",
              gone_to(page, SECOND, ORCHESTRATOR), clicks)
         page.close()
 
