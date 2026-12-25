@@ -107,6 +107,110 @@ def test_a_wait_outlasts_a_connection_that_drops_after_hours_and_ends_after_an_h
 
 
 @pytest.fixture
+def a_run(tmp_path: Path) -> Path:
+    """The directory of a run whose stages are on a worker host, all of them still to do."""
+    run = tmp_path / "data/agents/runs" / TREE.removeprefix("agents-")
+    run.mkdir(parents=True)
+    (run / placed.RECORD).write_text(json.dumps({"host": "agent@box", "tree": TREE}))
+    (run / "batches.json").write_text("[]")
+    return run
+
+
+@pytest.fixture
+def log(a_run: Path) -> retro_run.Log:
+    return retro_run.Log(a_run.parent.parent / "runs.log", a_run.name)
+
+
+def done(run: Path) -> None:
+    """What the stages owe, written."""
+    for stage in retro_decisions.WORKFLOW.stages:
+        for name in stage.owes:
+            (run / name).parent.mkdir(exist_ok=True)
+            (run / name).write_text("[]")
+
+
+def test_a_run_skips_where_another_waits_for_it_or_it_is_not_due_or_no_host_is_free(a_run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(placed, "free_host", {"personal": "agent@box", "work": ""}.get)
+    held = retro_run.due_or_held
+    assert held(a_run, True, "personal", lambda: ("12 merges", "")) == ("12 merges", "")
+    assert held(a_run, False, None, None) == ("", "")
+    assert held(a_run, True, "work", lambda: ("", "2 of 10 merges")) == ("", "2 of 10 merges")
+    assert held(a_run, True, "work", lambda: ("12 merges", "")) == ("", "no worker host on work was free")
+    with (a_run / placed.RECORD).open() as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        assert held(a_run, True, "personal", None) == ("", "another retro is waiting for this run's stages")
+        assert held(a_run, False, "personal", None) == ("", ""), "a resume asked for it, and is refused as it brings the stages back"
+
+
+def test_a_stopped_run_says_whether_its_stages_go_on(a_run: Path) -> None:
+    assert "TERM; the stages go on on agent@box" in retro_run.stopped_line(a_run, signal.SIGTERM, "synthesize")
+    (a_run / placed.RECORD).unlink()
+    assert "TERM during synthesize, which ended with it" in retro_run.stopped_line(a_run, signal.SIGTERM, "synthesize")
+
+
+def test_a_run_of_its_stages_alone_says_where_the_report_is(a_run: Path, log: retro_run.Log) -> None:
+    retro_run.land(Path("/no/agent/repo"), a_run, None, retro_decisions.WORKFLOW, log, stages_only=True)
+    assert log.path.read_text().endswith(f"stages done; the report is {a_run / 'report.md'}\n")
+
+
+def test_stages_a_full_host_gave_back_are_sent_to_the_next_free_one(a_run: Path, log: retro_run.Log, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The log takes in what they logged there."""
+    line, last_tries, ends = f"2026-10-12T03:00:00Z {a_run.name} read-fresh done", [], iter(["full", "0"])
+
+    def bring_back(run: Path, last_try: bool) -> retro_decisions.Ended:
+        last_tries.append(last_try)
+        (run / placed.RECORD).unlink()
+        if (status := next(ends)) == "0":
+            done(run)
+        return retro_decisions.Ended(line if status == "0" else "", status)
+
+    def start(host: str) -> None:
+        (a_run / placed.RECORD).write_text(json.dumps({"host": host, "tree": TREE}))
+
+    monkeypatch.setattr(placed, "bring_back", bring_back)
+    monkeypatch.setattr(placed, "free_host", lambda account: "agent@crate")
+    retro_run.stages_elsewhere(retro_decisions.WORKFLOW, a_run, "personal", True, log, start)
+    assert last_tries == [True, False], "given up on silence only where an earlier run left them"
+    said = log.path.read_text().splitlines()
+    assert said[0].endswith("stages started on agent@crate") and said[1:] == [line]
+
+
+@pytest.mark.parametrize(("status", "why"), [("1", "exited 1: no quota"), ("gone", "left nothing there: no quota")])
+def test_stages_that_ended_unfinished_there_fail_the_run(
+        a_run: Path, log: retro_run.Log, monkeypatch: pytest.MonkeyPatch, status: str, why: str) -> None:
+    monkeypatch.setattr(placed, "bring_back", lambda run, last_try: retro_decisions.Ended("no quota", status))
+    with pytest.raises(SystemExit) as ended:
+        retro_run.stages_elsewhere(retro_decisions.WORKFLOW, a_run, "personal", False, log, lambda host: pytest.fail("started again"))
+    assert ended.value.code == 1 and log.path.read_text().endswith(f"failed: the stages on agent@box {why}\n")
+
+
+def test_a_resumed_run_that_finds_no_free_host_says_how_to_go_on(a_run: Path, log: retro_run.Log, monkeypatch: pytest.MonkeyPatch) -> None:
+    (a_run / placed.RECORD).unlink()
+    monkeypatch.setattr(placed, "free_host", lambda account: "")
+    with pytest.raises(SystemExit, match=f"--resume {a_run} --place personal goes on"):
+        retro_run.stages_elsewhere(retro_decisions.WORKFLOW, a_run, "personal", False, log, lambda host: pytest.fail("started"))
+
+
+def test_the_stages_are_sent_with_the_repos_they_read_and_max_s_uncommitted_comments(
+        a_run: Path, log: retro_run.Log, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple] = []
+    monkeypatch.setattr(placed, "send", lambda *args: sent.append(args))
+    agent, seed = tmp_path / "agent", tmp_path / "seed.md"
+    (agent / ".git").mkdir(parents=True)
+    (agent / "retro").mkdir()
+    terms = retro_decisions.Terms(tmp_path, SINCE, FIRST, "", [seed], None)
+    within = retro_decisions.Reach([agent, tmp_path / "homes"], [], [])
+    for comments in ([], [agent / retro_run.COMMENTS_PATH]):
+        for path in comments:
+            path.write_text("{}")
+        retro_run.send_stages("agent@box", a_run, a_run.parent.parent, agent, within, terms, "", "", 500, log)
+        host, run, name, repos, files, command, at_most, _ = sent.pop()
+        assert (host, run, name, at_most) == ("agent@box", a_run, "agents", 500)
+        assert (repos, files) == ([agent], [seed, *comments])
+        assert command[0].endswith("retro_run.py") and "--stages-only" in command
+
+
+@pytest.fixture
 def worker(tmp_path: Path, stub: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The worker user's home on the other host, with this machine's own uv cache, so the run there fetches nothing."""
     home = tmp_path / "worker"
