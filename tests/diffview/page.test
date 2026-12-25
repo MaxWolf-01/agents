@@ -830,6 +830,59 @@ def keys(w: World) -> None:
 
 
 @scenario
+def whole(w: World) -> None:
+    """C comments on the whole diff: at the top of the page, first in what is copied, and otherwise a comment like any
+    other: saved, merged between two tabs, edited, resolved, replied to, answered by the agent."""
+    repo, pages, browser = threes(w.root), w.pages, w.browser
+    w.served()
+    out = pages / "review-whole.html"
+    state = Path(f"{out}.state.json")
+    a = review(browser, repo, out, {"notes": []}, [remark(1, "on a line")], url=served(out))
+    b = browser.new_page()
+    b.goto(served(out))
+    b.wait_for_selector("tbody.hunk")
+    top = lambda page: page.locator(".whole :is(.cbox, .abox)").evaluate_all("els => els.map(e => [e.dataset.ann, e.querySelector('.ctext, .atext').innerText])")
+    a.keyboard.press("j")
+    a.keyboard.press("C")
+    a.keyboard.type("split this in two")
+    a.keyboard.press("Control+Enter")
+    check("C writes a comment at the top of the page", [["c2", "split this in two"]], top(a))
+    b.locator("#comment-all").click()
+    b.keyboard.type("and rename it")
+    b.keyboard.press("Control+Enter")
+    both = [["c2", "split this in two"], ["c3", "and rename it"]]
+    check("the state file holds both tabs' comments, on no file", True, eventually(lambda: [
+        (c["fileKey"], c["side"], c["text"]) for c in json.loads(state.read_text())["comments"] if c["side"] == "diff"] == [("", "diff", text) for _, text in both]))
+    check("and each tab shows the other's", True, eventually(lambda: top(a) == both and top(b) == both))
+    jump(a, "c3")
+    a.keyboard.press("e")
+    a.keyboard.press("End")
+    a.keyboard.type(" too")
+    a.keyboard.press("Control+Enter")
+    check("e edits it", "and rename it too", top(a)[1][1])
+    md, patch = yanked(a, "y"), yanked(a, "Y")
+    check("it leads the copied comments, quoting nothing", (True, True),
+          (md.index("**C2** · the whole diff\n  split this in two") < md.index("**C1**"), "```" not in md[:md.index("**C1**")]))
+    check("and the annotated patch, before the first file", True, 0 < patch.index("## C2 · reviewer · the whole diff\n#  split this in two") < patch.index("diff --git"))
+    jump(a, "c3")
+    a.keyboard.press("r")
+    check("r resolves it, out of the copy", (True, False), (folded(a, "C3"), "rename it too" in yanked(a, "y")))
+    a.close(); b.close()
+
+    page = review(browser, repo, out, {"notes": [{"id": 1, "re": "C2", "text": "it is one change"}]}, None, url=served(out))
+    check("the agent's answer sits under it, one step in", [["c2", "split this in two"], ["a1", "it is one change"], ["c3", "and rename it too"]], top(page))
+    page.keyboard.press("a"); page.keyboard.press("c")
+    page.keyboard.type("then say so")
+    page.keyboard.press("Control+Enter")
+    check("and a reply to that goes on from there", [["c2", "0"], ["a1", "1"], ["c4", "2"], ["c3", "0"]],
+          page.locator(".whole > *").evaluate_all("els => els.map(e => [e.dataset.ann, e.style.getPropertyValue('--depth')])"))
+    page.keyboard.press("Backspace")
+    page.keyboard.press("u")
+    check("Backspace and u delete it and bring it back", 4, page.locator(".whole > *").count())
+    page.close()
+
+
+@scenario
 def motion(w: World) -> None:
     """a and m walk the annotations in the order the page shows them, whatever order the notes file lists them in,
     and every hop is taken from where the reader stands, even when that is outside the ring being walked: a

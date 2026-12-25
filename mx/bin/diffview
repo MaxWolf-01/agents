@@ -593,7 +593,8 @@ def inherit_anchors(notes: list[dict], saved: dict | None, sources: list[dict], 
     file, section and lines fill in, and stay with the note should the comment be deleted later (a note
     under a whole-hunk comment then lands at the file's top). The comment must be on the page for
     that; a note answering one that is gone needs a path of its own to land anywhere. A note
-    answering a comment written with commits selected carries that comment's file key, as lensKey."""
+    answering a comment written with commits selected carries that comment's file key, as lensKey, and one
+    answering a comment on the whole diff, which has no file, is marked whole."""
     comments = {c.get("id"): c for c in (saved or {}).get("comments", []) if isinstance(c, dict)}
     for n in notes:
         if "re" not in n:
@@ -602,6 +603,9 @@ def inherit_anchors(notes: list[dict], saved: dict | None, sources: list[dict], 
         if c is None:
             if not n.get("path"):
                 sys.exit(f"diffview: --notes {path}: note A{n['id']} answers C{n['re']}, which is not on the page; give it a path")
+            continue
+        if c.get("side") == "diff":
+            n["whole"] = True
             continue
         key = str(c.get("fileKey", ""))
         own_path = "path" in n   # an answer placed on a file of its own keeps whatever section it names, or none
@@ -1452,7 +1456,7 @@ def attach_untouched(sources: list[dict], notes: list[dict], context: int) -> No
     """
     by_place: dict[tuple[str | None, str], list[dict]] = {}
     for n in notes:
-        if not n.get("lensKey"):
+        if not n.get("lensKey") and not n.get("whole"):
             by_place.setdefault((n.get("source"), n["path"]), []).append(n)
     for (root, path), ns in by_place.items():
         scope = [s for s in sources if root in (None, s["root"])]

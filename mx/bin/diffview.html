@@ -495,7 +495,13 @@ let VIEW = RANGE, ALL = RANGE.all, HUNKS = RANGE.hunks, TOTALS = RANGE.totals;
 let LENS = new Set();   // the commits the lens shows, as "si:short"; empty shows the full diff
 const COMMITS = DATA.sources.reduce((n, s) => n + (s.commits ? s.commits.length : 0), 0);
 const NOTES = new Map();  // fileKey -> agent notes from --notes, each carrying the anchor it resolved to
+const WHOLE = "";   // the file key of a comment on the whole diff, which is on no file
 for (const n of DATA.notes || []) {
+  if (n.whole) {
+    Object.assign(n, { fileKey: WHOLE, hi: -1, side: "diff" });
+    NOTES.set(WHOLE, [...(NOTES.get(WHOLE) || []), n]);
+    continue;
+  }
   if (n.lensKey) {   // an answer to a comment written with commits selected sits under it, where those commits show
     Object.assign(n, { fileKey: n.lensKey, hi: -1, side: "new" });
     NOTES.set(n.lensKey, [...(NOTES.get(n.lensKey) || []), n]);
@@ -539,7 +545,7 @@ function initState(stored, reading) {
     split: innerWidth >= 1000, wrap: true, filterMode: "path",   // two columns of code need the width; s toggles
     imageView: "2-up",                  // one view for every image on the page; i cycles it
     viewed: new Set(reading.viewed || []),
-    comments: stored.comments || [],   // {id, fileKey, hi, side:'old'|'new'|'hunk'|'file', start, end, text, excerpt, re?}; a 'file' comment has hi -1
+    comments: stored.comments || [],   // {id, fileKey, hi, side:'old'|'new'|'hunk'|'file'|'diff', start, end, text, excerpt, re?}; a 'file' comment has hi -1, a 'diff' one no file either
     focus: -1,                          // index into HUNKS
     ann: null,                          // focused annotation: {kind:'note'|'comment', id}
     verdict: new Map(stored.verdict || []),     // comment id -> your resolve call, only where it differs from the agent's
@@ -810,9 +816,9 @@ function mergeFile(file) {
 /* what each card's annotations show, so a merge redraws only the cards where that changed */
 function annotationSigs() {
   const sigs = new Map();
-  for (const x of ALL) sigs.set(x.f.key, JSON.stringify([
-    commentsOn(x.f.key).map(c => [c.id, c.text, c.hi, c.side, c.start, c.end, c.re ?? null, isResolved(c.id)]),
-    (NOTES.get(x.f.key) || []).map(n => isSeen(n))]));
+  for (const key of [WHOLE, ...ALL.map(x => x.f.key)]) sigs.set(key, JSON.stringify([
+    commentsOn(key).map(c => [c.id, c.text, c.hi, c.side, c.start, c.end, c.re ?? null, isResolved(c.id)]),
+    (NOTES.get(key) || []).map(n => isSeen(n))]));
   return sigs;
 }
 function redraw(before, renamed) {
@@ -1632,11 +1638,14 @@ function editorRef(file, ref, re, existingId) {
   return (existingId != null ? `C${existingId} · ` : "") + refLabel(file, ref.side, ref.start, ref.end)
        + (re != null ? ` · re A${re}` : "");
 }
+const fileOf = key => ALL.find(x => x.f.key === key)?.f;   // none for the whole diff
 function refLabel(file, side, start, end) {
+  if (side === "diff") return "the whole diff";
   const tag = side === "hunk" ? "hunk" : side === "file" ? "whole file" : (side === "old" ? "old" : "new") + " L" + start + (end !== start ? "–" + end : "");
   return file.path + " · " + tag;
 }
 function excerptFor(file, hi, side, start, end) {
+  if (side === "diff") return [];
   if (side === "file") return file.hunks.length ? [`+${file.adds} −${file.dels}`] : cardFacts(file);
   if (side === "hunk") return [file.hunks[hi].label];
   const out = [];
@@ -1666,8 +1675,8 @@ function highlightSel(tbody, side, start, end) {
 }
 function openCommentEditor(ref, existing, draft) {
   if (!canEdit()) return;
-  const file = ALL.find(x => x.f.key === ref.fileKey).f;
-  const atFile = ref.side === "file";   // a card without lines: the editor sits at the card's top, where whole-file notes sit
+  const file = fileOf(ref.fileKey), whole = ref.side === "diff";
+  const atFile = ref.side === "file" || whole;   // on no line: the editor sits at the top of the card, or of the page
   const [tbody, row] = atFile ? [null, null] : anchorRow(ref.fileKey, ref.hi, ref.side, ref.end);
   if (!atFile && !row) return;
   if (existing) document.querySelectorAll(`[data-ann="c${existing.id}"]`).forEach(el => (el.closest("tr.crow") || el).remove());
@@ -1680,6 +1689,9 @@ function openCommentEditor(ref, existing, draft) {
                          ...(existing ? { "data-existing-id": existing.id } : {}) });
   const ta = h("textarea", { placeholder: "a comment for the agent that wrote this" });
   ta.value = draft != null ? draft : existing ? existing.text : "";
+  // the top of the page is far from what the reader was reading, so writing there ends back where it began
+  const reading = whole && draft == null && scrollY > innerHeight / 2 ? document.documentElement.scrollHeight - scrollY : null;
+  const goBack = () => { if (reading != null) scrollTo(0, document.documentElement.scrollHeight - reading); };
   const save = () => {
     const text = ta.value.trim();
     if (!text) { cancel(); return; }
@@ -1696,11 +1708,13 @@ function openCommentEditor(ref, existing, draft) {
     holder.remove();
     unselect();
     refreshAnnotations(ref.fileKey);
+    goBack();
   };
   const cancel = () => {
     holder.remove();
     unselect();
     if (existing) refreshAnnotations(ref.fileKey);
+    goBack();
   };
   const dropExisting = () => {
     holder.remove();
@@ -1716,9 +1730,9 @@ function openCommentEditor(ref, existing, draft) {
   // a reply is written under the note it answers, where it will sit once saved
   const parent = re != null && document.querySelector(`[data-ann="a${re}"]`);
   if (atFile) {
-    box.classList.add("file");
-    const body = CARDS.get(ref.fileKey).children[1];
-    const after = parent || [...body.querySelectorAll(":scope > .file")].pop();
+    box.classList.toggle("file", !whole);
+    const body = whole ? document.querySelector(".whole") : CARDS.get(ref.fileKey).children[1];
+    const after = parent || [...body.querySelectorAll(":scope > :is(.cbox, .abox)")].pop();
     after ? after.insertAdjacentElement("afterend", holder) : body.prepend(holder);
   } else ((parent && parent.closest("tr.arow")) || row).insertAdjacentElement("afterend", holder);
   ta.focus({ preventScroll: draft != null });   // a draft put back after a redraw stays where it was; a fresh editor is already in view
@@ -1763,6 +1777,13 @@ function threads(fileKey) {
   for (const r of roots) walk(r, 0, r);
   for (const a of all) walk(a, 0, a);   // whatever a loop kept from being reached
   return out;
+}
+function placeWhole() {
+  document.querySelector(".whole").replaceChildren(...threads(WHOLE).map(a => {
+    const el = a.kind === "note" ? noteEl(a) : commentEl(a, false);
+    el.style.setProperty("--depth", a.depth);
+    return el;
+  }));
 }
 function placeAnnotations(fileKey) {
   const card = CARDS.get(fileKey);
@@ -1810,7 +1831,7 @@ function toCommits(sel, then) {
   return btn;
 }
 function commentEl(a, orphan) {
-  const c = a.obj, elsewhere = c.fileKey !== a.fileKey, f = ALL.find(x => x.f.key === a.fileKey).f;
+  const c = a.obj, elsewhere = c.fileKey !== a.fileKey, f = fileOf(a.fileKey);
   const sel = elsewhere && runSelection(lensOf(c.fileKey));
   const box = h("div", { cls: "cbox" + (isResolved(c.id) ? " resolved" : ""), "data-ann": "c" + c.id },
     // orphan: the lines it anchored to left the diff (e.g. under --watch); it stays visible at file level
@@ -1849,13 +1870,12 @@ function focusOnClick(box, entry) {
 }
 /* a reply to a note is a comment tagged re A<n>, written at the thread's anchor */
 function replyToNote(n) {
-  const f = ALL.find(x => x.f.key === n.fileKey).f;
   const card = CARDS.get(n.fileKey);
   openCard(card);
   ensureRendered(n.fileKey);
   const t = threads(n.fileKey).find(a => a.kind === "note" && a.obj.id === n.id);
   const ref = t.hi >= 0 ? { fileKey: n.fileKey, hi: t.hi, side: t.side, start: t.start, end: t.end, re: n.id }
-    : { fileKey: n.fileKey, hi: -1, side: "file", start: 0, end: 0, re: n.id };
+    : { fileKey: n.fileKey, hi: -1, side: n.fileKey === WHOLE ? "diff" : "file", start: 0, end: 0, re: n.id };
   openCommentEditor(ref, null);
 }
 
@@ -1912,6 +1932,7 @@ function unresolvedCount() { return S.comments.filter(c => !isResolved(c.id)).le
 
 function refreshAnnotations(fileKey) {
   const card = CARDS.get(fileKey);
+  if (fileKey === WHOLE) placeWhole();
   if (card) {
     placeAnnotations(fileKey);
     const nc = openOn(fileKey);
@@ -1931,12 +1952,13 @@ function commentsMarkdown() {
     "A note with \"re\": \"C4\" answers it in the page but does not resolve it.", ""];
   const emit = (c, label) => {
     out.push(`- **C${c.id}** · ${label}${c.re != null ? ` · reply to your note A${c.re}` : ""}`);
-    out.push("  ```");
-    for (const ln of c.excerpt) out.push("  " + ln);
-    out.push("  ```");
+    if (c.excerpt.length) out.push("  ```", ...c.excerpt.map(ln => "  " + ln), "  ```");
     out.push("  " + c.text.replace(/\n/g, "\n  "), "");
   };
   const seen = new Set();
+  const onAll = S.comments.filter(c => c.side === "diff" && !isResolved(c.id));
+  if (onAll.length) out.push("## the whole diff", "");
+  for (const c of onAll) { seen.add(c.id); emit(c, "the whole diff"); }
   for (const x of RANGE.all) {   // comments live on the full diff, whichever view is on screen
     const cs = S.comments.filter(c => c.fileKey === x.f.key && !isResolved(c.id));
     if (!cs.length) continue;
@@ -1987,6 +2009,8 @@ function diffText(annotated) {
     '# "## C4" opens a reviewer comment, "## A3" an agent note, its text on the # lines after it; each sits under the line it is about.', "");
   const notesHidden = document.body.classList.contains("hide-notes");
   const showing = a => a.kind === "note" ? !notesHidden && !isSeen(a.obj) : !isResolved(a.obj.id);
+  const onAll = annotated ? threads(WHOLE).filter(showing).flatMap(annText) : [];
+  if (onAll.length) out.push(...onAll, "");
   for (const s of VIEW.sources) {
     if (VIEW.sources.length > 1 || LENS.size) out.push(`# ${s.label} · ${s.detail}`, "");
     for (const f of s.files) {
@@ -2033,7 +2057,7 @@ function fileDiff(f, anns) {
 function annText(a) {
   const o = a.obj, note = a.kind === "note";
   const span = (s, e) => `L${s}` + (e && e !== s ? `–${e}` : "");
-  const where = note ? (o.line == null ? "whole file" : `${o.side} ${span(o.line, o.end)}`)
+  const where = a.side === "diff" ? "the whole diff" : note ? (o.line == null ? "whole file" : `${o.side} ${span(o.line, o.end)}`)
               : o.side === "hunk" ? "hunk" : o.side === "file" ? "whole file" : `${o.side} ${span(o.start, o.end)}`;
   const re = o.re != null ? ` · re ${note ? "C" : "A"}${o.re}` : "";
   return [`## ${note ? "A" : "C"}${o.id} · ${note ? "agent" : "reviewer"} · ${where}${re}`,
@@ -2049,10 +2073,10 @@ const findComment = id => S.comments.find(c => c.id === id);
 function annList(opts) {
   const { kind = "all", withFolded = false, withHidden = false, over = ALL } = opts || {};   // folded: resolved comments, seen notes
   const out = [];
-  for (const x of over) {
-    const card = CARDS.get(x.f.key);
+  for (const key of [WHOLE, ...over.map(x => x.f.key)]) {
+    const card = CARDS.get(key);
     if (!withHidden && card && card.classList.contains("hidden")) continue;
-    for (const a of threads(x.f.key)) {
+    for (const a of threads(key)) {
       if (kind !== "all" && a.kind !== kind) continue;
       if (!withFolded && (a.kind === "note" ? isSeen(a.obj) : isResolved(a.obj.id))) continue;
       out.push(a);
@@ -2422,6 +2446,7 @@ function commentHere() {
   ensureRendered(key);
   commentOn(x && hi >= 0 && !closed ? { fileKey: key, hi, side: "hunk", start: 0, end: 0 } : { fileKey: key, hi: -1, side: "file", start: 0, end: 0 });
 }
+const commentOnAll = () => commentOn({ fileKey: WHOLE, hi: -1, side: "diff", start: 0, end: 0 });
 let allCollapsed = false;
 function foldAll() {
   allCollapsed = !allCollapsed;
@@ -2471,6 +2496,7 @@ const KEYS = [
   { key: "j", does: "next hunk, a page of it first where it is taller than the window; next line under the line cursor", at: reading, run: () => LINE ? moveLine(1) : moveFocus(1, "hunk") },
   { key: "k", does: "previous hunk, or line", at: reading, run: () => LINE ? moveLine(-1) : moveFocus(-1, "hunk") },
   { key: "c", does: "comment on the picked lines, else answer the note in hand, else comment on the hunk or the file", at: () => inHand() ?? annIn(".reply")() ?? hunkHead(), run: commentHere },
+  { key: "C", does: "comment on the whole diff", at: "#comment-all" },
   { key: "v", does: "pick one line of the hunk; again, let it go", at: reading, run: () => LINE ? exitLineMode() : enterLineMode() },
   { key: "V", does: "pick a range of lines, from here", at: reading, run: startRange },
   { key: "ctrl+Enter", does: "save the comment", at: () => document.querySelector(".cbox[data-editing] .save") },
@@ -2584,7 +2610,7 @@ function applyFilter() {
     const card = CARDS.get(HUNKS[S.focus].x.f.key);
     if (card && card.classList.contains("hidden")) clearFocus();
   }
-  if (S.ann && !document.querySelector(`.fcard:not(.hidden) [data-ann="${annKey(S.ann.kind, S.ann.id)}"]`)) clearAnn();
+  if (S.ann && !document.querySelector(`:is(.fcard:not(.hidden), .whole) [data-ann="${annKey(S.ann.kind, S.ann.id)}"]`)) clearAnn();
   spySoon();
 }
 function clearFocus() {
@@ -2974,6 +3000,7 @@ function renderBar() {
       ranked(2, tool("wrap-btn", "wrap", "wrap long lines", null, toggles("wrap", () => document.body.classList.toggle("wrap", S.wrap)))),
       ranked(5, tool("notes-btn", "agent", "the agent's notes", "Shown among the code, or hidden.", () => { document.body.classList.toggle("hide-notes"); drawBar(); })),
       COMMITS ? ranked(9, tool("hist-btn", "commit", "the commits", "The files each one changed. Select commits to see only their changes.", () => toggleHistory(), { count: true })) : null,
+      tool("comment-all", "addComment", "comment on the whole diff", "On no file or line; it stands at the top of the page.", commentOnAll),
       copies("copy-btn", "copy", "copy your comments", "The open ones, as markdown for the agent that wrote this.", commentsMarkdown, { count: true }),
       ranked(6, copies("diff-btn", "patch", "copy the patch", "The diff as the page shows it, the lines you opened around it included.", () => diffText(false))),
       ranked(8, copies("diff-ann-btn", "patchComments", "copy the patch with the comments in it", "Your open comments and the agent's notes, each under the lines it is about.", () => diffText(true), { end: true })),
@@ -3034,6 +3061,7 @@ function render() {
   else if (SERVED && ALL.length && !sessionStorage.getItem("dv-summary-declined:" + DATA.key)) offerSummary(main);
   if (DATA.agentText) main.append(h("div", "abox agent-text", h("div", "aref", icon("agent"), h("span", null, "notes")),
                                     h("div", { cls: "atext", html: mdInline(DATA.agentText, true) })));
+  main.append(h("div", "whole"));
   if (!LENS.size) {
     // a comment written on commits that changed a file the whole range leaves as it was: no card carries it
     const stray = S.comments.filter(c => lensOf(c.fileKey) && !isResolved(c.id) && !RANGE.all.some(x => x.f.key === shownOn(c)));
@@ -3071,6 +3099,7 @@ function render() {
     for (const f of s.files) main.append(fileCard({ s, si, f }));
   });
   app.append(h("div", "layout", side, main));
+  placeWhole();
   document.body.classList.toggle("wrap", S.wrap);
   drawBar();
 }
