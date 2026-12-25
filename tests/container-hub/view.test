@@ -4737,7 +4737,7 @@ def a_peer_down(w: World) -> None:
         lap.start()
         settles("the laptop back, its session is numbered on the rail again", True,
                 lambda: w.view.evaluate(f"!!wc.state.units.find(u => u.unit === {json.dumps(lap.key)})?.number"), within=20)
-        w.view.locator("#start").click()
+        w.view.locator("#start-button").click()
         settles("...and the form offers it again", ["pc", "laptop"], lambda: starts_on(w))
         w.view.keyboard.press("Escape")
         settles("...and the tab opened while it was down shows its pages in place of the notices",
