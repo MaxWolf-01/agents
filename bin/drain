@@ -198,10 +198,11 @@ class State:
             return
         run.ended, run.outcome = e["at"], e["outcome"]
         key, item = (run.budget, run.job), e.get("item")
-        self.left[key] = {"new": 0, "backfill": 0} if e["outcome"] == "nothing" else \
-            self.left.get(key) if e["outcome"] == "done" else None
         if e["outcome"] == "nothing":
+            self.left[key] = {"new": 0, "backfill": 0}
             return
+        if e["outcome"] != "done":
+            self.left[key] = None  # its item is there to do again
         last = self.paced.get(run.budget)
         if last is None or last.since < run.since:
             self.paced[run.budget] = run
@@ -600,11 +601,7 @@ class Loop:
             for run in set(log.state.runs) - self.watched:
                 self.watch(run)
         self.watched &= set(self.log.state.runs)
-        jobs, errors = load_jobs()
-        for error in errors:
-            if ("job", error) not in self.asked:
-                self.asked["job", error] = now
-                print(f"drain: {error}", file=sys.stderr, flush=True)
+        jobs, _ = load_jobs()
         dues = [self.read_meter(now), self.count_left(jobs, now)]
         dues += [self.start(jobs, budget) for budget in BUDGETS]
         dues.append(self.tell(jobs, now))
