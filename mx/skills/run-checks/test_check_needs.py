@@ -83,4 +83,4 @@ def test_run_by_hand_a_test_asks_this_machine_what_it_offers(monkeypatch: pytest
     monkeypatch.setattr(check_needs.Path, "is_file", lambda _: False)
     monkeypatch.setattr(check_needs.shutil, "which", lambda _: None)
     assert check_needs.offered() == set()
-    assert not check_needs.met("kvm", set())
+    assert not check_needs.met("kvm", set)

@@ -45,7 +45,7 @@ trap cleanup EXIT
 . "$(dirname "${BASH_SOURCE[0]}")/../check.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/../fake-notifications.sh"
 
-needs tmux jq
+needs tmux jq dbus-daemon dbus-send notify-send gdbus uv
 # A --tty job notifies through the repo's own notify, on a stand-in for the desktop's notification service. Only
 # notify joins PATH: the rest of bin/ would change what the other cases run, nosleep for one.
 mkdir -p "$scratch/bin" "$scratch/run"

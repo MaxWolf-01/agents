@@ -8,6 +8,7 @@ It exits 0 when every check passed, and 77 to skip, after a line `skip: <why>`; 
 Each file runs in a PID namespace of its own, so nothing it started outlives it, with a TMPDIR of its own whose path is
 short enough for a unix socket. One that drives what refuses to run in a namespace says so on a line
 `# runs outside the namespace: <why>` among its first five, and is marked `user_systemd`.
+What its `needs` line names is its `needs` mark (mx/skills/run-checks/check_needs.py).
 """
 
 import os
@@ -21,10 +22,12 @@ from pathlib import Path
 import pytest
 
 import browsing
+import check_needs
 
 SKIPPED = 77
 SECONDS = 1800
 SCENARIO = re.compile(r"^@scenario\ndef (\w+)", re.M)
+NEEDS = re.compile(r"^needs[ (](.+)", re.M)
 KILL_AFTER = 10
 # With the user bus in reach, tmux asks systemd to move a pane's process by its number in the namespace, which systemd reads
 # as one of the host's; so the runtime directory is empty here too, for a run the Makefile did not start.
@@ -42,10 +45,13 @@ class ScriptFile(pytest.File):
     def collect(self) -> Iterator[pytest.Item]:
         text = self.path.read_text()
         outside = any(line.startswith("# runs outside the namespace: ") for line in text.split("\n", 5)[:5])
+        needs = [word for line in NEEDS.findall(text) for word in re.findall(r"[\w-]+", line)]
         for scenario in [name.replace("_", "-") for name in SCENARIO.findall(text)] or [None]:
             item = Script.from_parent(self, name=scenario or self.path.stem, scenario=scenario, outside=outside,
                                       dependencies="\n# /// script" in text, browses=scenario is not None and "\"playwright\"" in text)
             item.add_marker("full_path")
+            if needs:
+                item.add_marker(pytest.mark.needs(*needs))
             if outside:
                 item.add_marker("user_systemd")
             yield item
@@ -74,6 +80,8 @@ class Script(pytest.Item):
         for line in lines:
             if line.startswith("skip "):
                 self.warn(pytest.PytestWarning(line))
+                what, _, why = line.removeprefix("skip ").partition(": ")
+                check_needs.tell(test=f"{self.nodeid}, {what}", skipped=why)
         if ran.returncode in (124, 137):
             pytest.fail(f"stopped after {SECONDS} s", pytrace=False)
         if ran.returncode:

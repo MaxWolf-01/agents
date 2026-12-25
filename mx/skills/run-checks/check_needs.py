@@ -13,11 +13,13 @@ the reason naming it.
 
 A project whose tests are to say what they lack when run by hand names it in its conftest: `pytest_plugins = ["check_needs"]`."""
 
+import functools
 import json
 import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -26,10 +28,10 @@ LACKS = "this machine does not offer "
 MARK = "needs(*capabilities): what the machine has to offer, in `hosts place`'s words: gpu, kvm, mem=8G, a command on PATH"
 
 
-def met(need: str, offers: set[str]) -> bool:
+def met(need: str, offers: Callable[[], set[str]]) -> bool:
     if memory := re.fullmatch(r"mem=(\d+)G", need):
-        return any(int(offered[1]) >= int(memory[1]) for word in offers if (offered := re.fullmatch(r"mem=(\d+)G", word)))
-    return need in offers or shutil.which(need) is not None
+        return any(int(offered[1]) >= int(memory[1]) for word in offers() if (offered := re.fullmatch(r"mem=(\d+)G", word)))
+    return shutil.which(need) is not None or need in offers()
 
 
 def needs_of(item: pytest.Item) -> list[str]:
@@ -74,7 +76,7 @@ class Needs:
         needing = [(item, needs) for item in session.items if (needs := needs_of(item))]
         if not needing or self.config.option.collectonly:
             return
-        offers = offered()
+        offers = functools.cache(offered)  # asked only for what PATH lacks, since `hosts` takes a second
         for item, needs in needing:
             lacking = [need for need in needs if not met(need, offers)]
             if lacking:

@@ -73,7 +73,8 @@ def skip(why: str) -> NoReturn:
 
 
 def needs(*tools: str) -> None:
-    """Skips the file unless every tool named is on PATH."""
+    """Skips the file unless every tool named is on PATH. The line is the file's `needs` mark too (conftest.py), so it
+    starts at the margin."""
     for tool in tools:
         if not shutil.which(tool):
             skip(f"{tool} is not on PATH")

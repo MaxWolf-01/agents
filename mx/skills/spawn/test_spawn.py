@@ -241,7 +241,7 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
 
 from plugin_session_checks import Session, claude_shell, job_directory, notice_in  # noqa: E402
 
-needs_job = pytest.mark.skipif(not claude_shell(), reason="needs the dotfiles' bin/claude-shell")
+needs_job = pytest.mark.needs("claude-shell")
 
 
 def real(tmp_path: Path, **env: str) -> dict:
@@ -321,7 +321,7 @@ def test_a_real_fork_answers_from_its_callers_conversation(tmp_path: Path, jobs:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.skipif(shutil.which("claude") is None, reason="claude is not on PATH")
+@pytest.mark.needs("claude")
 def test_a_session_on_the_user_settings_has_no_agent_tool(tmp_path: Path) -> None:
     deny = json.loads((MX.parent / "claude/settings.json").read_text())["permissions"]["deny"]
     ran = subprocess.run(["claude", "-p", "--setting-sources", "", "--strict-mcp-config", "--model", "sonnet",

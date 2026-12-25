@@ -9,10 +9,10 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from plugin_session_checks import bash_results, claude_p, claude_shell, job_directory, logged_job, unspawned
+from plugin_session_checks import bash_results, claude_p, job_directory, logged_job, unspawned
 
 pytestmark = [pytest.mark.full_path,
-              pytest.mark.skipif(not claude_shell(), reason="needs the dotfiles' bin/claude-shell")]
+              pytest.mark.needs("claude-shell")]
 
 
 @pytest.fixture

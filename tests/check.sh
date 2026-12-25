@@ -36,10 +36,12 @@ skip() {
     exit 77
 }
 
-# Skips the file unless every tool named is on PATH.
+# Skips the file unless every tool named is on PATH, `kvm` being a /dev/kvm this user may write. The line is the file's
+# `needs` mark too (conftest.py), so it starts at the margin.
 needs() {
     local tool
     for tool; do
+        [ "$tool" != kvm ] || { [ -w /dev/kvm ] || skip "no writable /dev/kvm for a VM"; continue; }
         command -v "$tool" >/dev/null || skip "$tool is not on PATH"
     done
 }

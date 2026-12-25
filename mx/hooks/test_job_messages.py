@@ -8,11 +8,11 @@ import time
 from pathlib import Path
 
 import pytest
-from plugin_session_checks import Session, claude_shell, job_directory, logged_job, notice_in
+from plugin_session_checks import Session, job_directory, logged_job, notice_in
 
 
 pytestmark = [pytest.mark.full_path,
-              pytest.mark.skipif(not claude_shell(), reason="needs the dotfiles' bin/claude-shell")]
+              pytest.mark.needs("claude-shell")]
 
 
 def results(lines: list[str]) -> list[str]:

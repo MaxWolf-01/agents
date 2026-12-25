@@ -1,5 +1,6 @@
 # A private session bus holding a stand-in for the desktop's notification service (fake-notifications.py), for a
-# test that drives a program raising notifications. Source it after check.sh, then call fake_notifications_start
+# test that drives a program raising notifications. The test's own `needs` line names dbus-daemon, dbus-send,
+# notify-send, gdbus and uv. Source it after check.sh, then call fake_notifications_start
 # <scratch dir>: it exports DBUS_SESSION_BUS_ADDRESS, so whatever the test runs from then on notifies the fake, and
 # kills both on exit through fake_notifications_stop, which the caller's EXIT trap runs.
 
@@ -7,7 +8,6 @@ fake_notifications_pids=()
 
 fake_notifications_start() { # <scratch dir>
     local dir="$1/notifications"
-    needs dbus-daemon dbus-send notify-send gdbus uv
     mkdir -p "$dir"
     fake_notifications_log="$dir/events.jsonl"
     : >"$fake_notifications_log"

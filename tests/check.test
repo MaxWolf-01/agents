@@ -41,7 +41,7 @@ ends "bash: a skip exits 77 after its reason" "77: skip: no reason to run" "$sh
 skip no reason to run
 finish"
 ends "bash: a tool missing from PATH skips, naming it" "77: skip: no-such-tool-here is not on PATH" "$sh
-needs bash no-such-tool-here
+ needs bash no-such-tool-here
 finish"
 
 python="uv run --no-project --quiet python"
@@ -56,7 +56,7 @@ check('one', 1, 1)
 settles('two', 2, lambda: 3, within=0.1)
 finish()" "$python"
 ends "python: a skip exits 77 after its reason" "77: skip: no-such-tool-here is not on PATH" "$py
-needs('no-such-tool-here')
+(needs('no-such-tool-here'))
 finish()" "$python"
 ends "python: a property that does not hold, or raises, fails; one that skips does not" "1: 2 check(s) failed" "$py
 @prop('holds')

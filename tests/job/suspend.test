@@ -7,8 +7,7 @@ set -uo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$repo/tests/check.sh"
-needs nix
-[ -w /dev/kvm ] || skip "no writable /dev/kvm for the VM"
+needs nix kvm
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

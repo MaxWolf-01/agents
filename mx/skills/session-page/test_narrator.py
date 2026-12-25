@@ -618,12 +618,11 @@ LOGIN_CONFIG = os.environ.get("CLAUDE_CONFIG_DIR")
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("claude")
 def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_that_holds(
     notes: Path, worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     """Costs three or four model calls."""
-    if shutil.which("claude") is None:
-        pytest.skip("no claude on PATH")
     monkeypatch.undo()  # the fixtures' stand-in for the model, and their config directory, which holds no login
     if LOGIN_CONFIG is None:
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
