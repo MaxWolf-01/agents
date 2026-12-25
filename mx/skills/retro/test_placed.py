@@ -33,7 +33,9 @@ host=$1; shift
 echo "${host#*@}" >> "$STUB_LOG/reached"
 [ -e "$STUB_LOG/down" ] && { echo "ssh: connect to host $host: No route to host" >&2; exit 255; }
 cd "$WORKER" && export HOME=$WORKER
-case $* in *"rsync --server"*) sh -c "$*" < <(exec tee -a "$STUB_LOG/sent"); exit ;; esac
+case $* in *"rsync --server"*)
+    [ -e "$STUB_LOG/full" ] && { echo "rsync: [Receiver] mkstemp failed: No space left on device (28)" >&2; exit 11; }
+    sh -c "$*" < <(exec tee -a "$STUB_LOG/sent"); exit ;; esac
 sh -c "$*"  # no exec: what runs on a host outlives the ssh that started it
 """
 HOSTS = r"""#!/usr/bin/env bash
@@ -321,7 +323,7 @@ def test_a_send_that_fails_leaves_nothing_on_the_host(stub: Path, worker: Path, 
     (run / placed.RECORD).unlink()
     with pytest.raises(SystemExit, match="is outside"):
         placed.send("agent@box", run, "agents", [Path("/srv/elsewhere")], [], ["skills/retro/retro_run.py"], 100, print)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(SystemExit, match=r"could not measure the run directory for agent@box: .*gone\.md.* No such file"):
         placed.send("agent@box", run, "agents", [mine], [mine.parent / "gone.md"], ["skills/retro/retro_run.py"], 100, print)
     assert list((worker / ".cache/retro").iterdir()) == []
     assert placed.still_out(mine.parent / "data/agents") is None
@@ -493,6 +495,15 @@ def test_a_step_that_fails_on_the_host_is_logged_by_its_name_and_reason(worker: 
     assert ran(mine, "--place", "personal", "--since", SINCE.isoformat()).returncode == 1
     logged = last_logged(mine.parent)
     assert "could not take what its copies hold on agent@box: " in logged and logged.endswith("Is a directory")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_copy_that_fails_is_logged_by_its_name_and_what_rsync_said(stub: Path, mine: Path) -> None:
+    (stub / "full").touch()
+    assert ran(mine, "--place", "personal", "--since", SINCE.isoformat()).returncode == 1
+    logged = last_logged(mine.parent)
+    assert "could not measure the run directory for agent@box: " in logged and "No space left on device" in logged
 
 
 @pytest.mark.starts_process

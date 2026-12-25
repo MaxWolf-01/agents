@@ -180,14 +180,14 @@ def send(host: str, run: Path, name: str, repos: Sequence[Path], files: Sequence
             (Path(scratch) / "stages").write_text(STAGES)
             repos = sorted(repos)  # a repo before the one inside it
             sizes = pack(repos, take_from_copies(host, tree, repos), Path(scratch) / "repos")
-            sizes |= {"the run directory": to_copy(*the_run), "mx": to_copy(*this_mx)}
+            sizes |= {"the run directory": to_copy(f"measure the run directory for {host}", *the_run), "mx": to_copy(f"measure mx for {host}", *this_mx)}
             say(decide.sending(host, sizes))
             if refused := decide.too_much(sizes, at_most, run):
                 sys.exit(refused)
-            copy(f"{scratch}/", f"{there}/")
-        copy(*this_mx)
+            copy(f"send the repos to {host}", f"{scratch}/", f"{there}/")
+        copy(f"send mx to {host}", *this_mx)
         on(host, "rebuild the repos", LAND, tree)
-        copy(*the_run)
+        copy(f"send the run directory to {host}", *the_run)
         (run / RECORD).write_text(json.dumps({"host": host, "tree": tree}) + "\n")
         on(host, "start the stages", START, tree, str(home), f"mx/{command[0]}", *command[1:])
     except BaseException:
@@ -260,7 +260,7 @@ def bring_back(run: Path, last_try: bool = False) -> decide.Ended:
         ended = decide.Ended.of(answer)
         if ended.ran:
             # a worker's files are data for reading, so no link or device of theirs lands here
-            copy("--no-links", "--no-D", "--no-perms", f"{host}:{TREES}/{tree}{run}", f"{run.parent}/")
+            copy(f"bring back the run directory from {host}", "--no-links", "--no-D", "--no-perms", f"{host}:{TREES}/{tree}{run}", f"{run.parent}/")
         (run / RECORD).unlink()
     if ended.ran:
         subprocess.run(["bash", str(MX / "skills/model-runs/model-runs"), "pull", host])
@@ -299,17 +299,23 @@ def remote(script: str, *args: str) -> str:
 
 def on(host: str, step: str, script: str, *args: str, check: bool = True, given: str = "") -> str:
     """What `script` prints on `host`, `given` being its input. Exits where it fails, naming the `step` it is."""
-    done = subprocess.run([*SSH, host, remote(script, *args)], input=given, capture_output=True, text=True)
+    return ran(f"{step} on {host}", [*SSH, host, remote(script, *args)], check, given)
+
+
+def copy(step: str, *args: str) -> str:
+    """What `rsync` prints. Exits where it fails, naming the `step` it is."""
+    return ran(step, ["rsync", "--archive", "--compress", f"--rsh={' '.join(SSH)}", *args])
+
+
+def ran(step: str, command: Sequence[str], check: bool = True, given: str = "") -> str:
+    done = subprocess.run(command, input=given, capture_output=True, text=True)
     if check and done.returncode:
-        sys.exit(f"could not {step} on {host}: {done.stderr.strip() or f'exited {done.returncode}'}")
+        said = "; ".join(line for line in done.stderr.splitlines() if line.strip())  # a run log's event is one line
+        sys.exit(f"could not {step}: {said or f'exited {done.returncode}'}")
     sys.stderr.write(done.stderr)
     return done.stdout
 
 
-def copy(*args: str) -> str:
-    return subprocess.run(["rsync", "--archive", "--compress", f"--rsh={' '.join(SSH)}", *args], check=True, capture_output=True, text=True).stdout
-
-
-def to_copy(*args: str) -> int:
+def to_copy(step: str, *args: str) -> int:
     """The bytes `copy` would send for `args`, before it compresses them."""
-    return decide.transferred(copy("--dry-run", "--stats", "--no-human-readable", *args))
+    return decide.transferred(copy(step, "--dry-run", "--stats", "--no-human-readable", *args))
