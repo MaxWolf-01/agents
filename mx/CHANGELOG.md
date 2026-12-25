@@ -1,3 +1,26 @@
+## 1.2.1
+
+- The last slow checks off the network
+- A placed retro's failed copy says why
+- The slow checks need no good line
+- The moved scripts are tested by calls
+- Session page links a file the hub refuses to serve
+- A placed retro sends only what is missing
+- Dispatch brings its own job
+- The hub reads the mx it ships with
+- The retro probes the dotfiles
+- The end hook needs no environment
+- The hub's side bar starts with rings, a search and a +
+  The rail's top goes from 371 px to 109 on the laptop: each plan's week is a ring beside "hub", grey at rest, sand where much of it is about to lapse, red where it runs out, and a click opens every limit. The headings "orchestrators", "pinned" and "everything" go, and so does the second way to start a session; day and night, the keys and the zoom move to the rail's foot. The start form asks for a profile only where the model picked runs on one.
+- The retros run off the laptop
+- A reviewer's checkout never empties the worktree
+- The hub's queue comes over: the second half of the scripts move
+  The queue of what waits on the user landed in the dotfiles' hub (ca7a3021, 62f13325) between the agents half of the scripts move (ff28b583) and its dotfiles half, so the hub in `mx/bin/` lacked it. It is that change, merged onto the moved hub; the hub's settings for each machine stay in the dotfiles.
+- The page says now and next, and loses the look list
+- Hypervisor ranks what waits on max
+- The agent scripts run from the agents repo
+  The scripts that serve the agent workflow leave ~/.dotfiles/bin, where they sat only because that directory was on PATH. `mx/bin/` gains the commands agents call (`job`, `diffview`, `container-hub`, `hosts`, `notify`, `ratings`, `gh-asset`, `tre`, `session-index`, `ccx`, `extract-conversation.py`), `mx/services/` what only a timer or a service runs (`session-copies`, `workflow-retro`), and the root `bin/` what only max's machines need (`quota-spender`, `container-hub-address`, `mx-plugin-update`, `claude-redact-secrets`, `hv`). `ccupdate` is gone. A session with the plugin alone now has `job`, `diffview` and `container-hub`, which `tests/plugin-alone.test` holds; a script in the plugin reads no path of the dotfiles.
+
 ## 1.2.0
 
 - mx decides in functions its tests call, and a fast test starts no process
