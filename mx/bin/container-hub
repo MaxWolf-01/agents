@@ -49,7 +49,7 @@ run --tty` job of its own running needs you, for the job waits on what you type 
 its mark is a purple dot, the job's name under its title and its command in its status line, until the job ends.
 A session whose turn ended with a job of its own still running is idle, waiting on it. A job whose command ends on its
 own (a wait on a worker, a test suite) is a run. One whose command runs until stopped is a watcher; the hub knows it by
-`--watch` in its command (`diffview --watch`). Only a run fills the dot. The session page shows each run at the top of
+`--watch` in its command (`diffview --watch`), but for a wait's, `job wait --watch <regex>`. Only a run fills the dot. The session page shows each run at the top of
 its turns, with its name, age and command, and the watchers in one line after them.
 A session's jobs are those it started that still run, and those of an agent spawned for it. The hub asks `job running`
 (`job --help`) for them, of the job state directory of the user it runs as ($JOB_STATE_DIR, else `~/.local/state/jobs`).
@@ -2734,7 +2734,7 @@ def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs
     return {**view, "context": contexts.get(s) if s in live else None,
             "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
             "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
-                            "watcher": "--watch" in f"{j['command']} {j['as']}"} for j in own],
+                            "watcher": front_end.watches(j)} for j in own],
             "handoff": handoff_offer(live.get(s), memo, own),
             "forked": forked_mark(HOST, s, transcript(s, memo) if s else None, memo),
             "released": released_mark(s, memo), "moves": bool(s and view["account"]) and adapter_at(view["account"]).MOVES}
