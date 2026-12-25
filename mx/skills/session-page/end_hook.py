@@ -1,7 +1,7 @@
-#!/usr/bin/env -S uv run --script --quiet --offline
+#!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
+# dependencies = []
 # ///
 """SessionEnd hook, and the hook of each turn's end under Antigravity, which has no event for a session's: a session's
 records reach the agent repo's history.
@@ -21,7 +21,7 @@ The commit runs in a child detached from the hook, since every SessionEnd hook s
 about a second and a half, and git killed mid-commit leaves the index locked for every session
 sharing the checkout. The child waits out another session's lock for a few seconds.
 
-It leaves alone a session nobody reads the page of (`session_page.left_alone`): a dispatched
+It leaves alone a session nobody reads the page of (`session_dir.left_alone`): a dispatched
 worker's records sit in its own worktree, and committing them would put them in the ticket's diff.
 
 Every decision, and what came of the commit, is one JSON line in `session_log.LOG`.
@@ -40,7 +40,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 
 import session_log  # noqa: E402
 from base_harness import read  # noqa: E402
-from session_page import ARTEFACTS, FORKED_FROM, NOTES, SESSIONS, agent_repo_of, left_alone, session_directory  # noqa: E402
+from session_dir import ARTEFACTS, FORKED_FROM, NOTES, SESSIONS, agent_repo_of, left_alone, session_directory  # noqa: E402
 from session_plan import PLAN  # noqa: E402
 
 OWN = ("session.md", "turns", NOTES, PLAN)  # what the session itself writes, without which there is nothing to commit

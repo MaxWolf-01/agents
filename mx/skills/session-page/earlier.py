@@ -58,9 +58,10 @@ import session_log  # noqa: E402
 from base_harness import Session as Recorded, entries_from_the_start, live_sessions, own_homes, recorded_sessions, title as kept_title  # noqa: E402
 from live_hook import locked  # noqa: E402
 from narrator import cards_of  # noqa: E402
+from session_dir import left_alone, pages_directory  # noqa: E402
 from session_page import (  # noqa: E402
-    EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, left_alone, local_commands, located, message_text, numbered,
-    pages_directory, predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, write_page,
+    EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, local_commands, located, message_text, numbered,
+    predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, write_page,
 )
 from session_plan import read_plan  # noqa: E402
 from stop_hook import hub_unit  # noqa: E402

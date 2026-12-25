@@ -42,10 +42,16 @@ test("lifelong-hypervisor#P4: no tool runs a shell or writes outside the store, 
 		extension = await load(live({ store, home, jarvis, hub }), home);
 	});
 	assert.deepEqual(harnessProblems(atLoad, store), [], "loading the extension");
-	for (const [event, handlers] of extension.handlers) {
-		const seen = await effects.during(() => Promise.all(handlers.map((handler) => within(LIMIT, async () => handler(standIn({ type: event }), extension.context)))));
+	// The session's end closes the memory the others work on, so it comes last.
+	const { session_start: _, session_shutdown: ends, ...events } = Object.fromEntries(extension.handlers);
+	const said = { role: "user", content: "what runs?", timestamp: 0 };
+	const fired = async ([event, handlers]: [string, typeof ends]) => {
+		const seen = await effects.during(() => Promise.all(handlers.map((handler) => within(LIMIT, async () => handler(standIn({ type: event, message: said }), extension.context)))));
 		assert.deepEqual(harnessProblems(seen, store), [], `its ${event} handler`);
-	}
+	};
+	for (const event of Object.entries(events)) await fired(event);
+	const zoomed = await effects.during(async () => assert.match((await execute(extension.tools.get("zoom")!, { id: 0 }, extension.context, LIMIT)).said, /what runs\?/));
+	assert.deepEqual(toolProblems(zoomed, store, [], jarvis), [], "zoom, opening a message that is there");
 	let mailed = 0;
 	let judged = 0;
 	for (const tool of extension.tools.values()) {
@@ -61,6 +67,7 @@ test("lifelong-hypervisor#P4: no tool runs a shell or writes outside the store, 
 	}
 	assert.ok(mailed >= 10, `tell_jarvis reached ssh in ${mailed} runs of 25, too few to judge what it starts`);
 	assert.ok(judged >= 10, `judge wrote its file in ${judged} runs of 25, too few to judge where it writes`);
+	await fired(["session_shutdown", ends]);
 	// The last run's tool may still be going: give it as long again before reading what came after the limits. A
 	// tool still running past that reaches no assertion.
 	await new Promise((settle) => setTimeout(settle, LIMIT));

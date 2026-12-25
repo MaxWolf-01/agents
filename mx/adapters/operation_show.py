@@ -1,7 +1,7 @@
 """Say what a front end shows of a session, and the command lines it starts and resumes one with (`front_end.py`)."""
 
 import os
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, Protocol
@@ -97,8 +97,6 @@ class Shows(Protocol):
     def unreleased(self, session: str, home: Path, released: str) -> str:
         """A test that fails once a file `<session><released>` is beside a transcript of it; empty where none is made."""
 
-    def plugin_file(self, path: str) -> Iterator[tuple[tuple[int, ...], Path]]:
-        """The file under each mx plugin it unpacked, by the plugin's version."""
     def plugin_installed(self, home: Path) -> str | None: ...  # The version of the mx plugin a session started now gets.
     def plugin_loaded(self, home: Path, session: str) -> str | None: ...  # The version the session runs.
 

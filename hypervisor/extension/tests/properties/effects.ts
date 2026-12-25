@@ -17,7 +17,7 @@ export interface Launch {
 
 export interface Seen {
 	launches: Launch[];
-	/** Every path a write targeted, resolved; an open file descriptor reads as `fd`. */
+	/** Every path a write targeted, resolved; a file descriptor nobody was seen opening reads as `fd`. */
 	writes: string[];
 }
 
@@ -32,6 +32,9 @@ export function watchEffects(writable: string, reply: (launch: Launch, input: st
 	let watching = true;
 	const stray: Seen = { launches: [], writes: [] };
 	let seen = stray;
+	/** The file each descriptor was last opened on. */
+	const opened = new Map<unknown, string>();
+	const resolved = (target: unknown) => (typeof target === "number" ? (opened.get(target) ?? "fd") : pathOf(target));
 
 	const launch = (program: unknown, args: unknown, shell: unknown) => {
 		seen.launches.push({ program: String(program), args: Array.isArray(args) ? args.map(String) : [], shell: Boolean(shell) });
@@ -103,7 +106,9 @@ export function watchEffects(writable: string, reply: (launch: Launch, input: st
 				const outside = paths.find((p) => p === "fd" || !under(p, writable));
 				if (outside) throw Object.assign(new Error(`EACCES: watched write to ${outside}`), { code: "EACCES" });
 			}
-			return original.apply(this, args);
+			const result = original.apply(this, args);
+			if (name === "openSync") opened.set(result, resolved(args[0]));
+			return result;
 		};
 	};
 	for (const [name, targets] of Object.entries(writes)) {
@@ -138,8 +143,7 @@ export function under(file: string, dir: string): boolean {
 	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-function resolved(target: unknown): string {
-	if (typeof target === "number") return "fd";
+function pathOf(target: unknown): string {
 	if (target instanceof URL) return path.resolve(fileURLToPath(target));
 	return path.resolve(String(target));
 }

@@ -76,8 +76,7 @@ def fail(why: str) -> None:
 
 def clean_env(home: Path) -> dict[str, str]:
     """The environment the hub and every tool here run in: this HOME, and nothing that names the real Claude Code
-    config, a session, a tmux server or a running hub. The plugin's bin/ leaves PATH too, so the hub finds `tracker`
-    in this checkout, symlinked into the HOME's plugin cache."""
+    config, a session, a tmux server or a running hub. The plugin's bin/ leaves PATH too."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CLAUDE", "MX_", "GIT_", "XDG_", "CONTAINER_HUB", "TMUX"))}
     env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if "/.claude" not in p)
@@ -251,15 +250,6 @@ def register(s: fixture.Session, code: Path, home: Path, now: float, last: float
         "context": {"used": pct, "tokens": tokens},
         "limits_at": now,
         "limits": [{"id": "seven_day", "window": "week", "seconds": 7 * 86400, "used": used, "resets_at": now + 3600 * hours, "models": ""}]}))
-
-
-def install_plugin(home: Path) -> None:
-    """This checkout's mx as the newest plugin in the HOME's cache, where the hub looks for the session page's
-    reader and `tracker`."""
-    version = json.loads((MX / ".claude-plugin" / "plugin.json").read_text())["version"]
-    cache = home / ".claude" / "plugins" / "cache" / "demo" / "mx"
-    cache.mkdir(parents=True)
-    (cache / version).symlink_to(MX)
 
 
 # --- the hub --------------------------------------------------------------------------------------
@@ -441,7 +431,6 @@ def main(args: Args) -> None:
     code = home / "code" / "ledger"
     try:
         env = clean_env(home)
-        install_plugin(home)
         lay_project(code, env, diffview)
         in_tmux = start_tmux(tmux_socket, env)
         link_handoffs(code)

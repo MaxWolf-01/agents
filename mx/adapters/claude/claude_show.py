@@ -6,12 +6,11 @@ import os
 import re
 import shlex
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-import claude
 import claude_sessions
 from base_harness import Copied, Indexed, SessionState, flags
 from looks import globbed, looked
@@ -139,17 +138,6 @@ def unreleased(session: str, home: Path, released: str) -> str:
 
 
 PLUGIN = "mx@MaxWolf-01"
-
-
-def numbers(version: str) -> tuple[int, ...]:
-    return tuple(int(x) if x.isdigit() else 0 for x in version.split("."))
-
-
-def plugin_file(path: str) -> Iterator[tuple[tuple[int, ...], Path]]:
-    """Under each version Claude Code unpacked, `plugins/cache/<marketplace>/mx/<version>/`."""
-    depth = len(Path(path).parts)
-    for there in globbed(claude.home().parent, f".claude*/plugins/cache/*/mx/*/{path}"):
-        yield numbers(there.parents[depth - 1].name), there
 
 
 def plugin_installed(home: Path) -> str | None:

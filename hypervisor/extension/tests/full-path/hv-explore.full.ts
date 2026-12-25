@@ -3,35 +3,35 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { standInAnthropic, standInModels } from "../stand-in-anthropic.ts";
+import { isSummary, standInAnthropic, standInModels } from "../stand-in-anthropic.ts";
 
 const EXTENSION = path.resolve(import.meta.dirname, "../..");
 const HV_EXPLORE = path.join(EXTENSION, "src/hv-explore.ts");
 const PI = path.join(EXTENSION, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-explore-tui-")));
-const [bin, home, store, agent, profile] = ["bin", "home", "store", "agent", "optchat/profiles/hv"].map((d) => path.join(dir, d));
-for (const d of [bin, home, store, agent, profile]) mkdirSync(d, { recursive: true });
+const [bin, home, store, agent] = ["bin", "home", "store", "agent"].map((d) => path.join(dir, d));
+for (const d of [bin, home, store, agent]) mkdirSync(d, { recursive: true });
 // Every tmux call, hv-explore's own among them, goes to this check's server, whatever the host's tmux runs.
 const realTmux = execFileSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
 writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nexec "${realTmux}" -L "${path.basename(dir)}" "$@"\n`, { mode: 0o755 });
 
 let calls = 0;
-const anthropic = await standInAnthropic(() => {
+const anthropic = await standInAnthropic((request) => {
+	if (isSummary(request)) return { text: "a line of memory" };
 	calls++;
-	appendFileSync(path.join(profile, "usage.jsonl"), `${JSON.stringify({ date: new Date().toISOString(), role: "main", usage: { cost: { total: 0.004 } } })}\n`);
 	return { text: `finding ${calls}` };
 });
 standInModels(agent, anthropic.url);
 
-const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: store, OPTCHAT_HOME: path.join(dir, "optchat"), HV_PROFILE: "hv", PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1" };
+const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: store, HV_PROFILE: "hv", PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1" };
 const pi = [process.execPath, PI, "--no-extensions", "--no-builtin-tools", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session", "-e", path.join(EXTENSION, "src/live.ts"), "--model", "stand-in/claude-opus-5-5"];
 /** The TUI's start, as `hv` passes it: a detached session carrying the environment pi runs in. */
-const start = ["tmux", "new-session", "-d", "-s", "hypervisor", "-n", "hv", ...Object.entries(env).filter(([k]) => /^(PATH|HOME|HV_|OPTCHAT_|PI_)/.test(k)).flatMap(([k, v]) => ["-e", `${k}=${v}`]), ...pi];
+const start = ["tmux", "new-session", "-d", "-s", "hypervisor", "-n", "hv", ...Object.entries(env).filter(([k]) => /^(PATH|HOME|HV_|PI_)/.test(k)).flatMap(([k, v]) => ["-e", `${k}=${v}`]), ...pi];
 
 after(async () => {
 	try {

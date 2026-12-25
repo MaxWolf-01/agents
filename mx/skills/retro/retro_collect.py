@@ -652,8 +652,8 @@ def stamp(t: datetime) -> str:
 SEP, END = "\x1f", "\x1e"
 
 
-def git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
+def git(repo: Path, *args: str, given: str | None = None) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], input=given, capture_output=True, text=True, check=True).stdout
 
 
 def commits(repo: Path, since: datetime, *paths: str, until: datetime | None = None) -> list[dict]:

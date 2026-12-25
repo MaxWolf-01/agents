@@ -742,6 +742,7 @@ while data := os.read(0, 4096):
         then.write_text(json.dumps({"sessionId": CONTINUED, "status": "idle"}))
         status_code, answer = asked("hand-off")
         first = hub.pickup_line(str(handoff.resolve())).encode()
+        check("the line that picks a handoff up runs the hub's own mx", True, f"`{fakes.MX}/skills/handoff/pickup.py ".encode() in first)
         check("a click types /clear, then, once the registry names the new "
               "session, the line that picks up its handoff by its path, and nothing else", (200, CONTINUED, f"/u/{CONTINUED}", pasted(b"/clear", first)),
               (status_code, answer.get("unit"), answer.get("view"), got(pasted(b"/clear", first))))
@@ -1279,7 +1280,7 @@ while data := os.read(0, 4096):
     check("the hub tab is served at the root, and at a unit", (200, 200, True),
           (request("GET", "/")[0], request("GET", f"/u/{WORKER}")[0], b"trellis" in request("GET", "/")[1]))
     tokens_served = urllib.request.urlopen(f"{ORIGIN}/static/tokens.css", timeout=10)
-    check("the house tokens every hub page links are the mx plugin's own, as a stylesheet",
+    check("the house tokens every hub page links are the house style's own, as a stylesheet",
           (200, "text/css; charset=utf-8", (READER.parents[1] / "show/house-style/tokens.css").read_bytes()),
           (tokens_served.status, tokens_served.headers["Content-Type"], tokens_served.read()))
     settles("a unit is read at its address, as the module left it, once the tracker and git have answered the hub's first read",
@@ -1675,6 +1676,21 @@ while data := os.read(0, 4096):
     retapped = next(m for m in members(WORKER) if m["id"] == listed["id"])
     check("...while one it has minimized stays minimized, now the one minimized last", ("listed", True, True),
           (told["type"], retapped["closed"], retapped["closed_at"] > minimized["closed_at"]))
+    linked = page(HOME / "linked" / "prompts.ts", "export const a = 1")
+    filing = {"session": WORKER, "target": str(linked), "aside": True, "by": "turn"}
+    filed = request("POST", "/api/open", filing)[1]
+    told = next_told(events)
+    check("a file a turn's end files is served, minimized in its unit, and told to the hub tabs as listed",
+          ("listed", ("listed", filed["id"]), 200, [True]),
+          (filed["action"], (told["type"], told["id"]), request("GET", served(linked))[0],
+           [m["closed"] for m in members(WORKER) if m["id"] == filed["id"]]))
+    beside = page(HOME / "linked" / "beside.html")
+    to_a_script = lambda: request("GET", served(beside), headers={"Sec-Fetch-Dest": "empty"})[0]
+    tapped_beside = request("POST", "/api/open", {"unit": WORKER, "target": str(beside), "aside": True}, {"Origin": ORIGIN})[1]
+    check("...while a page beside it, tapped in the hub tab, joins the unit and is served no more widely", ("listed", 403),
+          (tapped_beside["action"], to_a_script()))
+    check("...until a turn's end files it too, which leaves it where it was", ("kept", tapped_beside["id"], 200),
+          (*(request("POST", "/api/open", {**filing, "target": str(beside)})[1][k] for k in ("action", "id")), to_a_script()))
     events.close()
     events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=10)
     events.readline()
@@ -1880,6 +1896,7 @@ while data := os.read(0, 4096):
     check("...and it is moved aside, not left for the next save to overwrite", (False, 1),
           ((hub.STATE / "units/damaged.json").exists(), len(list((hub.STATE / "units").glob("damaged.json.unreadable-*")))))
     check("a page an agent opened outside every agent directory is served after a restart", 200, request("GET", served(note))[0])
+    check("...and so is a file a turn's end filed", 200, request("GET", served(linked))[0])
     if UNREADABLE:
         check("the rail still lists the rest beside a state file it cannot read", True, any(u["unit"] == WORKER for u in request("GET", "/api/hub")[1]["units"]))
         check("...and a page opened into its unit is refused, not written over it", 500,
@@ -1980,23 +1997,20 @@ while data := os.read(0, 4096):
         os.killpg(pc_hub.pid, signal.SIGKILL)
         pc_hub.wait()
 
-    # --- a hub as its user service runs it: no tracker on PATH, the mx plugin's under HOME; and here no diffview beside it
+    # --- a hub as its user service runs it, beside a newer mx installed under HOME and on PATH, (fakes.newer_mx);
+    # and here no diffview beside it
 
     lone_bin = fakes.own_bin(SCRATCH / "lone", "container-hub", "container-hub.html", "container-hub-streams.js")
     service_home = SCRATCH / "service-home"
-    cache = service_home / ".claude/plugins/cache/market/mx"
-    for version, script in (("1.0.9", "#!/bin/sh\nexit 1\n"), ("1.0.10", f'#!/bin/sh\nexec {BIN / "tracker"} "$@"\n')):
-        (cache / version / "skills/tracker").mkdir(parents=True)
-        (cache / version / "skills/tracker/tracker.py").write_text(script)
-        (cache / version / "skills/tracker/tracker.py").chmod(0o755)
-    # a reader from before chat turns: no in_order, no Chat
-    (cache / "1.0.10/skills/session-page").mkdir(parents=True)
-    (cache / "1.0.10/skills/session-page/session_page.py").write_text("def read_session(directory, transcript):\n    pass\n")
+    newer = fakes.newer_mx(service_home)
+    page(service_home / ".claude/session-pages" / WORKER / "session.md", "# The importer\n")
+    page(service_home / ".claude/session-pages" / WORKER / "index.html")
+    page(service_home / ".claude/session-pages" / WORKER / "turns/01.md", "---\ndate: 2026-10-07\n---\n\n# Imported the CSV\n")
     service_port = free_port()
     service_hub = subprocess.Popen(
         [lone_bin / "container-hub", "--socket", str(SCRATCH / "service.sock"), "--port", str(service_port),
          "--state", str(SCRATCH / "service-state"), *HUB_FLAGS],
-        env={**ENV, "HOME": str(service_home), "PATH": ":".join(d for d in ENV["PATH"].split(":") if not (Path(d) / "tracker").exists())},
+        env={**ENV, "HOME": str(service_home), "PATH": f"{newer / 'bin'}:{ENV['PATH']}"},
         stdout=subprocess.DEVNULL, stderr=(SCRATCH / "service-hub.log").open("w"), start_new_session=True)
     try:
         deadline = time.monotonic() + 60
@@ -2009,10 +2023,10 @@ while data := os.read(0, 4096):
         check("the hub as its service runs it starts", None, service_hub.poll())
         service = lambda *args: request(*args, origin=f"http://127.0.0.1:{service_port}")
         service("POST", "/api/open", {"target": str(alpha / "agent/show/csv-import/index.html"), "session": WORKER})
-        check("with no tracker on PATH, the hub reads the tracker of the newest mx plugin", "map-columns",
-              service("GET", f"/api/u/{WORKER}")[1].get("tree"))
-        check("...and with a session page reader it cannot use, marks nothing and serves the rail all the same",
-              (200, None, ""), (lambda r: (r[0], r[1].get("needs_you"), r[1].get("status_line")))(service("GET", f"/api/u/{WORKER}")))
+        check("a newer mx installed changes nothing: the hub reads the tracker and the session's page by its own", ("map-columns", "Imported the CSV"),
+              (lambda u: (u.get("tree"), u.get("status_line")))(service("GET", f"/api/u/{WORKER}")[1]))
+        check("...and serves its own house tokens", (READER.parents[1] / "show/house-style/tokens.css").read_bytes(),
+              service("GET", "/static/tokens.css")[1])
         check("a hub with no diffview beside it says its pages cannot save", (200, {"saves": False, "url": f"http://127.0.0.1:{service_port}"}),
               service("GET", "/.health"))
     finally:

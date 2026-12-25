@@ -216,7 +216,7 @@ def test_the_hook_as_claude_code_runs_it_starts_the_file_on_a_prompt(directory: 
     """The script itself, in a process of its own with the event's JSON on stdin, as the plugin's
     hooks.json has Claude Code run it on each of the four events."""
     hook = {"session_id": SESSION, "hook_event_name": "UserPromptSubmit", "prompt": "fix the log"}
-    done = subprocess.run([sys.executable, Path(live_hook.__file__)], input=json.dumps(hook), capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, "-S", Path(live_hook.__file__)], input=json.dumps(hook), capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     assert begun(directory) == ("fix the log", [])
 

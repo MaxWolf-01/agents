@@ -642,6 +642,9 @@ try:
           "another's plans as they were", [week(claude, t0 - 20, 28, resets), others, ours], shown())
     w.statusline(ORCHESTRATOR, t0 + 99, seven_day=(29, resets), limits_at=t0 + 99)
     check("...and another's newer answer leaves its limits as they were", [week(claude, t0 + 99, 29, resets), others, ours], shown())
+    w.hub.PROFILES = page(w.home / "profiles.json", json.dumps({"default": "team", "profiles": {"team": {"dir": str(work), "shared": True}}}))
+    check("an account that is a declared profile's has its name, and whether its plan is shared with others",
+          [week(claude, t0 + 99, 29, resets), {**others, "name": "team", "shared": True}, ours], shown())
 
     # --- hub-shows-a-waiting-prompt: a session with a `job run --tty` job of its own running waits on the user
 
@@ -1016,14 +1019,7 @@ try:
 
     # --- hub-pages-take-one-palette: every page the hub writes takes the house palette from the one stylesheet it serves
 
-    plugins, home = fakes.RUN / "plugins", w.hub.HOME
-    for version in ("1.0.10", "1.0.9"):  # numbered as mx numbers its releases, which a string order puts backwards
-        (plugins / f".claude/plugins/cache/market/mx/{version}/skills/show/house-style").mkdir(parents=True)
-        (plugins / f".claude/plugins/cache/market/mx/{version}/skills/show/house-style/tokens.css").write_text(version)
-    os.environ["HOME"] = str(plugins)
-    check("the house tokens are the newest mx plugin's", "1.0.10", w.hub.mx_script("show/house-style/tokens.css").read_text())
-    os.environ["HOME"] = str(home)
-    palette = re.findall(r"--([\w-]+):\s*(?:light-dark|color-mix)", w.hub.mx_script("show/house-style/tokens.css").read_text())
+    palette = re.findall(r"--([\w-]+):\s*(?:light-dark|color-mix)", w.hub.TOKENS.read_text())
     house_tokens = re.compile(rf"--({'|'.join(palette)})\s*:")
     pages_written = {"the hub tab": w.hub.TAB.read_text(), "a markdown file": w.hub.markdown_page(Path("n.md"), b"# n").decode(),
                      "a stand-in": w.hub.stand_in_page(w.view(ASKER)).decode(), "a directory's listing": w.hub.listing(w.home).decode(),

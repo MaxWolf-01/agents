@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -30,85 +30,10 @@ import pytest
 import retro_collect
 import retro_run
 from history import InMemory
-from retro_checks import IDENTITY, SINCE, Transcript, git, ticket
+from retro_checks import FIRST, SINCE, SLOW_SUITE, Transcript, at, checked_out, git, last_logged, ticket
 from retro_decisions import WORKFLOW, Terms, dirname
 
-FIRST = datetime(2026, 10, 12, 2, tzinfo=UTC)
 WEEK, DAY = timedelta(weeks=1), timedelta(days=1)
-
-# What each stage writes, keyed by the stage its prompt's first line names. It records its
-# command line, one argument per line, the order the stages ran in, and what the run directory
-# held when it started.
-# The stage $STUB_FAILS_AT names exits 1 instead, writing nothing, as a model run that errored does.
-# Synthesis writes $STUB_REPORT under the report's title, $STUB_TAKE_UPS as its take-ups, and a line of its changes
-# for each open comment. With $STUB_HANG set it starts a child
-# and waits on it instead, recording both pids, and takes a second to end on TERM, as a model run
-# ending its work does; the child ends only by its own TERM. Run as `claude auto-mode config`, as
-# collect runs it, it prints a config.
-STUB = r"""#!/usr/bin/env bash
-[ "$1" = auto-mode ] && { echo '{"allow": []}'; exit 0; }
-prompt=$(cat)
-stage=$(head -1 <<< "$prompt" | sed 's/.*: //')
-printf '%s\n' "$@" > "$STUB_LOG/$stage.argv"
-env > "$STUB_LOG/$stage.env"
-echo "$stage" >> "$STUB_LOG/order"
-find . -path ./prompts -prune -o -type f -print | sort > "$STUB_LOG/$stage.seen"
-if [ -n "${STUB_HANG:-}" ]; then trap "sleep 1; exit 143" TERM; sleep 300 & echo "$$ $!" > "$STUB_LOG/$stage.pids.tmp" && mv "$STUB_LOG/$stage.pids.tmp" "$STUB_LOG/$stage.pids"; wait; fi
-[ "$stage" = "${STUB_FAILS_AT:-}" ] && { echo "API Error: overloaded"; exit 1; }
-case $stage in
-    "read fresh") mkdir -p notes && echo "notes" > notes/git.md && for b in $(jq -r '.[].name' batches.json); do echo notes > "notes/$b.md"; done ;;
-    "follow up") echo "follow-up" > follow-up.md ;;
-    "go deep") mkdir -p deep && for f in leading-words permissions; do echo "deep" > "deep/$f.md"; done ;;
-    "lens pass") mkdir -p lens-pass && for f in architecture bloat tests footguns escaped-defects; do echo "lens" > "lens-pass/$f.md"; done ;;
-    synthesize) printf '# Workflow retro: %s\n\n%s\n' "$(basename "$PWD")" "${STUB_REPORT:-}" > report.md && echo "- F1 sharpened: seen again $(basename "$PWD")" > changes.md && printf '%s\n' "${STUB_TAKE_UPS:-[]}" > take-ups.json && { grep -o '^- C[0-9]*' previous/comments.md 2>/dev/null | sed 's/$/ read as context/' >> changes.md; true; } ;;
-esac
-# the end of a turn, as claude reports it
-echo '{"type": "result", "subtype": "success"}'
-"""
-
-
-@pytest.fixture
-def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    log = tmp_path / "stub"
-    (log / "bin").mkdir(parents=True)
-    (log / "bin" / "claude").write_text(STUB)
-    (log / "bin" / "claude").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{log / 'bin'}:{os.environ['PATH']}")
-    for key, value in IDENTITY.items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.setenv("STUB_LOG", str(log))
-    monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
-    # the hypervisor a run tells of its take-ups: this records what it was told, and no real one is reached
-    (log / "bin" / "hv").write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$@" > "$STUB_LOG/hv.argv"\n')
-    (log / "bin" / "hv").chmod(0o755)
-    monkeypatch.setattr(retro_run, "HV", str(log / "bin" / "hv"))
-    return log
-
-
-def at(when: datetime) -> int:
-    return int(when.timestamp())
-
-
-def checked_out(repo: InMemory, where: Path) -> Path:
-    git(repo.write(where), "reset", "-q", "--hard")
-    return where
-
-
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    """The agents repo, holding the mx plugin, released before the period and in it, and its agent repo with
-    `retro/repos` and a staged ticket."""
-    code, agent = InMemory(), InMemory()
-    before = code.commit("mx v0.9.0", files={"mx/.claude-plugin/plugin.json": '{"version": "0.9.0"}'}, at=at(SINCE - DAY))
-    code.tips["refs/heads/main"] = code.commit("mx v1.0.0", before, files={"mx/.claude-plugin/plugin.json": '{"version": "1.0.0"}'}, at=at(SINCE + DAY))
-    repo = checked_out(code, tmp_path / "agents")
-    agent.tips["refs/heads/main"] = agent.commit("tracker", at=at(SINCE - DAY), files={
-        "retro/repos": f"# the repos\n{repo}\n", "tickets/a.md": ticket("proposed")})
-    checked_out(agent, repo / "agent")
-    (repo / "agent/tickets/a.md").write_text(ticket("proposed") + "\nedited by a session\n")
-    git(repo / "agent", "add", "tickets/a.md")
-    return repo
-
 
 def reported(agent: Path, state: str = "live", runs: int = 1) -> None:
     """Commits on top of `agent`'s branch: `runs` earlier runs' reports, the last ended at FIRST, then
@@ -130,20 +55,11 @@ def reported(agent: Path, state: str = "live", runs: int = 1) -> None:
         {"id": "C2", "entry": "F1", "at": "2026-10-11T09:00:00Z", "report": "2026-10-05", "text": "keep it"}]}))
 
 
-SLOW_SUITE = ("## Findings\n\n### F1 The suite is slow\n\n- **State**: {state}\n"
-              "- **History**: first seen 2026-10-05{history}\n")
-
-
 def took_up(*slugs: str, comment: str = "C1") -> str:
     """Synthesis's take-ups: one ticket per slug for max's comment on F1."""
     return json.dumps([dict(entry="F1", comment=comment, slug=slug, title="Run the suite in parallel", priority=2, size="S",
                             brief="The suite takes nine minutes.", criteria=["The suite runs in under two minutes"])
                        for slug in slugs])
-
-
-def last_logged(tmp_path: Path, repo: str = "agents") -> str:
-    """The message of the run log's last line, after its time and run."""
-    return (tmp_path / f"data/{repo}/runs.log").read_text().splitlines()[-1].split(" ", 2)[2]
 
 
 def ran(stub: Path) -> list[str]:
@@ -250,25 +166,6 @@ def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_n
     assert "answered C2" in (run / "previous/current.md").read_text(), "the report with max's verdict, not the last run's"
     assert (run / f"previous/{dirname(FIRST - WEEK)}.md").read_text().endswith("Run 2026-10-05\n")
     assert re.findall(r"^- (C\d)", (run / "previous/comments.md").read_text(), re.M) == ["C1"]
-
-
-@pytest.fixture
-def code(tmp_path: Path) -> Path:
-    """The dotfiles, whose tracker plans two repos beside them, quartz, which took a merge in the
-    period, and jarvis, which has an agent repo of its own, and leaves out one inside them, secrets; a session's edit of a ticket is staged."""
-    code, quartz, agent = InMemory(), InMemory("v4"), InMemory()
-    code.tips["refs/heads/main"] = code.commit("backup: retry once", files={".gitignore": "agent/\n", "backup.sh": "1"}, at=at(SINCE + DAY))
-    base = quartz.commit("quartz: dark mode", files={"quartz.config.ts": "1"}, at=at(SINCE + DAY))
-    quartz.tips["refs/heads/v4"] = quartz.commit("Merge branch 'dark'", base, quartz.commit("dark", base, at=at(SINCE + DAY)), at=at(SINCE + DAY))
-    agent.tips["refs/heads/main"] = agent.commit("plan quartz", at=at(SINCE + DAY), files={
-        "repos.toml": '[quartz]\npath = "../quartz"\nintegration = "v4"\n\n[jarvis]\npath = "../jarvis"\n\n[secrets]\npath = "secrets"\nretro = false\n',
-        "tickets/flaky-backup.md": ticket("proposed"), "tickets/theme-toggle.md": ticket("open", ("quartz",)),
-        "tickets/backup-timer.md": ticket("claimed"), "tickets/old.md": ticket("done"),
-        "show/theme-toggle/report.md": "status: proposed\n\nTHEME-TOGGLE-REPORT\n"})
-    (tmp_path / "jarvis/agent/.git").mkdir(parents=True)
-    checked_out(quartz, tmp_path / "quartz")
-    checked_out(agent, checked_out(code, tmp_path / ".dotfiles") / "agent")
-    return tmp_path / ".dotfiles"
 
 
 @pytest.mark.starts_process

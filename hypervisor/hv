@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Starts the hypervisor, pi's TUI with our pi-optchat fork and the hypervisor's extension, in the window `hv` of the tmux
+# Starts the hypervisor, pi's TUI with the hypervisor's extension, in the window `hv` of the tmux
 # session `hypervisor`, and takes you there. The session may hold other windows; only the window `hv` counts as the
-# hypervisor running, so a session left without it gets the window anew. Its memory is the OptChat profile $HV_PROFILE (default `hv`); each start
+# hypervisor running, so a session left without it gets the window anew. Its memory is the profile $HV_PROFILE (default `hv`); each start
 # is a new pi session on it, since the memory, not pi's transcript, carries the conversation.
 #
 # Everything lives under $HV_STORE (default ~/.local/share/hypervisor): the profiles in optchat/, pi's own settings and
-# sessions in optchat-pi/, and the extension's files, which extension/src/live.ts lists. The fork is the checkout
-# $OPTCHAT_FORK. pi signs in from the anthropic entry of optchat-pi/auth.json. While max's personal account has a
+# sessions in optchat-pi/, and the extension's files, which extension/src/live.ts lists.
+# pi signs in from the anthropic entry of optchat-pi/auth.json. While max's personal account has a
 # setup-token in his secrets, each start writes it there and keeps the file's other providers; while it has none, pi
 # keeps whatever the file holds.
 #
-# A profile that is not there yet starts with live/'s config. Every start links the profile's AGENTS.md to live/instructions.md.
+# A profile only pi-optchat has written is copied to `<profile>.before-memtree` beside it before the start.
 # `hv explore N [direction] [options]` runs explore steps in the TUI, starting it when it does not run (`hv explore --help`).
 # `hv tell [--ping] <message>` leaves the hypervisor a message; orchestrators run it to report back (`hv tell --help`). A ping
 # reaches it only while it runs, so `hv tell --ping` starts it, in its window, when it does not run, and takes nobody there.
@@ -23,36 +23,16 @@ here=$(dirname "$(readlink -f "$0")")
 extension=$here/extension
 store=${HV_STORE:-$HOME/.local/share/hypervisor}
 profile=${HV_PROFILE:-hv}
-fork=${OPTCHAT_FORK:-$HOME/repos/github/MaxWolf-01/pi-optchat-fork-summaries}
-profiles=$store/optchat/profiles
+memory=$store/optchat/profiles/$profile
 token_file=$HOME/.dotfiles/secrets/creds/env/claude-personal.env
 
+running() { tmux has-session -t =hypervisor:=hv 2>/dev/null; }
+
 detached=
-if [[ ${1:-} =~ ^(-h|--help)$ ]]; then
-	cat <<-'EOF'
-	hv: start the hypervisor (pi's TUI with the pi-optchat fork) in the tmux window `hv` of the session `hypervisor`,
-	or attach to it where it runs.
-
-	Usage:
-	  hv                                     start the hypervisor or attach to it
-	  hv explore N [direction] [options]     run N explore steps in the TUI, starting it when it does not run
-	  hv tell [--ping] <message>             leave the hypervisor a message; --ping starts it when it does not run
-	  hv fetch                               bring Jarvis's messages to the hypervisor into its inbox
-	  hv mail                                print what the hypervisor and Jarvis sent each other, as one timeline
-
-	Each subcommand takes --help.
-
-	Environment:
-	  HV_STORE      where everything lives (default ~/.local/share/hypervisor)
-	  HV_PROFILE    the OptChat profile that is the hypervisor's memory (default hv)
-	  OPTCHAT_FORK  the pi-optchat checkout (default ~/repos/github/MaxWolf-01/pi-optchat-fork-summaries)
-	EOF
-	exit 0
-fi
 if [[ ${1:-} == tell ]]; then
 	shift
 	HV_STORE=$store node "$extension/src/hv-tell.ts" "$@" || exit
-	if [[ ${1:-} != --ping ]] || tmux has-session -t =hypervisor:=hv 2>/dev/null; then exit 0; fi
+	if [[ ${1:-} != --ping ]] || running; then exit 0; fi
 	detached=1
 	set --
 fi
@@ -75,9 +55,8 @@ if [[ ${1:-} == explore && ${2:-} =~ ^(--found|--help|-h)$ ]]; then
 	HV_STORE=$store exec node "$extension/src/hv-explore.ts" "$2"
 fi
 
-[[ -d $extension/node_modules ]] || npm ci --prefix "$extension" --no-audit --no-fund
-[[ -f $fork/src/index.ts ]] || { echo "hv: no pi-optchat checkout at $fork; set OPTCHAT_FORK" >&2; exit 1; }
-export HV_STORE=$store OPTCHAT_HOME=$store/optchat PI_CODING_AGENT_DIR=$store/optchat-pi OPTCHAT_FORK=$fork HV_PROFILE=$profile
+[[ -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund
+export HV_STORE=$store PI_CODING_AGENT_DIR=$store/optchat-pi HV_PROFILE=$profile
 mkdir -p "$PI_CODING_AGENT_DIR"
 # The entry's shape is Jarvis's `make auth`'s. The token reaches node through the environment, never a command line.
 if [[ -f $token_file ]]; then
@@ -96,22 +75,20 @@ if [[ -f $token_file ]]; then
 	fi
 fi
 
-if [[ ! -d $profiles/$profile ]]; then
-	mkdir -p -m 700 "$profiles/$profile"
-	cp "$here/live/config.json" "$profiles/$profile/"
-	echo "hv: no profile $profile in $profiles yet; it starts empty, with live/'s config" >&2
+# memtree writes batch.json as it opens a memory, so a log without one is as pi-optchat left it.
+if [[ -d $memory/main && ! -e $memory/batch.json && ! -e $memory.before-memtree ]] && ! running; then
+	rm -rf "$memory.before-memtree.tmp"
+	cp -a "$memory" "$memory.before-memtree.tmp"
+	mv "$memory.before-memtree.tmp" "$memory.before-memtree"
+	echo "hv: copied the profile as pi-optchat left it to $memory.before-memtree" >&2
 fi
-# pi reads the profile's instructions on every request, so a link makes an edit to live/ apply on the next turn. In
-# the repo they are not named AGENTS.md: Claude Code would load one as the instructions of any session in this repo
-# that opens a file under live/.
-ln -sfn "$here/live/instructions.md" "$profiles/$profile/AGENTS.md"
 
-pi=(node "$fork/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+pi=(node "$extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
 	--model anthropic/claude-opus-5-6 --thinking medium
 	--no-extensions --no-builtin-tools --no-skills --no-context-files --no-prompt-templates
-	-e "$extension/src/live.ts" -e "$fork/src/index.ts" --optchat-profile "$profile")
+	-e "$extension/src/live.ts")
 
-env=(-e "HV_STORE=$HV_STORE" -e "OPTCHAT_HOME=$OPTCHAT_HOME" -e "PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR" -e "HV_PROFILE=$HV_PROFILE" -e PI_CACHE_RETENTION=long)
+env=(-e "HV_STORE=$HV_STORE" -e "PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR" -e "HV_PROFILE=$HV_PROFILE" -e PI_CACHE_RETENTION=long)
 
 if tmux has-session -t =hypervisor 2>/dev/null; then
 	start=(tmux new-window -d -t =hypervisor: -n hv -c "$HOME" "${env[@]}" "${pi[@]}")
@@ -124,7 +101,7 @@ if [[ ${1:-} == explore ]]; then
 	exec node "$extension/src/hv-explore.ts" "$@" -- "${start[@]}"
 fi
 
-if ! tmux has-session -t =hypervisor:=hv 2>/dev/null; then
+if ! running; then
 	"${start[@]}"
 fi
 [[ -z $detached ]] || exit 0

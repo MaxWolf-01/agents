@@ -44,6 +44,7 @@ import sys
 import textwrap
 import urllib.parse
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -59,15 +60,16 @@ from markdown_it.rules_inline import linkify as linkify_inline
 from markdown_it.token import Token
 
 sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "tracker"), str(Path(__file__).resolve().parents[2] / "adapters")]
-import tracker  # noqa: E402  finds the agent repo a session's directory is in, as `tracker root` does
+import tracker  # noqa: E402  where a project's tickets are, and what a slug is
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
-from base_harness import (  # noqa: E402  where the session's directory sits, whose it is, and its transcript's entries
-    account_of, home as account, homes, live_sessions, named_account, origin_session, print_mode, read_transcript, resume_command, session_id,
+from base_harness import (  # noqa: E402  whose the session's directory is, and its transcript's entries
+    account_of, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
     title as kept_title, transcript_of,
 )
 from transcripts import WRITES, flat  # noqa: E402
 from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
+from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
 from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
 PAGE = "index.html"  # the rendered page, in the session's own directory
@@ -88,27 +90,14 @@ PREVIOUS_READ: dict[str, tuple[tuple[int, ...], str]] = {}
 # is FAT's tick, the coarsest a local filesystem keeps; a network filesystem whose server's clock
 # runs behind this host's by more can still hand back a stale read.
 SETTLED = 2_000_000_000  # ns
-# In a session's directory, where the session forks a session pulled from another host: the
-# container hub writes it as it forks, a JSON object naming that session's `host` and `session` id
-# and the `page` of the copy this host keeps of it, a path, with when and where the copy was pulled
-# and the fork made, which the page does not show.
-FORKED_FROM = "forked-from.json"
 BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)  # libyaml's, where PyYAML was built with it: 8 times faster, the same data
-# In a session's directory, the agent repo its records are committed into, as a path, written once
-# as the directory is made. Its parent is the repo root a record's paths are from.
-AGENT_REPO = "agent-repo"
 # In a session's directory, the earlier sessions on its subject, as earlier.py found them after its first turn: an object
 # whose `sessions` are `EarlierNote`s, the most relevant first; empty while that look runs and where it found none.
 EARLIER = "earlier.json"
-PAGES = "session-pages"  # where a session's directory sits, under `base_harness.home`
 # In a session's directory, the account `base_harness.named_account` gave as the Stop hook last rendered
 # the page, so that a render from another session (a handoff's pickup) names it too. Without it, the account
 # is the one whose directory the session's sits under (`account_name`).
 ACCOUNT = "account"
-SESSIONS = Path("agent/sessions")  # where the SessionEnd hook commits its records, from the repo root
-# Where in a session's directory its own work's artefacts go (the artefact table in base-harness/AGENTS.md's workflow block). A record's path under it
-# is from that directory, which the SessionEnd hook copies `show/` into the agent repo beside.
-ARTEFACTS = "show"
 
 QUESTIONS = "open-questions"  # the id of the block at the top: the questions waiting on the user
 # The timeline beside the turns, which lists every artefact of the session under its turn, and the
@@ -127,9 +116,6 @@ FACES = (
     ("IBM Plex Mono", "normal", "400", "ibm-plex-mono-latin-400-normal.woff2"),
     ("IBM Plex Mono", "normal", "500", "ibm-plex-mono-latin-500-normal.woff2"),
 )
-
-
-NOTES = "notes"  # in a session's directory, the agent's notes for each turn, which the narrator writes its record from
 
 CLI = """Make the directory this session's records go in, where it is not there yet, and print it:
 `session-pages/<session-id>` under the directory of the account the session runs on, or, for a base
@@ -239,19 +225,6 @@ def where_next(directory: Path) -> str:
     return f"next notes: {directory / NOTES / name} · next record: {directory / 'turns' / name} · {len(written)} written · {described}"
 
 
-def session_directory(cwd: Path, session: str) -> Path | None:
-    """Where the session's records and page live, whether or not they exist yet, the same wherever
-    the session works once they do. None where they do not and `cwd` is in no project with an agent
-    repo."""
-    directory = pages_directory(account(), session)
-    return directory if directory.is_dir() or agent_repo_at(cwd) else None
-
-
-def pages_directory(account: Path, session: str) -> Path:
-    """Where a session whose `base_harness.home` is `account` keeps its records and page."""
-    return account / PAGES / session
-
-
 def note_account(directory: Path) -> None:
     """Record in the session's directory the account this process says the session runs on, or
     that it says none, since a session resumed on its profile's own login no longer runs on the
@@ -299,24 +272,6 @@ def carry_earlier_records(cwd: Path, session: str) -> None:
     (directory / AGENT_REPO).write_text(f"{agent}\n")
 
 
-def agent_repo_at(cwd: Path) -> Path | None:
-    """The agent repo of the project `cwd` is in, found the way `tracker root` finds the tracker, so
-    every worktree of the project names the same one. None outside a project with an agent repo."""
-    try:
-        return tracker.tracker_root(cwd).parent
-    except tracker.Refused:
-        return None
-
-
-def agent_repo_of(directory: Path) -> Path | None:
-    """The agent repo a session's directory commits into: the one its `agent-repo` names, or the one
-    it sits in, under `sessions/`. None for a directory with neither."""
-    try:
-        return Path((directory / AGENT_REPO).read_text().strip())
-    except FileNotFoundError:
-        return directory.parent.parent if directory.parent.name == SESSIONS.name else None
-
-
 def render_session(directory: Path, transcript: Path, now: datetime | None = None) -> str:
     """The session page for `directory`: its title, the questions waiting on
     the user (`open_questions`), then the turns newest first.
@@ -327,12 +282,15 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
     return page(read_session(directory, transcript), now or datetime.now())
 
 
-def write_page(session: "Session", now: datetime) -> None:
+def write_page(session: "Session", now: datetime, before: Callable[[str], object] = lambda rendered: None) -> None:
     """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
-    directory, the page last, so a page the hub reloads as it is written finds the log rendered with it."""
+    directory, the page last, so a page the hub reloads as it is written finds the log rendered with it, and whatever
+    `before` did with the rendered page."""
+    rendered = page(session, now)
+    before(rendered)
     keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
     (session.directory / LOG).write_text(log_script(session))
-    (session.directory / PAGE).write_text(page(session, now))
+    (session.directory / PAGE).write_text(rendered)
 
 
 def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
@@ -512,16 +470,6 @@ def registered_names() -> dict[str, str]:
     one updated last names it."""
     named = sorted((s.updated, s.name, s.id) for s in live_sessions() if s.name)
     return {session: name for _, name, session in named}
-
-
-def left_alone() -> str:
-    """Why nobody reads this session's page, where nobody does: a dispatched worker or a print-mode
-    session. Empty for a session someone is sitting at."""
-    if os.environ.get("DISPATCH_WORKLOG"):
-        return "dispatched worker"
-    if print_mode():
-        return "print-mode session"
-    return ""
 
 
 def written_this_turn(session: "Session") -> "Turn | None":
@@ -942,7 +890,7 @@ def check_references(path: Path) -> None:
 def check_written(session: "Session", written: set[Path], turn: "Turn | None") -> None:
     """The checks a record gets as it is written, on the records `written` names by resolved path:
     each turn record points at the page by linking it, and the turn's own record is in the current
-    forms, puts to the user only ticket questions held open, and links only files that exist."""
+    forms, puts to the user only ticket questions held open, and links only files that exist and hold no secret."""
     for path in sorted(written):
         if path.parent == session.directory.resolve() / "turns":
             check_references(path)
@@ -950,6 +898,21 @@ def check_written(session: "Session", written: set[Path], turn: "Turn | None") -
         check_current_forms(turn.path)
         check_ticket_questions(session.root, turn)
         check_links(session.root, session.directory, turn)
+        check_secrets(session, turn)
+
+
+def check_secrets(session: "Session", turn: "Turn") -> None:
+    """No link of the turn's record, or of its notes where `turn` is read from them, opens a file that holds a secret,
+    which the Stop hook keeps from the container hub."""
+    text = turn.path.read_text()
+    front = FRONTMATTER.match(text)  # the user's own words, which the page links nothing in
+    bare = [*(link.path for link in turn.links), *(q.blind for q in turn.questions if isinstance(q, Question) and q.blind)]
+    with rendering(session):
+        linked = linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in bare))
+    for file in filter(holds_secret, linked):
+        n = next((n for n, line in enumerate(text.split("\n"), start=1) if file.name in line), None)
+        raise RecordError(turn.path, n, f"{file} holds a secret by its place, so the container hub is not given it and a link to it "
+                                        "opens nothing there. Name it in plain text, with no link and no backticks")
 
 
 def check_links(root: Path, directory: Path, turn: "Turn") -> None:
@@ -1703,10 +1666,17 @@ def ruling(c: TicketQuestion) -> Outcome:
 
 def page(session: Session, now: datetime) -> str:
     """The session page, with every path a record writes resolved from the session's repo root."""
+    with rendering(session):
+        return assemble(view(session), now)
+
+
+@contextmanager
+def rendering(session: Session) -> Iterator[None]:
+    """What a record's markdown is rendered against: the session's repo root and directory, and what its tags name."""
     root, names, directory = ROOT.set(session.root), NAMES.set(qualified.cites(session.root / AGENT)), DIRECTORY.set(session.directory)
     own = OWN.set(own_previews(session))
     try:
-        return assemble(view(session), now)
+        yield
     finally:
         OWN.reset(own)
         ROOT.reset(root)
@@ -2536,12 +2506,14 @@ def what_you_sent(r: Row) -> str:
     if not messages:
         return ""
     count = f'<span{tip(f"{len(messages)} messages")}>{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
-    return f'<span class="sent">{count}{weight("".join(messages))}</span>'
+    whose = "your message" if len(messages) == 1 else "your messages"
+    return f'<span class="sent">{count}{weight("".join(messages), whose=whose)}</span>'
 
 
-def weight(text: str, cls: str = "size") -> str:
-    """A text's size in bytes, its tokens on hover."""
-    return f'<span class="{cls}"{tip(f"{len(text.encode()):,} bytes, {about_tokens(text)}")}>{size(len(text.encode()))}</span>'
+def weight(text: str, cls: str = "size", whose: str = "") -> str:
+    """A text's size in bytes, its tokens on hover, after `whose` text it is where the place does not say."""
+    detail = f"{whose}: " * bool(whose) + f"{len(text.encode()):,} bytes, {about_tokens(text)}"
+    return f'<span class="{cls}"{tip(detail)}>{size(len(text.encode()))}</span>'
 
 
 def spent(s: Spent | None) -> str:
@@ -2909,6 +2881,24 @@ def local_file(path: str, root: Path, directory: Path | None = None) -> Path:
         return local
     directory = directory or DIRECTORY.get()
     return (directory if directory is not None and local.parts[:1] == (ARTEFACTS,) else root) / local
+
+
+def linked_files(rendered: str) -> list[Path]:
+    """Every file on this machine that HTML rendered here links, once each, in its order; a directory is none."""
+    urls = (html.unescape(url) for url in re.findall(r'<a [^>]*?href="(file:[^"]*)"', rendered))
+    paths = dict.fromkeys(Path(urllib.parse.unquote(urllib.parse.urlsplit(url).path)) for url in urls)
+    return [path for path in paths if os.path.isfile(path)]
+
+
+SECRET_PLACES = ("~/.ssh", "~/.dotfiles/secrets")
+ENV_FILE = re.compile(r"\.env(\.(?!(example|sample|template)$).+)?")  # `.env.example` and its like hold placeholders
+
+
+def holds_secret(file: Path) -> bool:
+    """Whether a file holds a secret by its place, or is a symlink to one that does."""
+    places = [Path(place).expanduser() for place in SECRET_PLACES]
+    return any(ENV_FILE.fullmatch(path.name) or any(path.is_relative_to(place) for place in (*places, *(p.resolve() for p in places)))
+               for path in (Path(os.path.normpath(file)), file.resolve()))
 
 
 def file_part(path: str) -> str:

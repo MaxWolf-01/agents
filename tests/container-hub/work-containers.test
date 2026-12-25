@@ -199,10 +199,6 @@ LC_ALL=C exec awk -v root="$root" '
 """
 
 
-READERS: dict = {}
-"""The mx plugin modules every hub here reads by, loaded once for all of them: no world changes the plugin."""
-
-
 class Hub:
     """The hub's module, loaded anew in this process on a state directory, at the time its clock reads: what the hub
     decides, with no server. What a restart keeps is what is on disk, so a hub loaded anew on the same state is
@@ -211,7 +207,7 @@ class Hub:
     def __init__(self, state: Path, clock: fakes.Clock):
         self.module, self.state, self.clock = fakes.load(clock, state), state, clock
         self.module.URL = ORIGINS[0]
-        self.module.READERS = READERS
+        self.module.TRACKER = SCRATCH / "bin" / "tracker"
 
     def restarted(self) -> "Hub":
         return Hub(self.state, self.clock)
@@ -685,10 +681,8 @@ def main(only: list[str]) -> None:
     tracker.write_text(TRACKER)
     tracker.chmod(0o755)
     moved = fakes.scrubbed(HOME)
-    moved["PATH"] = f"{tracker.parent}:{moved['PATH']}"
     os.environ.clear()
     os.environ.update(moved)
-    fakes.with_reader(HOME)  # without the reader, turn records change no view
 
     def run(check) -> None:
         with contextlib.redirect_stderr(io.StringIO()):  # what the hub prints on the way, as its log would hold it
