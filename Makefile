@@ -3,6 +3,7 @@ AGY_PLUGIN := mx/.antigravity-plugin/plugin.json
 BUN := $(CURDIR)/node_modules/.bin/bun
 MARKETPLACE := .claude-plugin/marketplace.json
 HOOKS := mx/hooks/hooks.json
+EXTENSION := hypervisor/extension
 AGY_HOOKS := mx/hooks.json
 # Each release puts its section on top, as tools/changelog_section.py writes it. A session moved to a newer mx reads the sections it
 # skipped (mx/hooks/plugin_updates.py).
@@ -99,7 +100,6 @@ PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist worksteal
 TESTS = mx/ tests/ $(EXTENSION_FULL_PATH) $(BUN_FULL_PATH)
 NAMED = $(if $(filter command line,$(origin TESTS)),$(strip $(TESTS)))
 
-EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
 # What bun runs: the CLI library's, a real zsh asked for completions and a second repo that installs this one, and those of

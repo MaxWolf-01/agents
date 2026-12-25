@@ -135,7 +135,8 @@ class Pi {
   async holdsBack(job: string, inTheWay: string | undefined) {
     writeFileSync(path.join(this.work, "end"), "");
     await this.until("the job's end", () => this.ended(job), 10_000);
-    await sleep(4000); // an absence: session-message starts in well under a second
+    await this.until("a message waiting on the pane", () => tmux("display-message", "-p", "-t", this.pane, "#{pane_pipe}").trim() === "1", 20_000);
+    await sleep(1000); // an absence: what is typed without a wait is typed at once
     expect(this.editor()).toBe(inTheWay);
     expect(this.told()).toBeUndefined();
   }
