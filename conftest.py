@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+import browsing
+
 STARTED: list[str] = []
 """Each process this one started, with the lines of the repo that led to it. An audit hook fills it, so a process that
 ends within the test is in it too. One that a started process or a multiprocessing pool starts is not. One started
@@ -218,6 +220,8 @@ def ours() -> dict[int, str]:
     while True:
         tree, marked, unsettled = processes()
         found = under(tree, [os.getpid(), *marked])
+        for pid in under(tree, [process.pid for process in browsing.SERVED.values()]):
+            found.pop(pid, None)  # it serves every later test, and ends what a script left there itself
         found.pop(os.getpid(), None)
         if (found == last and not unsettled) or time.monotonic() > deadline:
             return found

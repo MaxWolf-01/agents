@@ -1,7 +1,7 @@
 """Collects each `*.test` file under tests/ as one full-path check, and one with scenarios as a check for each of them.
 A file is a script of its own, bash or Python, that also runs directly; check.sh and check.py hold what they share.
 A scenario is a function under `@scenario`, takes no state from another, and is run by its name, with - for _, as the
-file's argument.
+file's argument. Where the file drives a browser through Playwright, its scenarios share the one browsing holds.
 
 It exits 0 when every check passed, and 77 to skip, after a line `skip: <why>`; one that skips some of its cases prints
 `skip <what>: <why>` for each and passes, and each becomes a warning.
@@ -19,6 +19,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+import browsing
 
 SKIPPED = 77
 SECONDS = 1800
@@ -41,8 +43,8 @@ class ScriptFile(pytest.File):
         text = self.path.read_text()
         outside = any(line.startswith("# runs outside the namespace: ") for line in text.split("\n", 5)[:5])
         for scenario in [name.replace("_", "-") for name in SCENARIO.findall(text)] or [None]:
-            item = Script.from_parent(self, name=scenario or self.path.stem, scenario=scenario,
-                                      dependencies="\n# /// script" in text, outside=outside)
+            item = Script.from_parent(self, name=scenario or self.path.stem, scenario=scenario, outside=outside,
+                                      dependencies="\n# /// script" in text, browses=scenario is not None and "\"playwright\"" in text)
             item.add_marker("full_path")
             if outside:
                 item.add_marker("user_systemd")
@@ -50,17 +52,17 @@ class ScriptFile(pytest.File):
 
 
 class Script(pytest.Item):
-    def __init__(self, *, scenario: str | None, dependencies: bool, outside: bool, **kwargs) -> None:
+    def __init__(self, *, scenario: str | None, dependencies: bool, outside: bool, browses: bool, **kwargs) -> None:
         super().__init__(**kwargs)
         self.command = [str(self.path), *([scenario] if scenario else [])]
-        self.dependencies, self.outside = dependencies, outside
+        self.dependencies, self.outside, self.browses = dependencies, outside, browses
 
     def runtest(self) -> None:
-        if self.dependencies:  # before the clock starts, so a cold cache does not read as a hang
+        if self.dependencies and not self.browses:  # before the clock starts, so a cold cache does not read as a hang
             subprocess.run(["uv", "sync", "--quiet", "--script", str(self.path)], check=True)
         scratch = tempfile.mkdtemp(prefix="t.", dir="/tmp")
         try:
-            ran = subprocess.run(
+            ran = self.browsed(scratch) if self.browses else subprocess.run(
                 [*([] if self.outside else CONTAINED), "env", f"TMPDIR={scratch}", "timeout", "-k", str(KILL_AFTER), str(SECONDS), *self.command],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         finally:
@@ -77,6 +79,14 @@ class Script(pytest.Item):
         if ran.returncode:
             wrong = [line.removeprefix("FAIL ") for line in lines if line.startswith("FAIL ")]
             pytest.fail("; ".join(wrong) or f"exited {ran.returncode}: {lines[-1] if lines else 'no output'}", pytrace=False)
+
+    def browsed(self, scratch: str) -> subprocess.CompletedProcess[str]:
+        try:
+            ran = browsing.run(self.command, env=os.environ | {"TMPDIR": scratch, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null"},
+                               timeout=SECONDS, within=[] if self.outside else CONTAINED)
+        except subprocess.TimeoutExpired as late:
+            ran = subprocess.CompletedProcess(self.command, 124, late.stdout, late.stderr)
+        return subprocess.CompletedProcess(self.command, ran.returncode, ran.stdout + ran.stderr)
 
     def reportinfo(self) -> tuple[Path, int, str]:
         return self.path, 0, self.name

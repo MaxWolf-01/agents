@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+import browsing
 import check_layout
 from check_layout import band_lines, faults
 from struktogramm import fragment, main, page
@@ -314,9 +315,7 @@ def test_a_browser_that_takes_no_picture_fails_the_preview_saying_why(tmp_path: 
 
 def faults_of(html: Path, scheme: str = "light", width: int = 680) -> list[str]:
     """The checker's FAIL lines on a page, run as a caller runs it, with Playwright installed."""
-    done = subprocess.run(["uv", "run", "--quiet", "--with", "playwright", "python", str(HERE / "check_layout.py"),
-                           str(html), "--scheme", scheme, "--width", str(width)],
-                          capture_output=True, text=True, timeout=180)
+    done = browsing.run([HERE / "check_layout.py", html, "--scheme", scheme, "--width", str(width)])
     assert done.returncode in (0, 1), done.stderr
     return [line.removeprefix("FAIL ") for line in done.stdout.splitlines() if line.startswith("FAIL ")]
 

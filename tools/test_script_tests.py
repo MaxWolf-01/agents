@@ -37,7 +37,7 @@ def run(at: Path, files: dict[str, str]) -> str:
         script.write_text(f"#!/usr/bin/env bash\n{body}\n")
         script.chmod(0o755)
     done = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-rA", "--rootdir", at, "tests"],
-                          cwd=at, env={**os.environ, "COLUMNS": "200"}, capture_output=True, text=True, timeout=120)
+                          cwd=at, env={**os.environ, "COLUMNS": "200", "PYTHONPATH": str(ROOT / "tools")}, capture_output=True, text=True, timeout=120)
     return done.stdout
 
 

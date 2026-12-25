@@ -62,6 +62,7 @@ from pathlib import Path
 
 import pytest
 
+import browsing
 from board import PAGE, Failing, render, restamp
 from briefing import Briefing, cache_path
 from demo_tracker import Demo
@@ -101,11 +102,7 @@ def lint(pages: list[str], width: int) -> list[dict]:
     A page it could not measure comes back as its own finding rather than as a clean run."""
     # 60s: the suite runs a browser per core, and under that load the board has taken past 20s to
     # load with nothing wrong with it.
-    done = subprocess.run(
-        ["uv", "run", str(RENDER_LINT), *pages, "--width", str(width), "--json", "--cache", str(default_root()),
-         "--patience", "60"],
-        capture_output=True, text=True,
-    )
+    done = browsing.run([RENDER_LINT, *pages, "--width", str(width), "--json", "--cache", default_root(), "--patience", "60"])
     # A run that never got as far as findings is its own failure, said here rather than left to a
     # decode error further down: the tool crashing, a browser going with it, or uv failing to start
     # it all arrive as an exit code with nothing on stdout.
@@ -227,10 +224,7 @@ def cut_off(offline: bool, tmp_path: Path) -> dict[str, str]:
 
 
 def probe(page: Path, width: int, env: dict[str, str]) -> dict:
-    done = subprocess.run(
-        ["uv", "run", str(HERE / "board_probe_marks.py"), str(page), str(width), ",".join(MARKS), f"{OPENED},{FOLDED}"],
-        capture_output=True, text=True, env=env,
-    )
+    done = browsing.run([HERE / "board_probe_marks.py", page, str(width), ",".join(MARKS), f"{OPENED},{FOLDED}"], env=env)
     assert done.returncode == 0, f"probe: {done.stderr.strip()[-2000:]}"
     return json.loads(done.stdout)
 
@@ -327,10 +321,7 @@ def test_every_mark_shows_its_words_on_hover_inside_the_viewport(transcribed: De
 
 
 def graph_probe(page: Path, env: dict[str, str]) -> dict:
-    done = subprocess.run(
-        ["uv", "run", str(HERE / "board_probe_graph.py"), str(page)],
-        capture_output=True, text=True, env=env,
-    )
+    done = browsing.run([HERE / "board_probe_graph.py", page], env=env)
     assert done.returncode == 0, f"graph probe: {done.stderr.strip()[-3000:]}"
     return json.loads(done.stdout)
 
@@ -458,10 +449,7 @@ def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine
             pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)
-    done = subprocess.run(
-        ["uv", "run", str(HERE / "board_probe_tampered.py"), str(out), "/pele.global.js", str(tmp_path / "changed")],
-        capture_output=True, text=True,
-    )
+    done = browsing.run([HERE / "board_probe_tampered.py", out, "/pele.global.js", tmp_path / "changed"])
     assert done.returncode == 0, f"probe: {done.stderr.strip()[-3000:]}"
     seen = json.loads(done.stdout)
     if not seen["cdn"]:
@@ -488,10 +476,7 @@ def test_an_open_tab_says_the_board_is_stale_while_the_watchers_passes_fail(tran
     restamp(out, Failing(since, "second.md:2: `flavour` is no ticket field\nsecond.md:3: and a second line"))
     stale = Path(f"{out}.stamp.js").read_text()
     Path(f"{out}.stamp.js").write_text(drawn)
-    done = subprocess.run(
-        ["uv", "run", str(HERE / "board_probe_stale.py"), str(out), stale],
-        capture_output=True, text=True, timeout=180,
-    )
+    done = browsing.run([HERE / "board_probe_stale.py", out, stale])
     assert done.returncode == 0, f"probe: {done.stderr.strip()[-3000:]}"
     seen = json.loads(done.stdout)
     assert not seen["before"]
