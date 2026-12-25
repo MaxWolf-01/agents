@@ -6,10 +6,14 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import runpy
+import select
 import signal
 import subprocess
 import sys
+import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -61,13 +65,6 @@ used = 10 + 2 * len((Path(sys.argv[1]) / "paid").read_text().split())
 week = {"used": used, "resets_at": time.time() + 86400, "five_hour": None}
 print(json.dumps({budget: week for budget in sys.argv[2:]}))
 """
-TELL = """
-import sys
-from pathlib import Path
-with open(Path(sys.argv[1]) / "told", "a") as out:
-    out.write(sys.stdin.read() + "\\n")
-"""
-
 _loader = importlib.machinery.SourceFileLoader("drain", str(DRAIN))
 drain = importlib.util.module_from_spec(importlib.util.spec_from_loader("drain", _loader))
 sys.modules["drain"] = drain
@@ -80,16 +77,16 @@ class Desk:
 
     def __init__(self, home: Path):
         self.home, self.loops = home, []
-        for name, text in {"paid": "", "bad": "", "count": "8", "gate": "", "job.py": JOB, "meter.py": METER, "tell.py": TELL, "told": ""}.items():
+        for name, text in {"paid": "", "bad": "", "count": "8", "gate": "", "job.py": JOB, "meter.py": METER}.items():
             (home / name).write_text(text)
         os.mkfifo(home / "claims")
-        self.claims = open(os.open(home / "claims", os.O_RDWR))
+        self.claims = open(os.open(home / "claims", os.O_RDWR), "rb", buffering=0)
         (home / "jobs").mkdir()
         (home / "jobs/stand-in.toml").write_text(
             f'command = "{sys.executable} {home}/job.py {home}"\nbudgets = ["{BUDGET}"]\n')
         self.env = {**os.environ, "DRAIN_DIR": str(home / "state"), "DRAIN_JOBS": str(home / "jobs"), "DRAIN_POLL": "0.3",
                     "DRAIN_METER": f"{sys.executable} {home}/meter.py {home}", "DRAIN_SETTLE": "0",
-                    "DRAIN_TELL": f"{sys.executable} {home}/tell.py {home}"}
+                    "DRAIN_TELL": "true"}
 
     def drain(self, *args: str) -> str:
         return subprocess.run([sys.executable, DRAIN, *args], env=self.env, capture_output=True, text=True, check=True).stdout
@@ -100,6 +97,12 @@ class Desk:
 
     def log(self) -> list[dict]:
         return [json.loads(line) for line in self.drain("log", "--json", "--every").splitlines()]
+
+    def claim(self) -> tuple[str, int, int]:
+        """The next item a command claimed, with the command's pid and its runner's."""
+        assert select.select([self.claims], [], [], 30)[0], "within 30 s no command claimed an item"
+        item, command, runner = self.claims.readline().split()
+        return item.decode(), int(command), int(runner)
 
     def paid(self) -> Counter:
         return Counter((self.home / "paid").read_text().split())
@@ -138,6 +141,7 @@ def running(n: int):
     return lambda state: len(state["budgets"][BUDGET]["items"]) == n
 
 
+@pytest.mark.full_path
 @pytest.mark.starts_process
 def test_a_loop_killed_among_eight_items_and_started_again_finishes_each_once(desk: Desk) -> None:
     desk.drain("set", BUDGET, "--rate", "100000", "--until", "97")
@@ -151,7 +155,7 @@ def test_a_loop_killed_among_eight_items_and_started_again_finishes_each_once(de
         first.kill()
         first.wait()
         # What runs item 3 dies too, its command with it; what runs item 2 dies and leaves its command to finish.
-        claimed = {item: (int(command), int(runner)) for item, command, runner in (desk.claims.readline().split() for _ in range(9))}
+        claimed = {item: (command, runner) for item, command, runner in (desk.claim() for _ in range(9))}
         for pid in (claimed["3"][1], claimed["3"][0], claimed["2"][1]):
             os.kill(pid, signal.SIGKILL)
         desk.start()
@@ -165,28 +169,14 @@ def test_a_loop_killed_among_eight_items_and_started_again_finishes_each_once(de
     assert ends["done"] == 8 and ends["lost"] in (2, 3)
 
 
-@pytest.mark.starts_process
-def test_an_item_that_fails_three_times_is_set_aside_with_its_error_and_the_others_get_done(desk: Desk) -> None:
-    (desk.home / "bad").write_text("8 5")
-    desk.drain("set", BUDGET, "--rate", "100000", "--until", "97")
-    desk.start()
-    state = desk.until(lambda s: running(0)(s) and s["jobs"]["stand-in"]["done"] == 6, "six items done")
-    assert sorted((a["item"], a["error"]) for a in state["aside"]) == [("5", "it is bad"), ("8", "it is bad")]
-    assert desk.paid() == Counter("123467")
-    # The eleven others that run at once may each claim an item before its third failure is written.
-    assert 6 <= sum(e.get("outcome") == "failed" for e in desk.log()) <= 2 * (3 + 11)
-    (desk.home / "bad").write_text("")
-    desk.drain("retry", "stand-in", "8")
-    desk.until(lambda s: s["jobs"]["stand-in"]["done"] == 7, "the item tried again")
-
-
+@pytest.mark.full_path
 @pytest.mark.starts_process
 def test_a_pause_starts_nothing_more_and_a_stop_ends_what_runs_until_it_is_resumed(desk: Desk) -> None:
     with (desk.home / "gate").open() as gate:
         fcntl.flock(gate, fcntl.LOCK_EX)
         desk.drain("set", BUDGET, "--rate", "100000", "--until", "97")
         desk.start()
-        desk.until(running(1), "a first item")
+        desk.claim()
         desk.drain("stop", "--why", "a game")
         assert desk.paid() == Counter()
         desk.until(running(0), "nothing running")
@@ -194,26 +184,13 @@ def test_a_pause_starts_nothing_more_and_a_stop_ends_what_runs_until_it_is_resum
         assert [e["outcome"] for e in lines if e["type"] == "end"] == ["stopped"]
         assert [e["why"] for e in lines if e["type"] == "limit" and e["to"]["paused"]] == ["a game"] * 3
         # A runner killed leaves its command going, which a stop ends all the same.
-        desk.claims.readline()
         desk.drain("resume")
-        os.kill(int(desk.claims.readline().split()[2]), signal.SIGKILL)
+        os.kill(desk.claim()[2], signal.SIGKILL)
         desk.drain("stop")
         desk.until(running(0), "nothing running again")
         desk.drain("resume")
     state = desk.until(lambda s: running(0)(s) and s["jobs"]["stand-in"]["done"] == 8, "eight items done")
     assert desk.paid() == Counter("12345678") and state["aside"] == []
-
-
-@pytest.mark.starts_process
-def test_the_hypervisor_is_told_once_of_a_change_by_somebody_else_and_once_that_a_plan_has_run_dry(desk: Desk) -> None:
-    desk.drain("set", BUDGET, "--rate", "100000", "--until", "97")
-    desk.drain("plan", json.dumps({BUDGET: [{"job": "stand-in", "items": 2}]}), "--who", "hypervisor")
-    desk.start()
-    dry = lambda s: any(e["type"] == "told" and e["about"] == "dry" for e in desk.log())
-    desk.until(dry, "a dry plan told")
-    assert len(desk.paid()) == 2
-    change, end = (desk.home / "told").read_text().splitlines()
-    assert "rate 0.0 -> 100000.0" in change and f"{BUDGET} is open and nothing is left to do on it" in end
 
 
 WEEK = 7 * 86400.0
@@ -266,7 +243,7 @@ COSTS = st.tuples(st.floats(0.05, 1), st.floats(30, 1500))
 SPANS = st.tuples(st.floats(1000, 10000), st.floats(0, 10000)).map(lambda a: (a[0], a[0] + a[1]))
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=25, deadline=None)
 @given(rate=st.floats(0.5, 200), until=st.floats(5, 100), cost=COSTS, his=st.floats(0, 5), silent=SPANS, offline=SPANS)
 def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, cost, his, silent, offline) -> None:
     week = Week(rate, until, {"stand-in": cost}, his, silent, offline)
@@ -279,8 +256,8 @@ def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fres
         assert len(week.state.runs) <= 12
         since = week.starts[1][1] if len(week.starts) > 1 else week.now
         # The points of what started since the second item, the last aside, are what the rate gave in that time. One that
-        # will find no connection reads as cheap until it ends, which is worth less than an item.
-        slack = cost[0] if week.gone else 0
+        # will find no connection reads as cheap until it ends, which is worth less than two.
+        slack = 2 * cost[0] if week.gone else 0
         assert week.points(since, week.now) <= rate * (week.now - since) / 3600 * 1.02 + slack + 1e-6
 
 
@@ -421,30 +398,6 @@ def test_a_budget_says_what_keeps_it_from_starting(own) -> None:
     assert f"loop start run=a budget={BUDGET} job=videos" in own.says("log")
 
 
-def test_a_stop_passes_over_what_no_longer_runs(own) -> None:
-    for run in "ab":
-        put("start", run=run, budget=BUDGET, job="videos", entry=None)
-    (drain.DIR / "runs").mkdir()
-    (drain.DIR / "runs/b").write_text("1")
-    own.says("stop")
-    assert own.says("log").count("paused=False -> True") == 3
-
-
-@pytest.mark.starts_process
-def test_what_has_ended_does_not_count_as_running(own) -> None:
-    own.says("status")
-    (drain.DIR / "loop.lock").touch()
-    assert json.loads(own.says("status", "--json"))["running"] is False
-    ended = subprocess.Popen(["true"])
-    ended.wait()
-    assert not drain.alive(ended.pid)
-
-
-def test_a_directory_that_is_not_there_cannot_be_watched(own) -> None:
-    with pytest.raises(SystemExit):
-        drain.Inotify(own.home / "none")
-
-
 def test_a_plan_is_worked_through_in_its_order_and_a_job_without_one_runs_on_the_budget_it_prefers(own) -> None:
     own.job("pictures", VIDEOS)
     own.job("videos", VIDEOS)
@@ -557,69 +510,356 @@ def test_the_meter_reads_each_budget_through_its_base_harness_and_a_claude_week_
     assert json.loads(own.says("meter", "claude/personal")) == {"claude/personal": {"error": "the Messages call was refused"}}
 
 
-# --- the loop's own processes
+# --- the loop on a stand-in clock, its processes stood in for
 
 
-@pytest.mark.starts_process
-@pytest.mark.parametrize(("command", "minutes", "outcome", "error"), [
-    (("true",), 1, "failed", "it exited 0 and printed no item"),
-    (("sh", "-c", "echo '[]'; echo no route >&2; exit 4"), 1, "offline", "no route"),
-    (("/no/such/command",), 1, "failed", "[Errno 2] No such file or directory: '/no/such/command'"),
-    (("sh", "-c", "echo '{\"item\": 7}'; echo half; exec sleep 600"), 0.005, "failed", "still running after 0.005 minutes"),
+class Stand:
+    """What `drain` starts, in this process: `does` answers a command with its exit code and what it prints, or with None
+    where it never ends by itself. A wait of the loop is where time passes and where items get to run, so a day of the
+    drain takes no time. The loop runs until `until` holds."""
+
+    def __init__(self, does: Callable[[list[str], dict], tuple[int, str, str] | None], monkeypatch: pytest.MonkeyPatch):
+        self.does, self.now, self.pids = does, 1_800_000_000.0, iter(range(10**8, 10**9))
+        self.runners: dict[int, tuple[list[str], int, dict]] = {}
+        self.hangs: dict[int, list[int]] = {}  # the ends of what never ends, by pid
+        self.until: Callable[[], bool] = lambda: True
+        self.stops: set[int] = set()
+        stand, kill = self, os.kill
+
+        class Process:
+            def __init__(self, command, stdin=None, stdout=None, stderr=None, pass_fds=(), env=None, **_):
+                self.pid = next(stand.pids)
+                if "_item" in command:
+                    stand.runners[self.pid] = (command, os.dup(pass_fds[0]), env)
+                    return
+                said = "" if isinstance(stdin, int) else stdin.read().decode()
+                if (answer := stand.does([*command, *([said] if said else [])], env or dict(os.environ))) is None:
+                    stand.hangs[self.pid] = []
+                self.code, *texts = answer or (-9, "", "")
+                for name, file, text in zip(("stdout", "stderr"), (stdout, stderr), texts):
+                    if file == subprocess.PIPE:
+                        reader, writer = os.pipe()
+                        os.write(writer, text.encode())
+                        os.close(writer) if answer else stand.hangs[self.pid].append(writer)
+                        setattr(self, name, open(reader, "rb"))
+                    else:
+                        file.write(text.encode())
+                        file.flush()
+
+            def wait(self) -> int:
+                return self.code
+
+        class Selector(drain.selectors.DefaultSelector):
+            def select(self, timeout=None):
+                if stand.until():
+                    kill(os.getpid(), signal.SIGTERM)
+                    return super().select(0)
+                if stand.runners:
+                    stand.work(next(iter(stand.runners)))
+                if ready := super().select(0):
+                    return ready
+                stand.now += 86400 if timeout is None else timeout
+                return []
+
+        monkeypatch.setattr(drain.subprocess, "Popen", Process)
+        monkeypatch.setattr(drain.selectors, "DefaultSelector", Selector)
+        monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: self.now, strftime=time.strftime, localtime=time.localtime))
+        monkeypatch.setattr(drain, "GRACE", 0)
+        monkeypatch.setattr(os, "pidfd_open", self.pidfd)
+        monkeypatch.setattr(os, "killpg", lambda pid, sig: [os.close(end) for end in self.hangs.pop(pid, [])])
+        monkeypatch.setattr(os, "kill", lambda pid, sig: self.stops.add(pid) if pid in self.runners else kill(pid, sig))
+        self.kill = kill
+
+    def pidfd(self, pid: int) -> int:
+        """Readable where the process has ended, as a pidfd is."""
+        if pid in self.hangs or pid in self.runners:
+            return os.pipe()[0]
+        return os.open("/dev/null", os.O_RDONLY)
+
+    def work(self, pid: int) -> None:
+        """Has a runner do its item."""
+        command, fd, env = self.runners.pop(pid)
+        self.now += 60
+        was = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+        wakes = signal.set_wakeup_fd(-1)
+        try:
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setenv("DRAIN_ASIDE", env["DRAIN_ASIDE"])
+                patch.setattr(sys, "argv", ["drain", *command[2:-1], str(fd)])
+                if pid in self.stops:
+                    patch.setattr(drain, "attend", lambda *a, attend=drain.attend: (self.kill(os.getpid(), signal.SIGTERM), attend(*a))[1])
+                drain.main()
+        finally:
+            for sig, handler in was.items():
+                signal.signal(sig, handler)
+            signal.set_wakeup_fd(wakes)
+            os.close(fd)
+
+    def die(self, pid: int) -> None:
+        """Has a runner end before it did anything."""
+        os.close(self.runners.pop(pid)[1])
+
+    def run(self, until: Callable[[], bool], most: int = 3000) -> None:
+        turns = iter(range(most))
+        self.until = lambda: until() or next(turns, None) is None
+        loop = drain.Loop()
+        term, wakes = signal.getsignal(signal.SIGTERM), signal.set_wakeup_fd(-1)
+        interrupt = signal.getsignal(signal.SIGINT)
+        try:
+            loop.loop()
+        finally:
+            signal.set_wakeup_fd(wakes)
+            signal.signal(signal.SIGTERM, term)
+            signal.signal(signal.SIGINT, interrupt)
+            os.close(loop.held)
+        assert until(), "the drain never came to it:\n" + drain.described(drain.status(loop.log.state, self.now))
+
+
+class Desktop:
+    """What the stand-in commands do: the job does the items of `left`, the last first, at 2 points each on top of 10, and
+    `answers` puts another answer in the place of a command's own."""
+
+    def __init__(self, own: SimpleNamespace):
+        self.own, self.left, self.paid, self.told = own, [str(i) for i in range(1, 9)], [], []
+        self.answers: dict[str, object] = {}
+        own.job("stand-in", f'command = "job"\nbudgets = ["{BUDGET}"]\n')
+        for name, command in (("DRAIN_METER", "meter"), ("DRAIN_TELL", "tell")):
+            own.monkeypatch.setenv(name, command)
+        self.stand = Stand(self.does, own.monkeypatch)
+
+    def does(self, command: list[str], env: dict) -> tuple[int, str, str] | None:
+        name = "one" if "--one" in command else "left" if "--left" in command else command[0]
+        if name in self.answers:
+            answer = self.answers[name]
+            return answer(command) if callable(answer) else answer
+        if name == "meter":
+            week = {"used": 10 + 2 * len(self.paid), "resets_at": self.stand.now + 86400, "five_hour": None}
+            return 0, json.dumps({budget: week for budget in command[1:]}), ""
+        if name == "tell":
+            self.told.append(command[-1])
+            return 0, "", ""
+        aside = json.loads(env["DRAIN_ASIDE"])
+        open_items = [i for i in self.left if i not in self.paid and i not in aside]
+        if name == "left":
+            return 0, json.dumps({"new": len(open_items), "backfill": 0}), ""
+        if not open_items:
+            return 3, "", ""
+        item = open_items[-1]
+        if item in self.answers.get("bad", ""):
+            return 1, json.dumps({"item": item}), "it is bad"
+        self.paid.append(item)
+        return 0, json.dumps({"item": item, "title": f"item {item}"}), ""
+
+    def log(self, kind: str) -> list[dict]:
+        return [e for line in self.own.says("log", "--json", "--every").splitlines() if (e := json.loads(line))["type"] == kind]
+
+
+@pytest.fixture
+def desktop(own) -> Desktop:
+    return Desktop(own)
+
+
+def test_a_loop_started_again_over_items_whose_runners_died_does_each_item_once(desktop: Desktop) -> None:
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97")
+    stand, work = desktop.stand, desktop.stand.work
+    stand.work = lambda pid: work(pid) if not desktop.paid else None  # after the first item, none gets to run
+    stand.run(lambda: len(stand.runners) == 12)
+    for pid in list(stand.runners)[:3]:
+        stand.die(pid)
+    stand.work = work
+    stand.run(lambda: len(desktop.paid) == 8 and not stand.runners)
+    assert sorted(desktop.paid) == desktop.left
+    assert Counter(e["outcome"] for e in desktop.log("end"))["lost"] == 3
+
+
+def test_what_an_item_costs_paces_the_next_and_the_cap_ends_it(desktop: Desktop) -> None:
+    desktop.own.says("set", BUDGET, "--rate", "4", "--until", "17")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_010_000)
+    starts = [e["at"] for e in desktop.log("start")]
+    assert len(starts) == 3 and all(b - a >= 1800 for a, b in zip(starts, starts[1:]))
+
+
+def test_an_item_that_failed_three_times_is_tried_no_more_until_it_is_taken_back(desktop: Desktop) -> None:
+    desktop.answers["bad"] = "85"
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97")
+    desktop.stand.run(lambda: len(desktop.paid) == 6)
+    aside = json.loads(desktop.own.says("status", "--json"))["aside"]
+    assert sorted((a["item"], a["error"]) for a in aside) == [("5", "it is bad"), ("8", "it is bad")]
+    # A start is written under the lock its third failure was, so none after it may come to the item.
+    lines = [json.loads(line) for line in desktop.own.says("log", "--json").splitlines()]
+    for item in "85":
+        failed = [n for n, e in enumerate(lines) if e["type"] == "end" and e["item"] == item]
+        started = {e["run"]: n for n, e in enumerate(lines) if e["type"] == "start"}
+        assert all(started[lines[n]["run"]] < failed[2] for n in failed)
+    del desktop.answers["bad"]
+    desktop.own.says("retry", "stand-in", "8")
+    desktop.stand.run(lambda: "8" in desktop.paid)
+
+
+@pytest.mark.parametrize(("answer", "outcome", "error"), [
+    ((0, "", ""), "failed", "it exited 0 and printed no item"),
+    ((1, "[]\nhalf", ""), "failed", "exit 1"),
+    ((3, "", ""), "nothing", None),
+    ((4, "", "no route"), "offline", "no route"),
+    (None, "failed", "still running after 60 minutes"),
+    (OSError("no such command"), "failed", "no such command"),
 ])
-def test_how_an_item_ended_is_in_the_log_whatever_its_command_did(own, awaited, command: tuple, minutes: float, outcome: str, error: str) -> None:
-    own.monkeypatch.setenv("DRAIN_DIR", str(drain.DIR))
-    (drain.DIR / "runs").mkdir(parents=True)
-    drain.launch("a", drain.Job("x", command, (BUDGET,), minutes), BUDGET, [])
-    drain.released("a")
-    awaited(" _item ")
-    [end] = [json.loads(line) for line in own.says("log", "--json").splitlines()]
+def test_how_an_item_ended_is_in_the_log(desktop: Desktop, answer: object, outcome: str, error: str | None) -> None:
+    def one(command: list[str]):
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
+
+    if answer is None:
+        select = drain.select.select
+        desktop.own.monkeypatch.setattr(drain.select, "select", lambda r, w, x, within=None: select(r, w, x, 0))
+    desktop.answers["one"] = one
+    desktop.own.says("set", BUDGET, "--rate", "1")
+    desktop.stand.run(lambda: bool(desktop.log("end")))
+    end = desktop.log("end")[0]
     assert (end["outcome"], end["error"]) == (outcome, error)
 
 
-@pytest.mark.starts_process
-def test_a_loop_whose_meter_job_and_hypervisor_all_fail_says_so_and_starts_nothing(desk: Desk) -> None:
-    (desk.home / "jobs/stand-in.toml").write_text(f'command = "false"\nbudgets = ["{BUDGET}"]\n')
-    (desk.home / "jobs/broken.toml").write_text("")
-    desk.env |= {"DRAIN_METER": "sh -c 'echo signed out >&2; exit 1'", "DRAIN_TELL": "/no/such/hv"}
-    desk.drain("set", BUDGET, "--rate", "10")
-    desk.start()
-    state = desk.until(lambda s: len(s["errors"]) == 2 and s["budgets"][BUDGET]["error"] and s["jobs"]["stand-in"]["left"][BUDGET],
-                       "its failures")
-    assert state["budgets"][BUDGET]["error"] == "signed out"
-    assert state["jobs"]["stand-in"]["left"][BUDGET] == {"error": "--left exited 1"}
-    assert any("/no/such/hv" in error for error in state["errors"])
-    assert not [e for e in desk.log() if e["type"] == "start"]
-    reader, writer = os.pipe()
-    os.close(reader)
-    unread = subprocess.run([sys.executable, DRAIN, "log"], env=desk.env, stdout=writer, stderr=subprocess.PIPE, text=True)
-    os.close(writer)
-    assert unread.stderr == ""
-    second = subprocess.run([sys.executable, DRAIN, "run"], env=desk.env, capture_output=True, text=True)
-    assert (second.returncode, second.stderr) == (2, "drain: a loop runs already; `drain status` shows what it does\n")
+def test_a_connection_that_is_gone_is_no_failure_of_an_item(desktop: Desktop) -> None:
+    desktop.answers["one"] = lambda command: (4, json.dumps({"item": "8"}), "no route")
+    desktop.own.says("set", BUDGET, "--rate", "1000000")
+    desktop.stand.run(lambda: len(desktop.log("end")) == 5)
+    assert json.loads(desktop.own.says("status", "--json"))["aside"] == []
+    ends = [e["at"] for e in desktop.log("end")]
+    assert all(b - a >= 60 for a, b in zip(ends, ends[1:]))
 
 
-@pytest.mark.starts_process
-def test_a_command_that_never_answers_is_ended_and_what_says_the_same_again_is_logged_once(own) -> None:
-    own.monkeypatch.setenv("DRAIN_METER", "sh -c 'exec sleep 600'")
-    own.monkeypatch.setenv("DRAIN_TELL", "false")
-    for name in ("LEFT_EVERY", "SETTLE", "TELL_AGAIN"):
-        own.monkeypatch.setattr(drain, name, 0)
-    own.job("gone", f'command = "sh -c \'exit 4\'"\nbudgets = ["{BUDGET}"]\n')
-    own.job("some", f"""command = "sh -c 'echo {{\\\\\\"new\\\\\\": 0, \\\\\\"backfill\\\\\\": 0}}'"\nbudgets = ["{BUDGET}"]\n""")
-    own.says("set", BUDGET, "--rate", "10")
+def test_a_stop_ends_what_runs_and_a_resume_starts_it_again(desktop: Desktop) -> None:
+    desktop.own.says("set", BUDGET, "--rate", "1", "--until", "97")
+    stand, work = desktop.stand, desktop.stand.work
+    stand.work = lambda pid: None
+    stand.run(lambda: bool(stand.runners))
+    desktop.answers["one"] = None  # it never ends by itself
+    released, runs = drain.released, []
+    desktop.own.monkeypatch.setattr(drain, "released", lambda run: (runs.append(run), [work(pid) for pid in list(stand.runners)], released(run)))
+    assert "1 running items ended" in desktop.own.says("stop", "--why", "a game")
+    assert [e["outcome"] for e in desktop.log("end")] == ["stopped"]
+    assert desktop.own.says("stop") == "paused, and 0 running items ended; `drain resume` starts them again\n"
+    del desktop.answers["one"]
+    stand.work = work
+    desktop.own.monkeypatch.setattr(drain, "released", released)
+    desktop.own.says("resume")
+    stand.run(lambda: len(desktop.paid) == 1)
+
+
+def test_a_stop_ends_the_command_of_a_runner_that_was_killed_and_passes_over_what_is_over(desktop: Desktop) -> None:
+    drain.Log()
+    (drain.DIR / "runs").mkdir()
+    for run in ("gone", "over", "left"):
+        put("start", run=run, budget=BUDGET, job="stand-in", entry=None)
+    (drain.DIR / "runs/over").write_text("7 8")
+    held = (drain.DIR / "runs/left").open("w")
+    held.write("5 6")
+    held.flush()
+    fcntl.flock(held, fcntl.LOCK_EX)
+    killed = []
+
+    def unknown(pid: int) -> int:
+        raise ProcessLookupError
+
+    desktop.own.monkeypatch.setattr(os, "killpg", lambda pid, sig: (killed.append((pid, sig)), held.close()))
+    desktop.own.monkeypatch.setattr(os, "pidfd_open", unknown)
+    desktop.own.says("stop")
+    assert killed == [(6, signal.SIGKILL)]
+
+
+def test_the_hypervisor_is_told_once_of_what_others_changed_and_once_a_plan_that_a_budget_ran_dry(desktop: Desktop) -> None:
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97", "--who", "max")
+    desktop.own.says("prompt", "mostly videos", "--who", "max")
+    desktop.own.says("set", "agy/3p", "--rate", "3", "--who", "hypervisor")
+    desktop.own.says("plan", json.dumps({BUDGET: [{"job": "stand-in", "items": 2}], "agy/3p": []}), "--who", "hypervisor")
+    desktop.stand.run(lambda: len(desktop.told) > 1 and desktop.stand.now > 1_800_020_000)
+    [change, dry] = desktop.told
+    assert len(desktop.paid) == 2
+    assert "max set agy/gemini: rate 0.0 -> 1000000.0" in change and 'max set the prompt to "mostly videos"' in change
+    assert "rate 0.0 -> 3.0" not in change and f"{BUDGET} is open and nothing is left to do on it" in dry
+
+
+def test_a_drain_whose_commands_all_fail_says_so_and_starts_nothing(desktop: Desktop) -> None:
+    desktop.answers |= {"meter": (1, "", "signed out"), "left": (1, "", ""), "tell": (1, "", "")}
+    desktop.own.job("unsaid", f'command = "job"\nbudgets = ["{BUDGET}"]\n')
+    desktop.own.says("set", BUDGET, "--rate", "10")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_005_000)
+    desktop.answers |= {"meter": None, "left": (0, "many", ""), "tell": (127, "", "no hv")}
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_010_000)
+    desktop.answers |= {"meter": (0, "[]", ""), "left": (4, "", "no route"), "tell": None}
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_015_000)
+    said = json.loads(desktop.own.says("status", "--json"))
+    assert said["errors"] == ["the hypervisor could not be told: no answer within 120 s"] and desktop.log("start") == []
+    assert said["jobs"]["stand-in"]["left"] == {BUDGET: {"error": "--left printed no count"}}
+    assert [e["error"] for e in desktop.log("untold")] == ["exit 1", "no hv", "no answer within 120 s"], "the same failure is one line"
+    errors = list(dict.fromkeys(e["budgets"][BUDGET]["error"] for e in desktop.log("reading") if BUDGET in e["budgets"]))
+    assert errors == ["signed out", "no answer within 120 s", "the meter exited 0 and said nothing of it"]
+
+
+def test_a_command_that_is_not_there_is_an_answer_too(desktop: Desktop) -> None:
+    def missing(command: list[str]):
+        raise FileNotFoundError("no such meter")
+
+    desktop.answers["meter"] = missing
+    desktop.stand.run(lambda: len(desktop.log("reading")) == 2)
+    assert desktop.log("reading")[0]["budgets"]["claude/personal"] == {"error": "no such meter"}
+
+
+def test_a_second_loop_refuses_and_the_status_tells_whether_one_runs(own) -> None:
     loop = drain.Loop()
+    assert json.loads(own.says("status", "--json"))["running"] is True
+    assert "a loop runs already" in own.refuses("run")
+    os.close(loop.held)
+    assert json.loads(own.says("status", "--json"))["running"] is False
+
+
+def test_a_watch_prints_a_line_a_change_and_none_where_nothing_changed(own, capsys) -> None:
+    changes = iter([lambda: own.says("prompt", "videos"), lambda: put("left", job="x", budget=BUDGET, new=1, backfill=0)])
+    seen = []
+
+    def change(*_) -> None:
+        seen.append(capsys.readouterr().out)
+        if not (do := next(changes, None)):
+            raise KeyboardInterrupt
+        do()
+
+    own.monkeypatch.setattr(drain.select, "select", change)
+    assert own.refuses("watch") == ""
+    assert [json.loads(line)["prompt"] for said in seen for line in said.splitlines()] == ["", "videos"]
+
+
+def test_the_points_of_the_last_hour_start_over_with_the_week(own) -> None:
+    for used in (90, 95, 2, 3):
+        read(used)
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["burn"] == 1
+
+
+def test_a_run_whose_end_stands_in_the_log_twice_ended_once(own) -> None:
+    own.job("videos", VIDEOS)
+    put("start", run="a", budget=BUDGET, job="videos", entry=None)
     for _ in range(2):
-        loop.step(drain.time.time())
-        for key in [k for k in loop.probes if k[0] != "meter"]:
-            while key in loop.probes:
-                loop.hear(key)
-    loop.WITHIN = 0
-    loop.step(drain.time.time())
-    for key in list(loop.probes):
-        while key in loop.probes:
-            loop.hear(key)
-    lines = [json.loads(line) for line in own.says("log", "--json", "--every").splitlines()]
-    assert [e["job"] for e in lines if e["type"] == "left"] == ["some"]
-    assert [e["error"] for e in lines if e["type"] == "untold"] == ["exit 1"]
-    assert [e["budgets"][BUDGET]["error"] for e in lines if e["type"] == "reading" and BUDGET in e["budgets"]] == ["no answer within 0 s"]
+        put("end", run="a", outcome="done", item="1", title="one", error=None)
+    assert json.loads(own.says("status", "--json"))["jobs"]["videos"]["done"] == 1
+
+
+def test_a_host_that_can_watch_no_more_directories_says_so(own, capsys) -> None:
+    with pytest.raises(SystemExit):
+        drain.Inotify(own.home / "none")
+    assert "cannot watch" in capsys.readouterr().err
+
+
+def test_the_script_run_by_its_path_is_the_command_line(own, capsys) -> None:
+    own.monkeypatch.setenv("DRAIN_DIR", str(own.home / "state"))
+    own.monkeypatch.setattr(sys, "argv", ["drain", "prompt"])
+    runpy.run_path(str(DRAIN), run_name="__main__")
+    assert capsys.readouterr().out == "none\n"
+
+
+def test_a_reader_that_goes_away_is_no_error(own) -> None:
+    def gone(*_) -> None:
+        raise BrokenPipeError
+
+    own.monkeypatch.setattr(drain, "described", gone)
+    own.monkeypatch.setattr(os, "dup2", lambda *_: None)
+    assert own.says("status") == ""

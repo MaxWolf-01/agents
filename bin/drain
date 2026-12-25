@@ -147,7 +147,7 @@ class State:
     # seconds it ran. And by (budget, job), how long its last items took.
     shown: dict = field(default_factory=lambda: {b: deque(maxlen=200) for b in BUDGETS})
     lasted: dict = field(default_factory=dict)
-    fitted: dict = field(default_factory=dict)  # points_a_second of `shown`, by budget, until its next reading
+    costs: dict = field(default_factory=dict)  # what `cost` answered since a run last ended or a reading came
     left: dict = field(default_factory=dict)  # by (budget, job): its last count, None where not known
     made: dict = field(default_factory=dict)  # items done since the plan was written, by (budget, entry)
     done: dict = field(default_factory=dict)  # by job
@@ -185,7 +185,10 @@ class State:
     def on_end(self, e: dict) -> None:
         if not (run := self.runs.pop(e["run"], None)):
             return
-        run.ended, run.outcome = e["at"], e["outcome"]
+        run.ended, run.outcome, self.costs = e["at"], e["outcome"], {}
+        if e["outcome"] not in ("done", "failed"):  # it was cut short, so its time says nothing of what a whole item costs
+            for _, ran in self.shown[run.budget]:
+                ran.pop(run.run, None)
         key, item = (run.budget, run.job), e.get("item")
         if e["outcome"] == "nothing":
             self.left[key] = {"new": 0, "backfill": 0}
@@ -240,6 +243,7 @@ class State:
 
     def on_reading(self, e: dict) -> None:
         at = e["read_at"]
+        self.costs = {}
         for budget, reading in e["budgets"].items():
             if "error" in reading:
                 self.unread[budget] = reading["error"]
@@ -258,32 +262,31 @@ class State:
 
     def attribute(self, budget: str, before: dict, used: float, at: float) -> None:
         """Keeps what ran since the reading before and what the week rose by. What max used meanwhile counts as theirs."""
-        self.fitted.pop(budget, None)
         ended = [r for r in self.ended if r.budget == budget and r.ended <= at]
-        ran = {r.run: (r.job, max(min(r.ended or at, at) - max(r.since, before["at"]), 0)) for r in [*ended, *self.on(budget)]}
+        whole = [r for r in ended if r.outcome in ("done", "failed")]
+        ran = {r.run: (r.job, max(min(r.ended or at, at) - max(r.since, before["at"]), 0)) for r in [*whole, *self.on(budget)]}
         if ran:
             self.shown[budget].append((max(used - before["used"], 0), ran))
-        for run in ended:
-            if run.outcome in ("done", "failed"):
-                self.lasted.setdefault((budget, run.job), deque(maxlen=30)).append(run.ended - run.since)
-            else:  # it was cut short, so its time says nothing of what a whole item costs
-                for _, ran in self.shown[budget]:
-                    ran.pop(run.run, None)
+        for run in whole:
+            self.lasted.setdefault((budget, run.job), deque(maxlen=30)).append(run.ended - run.since)
         self.ended = [r for r in self.ended if r not in ended]
 
-    def cost(self, budget: str, job: str) -> float | None:
-        """The points the meter has shown an item of the job to cost, None before a whole one is in its readings."""
-        seconds = sum(s for _, ran in self.shown[budget] for j, s in ran.values() if j == job)
+    def cost(self, budget: str, job: str, sure: bool = False) -> float | None:
+        """The points the meter has shown an item of the job to cost, None before a whole one is in its readings. What
+        still runs counts as working; with `sure` it may be waiting on a connection that is gone, and what the week rose
+        by is put to the items that have ended."""
+        shown = [(rose, {run: r for run, r in ran.items() if not (sure and run in self.runs)}) for rose, ran in self.shown[budget]]
+        seconds = sum(s for _, ran in shown for j, s in ran.values() if j == job)
         if not (lasted := self.lasted.get((budget, job))) or not seconds:
             return None
         mean = max(sum(lasted) / len(lasted), 1e-3)
-        if budget not in self.fitted:
-            self.fitted[budget] = points_a_second(self.shown[budget])
-        return self.fitted[budget][job] * mean + UNSEEN[budget] / max(seconds / mean, 1)
+        return points_a_second(shown)[job] * mean + UNSEEN[budget] / max(seconds / mean, 1)
 
-    def expected(self, budget: str, job: str) -> float:
-        cost = self.cost(budget, job)
-        return GUESS if cost is None else cost
+    def expected(self, budget: str, job: str, sure: bool = False) -> float:
+        if (budget, job, sure) not in self.costs:
+            cost = self.cost(budget, job, sure)
+            self.costs[budget, job, sure] = GUESS if cost is None else cost
+        return self.costs[budget, job, sure]
 
     def set_aside(self, job: str) -> list[str]:
         return [item for name, item in self.aside if name == job and item is not None]
@@ -313,9 +316,8 @@ def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
     found = dict.fromkeys(side, sum(rose for rose, _ in rows) / total if total else 0.0)
     for _ in range(100 if len(found) > 1 else 1):
         for job in found:
-            if square[job, job]:
-                rest = sum(square.get((job, other), 0) * found[other] for other in found if other != job)
-                found[job] = max((side[job] - rest) / square[job, job], 0)
+            rest = sum(square.get((job, other), 0) * found[other] for other in found if other != job)
+            found[job] = max((side[job] - rest) / (square[job, job] or 1), 0)
     return found
 
 
@@ -408,8 +410,8 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
     if state.cost(budget, start.job) is None and any(r.job == start.job for r in [*running, *state.ended] if r.budget == budget):
         return Wait(f"the first item of {start.job} shows what one costs")
     # What ran since the reading may not be in it yet, so all of it counts as still to come.
-    coming = sum(state.expected(budget, r.job) for r in [*running, *(r for r in state.ended if r.budget == budget)])
-    if reading["used"] + coming + state.expected(budget, start.job) > limits.until:
+    coming = sum(state.expected(budget, r.job, sure=True) for r in [*running, *(r for r in state.ended if r.budget == budget)])
+    if reading["used"] + coming + state.expected(budget, start.job, sure=True) > limits.until:
         return Wait(f"at its cap: {reading['used']:.1f} points are used and {coming:.1f} are running, of {limits.until:g}")
     last = max([*running, *([state.paced[budget]] if budget in state.paced else [])], key=lambda r: r.since, default=None)
     if last and (due := last.since + state.expected(budget, last.job) / limits.rate * 3600) > now:
@@ -748,12 +750,10 @@ class Loop:
 
             def answer(code, out, error, asked, budgets=budgets) -> None:
                 try:
-                    read = json.loads(out) if code == 0 else None
-                    read = {b: read[b] for b in budgets if b in read}
-                except (ValueError, TypeError):
-                    read = None
-                if read is None:
-                    read = {b: {"error": (error or f"the meter exited {code}")[-500:]} for b in budgets}
+                    said = json.loads(out) if code == 0 else {}
+                    read = {b: said[b] for b in budgets}
+                except (ValueError, TypeError, KeyError):
+                    read = {b: {"error": (error or f"the meter exited {code} and said nothing of it")[-500:]} for b in budgets}
                 with self.log as log:
                     expire(log, time.time())
                     log.append("reading", "loop", read_at=asked, budgets=read)
