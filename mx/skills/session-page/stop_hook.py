@@ -17,7 +17,7 @@ a print-mode session (`base_harness.print_mode`).
 A render that ends the session's first turn starts the look for earlier sessions on its subject (earlier.py), a
 process of its own that the turn does not wait for.
 
-A render opens no artefact: the page lists what the turn linked among its tasks, and the user opens
+A render opens no artefact: the page lists what the turn linked under it, and the user opens
 each from there. The page itself opens in the browser, through `xdg-open`, only where no container
 hub answers, and only on the render that writes it first, since a repeat would be another tab: the
 hub finds a session's page on disk and reloads it once it is written anew. The open is a line of the

@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, fields
 from datetime import datetime
@@ -36,20 +37,21 @@ class Image:
 
 @dataclass(frozen=True)
 class Step:
-    """One thing a turn did on the way to what it delivered: a tool call with its result, or a
-    thinking block that kept its text. Claude Code stores thinking redacted, so few blocks do."""
+    """One thing a turn did on the way to what it delivered: a tool call with its result, a text the agent
+    wrote, or a thinking block that kept its text. Claude Code stores thinking redacted, so few blocks do."""
 
     at: datetime
-    tool: str  # the tool's name; empty for thinking
+    tool: str  # the tool's name; empty for a text and for thinking
     input: dict = field(default_factory=dict)
-    output: str = ""  # the call's result as text, or the thinking's text
+    output: str = ""  # the call's result as text, or the text or thinking itself
     failed: bool = False  # the result is an error
-    done: datetime | None = None  # when the result came back; None for thinking, or a call with no result yet
+    done: datetime | None = None  # when the result came back; None for a text and thinking, or a call with no result yet
     images: tuple[Image, ...] = ()  # the images in the call's result
+    said: bool = False  # a text the agent wrote
 
 
 def steps_of(entries: list[dict]) -> list[Step]:
-    """Every tool call and every thinking block with text, oldest first, each call with its result.
+    """Every tool call, every text and every thinking block with text, oldest first, each call with its result.
     A subagent's own steps are its transcript's, not this one's."""
     results: dict[str, dict] = {}  # what a call's result fills in of its Step
     for entry in entries:
@@ -69,6 +71,8 @@ def steps_of(entries: list[dict]) -> list[Step]:
         for b in content:
             if b.get("type") == "thinking" and str(b.get("thinking") or "").strip():
                 steps.append(Step(at, "", output=b["thinking"]))
+            elif b.get("type") == "text" and str(b.get("text") or "").strip():
+                steps.append(Step(at, "", output=b["text"], said=True))
             elif b.get("type") == "tool_use":
                 steps.append(Step(at, str(b.get("name", "")), b.get("input") if isinstance(b.get("input"), dict) else {},
                                   **results.get(str(b.get("id")), {})))
@@ -180,8 +184,16 @@ KINDS = {"Bash": "command", "Read": "read", "Grep": "read", "Glob": "read", "Wri
          "MultiEdit": "write", "NotebookEdit": "write", "Agent": "subagent", "Task": "subagent", "WebSearch": "web", "WebFetch": "web"}
 
 
+MARKS = re.compile(r"^\s*(?:#+|>|[-*+])\s+|[*`]|\[(?=[^\]]*\]\()|\]\([^)]*\)")  # what markdown writes around a line's words
+FENCED = re.compile(r"^\s*(```|~~~).*?(?:^\s*\1|\Z)", re.M | re.S)
+
+
 def summary(step: Step) -> tuple[str, str]:
-    """A step's line: the words it opens with, and the first line of what it acted on."""
+    """A step's line: the words it opens with, and the first line of what it acted on; of a text, the whole
+    of it in plain words on one line, without its code."""
+    if step.said:
+        lines = [MARKS.sub("", line).strip() for line in (FENCED.sub("", step.output).strip() or step.output).splitlines()]
+        return "said", " ".join(line for line in lines if re.search(r"\w", line))
     verb, fields = SUMMARIES.get(step.tool, (step.tool.removeprefix("mcp__").split("__")[-1], ()))
     values = [step.input.get(f) for f in fields] or list(step.input.values())
     subject = next((str(v) for v in values if isinstance(v, (str, int, float)) and str(v).strip()), "")
@@ -191,7 +203,7 @@ def summary(step: Step) -> tuple[str, str]:
 def shown(step: Step) -> dict:
     """A step as the page's log reads it."""
     verb, subject = summary(step)
-    return {"kind": KINDS.get(step.tool, "other") if step.tool else "thinking", "tool": step.tool, "verb": verb,
+    return {"kind": "said" if step.said else KINDS.get(step.tool, "other") if step.tool else "thinking", "tool": step.tool, "verb": verb,
             "subject": subject, "input": step.input, "output": step.output, "failed": step.failed,
             "images": [image.path for image in step.images],
             "at": step.at.isoformat(), "done": step.done.isoformat() if step.done else None}

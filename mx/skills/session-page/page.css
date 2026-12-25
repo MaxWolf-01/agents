@@ -21,20 +21,21 @@ p, h1, h2, h3 { margin: 0; }
 .copy-code::before { content: ""; position: absolute; inset: -0.4rem; }
 .copy-code:hover, .copy-code:focus-visible { opacity: 1; }
 .copy-code:hover { color: var(--accent); border-color: var(--accent); }
-@media (hover: none) { .copy-code, .copy-turn { opacity: 1; } }
+@media (hover: none) { .copy-code { opacity: 1; } }
 /* a turn's left column, a value a line in three groups: the turn (its number and time), what the user sent, what
-   the turn took; a hairline opens each group after the first. Under them the copy button, which shows while the
-   pointer is on the turn. */
+   the turn took; a hairline opens each group after the first. Under them the turn's buttons, which show while
+   the pointer is on the turn. */
 .turn .rail { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; }
 .rail .meta, .rail .sent, .rail .spent { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; }
 .rail .meta { font-size: 0.68rem; line-height: 1.3; color: var(--muted); }
 .rail .when { font-size: 0.72rem; }
 .rail .sent, .rail .spent { box-sizing: border-box; width: calc(var(--rail) - 1.25rem); margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px solid var(--edge); }
 .rail .sent .amount, .rail .spent .amount { gap: 0.35em; }
-.rail .copy-turn, .rail .turn-log { margin-top: 0.25rem; }
-.copy-turn { display: inline-flex; padding: 0.25rem; margin-left: -0.3rem; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity 150ms, color 150ms, border-color 150ms; }
-.turn:hover .copy-turn, .copy-turn:focus-visible { opacity: 1; }
-.copy-turn:hover { color: var(--accent); border-color: var(--accent); }
+.turn-acts { display: flex; margin: 0.25rem 0 0 -0.3rem; }
+.turn-acts button { display: inline-flex; padding: 0.25rem; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity 150ms, color 150ms, border-color 150ms; }
+.turn:hover .turn-acts button, .turn-acts button:focus-visible { opacity: 1; }
+.turn-acts button:hover { color: var(--accent); border-color: var(--accent); }
+@media (hover: none) { .turn-acts button { opacity: 1; } }
 
 /* The window never scrolls: the bar on top, and under it the panes, each scrolling on its own. */
 html, body { height: 100%; }
@@ -110,10 +111,32 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 .fade-b { mask-image: linear-gradient(to top, #0002 0, #000 var(--fade)); }
 .fade-t.fade-b { mask-image: linear-gradient(to bottom, #000 0 var(--head), #0002 var(--head), #000 calc(var(--head) + var(--fade)), #000 calc(100% - var(--fade)), #0002 100%); }
 
+/* the head of every fold: a row the whole of which opens and closes it, its chevron, in the row's ink, turned down while
+   it is open. Each column sets the row beside its own, and marks the one the keys are on as it marks its items. */
+.fold-head { list-style: none; cursor: pointer; color: var(--muted); transition: color 150ms; }
+.fold-head::-webkit-details-marker { display: none; }
+.fold-head.at:focus-visible { outline: none; }  /* its ground says so */
+.fold-head .chev { flex: none; width: 14px; height: 14px; transition: transform 150ms; }
+details[open] > .fold-head .chev { transform: rotate(90deg); }
+:is(.tasks, .pane) .fold-head:not(.at):hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
+.fold-head.fold-head:hover, .fold-head.fold-head:hover :is(.preview, .count) { color: var(--accent); }
+
 /* the timeline: a spine down the turns, each turn's number left of it, a dot on it at the turn's headline, and
    the artefacts the turn linked under the headline */
 .column { position: relative; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 1rem 2rem 1.1rem; border-left: 1px solid var(--edge); background: var(--ground); --head: 2.75rem; }
 .column-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 0.35rem; background: var(--ground); }
+/* what the agent does now, on the spine above the turns: a filled dot while a turn is under way, a hollow ring where
+   something runs in the background between turns */
+.now { display: none; grid-template-columns: 1.55rem minmax(0, 1fr); width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--strong); font: 400 0.86rem/1.4 var(--font-body); text-align: left; cursor: pointer; }
+.live .now, .now.runs { display: grid; }
+.now > span { grid-column: 2; position: relative; padding: 0 0 0.95rem 0.8rem; border-left: 1px solid var(--edge); overflow-wrap: anywhere; transition: color 150ms; }
+.now > span::before { content: ""; position: absolute; left: -5px; top: 0.35em; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--accent-2); background: var(--ground); }
+.now > .now-line::before { border-color: var(--accent); background: var(--accent); }
+.now > .between { display: flex; gap: 0.35rem; color: var(--body); }
+.now > .between .ico { flex: none; margin-top: 0.2em; color: var(--muted); }
+.now:is(:hover, :focus-visible) > span { color: var(--accent); }
+.now:focus-visible { outline: none; }
+.live .now > .between, :root:not(.live) .now > .now-line { display: none; }
 .column .group { display: grid; grid-template-columns: 1.55rem minmax(0, 1fr); align-items: baseline; }
 .column .turn-ref { color: var(--muted); font-size: 0.78rem; text-decoration: none; }
 .column .turn-ref:hover, .column .group.cur .turn-ref { color: var(--accent); }
@@ -131,6 +154,11 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 .column .group.chat .tl::before { left: -3px; width: 5px; height: 5px; top: 0.5em; }
 .column .group.chat .hl { font-size: 0.8rem; color: var(--muted); -webkit-line-clamp: 1; }
 .column .group.chat.cur .hl { color: var(--body); }
+/* several between two numbered turns, folded */
+.column .group.fold-head :is(.turn-ref, .hl) { color: inherit; }
+.column .fold-head.cur:not(:hover) { color: var(--strong); }
+.column .fold-head .chev { vertical-align: -2px; }
+.column .chats > .group:last-child .tl { border-left-color: var(--edge); }
 /* the sessions this one continued and was continued in, at the timeline's ends */
 .column .tl-end { display: flex; align-items: baseline; gap: 0.4rem; margin: 0 0 0.9rem 0.15rem; color: var(--muted); font-size: 0.8rem; line-height: 1.4; text-decoration: none; transition: color 150ms; }
 .column .tl-end.previous { margin: 0.2rem 0 0 0.15rem; }
@@ -196,7 +224,7 @@ button.id:hover { color: var(--accent); }
 .tasks { position: relative; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 1rem 2rem; border-left: 1px solid var(--edge); background: var(--ground-2); --head: 2.75rem; }
 .tasks:focus { outline: none; }
 .t-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 0.3rem; min-height: 2.75rem; background: var(--ground-2); }
-.t-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* named for a screen reader; the sections carry their own labels */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* a heading for a screen reader alone */
 .t-head .grow { flex: 1; }
 .ib { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; text-decoration: none; transition: color 150ms, border-color 150ms; }
 .ib:hover { color: var(--accent); border-color: var(--edge); }
@@ -208,6 +236,7 @@ button.id:hover { color: var(--accent); }
 .t-task.next { color: var(--body); }
 .t-task .t-txt { flex: 1; min-width: 0; }
 .t-task .t-job { display: flex; align-items: baseline; gap: 0.25rem; margin-top: 0.15rem; overflow-wrap: anywhere; }
+.t-task .t-when { white-space: nowrap; }
 .t-task .t-job svg { flex: none; align-self: center; }
 .t-task .ib { align-self: center; width: 1.4rem; height: 1.4rem; }
 /* a step under way: the hub rail's busy mark, a hollow ring, with its halo while a turn is (log.js marks the page live) */
@@ -221,21 +250,23 @@ button.id:hover { color: var(--accent); }
 @media (min-width: 73.8125rem) {
   .tasks.folded { padding: 0 0.3rem; }
   .tasks.folded .t-head { flex-direction: column; gap: 0.35rem; padding-top: 0.5rem; }
-  .tasks.folded :is(.t-title, .grow) { display: none; }
+  .tasks.folded .grow { display: none; }
   .tasks.folded .fold { order: -1; }
   .tasks.folded .pn b { right: 0; top: -0.3rem; }
 }
-/* The timeline folds to a strip of its head's controls, beside the tasks or, where the tasks sit over it, under them,
+/* The timeline folds to a strip of its head's controls and the dot of what runs now, beside the tasks or, where the tasks sit over it, under them,
    which then take the column's height; with the tasks folded too, the two strips are the whole side, and the turns
    get its width. A phone shows the timeline as a sheet, which does not fold. */
 .column-head .grow { flex: 1; }
 .column:not(.folded) .when-folded { display: none; }
-@media (max-width: 44rem) { #fold-timeline { display: none; } }
 @media (min-width: 44.0625rem) {
-  .column.folded > :not(.column-head) { display: none; }
+  .column.folded > :not(.column-head, .now) { display: none; }
+  .column.folded .now { grid-template-columns: auto; justify-content: center; }
+  .column.folded .now > span { grid-column: 1; width: 9px; height: 9px; margin: 0.6rem 0; padding: 0; border: 0; overflow: hidden; text-indent: 2rem; white-space: nowrap; }
+  .column.folded .now > span::before { left: 0; top: 0; }
   .column.folded { padding: 0 0.3rem; overflow: hidden; }
   .column.folded .column-head { flex-direction: column; justify-content: flex-start; gap: 0.35rem; padding-top: 0.5rem; }
-  .column.folded :is(#column-title, .grow) { display: none; }
+  .column.folded .grow { display: none; }
   .column.folded .fold { order: -1; }
   .column.folded .when-open { display: none; }
 }
@@ -246,20 +277,21 @@ button.id:hover { color: var(--accent); }
 @media (min-width: 44.0625rem) and (max-width: 73.75rem) {
   .side .column.folded { flex: none; padding: 0 1rem; }
   .side .column.folded .column-head { flex-direction: row; padding-top: 0; }
-  .side .column.folded :is(#column-title, .grow) { display: revert; }
   .side .column.folded .grow { display: block; }
   .side:has(.column.folded) .tasks { flex: 1 1 auto; max-height: none; }
   main.panes:has(.tasks.folded):has(.column.folded) { grid-template-columns: minmax(0, 1fr) auto; }
   .side:has(.tasks.folded):has(.column.folded) .tasks { flex: none; padding: 0 0.3rem; border-bottom: 0; }
   .side:has(.tasks.folded):has(.column.folded) .t-head { flex-direction: column; gap: 0.35rem; padding-top: 0.5rem; }
-  .side:has(.tasks.folded):has(.column.folded) :is(.t-title, .grow, #column-title) { display: none; }
+  .side:has(.tasks.folded):has(.column.folded) .grow { display: none; }
   .side:has(.tasks.folded):has(.column.folded) .fold { order: -1; }
   .side:has(.tasks.folded):has(.column.folded) .pn b { right: 0; top: -0.3rem; }
   .side:has(.tasks.folded):has(.column.folded) .column { padding: 0 0.3rem; }
   .side:has(.tasks.folded):has(.column.folded) .column-head { flex-direction: column; padding-top: 0.5rem; }
 }
 .t-task[hidden] { display: none; }
-.t-label { padding: 0.2rem 0 0.15rem; }
+/* the head of a fold in the tasks: its chevron under the steps' icons, its words under theirs */
+.tasks .fold-head { display: flex; align-items: center; gap: 9px; min-height: 2rem; padding: 0 0.45rem 0 calc(0.45rem + 1px); margin: 0 -0.45rem; box-sizing: border-box; border-radius: var(--radius); }
+.tasks .fold-head.at { background: var(--wash); }
 .t-row { display: grid; grid-template-columns: 2.9rem minmax(0, 1fr) auto auto; align-items: start; gap: 0.5rem; min-height: 2.6rem; padding: 0.4rem 0.45rem; margin: 0 -0.45rem; border-radius: var(--radius); font-size: 0.93rem; line-height: 1.35; cursor: pointer; }
 .t-row[hidden] { display: none; }
 .t-row:hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
@@ -274,27 +306,17 @@ button.id:hover { color: var(--accent); }
 .pill { min-width: 1.6rem; height: 1.6rem; padding: 0 0.3rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--ground); color: var(--muted); font: 400 0.78rem/1 var(--font-mono); cursor: pointer; transition: color 150ms, border-color 150ms; }
 .pill:hover { color: var(--accent); border-color: var(--accent); }
 .pill.on { color: var(--ground); background: var(--accent); border-color: var(--accent); }
-.t-row.art { grid-template-columns: 2.9rem minmax(0, 1fr) auto auto; }
-.t-type { display: inline-flex; padding-top: 0.12rem; color: var(--muted); }
-.t-row .art-title { color: var(--accent); text-decoration: none; }
-.t-row .art-title:hover { text-decoration: underline; text-underline-offset: 3px; }
-.seen-btn { display: inline-flex; align-items: center; gap: 0.3rem; height: 1.6rem; padding: 0 0.55rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--ground); color: var(--muted); font: 400 0.75rem/1 var(--font-mono); white-space: nowrap; cursor: pointer; }
-.t-row.dismissed .art-title { color: var(--muted); text-decoration: line-through; }
-.seen-btn:hover { color: var(--accent); border-color: var(--accent); }
-.seen-btn.on { background: var(--accent); border-color: var(--accent); color: var(--ground); }
-.seen-btn .ico { width: 14px; height: 14px; }
+.t-type { display: inline-flex; color: var(--muted); }
 /* a row's note field, under the row and as wide as the column's content, lined up with the row's left edge */
 .note-in.t-note { margin: 0.2rem 0 0.4rem; width: 100%; }
 /* what was answered: folded to its count under what waits, a row its tag, its words and its answer */
 .past-list { margin-top: 0.9rem; }
 .past-list[hidden] { display: none; }
-.past-list > summary { padding: 0.2rem 0 0.15rem; cursor: pointer; }
-.past-list > summary:hover { color: var(--accent); }
+.t-row.past .qt { color: var(--muted); white-space: nowrap; }
 .t-row.past { grid-template-columns: 2.9rem minmax(0, 1fr); row-gap: 0.1rem; }
 .t-row.past .t-h { grid-column: 2; -webkit-line-clamp: 2; }
 .t-row.past .t-said { grid-column: 2; min-width: 0; color: var(--muted); font-size: 0.86rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .t-row.past .t-said a { color: var(--accent); }
-.tasks.quiet .t-gap:first-child { display: none; }
 /* a question's or a to-do's card, over the page: one at a time, with the review of the batch in its place */
 .card-dialog { position: fixed; inset: 0; z-index: 8; display: grid; grid-template-columns: minmax(0, 1fr); place-items: start center; padding: 6vh 1rem 1rem; background: color-mix(in srgb, var(--strong) 35%, transparent); overflow-y: auto; }
 .card-dialog[hidden] { display: none; }
@@ -308,15 +330,11 @@ button.id:hover { color: var(--accent); }
 .recap table { max-width: 100%; }
 .recap :is(th, td) code { overflow-wrap: anywhere; }
 .card .links { margin-top: 0.8rem; }
-/* the timeline: an artefact's type before it, and one the user looked at marked */
-.column li .t-type { padding: 0; margin-right: 0.3rem; vertical-align: -2px; }
+/* the timeline: an artefact's type before it */
+.column li .t-type { margin-right: 0.3rem; vertical-align: -2px; }
 /* the type and the link one cell, which the mark the hub puts before the link joins */
 .column .tl-art { display: flex; align-items: baseline; gap: 0.25rem; min-width: 0; }
 .column .tl-art a.artefact { flex: 1; min-width: 0; }
-.column li.seen a.artefact, .column li.seen-staged a.artefact { color: var(--muted); }
-.column li:is(.seen, .seen-staged) .t-type svg { display: none; }
-.column li:is(.seen, .seen-staged) .t-type::before { content: "✓"; display: inline-block; width: 15px; color: var(--accent); }
-.turn-log { display: none; }
 .card { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); font-size: 0.92rem; }
 .card[hidden] { display: none; }
 .card:focus { outline: none; }
@@ -336,14 +354,22 @@ button.id:hover { color: var(--accent); }
 .opttab td.k { width: 2rem; font-family: var(--font-mono); color: var(--muted); }
 .opttab tr.chosen td { background: var(--wash); }
 .opttab tr.chosen td.k { color: var(--accent); }
-/* a card that waits no longer: its answer over its options, the option picked marked, no key that answers */
+/* a card that waits no longer: a check beside its tag where it was answered, its answer first, the rest quiet, the option picked marked, no key
+   that answers */
+.d-card:has(.card.past:not([hidden])) { background: var(--ground-2); }
+.answered-mark { display: none; color: var(--accent); vertical-align: -2px; }
+.answered > :is(.rail, .qt) > .answered-mark { display: inline-flex; margin-left: 0.2rem; }
+.d-card .card.past { grid-template-columns: 3.4rem minmax(0, 1fr); }
+.card.past .rail { color: var(--muted); white-space: nowrap; }
+.card.past h3 { margin-top: 0.9rem; font-size: 1rem; font-weight: 400; color: var(--muted); }
+.card.past .card-body, .card.past .card-body strong { color: var(--muted); }
+.card .answer { font-size: 1.1rem; }
 .card .past-keys, .card.past .keys-row:not(.past-keys), .card.past .staged { display: none; }
 .card.past .past-keys { display: flex; }
 .card .outcome:empty { display: none; }
-.card .outcome { margin-top: 0.6rem; max-width: var(--measure); color: var(--strong); overflow-wrap: anywhere; }
+.card .outcome { max-width: var(--measure); color: var(--strong); overflow-wrap: anywhere; }
 .card .outcome a { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .card.past .opttab tr[data-option] { cursor: default; }
-.card.past .opttab tr.chosen td:nth-child(2)::after { content: "your answer"; margin-left: 0.5rem; font: 400 0.72rem/1.5 var(--font-mono); color: var(--accent); white-space: nowrap; }
 .opttab td.l, .opttab td.g, .opttab td.c { color: var(--muted); width: 22%; font-size: 0.93em; }
 /* A card narrower than about three readable columns, as on a phone, stacks each option's leads to,
    gives and costs under its words, each named, rather than squeeze them beside it. A card that narrow
@@ -393,8 +419,8 @@ button.id:hover { color: var(--accent); }
 .turn > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); align-items: start; padding: 0.95rem 0; }
 .turn > summary .rail { grid-row: span 2; }
 .turn > summary .hl { grid-column: 2; }
-/* an open turn's stack sits beside its body, which is at least as tall as the longest stack: seven values and, on a
-   phone, both buttons */
+/* an open turn's stack sits beside its body, which is at least as tall as the longest stack: seven values and
+   the buttons */
 .turn { position: relative; }
 .turn[open] > summary .rail { position: absolute; top: 0.95rem; left: 0; }
 .turn[open] > .turn-body { min-height: 8.75rem; }
@@ -411,7 +437,7 @@ button.id:hover { color: var(--accent); }
 .chip:hover { border-color: var(--accent); }
 .chip a { color: var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 .chip:hover a { color: var(--accent); }
-.turn-body { padding: 0.1rem 0 2rem var(--rail); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
+.turn-body { padding: 0.1rem 0 2rem var(--rail); display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
 /* A table squeezed to the text's width wraps its cells; where it needs more, it spreads past the text to the right.
    One that starts below its turn's rail, which page.js marks .clear, spreads left too, over the rail's column: it is
    centred on the text as far as the room either side allows, and stops at the turn's edge, where the current turn's
@@ -429,15 +455,18 @@ button.id:hover { color: var(--accent); }
 .chat-head:empty { display: none; }
 .reply { grid-column: 2 / -1; }
 
-.said > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.75rem; align-items: baseline; padding: 0.45rem 0.8rem; margin-left: -0.8rem; border-radius: var(--radius); transition: background-color 150ms; }
-.said > summary::-webkit-details-marker { display: none; }
-.said > summary:hover { background: var(--wash-ink); }
-.said.you > summary .who { color: var(--accent); }
-.said.peer > summary .who { color: var(--body); }
+.said > summary { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 0.6rem; align-items: baseline; padding: 0.4rem 0.45rem; margin: 0 -0.45rem; border-radius: var(--radius); }
+.said > summary .chev { align-self: center; margin-top: -3px; }
+.said > summary .who { color: inherit; }
+.said > summary.at { background: var(--wash); }
+.said.you > .fold-head { color: var(--accent); }
+.said.peer > .fold-head:not(:hover) { color: var(--body); }
 .said > summary .preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 0.92em; }
+.said.more > summary .count { grid-column: 4; }
 .said[open] > summary .preview { visibility: hidden; }
 .said > summary .count { display: inline-flex; gap: 0.7em; white-space: nowrap; }
-.said-text { margin: 0.5rem 0 0.25rem; padding-left: 1.1rem; border-left: 2px solid var(--edge); max-width: var(--measure); font-size: 0.95em; overflow-wrap: anywhere; }
+/* what it holds hangs from the chevron's middle, its text under the head's first word */
+.said-text { margin: 0.4rem 0 0.25rem 6px; padding-left: calc(0.6rem + 6px); border-left: 2px solid var(--edge); max-width: var(--measure); font-size: 0.95em; overflow-wrap: anywhere; }
 .said-text p + p { margin-top: 0.7em; }
 .said-text .msg + .msg { margin-top: 1.1rem; padding-top: 1.1rem; border-top: 1px dashed var(--edge); }
 
@@ -468,8 +497,8 @@ a.path:hover, a.qualified:hover { text-decoration-color: var(--accent); }
 .free { margin-top: 0.3rem; }
 
 /* On a phone one view at a time, the bar's button flipping them: the turns, or the tasks over the
-   timeline. The control to the newest turn moves into the bar, and each turn carries a button to its
-   tool calls, which no key reaches there. */
+   timeline. The control to the newest turn moves into the bar, and what the agent does now over the tasks,
+   by log.js, which knows this width too. */
 .view-toggle { display: none; }
 body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-toggle .to-tasks { display: none; }
 @media (max-width: 44rem) {
@@ -479,18 +508,20 @@ body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-to
   .side { border-left: 0; overflow-y: auto; }
   .side .tasks { max-height: none; flex: 0 0 auto; overflow: visible; }
   .side .column { flex: none; overflow: visible; }
-  .column-head .newest { display: none; }
+  .column-head { display: none; }
+  .side .column { padding-top: 1rem; }
   .bar .newest, .view-toggle { display: inline-flex; }
   .card { grid-template-columns: 2.1rem minmax(0, 1fr); }
   .card-dialog { padding: 0; }
   .d-card { min-height: 100%; border: 0; border-radius: 0; padding: 1rem; }
   .t-row .t-acts { opacity: 1; }
   /* a row's words take the screen's width, its controls a line of their own under them */
-  .t-row, .t-row.art { grid-template-columns: 2.4rem minmax(0, 1fr) auto; row-gap: 0.2rem; }
+  .t-row { grid-template-columns: 2.4rem minmax(0, 1fr) auto; row-gap: 0.2rem; }
   .t-row .t-h { grid-column: 2 / 4; }
   .t-row .t-acts { grid-column: 2; grid-row: 2; margin-left: -0.35rem; }
   .t-row .t-pick { grid-column: 3; grid-row: 2; }
-  .turn-log { display: inline-flex; padding: 0.25rem; margin-left: -0.3rem; border: 0; background: none; color: var(--muted); }
+  .side > .now { flex: none; padding: 0.7rem 1rem 0; }
+  .side > .now > span { border-left: 0; padding-bottom: 0.7rem; }
 }
 @media (max-width: 50rem) {
   :root { --rail: 4rem; }

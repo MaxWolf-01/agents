@@ -46,7 +46,7 @@ def cut(tmp_path: Path, upto: int, transcript: Path = TRANSCRIPT) -> Path:
 
 
 def test_the_steps_of_an_agy_session_are_its_calls_each_with_its_own_result() -> None:
-    steps = steps_of(read_transcript(TRANSCRIPT))
+    steps = [s for s in steps_of(read_transcript(TRANSCRIPT)) if not s.said]
     assert [(*summary(s), s.failed) for s in steps] == [
         ("wrote", "/tmp/agy/ws/e.txt", False), ("edited", "/tmp/agy/ws/e.txt", False), ("ran", "Create asked.txt", True),
         ("ran", "Sleep and echo woke", False), ("ran", "Sleep and echo woke", False)]
@@ -81,12 +81,12 @@ def test_calls_made_at_once_each_get_their_own_result() -> None:
     steps = steps_of(read_transcript(PARALLEL))
     assert [(summary(s)[0], summary(s)[1].rsplit("/", 1)[-1], s.output.splitlines()[-1][:10], s.failed) for s in steps] == [
         ("read", "a.txt", "1: one", False), ("read", "b.txt", "1: two", False), ("read", "nothere.txt", "Encountere", True)]
-    assert [summary(s)[0] for s in steps_of(read_transcript(SUBAGENT))] == ["subagent"]
+    assert [summary(s)[0] for s in steps_of(read_transcript(SUBAGENT)) if not s.said] == ["subagent"]
 
 
 def test_no_two_lines_of_one_second_fall_on_the_same_moment() -> None:
     """A record is its turn's where it was written after the prompt, which agy can date to the same second."""
-    times = [datetime.fromisoformat(e["timestamp"]) for e in read_transcript(TRANSCRIPT) if not steps_of([e])]
+    times = [datetime.fromisoformat(e["timestamp"]) for e in read_transcript(TRANSCRIPT) if all(s.said for s in steps_of([e]))]
     assert times == sorted(set(times))
 
 

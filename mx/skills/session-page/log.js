@@ -1,24 +1,29 @@
 // The tool-call log: a drawer over the right side, the tasks and the timeline both, showing what the
 // focused turn did (page.js marks that turn's block .cur); with none focused, the turn under way's,
-// else the newest turn's; k on the newest turn goes on to the turn under way. The bar's control or l
-// opens and closes it, and Esc closes it. While a turn is under way, the tasks show its newest steps
-// (#working), and a click on them opens the log on that turn. O opens or closes all its steps. Tab, or a click on a step, hands
-// the keys to the open log: j and k walk its steps, o and Enter open one, and Tab hands the keys
-// back to the turns. The steps live beside the
-// page in tool-calls.js, which the first opening loads, with the highlighter; until then the page
-// holds none of them. An image a result held is a file of its own, loaded as its step is opened.
+// else the newest turn's; k on the newest turn goes on to the turn under way. l opens and closes
+// it, a turn's button opens it on that turn, and Esc closes it. While a turn is under way, the top of the timeline
+// says what the agent is doing (#now), and a click there opens the log on that turn.
+// The log shows a turn at one of three levels, one choice for the whole log: a line per stretch of work,
+// named by what the agent said before it; a row per step under each; or everything, each step's
+// request and result open. O goes to the next level. Tab, or a click on a line, hands the keys to the open
+// log: j and k walk its lines, o and Enter open one, and Tab hands the keys back to the turns. The steps live beside the
+// page in tool-calls.js, which the first opening loads; until then the page holds none of them. An image a result held is a file of its own, loaded as its step is opened.
 // The turn under way's are in live-calls.js, which the live hook rewrites as
 // each call starts and ends, and which the page loads again while it is in view: every POLL while a turn is under
 // way, every IDLE while none is. It runs after page.js
 // in the same page, and uses its `pane`, `blocks` and `typing`.
 (() => {
-  const toggleButton = document.getElementById("log-toggle")
+  const nowRow = document.getElementById("now")
   const HLJS = "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"
   const HLJS_SRI = "sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU"
   const CUT = 1500  // the characters of a request or a result a step shows until "show all"
   const POLL = 2000  // ms between two loads of the turn under way's calls
   const IDLE = 10000  // ms between two loads while no turn is under way, which nothing else tells the page has begun
-  const NEWEST = 4  // the steps of the turn under way the tasks show
+  // How long the now line's model may trail the turn: past STANDS after the first step it did not see, its line is an
+  // old one. Past QUIET with no step, or LONGEST with one still running, the turn may be over with no hook to say so,
+  // or the agent be writing one long thing.
+  const STANDS = 2 * 60e3, QUIET = 3 * 60e3, LONGEST = 10 * 60e3
+  const WORDS = 12  // the now line's longest
 
   const ICON = {
     command: '<path d="M4 17l6-5-6-5M12 19h8"/>',
@@ -28,41 +33,49 @@
     subagent: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2"/><path d="M15 20a5 5 0 0 1 6-4.5"/>',
     thinking: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>',
     other: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/>',
-    expand: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
-    collapse: '<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>',
+    summary: '<path d="M5 7h14M5 17h14"/>',
+    steps: '<path d="M4 5h16M8 10h12M8 14.5h12M4 19.5h16"/>',
+    everything: '<path d="M4 4h16M4 8h16M4 12h16M4 16h16M4 20h16"/>',
   }
-  const NAMES = { command: "commands run", read: "files read or searched", write: "files written", web: "looks on the web",
-    subagent: "subagents", thinking: "thoughts", other: "other tools" }
+  // what a count of each kind counts: one, several
+  const NAMES = { command: ["command run", "commands run"], read: ["file read or searched", "files read or searched"], write: ["file written", "files written"],
+    web: ["look on the web", "looks on the web"], subagent: ["subagent", "subagents"], thinking: ["thought", "thoughts"], other: ["other tool", "other tools"] }
   const icon = (k) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k] || ICON.other}</svg>`
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
   const secs = (a, b) => (a && b ? Math.max(0, (Date.parse(b) - Date.parse(a)) / 1000) : null)
   // sizes as session_page.py's `size`, `about_tokens` and `amount` write them: bytes in decimal units after the glyph
   // that says whether the model read or wrote them, tokens estimated at four characters each
-  const bytes = (text) => new TextEncoder().encode(text).length
+  const encoder = new TextEncoder(), bytes = (text) => encoder.encode(text).length
   const size = (n) => (n < 1000 ? `${n} B` : n < 999950 ? `${(n / 1000).toFixed(1)} kB` : `${(n / 1e6).toFixed(1)} MB`)
-  const guess = (text) => Math.ceil([...text].length / 4)
+  const guess = (text) => Math.ceil((text.length - (text.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length ?? 0)) / 4)
   const about = (text) => `≈${guess(text).toLocaleString("en")} tokens`
   const amount = (glyph, count) => `<span class="amount"><svg class="glyph" aria-hidden="true"><use href="#g-${glyph}"/></svg>${count}</span>`
   const took = (s) => (s == null ? "" : s < 1 ? "<1s" : s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`
     : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`)
 
-  // ---- loading, once: the steps and the highlighter, each a script; a highlighter that fails to load leaves the code plain
+  // ---- loading, once, at the first opening: the steps, and the highlighter, which nothing waits for
 
   const script = (src, integrity) => new Promise((done, fail) => {
     const s = Object.assign(document.createElement("script"), { src, onload: done, onerror: fail })
     if (integrity) Object.assign(s, { integrity, crossOrigin: "anonymous" })
     document.head.append(s)
   })
-  let loading = null
-  const load = () => (loading ||= Promise.allSettled([script(toggleButton.dataset.src), script(HLJS, HLJS_SRI), loadLive()]))
+  let loading = false, settled = false  // whether tool-calls.js was asked for, and whether it came or failed
+  const load = () => {
+    if (loading) return
+    loading = true
+    script(nowRow.dataset.src).catch(() => {}).finally(() => { settled = true; if (isOpen() && shownFor !== LIVE) draw() })
+    script(HLJS, HLJS_SRI).then(() => panel.querySelectorAll("pre.code").forEach(colourOnSight), () => {})
+  }
   // the turn under way's calls as the file has them now, null with none under way; no file is none either
   const loadLive = () => {
-    const src = `${toggleButton.dataset.live}?${Date.now()}`
+    const src = `${nowRow.dataset.live}?${Date.now()}`
     return script(src).catch(() => (window.liveCalls = null))
       .finally(() => document.querySelectorAll(`script[src="${src}"]`).forEach((s) => s.remove()))
   }
 
-  // ---- highlighting: a language by the file's extension, JSON pretty-printed
+  // ---- the text of a request or a result, as the model wrote or read it, and its colours
+  // The text goes in first; the highlighter only wraps it in spans, a block at a time as it comes into view.
 
   const EXT = { py: "python", ts: "typescript", tsx: "typescript", js: "javascript", mjs: "javascript", jsx: "javascript", sh: "bash", bash: "bash",
     zsh: "bash", json: "json", jsonl: "json", md: "markdown", html: "xml", xml: "xml", svg: "xml", css: "css", scss: "scss", yaml: "yaml", yml: "yaml",
@@ -73,53 +86,75 @@
     if (name === "Makefile") return "makefile"
     return EXT[name.includes(".") ? name.split(".").pop().toLowerCase() : ""] || ""
   }
-  const lit = (code, lang) => {
-    if (lang && window.hljs && hljs.getLanguage(lang)) {
-      try { return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value } catch {}
-    }
-    return esc(code)
+  // a language by a text's own shape: JSON, or JSON a line; a diff; a script that names its interpreter
+  const INTERPRETER = { python: "python", bash: "bash", sh: "bash", zsh: "bash", node: "javascript", bun: "typescript", ruby: "ruby" }
+  const parses = (text) => { try { JSON.parse(text); return true } catch { return false } }
+  const langBy = (text) => {
+    if (/^\s*[[{]/.test(text) && (parses(text) || text.trim().split("\n").every(parses))) return "json"
+    if (/^(diff --git |@@ -\d+(,\d+)? \+\d)/m.test(text)) return "diff"
+    return INTERPRETER[text.match(/^#!.*?\b(python|bash|zsh|sh|node|bun|ruby)/)?.[1]] || ""
   }
-  const asJson = (text) => {
-    const t = String(text).trim()
-    if (!/^[[{]/.test(t)) return null
-    try { return JSON.stringify(JSON.parse(t), null, 2) } catch { return null }
+  // a command that only prints files of one kind prints that kind
+  const langPrinted = (command) => {
+    if (!/^\s*(cat|head|tail|sed -n)\s[^|;&<>`$()\n]*$/.test(command)) return ""
+    const langs = new Set(command.split(/\s+/).map((word) => langOf(word.replace(/['"]/g, ""))).filter(Boolean))
+    return langs.size === 1 ? [...langs][0] : ""
   }
-  // a block cut at CUT keeps the whole in the step's data and shows it on "show all"
-  let shownSteps = []
-  const block = (code, lang, cls = "", whole = null) => {
-    code = String(code)
-    const long = code.length > CUT
-    return `<pre class="code ${cls}" data-lang="${lang}"${long ? ` data-whole="${whole}"` : ""}><code>${lit(long ? code.slice(0, CUT) + "\n…" : code, lang)}</code></pre>` +
-      (long ? `<button class="more" type="button">show all ${code.length.toLocaleString()} characters</button>` : "")
+  // the number and mark a Read result carries at the front of each line, which the highlighter is spared
+  const NUMBER = /^ *\d+[→\t]/
+  const highlighted = (text, lang) => hljs.highlight(text, { language: lang, ignoreIllegals: true }).value
+  const coloured = (text, lang, numbered) => {
+    if (!numbered) return highlighted(text, lang)
+    const lines = text.split("\n"), numbers = lines.map((line) => line.match(NUMBER)?.[0] ?? "")
+    return highlighted(lines.map((line, k) => line.slice(numbers[k].length)).join("\n"), lang).split("\n")
+      .map((line, k) => (numbers[k] ? `<span class="line-number">${numbers[k]}</span>` : "") + line).join("\n")
   }
-  // a Read result's lines carry `   12→` in front, which the highlighter is spared
-  const unnumbered = (text) => String(text).replace(/^ *\d+→/gm, "")
+  const colours = new Map()  // a block's coloured HTML by its language and text, so a log drawn again is not plain first
+  const colour = (pre) => {
+    const code = pre.firstElementChild, text = code.textContent, { lang, numbered } = pre.dataset, key = `${lang} ${text}`
+    if (!colours.has(key)) try { colours.set(key, coloured(text, lang, numbered).replace(/\r/g, "&#13;")) } catch { return }
+    code.innerHTML = colours.get(key)
+    // a character HTML cannot hold, such as NUL, keeps the block plain
+    if (code.textContent !== text) { colours.delete(key); code.textContent = text }
+  }
+  const sight = new IntersectionObserver((seen) => seen.forEach((s) => { if (s.isIntersecting) { sight.unobserve(s.target); colour(s.target) } }), { scrollMargin: "600px" })
+  const colourOnSight = (pre) => {
+    if (!window.hljs || !hljs.getLanguage(pre.dataset.lang)) return
+    colours.has(`${pre.dataset.lang} ${pre.textContent}`) ? colour(pre) : sight.observe(pre)
+  }
 
-  // what a step asked for and what came back, each block named by a path into the step for "show all"
+  // what a step asked for and what came back, each a block: whether it is the result, its text, language and class
   const pieces = (s) => {
-    const i = s.input, lang = langOf(i.file_path || i.notebook_path)
-    const out = []
-    if (s.tool === "Bash") out.push(["request", i.command || "", "bash", ""])
-    else if (s.tool === "Edit") out.push(["old", i.old_string || "", lang, "del"], ["new", i.new_string || "", lang, "add"])
-    else if (s.tool === "MultiEdit") (i.edits || []).forEach((e) => out.push(["old", e.old_string || "", lang, "del"], ["new", e.new_string || "", lang, "add"]))
-    else if (s.tool === "Write") out.push(["request", i.content || "", lang, "add"])
-    else if (s.tool !== "Read") out.push(["request", JSON.stringify(i, null, 2), "json", ""])
+    const i = s.input, lang = langOf(i.file_path || i.notebook_path), out = []
+    const asked = (text, lang, cls = "") => out.push({ text: String(text || ""), lang, cls })
+    if (s.tool === "Bash") asked(i.command, "bash")
+    else if (s.tool === "Edit" || s.tool === "MultiEdit") (i.edits || [i]).forEach((e) => { asked(e.old_string, lang, "del"); asked(e.new_string, lang, "add") })
+    else if (s.tool === "Write") asked(i.content, lang || langBy(String(i.content || "")), "add")
+    else if (s.tool !== "Read") asked(JSON.stringify(i), "json")
     // where a result's images show, the lines standing in for them in its text do not
-    const result = s.images?.length ? s.output.split("\n").filter((line) => line !== "[image]").join("\n") : s.output || ""
-    if (result) {
-      const json = asJson(result)
-      out.push(["result", json || (s.tool === "Read" ? unnumbered(result) : result), json ? "json" : s.tool === "Read" ? lang : "", s.failed ? "failed" : ""])
-    }
+    const text = s.images?.length ? s.output.split("\n").filter((line) => line !== "[image]").join("\n") : s.output || ""
+    if (!text) return out
+    const numbered = s.tool === "Read" && NUMBER.test(text), bare = numbered ? text.replace(new RegExp(NUMBER, "gm"), "") : text
+    const read = s.failed ? "" : s.tool === "Read" ? lang : s.tool === "Bash" ? langPrinted(i.command || "") : ""
+    out.push({ result: true, text, lang: read || langBy(bare), cls: s.failed ? "failed" : "", numbered })
     return out
   }
+  // a block's text is cut at CUT until "show all"
+  const block = ({ text, lang, cls, numbered }) => `<pre class="code ${cls}" data-lang="${lang}"${numbered ? " data-numbered=1" : ""}><code></code></pre>` +
+    (text.length > CUT ? `<button class="more" type="button">show all ${text.length.toLocaleString()} characters</button>` : "")
+  const fill = (pre, text) => { pre.firstElementChild.textContent = text; colourOnSight(pre) }
   // the step's line names the file; a Read of part of one says which part
   const where = (s) => {
     const i = s.input
     if (s.tool !== "Read" || !(i.offset || i.limit)) return ""
     return `<p class="path">${i.offset ? `from line ${i.offset}` : "from the top"}${i.limit ? ` · ${i.limit} lines` : ""}</p>`
   }
-  const detail = (s, n) => where(s) + pieces(s).map(([label, code, lang, cls], k) =>
-    (label === "result" ? `<p class="label">${s.failed ? "error" : "result"}</p>` : "") + block(code, lang, cls, `${n}.${k}`)).join("") + images(s)
+  const detail = (s) => {
+    const shown = pieces(s), el = Object.assign(document.createElement("div"), { className: "detail" })
+    el.innerHTML = where(s) + shown.map((p) => (p.result ? `<p class="label">${s.failed ? "error" : "result"}</p>` : "") + block(p)).join("") + images(s)
+    el.querySelectorAll("pre.code").forEach((pre, k) => fill(pre, shown[k].text.slice(0, CUT)))
+    return el
+  }
   // the images a result holds, small, each a link to the whole one
   const images = (s) => (s.images || []).map((src) =>
     `<a class="image" href="${esc(src)}" target="_blank" rel="noopener" data-tip="open the whole image"><img src="${esc(src)}" alt="an image the model saw"></a>`).join("")
@@ -127,7 +162,7 @@
   // ---- the drawer
 
   const panel = Object.assign(document.createElement("aside"), { className: "log", id: "log" })
-  panel.setAttribute("aria-label", "the focused turn's tool calls")
+  panel.setAttribute("aria-label", "the log")
   document.body.append(panel)
   // its left edge is the tasks' left edge, whatever width they have (folded, the narrow layout's single
   // column), so it covers the tasks and the timeline whole; where they are hidden (a phone, on the turns), the window
@@ -141,13 +176,14 @@
   let toLive = false, cursorWas
   const target = () => (window.liveCalls && (toLive || !cursor()) ? LIVE : focused())
   const LIVE = "live"
+  // a turn as the timeline has it: its number and headline, or `chat` and its reply's first line; the one under way by the
+  // now line, which drawNow writes
   const label = (b) => {
-    if (b === LIVE) return `<span class="pulse" aria-hidden="true"></span>live <span class="hl">· ${esc(window.liveCalls.prompt || "no prompt")}</span>`
+    if (b === LIVE) return '<span class="now-line"></span>'
     if (!b) return "no turn yet"
-    return `${esc(b.matches("details.turn") ? `turn ${b.id.slice(1)}` : "chat turn")} <span class="hl">· ${esc(gist(b))}</span>`
+    return `<span class="v-num">${b.matches("details.turn") ? b.id.slice(1) : "chat"}</span> ${esc(gist(b))}`
   }
-  // a turn's headline, or when a chat turn ended, its date and time
-  const gist = (b) => b.matches("details.turn") ? b.querySelector(".hl").textContent : b.querySelector(".rail .when").dataset.tip
+  const gist = (b) => group(b).querySelector(".hl").textContent
   let shownFor = null
 
   // what a step wrote and read, as the model sees it: a thought or a call's request written, and the call's result read
@@ -159,83 +195,135 @@
   }
   const running = (s) => `<span class="took running" data-at="${esc(s.at)}">${took(secs(s.at, new Date().toISOString()))}…</span>`
   // when a step started, on the clock
-  const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }) : "")
+  const hours = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+  const clock = (iso) => (iso ? hours.format(new Date(iso)) : "")
   // a step's icon, its verb (ran, read, …) in the icon's tooltip
   const kind = (s) => `<span class="kind" data-tip="${esc(s.kind === "thinking" ? "thought" : s.verb)}">${icon(s.kind)}</span>`
   // a step's row: its icon, what it acted on, then in columns of their own whether it failed, its sizes, how long it took and when it started
-  const step = (s, n) => `<div class="step${s.kind === "thinking" ? " thinking" : ""}" data-n="${n}"><button type="button">${kind(s)}` +
+  const step = (s, n) => `<div class="step${s.kind === "thinking" ? " thinking" : ""}" data-n="${n}" data-line="${esc(keyOf(s, n))}"><button type="button">${kind(s)}` +
     `<span class="subject">${esc(s.kind === "thinking" ? s.output : s.subject)}</span>` +
     `<span class="failed"${s.failed ? ' data-tip="failed">✕' : ">"}</span>${spent(s)}` +
     `${s.kind === "thinking" ? '<span class="took"></span>' : s.done ? `<span class="took">${took(secs(s.at, s.done))}</span>` : running(s)}` +
     `<span class="at">${clock(s.at)}</span></button></div>`
 
-  // Drawn again over the same turn, as its calls come in, the log keeps the steps the reader opened
-  // and where they scrolled to, and follows the newest call where they were at the end.
-  function draw() {
-    const was = panel.querySelector(".log-steps"), now = target()
-    const kept = now === shownFor && was && { open: [...was.querySelectorAll(".step.open")].map((el) => +el.dataset.n),
-      top: was.scrollTop }
-    shownFor = now
-    const steps = (shownFor === LIVE ? window.liveCalls.steps : window.toolCalls && shownFor && window.toolCalls[shownFor.id]) || []
-    shownSteps = steps
+  // ---- the levels
+
+  const LEVELS = ["summary", "steps", "everything"]
+  const SAYS = { summary: "Summary\nA line per stretch of work.", steps: "Steps\nA row per step.", everything: "Everything\nWhat each step asked for and what came back." }
+  const LEVEL = KEY + ":log"
+  let level = LEVELS[0]
+  try { if (LEVELS.includes(sessionStorage.getItem(LEVEL))) level = sessionStorage.getItem(LEVEL) } catch {}
+  // the lines the reader opened or closed against the level, by their keys, until the level or the turn changes
+  let turned = new Set()
+  const isOpenLine = (key, isStep) => (isStep ? level === "everything" : level !== "summary") !== turned.has(key)
+  // the same line through every redraw of the turn under way, whose texts land ahead of steps already there
+  const keyOf = (s, n) => s.id ?? String(n)
+
+  // A turn's steps as stretches of work: each what the agent said and the steps it then took. Several texts with no
+  // step between them open one stretch. Texts with none after them are the turn's reply, which the page shows, or, in
+  // the turn under way, what the agent is about to do.
+  const stretches = (steps, live) => {
+    const out = []
+    steps.forEach((s, n) => {
+      const now = out.at(-1)
+      if (s.kind !== "said") now ? now.steps.push([s, n]) : out.push({ said: [], steps: [[s, n]] })
+      else if (now && !now.steps.length) now.said.push(s)
+      else out.push({ said: [s], steps: [] })
+    })
+    return out.filter((x) => x.steps.length || live)
+  }
+  const tallyOf = (steps) => {
     const tally = {}
     steps.forEach((s) => (tally[s.kind] = (tally[s.kind] || 0) + 1))
-    const first = steps[0], last = steps[steps.length - 1]
-    const span = first ? took(secs(first.at, last.done || last.at)) : ""
+    return Object.entries(tally).map(([k, n]) => `<span data-tip="${n} ${NAMES[k][+(n !== 1)]}">${icon(k)}${n}</span>`).join("")
+  }
+  // A call whose result never came is over once a batch begun after it came back whole. One failed call of a batch
+  // comes back ahead of the others, so it says nothing of them.
+  const isRunning = (s, steps) => !s.done && s.kind !== "thinking" && s.kind !== "said"
+    && !steps.some((t) => t.done && !t.failed && Date.parse(t.at) > Date.parse(s.at))
+  const stretch = ({ said, steps }) => {
+    const all = steps.map(([s]) => s), first = all[0], key = first ? `stretch ${keyOf(first, steps[0][1])}` : "stretch", waits = all.find((s) => isRunning(s, shownSteps))
+    const ends = all.map((s) => s.done || s.at).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1)
+    const name = said.length ? said.map((s) => s.subject).join(" ") : gistOf(first)
+    const whole = said.some((s) => /\n|\]\(/.test(s.output.trim())) ? said : []  // the name lacks a text's lines and where its links go
+    return `<section class="stretch" data-line="${esc(key)}"><button type="button" class="stretch-head"><span class="name">${esc(name)}</span>` +
+      `<span class="did">${tallyOf(all)}</span>${!first ? '<span class="took"></span>' : waits ? running({ at: first.at }) : `<span class="took">${took(secs(first.at, ends))}</span>`}` +
+      `<span class="at">${clock((said[0] || first).at)}</span></button>` +
+      `<div class="stretch-body">${whole.map((s) => `<p class="said">${esc(s.output.trim())}</p>`).join("")}${steps.map(([s, n]) => step(s, n)).reverse().join("")}</div></section>`
+  }
+
+  // Drawn again over the same turn, as its calls come in, the log keeps the lines the reader opened, the one the
+  // keys are on and where they scrolled to, and follows the newest call where they were at the end.
+  function draw() {
+    const was = panel.querySelector(".log-steps"), now = target(), same = now === shownFor && was
+    const kept = same && { top: was.scrollTop, line: lines()[at]?.dataset.line }
+    sight.disconnect()
+    if (!same) { turned = new Set(); colours.clear() }
+    shownFor = now
+    panel.dataset.level = level
+    const steps = (shownFor === LIVE ? window.liveCalls.steps : window.toolCalls && shownFor && window.toolCalls[shownFor.id]) || []
+    shownSteps = steps
+    const did = steps.filter((s) => s.kind !== "said")
+    const first = did[0], last = did[did.length - 1]
+    // a turn begins with its message, ahead of its first step
+    const began = shownFor === LIVE && (window.liveCalls.heard?.[0] ?? first)
+    const span = began ? running(began) : !first ? "" : `<span class="took" data-tip="From the first step to the last">${took(secs(first.at, last.done || last.at))}</span>`
+    const work = stretches(steps, shownFor === LIVE)
     const empty = shownFor === LIVE ? "no tool calls yet"
+      : !settled ? "loading the tool calls…"
       : !window.toolCalls ? "the tool calls are not beside this page: the next turn's render writes them"
       : "no tool calls for this turn"
     panel.innerHTML = `
       <div class="log-head">
-        <span class="which" title="${esc(shownFor === LIVE ? window.liveCalls.prompt || "" : shownFor ? gist(shownFor) : "")}">${label(shownFor)}</span>
-        <span class="tally">${Object.entries(tally).map(([k, n]) => `<span title="${n} ${NAMES[k]}">${icon(k)}${n}</span>`).join("")}${span ? `<span title="from the first step to the last">${span}</span>` : ""}</span>
-        ${steps.some((s) => s.kind !== "thinking") ? '<button type="button" class="all" data-all aria-keyshortcuts="O"></button>' : ""}
+        <span class="which">${label(shownFor)}</span>${span}
+        <span class="levels" role="group" aria-label="how much the log shows" aria-keyshortcuts="O">${LEVELS.map((l) =>
+          `<button type="button" data-level="${l}" aria-pressed="${l === level}" aria-label="${l}" data-tip="${SAYS[l]}${"\n"}O goes to the next level.">${icon(l)}</button>`).join("")}</span>
       </div>
-      <div class="log-steps">${steps.length ? steps.map(step).reverse().join("") : `<p class="log-empty">${empty}</p>`}</div>`
+      <div class="log-steps">${work.length ? work.map(stretch).reverse().join("") : `<p class="log-empty">${empty}</p>`}</div>`
+    drawNow()
     const box = panel.querySelector(".log-steps")
-    if (kept) {
-      kept.open.forEach((n) => flip(box.querySelector(`.step[data-n="${n}"]`)))
-      box.scrollTop = kept.top
-    } else at = -1
-    nameAll()
+    box.querySelectorAll("[data-line]").forEach(show)
+    at = kept?.line ? lines().findIndex((el) => el.dataset.line === kept.line) : -1
+    if (kept) box.scrollTop = kept.top
     point(at, false)
   }
 
-  // a step opened shows what it asked for and what came back; a thought, its whole text
-  function flip(el, open = !el.classList.contains("open")) {
-    if (!el || el.classList.contains("open") === open) return
+  // a line opened or closed as the level and the reader have it: a stretch shows its steps; a step, what it asked for
+  // and what came back; a thought, its whole text
+  function show(el) {
+    const isStep = el.matches(".step"), open = isOpenLine(el.dataset.line, isStep)
     el.classList.toggle("open", open)
-    const s = shownSteps[+el.dataset.n]
-    if (s.kind === "thinking") return
+    if (!isStep || shownSteps[+el.dataset.n].kind === "thinking") return
     if (!open) return el.querySelector(".detail")?.remove()
-    el.insertAdjacentHTML("beforeend", `<div class="detail">${detail(s, +el.dataset.n)}</div>`)
+    if (!el.querySelector(".detail")) el.append(detail(shownSteps[+el.dataset.n]))
   }
-  const stepEls = () => [...panel.querySelectorAll(".log-steps .step")]
-  const allOpen = () => stepEls().length > 0 && stepEls().every((el) => el.classList.contains("open"))
-  // open all or close all, as an icon whose words are its tooltip
-  const nameAll = () => {
-    const all = panel.querySelector("[data-all]")
-    if (!all) return
-    const close = allOpen()
-    all.innerHTML = icon(close ? "collapse" : "expand")
-    all.setAttribute("aria-label", `${close ? "close" : "open"} all`)
-    all.dataset.tip = `${close ? "Close" : "Open"} every step\nO does the same.`
+  function flip(el) {
+    if (!el) return
+    const key = el.dataset.line
+    turned.has(key) ? turned.delete(key) : turned.add(key)
+    show(el)
   }
-  function flipAll() {
-    const open = !allOpen()
-    stepEls().forEach((el) => flip(el, open))
-    nameAll()
-    point(at)
+  // the lines the reader sees, which the keys walk: a stretch, and its steps where it is open
+  const lines = () => [...panel.querySelectorAll(".stretch, .stretch.open .step")]
+  function setLevel(to) {
+    panel.dataset.level = level = to
+    try { sessionStorage.setItem(LEVEL, level) } catch {}
+    const line = lines()[at], on = line?.closest(".stretch")
+    turned = new Set()
+    panel.querySelectorAll("[data-level]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.level === level))
+    panel.querySelectorAll("[data-line]").forEach(show)
+    const all = lines()
+    point(all.includes(line) ? all.indexOf(line) : all.indexOf(on))
   }
 
-  // ---- the keys, while the log holds them: `at` is the step they are on, -1 none yet
+  // ---- the keys, while the log holds them: `at` is the line they are on, -1 none yet
 
   let keyed = false, at = -1
   function point(n, scroll = true) {
-    const els = stepEls()
+    const els = lines()
     at = els.length ? Math.max(-1, Math.min(n, els.length - 1)) : -1
     els.forEach((el, k) => el.classList.toggle("cur", keyed && k === at))
-    if (scroll && els[at]) els[at].scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+    if (scroll && els[at]) els[at].querySelector("button").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
   }
   function steer(on) {
     keyed = on
@@ -245,47 +333,67 @@
   }
 
   panel.addEventListener("click", (e) => {
-    if (e.target.closest("[data-all]")) return flipAll()
+    const to = e.target.closest("button[data-level]")
+    if (to) return setLevel(to.dataset.level)
     const more = e.target.closest(".more")
     if (more) {
-      const pre = more.previousElementSibling, [n, k] = pre.dataset.whole.split(".").map(Number)
-      const [, code, lang] = pieces(shownSteps[n])[k]
-      pre.querySelector("code").innerHTML = lit(code, lang)
+      const pre = more.previousElementSibling, step = more.closest(".step")
+      fill(pre, pieces(shownSteps[+step.dataset.n])[[...step.querySelectorAll("pre.code")].indexOf(pre)].text)
       return more.remove()
     }
-    const head = e.target.closest(".step > button")
+    const head = e.target.closest(".stretch-head, .step > button")
     if (!head) return
     const el = head.parentElement
     flip(el)
-    nameAll()
-    at = stepEls().indexOf(el)
+    at = lines().indexOf(el)
     steer(true)
   })
   // a click anywhere else hands the keys back to the turns
   document.addEventListener("mousedown", (e) => { if (keyed && !panel.contains(e.target)) steer(false) })
 
-  // ---- the turn under way's newest steps, in the tasks
-  const working = document.getElementById("working")
-  const brief = (s) => `<span class="live-step${s.done ? "" : " now"}">${kind(s)}` + (s.kind === "thinking"
-    ? `<span class="subject thought">${esc(s.output)}</span>`
-    : `<span class="subject">${esc(s.subject)}</span>${s.done ? `<span class="took">${took(secs(s.at, s.done))}</span>` : running(s)}`) + "</span>"
-  function drawNewest() {
+  // ---- what the agent does now, at the top of the timeline: the model's line (now_line.py) while it is a current one,
+  // else the newest step in the words the log has for it
+
+  // on a phone, the width at which page.css shows one view at a time, the timeline is below the tasks, so its first
+  // entry stands over both
+  const side = document.querySelector(".side"), phone = matchMedia("(max-width: 44rem)")
+  const placeNow = () => (phone.matches ? side.prepend(nowRow) : columnHead.after(nowRow))
+  placeNow()
+  phone.addEventListener("change", placeNow)
+  const cut = (text) => { const words = text.split(/\s+/).filter(Boolean); return words.slice(0, WORDS).join(" ") + (words.length > WORDS ? "…" : "") }
+  const gistOf = (s) => {
+    if (s.kind === "thinking") return "Thinking"
+    if (s.kind === "command") return s.subject
+    const subject = /^\S*\/\S+$/.test(s.subject) ? s.subject.split("/").pop() : s.subject
+    return `${s.verb[0].toUpperCase()}${s.verb.slice(1)} ${subject}`
+  }
+  function nowSays(live, now) {
+    const steps = live.steps.filter((s) => s.kind !== "said"), last = steps.at(-1), running = steps.findLast((s) => isRunning(s, steps))
+    const events = [...(live.heard || []).map((h) => h.at), ...live.steps.flatMap((s) => [s.at, s.done])].filter(Boolean).map((at) => Date.parse(at))
+    const quiet = events.length ? now - Math.max(...events) : 0, minutes = `${Math.floor(quiet / 60e3)}m`
+    if (running && quiet > LONGEST) return `Running for ${minutes}: ${gistOf(running)}`
+    if (!running && quiet > QUIET) return `No new step for ${minutes}${last ? `, last: ${gistOf(last)}` : ""}`
+    if (live.now) {
+      const unseen = steps.find((s) => Date.parse(s.at) > Date.parse(live.now.asked))
+      if (!unseen || now - Date.parse(unseen.at) < STANDS) return live.now.line
+    }
+    return last ? gistOf(last) : "Taking up your message"
+  }
+  function drawNow() {
     const live = window.liveCalls
-    working.hidden = !live
     if (!live) return
-    const n = live.steps.length
-    working.querySelector(".live-count").textContent = `${n} step${n === 1 ? "" : "s"}`
-    working.querySelector(".live-steps").innerHTML = n ? live.steps.slice(-NEWEST).map(brief).reverse().join("") : '<span class="live-none">no tool calls yet</span>'
+    const says = cut(nowSays(live, Date.now()))
+    document.querySelectorAll(".now-line").forEach((el) => { if (el.textContent !== says) el.textContent = says })
   }
 
   // The page is a file the hub reloads as each turn renders, so nothing tells it a turn began: while it
-  // is in view, it loads the turn under way's calls again. What changed is drawn again, the
-  // tasks' steps and the open log's; where nothing did, the running calls' times move on.
+  // is in view, it loads the turn under way's calls again. The open log is drawn again
+  // where they changed; where they did not, its running calls' times move on. The now line ages with the clock.
   // A hub tab keeps the session page of each unit it is not showing in a frame it hides, whose document
   // still counts as shown and hears nothing when the tab shows it again: a hidden frame only looks every
   // POLL whether it is shown, and stands still meanwhile.
   const shown = () => !document.hidden && (!window.frameElement || window.frameElement.checkVisibility({ visibilityProperty: true }))
-  let liveWas, ready = false, next = null
+  let liveWas, next = null
   const poll = async () => {
     const seen = shown()
     if (seen) await tick()
@@ -297,24 +405,33 @@
     await loadLive()
     root.classList.toggle("live", !!window.liveCalls)
     const live = JSON.stringify(window.liveCalls ?? null)
-    if (live !== liveWas && working) drawNewest()
-    if (isOpen() && ready && (live !== liveWas || target() !== shownFor)) draw()
+    drawNow()
+    if (isOpen() && (target() !== shownFor || (shownFor === LIVE && live !== liveWas))) draw()
     else document.querySelectorAll(".took.running").forEach((el) => (el.textContent = `${took(secs(el.dataset.at, new Date().toISOString()))}…`))
     liveWas = live
   }
 
   const isOpen = () => panel.classList.contains("open")
-  async function toggle(open = !isOpen()) {
-    toggleButton.setAttribute("aria-expanded", String(open))
-    if (!open) { steer(false); return panel.classList.remove("open") }
-    if (!ready) { panel.innerHTML = '<p class="log-empty">loading the tool calls…</p>'; panel.classList.add("open"); await load(); ready = true }
-    if (toggleButton.getAttribute("aria-expanded") !== "true") return  // closed while it loaded
+  function toggle(open = !isOpen()) {
+    nowRow.setAttribute("aria-expanded", String(open))
+    panel.classList.toggle("open", open)
+    if (!open) return steer(false)
+    load()
     place()
     draw()
-    panel.classList.add("open")
+    poll()  // a turn may have begun since the last look
   }
-  toggleButton.addEventListener("click", () => toggle())
-  working?.addEventListener("click", () => { toLive = true; isOpen() ? draw() : toggle(true) })
+  // a turn's own button sits in the summary, which the click would open
+  pane.addEventListener("click", (e) => {
+    const b = e.target.closest(".turn-log")
+    if (!b) return
+    e.preventDefault()
+    const block = b.closest("[data-block]")
+    ;(block.querySelector(":scope > summary") ?? block).focus({ preventScroll: true })
+    toLive = false
+    isOpen() ? draw() : toggle(true)
+  })
+  nowRow.addEventListener("click", () => { toLive = !!window.liveCalls; isOpen() ? draw() : toggle(true) })
   poll()
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll() })
   document.addEventListener("keydown", (e) => {
@@ -328,15 +445,15 @@
   addEventListener("keydown", (e) => {
     if (!isOpen() || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return
     if (e.key === "Tab" && !e.shiftKey) steer(!keyed)
-    else if (e.key === "O") flipAll()
-    else if (!keyed && e.key === "k" && window.liveCalls && cursor() && cursor() === blocks[0]) { toLive = true; draw() }
+    else if (e.key === "O") setLevel(LEVELS[(LEVELS.indexOf(level) + 1) % LEVELS.length])
+    else if (!keyed && e.key === "k" && window.liveCalls && cursor() && cursor() === blocks[0] && !foldHere()) { toLive = true; draw() }
     else if (!keyed && e.key === "j" && toLive && window.liveCalls) { toLive = false; draw() }
     else if (!keyed) return
     else if (e.key === "j") point(at + 1)
     else if (e.key === "k") point(Math.max(0, at - 1))
-    else if (e.key === "G") point(stepEls().length - 1)
+    else if (e.key === "G") point(lines().length - 1)
     else if (e.key === "g") { if (Date.now() - gArmed < 500) { point(0); gArmed = 0 } else gArmed = Date.now() }
-    else if (e.key === "o" || e.key === "Enter") { flip(stepEls()[at]); nameAll(); point(at) }
+    else if (e.key === "o" || e.key === "Enter") { flip(lines()[at]); point(at) }
     else return
     e.preventDefault()
     e.stopImmediatePropagation()
@@ -344,7 +461,7 @@
   // whatever moves the page's focus (j, k, a click, n, t) moves the open log with it, off the turn under way
   new MutationObserver(() => {
     if (cursor() !== cursorWas) { cursorWas = cursor(); toLive = false }
-    if (isOpen() && window.toolCalls && target() !== shownFor) draw()
+    if (isOpen() && target() !== shownFor) draw()
   })
     .observe(pane, { subtree: true, attributes: true, attributeFilter: ["class"] })
 })()

@@ -10,7 +10,9 @@ MODELS = {  # by the site that asks
     "narrator": "claude-opus-5-6",
     "critic": "claude-opus-5-6",
     "critic-report": "claude-opus-5-6",
+    "now-line": "claude-sonnet-5-6",
 }
+UNSAVED = {"now-line"}  # the sites that ask too often to keep each call's session; agy keeps every one, so a site on a model of its leaves this set
 GRACE_S = 5  # for model-runs to end the call at its limit and write its line
 
 FAILED = (RuntimeError, OSError)
@@ -22,9 +24,7 @@ def answer(system: str, prompt: str, *, site: str, effort: str, timeout_s: int) 
     FAILED, with the reason, where it gave no whole answer."""
     try:
         done = subprocess.run(
-            [str(MODEL_RUNS), "run", "--site", site, "--timeout", str(timeout_s), "--model", MODELS[site], "--effort", effort,
-             "--system-prompt", system, "--bare", "--short-cache"],  # the cheaper cache to write: turns come further apart than either lasts
-            input=prompt, capture_output=True, text=True, timeout=timeout_s + GRACE_S,
+            command_of(system, site, effort, timeout_s), input=prompt, capture_output=True, text=True, timeout=timeout_s + GRACE_S,
         )
     except subprocess.TimeoutExpired:  # whose own words hold the whole system prompt
         raise RuntimeError(f"the {site}'s model was not ended within {timeout_s + GRACE_S}s") from None
@@ -32,3 +32,9 @@ def answer(system: str, prompt: str, *, site: str, effort: str, timeout_s: int) 
         ended = f"ran past {timeout_s}s" if done.returncode == 124 else f"exited {done.returncode}"
         raise RuntimeError(f"the {site}'s model {ended}: {(done.stderr.strip() or done.stdout.strip())[:300]}")
     return done.stdout
+
+
+def command_of(system: str, site: str, effort: str, timeout_s: int) -> list[str]:
+    return [str(MODEL_RUNS), "run", "--site", site, "--timeout", str(timeout_s), "--model", MODELS[site], "--effort", effort,
+            "--system-prompt", system, "--bare", "--short-cache",  # the cheaper cache to write: no site sends one prompt twice
+            *["--unsaved"] * (site in UNSAVED)]

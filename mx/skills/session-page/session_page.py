@@ -32,6 +32,7 @@ way's show there too as they come in, from the live hook's file (`LIVE`).
 Run as a command, it prints where a session's directory is, and where its next record goes.
 """
 
+import base64
 import bisect
 import html
 import itertools
@@ -118,6 +119,14 @@ ARTEFACT = "data-artefact"
 
 HERE = Path(__file__).resolve().parent
 TOKENS = HERE.parent / "show" / "house-style" / "tokens.css"
+FONTS = HERE.parent / "show" / "fonts"
+# Each face the page is set in: its family, style, weights and file. Both Newsreaders are variable.
+FACES = (
+    ("Newsreader", "normal", "200 800", "newsreader-latin-opsz-normal.woff2"),
+    ("Newsreader", "italic", "200 800", "newsreader-latin-opsz-italic.woff2"),
+    ("IBM Plex Mono", "normal", "400", "ibm-plex-mono-latin-400-normal.woff2"),
+    ("IBM Plex Mono", "normal", "500", "ibm-plex-mono-latin-500-normal.woff2"),
+)
 
 
 NOTES = "notes"  # in a session's directory, the agent's notes for each turn, which the narrator writes its record from
@@ -388,7 +397,6 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         spent=spent,
         plan=plan,
         earlier=read_earlier(directory),
-        looked=looked_at(turns, spoken),
     )
 
 
@@ -670,7 +678,7 @@ class Turn:
     # letter or the user's own words, and to the tag of the one that replaced it
     answered: dict[str, str] = field(default_factory=dict)
     superseded: dict[str, str] = field(default_factory=dict)
-    # the artefacts this turn's frontmatter retired from what the user is to look at, by path, to why or what replaced it
+    # the artefacts an older record's `superseded` retired from a list the page kept then, by path, to why or what replaced it
     retired: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -759,8 +767,6 @@ class Session:
     spent: dict[str, "Spent"] = field(default_factory=dict)  # what each turn consumed and produced, by the id of its block, as `log` divides it
     plan: tuple[PlanStep, ...] = ()  # the session's plan (`session_plan`), its steps in the file's order
     earlier: tuple[EarlierNote, ...] = ()  # the earlier sessions on its subject, the most relevant first
-    # each artefact path a line of the user's message named (seen, or a note on it), with when the newest such line was said
-    looked: dict[str, datetime] = field(default_factory=dict)
 
 
 # ---- reading the records ----------------------------------------------------
@@ -1575,7 +1581,6 @@ def log_script(session: "Session") -> str:
 
 ROOT: ContextVar[Path | None] = ContextVar("ROOT", default=None)  # the repo root of the page being rendered
 DIRECTORY: ContextVar[Path | None] = ContextVar("DIRECTORY", default=None)  # the directory of the session being rendered
-LOOKED: ContextVar[dict[str, datetime]] = ContextVar("LOOKED", default={})  # Session.looked, of the session being rendered
 # the hover preview of each question and to-do of the session being rendered, by its tag (`own_previews`)
 OWN: ContextVar[dict[str, str]] = ContextVar("OWN", default={})
 AGENT = tracker.TICKETS.parent  # the agent repo, from the repo root
@@ -1583,30 +1588,30 @@ AGENT = tracker.TICKETS.parent  # the agent repo, from the repo root
 NAMES: ContextVar[Callable[[re.Match], qualified.Cited | None] | None] = ContextVar("NAMES", default=None)
 
 KEYS = [
-    ("j k", "next, previous turn"),
-    ("Enter", "open or close the turn"),
+    ("j k", "next, previous turn, and each fold on the way"),
+    ("Enter", "open or close the turn, or the fold in focus; o does it on a fold too"),
     ("o", "open or close every turn"),
     ("m", "open or close the rest of the turn: its details and the agent's notes"),
     ("g g", "the top turn, the timeline at its top"),
     ("G", "the last turn, the timeline at its end"),
     ("N", "the newest turn"),
     ("t 0 7", "turn 07, by the number it shows"),
-    ("[ ]", "the previous, next item of the tasks: the keys below act on it; [ on the first takes the tasks to their top; ] past the last goes on to the answered ones, which are read-only"),
+    ("[ ]", "the previous, next item or fold of the tasks: the keys below act on it, and Enter or o opens and closes a fold; [ on the first takes the tasks to their top"),
     ("Enter", "on an item: open its card, where [ ] move between the cards and Esc goes back"),
     ("a b c", "on a question: pick that option"),
     ("d x", "on a to-do: done, dismissed"),
-    ("o O s x", "on an artefact: open it, open it in a new tab, mark it seen, dismiss it; it leaves once the batch is sent"),
     ("n", "a note on the item in focus, from anywhere, or the answer in words where there is no option; Enter keeps it, Esc drops the edit"),
     ("w", "on an item: wait what, something is off with it, and the agent says it again; a note says what, where you know"),
     ("u", "on an item: clear what is staged"),
+    ("A", "open or close the answered items, which are read-only, from anywhere"),
     ("q", "fold or show the tasks"),
     ("Q", "fold or show the timeline"),
     ("r", "review the batch, from anywhere on the page: Enter there sends it as one message, Esc goes back"),
     ("1 to 9", "open the turn's nth artefact, or the open card's"),
-    ("l", "show or close the focused turn's tool calls; where none is picked, the turn under way's, else the newest turn's; "
-          "with them open, k on the newest turn goes on to the turn under way's"),
-    ("O", "open or close every step of the open tool calls"),
-    ("Tab", "hand the keys to the open tool calls and back; there j k walk them, o Enter open one, g g G first, last"),
+    ("l", "show or close the focused turn's log; where none is picked, the turn under way's, else the newest turn's; "
+          "with it open, k on the newest turn goes on to the turn under way's"),
+    ("O", "the open log's next level: a line per stretch of work, a row per step, everything"),
+    ("Tab", "hand the keys to the open log and back; there j k walk its lines, o Enter open one, g g G first, last"),
     ("y", "copy the turn's markdown, the newest turn's where none is picked"),
     ("Y", "copy the whole session as markdown: every message and turn, oldest first"),
     ("M", "the same, with each turn's times and tokens and each record's frontmatter"),
@@ -1630,34 +1635,6 @@ def open_todos(session: Session) -> list[tuple[Turn, ToDo]]:
     return [(t, d) for t in session.turns for d in t.todos if d.tag not in session.settled]
 
 
-def to_look_at(session: Session) -> list[tuple[Turn, Shown]]:
-    """The artefacts waiting for the user to look at, oldest first: every one a turn linked until a
-    line of the user's message names it, as the page's batch does once they marked it seen or noted
-    it, or a later turn's `superseded:` retires it. An artefact two turns linked waits once, under
-    the later, and one linked again after it left waits again."""
-    retired = {path: t.number for t in session.turns for path in t.retired}
-    found = {s.artefact: (t, s) for t in session.turns for s in shown_links(t, session.root, session.directory)
-             if s.artefact and not seen_since(session.looked, s.link.path, t) and retired.get(s.link.path, 0) <= t.number}
-    return list(found.values())
-
-
-def seen_since(looked: dict[str, datetime], path: str, turn: Turn) -> bool:
-    """Whether a line of the user's named `path` after `turn` linked it: a page rebuilt at its path and
-    linked again waits again."""
-    said = looked.get(path)
-    return said is not None and (turn.written is None or said > turn.written)
-
-
-ARTEFACT_LINE = re.compile(rf"^(\S+): *(?!{MISSED.pattern})\S", re.M)
-
-
-def looked_at(turns: list[Turn], messages: list[tuple[datetime, str]]) -> dict[str, datetime]:
-    """The paths of the turns' artefacts that a line of the user's messages names, in the form the
-    page's batch sends (`<path>: seen`, or a note on it), each with when it was last named."""
-    paths = {link.path for t in turns for link in t.artefacts}
-    return {m.group(1): at for at, text in sorted(messages, key=lambda m: m[0]) for m in ARTEFACT_LINE.finditer(text) if m.group(1) in paths}
-
-
 def own_previews(session: Session) -> dict[str, str]:
     """What a bare `Q7` or `A3` in the page's text shows on hover: its headline, and whether it waits."""
     def state(tag: str) -> str:
@@ -1678,10 +1655,12 @@ def waits(q: Question | TicketQuestion, settled: dict[str, Settled]) -> bool:
 class Outcome:
     """How an item that waits no longer left the tasks, as HTML."""
 
-    glance: str  # the answer in a line, for its row among the answered ones
-    said: str  # the whole of it, with where it was said, for its card and the turn that asked it
+    glance: str  # the answer in a line, for its row among the answered ones and the top of its card
+    said: str  # the whole of it, with where it was said, for the turn that asked it
+    where: str  # where it was said, under the answer on its card; empty where `glance` says it
     letter: str = ""  # the option picked, where the answer opens with one
     replaced: bool = False
+    answered: bool = True  # not so where the item went with no answer: replaced, or let go by its ticket
 
 
 def outcome(item: Question | TicketQuestion | ToDo, settled: dict[str, Settled]) -> Outcome | None:
@@ -1694,38 +1673,41 @@ def outcome(item: Question | TicketQuestion | ToDo, settled: dict[str, Settled])
     kind = "to do · " if isinstance(item, ToDo) else ""
     if how.how == "superseded":
         link = f'replaced by <a href="#{how.value.lower()}">{how.value}</a>'
-        return Outcome(link, f'<p class="v-meta">{kind}{link} in turn {how.turn:02d}</p>', replaced=True)
+        place = f"in turn {how.turn:02d}"
+        return Outcome(link, f'<p class="v-meta">{kind}{link} {place}</p>', place, replaced=True, answered=False)
     if how.how == "done":
         said = f"settled by the plan: {inline(how.value)}"
-        return Outcome(said, f'<p class="v-meta">{kind}{said}</p>')
+        return Outcome(said, f'<p class="v-meta">{kind}{said}</p>', "")
     if isinstance(item, ToDo):
-        return Outcome(esc(how.value), f'<p class="v-meta">{kind}{esc(how.value)} · {where(how, "cleared")}</p>')
+        place = where(how, "cleared")
+        return Outcome(esc(how.value), f'<p class="v-meta">{kind}{esc(how.value)} · {place}</p>', place)
     first, _, note = how.value.partition(",")
     option = next((o for o in item.options if o.letter == first.strip()), None)
     free = "" if option and how.value == option.letter else f'<p class="v-small free"><span class="v-meta">your answer</span> {esc(how.value)}</p>'
+    place = where(how, "answered")
     return Outcome(f"{option.letter} · {inline(option.text)}{f', {esc(note.strip())}' if note.strip() else ''}" if option else esc(how.value),
-                   f'{free}<p class="v-meta">{where(how, "answered")}</p>', option.letter if option else "")
+                   f'{free}<p class="v-meta">{place}</p>', place, option.letter if option else "")
 
 
 def ruling(c: TicketQuestion) -> Outcome:
     """How a ticket's question that waits no longer was settled: its ruling, as the ticket records it, or that the
     ticket holds it no more."""
     if c.named is None:
-        return Outcome("no longer a question of its ticket", f'<p class="v-meta">{esc(c.handle)} is no longer a question of its ticket</p>')
+        return Outcome("no longer a question of its ticket", f'<p class="v-meta">{esc(c.handle)} is no longer a question of its ticket</p>', esc(c.handle), answered=False)
     if c.named.ruled is None:
-        return Outcome("its ticket is done with it unruled", f'<p class="v-meta">{ticket_link(c)} is done with it unruled</p>')
+        return Outcome("its ticket is done with it unruled", f'<p class="v-meta">{ticket_link(c)} is done with it unruled</p>', ticket_link(c), answered=False)
+    place = f"ruled {esc(c.named.ruled)} in {ticket_link(c)}"
     return Outcome(inline(c.named.answer), f'<p class="v-small free"><span class="v-meta">ruling</span> {inline(c.named.answer)}</p>'
-                                           f'<p class="v-meta">ruled {esc(c.named.ruled)} in {ticket_link(c)}</p>')
+                                           f'<p class="v-meta">{place}</p>', place)
 
 
 def page(session: Session, now: datetime) -> str:
     """The session page, with every path a record writes resolved from the session's repo root."""
     root, names, directory = ROOT.set(session.root), NAMES.set(qualified.cites(session.root / AGENT)), DIRECTORY.set(session.directory)
-    looked, own = LOOKED.set(session.looked), OWN.set(own_previews(session))
+    own = OWN.set(own_previews(session))
     try:
         return assemble(view(session), now)
     finally:
-        LOOKED.reset(looked)
         OWN.reset(own)
         ROOT.reset(root)
         NAMES.reset(names)
@@ -1776,7 +1758,6 @@ class View:
     rows: tuple[Row, ...]  # newest first, each chat turn among the numbered ones by its time
     waiting: tuple[tuple[Turn, Question | TicketQuestion], ...]  # open_questions
     todos: tuple[tuple[Turn, ToDo], ...]  # open_todos
-    looks: tuple[tuple[Turn, Shown], ...]  # to_look_at
     span: tuple[str, ...]  # the dates the turns fall on: one, or the first and the last; none with no turn
 
     @property
@@ -1800,7 +1781,6 @@ def view(session: Session) -> View:
         rows=rows,
         waiting=tuple(open_questions(session)),
         todos=tuple(open_todos(session)),
-        looks=tuple(to_look_at(session)),
         span=tuple(dates) if len(dates) < 2 else (dates[0], dates[-1]),
     )
 
@@ -1830,6 +1810,14 @@ def when(t: Turn | Chat) -> str:
 # ---- the page, as HTML ------------------------------------------------------
 
 
+def faces() -> str:
+    """The page's fonts, held in the page: a stylesheet or font asked for elsewhere holds back or redraws the page as it comes."""
+    return "".join(
+        f'@font-face {{ font-family: "{family}"; font-style: {style}; font-weight: {weight}; '
+        f'src: url(data:font/woff2;base64,{base64.b64encode((FONTS / file).read_bytes()).decode()}) format("woff2"); }}\n'
+        for family, style, weight, file in FACES)
+
+
 def assemble(v: View, now: datetime) -> str:
     session = v.session
     body = "".join(chat_row(r) if isinstance(r.turn, Chat) else turn_section(r, session.settled) for r in v.rows)
@@ -1846,10 +1834,7 @@ def assemble(v: View, now: datetime) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(strip_tags(title))} · session page</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<style>{TOKENS.read_text()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}</style>
+<style>{faces()}{TOKENS.read_text()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}</style>
 <script>{THEME}</script>
 </head>
 <body>
@@ -1857,7 +1842,6 @@ def assemble(v: View, now: datetime) -> str:
 <header class="bar">
   <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.id)}" title="copy the session id: {esc(session.id)}">{esc(session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
   <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
-  <button class="log-toggle v-meta" id="log-toggle" aria-controls="log" aria-expanded="false" aria-keyshortcuts="l" data-src="{LOG}?{now:%Y%m%d%H%M%S%f}" data-live="{LIVE}" title="the focused turn's tool calls" aria-label="the focused turn's tool calls"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
   <button class="icon" id="scheme" aria-label="switch to night">
     <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
@@ -1876,7 +1860,7 @@ def assemble(v: View, now: datetime) -> str:
       </section>
     </div>
   </div>
-  <div class="side">{tasks_column(v)}{column(v.rows, session)}
+  <div class="side">{tasks_column(v)}{column(v.rows, session, now)}
   </div>
 </main>
 {card_dialog(v)}
@@ -2031,33 +2015,65 @@ def handoffs(session: Session) -> str:
     return f'\n      <p class="handoffs" id="handoffs">{"".join(lines)}</p>' if lines else ""
 
 
-def column(rows: tuple[Row, ...], session: Session) -> str:
-    """The timeline: every turn in the order of the turns beside it. A numbered turn sits under its
+def column(rows: tuple[Row, ...], session: Session, now: datetime) -> str:
+    """The timeline: what the agent is doing now (`now_entry`), then every turn in the order of the turns beside it. A numbered turn sits under its
     number with its headline, and under that the artefacts it linked; a chat turn is a quiet row of
-    its reply's first line. The session that continued this one is at its top, the one it continued
-    at its bottom, each a link to that session's page."""
-    groups = "".join(chat_group(r) if isinstance(r.turn, Chat) else f"""
+    its reply's first line, and several between two numbered turns are folded into one row
+    that counts them. The session that continued this one is above the turns, the one it continued
+    below them, each a link to that session's page."""
+    record = lambda r: f"""
     <section class="group{'' if r.artefacts else ' bare'}" id="tl{r.key}">
       <a class="v-num turn-ref" href="#t{r.key}">{r.key}</a><div class="tl">{timeline_row(r)}</div>
-    </section>""" for r in rows)
+    </section>"""
+    numbered = [n for n, r in enumerate(rows) if isinstance(r.turn, Turn)]
+    between = range(numbered[0], numbered[-1]) if numbered else range(0)
+    groups, chats = "", []  # `chats`: those met since the last numbered turn
+    for n, r in enumerate(rows):
+        if n in between and isinstance(r.turn, Chat):
+            chats.append(r)
+            continue
+        groups += folded_chats(chats) + (chat_group(r) if isinstance(r.turn, Chat) else record(r))
+        chats = []
     later = "".join(timeline_end(session, "next", s) for s in session.following)
     earlier = timeline_end(session, "previous", session.previous) if session.previous else ""
     return f"""
   <aside class="column" id="{COLUMN}" aria-labelledby="column-title">
-    <div class="column-head"><h2 class="v-meta" id="column-title">timeline</h2><span class="grow"></span>{newest_control(rows)}<button type="button" class="ib fold" id="fold-timeline" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the timeline"{tip("Fold the timeline" + chr(10) + "The turns get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{later}{groups or '<p class="v-meta">no turn yet</p>'}{earlier}
+    <div class="column-head"><h2 class="unseen" id="column-title">Timeline</h2><span class="grow"></span>{newest_control(rows)}<button type="button" class="ib fold" id="fold-timeline" aria-keyshortcuts="Q" aria-expanded="true" aria-label="fold the timeline"{tip("Fold the timeline" + chr(10) + "The turns get the room.")}>{ICONS["right"].replace('class="ico"', 'class="ico when-open"')}{ICONS["left"].replace('class="ico"', 'class="ico when-folded"')}</button></div>{now_entry(session.plan, now)}{later}{groups or '<p class="v-meta">no turn yet</p>'}{earlier}
   </aside>"""
 
 
+def now_entry(plan: tuple[PlanStep, ...], now: datetime) -> str:
+    """The timeline's first entry, which opens the log: what the agent is doing, which log.js writes while a turn is
+    under way. Between turns it says what runs in the background, and shows only where something does."""
+    background = [step for step in walk(plan) if step.jobs and step.state != "done"]
+    more = f" and {len(background) - 1} more" if len(background) > 1 else ""
+    between = (f'<span class="between"{tip("Runs in the background" + chr(10) + "whether or not a turn does")}>{ICONS["term"]}'
+               f'<span>{strip_links(inline(background[0].text))}{more}</span></span>') if background else ""
+    return (f'\n    <button type="button" class="now{" runs" if between else ""}" id="now" aria-controls="log" aria-expanded="false" '
+            f'aria-keyshortcuts="l" data-src="{LOG}?{now:%Y%m%d%H%M%S%f}" data-live="{LIVE}"{tip("Under way now" + chr(10) + "Opens its log.")}>'
+            f'<span class="now-line"></span>{between}</button>')
+
+
 CHEVRONS = {"next": "M3 8.5 7 4.5l4 4", "previous": "M3 5.5l4 4 4-4"}
+TIMELINE_ENDS = {"next": "Continued in", "previous": "Continues"}
 
 
 def timeline_end(session: Session, label: str, other: str) -> str:
     """A link at an end of the timeline to the page of a session this one continued or was continued in."""
     title = session.titles.get(other) or other[:8]
-    return (f'\n    <a class="tl-end {label}" href="{esc((session.others[other] / PAGE).as_uri())}" title="{esc(strip_tags(inline(title)))} · {esc(other)}">'
+    return (f'\n    <a class="tl-end {label}" href="{esc((session.others[other] / PAGE).as_uri())}" title="{TIMELINE_ENDS[label]}: {esc(strip_tags(inline(title)))} · {esc(other)}">'
             f'<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" '
             f'stroke-linejoin="round" aria-hidden="true"><path d="{CHEVRONS[label]}"/></svg>'
-            f'<span class="v-meta">{label}</span> <span class="title">{esc(strip_tags(inline(title)))}</span></a>')
+            f'<span class="title">{esc(strip_tags(inline(title)))}</span></a>')
+
+
+def folded_chats(rows: list[Row]) -> str:
+    """Chat turns that follow each other, in one row that counts them; one alone is its own row."""
+    if len(rows) < 2:
+        return "".join(map(chat_group, rows))
+    return f"""
+    <details class="chats"><summary class="group chat fold-head"><span class="turn-ref">{FOLD_CHEVRON}</span><span class="tl"><span class="hl">{len(rows)} chat replies</span></span></summary>{"".join(map(chat_group, rows))}
+    </details>"""
 
 
 def chat_group(r: Row) -> str:
@@ -2073,13 +2089,8 @@ def chat_group(r: Row) -> str:
 def timeline_row(r: Row) -> str:
     """What follows a turn's number in the timeline: its headline, then its artefacts."""
     headline = esc(strip_tags(inline(r.turn.headline)))
-    items = "".join(f'<li{seen_mark(s, r.turn)}>{opening_key(s)}<span class="tl-art">{type_icon(s.link.path)}{artefact(s, "artefact")}</span></li>' for s in r.artefacts)
+    items = "".join(f'<li>{opening_key(s)}<span class="tl-art">{type_icon(s.link.path)}{artefact(s, "artefact")}</span></li>' for s in r.artefacts)
     return f'<a class="hl" href="#t{r.key}" tabindex="-1" title="{headline}">{headline}</a>' + (f"<ol>{items}</ol>" if items else "")
-
-
-def seen_mark(s: Shown, turn: Turn) -> str:
-    """An artefact the user marked seen and sent, as the timeline marks it."""
-    return f' class="seen"{tip("You looked at it" + chr(10) + "and the agent was told")}' if seen_since(LOOKED.get(), s.link.path, turn) else ""
 
 
 def newest_control(rows: tuple[Row, ...]) -> str:
@@ -2128,7 +2139,6 @@ ICONS = {
     "note": svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
     "send": svg('<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/>'
                 '<path d="m21.854 2.147-10.94 10.939"/>'),
-    "eye": svg('<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>'),
     "play": svg('<polygon points="6 3 20 12 6 21 6 3"/>'),
     "term": svg('<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>', 13),
     "review": svg('<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>', 15),
@@ -2154,6 +2164,7 @@ ICONS = {
     "what": svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
     "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
 }
+FOLD_CHEVRON = ICONS["right"].replace('class="ico"', 'class="ico chev"')  # at the head of every fold, turned down while it is open
 # What an artefact is, by its path, as its icon says: (the icon, its name in the tooltip).
 TYPES = (
     (re.compile(r"(^|/)diffviews/[^/]*\.html?$|review[^/]*\.html?$", re.I), "review", "Review page"),
@@ -2185,14 +2196,37 @@ def button(icon: str, key: str, act: str, says: str, cls: str = "") -> str:
 
 
 STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "In flight\nUnder way now.",
-              "next": "Next\nNothing needed from you yet.", "done": "Landed\nMerged or shipped, at the time under it."}
+              "next": "Next\nNothing needed from you yet.", "done": "Landed\nMerged or shipped, at the time beside it."}
+
+
+NEXT = 3  # the steps to come that the column shows before the rest is asked for
+
+
+def rest_of(section: str, says: str, rows: str) -> str:
+    """The rows of a section past those it shows, folded."""
+    return f'<details class="rest" id="rest-{section}"><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>{says}</span></summary>{rows}</details>'
+
+
+def landed_steps(landed: list[PlanStep]) -> str:
+    """What landed, the newest first: that one shown, the others folded."""
+    first, *rest = (step_row(s, 0) for s in landed)
+    return f'<div class="t-gap"></div>{first}' + (rest_of("landed", f"{len(rest)} more", "".join(rest)) if rest else "")
+
+
+def next_steps(coming: list[str], under_way: list[str]) -> str:
+    """The plan's steps to come, the first NEXT of them shown, the others and those under way folded."""
+    rest = coming[NEXT:]
+    says = ", ".join([f"{len(rest)} more"] * bool(rest) + [f"{len(under_way)} under way"] * bool(under_way))
+    folded = rest_of("next", says, "".join(rest) + ('<div class="t-gap"></div>' if rest and under_way else "") + "".join(under_way)) if says else ""
+    return ('<div class="t-gap"></div>' if coming or folded else "") + "".join(coming[:NEXT]) + folded
 
 
 def tasks_column(v: View) -> str:
-    """The tasks, in the order the user should look at them: what needs them, each call and to-do
-    under the plan step it holds up, those no step names first; the artefacts to look at; what is in
-    flight; what comes next; what has landed, newest first; what was answered, folded. The plan's steps are drawn as the plan nests them, a step the user holds
-    up at the top level. Every item's card waits in the page's dialog (`card_dialog`)."""
+    """The tasks, in the order the user should look at them: what needs them, each call and to-do under the
+    plan step it holds up, those no step names first; the plan's next steps (`next_steps`); what landed last
+    (`landed_steps`); what was answered, folded. Each row's icon or tag says which of them it is.
+    The plan's steps are drawn as the plan nests them, a step the user holds up at the top level.
+    Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
     named = {tag for step in walk(v.session.plan) if step.state != "done" for tag in step.waits}
     sections: dict[str, list[str]] = {"needs": [row for handle, row in open_rows.items() if handle not in named], "doing": [], "next": []}
@@ -2212,26 +2246,14 @@ def tasks_column(v: View) -> str:
 
     for step in v.session.plan:
         visit(step, None, -1)
-    looks = [look_row(t, s) for t, s in v.looks]
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
-    # the turn under way's newest steps, which log.js draws from the live hook's file while there is one
-    working = ('<button type="button" class="live-log" id="working" hidden>'
-               '<span class="live-head"><span class="pulse" aria-hidden="true"></span><span class="live-name">live</span>'
-               '<span class="live-count"></span></span><span class="live-steps"></span>'
-               '<span class="live-all">open the log</span></button>')
-    label = lambda text: f'<div class="t-label v-meta">{text}</div>'
-    plan = sections["doing"] + sections["next"]
-    body = ((label("waiting on you") + "".join(sections["needs"]) if sections["needs"] else "")
-            + (f'<div class="t-gap"></div>{label("to look at")}{"".join(looks)}' if looks else "")
-            + f'<div class="t-gap"></div>{working}'
-            + (label("the agent's plan") + "".join(sections["doing"])
-               + ('<div class="t-gap"></div>' if sections["doing"] and sections["next"] else "") + "".join(sections["next"]) if plan else "")
-            + (f'<div class="t-gap"></div>{label("landed")}{"".join(step_row(s, 0) for s in landed)}' if landed else "")
-            + answered_list(v.session))
     count = len(v.waiting) + len(v.todos)
+    body = ("".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
+            + (landed_steps(landed) if landed else "")
+            + answered_list(v.session))
     return f"""
-    <section class="tasks{'' if count or looks else ' quiet'}" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
-      <div class="t-head"><h2 class="t-title" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
+    <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
+      <div class="t-head"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
       <div class="t-list">{body}</div>
     </section>"""
 
@@ -2244,7 +2266,7 @@ def card_dialog(v: View) -> str:
     cards = [todo_card(t, i, outcome(i, settled)) if isinstance(i, ToDo) else decide_card(t, i, outcome(i, settled))
              for t in v.session.turns for i in (*t.questions, *t.todos)]
     return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">{"".join(cards)}
-  <section class="review" id="review" aria-label="the batch, as the session gets it" tabindex="-1" hidden></section>
+  <section class="review" id="review" aria-label="the batch" tabindex="-1" hidden></section>
 </div></div>"""
 
 
@@ -2255,15 +2277,15 @@ def answered_list(session: Session) -> str:
     if not items:
         return ""
     count = sum(out is not None for _, out in items)
-    return (f'<details class="past-list"{"" if count else " hidden"}><summary class="v-meta">answered <b class="v-num">{count}</b></summary>'
+    return (f'<details class="past-list"{"" if count else " hidden"}><summary class="fold-head v-meta" aria-keyshortcuts="A">{FOLD_CHEVRON}<span>answered <b class="v-num">{count}</b></span></summary>'
             f'{"".join(past_row(i, out) for i, out in items)}</details>')
 
 
 def past_row(item: Question | TicketQuestion | ToDo, out: Outcome | None) -> str:
     anchor = card_anchor(item)
     options = f' data-options="{"".join(o.letter for o in item.options)}"' if isinstance(item, Question) else ""
-    return (f'<div class="t-row past" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options}{"" if out else " hidden"}>'
-            f'<a class="qt v-num" href="#{anchor}">{item.tag}</a><span class="t-h">{row_headline(item)}</span>'
+    return (f'<div class="t-row past{' answered' if out and out.answered else ''}" data-handle="{esc(item.handle)}" data-kind="past" data-card="{anchor}"{options}{"" if out else " hidden"}>'
+            f'<a class="qt v-num" href="#{anchor}">{item.tag}{ANSWERED}</a><span class="t-h">{row_headline(item)}</span>'
             f'<span class="t-said">{out.glance if out else ""}</span></div>')
 
 
@@ -2273,7 +2295,7 @@ def card_anchor(item: Question | TicketQuestion | ToDo) -> str:
 
 def step_row(step: PlanStep, depth: int) -> str:
     """A plan step: its state's icon, its words, when it landed, what runs it and what to look at for it."""
-    when = f'<span class="t-job v-meta">{esc(step.landed)}</span>' if step.landed else ""
+    when = f' <span class="t-when v-meta">{esc(step.landed)}</span>' if step.landed else ""
     jobs = "".join(f'<span class="t-job v-meta"{tip("Runs in the background" + chr(10) + "whether or not a turn does")}>{ICONS["term"]}{esc(j)}</span>'
                    for j in step.jobs)
     see = "".join(f'<a class="ib" href="{esc(href(path))}" target="_blank" rel="noopener" {ARTEFACT}="{esc(resolved(path, ROOT.get(), DIRECTORY.get()))}"'
@@ -2320,39 +2342,31 @@ def todo_row(turn: Turn, d: ToDo) -> str:
     return item_row(d.handle, "do", d.tag.lower(), d.tag, strip_links(inline(d.headline)), picks)
 
 
-def look_row(turn: Turn, s: Shown) -> str:
-    """An artefact to look at: it opens only when the user opens it, and leaves once they marked it
-    seen and sent the batch."""
-    return (f'<div class="t-row art" data-handle="{esc(s.link.path)}" data-kind="look">{type_icon(s.link.path)}'
-            f'<span class="t-h">{artefact(s, "art-title open")}</span>'
-            f'<span class="t-acts">{button("note", "n", "note", "Add a note on it")}'
-            f'{button("x", "x", "dismissed", "Dismiss it" + chr(10) + "You need not look at it. It leaves this list when you send, and the agent is told.")}'
-            f'<a class="ib" href="{esc(s.href)}" target="_blank" rel="noopener" aria-keyshortcuts="o" aria-label="open it"{tip("Open it" + chr(10) + "Nothing opens by itself.")}>{ICONS["open"]}</a></span>'
-            f'<span class="t-pick"><button type="button" class="seen-btn" data-act="seen" aria-pressed="false" aria-keyshortcuts="s"'
-            f'{tip("Mark it seen" + chr(10) + "It leaves this list when you send, and the agent is told.")}>{ICONS["eye"]}<span>Mark seen</span></button>{wait_button()}</span></div>')
-
-
 def strip_links(html_text: str) -> str:
     """Inline HTML with its links taken out, their text kept: a row's headline is one click target."""
     return re.sub(r"</?a\b[^>]*>", "", html_text)
 
 
+ANSWERED = f'<span class="answered-mark" role="img" aria-label="answered" data-tip="Answered">{ICONS["done"]}</span>'  # beside the tag; the page shows it on what was answered
+
+
 def card(*, cls: str, anchor: str, handle: str, kind: str, rail: str, headline: str, meta: str, body: str, keys: str,
          out: Outcome | None, opens: str = "", data: dict[str, str] | None = None, noted: str = "note") -> str:
-    """One item as its card: its tag in the rail, its headline, its kind and where it came from, all
+    """One item as its card: its tag in the rail, its headline, where it came from, all
     of its context, and the keys that act on it. `handle` is what the batch names it by; `noted` is
     what n gives it, a note, or the answer itself where it offers no option to pick; `opens` is what
-    o opens; `out` is how it was answered, which makes the card read-only, as page.js makes one whose
+    o opens; `out` is how it was answered, which opens the card and makes it read-only, as page.js makes one whose
     answer was sent; `data`, the card's further `data-` attributes, which page.js reads."""
     opening = f"<span><kbd>o</kbd> {opens}</span>" if opens else ""
+    answered = f'<p class="answer">{out.glance}</p>' + (f'<p class="v-meta">{out.where}</p>' if out.where else "") if out else ""
     attributes = "".join(f' data-{name}="{esc(value)}"' for name, value in {"handle": handle, "kind": kind, **(data or {})}.items())
     return f"""
-<article class="card {cls}{' past' if out else ''}" id="{anchor}"{attributes} tabindex="-1">
-  <span class="rail v-num">{rail}</span>
+<article class="card {cls}{' past' if out else ''}{' answered' if out and out.answered else ''}" id="{anchor}"{attributes} tabindex="-1">
+  <span class="rail v-num">{rail}{ANSWERED}</span>
   <div class="card-main">
+    <div class="outcome">{answered}</div>
     <h3 class="v-h2">{headline}</h3>
-    <p class="v-meta from">{kind} · {meta}</p>
-    <div class="outcome">{out.said if out else ""}</div>
+    <p class="v-meta from">{meta}</p>
     <div class="card-body">{body}</div>
     <p class="keys-row past-keys v-meta">{opening}<span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>Esc</kbd> back</span></p>
     <p class="keys-row v-meta">{opening}{keys}<span><kbd>w</kbd> wait what</span><span><kbd>n</kbd> {noted}</span><span><kbd>u</kbd> clear</span><span><kbd>[</kbd> <kbd>]</kbd> items</span><span><kbd>r</kbd> review</span></p>
@@ -2378,7 +2392,7 @@ def decide_card(turn: Turn, q: Question | TicketQuestion, out: Outcome | None) -
         detail = f'<p class="q-detail">{inline(q.named.detail)}</p>' if q.named and q.named.detail else ""
         return card(cls="ticket", anchor=ticket_question_anchor(q), handle=q.handle, kind="decide", rail=q.tag,
                     headline=inline(q.headline), body=detail, noted="answer in words", out=out,
-                    meta=f"{ticket_link(q, opens=True)} · {asked_in(turn, 'put to you')}{'' if out else ' · it clears once its ticket records the ruling'}",
+                    meta=f"{ticket_link(q, opens=True)} · {asked_in(turn, 'put to you')}",
                     keys="", opens="open the ticket" if q.named else "")
     detail = f'<p class="q-detail">{inline(q.detail)}</p>' if q.detail else ""
     why = f'<p class="why v-small"><span class="v-meta">why</span> {inline(q.why)}</p>' if q.why else ""
@@ -2389,9 +2403,8 @@ def decide_card(turn: Turn, q: Question | TicketQuestion, out: Outcome | None) -
                     meta=meta, body=f'{detail}<p class="blind-test">blind · {artefact(test, "link open")}</p>{leaned(q)}',
                     keys="", opens="open the test", out=out, noted="the answer the test gave you")
     letters = "".join(o.letter for o in q.options)
-    keys = f'<span>{" ".join(f"<kbd>{o.letter}</kbd>" for o in q.options)} pick that option</span>'
     return card(cls="question", anchor=q.tag.lower(), handle=q.handle, kind="decide", rail=q.tag, headline=inline(q.headline),
-                meta=meta, body=detail + option_table(q, out.letter if out else "") + why + leaned(q), keys=keys, out=out, data={"options": letters})
+                meta=meta, body=detail + option_table(q, out.letter if out else "") + why + leaned(q), keys="", out=out, data={"options": letters})
 
 
 def for_ticket(q: Question) -> str:
@@ -2492,7 +2505,7 @@ def more(t: Turn) -> str:
     holds = " and ".join(["the details"] * bool(t.lead and t.details) + ["the agent's notes"] * bool(t.notes))
     return f"""{shown}
 <details class="said more">
-  <summary><span class="v-meta who">more</span><span class="preview">{holds}</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
+  <summary class="fold-head" aria-keyshortcuts="m"{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}>{FOLD_CHEVRON}<span class="v-meta who">more</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
   <div class="said-text">{folded}</div>
 </details>"""
 
@@ -2514,7 +2527,7 @@ def rail(r: Row, key: str) -> str:
     what the user sent it, and what its requests took."""
     when = r.when[11:] or r.when  # a record the transcript has no time for has only its date
     return (f'<span class="rail">{key}<span class="meta v-meta"><span class="when"{tip(r.when)}>{esc(when)}</span>'
-            f'{what_you_sent(r)}{spent(r.spent)}</span>{COPY_TURN}{LOG_TURN}</span>')
+            f'{what_you_sent(r)}{spent(r.spent)}</span><span class="turn-acts">{COPY_TURN}{LOG_TURN}</span></span>')
 
 
 def what_you_sent(r: Row) -> str:
@@ -2609,7 +2622,7 @@ def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> 
         for m in messages)
     return f"""
 <details class="{cls}">
-  <summary><span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
+  <summary class="fold-head">{FOLD_CHEVRON}<span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
   <div class="said-text">{parts}</div>
 </details>"""
 
@@ -2721,12 +2734,12 @@ COPY_ICON = (
     '<path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>'
 )
 COPY_CODE = f'<button class="copy-code" type="button" aria-label="copy the code" title="copy">{COPY_ICON}</button>'
-# Under a turn's number: copies the turn's record, as `y` does with the cursor on the turn. Out of the Tab order,
+# Under a turn's number: copies the turn's record, or opens its log, as `y` and `l` do with the cursor on the turn. Out of the Tab order,
 # which goes from turn to turn.
 COPY_TURN = (f'<button class="copy-turn" type="button" tabindex="-1" aria-label="copy the turn\'s markdown" '
              f'aria-keyshortcuts="y" title="copy the turn\'s markdown (y)">{COPY_ICON}</button>')
-# where no key reaches it, on a phone, the turn's tool calls are this button's (page.js)
-LOG_TURN = f'<button class="turn-log" type="button" tabindex="-1" aria-label="this turn\'s tool calls">{ICONS["log"]}</button>'
+LOG_TURN = (f'<button class="turn-log" type="button" tabindex="-1" aria-label="the turn\'s log" '
+            f'aria-keyshortcuts="l" title="the turn\'s log (l)">{ICONS["log"]}</button>')
 
 
 def with_copy(rule: Callable):
