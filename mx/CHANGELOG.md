@@ -1,3 +1,7 @@
+## 1.2.3
+
+- Merge queue check sees the project's environment
+
 ## 1.2.2
 
 - The retro tests no longer trip over a crash in tee
