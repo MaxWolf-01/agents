@@ -479,6 +479,9 @@ try:
     code = fakes.own_bin(w.scratch / "plugin", *names)
     w.hub.SCRIPT = code / "container-hub"
     adapter = w.scratch / "front_end.py"  # not beside the hub, which would import it
+    skills = fakes.MX / "skills"
+    check("the hub's code is that of the session page's reader, the handoff hooks and the tracker too", set(),
+          {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker.py"} - set(w.hub.CODE))
     w.hub.CODE = (code / "container-hub", code / "diffview", adapter)
     w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
     w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE = w.hub.PAGE_CODE = (
@@ -507,7 +510,7 @@ try:
         with adapter.open("a") as f:
             f.write(f"# {name}\n")
         check(f"adapters changed to ones a new hub could not load ({name}) leave the hub on the code it runs", False, watched.step(3))
-        check("...and the log says why", True, re.search(rf"mx's adapters do not load.*{re.escape(why)}", "\n".join(said()), re.DOTALL) is not None)
+        check("...and the log says why", True, re.search(rf"its mx does not load.*{re.escape(why)}", "\n".join(said()), re.DOTALL) is not None)
     adapters.unlink()
     adapters.symlink_to(fakes.ADAPTERS)
     w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))

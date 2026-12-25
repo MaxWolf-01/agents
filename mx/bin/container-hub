@@ -59,9 +59,8 @@ named since, while the registry says one runs. An idle session needs you when it
 no later turn answered or superseded, or a turn record written since you last visited its unit; a session idle on a
 worker or a run, whose turns since were chat turns, does not. Its detail on hover holds its status line: the headline of
 its newest turn, a turn record's heading or the first line of a chat turn. Both are read from the session's page
-directory by the newest mx plugin's own reader; with no plugin installed, every idle session's dot is hollow and none
-has a status line. That directory is `<account>/session-pages/<session id>/`, outside every checkout, or, for a session
-whose page an older mx wrote, its agent repo's `sessions/<session id>/`.
+directory by the session page's own reader. That directory is `<account>/session-pages/<session id>/`, outside every
+checkout, or, for a session whose page an older mx wrote, its agent repo's `sessions/<session id>/`.
 
 The rail's search box (ctrl+alt+f) finds every session a person started, on every host, as fzf finds a line of its
 title, short id and session id, a prefix of either id first: every unit, ended ones included, and every other session
@@ -208,7 +207,7 @@ A unit's box can also hand its session off to a new session in the same pane, fr
 (/mx:handoff). It does so where the session runs idle in a pane the box can type into, in a project with an agent
 repo. A session idle but for a command or an agent it left running in the background counts: a /clear keeps those
 running. The handoff is the continuation handoff a /clear would hand the new session. It sits in the agent repo of the
-session's working directory, and the newest mx plugin's own hook (`handoff/checkpoint.py`) finds it.
+session's working directory, and mx's own hook (`handoff/checkpoint.py`) finds it.
 
 The box offers one of three things, the handoff linked beside it where there is one:
 
@@ -312,7 +311,8 @@ the hub hands to a top-level load of / alone, so a page the hub serves cannot ac
 It shares the tab's origin all the same, so a page that scripts the tab itself is not stopped; only a page served from
 another origin would be.
 
-The hub runs its own code, and diffview's beside it and that of mx's adapters, as they were when it started. Within a few seconds of any
+The hub runs its own code, diffview's beside it, and that of the adapters and the skills' modules of the mx it ships with, as they
+were when it started; an mx installed elsewhere on the host is none of it. Within a few seconds of any
 changing on disk it runs again, in the same process and on the same sockets, once the requests under way are answered: a
 request made meanwhile waits for the new code, and every event stream is back within a second. Code that does not
 compile it leaves on disk, and says so once in its log. The pages' code (container-hub.html, diffview.html) it reads at
@@ -411,7 +411,7 @@ JOB_STATE = Path(os.environ.get("JOB_STATE_DIR") or HOME / ".local" / "state" / 
 
 def load_adapters() -> tuple[Any, tuple[Path, ...]]:
     """mx's interface to the base harnesses (its `front_end.py`), a set of modules of this hub's own, and their files.
-    An mx plugin's script the hub loads later (load_plugin_module) imports modules of the same names, its own plugin's.
+    The skills' modules (load_skills) import a set of their own.
     None where they do not load, said on stderr."""
     code = adapter_code(ADAPTERS)
     sys.dont_write_bytecode = True  # its cache would land in mx's directory
@@ -437,6 +437,25 @@ def forget_modules(files) -> None:
 
 
 front_end, ADAPTER_CODE = load_adapters()
+
+SKILLS = (HERE.parent / "skills").resolve()
+TRACKER = SKILLS / "tracker" / "tracker.py"
+TOKENS = SKILLS / "show" / "house-style" / "tokens.css"
+
+
+def load_skills() -> tuple[Any, Any]:
+    """The session page's reader, by whose rules the rail counts a question open as the page shows it, and the handoff
+    hooks, whose code finds the handoff a /clear picks up."""
+    path = sys.path[:]
+    sys.path[:0] = [str(SKILLS / "session-page"), str(SKILLS / "handoff")]
+    try:
+        return importlib.import_module("session_page"), importlib.import_module("checkpoint")
+    finally:
+        sys.path[:] = path
+
+
+page_reader, handoff_hooks = load_skills() if sys.argv[1:2] != ["open"] else (None, None)  # `open` reads no session
+SKILL_CODE = tuple(sorted(Path(f) for m in list(sys.modules.values()) if (f := getattr(m, "__file__", None)) and Path(f).is_relative_to(SKILLS)))
 
 TRELLIS = {  # fetched, not committed: its licence asks a sponsorship for commercial use
     "index.js": "239bc6506cdc4b4391a34a091d87fe4dc7ab46a2152f24781bd261621a652220",
@@ -562,18 +581,6 @@ class Tracker:
 
 
 ROOTS: dict[Path, Path] = {}  # an agent directory -> the root of its tracker, which does not move
-
-
-def tracker_command() -> str | None:
-    """`tracker` from the mx plugin: on PATH inside a session, where a base harness keeps the plugin otherwise."""
-    if found := shutil.which("tracker"):
-        return found
-    return str(mx_script("tracker/tracker.py") or "") or None
-
-
-def mx_script(script: str) -> Path | None:
-    """A script of the newest mx plugin a base harness has installed, by its path under the plugin's `skills/`."""
-    return front_end.plugin_file(f"skills/{script}")
 
 
 def signature(root: Path) -> tuple:
@@ -816,17 +823,16 @@ def tracker_at(agent: Path | None, wait: bool = False) -> Tracker | None:
     file has changed; one that refuses to read keeps the read before. None where there is none, or none was read yet."""
     if agent is None:
         return None
-    command = tracker_command()
     looked(agent.parent)
-    if not command or not agent.parent.is_dir():
+    if not agent.parent.is_dir():
         return None
     root = ROOTS.get(agent)
-    stamp = (command, signature(agent / "tickets"), signature(root) if root and root != agent / "tickets" else None)
-    return BEHIND.get(("tracker", agent), stamp, lambda: read_tracker(agent, command), wait=wait)
+    stamp = (signature(agent / "tickets"), signature(root) if root and root != agent / "tickets" else None)
+    return BEHIND.get(("tracker", agent), stamp, lambda: read_tracker(agent), wait=wait)
 
 
-def read_tracker(agent: Path, command: str) -> Tracker:
-    run = subprocess.run([command, "data"], cwd=agent.parent, capture_output=True, text=True, check=False, timeout=ASK_WAIT)
+def read_tracker(agent: Path) -> Tracker:
+    run = subprocess.run([TRACKER, "data"], cwd=agent.parent, capture_output=True, text=True, check=False, timeout=ASK_WAIT)
     if run.returncode != 0:
         raise RuntimeError(f"tracker data in {agent.parent} failed: {run.stderr.strip()[:300]}")
     data = json.loads(run.stdout)
@@ -2363,7 +2369,7 @@ def unit_view(key: str, live: dict[str, dict], memo: dict, unkept: dict | None =
                                else {"status": "gone", "title": s, "diff": []})} for s in slugs]
     state = None if not session else shown_state(entry, memo) if entry else "ended"
     last = last_turn(session_page, entry, memo)
-    said = page_says(session_page.parent if session_page and session_page.is_file() else None, page_reader(memo))
+    said = page_says(session_page.parent if session_page and session_page.is_file() else None)
     title = ((records and session_title(records)) or (session and transcript_read(session, memo).title) or (entry or {}).get("name")
              or (f"session {session[:8]}" if session else "loose pages"))
     board = tracker.agent / "board.html" if tracker else None
@@ -2508,72 +2514,69 @@ PAGE_SAYS: dict[Path, tuple[tuple, dict]] = {}
 NOTHING_SAID = {"questions": 0, "todos": 0, "recorded": 0, "status_line": "", "asks": []}
 
 
-def page_says(directory: Path | None, reader) -> dict:
+def page_says(directory: Path | None) -> dict:
     """What a session's page directory says it needs: how many questions and to-dos are open, by the reader's own rule, when
     the newest turn record was written, and the status line, the newest turn's headline: a turn record's H1, or
     the first line of a chat turn's reply. A record's time is its file's, which the transcript would only confirm
-    at the cost of reading all of it. Read again only once a record, the session.md the reader also reads and may
-    refuse, or the reader has changed."""
-    if not reader or not directory:
+    at the cost of reading all of it. Read again only once a record, or the session.md the reader also reads and may
+    refuse, has changed."""
+    if not directory:
         return NOTHING_SAID
     try:
         records = {p: p.stat() for p in sorted((directory / "turns").glob("*.md"))}
     except OSError:  # one gone between the glob and the stat: read at the next look
         return PAGE_SAYS.get(directory, ((), NOTHING_SAID))[1]
-    signature = (reader.__file__, stamp(directory / "session.md"), *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()))
+    signature = (stamp(directory / "session.md"), *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()))
     if (hit := PAGE_SAYS.get(directory)) and hit[0] == signature:
         return hit[1]
     written = lambda t: datetime.fromtimestamp(records[t.path].st_mtime, UTC) if t.path in records else None
     try:
-        session = reader.read_session(directory, Path(os.devnull))
+        session = page_reader.read_session(directory, Path(os.devnull))
         session = replace(session, turns=tuple(replace(t, written=written(t)) for t in session.turns))
         turns = list(session.turns)
-        newest = reader.in_order(turns, list(session.chats))[-1:]
-    except (reader.RecordError, OSError) as e:  # a record the reader refuses, which the session's own hooks send back
+        newest = page_reader.in_order(turns, list(session.chats))[-1:]
+    except (page_reader.RecordError, OSError) as e:  # a record the reader refuses, which the session's own hooks send back
         print(f"reading {directory}: {e}", file=sys.stderr, flush=True)
         said = NOTHING_SAID
     else:
-        questions = reader.open_questions(session)
-        todos = reader.open_todos(session) if hasattr(reader, "open_todos") else []  # a reader from before to-dos has none
-        said = {"questions": len(questions), "todos": len(todos), "asks": asks(reader, session, questions, todos),
+        questions = page_reader.open_questions(session)
+        todos = page_reader.open_todos(session)
+        said = {"questions": len(questions), "todos": len(todos), "asks": asks(session, questions, todos),
                 "recorded": max((t.written.timestamp() for t in turns if t.written), default=0),
-                "status_line": "" if not newest else plain(reader, first_line(newest[0].reply) if isinstance(newest[0], reader.Chat)
+                "status_line": "" if not newest else plain(first_line(newest[0].reply) if isinstance(newest[0], page_reader.Chat)
                                                            else newest[0].headline)}
     PAGE_SAYS[directory] = signature, said
     return said
 
 
-def asks(reader, session, questions: list, todos: list) -> list[dict]:
+def asks(session, questions: list, todos: list) -> list[dict]:
     """The open questions and to-dos as the session page's cards hold them, rendered by its own reader as it renders the
     page, so that a link resolves from the session's repo root: each one's handle, its kind, its headline, detail,
     recap and what an answer unblocks as HTML, a question's options, and the artefacts it leans on as the page links
-    them. Where the record asking it was written, by its file's time, is when it last changed. A reader from before a
-    field has it empty."""
+    them. Where the record asking it was written, by its file's time, is when it last changed. One of a
+    kind without a field has it empty."""
     def one(turn, item, kind: str) -> dict:
-        links = [{"text": reader.strip_tags(reader.inline(link.text, paths=False)).strip() or link.path,
-                  "href": reader.href(link.path, session.root, session.directory)} for link in getattr(item, "links", ())]
+        links = [{"text": page_reader.strip_tags(page_reader.inline(link.text, paths=False)).strip() or link.path,
+                  "href": page_reader.href(link.path, session.root, session.directory)} for link in getattr(item, "links", ())]
         if ticket := getattr(item, "ticket", ""):  # one put to the user for a ticket links the ticket, as its card does
             links.append({"text": f"{ticket.split()[0]}, its ticket",
-                          "href": reader.href(reader.ticket_path(ticket.split()[0]), session.root, session.directory)})
+                          "href": page_reader.href(page_reader.ticket_path(ticket.split()[0]), session.root, session.directory)})
         named = getattr(item, "named", None)
         detail = getattr(item, "detail", "") or (named.detail if named and not hasattr(item, "detail") else "")
         return {"handle": item.handle, "kind": kind,
                 "written": turn.written.timestamp() if turn.written else 0,
-                "headline": reader.inline(item.headline), "detail": reader.inline(detail),
-                "recap": reader.block(item.recap) if getattr(item, "recap", "") else "",
-                "unblocks": reader.inline(getattr(item, "unblocks", "")),
-                "options": [{"letter": o.letter, "text": reader.inline(o.text)} for o in getattr(item, "options", ())],
+                "headline": page_reader.inline(item.headline), "detail": page_reader.inline(detail),
+                "recap": page_reader.block(item.recap) if getattr(item, "recap", "") else "",
+                "unblocks": page_reader.inline(getattr(item, "unblocks", "")),
+                "options": [{"letter": o.letter, "text": page_reader.inline(o.text)} for o in getattr(item, "options", ())],
                 "links": links}
 
     def rendered() -> list[dict]:
-        reader.ROOT.set(session.root)
-        reader.DIRECTORY.set(session.directory)
-        if all(hasattr(reader, name) for name in ("NAMES", "qualified", "AGENT")):
-            reader.NAMES.set(reader.qualified.cites(session.root / reader.AGENT))
+        page_reader.ROOT.set(session.root)
+        page_reader.DIRECTORY.set(session.directory)
+        page_reader.NAMES.set(page_reader.qualified.cites(session.root / page_reader.AGENT))
         return [one(t, q, "question") for t, q in questions] + [one(t, d, "todo") for t, d in todos]
 
-    if not all(hasattr(reader, f) for f in ("href", "block", "ticket_path", "ROOT", "DIRECTORY")):
-        return []
     return contextvars.copy_context().run(rendered)
 
 
@@ -2592,9 +2595,9 @@ def first_line(markdown: str) -> str:
     return ""
 
 
-def plain(reader, markdown: str) -> str:
+def plain(markdown: str) -> str:
     """One line of markdown as text, rendered as the session page renders a headline, then stripped of its tags."""
-    return reader.strip_tags(reader.inline(markdown, paths=False)).strip()
+    return page_reader.strip_tags(page_reader.inline(markdown, paths=False)).strip()
 
 
 LIVE_STATES = ("idle", "busy", "waiting")
@@ -2782,15 +2785,13 @@ def unit_inputs(key: str, live: dict[str, dict], memo: dict) -> tuple:
     if data is None:
         return (at,)
     session, roots, files, dirs = plan
-    reader = page_reader(memo)
     return (at,
             tuple((root, is_dir(root), tracker_reads(tracker_of(agent, memo), session and session_tickets(agent, session, memo), root, data),
                    is_file(board)) for root, agent, board in roots),
             tuple((stamp_once(f, memo), watched(record)) for f, record in files),
             tuple(page_dir_inputs(*d, memo) for d in dirs),
             live.get(session) if session else None,
-            session and transcript_inputs(session, memo),
-            reader and reader.__file__)
+            session and transcript_inputs(session, memo))
 
 
 def tracker_reads(tracker: Tracker | None, committed: list[str] | None, root: str, data: dict) -> tuple | None:
@@ -3518,7 +3519,7 @@ def pickup_line(handoff: str, runs: list[dict] = (), quoted: Callable[[str], str
     Then each run the session before left going (`left_running`): a command or an agent whose end its base harness notifies
     the new session of, and a job, whose own message of its end reaches the same session. `quoted` words a command so that
     it pastes as text."""
-    line = (f"Continue from {handoff}: first run `{handoff_hooks({}).PICKUP} {handoff}`, which prints the handoff in full, "
+    line = (f"Continue from {handoff}: first run `{handoff_hooks.PICKUP} {handoff}`, which prints the handoff in full, "
             "retires it and links the session pages.")
     noticed, jobs = [], []
     for r in runs:
@@ -3601,11 +3602,10 @@ def handoff_state(entry: dict, memo: dict) -> dict | None:
     transcript names. It is handed off from while it is committed and unedited since, which `pickup.py` asks; it is
     behind where the user prompted the session after its last commit. None where neither has one, outside any project
     with an agent repo."""
-    hooks = handoff_hooks(memo)
-    if not hooks or not entry.get("cwd"):
+    if not entry.get("cwd"):
         return None
     session = entry["session"]
-    handoffs, read = handoffs_dir(hooks, str(entry["cwd"])), transcript_read(session, memo)
+    handoffs, read = handoffs_dir(str(entry["cwd"])), transcript_read(session, memo)
     if handoffs is NONE_YET:  # the box offers nothing until it is looked for
         return None
     if not handoffs and not read.handoffs:
@@ -3613,7 +3613,7 @@ def handoff_state(entry: dict, memo: dict) -> dict | None:
     try:
         named = [Path(h) for h in read.handoffs if os.path.isabs(h)]  # a refused tool call's relative one is none
         found = {p.resolve() for p in [*(globbed(handoffs, "*.md") if handoffs else ()), *named] if is_file(p)}
-        written = [p for p in found if hooks.continuation_of(p.read_text(errors="replace"), session)]
+        written = [p for p in found if handoff_hooks.continuation_of(p.read_text(errors="replace"), session)]
         newest = max(written, key=lambda p: p.stat().st_mtime, default=None)
     except OSError:  # one picked up between the look and the read: looked at again at the next read
         return None
@@ -3628,18 +3628,18 @@ def handoff_state(entry: dict, memo: dict) -> dict | None:
             "behind": prompted is not None and prompted >= at}
 
 
-def handoffs_dir(hooks, cwd: str):
+def handoffs_dir(cwd: str):
     """The handoffs directory of a session's working directory, as the hook module last found it (`tracker root`),
     NONE_YET before it has. A working directory's agent repo does not move; one in none is looked for again once one
     may have appeared (agent_marks)."""
-    key = ("handoffs", hooks.__file__, cwd)
+    key = ("handoffs", cwd)
     held = BEHIND.peek(key)
-    return BEHIND.get(key, held[0] if held and held[1] else agent_marks(cwd), lambda: found_handoffs(hooks, cwd), NONE_YET)
+    return BEHIND.get(key, held[0] if held and held[1] else agent_marks(cwd), lambda: found_handoffs(cwd), NONE_YET)
 
 
-def found_handoffs(hooks, cwd: str) -> Path | None:
+def found_handoffs(cwd: str) -> Path | None:
     try:
-        return hooks.handoffs_of(Path(cwd))
+        return handoff_hooks.handoffs_of(Path(cwd))
     except OSError:  # the working directory is gone
         return None
 
@@ -4933,66 +4933,6 @@ def load_diffview():
 diffview = load_diffview()
 
 
-READERS: dict[Path, object] = {}
-"""The mx plugin's modules the hub uses, the session page's reader and the handoff hooks, by the path each was loaded
-from, or None where that one could not be used."""
-loading = threading.Lock()
-READS = ("read_session", "in_order", "open_questions", "Chat", "RecordError", "inline", "strip_tags")
-"""What the hub uses of the reader: an mx plugin from before chat turns has no `in_order` and no `Chat`."""
-
-
-HOOK_USES = ("handoffs_of", "continuation_of", "PICKUP")
-"""What the hub uses of the mx plugin's handoff hooks: an mx plugin from before /clear picked up a handoff has neither."""
-
-
-def page_reader(memo: dict):
-    """The session page's own reader, from the newest mx plugin, so that the rail counts a question open as the page
-    shows it. Looked for once per read of the hub, so a plugin update reaches the rail without a restart; None
-    where no plugin has one the hub can use."""
-    return plugin_module(memo, "session-page/session_page.py", READS, "the rail marks no session as needing you")
-
-
-def handoff_hooks(memo: dict):
-    """The mx plugin's handoff hooks (`checkpoint.py`), from the newest plugin, looked for as the reader is: the code
-    that finds the handoff a /clear picks up."""
-    return plugin_module(memo, "handoff/checkpoint.py", HOOK_USES, "no unit offers to hand off")
-
-
-def plugin_module(memo: dict, script: str, uses: tuple[str, ...], without: str):
-    def newest():
-        path = mx_script(script)
-        with loading:  # two reads of the hub at once load it once
-            if path and path not in READERS:
-                READERS[path] = load_plugin_module(path, uses, without)
-        return READERS.get(path)
-
-    return once(memo, script, newest)
-
-
-def load_plugin_module(path: Path, uses: tuple[str, ...], without: str):
-    """The plugin script's module, loaded as it runs as a script: with its own directory first on the import path, where
-    it imports the modules beside it from (`steps`, since mx 1.0.97), and with none of those, nor the tracker's or the
-    adapters', as an older plugin's loaded them before."""
-    spec = importlib.util.spec_from_file_location(path.stem, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.dont_write_bytecode = True  # its cache would land in the plugin's directory
-    for beside in (path.parent, path.parent.parent / "tracker"):
-        forget_modules(beside.glob("*.py"))
-    forget_modules(adapter_code(path.parents[2] / "adapters"))
-    sys.path.insert(0, str(path.parent))
-    try:
-        spec.loader.exec_module(module)
-    except Exception as e:
-        print(f"loading {path}: {e}", file=sys.stderr, flush=True)
-        return None
-    finally:
-        sys.path.remove(str(path.parent))
-    if missing := [name for name in uses if not hasattr(module, name)]:
-        print(f"{path} has no {', '.join(missing)}: {without}", file=sys.stderr, flush=True)
-        return None
-    return module
-
-
 # First in every page the hub serves, so the hub tab (wcCatch) has the page's links before any of them can be clicked.
 # Outside the hub tab it does nothing.
 CATCH_LINKS = b"<script>try{top.wcCatch?.(window)}catch{}</script>"
@@ -5632,7 +5572,7 @@ ROUTES = (
           answering for one that is down"""),
     Route("GET", TRELLIS_PATH + "/<name>", lambda h: h.trellis()),
     Route("GET", "/static/tokens.css", lambda h: h.house_tokens(),
-          doc="""the house tokens, from the newest mx plugin here: the one palette every page the hub writes links."""),
+          doc="""the house tokens: the one palette every page the hub writes links."""),
     Route("GET", "/static/streams.js", lambda h: h.send(200, STREAMS.read_bytes().replace(b"__KEEPALIVE__", str(KEEPALIVE).encode()),
                                                           "text/javascript; charset=utf-8")),
 )
@@ -5849,9 +5789,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(502, f"trellis could not be served: {e}".encode(), "text/plain")
 
     def house_tokens(self) -> None:
-        if not (tokens := mx_script("show/house-style/tokens.css")):
-            return self.send(404, b"no mx plugin here, whose house style holds the tokens", "text/plain")
-        self.send(200, tokens.read_bytes(), "text/css; charset=utf-8")
+        self.send(200, TOKENS.read_bytes(), "text/css; charset=utf-8")
 
     def stand_in(self) -> None:
         view = unit_read(urllib.parse.unquote(self.rest))
@@ -6645,11 +6583,11 @@ TOLD_PAGES = Pages()
 
 
 # --------------------------------------------------------------------------
-# new code: the hub runs again, in its own process, once its code, diffview's or mx's adapters' changes on disk
+# new code: the hub runs again, in its own process, once its code, diffview's or mx's that it loaded changes on disk
 # --------------------------------------------------------------------------
 
 SCRIPT = Path(__file__).resolve()
-CODE = (SCRIPT, HERE / "diffview", *ADAPTER_CODE)
+CODE = (SCRIPT, HERE / "diffview", *ADAPTER_CODE, *SKILL_CODE)
 TAB = HERE / "container-hub.html"
 STREAMS = HERE / "container-hub-streams.js"
 PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html")
@@ -6669,8 +6607,8 @@ answered = threading.Condition()
 
 def code_changed() -> bool:
     """The code on disk differs from what the hub runs, holds still for a moment, so a file being written is left until
-    it is whole, compiles, and finds adapters it can import. A missing script does not compile; a missing
-    diffview is a hub without it, and a missing file of the adapters one that mx no longer has."""
+    it is whole, compiles, and finds an mx it can import. A missing script does not compile; a missing
+    diffview is a hub without it, and a missing file of mx's one that mx no longer has."""
     global REFUSED_CODE
     if (now := tuple(map(stamp, CODE))) in (LOADED, REFUSED_CODE):
         return False
@@ -6685,15 +6623,15 @@ def code_changed() -> bool:
             print(f"staying on the code the hub runs: {path.name} does not compile ({e})", file=sys.stderr, flush=True)
             REFUSED_CODE = now
             return False
-    if why := adapters_fail():
-        print(f"staying on the code the hub runs: mx's adapters do not load ({why})", file=sys.stderr, flush=True)
+    if why := mx_fails():
+        print(f"staying on the code the hub runs: its mx does not load ({why})", file=sys.stderr, flush=True)
         REFUSED_CODE = now
         return False
     return True
 
 
-def adapters_fail() -> str:
-    """Why a hub started now would find no adapters to import; empty where it would."""
+def mx_fails() -> str:
+    """Why a hub started now could not import mx's modules; empty where it would."""
     loaded = subprocess.run([sys.executable, "-B", str(SCRIPT), "--help"], capture_output=True, text=True, check=False)
     return loaded.stderr.strip() if loaded.returncode != 0 else ""
 

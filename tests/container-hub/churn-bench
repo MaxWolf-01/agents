@@ -144,7 +144,6 @@ def build(b: Build) -> None:
     sys.path[:0] = [str(HERE), str(HERE.parent)]
     import fakes  # noqa: E402  (what Claude Code and the tracker leave on disk, as the tests write it)
 
-    fakes.with_reader(home)
     slugs = [f"ticket-{i:04d}" for i in range(b.tickets)]
     big = home / "repos" / "big"
     repos = {"big": big, **{f"small{i}": home / "repos" / f"small{i}" for i in range(3)}}

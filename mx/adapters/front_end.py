@@ -107,10 +107,3 @@ def restore_line(session: str, home: Path, cwd: str, released: str = "") -> str:
     adapter = at(home)
     guard = adapter.unreleased(session, home, released) if released else ""
     return " && ".join(part for part in (f"cd {shlex.quote(cwd)}" if cwd else "", guard, adapter.resumed(session, home, {})) if part)
-
-
-def plugin_file(path: str) -> Path | None:
-    """A file of the newest mx plugin installed on this host, by its path in the plugin."""
-    found = [versioned for adapter in SHOWN.values() for versioned in adapter.plugin_file(path)]
-    return max(found, default=((), None))[1]
-

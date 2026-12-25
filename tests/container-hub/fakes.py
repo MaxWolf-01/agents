@@ -31,14 +31,14 @@ from check import BIN, bin_module  # tests/ is on sys.path in every test that im
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
 READER = MX / "skills/session-page/session_page.py"
-"""The session page's reader, which the hub loads from the mx plugin."""
+"""The session page's reader, which the hub loads."""
 
 LOADS = itertools.count()
 
 
 def compiled_once(compile_source):
     """A loader's source_to_code, compiled once per source text. A test loads the hub anew for every restart it
-    plays, and the hub loads diffview and the mx plugin's modules as it does: compiled every time, that was most of
+    plays, and the hub loads diffview and mx's adapters as it does: compiled every time, that was most of
     a property's run. The hub writes no bytecode, so nothing else would keep them."""
     codes = {}
 
@@ -115,9 +115,10 @@ def scrubbed(home: Path, **extra: str) -> dict[str, str]:
 
 
 def own_bin(plugin: Path, *names: str) -> Path:
-    """A bin/ of its own at `plugin`, holding these scripts of mx/bin/ to edit, with mx's adapters beside it."""
+    """A bin/ of its own at `plugin`, holding these scripts of mx/bin/ to edit, with mx's adapters and skills beside it."""
     (plugin / "bin").mkdir(parents=True)
     (plugin / "adapters").symlink_to(ADAPTERS)
+    (plugin / "skills").symlink_to(MX / "skills")
     for name in names:
         shutil.copy2(BIN / name, plugin / "bin" / name)
     return plugin / "bin"
@@ -126,13 +127,6 @@ def own_bin(plugin: Path, *names: str) -> Path:
 def started(pid: int | str = "self") -> str:
     """When the process started, as Claude Code's registry records it: /proc/<pid>/stat's starttime field."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
-
-
-def with_reader(home: Path) -> None:
-    """This checkout's mx plugin under `home`, where the hub looks for its modules."""
-    (home / ".claude/plugins/cache/market/mx").mkdir(parents=True, exist_ok=True)
-    version = json.loads((MX / ".claude-plugin/plugin.json").read_text())["version"]
-    (home / ".claude/plugins/cache/market/mx" / version).symlink_to(MX)
 
 
 def page(path: Path, body: str = "<!doctype html><p>a page</p>") -> Path:
@@ -325,7 +319,6 @@ exit 1
         hljs = self.home / ".cache/diffview" / ("hljs-" + re.search(r'HLJS_VERSION = "(.+)"', (BIN / "diffview").read_text())[1])
         hljs.mkdir(parents=True)
         (hljs / "highlight.min.js").write_text("")  # fails its pin, so diffview neither fetches nor highlights
-        with_reader(self.home)
         self.t0 = float(int(time.time()) + 3600)
         self.clock = Clock(self.t0)
         self.commits = itertools.count(int(self.t0) - 100_000, 10)
