@@ -4852,7 +4852,8 @@ def numbers_told(w: World) -> None:
         w.view.wait_for_function(f"window.wc && wc.state.units.some(u => u.unit === {json.dumps(key)})", timeout=30000)
         w.settle()
         rail = lambda page=w.view: page.evaluate("""[...document.querySelectorAll('#usage > *, #units .nav, #aside-units .nav')]
-            .map(e => [e.title, e.textContent, e.dataset.tone ?? ''])""")
+            .map(e => (e = e.cloneNode(true), e.querySelectorAll('.ago[data-at]').forEach(a => a.textContent = a.dataset.at),
+                       [e.title, e.textContent, e.dataset.tone ?? '']))""")  # each tab moves its "2m ago" on by a clock of its own
         ctx = lambda session: w.view.evaluate(f"document.querySelector('#units button[data-session=\"{session}\"] .ctx')?.textContent ?? null")
         new = lambda session: w.view.evaluate(f"!!document.querySelector('#units button[data-session=\"{session}\"] .ic.new')")
         check("the laptop's session has an agent's page new in its unit, the tab elsewhere", (True, True), (new(TOLD), w.current() != key))
@@ -4867,12 +4868,12 @@ def numbers_told(w: World) -> None:
 
         t = time.time()
         w.statusline(ORCHESTRATOR, w.home / ".claude", context=(42.5, 85000),
-                     week=(31, t + 3700), limits_at=t)
+                     week=(31, t + 5400), limits_at=t)
         settles("pc's statusline changed shows its numbers on the rail", "42%", lambda: ctx(ORCHESTRATOR))
-        fakes.kept_status(home, TOLD, home / ".claude-lap", t, (64, 128000), [fakes.week_limit(12, t + 3700)])
+        fakes.kept_status(home, TOLD, home / ".claude-lap", t, (64, 128000), [fakes.week_limit(12, t + 5400)])
         settles("...and the laptop's, through the relay, its usage too", ("64%", True),
                 lambda: (ctx(TOLD), w.view.locator('#usage button.account:text-is("lap")').count() == 1))
-        fakes.kept_status(home, session_id(0x27), w.home / ".claude", t - 1, limits=[fakes.week_limit(47, t + 3700)], limits_at=t + 1)
+        fakes.kept_status(home, session_id(0x27), w.home / ".claude", t - 1, limits=[fakes.week_limit(47, t + 5400)], limits_at=t + 1)
         week = lambda name: w.view.evaluate(f"""[...document.querySelectorAll('#usage button.account')]
             .find(b => b.textContent === {json.dumps(name)})?.nextElementSibling?.querySelector('.pct')?.textContent ?? null""")
         settles("an account both hubs read shows the newer limits, here the laptop's over pc's own", "47%",
