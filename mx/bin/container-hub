@@ -314,9 +314,10 @@ another origin would be.
 The hub runs its own code, diffview's beside it, and, of the mx it ships with, the adapters, the session page's reader and the
 handoff hooks, as they were when it started; that mx's tracker it runs from disk at each ask. An mx installed elsewhere on
 the host is none of it. Within a few seconds of any
-changing on disk it runs again, in the same process and on the same sockets, once the requests under way are answered: a
-request made meanwhile waits for the new code, and every event stream is back within a second. Code that does not
-compile it leaves on disk, and says so once in its log. The pages' code (container-hub.html, diffview.html) it reads at
+changing on disk it runs again, in the same process and on the same sockets, once what it does itself for a request under
+way is done, a hand-off or a paste, answering on until then. An answer still going out to a client, or one a peer owes, is
+cut off after half a second; the peer goes on with what it was asked. A request made meanwhile waits for the new code, and
+every event stream is back within a second. Code that does not compile it leaves on disk, and says so once in its log. The pages' code (container-hub.html, diffview.html) it reads at
 every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
 and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
 being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
@@ -5636,6 +5637,9 @@ class Handler(BaseHTTPRequestHandler):
     def send_response(self, code: int, message: str | None = None) -> None:
         """One request to a connection: an event stream sends no length that would end it, so each answer closes its
         connection."""
+        with answered:  # its work is done: what is left is for the client to read
+            WORKING.discard(self)
+            answered.notify_all()
         super().send_response(code, message)
         self.send_header("Connection", "close")
         self.send_header("X-Content-Type-Options", "nosniff")  # a page loads no file as a script or stylesheet it is not
@@ -5651,6 +5655,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             with answered:
                 answering -= 1
+                WORKING.discard(self)
                 answered.notify_all()
 
     def send(self, code: int, body: bytes, ctype: str, headers: dict | None = None) -> None:
@@ -5760,6 +5765,9 @@ class Handler(BaseHTTPRequestHandler):
             self.skip_body()
             return self.send(403, b"forbidden", "text/plain")
         found, self.rest = route(self.command, path) or (None, "")
+        if not path.startswith(RELAY):  # a relay is a peer's work, which goes on there
+            with answered:
+                WORKING.add(self)
         if self.command == "POST" and (not found or found.guarded) and self.write_refused(path):
             return
         if not found:
@@ -6143,11 +6151,17 @@ def restart_command() -> str:
 def watch_disk(servers: list[socketserver.BaseServer]) -> None:
     """A hub tab that is showing hears when the disk under it changes: a ticket's status, a page deleted, a new
     artefact, a session finishing a turn. Read only while a tab listens, and only once the disk watch hears a change.
-    A step that finds the hub's own code changed stops the servers, for main() to run the new code."""
+    A step that finds the hub's own code changed stops the servers, for main() to run the new code, once the requests
+    this hub works on itself are answered: until then it serves on as it is."""
     while not watch_step():
         pass
-    for server in servers:
-        server.shutdown()
+    changed = [p.name for p, was, now in zip(CODE, LOADED, map(stamp, CODE)) if was != now]
+    print(f"running again: {' and '.join(changed)} changed on disk", file=sys.stderr, flush=True)
+    deadline = time.monotonic() + work_wait()
+    while not work_done(PACE) and time.monotonic() < deadline:
+        watch_step(longest=0)
+    for server in servers:  # at once, since each takes up to half a second to stop
+        threading.Thread(target=server.shutdown, daemon=True).start()
 
 
 def watch_step(longest: float | None = None) -> bool:
@@ -6630,38 +6644,64 @@ RESTARTING = threading.Event()
 REFUSED_CODE: tuple | None = None
 """The code on disk the hub last found would not compile: looked at again once it changes."""
 answering = 0
-"""Requests under way: counted, so a restart lets them finish."""
+"""Requests under way, those whose client does not read the answer or whose peer does not give one included."""
+WORKING: set["Handler"] = set()
+"""The requests this hub works on itself, a peer's left out, until their answer starts to go out: what a restart would
+cut in half, such as a hand-off between its /clear and its pickup line."""
 answered = threading.Condition()
+"""Notified as `answering` and WORKING change, which they do under it alone."""
+SEND_WAIT = 0.5
+"""Seconds a restart gives the answers going out, and the peers' under way, before it cuts them off."""
+
+
+def work_wait() -> float:
+    """Seconds a restart waits at most for the requests in WORKING: a hand-off waits up to --clear-wait for its new
+    session, then types once more."""
+    return CLEAR_WAIT + 30
+
+
+def work_done(within: float) -> bool:
+    """Whether WORKING empties within that many seconds."""
+    with answered:
+        return answered.wait_for(lambda: not WORKING, timeout=within)
 
 
 def code_changed() -> bool:
-    """The code on disk differs from what the hub runs, holds still for a moment, so a file being written is left until
-    it is whole, compiles, and finds an mx it can import. A missing script does not compile; a missing
-    diffview is a hub without it, and a missing file of mx's one that mx no longer has."""
+    """The code on disk differs from what the hub runs, starts, and holds still for as long as that takes to find out, so a
+    file being written is left until it is whole. A missing script does not start; a missing diffview is a hub without
+    it, and a missing file of mx's one that mx no longer has."""
     global REFUSED_CODE
     if (now := tuple(map(stamp, CODE))) in (LOADED, REFUSED_CODE):
         return False
-    time.sleep(0.5)
+    if why := new_code_fails():
+        time.sleep(0.5)  # a file half written fails at once
     if tuple(map(stamp, CODE)) != now:
         return False
+    if why:
+        print(f"staying on the code the hub runs: {why}", file=sys.stderr, flush=True)
+        REFUSED_CODE = now
+    return not why
+
+
+def new_code_fails() -> str:
+    """Why a hub started now would not start; empty where it would."""
+    if not (failure := mx_fails()):
+        return ""
     for path in CODE:
         try:
             if path == SCRIPT or path.exists():
                 compile(path.read_bytes(), str(path), "exec")
         except (OSError, SyntaxError, ValueError) as e:
-            print(f"staying on the code the hub runs: {path.name} does not compile ({e})", file=sys.stderr, flush=True)
-            REFUSED_CODE = now
-            return False
-    if why := mx_fails():
-        print(f"staying on the code the hub runs: its mx does not load ({why})", file=sys.stderr, flush=True)
-        REFUSED_CODE = now
-        return False
-    return True
+            return f"{path.name} does not compile ({e})"
+    return f"its mx does not load ({failure})"
 
 
 def mx_fails() -> str:
     """Why a hub started now could not import mx's modules; empty where it would."""
-    loaded = subprocess.run(start_commands("--help")[0], capture_output=True, text=True, check=False)
+    try:
+        loaded = subprocess.run(start_commands("--help")[0], capture_output=True, text=True, check=False)
+    except OSError as e:  # the script gone, as while a checkout writes it
+        return str(e)
     return loaded.stderr.strip() if loaded.returncode != 0 else ""
 
 
@@ -6727,23 +6767,21 @@ def start_commands(*args: str) -> tuple[list[str], ...]:
 
 
 def run_again(held: dict[str, int]) -> None:
-    """Exec the script anew in this process, on its flags, lock and listening sockets, once the requests under way are
-    answered and no paste is half typed. Returns only where no exec started."""
-    changed = [p.name for p, was, now in zip(CODE, LOADED, map(stamp, CODE)) if was != now]
-    print(f"running again: {' and '.join(changed)} changed on disk", file=sys.stderr, flush=True)
+    """Exec the script anew in this process, on its flags, lock and listening sockets, once the requests this hub works on
+    itself are answered and no paste is half typed. Returns only where no exec started."""
     RESTARTING.set()
-    with answered:
-        # a hand-off waits up to --clear-wait for its new session, then types once more
-        answered.wait_for(lambda: not answering, timeout=CLEAR_WAIT + 30)
-    with typing, lock:
-        for fd in held.values():
-            os.set_inheritable(fd, True)
-        env = {**os.environ, LISTENING: json.dumps(held)}
-        for command in start_commands(*sys.argv[1:]):
-            try:
-                os.execve(command[0], command, env)
-            except OSError as e:
-                print(f"running again as {command[0]}: {e}", file=sys.stderr, flush=True)
+    with answered:  # held to the exec, so that no request starts its work after the last look
+        answered.wait_for(lambda: not answering, timeout=SEND_WAIT)
+        answered.wait_for(lambda: not WORKING, timeout=work_wait())  # one taken on since watch_disk's look
+        with typing, lock:
+            for fd in held.values():
+                os.set_inheritable(fd, True)
+            env = {**os.environ, LISTENING: json.dumps(held)}
+            for command in start_commands(*sys.argv[1:]):
+                try:
+                    os.execve(command[0], command, env)
+                except OSError as e:
+                    print(f"running again as {command[0]}: {e}", file=sys.stderr, flush=True)
 
 
 def main(args: Args) -> None:
@@ -6820,6 +6858,8 @@ def main(args: Args) -> None:
     print(f"container-hub on {args.socket}" + (f" and http://127.0.0.1:{args.port}/" if args.port else "")
           + f", at {URL}/, state in {STATE}", flush=True)
     servers[0].serve_forever()  # until the code on disk changes
+    for server in servers[1:]:
+        server.shutdown()  # returns once it has stopped, so no request is taken after the last look at them
     run_again(held)
     sys.exit(1)
 

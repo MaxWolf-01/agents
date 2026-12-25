@@ -68,6 +68,8 @@ NESTING = "19191919-0000-4000-8000-000000000019"  # idle in a tmux pane, a `clau
 NESTED = "1a1a1a1a-0000-4000-8000-00000000001a"  # that `claude`, which names its parent's pane
 CARRIED = "1b1b1b1b-0000-4000-8000-00000000001b"  # the session a /clear starts with the runs the one before left going
 SHELVED = "1c1c1c1c-0000-4000-8000-00000000001c"  # idle in a tmux pane, set aside
+RESTARTED = "1d1d1d1d-0000-4000-8000-00000000001d"  # handed off while the hub's code changes
+AFTER = "1e1e1e1e-0000-4000-8000-00000000001e"  # the session its /clear starts
 
 w = fakes.World(port=free_port(), tmux=True)
 SCRATCH, HOME, TEMP, ENV, PORT, clock, hub = w.scratch, w.home, w.temp, w.env, w.port, w.clock, w.hub
@@ -2245,6 +2247,100 @@ esac
         preview.wait()
         live.kill()
         live.wait()
+
+
+@scenario
+def a_restart() -> None:
+    # --- the-hub-restarts-without-a-hang: a hub from a bin/ of its own, whose script the test edits
+    theta = repo("theta", [("restart", None, RESTARTED)])
+    handoff = theta / "agent/handoffs/2026-12-25-restart.md"
+    handoff.parent.mkdir()
+    handoff.write_text(f"---\nsession: {RESTARTED}\npurpose: continuation\n---\n\n# Hand the work on\n")
+    git(theta / "agent", "add", "handoffs")
+    git(theta / "agent", "commit", "-q", "-m", "handoff")
+    typed_in = SCRATCH / "typed-across"
+    tmux("-f", "/dev/null", "new-session", "-d", "-s", "restart", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(typed_in)]))
+    pane, pane_pid = tmux("display-message", "-p", "-t", "restart:", "#{pane_id} #{pane_pid}").split()
+    in_pane = lambda session, status="idle": registered(session, status, pid=int(pane_pid), started=start_of(pane_pid), tmux=f"restart:@0.{pane}", cwd=theta)
+    in_pane(RESTARTED)
+    silent = socket.socket(socket.AF_UNIX)  # a peer that answers a request for its token and nothing else
+    silent.bind(str(SCRATCH / "silent-peer.sock"))
+    silent.listen(16)
+    unread_page = page(HOME / "notes" / "unread.html", "<!doctype html>" + "x" * 30_000_000)
+    script = fakes.own_bin(SCRATCH / "again", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html") / "container-hub"
+    port, log = free_port(), SCRATCH / "again.log"
+    ask = lambda method, path, body=None: fakes.request(port, method, path, body, {"X-Hub-Token": fakes.token(port)} if body else None)
+
+    def answers() -> str | None:
+        """The code that answers: the number the test's last edit gave it."""
+        try:
+            return ask("GET", "/.health")[2].get("edit")
+        except (OSError, http.client.HTTPException):
+            return None
+
+    def edited(n: int) -> None:
+        script.write_text((BIN / "container-hub").read_text().replace('"url": URL}', f'"url": URL, "edit": {n}}}'))
+
+    edited(0)
+    again = subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
+                              "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
+                             env=ENV, stdout=subprocess.DEVNULL, stderr=log.open("w"), start_new_session=True)
+    held: list[socket.socket] = []
+    try:
+        settles("a hub from its own bin/ starts", 0, answers, within=60)
+        opened_there = ask("POST", "/api/open", {"target": str(unread_page), "session": RESTARTED})[2]
+        check("a large page is a unit's", True, "id" in opened_there)
+        unread = socket.socket()
+        unread.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        unread.connect(("127.0.0.1", port))
+        unread.sendall(f"GET {served(unread_page)} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+        unread.settimeout(30)
+        relayed = socket.create_connection(("127.0.0.1", port))
+        body = b'{"unit": "u", "offer": "write"}'
+        relayed.sendall(f"POST /h/silent/api/hand-off HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Hub-Token: {fakes.token(port)}\r\n"
+                        f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        held += [unread, relayed]
+        check("a client is sent an answer it stops reading", b"HTTP/1.1 200", unread.recv(12))
+        silent.settimeout(30)
+        token_asked, _ = silent.accept()
+        token_asked.recv(4096)
+        token_asked.sendall(b'HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"token": "a-peers-token-a-peers-token"}')
+        token_asked.close()
+        peer, _ = silent.accept()
+        held.append(peer)
+        check("...and a peer takes a relayed hand-off it does not answer", b"POST /api/hand-off", peer.recv(18))
+        edited(1)
+        settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers, within=30)
+
+        settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"), within=30)
+        offered = ask("GET", f"/api/u/{RESTARTED}")[2]["handoff"]
+        pasted = lambda *lines: b"".join(b"\x1b[200~" + line + b"\x1b[201~\r" for line in lines)
+        tab = urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=30)
+        with ThreadPoolExecutor(1) as clicks:
+            click = clicks.submit(ask, "POST", "/api/hand-off", {"unit": RESTARTED, **{k: offered.get(k) for k in ("offer", "path", "at", "behind")}})
+            settles("a hand-off types its /clear and waits for the new session", pasted(b"/clear"),
+                    lambda: typed_in.read_bytes() if typed_in.exists() else b"", within=20)
+            edited(2)
+            settles("the hub's code changing meanwhile is heard", True, lambda: "running again" in log.read_text(), within=30)
+            told = []
+            for status in ("busy", "idle", "busy"):  # each a round of the disk watch, which a hub that did not wait would not live to
+                in_pane(RESTARTED, status)
+                told.append(next((event["type"] for line in tab if line.startswith(b"data:") and (event := json.loads(line[5:]))["type"] == "disk"), None))
+            check("...the hub serving on, on the code it runs, while the hand-off is under way, a tab told what changes on disk",
+                  (["disk"] * 3, 1, False), (told, answers(), click.done()))
+            in_pane(AFTER)
+            (HOME / ".claude/sessions" / f"{RESTARTED[:8]}.json").unlink()  # one process has one entry
+            status, _, answer = click.result(timeout=60)
+        check("...which is answered once it has typed its pickup line whole", (200, AFTER, True),
+              (status, answer.get("unit"), typed_in.read_bytes() == pasted(b"/clear", hub.pickup_line(str(handoff.resolve())).encode())))
+        settles("...and only then does the new code answer", 2, answers, within=30)
+    finally:
+        for one in (*held, silent):
+            one.close()
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(again.pid, signal.SIGKILL)
+        again.wait()
+        tmux("kill-session", "-t", "restart")
 
 
 if __name__ == "__main__":
