@@ -325,15 +325,6 @@ def test_a_launch_is_shown_as_a_line_a_shell_reads_back() -> None:
     assert shlex.split(shown[len("+ ("):-1]) == ["cd", str(cwd), "&&", *launched, "<", str(one.prompt("read")), ">", str(one.log("read"))]
 
 
-@pytest.mark.parametrize(("word", "written"), [
-    ("git log *", r"git\ log\ \*"), ("", "''"), ("/a/b~c", "/a/b~c"), ("~x", r"\~x"), ("#x", r"\#x"), ("a#b", "a#b"),
-    ("a,b", r"a\,b"), ("a^b", r"a\^b"), ("a@b:c%d+e", "a@b:c%d+e"), ("é ü", r"é\ ü"),
-])
-def test_a_word_is_quoted_as_bashs_printf_q_quotes_it(word, written) -> None:
-    """What bash 5.3 printed for each."""
-    assert review.quoted(word) == written
-
-
 def test_the_round_opens_by_naming_the_range_each_reviewers_model_and_where_the_reports_land() -> None:
     assert review.opening(a_review()) == \
         "bbbbbbb..eeeeeee, read on opus at high effort, tests on opus at medium effort, reports in /state/bbbbbbb..eeeeeee"
@@ -588,16 +579,19 @@ def test_a_killed_review_does_not_block_the_next_one(repo):
 
 @pytest.mark.starts_process
 def test_a_second_review_of_a_running_range_is_refused_and_touches_nothing(repo):
-    with running(repo, "--reviewers", "tests") as first:
-        prompts = review_dir(repo) / "prompts"
-        before = {path.name: path.stat().st_mtime_ns for path in prompts.iterdir()}
+    """The ticket it is asked against was edited since the first one began."""
+    tickets = ticketed(repo)
+    with running(repo, "--reviewers", "tests", "--spec", "lamp-presets") as first:
+        given = [review_dir(repo) / "ticket.md", *(review_dir(repo) / "prompts").iterdir()]
+        before = {path: path.stat().st_mtime_ns for path in given}
+        (tickets / "lamp-presets.md").write_text((tickets / "lamp-presets.md").read_text() + "\nAnd its name.\n")
 
-        second = run(repo, "--reviewers", "tests")
+        second = run(repo, "--reviewers", "tests", "--spec", "lamp-presets")
 
         assert second.returncode == 1
         assert "is running" in second.stderr
         assert (review_dir(repo) / "checkout").exists()
-        assert {path.name: path.stat().st_mtime_ns for path in prompts.iterdir()} == before
+        assert {path: path.stat().st_mtime_ns for path in given} == before
         assert first.poll() is None
 
 

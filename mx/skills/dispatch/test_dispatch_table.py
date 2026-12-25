@@ -11,7 +11,8 @@ import re
 import pytest
 
 import dispatch_table
-from dispatch_table import Unnamed, backoff, fit, fleet_change, following, last_lines, size, table, worker_named
+from dispatch_table import backoff, fit, fleet_change, following, last_lines, size, table, worker_named
+from landing import Died
 
 HERE, FAR = "agent@here", "agent@far"
 
@@ -133,16 +134,16 @@ def test_every_way_of_naming_one_worker(asked: str) -> None:
 
 @pytest.mark.parametrize("asked", ["hypofuzz", "hypofuzz-defaul", "dispatch-agents-hypofuzz", "agents/master/hypofuzz-default", "1", "-"])
 def test_a_fragment_of_a_worker_names_none(asked: str) -> None:
-    with pytest.raises(Unnamed) as said:
+    with pytest.raises(Died) as said:
         worker_named(asked, "peek", NAMED, [])
     assert str(said.value) == f"no worker called `{asked}`; `dispatch ps` lists them"
-    with pytest.raises(Unnamed, match="on the hosts that answered; agent@off did not"):
+    with pytest.raises(Died, match="on the hosts that answered; agent@off did not"):
         worker_named(asked, "peek", NAMED, ["agent@off"])
 
 
 def test_a_slug_held_twice_lists_the_form_that_names_each_alone() -> None:
     twice = [row("light"), row("light", host=FAR), row("light", host=FAR, base="jarvis/main")]
-    with pytest.raises(Unnamed) as said:
+    with pytest.raises(Died) as said:
         worker_named("light", "attach", twice, [])
     assert str(said.value).splitlines() == [
         "`light` is 3 workers; name the one you mean:",
@@ -152,7 +153,7 @@ def test_a_slug_held_twice_lists_the_form_that_names_each_alone() -> None:
 
 
 def test_a_worker_whose_session_is_gone_is_not_attached_to() -> None:
-    with pytest.raises(Unnamed, match=f"light on {HERE} is exited and its tmux session is gone"):
+    with pytest.raises(Died, match=f"light on {HERE} is exited and its tmux session is gone"):
         worker_named("light", "attach", [row("light", "exited", pane="n")], [])
 
 

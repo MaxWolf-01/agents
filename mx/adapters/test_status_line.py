@@ -6,13 +6,11 @@ where a check is about one.
 """
 
 import importlib.util
-import io
 import itertools
 import json
 import os
 import re
 import subprocess
-import sys
 import time
 from collections.abc import Callable
 from importlib.machinery import SourceFileLoader
@@ -42,12 +40,6 @@ def line(payload: dict, repo: str = "") -> str:
     """The rows drawn of the payload, `repo` said of the repo it is in."""
     _, status = base_harness.read_status(payload)
     return f"{status_line.who(status, repo)}\n{status_line.use(status, time.time())}"
-
-
-def ran(payload: dict, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The script's whole run on the payload."""
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    status_line.main()
 
 
 def rows(payload: dict, repo: str = "") -> list[str]:
@@ -87,13 +79,13 @@ def test_agys_line_is_the_same_with_its_mode_and_the_limits_of_each_group_of_mod
 
 
 @pytest.mark.starts_process
-def test_a_line_before_the_first_prompt_names_no_session_and_keeps_none(
-        home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+def test_a_line_before_the_first_prompt_names_no_session_and_keeps_none(home: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
     payload = agy(home, conversation_id="", model=None, context_window=None)
     who, use = rows(payload)
     assert who.startswith("[") and who.endswith(" in lamp")
     assert use == "ctx ────── 0"
-    ran(payload, monkeypatch)
+    done = in_process(status_line.main, stdin=json.dumps(payload))
+    assert done.returncode == 0 and len(done.stdout.splitlines()) == 2
     assert not (home / "state").exists()
 
 
@@ -322,7 +314,6 @@ def test_a_new_session_clears_what_was_kept_of_sessions_a_week_gone(home: Path) 
 
 
 @pytest.mark.starts_process
-def test_the_line_is_drawn_where_nothing_can_be_kept(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+def test_the_line_is_drawn_where_nothing_can_be_kept(home: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
     (home / "state").write_text("a file where the directory would go")
-    ran(claude(home), monkeypatch)
-    assert len(capsys.readouterr().out.splitlines()) == 2
+    assert len(in_process(status_line.main, stdin=json.dumps(claude(home))).stdout.splitlines()) == 2

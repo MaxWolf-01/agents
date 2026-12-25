@@ -346,7 +346,7 @@ def test_a_page_shows_the_recorded_ranges_then_the_rounds_it_does_not_record_yet
     specs = landing.page_specs("warm-preset", ticket, ["Backend@c..d", "Backend@d..g", "agent@f..h"], tops)
     assert specs == [{"repo": "code", "spec": "/p/lamp@a..b"}, {"repo": "Backend", "spec": "/p/lamp/Backend@c..d"},
                      {"repo": "code", "spec": "/p/lamp@0a..0b"}, {"repo": "Backend", "spec": "/p/lamp/Backend@d..g"}]
-    with pytest.raises(landing.Refused, match="warm-preset's range Helix@a..b names no repo `tracker repos` lists"):
+    with pytest.raises(landing.Died, match="warm-preset's range Helix@a..b names no repo `tracker repos` lists"):
         landing.page_specs("warm-preset", {"diff": ["Helix@a..b"]}, [], tops)
 
 
@@ -452,7 +452,7 @@ def test_an_accept_that_cannot_merge_every_repo_merges_none(status: str, repos: 
     histories = accepting()
     tips = histories["Backend"].tips
     tips[trunk] = tips.pop("refs/heads/development")
-    with pytest.raises(landing.Refused, match=re.escape(says)):
+    with pytest.raises(landing.Died, match=re.escape(says)):
         accept(histories, status, repos)
 
 

@@ -299,17 +299,13 @@ def test_a_first_run_has_no_earlier_report() -> None:
 
 @pytest.mark.parametrize(("change", "says"), [
     ({}, ""),
-    ({"markers": ["MERGE_HEAD"]}, "/agents/agent is mid-merge"),
-    ({"markers": ["rebase-merge"]}, "/agents/agent is mid-rebase"),
-    ({"markers": ["rebase-apply"]}, "/agents/agent is mid-rebase"),
-    ({"markers": ["CHERRY_PICK_HEAD"]}, "/agents/agent is mid-cherry-pick"),
-    ({"markers": ["REVERT_HEAD"]}, "/agents/agent is mid-revert"),
+    ({"underway": "a merge"}, "/agents/agent is in the middle of a merge"),
     ({"head": "verdict"}, "/agents/agent/retro/report.md was committed to while the run ran"),
     ({"base": None}, "/agents/agent/retro/report.md was committed to while the run ran"),
     ({"status": "M  retro/report.md\n M retro/report.html\n"}, "retro/report.md, retro/report.html has changes of its own in /agents/agent"),
 ])
 def test_a_report_is_not_committed_over_an_operation_under_way_or_a_verdict_written_into_it(change: dict, says: str) -> None:
-    assert decide.uncommittable(**dict(agent=AGENT, base="base1", markers=[], head="base1", status="") | change) == says
+    assert decide.uncommittable(**dict(agent=AGENT, base="base1", underway=None, head="base1", status="") | change) == says
 
 
 def test_the_commits_body_is_the_why_of_each_change_and_its_trailers_the_period() -> None:
