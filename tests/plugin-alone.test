@@ -15,7 +15,8 @@ mkdir "$scratch/home" "$scratch/tools"
 for tool in bash sh env git uv tmux perl curl; do ln -s "$(command -v "$tool")" "$scratch/tools/$tool"; done
 
 alone=(env -i HOME="$scratch/home" PATH="$scratch/plugin/bin:$scratch/tools:/run/current-system/sw/bin:/usr/bin:/bin" TERM=xterm
-    TMUX_TMPDIR="$scratch" UV_CACHE_DIR="$(uv cache dir)" UV_PYTHON_INSTALL_DIR="$(uv python dir)" CONTAINER_HUB_SOCKET="$scratch/hub.sock")
+    TMUX_TMPDIR="$scratch" UV_CACHE_DIR="$(uv cache dir)" UV_PYTHON_INSTALL_DIR="$(uv python dir)" CONTAINER_HUB_SOCKET="$scratch/hub.sock"
+    ${UV_OFFLINE:+UV_OFFLINE="$UV_OFFLINE"})
 
 "${alone[@]}" job run alone -- echo from-the-job >/dev/null
 "${alone[@]}" job wait alone --deadline 30 >/dev/null
