@@ -298,6 +298,33 @@ def test_a_reader_ends_with_its_stage_however_that_ends(
         awaited(kill=True)
 
 
+def test_the_readers_still_running_are_stopped_and_the_ended_ones_left(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ended", "running"):
+        (tmp_path / "jobs" / name).mkdir(parents=True)
+    (tmp_path / "jobs/ended/status").write_text("exit=0\n")
+    asked: list[list[str]] = []
+    monkeypatch.setattr(retro_run.subprocess, "run", lambda command, **_: asked.append(command))
+    retro_run.end_readers(tmp_path, {})
+    assert asked == [["job", "stop", "running"]]
+
+
+def test_a_tmux_that_cannot_start_fails_the_stage_saying_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Exited:
+        returncode = 1
+
+        def __init__(self, *_: object, **__: object) -> None: ...
+        def poll(self) -> int:
+            return 1
+
+        def terminate(self) -> None: ...
+        def wait(self, _: float) -> int:
+            return 1
+
+    monkeypatch.setattr(retro_run.subprocess, "Popen", Exited)
+    with pytest.raises(RuntimeError, match="tmux exited 1 before a reader could run on it"), retro_run.tmux_server():
+        pass
+
+
 @pytest.mark.starts_process
 def test_a_stage_that_outlives_its_grace_after_term_is_killed() -> None:
     """A stopped run ends its stage before it exits, also a stage that ignores TERM."""
