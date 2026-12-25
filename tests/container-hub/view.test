@@ -4669,6 +4669,9 @@ def a_peer_down(w: World) -> None:
         lap.start()
         settles("the laptop back, its session is numbered on the rail again", True,
                 lambda: w.view.evaluate(f"!!wc.state.units.find(u => u.unit === {json.dumps(lap.key)})?.number"), within=20)
+        w.view.locator("#start").click()
+        settles("...and the form offers it again", ["pc", "laptop"], lambda: starts_on(w))
+        w.view.keyboard.press("Escape")
         settles("...and the tab opened while it was down shows its pages in place of the notices",
                 sorted([[PEER, None], ["laptop.html", None], ["figure.svg", None]]), lambda: notices(desk), within=20)
         desk.close()
@@ -4709,12 +4712,16 @@ def a_peers_projects(w: World) -> None:
 def a_peers_session_set_aside(w: World) -> None:
     """ctrl+alt+d in the laptop's unit, which closes its session as it does one of this host's."""
     with laptop_relayed(w) as lap:
-        aside = lambda: (lap.api(f"/api/u/{PEER}")["dismissed"], lap.pane_open())
-        check("the laptop's session is not set aside, its pane open", (False, True), aside())
+        dismissed = lambda: lap.api(f"/api/u/{PEER}")["dismissed"]
+        state = lambda: w.view.evaluate(f"wc.state.units.find(u => u.unit === {json.dumps(lap.key)}).state")
+        check("the laptop's session is idle, its pane open", (False, True, "idle"), (dismissed(), lap.pane_open(), state()))
         w.view.keyboard.press("Control+Alt+d")
-        settles("ctrl+alt+d sets it aside on the laptop's hub, which closes its pane", (True, False), aside)
+        settles("ctrl+alt+d sets it aside on the laptop's hub, which closes its pane and so ends it", (True, False, "ended"),
+                lambda: (dismissed(), lap.pane_open(), state()))
         w.view.keyboard.press("Control+Alt+d")
-        settles("...and again brings it back, ended", (False, False), aside)
+        settles("...and again brings it back, ended where the laptop's hub finds no transcript to resume",
+                (False, "ended", "not resumed: this host keeps no transcript of the session, so there is nothing to resume"),
+                lambda: (dismissed(), state(), (box(w) or [None, None])[1]))
 
 
 @scenario
