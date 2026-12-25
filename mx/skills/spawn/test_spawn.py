@@ -25,7 +25,7 @@ AGYS_SHELL = {"ANTIGRAVITY_CONVERSATION_ID": "c-1", "ANTIGRAVITY_SOURCE_METADATA
 # A stand-in `job`: `run NAME --cwd DIR --as TEXT -- CMD` notes NAME, DIR and TEXT, then runs CMD in DIR, its output
 # to the job's log.
 JOB = """#!/usr/bin/env bash
-[ "$1" = run ] || exit 9
+[ "$1 $3 $5 $7" = "run --cwd --as --" ] || exit 9
 name=$2; cwd=$4; as=$6; shift 7
 [ -e "$STUB/refuse" ] && { echo "job: job '$name' is running" >&2; exit 1; }
 mkdir -p "$STUB/jobs/$name"
