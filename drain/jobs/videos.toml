@@ -1,2 +1,2 @@
-command = "now"
-budgets = ["agy/gemini"]
+command = "now drain"
+budgets = ["agy/gemini", "claude/personal"]

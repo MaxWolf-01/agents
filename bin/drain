@@ -70,6 +70,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
@@ -173,13 +174,12 @@ class State:
         self.lines += 1
         if e["type"] in ("limit", "prompt") and e["who"] != HYPERVISOR and e["from"] != e["to"]:
             self.news.append((self.lines, e["at"], changed(e)))
-        if handler := getattr(self, f"on_{e['type']}", None):
-            handler(e)
+        getattr(self, f"on_{e['type']}")(e)
 
     def on_limit(self, e: dict) -> None:
         was, now = self.limits[e["budget"]], Limits(**e["to"])
         self.limits[e["budget"]] = now
-        if (was.rate, was.until, was.every_week) != (now.rate, now.until, now.every_week):
+        if was.paused == now.paused:
             self.set_at[e["budget"]] = e["at"]
 
     def on_prompt(self, e: dict) -> None:
@@ -349,8 +349,8 @@ def closed(state: State, budget: str, now: float) -> Wait | None:
 
 
 def candidates(state: State, jobs: dict[str, Job], budget: str, now: float) -> list[Start]:
-    """What may run on the budget, in order: its plan's entries, or, with no plan, the jobs that no budget they prefer is
-    open for."""
+    """What may run on the budget, in order: its plan's entries, or, with no plan, the jobs that have nothing to do on a
+    budget they prefer, or find it closed."""
     if state.plan is not None:
         found = []
         for i, entry in enumerate(state.plan.get(budget, [])):
@@ -359,7 +359,8 @@ def candidates(state: State, jobs: dict[str, Job], budget: str, now: float) -> l
                 found.append(Start(entry["job"], i))
     else:
         found = [Start(name, None) for name, job in jobs.items() if budget in job.budgets and
-                 all(closed(state, b, now) for b in job.budgets[:job.budgets.index(budget)])]
+                 all(closed(state, b, now) or not has_left(state.left.get((b, name)))
+                     for b in job.budgets[:job.budgets.index(budget)])]
     return [s for s in found if s.job in jobs and budget in jobs[s.job].budgets and (s.job, None) not in state.aside
             and has_left(state.left.get((budget, s.job)))]
 
@@ -459,8 +460,8 @@ def expire(log: Log, now: float) -> None:
 
 
 def lock_of(run: str) -> Path:
-    """The file that whatever runs of an item holds locked, its runner's pid in it. The kernel lets the lock go when
-    the last of them ends, however it ends."""
+    """The file that whatever runs of an item holds locked, its runner's pid in it and then its command's. The kernel lets
+    the lock go when the last of them ends, however it ends."""
     return DIR / "runs" / run
 
 
@@ -468,9 +469,11 @@ def launch(run: str, job: Job, budget: str, aside: list[str]) -> None:
     fd = os.open(lock_of(run), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        subprocess.Popen([sys.executable, __file__, "_item", run, budget, json.dumps(asdict(job)), str(fd)],
-                         pass_fds=[fd], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, env={**os.environ, "DRAIN_ASIDE": json.dumps(aside)})
+        runner = subprocess.Popen([sys.executable, __file__, "_item", run, budget, json.dumps(asdict(job)), str(fd)],
+                                  pass_fds=[fd], start_new_session=True, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  env={**os.environ, "DRAIN_ASIDE": json.dumps(aside)})
+        os.write(fd, str(runner.pid).encode())
     finally:
         os.close(fd)
 
@@ -481,13 +484,13 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
     signal.set_wakeup_fd(wake)
     signal.signal(signal.SIGTERM, lambda *_: None)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    os.write(fd, str(os.getpid()).encode())
     out, err = lock_of(run + ".out"), lock_of(run + ".err")
     code, ended = None, ""
     try:
         with out.open("wb") as o, err.open("wb") as e:
             child = subprocess.Popen([*job["command"], "--one", "--budget", budget], stdin=subprocess.DEVNULL, stdout=o,
-                                     stderr=e, cwd=Path.home(), pass_fds=[fd])
+                                     stderr=e, cwd=Path.home(), pass_fds=[fd], start_new_session=True)
+        os.write(fd, f" {child.pid}".encode())
         code, ended = attend(child, stop, job["minutes"] * 60)
     except OSError as e:
         err.write_text(str(e))
@@ -507,19 +510,19 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
         log.append("end", "loop", run=run, outcome=outcome, item=str(said["item"]) if "item" in said else None,
                    title=said.get("title"), error=error if outcome in ("failed", "offline") else None)
     forget(run)
-    os.killpg(0, signal.SIGKILL)  # what the command left running, and this
 
 
 def attend(child: subprocess.Popen, stop: int, within: float) -> tuple[int, str]:
-    """Waits for the command: its exit code, and `stopped` or `late` where it was ended for that."""
-    exited = os.pidfd_open(child.pid)
+    """Waits for the command: its exit code, and `stopped` or `late` where it was ended for that. Nothing it left running
+    outlives it."""
+    exited, ended = os.pidfd_open(child.pid), ""
     ready = select.select([exited, stop], [], [], within)[0]
-    if exited in ready:
-        return child.wait(), ""
-    os.killpg(0, signal.SIGTERM)
-    if not select.select([exited], [], [], GRACE)[0]:
-        child.kill()
-    return child.wait(), "stopped" if ready else "late"
+    if exited not in ready:
+        ended = "stopped" if ready else "late"
+        os.killpg(child.pid, signal.SIGTERM)
+        select.select([exited], [], [], GRACE)
+    os.killpg(child.pid, signal.SIGKILL)  # before the wait, while its pid is still taken
+    return child.wait(), ended
 
 
 def forget(run: str) -> None:
@@ -633,11 +636,7 @@ class Loop:
         self.watched.add(run)
 
         def wait() -> None:
-            try:
-                with lock_of(run).open() as held:
-                    fcntl.flock(held, fcntl.LOCK_EX)
-            except FileNotFoundError:
-                pass
+            released(run)
             self.over.put(run)
             os.write(self.wake, b"x")
 
@@ -687,17 +686,15 @@ class Loop:
 
     def ask(self, key: object, command: list[str], answer: Callable, given: str = "") -> None:
         now = self.asked[key] = time.time()
-        try:
-            child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, cwd=Path.home(), start_new_session=True)
-        except OSError as e:
-            answer(-1, "", str(e), now)
-            return
-        try:
-            with child.stdin:
-                child.stdin.write(given.encode())
-        except BrokenPipeError:
-            pass  # it ended without reading, and its exit says why
+        with tempfile.TemporaryFile() as stdin:
+            stdin.write(given.encode())
+            stdin.seek(0)
+            try:
+                child = subprocess.Popen(command, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                         cwd=Path.home(), start_new_session=True)
+            except OSError as e:
+                answer(-1, "", str(e), now)
+                return
         self.probes[key] = Probe(child, now, answer)
         self.selector.register(child.stdout, selectors.EVENT_READ, key)
 
@@ -775,12 +772,10 @@ class Loop:
             if code == 4:
                 return
             try:
-                if code:
-                    raise ValueError(error or f"--left exited {code}")
-                said = json.loads(out)
+                said = json.loads(out) if code == 0 else {}
                 count = {"new": int(said["new"]), "backfill": int(said["backfill"])}
-            except (ValueError, KeyError, TypeError) as e:
-                count = {"error": (error or f"--left printed no count: {e}")[-500:]}
+            except (ValueError, KeyError, TypeError):
+                count = {"error": (error or (f"--left exited {code}" if code else "--left printed no count"))[-500:]}
             with self.log as log:
                 if log.state.left.get((budget, name)) != count:
                     log.append("left", "loop", job=name, budget=budget, **count)
@@ -832,18 +827,24 @@ def read_weeks(budgets: list[str]) -> dict[str, dict]:
 
 
 def token_week(account: str) -> dict:
-    """The week of a Claude account from its setup-token, by the quota spender's reading."""
+    """The week of a Claude account from its setup-token."""
     from base_harness import Unread
 
+    spender = quota_spender()
+    try:
+        return spender.read_week(spender.account_token(account))
+    except spender.UsageUnread as e:
+        raise Unread(str(e)) from None
+
+
+def quota_spender() -> object:
+    """bin/quota-spender as a module: the one reader of a token's week."""
     path = str(REPO / "bin/quota-spender")
     loader = importlib.machinery.SourceFileLoader("quota_spender", path)
     spender = sys.modules["quota_spender"] = importlib.util.module_from_spec(importlib.util.spec_from_loader("quota_spender", loader))
     sys.dont_write_bytecode = True  # its cache would land in bin/
     loader.exec_module(spender)
-    try:
-        return spender.read_week(spender.account_token(account))
-    except spender.UsageUnread as e:
-        raise Unread(str(e)) from None
+    return spender
 
 
 def week_of_plan(plan: object) -> dict:
@@ -923,9 +924,9 @@ def clock(at: float, day: bool = False) -> str:
 
 def told(e: dict) -> str:
     """A line of the log as a person reads it."""
-    rest = {k: v for k, v in e.items() if k not in ("at", "who", "type", "why") and v is not None}
-    if "from" in rest:
-        was, now = rest.pop("from"), rest.pop("to")
+    rest = {k: v for k, v in e.items() if k not in ("at", "who", "type", "why", "from", "to") and v is not None}
+    if "from" in e:
+        was, now = e["from"], e["to"]
         if e["type"] == "limit":
             rest = {"budget": rest["budget"], **{k: f"{was[k]} -> {now[k]}" for k in now if was[k] != now[k]}}
         else:
@@ -1134,8 +1135,11 @@ def main() -> None:
         for name, kind in COMMANDS.items())]
     try:
         tyro.cli(command, args=args, description=__doc__).run()
+        sys.stdout.flush()
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 def die(message: str) -> NoReturn:
@@ -1180,22 +1184,30 @@ def pause(said: "Pause | Resume | Stop", paused: bool) -> State:
 
 
 def end(run: str) -> None:
-    """Has the runner of a run end its item. A runner just launched has its pid in the file within moments."""
-    for _ in range(100):
-        try:
-            pid = lock_of(run).read_text()
-        except FileNotFoundError:
-            return
-        if pid:
-            break
-        time.sleep(0.05)
-    else:
+    """Has the runner of a run end its item, or ends the command itself where its runner was killed. Where nothing holds
+    the run any more, its pids may be another's by now."""
+    try:
+        held = lock_of(run).open()
+    except FileNotFoundError:
         return
-    with lock_of(run).open() as held:
+    with held:
         try:
             fcntl.flock(held, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
-            os.kill(int(pid), signal.SIGTERM)
+            runner, *command = map(int, held.read().split())
+            if alive(runner):
+                os.kill(runner, signal.SIGTERM)
+            else:
+                for leader in command:
+                    os.killpg(leader, signal.SIGKILL)
+
+
+def alive(pid: int) -> bool:
+    """Whether a process runs, which one that has ended and that its parent has not asked after yet does not."""
+    try:
+        return not select.select([os.pidfd_open(pid)], [], [], 0)[0]
+    except ProcessLookupError:
+        return False
 
 
 def released(run: str) -> None:

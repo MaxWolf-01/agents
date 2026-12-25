@@ -173,6 +173,24 @@ The branch work merges into: the default branch, or dev where that layer exists.
 _In code_: `integration` (`agent/repos.toml`)
 _Avoid_: integration branch, mainline
 
+### Drain
+
+**Drain**:
+The loop that runs background work out of what each budget has left, inside the limits the user sets.
+_Avoid_: quota spender, usage drain (the tickets once filed for one account's last days before a reset)
+
+**Budget**:
+One subscription's week, counted in points, each a percent of it.
+_Avoid_: account (one may hold several budgets), quota
+
+**Drain job**:
+A command the drain runs again and again, one item a call, on the budgets its file lists.
+_Avoid_: task, kind
+
+**Drain plan**:
+The order in which each budget works through its drain jobs, written by the hypervisor from the user's prompt and limits.
+_Avoid_: schedule, plan (bare, where a ticket's plan could be meant)
+
 ### Testing
 
 **Oracle**:
