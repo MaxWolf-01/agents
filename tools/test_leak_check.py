@@ -3,6 +3,7 @@ started still running fails, naming the process, and the process is killed. A te
 
 import os
 import random
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -13,7 +14,7 @@ import pytest
 CONFTEST = (Path(__file__).resolve().parent.parent / "conftest.py").read_text()
 
 STAND_INS = """
-import os, subprocess
+import multiprocessing, os, subprocess, time
 import pytest
 
 TAG = os.environ["TAG"]
@@ -27,6 +28,13 @@ def test_leaves_a_process_in_a_session_of_its_own():
 @pytest.mark.starts_process
 def test_leaves_a_daemon_that_double_forked():
     subprocess.run(["bash", "-c", f"( setsid sleep 600.{TAG}2 & ) &"])
+
+
+def test_leaves_a_process_multiprocessing_spawned():
+    '''It starts none that an audit hook hears of.'''
+    child = multiprocessing.get_context("spawn").Process(target=time.sleep, args=(600,))
+    child.start()
+    print("spawned", child.pid)
 
 
 @pytest.fixture
@@ -104,6 +112,15 @@ def test_a_test_that_leaves_a_process_running_fails_naming_it_and_it_is_killed(r
     assert outcome(report, test) == "ERROR", report
     assert f"sleep 600.{tag}{sleep}" in report[report.index(f"of {test}"):], report
     assert subprocess.run(["pgrep", "-f", f"^sleep 600\\.{tag}{sleep}$"]).returncode == 1
+
+
+@pytest.mark.starts_process
+def test_one_no_audit_hook_hears_of_is_killed_too(ran) -> None:
+    report, _ = ran
+    assert outcome(report, "test_leaves_a_process_multiprocessing_spawned") == "ERROR", report
+    pid = re.search(r"^spawned (\d+)", report, re.M)[1]
+    assert re.search(rf"left running, now killed:(\n.*)*^  {pid}  ", report, re.M), report
+    assert not Path(f"/proc/{pid}").exists()
 
 
 @pytest.mark.starts_process
