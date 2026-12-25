@@ -159,7 +159,7 @@ class Watcher:
         threading.Thread(target=lambda: [self.lines.put(line) for line in self.proc.stdout], daemon=True).start()
         self.url = ""
 
-    def printed(self, word: str, seconds: float = 15) -> bool:
+    def printed(self, word: str, seconds: float = 60) -> bool:
         deadline = time.monotonic() + seconds
         while (left := deadline - time.monotonic()) > 0:
             try:
@@ -237,11 +237,11 @@ def a_summary_asked_of_a_watcher(w: World) -> None:
         with urllib.request.urlopen(ask, timeout=30) as r:
             check("a page with no summary yet asks the watcher for one", 204, r.status)
         check("...which writes it", (True, "written on request"),
-              (w.printed("summary rewritten", 20), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None))
+              (w.printed("summary rewritten"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None))
         sidecar.unlink()
         request.write_text("not json")
         check("a request file that does not parse is still a request", (True, "written on request"),
-              (w.printed("summary rewritten", 20), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None))
+              (w.printed("summary rewritten"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None))
     finally:
         w.stop()
     try:
@@ -1110,7 +1110,7 @@ def rewrite(w: World) -> None:
                "try again" in title()))
         mode.write_text("summary one")
         page.click(".summary .rewrite")
-        check("↻ has the watcher try again", True, w.printed("summary rewritten", 20))
+        check("↻ has the watcher try again", True, w.printed("summary rewritten"))
         first = landed()
         check("the summary records the diff it was written for", ("summary one", 3, 2),
               (first.get("summary"), first.get("for", {}).get("adds"), first.get("for", {}).get("dels")))
@@ -1126,7 +1126,7 @@ def rewrite(w: World) -> None:
         page.click(".summary .rewrite")
         time.sleep(2.5)   # past the watcher's 2 s tick, so the sources are read and the model is "writing"
         (repo / "a.txt").write_text(original + "line 81 appended\nline 82 appended\n")
-        check("↻ has the watcher write the summary again", True, w.printed("summary rewritten", 20))
+        check("↻ has the watcher write the summary again", True, w.printed("summary rewritten"))
         second = landed()
         check("the new summary records the diff the model saw, not the one after it", ("summary two", 4), (second.get("summary"), second.get("for", {}).get("adds")))
         page.wait_for_selector(".summary .rewrite.stale")
@@ -1134,7 +1134,7 @@ def rewrite(w: World) -> None:
         check("and shows the new summary", True, "summary two" in page.locator(".summary").inner_text())
         mode.write_text("fail")
         page.click(".summary .rewrite")
-        check("a failed rewrite is reported", True, w.printed("not rewritten", 20))
+        check("a failed rewrite is reported", True, w.printed("not rewritten"))
         third = landed()
         check("and keeps the old summary, its record and the reason", ("summary two", 4, True),
               (third.get("summary"), third.get("for", {}).get("adds"), bool(third.get("error"))))

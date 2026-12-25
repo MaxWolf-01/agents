@@ -3047,13 +3047,18 @@ function render() {
   main.addEventListener("mousedown", e => pressAt = [e.clientX, e.clientY]);
   main.addEventListener("click", clickFocus);
   if (LENS.size) main.append(lensBar());
+  else if (SERVED && sessionStorage.getItem(ASKED)) {
+    const box = h("div", "summary");
+    main.append(box);
+    awaitSummary(box);
+  }
   else if (DATA.summary) {
     const box = h("div", { cls: "summary", html: mdInline(DATA.summary) });
     main.append(box);
     if (SERVED) offerRewrite(box);
   }
   else if (SERVED && DATA.summaryPending) {
-    const box = h("div", "summary pending", "writing a summary…");
+    const box = h("div", "summary");
     main.append(box);
     awaitSummary(box);
   }
@@ -3235,13 +3240,17 @@ function restoreDraft(draft) {
 }
 /* the summary is written after the page opens, so it arrives into a slot held for it
    here rather than delaying the whole page behind a model call */
+const ASKED = "dv-summary-asked:" + DATA.key;   // a rebuild can reload the page while the summary it asked for is written
 function awaitSummary(box) {
+  box.className = "summary pending";
+  box.textContent = "writing a summary…";
   const deadline = Date.now() + 300000;   // the generator gives up at five minutes; so does this
   const poll = setInterval(async () => {
-    if (Date.now() > deadline) { clearInterval(poll); box.remove(); return; }
+    if (Date.now() > deadline) { clearInterval(poll); sessionStorage.removeItem(ASKED); box.remove(); return; }
     const sidecar = await fetchBeside(".summary.json");
     if (!sidecar) return;   // not written yet
     clearInterval(poll);
+    sessionStorage.removeItem(ASKED);
     const { summary, error } = sidecar;
     if (summary) {
       DATA.summary = summary;
@@ -3268,11 +3277,10 @@ async function offerSummary(main) {
   main.prepend(box);
 }
 async function requestSummary(box) {
-  box.className = "summary pending";
-  box.textContent = "writing a summary…";
   try {
     if (!(await fetch(location.pathname + ".summary.json", { method: "POST" })).ok) throw new Error();
   } catch (e) { box.textContent = "the diffview watcher has stopped; nothing can write the summary"; return; }
+  sessionStorage.setItem(ASKED, "1");
   awaitSummary(box);
 }
 /* only --watch has sources to rerun, and only while its watcher runs */

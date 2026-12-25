@@ -39,6 +39,8 @@ Examples:
 """
 
 import base64
+import ctypes
+import errno
 import fcntl
 import functools
 import hashlib
@@ -47,14 +49,18 @@ import importlib
 import json
 import os
 import re
+import select
 import shlex
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
+import traceback
 import zlib
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -108,10 +114,10 @@ def main(args: Args) -> None:
         warn_displaced(out)
     if args.watch and (held_by := watch_record(out)) and held_by["alive"]:
         sys.exit(f"diffview: {out} is already watched by another diffview --watch; stop that one first")
-    page = build(args, out, args.summary)
     if args.watch:
-        watch(args, out, page)
+        watch(args, out)
         return
+    build(args, out, args.summary)
     drop_watch_record(out)
     # a derived page is the throwaway case, so serve it: the url this prints should be
     # one you can comment on, not a read-only file
@@ -818,44 +824,52 @@ def write_state(target: Path, raw: bytes) -> tuple[int, bytes]:
 # ---------------------------------------------------------------- watch mode
 
 
-def watch(args: Args, out: Path, page: dict) -> None:
-    """Regenerate when the sources change; the hub serves the page, which reloads itself off the watch record."""
-    restore_request(out)
-    summary = page["summary"]
-    expecting = page["summaryPending"]  # the first build asked for a summary that is still being written
-    if expecting:
-        args.auto_summary = False  # asked once; never re-pay per rebuild
-    watched = watched_repos(args)
-    publish = lambda page, held: publish_watch(out, {"g": page["generated"], "watches": watched}, held)
-    held = publish(page, None)
-    url = page_url(out)
-    last = sources_sig(args)   # taken before the announcement, so "watching" means: from here on
-    where = f"live page at {url}" if url.startswith("http") else f"page at {url}, which does not reload itself"
-    print(f"diffview: watching {len(args.sources)} source(s); {where}  (Ctrl-C stops)", flush=True)
-    signal.signal(signal.SIGTERM, signal.default_int_handler)   # a stop by kill ends the watch as Ctrl-C does
-    if args.open:
-        launch(url)
+SETTLE = 0.2   # seconds: a save is several notices, a checkout thousands
+PACE = 2.0   # the least time between two reads of the sources, however busy they are
+BACKSTOP = 300.0   # the sources are read after this long without a notice, for a change none comes of: one on a network mount, or in a submodule
 
+
+def watch(args: Args, out: Path) -> None:
+    """Regenerate when the sources change; the hub serves the page, which reloads itself off the watch record."""
+    signal.signal(signal.SIGTERM, signal.default_int_handler)   # a stop by kill ends the watch as Ctrl-C does
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"   # a git diff that refreshed the index would be a change to hear of
+    restore_request(out)
     try:
+        sources = Sources(args, out)
+        last = sources.signature()   # before the build, so a change during it is one to build again for
+        page = apart(lambda: stamp(build(args, out, args.summary)))
+        summary = page["summary"]
+        expecting = page["summaryPending"]  # the first build asked for a summary that is still being written
+        if expecting:
+            args.auto_summary = False  # asked once; never re-pay per rebuild
+        watched = watched_repos(args)
+        publish = lambda page, held: publish_watch(out, {"g": page["generated"], "watches": watched}, held)
+        held = publish(page, None)
+        url = page_url(out)
+        where = f"live page at {url}" if url.startswith("http") else f"page at {url}, which does not reload itself"
+        print(f"diffview: watching {len(args.sources)} source(s); {where}  (Ctrl-C stops)", flush=True)
+        if args.open:
+            launch(url)
+
         while True:
-            time.sleep(2)
+            sources.wait()
             # a removed worktree is the end of the work this page followed, not a state to wait out
             if gone := next((p for p in watched if not Path(p).exists()), None):
                 print(f"diffview: {gone} is gone; watch stopped, the written file stays valid", flush=True)
                 return
             try:
                 if (superseded := take_request(out)) is not None:
-                    text, page = rewrite_summary(args, out, superseded)
+                    text, page = apart(lambda: rewrite_summary(args, out, superseded))
                     if page:
                         summary = text
                         held = publish(page, held)
-                sig = sources_sig(args)
+                sig = sources.signature()
                 if sig == last:
                     continue
                 last = sig
                 if expecting and not summary:   # only a summary this run asked for; a sidecar left by an earlier round is not one
                     summary = load_summary(out)
-                page = build(args, out, summary, awaiting=expecting and not summary)
+                page = apart(lambda: stamp(build(args, out, summary, awaiting=expecting and not summary)))
                 held = publish(page, held)
                 if args.auto_summary and page["summaryPending"]:  # the first build with anything in it asks for the summary
                     expecting, args.auto_summary = True, False
@@ -866,7 +880,175 @@ def watch(args: Args, out: Path, page: dict) -> None:
     except KeyboardInterrupt:
         print("\ndiffview: watch stopped; the written file stays valid")
     finally:
-        restore_request(out)   # a ↻ pressed in the watcher's last tick is never answered
+        restore_request(out)   # a ↻ pressed as the watcher stopped is never answered
+
+
+def stamp(page: dict) -> dict:
+    """What the watcher keeps of a page it built."""
+    return {key: page[key] for key in ("generated", "summary", "summaryPending")}
+
+
+def apart(work: Callable):
+    """work()'s answer, JSON, from a process of its own, whose memory goes with it: a build holds the whole page. What it
+    exits with, this raises."""
+    sys.stdout.flush()
+    hears, tells = os.pipe()
+    if not (pid := os.fork()):
+        try:
+            # not the lock on the watch record above all: a summary's own process outlives the watcher
+            os.closerange(3, tells)
+            os.closerange(tells + 1, os.sysconf("SC_OPEN_MAX"))
+            try:
+                said = {"answer": work()}
+            except (SystemExit, OSError) as e:
+                said = {"failed": str(e)}
+            sys.stdout.flush()
+            os.write(tells, json.dumps(said).encode() + b"\n")
+        except Exception:
+            traceback.print_exc()
+        finally:
+            os._exit(0)
+    os.close(tells)
+    try:
+        with os.fdopen(hears) as f:
+            line = f.readline()   # not to its end, which comes only with that of the summary's process
+    except KeyboardInterrupt:
+        os.kill(pid, signal.SIGTERM)
+        raise
+    finally:
+        os.waitpid(pid, 0)
+    said = json.loads(line or '{"failed": "the build stopped"}')
+    if "failed" in said:
+        sys.exit(said["failed"])
+    return said["answer"]
+
+
+IN_MODIFY, IN_ATTRIB, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE, IN_DELETE_SELF, IN_MOVE_SELF = (
+    0x2, 0x4, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800)
+IN_Q_OVERFLOW, IN_ONLYDIR, IN_ISDIR = 0x4000, 0x1000000, 0x40000000
+Heeds = Callable[[str], bool]
+"""Whether a change to the name, in the directory this is of, may be one to what the page is read from."""
+
+
+class Sources:
+    """What a watched page is read from, and the kernel's notices of the changes to it (inotify(7)). Where the kernel gives
+    none, it is read every PACE."""
+
+    def __init__(self, args: Args, out: Path):
+        self.args, self.out = args, out
+        self.dirs: dict[int, str] = {}   # each watch's directory
+        self.heeds: dict[str, list[Heeds]] = {}
+        self.trees: list[str] = []
+        self.stale, self.read_at = True, 0.0   # stale: the directories to watch may have changed
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = self.libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+        if self.fd < 0:
+            self.off(ctypes.get_errno())
+
+    def off(self, why: int) -> None:
+        print(f"diffview: no notices of changes ({os.strerror(why)}), so the sources are read every {PACE:g} s", file=sys.stderr, flush=True)
+        if self.fd >= 0:
+            os.close(self.fd)
+        self.fd = -1
+
+    def signature(self) -> str:
+        """What the sources are now, listening from before they are read; empty while they cannot be."""
+        self.read_at = time.monotonic()
+        try:
+            if self.stale and self.fd >= 0:
+                self.listen()
+            return sources_sig(self.args)
+        except SystemExit:
+            if not self.dirs and self.fd >= 0:   # the first look: the build that follows says what is wrong
+                return ""
+            raise
+
+    def listen(self) -> None:
+        """Watch the directories the sources are in now; one watched already keeps its watch."""
+        self.heeds, self.trees = heeded(self.args, self.out)
+        mask = IN_MODIFY | IN_ATTRIB | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR
+        for d in self.heeds:
+            wd = self.libc.inotify_add_watch(self.fd, os.fsencode(d), mask)
+            if wd >= 0:
+                self.dirs[wd] = d
+            elif (why := ctypes.get_errno()) not in (errno.ENOENT, errno.ENOTDIR, errno.EACCES):   # one just removed, or not ours to read
+                return self.off(why)
+        self.stale = False
+
+    def wait(self) -> None:
+        """Until the sources may have changed and hold still, PACE after they were last read at the soonest."""
+        end = time.monotonic() + BACKSTOP
+        while self.fd >= 0 and (left := end - time.monotonic()) > 0:
+            if select.select([self.fd], [], [], left)[0] and self.heard():
+                break
+        end = time.monotonic() + PACE
+        while self.fd >= 0 and time.monotonic() < end and select.select([self.fd], [], [], SETTLE)[0]:
+            self.heard()
+        time.sleep(max(0.0, self.read_at + PACE - time.monotonic()))
+
+    def heard(self) -> bool:
+        """Whether one of the notices waiting is of something the page is read from."""
+        heard, touched = False, set()
+        try:
+            data = os.read(self.fd, 1 << 16)
+        except BlockingIOError:
+            return False
+        at = 0
+        while at < len(data):
+            wd, mask, _, size = struct.unpack_from("iIII", data, at)
+            name = os.fsdecode(data[at + 16:at + 16 + size].rstrip(b"\0"))
+            at += 16 + size
+            if mask & (IN_Q_OVERFLOW | IN_DELETE_SELF | IN_MOVE_SELF):
+                heard = self.stale = True
+            elif name and (d := self.dirs.get(wd)) and any(heeds(name) for heeds in self.heeds.get(d, ())):
+                touched.add(os.path.join(d, name))
+                self.stale |= name == ".gitignore" or bool(mask & IN_ISDIR and mask & (IN_CREATE | IN_MOVED_TO))
+        return heard or bool(self.unignored(touched))
+
+    def unignored(self, touched: set[str]) -> set[str]:
+        """The paths without the ones git ignores: a server's log in the tree says nothing about the diff."""
+        for root in self.trees:
+            inside = {p for p in touched if p.startswith(root + "/")}
+            if inside:
+                asked = subprocess.run(["git", "-C", root, "check-ignore", "--stdin", "-z"], input="\0".join(inside).encode(errors="surrogateescape"),
+                                       capture_output=True, check=False)
+                touched = touched - {os.fsdecode(p) for p in asked.stdout.split(b"\0")}
+        return touched
+
+
+def heeded(args: Args, out: Path) -> tuple[dict[str, list[Heeds]], list[str]]:
+    """The directories a change to what the page is read from shows in, each with the names that count there, and the
+    working trees among them."""
+    heeds: dict[str, list[Heeds]] = {}
+    trees = []
+    files = lambda *paths: [heeds.setdefault(str(p.parent), []).append(p.name.__eq__) for p in paths]
+    whole = lambda dirs, names=lambda name: name != ".git": [heeds.setdefault(d, []).append(names) for d in dirs]
+    files(request_path(out.resolve()))
+    if args.notes:
+        files(Path(args.notes).expanduser().absolute())
+    for spec in args.sources:
+        if "=" in spec and ".." not in spec.split("=")[0]:
+            for side in (Path(p).expanduser().absolute() for p in spec.split("=", 1)):
+                whole(dirs_under(str(side))) if side.is_dir() else files(side, side.resolve())
+            continue
+        repo, range_ = spec.rsplit("@", 1) if "@" in spec else (".", spec)
+        root = git_root(repo)
+        own, shared = run_git(["-C", root, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"]).splitlines()
+        whole([root], lambda name: False)   # its removal alone, which ends the watch
+        files(Path(own, "HEAD"), Path(shared, "packed-refs"))
+        whole([d for sub in ("refs", "reftable") for d in dirs_under(os.path.join(shared, sub))], lambda name: not name.endswith(".lock"))
+        if is_worktree(range_):
+            ignored = run_git(["-C", root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).split("\0")
+            files(Path(own, "index"))
+            whole(dirs_under(root, {os.path.join(root, d.rstrip("/")) for d in ignored} | {os.path.join(root, ".git")}))
+            trees.append(root)
+    return heeds, trees
+
+
+def dirs_under(top: str, but: frozenset[str] | set[str] = frozenset()) -> Iterator[str]:
+    for d, subs, _ in os.walk(top):
+        subs[:] = [sub for sub in subs if os.path.join(d, sub) not in but]
+        yield d
 
 
 def watched_repos(args: Args) -> list[str]:
@@ -1060,7 +1242,7 @@ def restore_request(out: Path) -> None:
 def rewrite_summary(args: Args, out: Path, previous: dict) -> tuple[str, dict | None]:
     """The summary written again for the diff as it is now, and the page rebuilt around it.
 
-    Returns ("", None) when the model call fails or the sources cannot be read; the previous
+    What it returns of the page is its stamp; ("", None) when the model call fails or the sources cannot be read; the previous
     sidecar then goes back with the reason, so the page keeps its paragraph and says why.
     """
     try:
@@ -1071,7 +1253,7 @@ def rewrite_summary(args: Args, out: Path, previous: dict) -> tuple[str, dict | 
             page = build(args, out, text)
             write_summary(out, text, "", size)
             print(f"diffview: summary rewritten ({datetime.now():%H:%M:%S})", flush=True)
-            return text, page
+            return text, stamp(page)
     except (SystemExit, OSError) as e:
         error = str(e)
     write_summary(out, previous.get("summary", ""), error, previous.get("for", {}), previous.get("retry"))
@@ -1084,25 +1266,35 @@ def sources_sig(args: Args) -> str:
     for spec in args.sources:
         if "=" in spec and ".." not in spec.split("=")[0]:
             old, new = (str(Path(p).expanduser()) for p in spec.split("=", 1))
-            patch = run_git(["diff", "--no-color", "--no-ext-diff", "--no-index", "--", old, new], ok_codes=(0, 1))
+            hash_git(h, ["diff", "--no-color", "--no-ext-diff", "--no-index", "--", old, new], ok_codes=(0, 1))
         else:
             repo, range_ = spec.rsplit("@", 1) if "@" in spec else (".", spec)
             repo = str(Path(repo).expanduser().resolve())
-            patch = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", *rev_args(repo, range_)])
+            hash_git(h, ["-C", repo, "diff", "--no-color", "--no-ext-diff", *rev_args(repo, range_)])
             # a new commit changes the page's history panel even when the diff stays the same
-            patch += run_git(["-C", repo, "rev-parse", "HEAD" if is_worktree(range_) else re.split(r"\.{2,3}", range_)[-1] or "HEAD"])
+            hash_git(h, ["-C", repo, "rev-parse", "HEAD" if is_worktree(range_) else re.split(r"\.{2,3}", range_)[-1] or "HEAD"])
             if is_worktree(range_):
                 root, names = untracked_files(repo)
-                for name in names:   # name, size and mtime stand in for the content; cheaper than diffing each file every tick
+                for name in names:   # name, size and mtime stand in for the content; cheaper than diffing each file
                     try:
                         st = os.stat(os.path.join(root, name))
                     except OSError:
-                        continue   # gone between the listing and the stat; the next tick's listing says so
-                    patch += f"\0{name}\0{st.st_size}\0{st.st_mtime_ns}"
-        h.update(patch.encode())
+                        continue   # gone between the listing and the stat, which is a change to be heard of
+                    h.update(f"\0{name}\0{st.st_size}\0{st.st_mtime_ns}".encode(errors="replace"))
     if args.notes and Path(args.notes).expanduser().is_file():
         h.update(Path(args.notes).expanduser().read_bytes())
     return h.hexdigest()
+
+
+def hash_git(h, git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> None:
+    """What git prints, into the hash as it comes: a diff can be larger than all else a watcher holds."""
+    with subprocess.Popen(["git", *git_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as git:
+        last = b""
+        while chunk := git.stdout.read1(1 << 16):
+            h.update(chunk)
+            last = chunk
+    if git.returncode not in ok_codes:
+        sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{last.decode(errors='replace').strip()}")
 
 
 # ---------------------------------------------------------------- source collection
