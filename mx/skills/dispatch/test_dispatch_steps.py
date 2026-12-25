@@ -298,6 +298,7 @@ def test_on_this_machine_a_spawn_cuts_from_the_checkouts_here_and_pushes_nothing
 @pytest.mark.parametrize("pattern, answer, says", [
     ("mkdir -p", 255, f"cannot reach {FAR}"),
     (r"\$ (mkdir -p|sh -c)", 3, f"{FAR}: its /home is locked: `hosts unlock far` opens it, and nothing is spawned or resumed there till then"),
+    ("^bare ", 1, f"staging {FAR} stopped at its bare repos; the line above says why"),
     ("dispatch-ctl init", 1, f"init on {FAR} failed"),
     ("^scp", 1, f"copying dispatch-ctl to {FAR}:{SCRATCH} failed"),
 ])
@@ -389,7 +390,7 @@ def test_a_spawn_gives_its_worker_each_listed_repo_the_ticket_names_from_the_tru
     world.ticket(SLUG)["repos"].append("jarvis")
 
     assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 0
-    assert f"{FAR}$ bash {SCRATCH}/dispatch-ctl bare Backend jarvis" in world.ran
+    assert {f"bare {FAR}:repos/dispatch/lamp-Backend.git {LAMP}/Backend", f"bare {FAR}:repos/dispatch/lamp-jarvis.git /w/jarvis"} <= {*world.ran}
     assert f"git -C {LAMP}/Backend push -q --no-verify agent-far-lamp +origin/development:refs/heads/development" in world.ran
     assert "git -C /w/jarvis push -q --no-verify agent-far-lamp +main:refs/heads/main" in world.ran, "diverged, so the local one"
     assert started(world)[0].endswith(f"spawn {SLUG} opus --repo Backend development Backend '' --repo jarvis main '' ''")
@@ -400,7 +401,7 @@ def test_a_spawn_gives_its_worker_each_listed_repo_the_ticket_names_from_the_tru
     assert started(world)[0].endswith(f"--repo Backend origin/development Backend {LAMP}/Backend --repo jarvis main  /w/jarvis")
 
 
-@pytest.mark.parametrize("broken", [{"dispatch-ctl bare": 1}, {"Backend push": 1}])
+@pytest.mark.parametrize("broken", [{"^bare .*Backend": 1}, {"Backend push": 1}])
 def test_a_host_that_does_not_take_a_listed_repos_base_starts_no_worker(broken: dict[str, int]) -> None:
     world = spawning()
     listing_backend(world)

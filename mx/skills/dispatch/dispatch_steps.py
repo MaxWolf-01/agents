@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypeVar
 
 import landing
+import on_host as shared
 from dispatch_table import SSH_LOST, answered, host_row, last_lines, size, table, worker_named
 from history import Repo as History, commit_of, reached
 from landing import Died
@@ -162,6 +163,15 @@ class Staged:
     there is one, is the last of them and outside the digest."""
 
     setup: str
+
+
+@dataclass(frozen=True)
+class BareRepo:
+    """The bare repo <at>, a path in <host>'s home, made there to take the pushes of <top>; answered with whether it is there."""
+
+    host: str
+    top: Path
+    at: str
 
 
 @dataclass(frozen=True)
@@ -343,7 +353,7 @@ def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
             raise Died(f"{name} is not spawned: {candidate} did not take this branch's tip, as the lines above say")
         listed = yield from ticket_listed(here, one_ticket((yield from tracked(name)), name))
         repos, listed_prompt = spawn_repos(here, candidate, name, listed)
-        if not here.on_me(candidate) and not ((yield from bare_repos(here, candidate, listed)) and (yield from push_listed(here, candidate, listed))):
+        if not here.on_me(candidate) and not (yield from push_listed(here, candidate, listed)):
             raise Died(f"{name} is not spawned: {candidate} did not take the base of a listed repo, as the lines above say")
         if not (yield from push_branches(here, candidate, name, listed)):
             raise Died(f"{name} is not spawned: {candidate} did not take its ticket branches, as the lines above say")
@@ -885,6 +895,10 @@ def stage(here: Here, host: str, setup: str) -> Steps[None]:
     if (yield on_host(here, host, "mkdir", "-p", scratch, shown=True)).code != 0:
         raise Died(f"{host}: {locked_said(host)}" if (yield host_gap(here, host)).code == LOCKED else f"cannot reach {host}")
     yield from copy_to(here, host, {path.name: path for path in files})
+    if not here.on_me(host):
+        for top, bare in ((here.root, f"{here.repo}.git"), (here.agent, f"{here.repo}-agent.git")):
+            if not (yield BareRepo(host, top, f"repos/dispatch/{bare}")):
+                raise Died(f"staging {host} stopped at its bare repos; the line above says why")
     # This machine's checkouts are its own; the empty three take a remote host's defaults for its
     # bare repos and worktree dir.
     checkouts = (str(here.root), str(here.root.parent), str(here.agent)) if here.on_me(host) else ("", "", "")
@@ -924,8 +938,8 @@ def push_listed(here: Here, host: str, listed: TicketRepos) -> Steps[bool]:
         return True
     ok = True
     for name, repo in listed.repos.items():
-        remote = remote_of(here, name, host)
-        if not (yield from host_remote(repo.top, remote, f"{host}:repos/dispatch/{here.repo}-{name}.git")):
+        remote, bare = remote_of(here, name, host), f"repos/dispatch/{here.repo}-{name}.git"
+        if not ((yield from host_remote(repo.top, remote, f"{host}:{bare}")) and (yield BareRepo(host, repo.top, bare))):
             ok = False
             continue
         # Forced: the host's copy is dispatch's own, and the base may switch between local and origin's.
@@ -937,9 +951,7 @@ def push_listed(here: Here, host: str, listed: TicketRepos) -> Steps[bool]:
 def push_named(host: str, what: str, top: Path, remote: str, refspec: str) -> Steps[bool]:
     """Pushes <refspec> from <top> to <remote>, git's lines shown as they come; a refusal is named
     with the reason the host's git gave."""
-    # --no-verify: a repo's own pre-push hook is for its pushes to its real remotes (the knowledge-base's
-    # publishes a site), never for this copy to a worker host.
-    pushed = yield run("git", "-C", str(top), "push", "-q", "--no-verify", remote, refspec, out="relayed")
+    pushed = yield run(*shared.push(top, remote, refspec), out="relayed")
     if pushed.code != 0:
         yield Say(f"pushing {what} to {host} failed: {refused_for(pushed.out) or 'the lines above say why'}")
     return pushed.code == 0
@@ -984,12 +996,6 @@ def spawn_repos(here: Here, host: str, slug: str, listed: TicketRepos) -> tuple[
         lines.append(f"- {name}: `{place}/` in your worktree, from `{base}`" if place
                      else f"- {name}: `../{name}-{slug}`, beside your worktree, from `{base}`")
     return groups, "\n".join(lines)
-
-
-def bare_repos(here: Here, host: str, listed: TicketRepos) -> Steps[bool]:
-    """A remote host's bare repo for each listed repo the ticket names (`dispatch-ctl bare`)."""
-    return not listed.repos or (yield on_host(here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "bare", *listed.repos,
-                                              shown=True)).code == 0
 
 
 def host_gap(here: Here, host: str) -> Run:

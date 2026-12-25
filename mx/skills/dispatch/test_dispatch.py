@@ -506,6 +506,7 @@ def skill_copy(toy: Path) -> Path:
     (skill / "dispatch" / "dispatch.py").symlink_to(DISPATCH)
     # The tracker dispatch imports, and the commit hook it stages, are this repo's own.
     (skill / "tracker").symlink_to(SKILL.parent / "tracker")
+    (skill / "run-checks").symlink_to(SKILL.parent / "run-checks")
     (skill / "model-runs").mkdir()
     shutil.copy(SKILL.parent / "model-runs" / "model-runs", skill / "model-runs" / "model-runs")
     (toy.parent / "bin").mkdir(exist_ok=True)
@@ -3314,6 +3315,8 @@ def ctl_with_job(toy: Path, path: str, *args: str) -> subprocess.CompletedProces
     (scratch / "manifest").write_text("dispatch-lamp-warm-preset\trun-1\n")
     (scratch / "run-1.status").write_text("exit=0\n")
     ctl = ["bash", str(scratch / "dispatch-ctl")]
+    for bare in ("lamp.git", "lamp-agent.git"):
+        git(toy.parent, "init", "-q", "--bare", str(repos / bare))
     init = ["init", "lamp", "main", str(repos / "lamp.git"), str(repos), str(repos / "lamp-agent.git"), "main"]
     env = {**environment(toy), "PATH": path}
     said = subprocess.run([*ctl, *init], capture_output=True, text=True, env=env, timeout=60)

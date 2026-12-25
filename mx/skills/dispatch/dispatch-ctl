@@ -36,7 +36,7 @@
 #                 worktrees and bare-repo branches, forgets the run. Exit 1,
 #                 nothing touched: the worktree holds a repo no spawn cut or
 #                 an uncommitted change; --force deletes them.
-# init, bare      `dispatch`'s staging.
+# init            `dispatch`'s staging.
 # A host needs git, tmux and jq; spawn also uv and the model's base harness
 # (`adapters/runs-on`), logged in; exit 1 says what it lacks.
 #
@@ -153,9 +153,8 @@ load_worker() { # <harness>
     source /dev/stdin <<< "$side"
 }
 
-# init <repo> <base> [git-dir] [worktrees-dir] [agent-dir] [agent-base]: writes config, creates
-# the bare repos, installs the commit hook and `job`. The dirs default to this
-# host's ~/repos/dispatch; agent-base is the agent repo's own base branch.
+# init <repo> <base> [git-dir] [worktrees-dir] [agent-dir] [agent-base]: writes config, installs
+# the commit hook and `job`. The dirs default to this host's ~/repos/dispatch; agent-base is the agent repo's own base branch.
 init() {
     repo=$1 base=$2
     git_dir=${3:-$HOME/repos/dispatch/$repo.git}
@@ -167,9 +166,6 @@ init() {
         "$repo" "$base" "$git_dir" "$agent_dir" "$agent_base" "$worktrees" > "$here/config"
     # Every scratch dir, with its prompts and worklogs, readable by this user alone.
     chmod 700 "$(dirname "$here")"
-    # Empty: history arrives by push from the orchestrator, so this host holds no credentials.
-    [ -d "$git_dir" ] || run git init -q --bare "$git_dir"
-    [ -d "$agent_dir" ] || run git init -q --bare "$agent_dir"
     # The tracker's hook refuses a report commit the import would refuse; another hook stays.
     hooks=$(git -C "$agent_dir" rev-parse --path-format=absolute --git-path hooks) || die "no git repo at $agent_dir"
     if [ ! -e "$hooks/pre-commit" ]; then
@@ -238,14 +234,6 @@ cut_at() { git -C "$1" worktree list --porcelain 2> /dev/null | grep -qxF "workt
 
 # The bare repo a listed repo has on this host, when the orchestrator names none.
 bare_of() { echo "$(dirname "$git_dir")/$repo-$1.git"; } # <name>
-
-# bare <name>...: the bare repo of each listed repo named, beside the code repo's.
-bare() {
-    load
-    for one; do
-        [ -d "$(bare_of "$one")" ] || run git init -q --bare "$(bare_of "$one")" || die "could not create $(bare_of "$one")"
-    done
-}
 
 # Rewrites the record from this spawn's --repo groups and removes, with its branch, each worktree
 # the new record drops. Refuses, changing nothing, when a dropped one holds an uncommitted change
@@ -648,7 +636,6 @@ remove_worktrees() {
 cmd=${1:-}
 case $cmd in
     init)       shift; init "$@" ;;
-    bare)       shift; bare "$@" ;;
     spawn)      shift; spawn "$@" ;;
     wait)       shift; wait_ "$@" ;;
     stop)       shift; stop "$@" ;;

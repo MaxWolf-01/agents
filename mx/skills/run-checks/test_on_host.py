@@ -1,7 +1,11 @@
 """A wait for a run on another machine, given what answers and the clock. That a repo and a run get there and back is
 the checks of those who send them: test_placed.py, test_run_checks.py and test_dispatch.py."""
 
+import subprocess
 from collections.abc import Callable
+from pathlib import Path
+
+import pytest
 
 import on_host
 
@@ -29,3 +33,30 @@ def test_a_wait_outlasts_a_connection_that_drops_after_hours_and_ends_after_an_h
     started = now[0]
     assert on_host.answer_of(ask(7200, then=None), sleep, lambda: now[0]) is None
     assert 3600 <= now[0] - started - 7200 <= 3720, "counted from when the connection dropped"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_bare_repo_starts_with_what_the_hosts_copies_hold_and_keeps_only_what_is_pushed_to_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo, home, bare = tmp_path / "repo", tmp_path / "home", tmp_path / "home/repos/dispatch/lamp.git"
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    held = commit(repo, "the host's copy has this")
+    git(tmp_path, "clone", "-q", "--bare", str(repo), str(home / ".cache/mx-kept/repo.git"))
+    new = commit(repo, "and lacks this")
+
+    on_host.bare_repo(on_host.this_host(), repo, "repos/dispatch/lamp.git")
+    assert git(bare, "cat-file", "-t", held) == "commit" and git(bare, "for-each-ref", "refs/heads") == ""
+
+    subprocess.run(on_host.push(repo, str(bare), "main"), check=True)
+    on_host.bare_repo(on_host.this_host(), repo, "repos/dispatch/lamp.git")
+    assert git(bare, "for-each-ref", "--format=%(objectname) %(refname)") == f"{new} refs/heads/main"
+
+
+def commit(repo: Path, message: str) -> str:
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def git(at: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=at, capture_output=True, text=True, check=True).stdout.strip()

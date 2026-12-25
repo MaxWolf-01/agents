@@ -96,10 +96,11 @@ from typing import Any
 
 # Where the scripts it stages are: beside this file as it was named, a link to it included.
 SKILL = Path(os.path.abspath(__file__)).parent
-sys.path.insert(0, str(SKILL.parent / "tracker"))
+sys.path[:0] = [str(SKILL.parent / "tracker"), str(SKILL.parent / "run-checks")]
 
 import dispatch_steps as steps  # noqa: E402  what each command does, for this file to perform
 import landing  # noqa: E402
+import on_host  # noqa: E402
 import tracker  # noqa: E402  the only reader and writer of ticket files; it runs here, never on a host
 from dispatch_table import backoff, fit, fleet_change, following, size, table, unanswered  # noqa: E402
 
@@ -337,6 +338,17 @@ def _(step: steps.Staged, shell: Shell) -> tuple[str, list[Path]]:
         files.append(shell.aside / "setup")
         files[-1].write_text(f"{step.setup}\n")
     return digest, files
+
+
+@act.register
+def _(step: steps.BareRepo, shell: Shell) -> bool:
+    echo("make", f"{step.host}:{step.at}")
+    try:
+        on_host.bare_repo(step.host, step.top, step.at)
+    except SystemExit as failed:
+        landing.say(str(failed))
+        return False
+    return True
 
 
 @act.register

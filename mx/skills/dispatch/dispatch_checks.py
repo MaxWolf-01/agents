@@ -270,6 +270,9 @@ class World:
     def on_staged(self, step: steps.Staged) -> tuple[str, list[Path]]:
         return "digest", [Path("/aside/dispatch-ctl"), *([Path("/aside/setup")] if step.setup else [])]
 
+    def on_barerepo(self, step: steps.BareRepo) -> bool:
+        return self.on_run(steps.Run(("bare", f"{step.host}:{step.at}", str(step.top)))).code == 0
+
     def on_drawboard(self, step: steps.DrawBoard) -> None:
         self.boards += 1
 
