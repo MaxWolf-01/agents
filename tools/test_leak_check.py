@@ -115,6 +115,7 @@ def test_a_test_that_leaves_a_process_running_fails_naming_it_and_it_is_killed(r
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_one_no_audit_hook_hears_of_is_killed_too(ran) -> None:
     report, _ = ran
     assert outcome(report, "test_leaves_a_process_multiprocessing_spawned") == "ERROR", report

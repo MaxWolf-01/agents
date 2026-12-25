@@ -991,7 +991,7 @@ with sync_playwright() as pw:
               return [...document.querySelectorAll("#now, #now *, .rest, .t-task, .t-when")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge(el) + 1).map((el) => el.outerHTML) })()''')
         out["above"] = page.evaluate('''["#now", "#artefacts .group", "#open-questions"].map((s) => document.querySelector(s).getBoundingClientRect().top)''')
         page.set_viewport_size({"width": 1400, "height": 800})
-        out["widened"] = page.evaluate("document.querySelector('#artefacts > #now') !== null")
+        page.wait_for_selector("#artefacts > #now", state="attached")  # which the page moves there once it hears of its new width
     elif scenario == "idle":
         # a page no turn is under way on moves nothing; once one is, its step under way wears the halo
         context, page = open_page(1280, 800)
@@ -1835,7 +1835,7 @@ def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_c
     seen = probe(waiting_page, "now", width=width, live=str(waiting_page.parent / LIVE), moments=[[f"2026-12-24T10:{at}Z", d] for at, d, _ in moments])
     assert not seen["between"] and seen["over"] == []
     now, turns, tasks = seen["above"]
-    assert 0 <= now < min(turns, 200) and (now < tasks) == (width <= 704) and seen["widened"], seen["above"]
+    assert 0 <= now < min(turns, 200) and (now < tasks) == (width <= 704), seen["above"]
     for (at, _, expected), says in zip(moments, seen["says"], strict=True):
         assert says == expected, at
 
