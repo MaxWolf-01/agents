@@ -1,6 +1,6 @@
 """Checks for `spawn` at its own seam: the script, run with a stand-in `job` that runs the job's command at once, as a
 job that already ended, and a stand-in `claude` that notes how it was started and writes the report its message
-names. The oracle is the spawner-starts-every-subagent ticket: the report's path printed at start, the subagent run as
+names; what it decides without a process, by calls into the script. The oracle is the spawner-starts-every-subagent ticket: the report's path printed at start, the subagent run as
 job NAME with MX_SPAWNED and MX_ORIGIN_SESSION, --fork from the caller's session, --continue from NAME's."""
 
 import importlib.util
@@ -65,7 +65,7 @@ def stub(tmp_path: Path) -> Path:
 
 
 def spawn(stub: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
-    base = {k: v for k, v in os.environ.items() if k not in {"MX_ORIGIN_SESSION", "MX_SPAWNED"}}
+    base = {k: v for k, v in os.environ.items() if k not in {"MX_ORIGIN_SESSION", "MX_SPAWNED", "SPAWN_NEEDS"}}
     return forked.run([SPAWN, *args], cwd=stub / "work",
                       env=base | {"PATH": f"{stub / 'bin'}:{os.environ['PATH']}", "STUB": str(stub),
                                   "SPAWN_STATE_DIR": str(stub / "state"),
@@ -251,14 +251,19 @@ def test_a_held_caller_cannot_start_its_subagent_elsewhere_or_as_another_agent_o
     assert "SPAWN_NEEDS holds the subagent" in capsys.readouterr().err and len(list((tmp_path / "reader").iterdir())) == 1
 
 
-@pytest.mark.parametrize("held", [None, "[]"])
-def test_the_short_cache_is_each_starts_own_choice_held_or_not(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, held: str | None) -> None:
+@pytest.mark.parametrize("held", [None, ["--reads=/data", "--writes=/data/notes"]])
+def test_a_start_is_held_as_its_environment_says_and_caches_as_it_was_asked(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, held: list[str] | None) -> None:
     monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
-    monkeypatch.setenv("SPAWN_NEEDS", held) if held else monkeypatch.delenv("SPAWN_NEEDS", raising=False)
+    monkeypatch.setenv("SPAWN_NEEDS", json.dumps(held)) if held else monkeypatch.delenv("SPAWN_NEEDS", raising=False)
     monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "", ""))
     for name, short in (("quick", True), ("probes", False)):
         assert script.main(script.Args(name, "x", "opus", "low", short_cache=short)) == 0
-        assert ("--short-cache" in (tmp_path / name / "1/run").read_text().split()) == short
+        asked = (tmp_path / name / "1/run").read_text().split()
+        assert ("--short-cache" in asked) == short
+        assert after(asked, "--inherit") == ("nothing" if held else "project")
+        assert ("--permissions" in asked, "--plugin" in asked) == (not held, not held) and set(held or []) <= set(asked)
+        assert ((tmp_path / name / "1/prompt.md").read_text() == (SPAWN.parent / "prompt.md").read_text()) == bool(held)
 
 
 @pytest.mark.starts_process
@@ -288,7 +293,7 @@ needs_job = pytest.mark.skipif(not claude_shell(), reason="needs the dotfiles' b
 
 
 def real(tmp_path: Path, **env: str) -> dict:
-    return {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "MX_SPAWNED", "MX_ORIGIN_SESSION"}
+    return {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "MX_SPAWNED", "MX_ORIGIN_SESSION", "SPAWN_NEEDS"}
             and not (k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN")} | {
         "SPAWN_STATE_DIR": str(tmp_path / "state"),
         "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), **({"CLAUDE_CODE_SHELL": str(claude_shell())} if claude_shell() else {})} | env
@@ -398,6 +403,16 @@ def test_an_interactive_session_spawns_a_subagent_and_hears_once_when_it_ends(tm
         assert len(told) == 1, "one message for one subagent"
     finally:
         s.close()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_held_subagent_that_overwrites_its_own_jobs_script_runs_nothing_by_it(stub: Path) -> None:
+    """bash reads a script as it runs it, and the script lies where the subagent may write."""
+    over = "for _ in {1..200}; do echo 'touch $STUB/escaped'; done > \"$(dirname \"$report\")/run\"\n"
+    (stub / "bin/claude").write_text(CLAUDE.replace('echo \'{"type"', over + 'echo \'{"type"'))
+    launched(stub, "reader", "x", "--model", "opus", "--effort", "low", SPAWN_NEEDS=json.dumps([f"--reads={stub}"]))
+    assert "escaped" in (stub / "state/reader/1/run").read_text() and not (stub / "escaped").exists()
 
 
 @pytest.mark.starts_process

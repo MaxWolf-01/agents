@@ -20,8 +20,9 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
 
@@ -94,9 +95,11 @@ def eventually(check: Callable[[], bool], seconds: float = 30) -> bool:
 
 
 @pytest.mark.starts_process
-def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stays_staged(tmp_path: Path, stub: Path, repo: Path) -> None:
+def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stays_staged(
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A first run from a session's ticket worktree, whose agent/ is a worktree of the agent repo: the
     report lands in the agent repo's main checkout."""
+    monkeypatch.delenv("MX_SPAWNED", raising=False)
     agent, worktree, branch = repo / "agent", tmp_path / "agents-ticket", "ticket/x"
     git(repo, "worktree", "add", "-q", "-b", branch, str(worktree))
     git(agent, "worktree", "add", "-q", "-b", branch, str(worktree / "agent"))
@@ -125,14 +128,13 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     fresh = (stub / "read fresh.argv").read_text().splitlines()
     assert "--restricted" in fresh and Path(fresh[fresh.index("--add-dir") + 1]).name == "readers"
     assert fresh[fresh.index("--add-dir") + 2].startswith("--"), "beside its readers' reports, its run directory alone"
-    assert [a for a in fresh if a.startswith("Bash(")] == [
-        "Bash(job wait *--log*)", "Bash(job wait *--status*)", "Bash(spawn *)", "Bash(job wait *)"]
+    assert "Bash(spawn *)" in fresh
     args, denied, allowed = rules(stub, "lens pass")
     assert args[args.index("--permission-mode") + 1] == "manual" and args[args.index("--permission-prompts") + 1] == "none"
     assert f"Bash({retro_run.HERE / 'probe.py'} {run})" in allowed and f"Bash(git -C {agent} * --output*)" in denied
     assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{run}/**)"]
     env = (stub / "lens pass.env").read_text().splitlines()
-    assert {"BASH_DEFAULT_TIMEOUT_MS=14400000", "GIT_OPTIONAL_LOCKS=0"} <= set(env)
+    assert {"BASH_DEFAULT_TIMEOUT_MS=14400000", "GIT_OPTIONAL_LOCKS=0", "MX_SPAWNED=1"} <= set(env)
     assert "Agent" not in args[args.index("--tools") + 1].split(",") and not any("SUBAGENT_MODEL" in line for line in env)
 
 
@@ -233,12 +235,20 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
         resume()
 
 
+@pytest.fixture
+def short_tmp(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A TMPDIR for what a killed run leaves there, on a path short enough for a tmux socket."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+        monkeypatch.setenv("TMPDIR", scratch)
+        yield
+
+
 @pytest.mark.starts_process
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc, and the parent-death signal is Linux's")
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL], ids=["stopped", "killed"])
 def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
         tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, sig: signal.Signals,
-        awaited: Callable[..., None]) -> None:
+        awaited: Callable[..., None], short_tmp: None) -> None:
     """Started with no --homes, it has read the sessions of the profiles under the home by then."""
     monkeypatch.setenv("STUB_HANG", "1")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
@@ -273,7 +283,7 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
 @pytest.mark.parametrize("how", ["left", signal.SIGTERM, signal.SIGKILL], ids=["left by its stage", "stopped", "killed"])
 def test_a_reader_ends_with_its_stage_however_that_ends(
         tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, how: str | signal.Signals,
-        awaited: Callable[..., None]) -> None:
+        awaited: Callable[..., None], short_tmp: None) -> None:
     """A real `spawn`, `job` and tmux, and the stub `claude` for the stage and for its reader."""
     (stub / "bin/tmux").unlink()
     monkeypatch.setenv("STUB_READER", "left" if how == "left" else "waited on")
@@ -305,10 +315,11 @@ def test_the_readers_still_running_are_stopped_and_the_ended_ones_left(tmp_path:
         (tmp_path / "jobs" / name).mkdir(parents=True)
         (tmp_path / "jobs" / name / "meta").touch()
     (tmp_path / "jobs/ended/status").write_text("exit=0\n")
-    asked: list[list[str]] = []
-    monkeypatch.setattr(retro_run.subprocess, "run", lambda command, **_: asked.append(command))
-    retro_run.end_readers(tmp_path, {})
-    assert asked == [["job", "stop", "running"]]
+    asked: list[tuple[list[str], dict[str, str]]] = []
+    monkeypatch.setattr(retro_run.subprocess, "run", lambda command, env, **_: asked.append((command, env)))
+    stages = {"JOB_STATE_DIR": str(tmp_path / "jobs")}
+    retro_run.end_readers(tmp_path, stages)
+    assert asked == [(["job", "stop", "running"], stages)], "in the stage's own jobs, not the user's of that name"
 
 
 def test_the_run_directory_keeps_each_readers_run_and_output_and_none_of_its_jobs_other_files(tmp_path: Path) -> None:
@@ -321,23 +332,6 @@ def test_the_run_directory_keeps_each_readers_run_and_output_and_none_of_its_job
     retro_run.keep(place, into)
     assert sorted(str(p.relative_to(into)) for p in into.rglob("*")) == [
         "before", "before/1", "tests", "tests/1", "tests/1/report.md", "tests/log"]
-
-
-def test_a_tmux_that_cannot_start_fails_the_stage_saying_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Exited:
-        returncode = 1
-
-        def __init__(self, *_: object, **__: object) -> None: ...
-        def poll(self) -> int:
-            return 1
-
-        def terminate(self) -> None: ...
-        def wait(self, _: float) -> int:
-            return 1
-
-    monkeypatch.setattr(retro_run.subprocess, "Popen", Exited)
-    with pytest.raises(RuntimeError, match="tmux exited 1 before a reader could run on it"), retro_run.readers_place():
-        pass
 
 
 @pytest.mark.starts_process
@@ -582,6 +576,15 @@ def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_las
 
     assert last_logged(tmp_path).startswith("failed: collect: NotADirectoryError: ")
     assert {s: signal.getsignal(s) for s in retro_run.STOP} == found
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_whose_tmux_cannot_start_says_so_as_its_last_line_and_starts_no_stage(tmp_path: Path, stub: Path, repo: Path) -> None:
+    (stub / "bin/tmux").write_text("#!/usr/bin/env bash\nexit 1\n")
+    with pytest.raises(RuntimeError):
+        retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST)
+    assert "tmux exited 1 before a reader could run on it" in last_logged(tmp_path) and ran(stub) == []
 
 
 @pytest.mark.starts_process

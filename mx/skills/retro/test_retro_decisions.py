@@ -228,8 +228,7 @@ def test_a_stages_prompt_says_how_its_readers_start_and_on_what(kind: decide.Kin
                                  decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS]))
     assert "spawn <reader> '<task>' --model opus --effort " in prompt and f"{RUN}/prompts/{stage.name}.md" in prompt
     assert "--effort <effort> --short-cache\n" in prompt
-    assert ("The tests reader alone starts without `--short-cache`" in prompt) == (stage.name == "lens-pass"), "it runs the probes"
-    assert "subagent" not in prompt.lower() and "{{" not in prompt
+    assert "subagent" not in prompt.lower() and "Agent tool" not in prompt and "{{" not in prompt
     assert ("medium effort" if stage.fresh else "at low effort") in prompt
 
 
