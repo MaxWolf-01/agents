@@ -116,8 +116,9 @@ main.panes:has(.tasks.folded) { grid-template-columns: minmax(0, 1fr) auto var(-
 .fold-head { list-style: none; cursor: pointer; color: var(--muted); transition: color 150ms; }
 .fold-head::-webkit-details-marker { display: none; }
 .fold-head.at:focus-visible { outline: none; }  /* its ground says so */
-.fold-head .chev { flex: none; transition: transform 150ms; }
+.fold-head .chev { flex: none; width: 14px; height: 14px; transition: transform 150ms; }
 details[open] > .fold-head .chev { transform: rotate(90deg); }
+:is(.tasks, .pane) .fold-head:not(.at):hover { background: color-mix(in srgb, var(--wash) 55%, transparent); }
 .fold-head.fold-head:hover, .fold-head.fold-head:hover :is(.preview, .count) { color: var(--accent); }
 
 /* the timeline: a spine down the turns, each turn's number left of it, a dot on it at the turn's headline, and

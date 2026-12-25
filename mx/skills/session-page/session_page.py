@@ -2058,7 +2058,7 @@ def folded_chats(rows: list[Row]) -> str:
     if len(rows) < 2:
         return "".join(map(chat_group, rows))
     return f"""
-    <details class="chats"><summary class="group chat fold-head"><span class="turn-ref">{CHEVRON}</span><span class="tl"><span class="hl">{len(rows)} chat replies</span></span></summary>{"".join(map(chat_group, rows))}
+    <details class="chats"><summary class="group chat fold-head"><span class="turn-ref">{FOLD_CHEVRON}</span><span class="tl"><span class="hl">{len(rows)} chat replies</span></span></summary>{"".join(map(chat_group, rows))}
     </details>"""
 
 
@@ -2150,7 +2150,7 @@ ICONS = {
     "what": svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
     "clock": svg('<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>', 14),
 }
-CHEVRON = svg('<path d="m9 18 6-6-6-6"/>', 14).replace('class="ico"', 'class="ico chev"')  # at the head of every fold, turned down while it is open
+FOLD_CHEVRON = ICONS["right"].replace('class="ico"', 'class="ico chev"')  # at the head of every fold, turned down while it is open
 # What an artefact is, by its path, as its icon says: (the icon, its name in the tooltip).
 TYPES = (
     (re.compile(r"(^|/)diffviews/[^/]*\.html?$|review[^/]*\.html?$", re.I), "review", "Review page"),
@@ -2190,7 +2190,7 @@ NEXT = 3  # the steps to come that the column shows before the rest is asked for
 
 def rest_of(section: str, says: str, rows: str) -> str:
     """The rows of a section past those it shows, folded."""
-    return f'<details class="rest" id="rest-{section}"><summary class="fold-head v-meta">{CHEVRON}<span>{says}</span></summary>{rows}</details>'
+    return f'<details class="rest" id="rest-{section}"><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>{says}</span></summary>{rows}</details>'
 
 
 def landed_steps(landed: list[PlanStep]) -> str:
@@ -2263,7 +2263,7 @@ def answered_list(session: Session) -> str:
     if not items:
         return ""
     count = sum(out is not None for _, out in items)
-    return (f'<details class="past-list"{"" if count else " hidden"}><summary class="fold-head v-meta" aria-keyshortcuts="A">{CHEVRON}<span>answered <b class="v-num">{count}</b></span></summary>'
+    return (f'<details class="past-list"{"" if count else " hidden"}><summary class="fold-head v-meta" aria-keyshortcuts="A">{FOLD_CHEVRON}<span>answered <b class="v-num">{count}</b></span></summary>'
             f'{"".join(past_row(i, out) for i, out in items)}</details>')
 
 
@@ -2489,7 +2489,7 @@ def more(t: Turn) -> str:
     holds = " and ".join(["the details"] * bool(t.lead and t.details) + ["the agent's notes"] * bool(t.notes))
     return f"""{shown}
 <details class="said more">
-  <summary class="fold-head" aria-keyshortcuts="m"{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}>{CHEVRON}<span class="v-meta who">more</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
+  <summary class="fold-head" aria-keyshortcuts="m"{tip("More" + chr(10) + holds[0].upper() + holds[1:] + ".")}>{FOLD_CHEVRON}<span class="v-meta who">more</span>{weight((t.details if t.lead else "") + t.notes, "v-meta count")}</summary>
   <div class="said-text">{folded}</div>
 </details>"""
 
@@ -2606,7 +2606,7 @@ def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> 
         for m in messages)
     return f"""
 <details class="{cls}">
-  <summary class="fold-head">{CHEVRON}<span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
+  <summary class="fold-head">{FOLD_CHEVRON}<span class="v-meta who">{esc(who)}</span><span class="preview">{esc(" ".join(messages[0].split()))}</span>{count}</summary>
   <div class="said-text">{parts}</div>
 </details>"""
 

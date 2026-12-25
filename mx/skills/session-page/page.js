@@ -95,6 +95,11 @@ const focusBlock = (i, how, fold = null) => {
   scrollTo(offsetIn(b) - MARGIN, how)
 }
 document.addEventListener("focusin", (e) => {
+  if (e.target.matches?.(".chats > .fold-head")) {
+    onFold = e.target.parentElement
+    cur = blocks.findIndex((b) => group(b)?.closest(".chats") === onFold)
+    return mark()
+  }
   const b = e.target.closest && e.target.closest("[data-block]")
   if (!b) return
   const n = blocks.indexOf(b)
@@ -104,9 +109,9 @@ document.addEventListener("focusin", (e) => {
   mark()
 })
 // What j and k step through: each turn, an open one's folds after it, and in the timeline's order the head of a run of
-// chat replies, which stands for the replies while it is closed. A timeline folded to its strip shows no such head.
+// chat replies, which stands for the replies while it is closed. Where the timeline is folded or a phone hides it, there is no such stop.
 const walk = () => blocks.flatMap((b, i) => {
-  const run = column.classList.contains("folded") ? null : group(b)?.closest(".chats")
+  const chat = group(b)?.closest(".chats"), run = chat && headOf(chat).checkVisibility() ? chat : null
   const starts = run && group(blocks[i - 1])?.closest(".chats") !== run ? [{ i, fold: run }] : []
   if (run && !run.open) return starts
   const inside = b.matches("details:not([open])") ? [] : [...b.querySelectorAll("details:has(> .fold-head)")]
@@ -209,9 +214,9 @@ for (const ev of ["wheel", "touchstart"]) pane.addEventListener(ev, () => (follo
 // also sends the batch and tells the page when another browser changed what is staged; or, where no
 // hub frames the page, in this browser's storage, and the review then copies the batch instead of
 // sending it. Nothing reaches the session but by a send from the review.
-// The folds among them are stops of the keys like the items: their head takes [ and ], and Enter or o opens and closes it.
 // Under them, folded, sits a row for each item answered already, its card read-only: the ones the
 // render knows, and each question or to-do sent since, whose row the renderer wrote hidden.
+// The head of each fold in the column is a stop of [ and ] too, which Enter or o opens and closes.
 
 const dialog = document.getElementById("card-dialog"), review = document.getElementById("review")
 const rows = waiting ? [...waiting.querySelectorAll(".t-row[data-handle]:not(.past)")] : []
@@ -309,7 +314,11 @@ window.waitingChanged = () => {
     const typed = noting !== null ? st(noting).note : null, row = current()
     adopt(r.staged || { staged: {}, sent: {} })
     // an open card stays open where the other browser sent its item, read-only from then on, and an answered row keeps the keys
-    if (row) at = isHead(row) ? stops().indexOf(row) : isPast(row) || (open && row.dataset.card) ? placeOf(rowOf(row.dataset.card)) : Math.min(at, items().length - 1)
+    if (row) {
+      const n = isHead(row) ? stops().indexOf(row) : isPast(row) || open ? placeOf(rowOf(row.dataset.card)) : -1
+      if (n < 0 && !reviewing) open = false  // its item is nowhere on the page, as one sent as a "wait what" is
+      at = n < 0 ? Math.min(at, items().length - 1) : n
+    }
     if (noting !== null) {
       const { note: _, ...kept } = st(noting)
       const s = typed ? { ...kept, note: typed } : kept
@@ -359,7 +368,7 @@ const staged = (row) => {
 const drawRow = (row, n) => {
   const h = row.dataset.handle, s = st(h)
   row.hidden = !!state.sent[h]
-  row.classList.toggle("at", n === at)
+  row.classList.toggle("at", n >= 0 && n === at)
   row.classList.toggle("st", goes(h))
   row.querySelectorAll(".pill").forEach((p) => p.classList.toggle("on", p.dataset.pick === s.pick))
   row.querySelectorAll("[data-act=done], [data-act=dismissed]").forEach((b) => b.classList.toggle("on", b.dataset.act === s.act))
@@ -599,8 +608,13 @@ const onTasks = (e) => {
 }
 if (waiting) {
   [waiting, dialog].forEach((el) => el.addEventListener("click", onTasks, true))
-  // a click and Tab put the keys on a fold's head as ] does
-  waiting.addEventListener("focusin", (e) => { if (isHead(e.target)) { at = stops().indexOf(e.target); draw() } })
+  // a click and Tab put the keys on a fold's head as ] does, and Tab takes them on to the next control, whose Enter is its own
+  waiting.addEventListener("focusin", (e) => {
+    if (isHead(e.target)) at = stops().indexOf(e.target)
+    else if (e.target !== waiting && current() && isHead(current())) at = -1
+    else return
+    draw()
+  })
   ;[...rests, pastList].forEach((d) => d?.addEventListener("toggle", draw))
 }
 draw()
@@ -665,7 +679,6 @@ const place = () => {
     more: turns.filter((t) => moreOf(t)?.open).map((t) => t.id),
     chats: chats.filter((d) => d.open).map((d) => d.querySelector("[id]").id),
     cur: blocks[cur] ? blocks[cur].id : null,
-    onRun: !!onFold && onFold.matches(".chats"),
     seen,
     card: open && current() ? current().dataset.card : null,
     pastOpen: !!pastList && pastList.open,
@@ -687,7 +700,6 @@ const restore = (s) => {
   chats.forEach((d) => { d.open = (s.chats || []).includes(d.querySelector("[id]").id) })
   const follows = s.caughtUp && blocks.length > 0 && blocks[0].id !== s.newest
   cur = s.cur && !follows ? blocks.findIndex((b) => b.id === s.cur) : -1
-  onFold = (s.onRun && group(blocks[cur])?.closest(".chats")) || null
   mark()
   if (waiting) { pending = s.card; fold(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
@@ -987,7 +999,8 @@ document.addEventListener("keydown", (e) => {
     case "t": if (numbers.length) { typed = ""; say("turn …", true) } break
     case "[": case "]": if (stops().length) { fold(false); focusRow(at < 0 ? 0 : at) } break
     case "A": if (pastList && !pastList.hidden) {
-      flipFold(pastList)
+      // one the reader does not see is shown, open or not
+      pastList.open = !pastList.open || open || !pastList.checkVisibility()
       open = reviewing = false
       setView("tasks")
       fold(false)
