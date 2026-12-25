@@ -3058,7 +3058,11 @@ function render() {
     main.append(box);
     awaitSummary(box);
   }
-  else if (SERVED && ALL.length && !sessionStorage.getItem("dv-summary-declined:" + DATA.key)) offerSummary(main);
+  else if (SERVED && ALL.length && !sessionStorage.getItem("dv-summary-declined:" + DATA.key)) {
+    const box = h("div", "summary pending", "No summary yet.");
+    main.append(box);
+    offerSummary(box);
+  }
   if (DATA.agentText) main.append(h("div", "abox agent-text", h("div", "aref", icon("agent"), h("span", null, "notes")),
                                     h("div", { cls: "atext", html: mdInline(DATA.agentText, true) })));
   main.append(h("div", "whole"));
@@ -3233,9 +3237,9 @@ const ASKED = "dv-summary-asked:" + DATA.key;   // a rebuild can reload the page
 function awaitSummary(box) {
   box.className = "summary pending";
   box.textContent = "writing a summary…";
-  const deadline = Date.now() + 300000;   // the generator gives up at five minutes; so does this
+  const deadline = Date.now() + 900000;   // when generate_summary gives up
   const poll = setInterval(async () => {
-    if (Date.now() > deadline) { clearInterval(poll); sessionStorage.removeItem(ASKED); box.remove(); return; }
+    if (Date.now() > deadline) { clearInterval(poll); sessionStorage.removeItem(ASKED); noSummary(box, "none came within fifteen minutes"); return; }
     const sidecar = await fetchBeside(".summary.json");
     if (!sidecar) return;   // not written yet
     clearInterval(poll);
@@ -3248,26 +3252,34 @@ function awaitSummary(box) {
       if (error) toast("summary not rewritten: " + error);   // the old paragraph came back with the reason
       offerRewrite(box);
     } else if (error) {
-      box.textContent = "no summary — " + error;
+      box.textContent = "No summary: " + error;
       offerRewrite(box);
     } else {
       box.remove();
     }
   }, 1500);
 }
-/* a render that skipped the summary (--no-auto-summary, no --summary) is still watched by
-   something that can write one; say so once, dismissable for the life of the tab */
-async function offerSummary(main) {
-  if (!(await watched())) return;
-  const box = h("div", "summary pending", "no summary was written for this render. ",
-    button("", "edit", "write one", "a model reads the diff and says what it does", () => requestSummary(box)),
+/* a page with no summary offers one, dismissable for the life of the tab: its watcher writes it, or the hub that serves it */
+function noSummary(box, why = "") {
+  box.className = "summary pending";
+  box.replaceChildren(why ? `No summary: ${why}.` : "No summary yet.",
+    button("", "edit", "write one", "a model reads the diff and says in a paragraph what it does", () => requestSummary(box)),
     dismiss(() => { sessionStorage.setItem("dv-summary-declined:" + DATA.key, "1"); box.remove(); }));
-  main.prepend(box);
+}
+/* a failure, once its sidecar is there to say why, shows that; so does a page loaded after it */
+async function offerSummary(box) {
+  const sidecar = await fetchBeside(".summary.json");
+  if (!sidecar?.error && !sidecar?.summary) { noSummary(box); return; }
+  box.className = "summary";
+  if (sidecar.summary) box.innerHTML = mdInline(DATA.summary = sidecar.summary);
+  else box.textContent = "No summary: " + sidecar.error;
+  offerRewrite(box);
 }
 async function requestSummary(box) {
   try {
-    if (!(await fetch(location.pathname + ".summary.json", { method: "POST" })).ok) throw new Error();
-  } catch (e) { box.textContent = "the diffview watcher has stopped; nothing can write the summary"; return; }
+    const answer = await fetch(location.pathname + ".summary.json", { method: "POST" });
+    if (!answer.ok) { noSummary(box, await answer.text()); return; }
+  } catch (e) { noSummary(box, "the container hub did not answer"); return; }
   sessionStorage.setItem(ASKED, "1");
   awaitSummary(box);
 }
@@ -3277,7 +3289,7 @@ async function watched() {
 }
 /* a watched page keeps its first summary for the life of the watch; the ↻ says how far the diff
    has moved since it was written, and asks the watcher for a new one. A summary that failed is
-   tried again by the hub where no watcher runs, if the sidecar says how the attempt ran */
+   tried again by the hub where no watcher runs */
 async function offerRewrite(box) {
   const sidecar = await fetchBeside(".summary.json");
   if (!sidecar) return;                       // a summary given by hand: nothing to compare against

@@ -327,7 +327,7 @@ the new code, and every event stream is back within a second. The new code answe
 that unit anew, one after another, those heard to have changed first. A hub started any other way, at a boot or after a
 crash, does the same from what the hub before it kept in --state, each session shown running or ended as it is now; with
 nothing kept, or what another version kept, it reads every unit before its first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
-(container-hub.html, diffview.html) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
+(container-hub.html, diffview.html and the house tokens and keys it takes in) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
 and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
 being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
 its file was rendered with.
@@ -5844,8 +5844,8 @@ ROUTES = (
           (/events/pages), until the page is deleted."""),
     Route("POST", "/f/<file>", lambda h: h.save(),
           doc="""<page>.state.json: a diffview page saving its comments. <page>.summary.json: a page
-          asking for its summary again: of its diffview watcher, or, with none running, of the hub
-          itself where the first attempt failed; 409 where neither can"""),
+          asking for its summary again: of its diffview watcher, or, with none running and no summary yet, of
+          the hub itself; 409 where neither can"""),
     Route("GET", "/events/pages", lambda h: h.stream(pages=True),
           doc="""an event stream of the "page" events alone, for a diffview page in no hub tab:
           {"type": "page", "url", "saved": true} once the page's state file is written, and
@@ -6121,7 +6121,7 @@ class Handler(BaseHTTPRequestHandler):
             page = diffview.page_beside(target)
             if diffview.request_summary(page) or diffview.retry_summary(page):
                 return self.send(204, b"", "text/plain")
-            return self.send(409, b"no diffview watcher runs for this page, and its summary has not failed", "text/plain")
+            return self.send(409, b"this page has a summary, and no diffview watcher runs to write it again", "text/plain")
         if not servable(target) or not diffview.is_state_file(target):
             return self.send(403, b"forbidden", "text/plain")
         code, body = diffview.write_state(target, raw)

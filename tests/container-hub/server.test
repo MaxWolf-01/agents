@@ -1646,7 +1646,11 @@ def pages_and_the_server() -> None:
     check("a page with no state written yet answers null, and one with no summary written yet the same", [(200, None), (200, None)],
           [request("GET", served(pages / f"fresh.html.{kind}.json")) for kind in ("state", "summary")])
     check("a url beside no page is not found", 404, request("GET", served(pages / "nopage.html.state.json"))[0])
-    check("a page no diffview watches asking for a new summary is told none runs", 409, request("POST", diff_url + ".summary.json", {}, {"Origin": ORIGIN})[0])
+    summary = Path(f"{code_diff}.summary.json")
+    summary.write_text(json.dumps({"summary": "the import reads a header"}))
+    check("a page with a summary, asking for a new one with no diffview watching, is told none runs", 409,
+          request("POST", diff_url + ".summary.json", {}, {"Origin": ORIGIN})[0])
+    summary.unlink()
     watch_record = Path(f"{code_diff}.watch.json")
     for garbage in ("not json", "[1]"):
         watch_record.write_text(garbage)

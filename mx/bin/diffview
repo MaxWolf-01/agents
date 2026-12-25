@@ -81,7 +81,7 @@ class Args:
     summary: str = ""
     """One plain-English paragraph on what this change is about (shown at the top; inline markdown ok)."""
     auto_summary: bool = True
-    """Generate the summary with `change-summary` after the page opens; it fills in when ready. A summary that fails can be tried again with the ↻ beside its reason on the served page, under the PATH and account this ran with, as long as the sources still give the diff the page shows. Ignored when --summary is given; with --no-auto-summary, a watched page offers to write one on request."""
+    """Generate the summary with `change-summary` after the page opens; it fills in when ready. A summary that fails can be tried again with the ↻ beside its reason on the served page, under the PATH and account this ran with, as long as the sources still give the diff the page shows. Ignored when --summary is given; a page with none, --no-auto-summary's included, offers to have one written wherever it is served."""
     summary_model: str = ""
     """Model for the auto-summary, passed to `change-summary --model`; empty keeps its default."""
     title: str = ""
@@ -1161,12 +1161,8 @@ def request_summary(out: Path) -> bool:
     if not ((record := watch_record(out)) and record["alive"]):
         return False
     with SUMMARY_REQUEST:
-        request = request_path(out)
-        if not request.exists():   # a request already waiting is the same request
-            try:
-                os.replace(summary_path(out), request)
-            except FileNotFoundError:
-                request.write_text("{}")
+        if not request_path(out).exists():   # a request already waiting is the same request
+            move_to_request(out)
     return True
 
 
@@ -1186,47 +1182,64 @@ def take_request(out: Path) -> dict | None:
     return superseded if isinstance(superseded, dict) and superseded else load_sidecar(out)
 
 
-RETRYING: set[Path] = set()   # the pages whose failed summary this process is writing again
+RETRYING: set[Path] = set()   # the pages whose summary this process is writing
 
 
 def retry_summary(out: Path) -> bool:
-    """Write a page's failed summary again where no watcher runs to, in a thread of the caller (the container
+    """Write the summary a page has none of where no watcher runs to, in a thread of the caller (the container
     hub that serves the page), so the request that asked returns at once. It is written for the sources the
-    page pins, under what the failed attempt ran with (summary_run). False for a page with no failed summary
-    that says how it ran.
+    page pins; a failed one is tried again under what that attempt ran with (summary_run). False for a page
+    that has a summary, or is none.
 
-    The failed sidecar moves into the request file as request_summary's does, so the page waits for the new
+    A failed sidecar moves into the request file as request_summary's does, so the page waits for the new
     one; one a hub did not live to finish goes back before anything else here reads it."""
     with SUMMARY_REQUEST:
         if out in RETRYING:
             return True   # a retry under way is the same retry
         restore_request(out)
         failed = load_sidecar(out)
-        if failed.get("summary") or not failed.get("retry"):
+        try:
+            if failed.get("summary") or page_data(out.read_text())[0].get("summary"):
+                return False
+        except (OSError, ValueError):
             return False
-        os.replace(summary_path(out), request_path(out))
+        move_to_request(out)
         RETRYING.add(out)
     threading.Thread(target=write_retry, args=(out, failed), daemon=True).start()
     return True
+
+
+def move_to_request(out: Path) -> None:
+    try:
+        os.replace(summary_path(out), request_path(out))
+    except FileNotFoundError:
+        request_path(out).write_text("{}")
 
 
 def write_retry(out: Path, failed: dict) -> None:
     """retry_summary's model call, landed as finish_summary lands one: in the sidecar, and in the page file
     unless a render replaced it meanwhile. It fails, without asking the model, where the sources no longer
     give the diff the page shows: a page of a working tree that has moved on is rendered again instead."""
-    run, size, summary = failed["retry"], failed.get("for", {}), ""
+    bin_dir = Path(__file__).resolve().parent   # where change-summary is, which a hub's own PATH need not name
+    run = failed.get("retry") or {"model": "", "env": {"PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}"}}
+    size, summary = failed.get("for", {}), ""
     try:
         rendered = page_id(out)
         text = out.read_text()
         data, start, end = page_data(text)
         size = data["size"]
-        sources = [collect_source(s["spec"], data["context"]) for s in data["sources"]]
-        if diff_size(sources) != size:
+        try:
+            sources = [collect_source(s["spec"], data["context"]) for s in data["sources"]]
+        except SystemExit:   # a branch or a worktree since removed
+            sources = None
+        if sources is None or diff_size(sources) != size:
             error = "the sources no longer give the diff this page shows; render it again for a summary"
         else:
             summary, error = generate_summary(summary_body(sources), run.get("model", ""), {**os.environ, **run.get("env", {})})
-    except (SystemExit, OSError, ValueError, KeyError) as e:
+    except (SystemExit, OSError, ValueError) as e:
         error = str(e)
+    except KeyError:   # a page rendered before it recorded these
+        error = "this page does not say what it was rendered from; render it again for a summary"
     try:
         write_summary(out, summary, error, size, None if summary else run)
         if summary and page_id(out) == rendered:

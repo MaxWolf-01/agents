@@ -81,8 +81,15 @@ def hub_answers() -> bool:
 
 
 def start_hub(pages: Path) -> None:
-    """The way a page's restart command brings the hub back: `diffview --serve`, which starts one when none answers."""
-    subprocess.run([str(DIFFVIEW), "--serve", str(pages)], env=HUB_ENV, check=True, capture_output=True, timeout=120)
+    """The way a page's restart command brings the hub back: `diffview --serve`, which starts one when none answers.
+    Its PATH holds a stand-in `claude` and, as a service's does, no change-summary."""
+    shim = HUB_HOME / "bin"
+    if not shim.exists():
+        shim.mkdir()
+        (shim / "claude").write_text("#!/bin/sh\ncat >/dev/null\n" + result_line("written by the hub"))
+        (shim / "claude").chmod(0o755)
+    path = [str(shim), *(d for d in os.environ["PATH"].split(":") if not Path(d, "change-summary").exists())]
+    subprocess.run([str(DIFFVIEW), "--serve", str(pages)], env={**HUB_ENV, "PATH": ":".join(path)}, check=True, capture_output=True, timeout=120)
 
 
 def stop_hub() -> None:
@@ -249,7 +256,7 @@ def a_summary_asked_of_a_watcher(w: World) -> None:
             asked = r.status
     except urllib.error.HTTPError as e:
         asked = e.code
-    check("a page whose watcher has exited is told none runs", 409, asked)
+    check("a page that has a summary and whose watcher has exited is told none runs", 409, asked)
     subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--no-auto-summary", "-o", str(out)], env=HUB_ENV, check=True, capture_output=True)
     check("a page rendered again without --watch drops what its exited watcher left", False, Path(f"{out}.watch.json").exists())
 
@@ -1187,7 +1194,7 @@ def rewrite(w: World) -> None:
         page.goto(w.url)
         page.wait_for_selector(".summary .rewrite.stale")
         check("the page says why it has no summary, and offers to try again", (True, True, True),
-              (page.locator(".summary").inner_text().startswith("no summary — "), "shim refused" in page.locator(".summary").inner_text(),
+              (page.locator(".summary").inner_text().startswith("No summary: "), "shim refused" in page.locator(".summary").inner_text(),
                "try again" in title()))
         mode.write_text("summary one")
         page.click(".summary .rewrite")
@@ -1323,6 +1330,38 @@ def retry(w: World) -> None:
           (data["summary"], data["summaryPending"]))
     check("which leaves no request behind", False, Path(f"{out}.summary.request.json").exists())
     page.close()
+
+
+@scenario
+def offer(w: World) -> None:
+    """A page rendered without a summary, no watcher running: it offers one, and the hub that serves it writes it, for
+    the diff the page shows or not at all."""
+    w.served()
+    repo, out = w.repo, w.pages / "offer.html"
+    (repo / "a.txt").write_text("one\n")
+    subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--no-auto-summary", "-o", str(out)], env=HUB_ENV, check=True, capture_output=True)
+    (repo / "a.txt").write_text("one\ntwo\n")
+    page = w.browser.new_page()
+    page.goto(served(out))
+    page.click(".summary button:has-text('write one')")
+    page.wait_for_function("document.querySelector('.summary').innerText.includes('no longer give')", timeout=30_000)
+    check("where the sources have moved on it says so", True, "render it again" in page.locator(".summary").inner_text())
+    (repo / "a.txt").write_text("one\n")
+    page.click(".summary .rewrite")
+    page.wait_for_function("document.querySelector('.summary').innerText.includes('written by the hub')", timeout=30_000)
+    page.reload()
+    page.wait_for_selector(".summary:has-text('written by the hub')")
+    check("a page that has its summary offers none", 0, page.locator(".summary button:has-text('write one')").count())
+    page.close()
+
+    given = w.pages / "given.html"
+    subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "--summary", "said by hand", "-o", str(given)], env=HUB_ENV, check=True, capture_output=True)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(served(given) + ".summary.json", b"", {"Origin": HUB}, method="POST"), timeout=30) as r:
+            asked = r.status
+    except urllib.error.HTTPError as e:
+        asked = e.code
+    check("a summary given by hand is not written over", (409, False), (asked, Path(f"{given}.summary.json").exists()))
 
 
 def build(page) -> str:
