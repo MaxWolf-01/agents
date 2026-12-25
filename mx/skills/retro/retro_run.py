@@ -104,7 +104,7 @@ from base_harness import recording_homes  # noqa: E402
 from in_step import underway_in  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
-    BACKSTOP, CAPS, FIRST_WEEKS, REPO, REPORT_PATH, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
+    BACKSTOP, CAPS, FIRST_WEEKS, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
     batches, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, kept_repos, launch, period_start, picked_up, prompt_values,
     reach, render, resumed, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted, went_wrong)
 
@@ -128,7 +128,8 @@ def kind_of(repo: Path) -> Kind:
 def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None = None, focus: str = "",
               seed: Sequence[Path] = (), until: datetime | None = None, resume: Path | None = None,
               after_merges: int = 0, model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS,
-              place: str | None = None, stages_only: bool = False) -> Path:
+              place: str | None = None, stages_only: bool = False,
+              send_at_most: int = SEND_AT_MOST) -> Path:
     """A whole retro on `repo`, or the rest of the one `resume` names; returns its run directory.
     The handlers of STOP are the caller's again afterwards, for a caller that goes on in the same
     process: a signal left ignored is inherited by every process it starts later, which no TERM then
@@ -136,7 +137,7 @@ def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | N
     found = {s: signal.getsignal(s) for s in STOP}
     try:
         return retro(repo, data, homes, since, focus, seed, until, resume, after_merges, model, effort, first_weeks,
-                     place, stages_only)
+                     place, stages_only, send_at_most)
     finally:
         for s, handler in found.items():
             signal.signal(s, handler)
@@ -144,7 +145,8 @@ def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | N
 
 def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None, focus: str,
           seed: Sequence[Path], until: datetime | None, resume: Path | None, after_merges: int,
-          model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS, place: str | None = None, stages_only: bool = False) -> Path:
+          model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS, place: str | None = None, stages_only: bool = False,
+          send_at_most: int = SEND_AT_MOST) -> Path:
     repo = repo.expanduser().resolve()
     if not repo.is_dir():
         sys.exit(f"{repo} does not exist")
@@ -202,7 +204,7 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
         values = prompt_values(kind, terms, run, agent, repos)
         within = reach(kind, repos, [d.resolve() for d in (agent, *(r / "agent" for r in repos if (r / "agent" / ".git").exists()))])
         where = "the stages on another host"
-        stages_elsewhere(kind, run, place, unasked, log, lambda host: send_stages(host, run, home, agent, within, terms, model, effort))
+        stages_elsewhere(kind, run, place, unasked, log, lambda host: send_stages(host, run, home, agent, within, terms, model, effort, send_at_most, log))
         for stage in stages_to_run(kind, bool(resume) or place is not None, reads(run), model, effort):
             where = stage.name
             if not stage.fresh and not (run / "previous").exists():
@@ -255,11 +257,12 @@ def stages_elsewhere(kind: Kind, run: Path, place: str | None, last_try: bool, l
         last_try = False
 
 
-def send_stages(host: str, run: Path, home: Path, agent: Path, within: Reach, terms: Terms, model: str, effort: str) -> None:
+def send_stages(host: str, run: Path, home: Path, agent: Path, within: Reach, terms: Terms, model: str, effort: str,
+                at_most: int, log: Log) -> None:
     """Start the stages `run` still lacks on `host`, on the repos they may read here."""
     comments = agent / COMMENTS_PATH  # the hub saves them uncommitted, so no clone holds them
     placed.send(host, run, home.name, [d for d in within.read if (d / ".git").exists()],
-                [*terms.seed, *([comments] if comments.is_file() else [])], stages_command(terms.repo, run, model, effort))
+                [*terms.seed, *([comments] if comments.is_file() else [])], stages_command(terms.repo, run, model, effort), at_most, log)
 
 
 def land(agent: Path, run: Path, terms: Terms, kind: Kind, log: Log) -> None:
@@ -562,7 +565,9 @@ class Args:
     model: str = ""
     """The model every stage of this run runs on, in place of each stage's own (`Stage.model`, in the stage table of `retro_decisions.py`); a try on a cheaper model is `--model claude-sonnet-5-5`."""
     place: str | None = None
-    """Run the stages on a worker host that `hosts place` names for this account, with collect and the commit here. The host holds the digests, and a clone of each repo the stages read, for as long as they run. This host may sleep or shut down meanwhile: the next run given --place brings back the stages an earlier one left there and commits their report, and starts none of its own."""
+    """Run the stages on a worker host that `hosts place` names for this account, with collect and the commit here. The host holds the digests, and a clone of each repo the stages read, for as long as they run, and keeps a copy of each repo for the next run (`placed.py`). This host may sleep or shut down meanwhile: the next run given --place brings back the stages an earlier one left there and commits their report, and starts none of its own."""
+    send_at_most: int = SEND_AT_MOST
+    """The most a run given --place sends to its host, in MB before compression. The log says how much there is to send, which is what the host does not hold yet: one with more ends there, nothing sent, and --resume with a higher number goes on with it."""
     stages_only: bool = False
     """End once the stages are done: the report stays in the run directory, uncommitted, for a later --resume to commit."""
     effort: str = ""
@@ -574,4 +579,4 @@ if __name__ == "__main__":
     args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, caps=caps, untold=UNTOLD))
     run_retro(args.repo, args.data, args.homes, parse_time(args.since) if args.since else None, args.focus, args.seed,
               resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks,
-              place=args.place, stages_only=args.stages_only)
+              place=args.place, stages_only=args.stages_only, send_at_most=args.send_at_most)

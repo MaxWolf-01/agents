@@ -35,6 +35,7 @@ MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
 TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for max's take-ups
 PROBE = HERE / "probe.py"
 GIVE_UP = 3600  # seconds without a free host, or without an answer from one, on a clock that stands still while this host sleeps
+SEND_AT_MOST = 100  # MB: a quarter of an hour on a phone hotspot at 100 KB/s
 CONNECTED = 60  # seconds past which a try had reached the host: one that cannot ends at ssh's connect timeout
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
 # path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;
@@ -359,6 +360,27 @@ def stages_command(repo: Path, run: Path, model: str, effort: str) -> list[str]:
 def outside(home: Path, paths: Iterable[Path]) -> str:
     """Why `paths` cannot all go to another host, or nothing: its stages get a copy of this `home`, at the home's own path."""
     return next((f"{p} is outside {home}, whose copy is all the stages get on another host" for p in paths if not p.is_relative_to(home)), "")
+
+
+def transferred(stats: str) -> int:
+    """The bytes of the files `rsync --stats` says it sends."""
+    return int(re.search(r"^Total transferred file size: ([\d,.]+) bytes", stats, flags=re.M)[1].replace(",", "").replace(".", ""))
+
+
+def megabytes(size: int) -> str:
+    return f"{size / 1e6:.1f} MB"
+
+
+def sending(host: str, sizes: Mapping[str, int]) -> str:
+    """The run log's line on what goes to `host`, `sizes` giving the bytes of each part, the largest first."""
+    parts = ", ".join(f"{part} {megabytes(size)}" for part, size in sorted(sizes.items(), key=lambda one: -one[1]))
+    return f"to send to {host}: {megabytes(sum(sizes.values()))} ({parts})"
+
+
+def too_much(sizes: Mapping[str, int], at_most: int) -> str:
+    """Why a run with `sizes` to send does not start, or nothing."""
+    total = sum(sizes.values())
+    return f"{megabytes(total)} to send is more than the {at_most} MB --send-at-most allows, so nothing was sent" if total > at_most * 1e6 else ""
 
 
 @dataclass(frozen=True)
