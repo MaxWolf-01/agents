@@ -1336,7 +1336,7 @@ const needs = (u) => {
 // A session's `job run --tty` job that waits on what you type into it, in words: where its status line goes, on the rail.
 const waitsWords = (u) => `job ${u.tty_job.job} waits for you: ${u.tty_job.command}`;
 const saidLine = (u) => (u.tty_job ? waitsWords(u) : u.status_line);
-// An idle session's background commands, runs and watchers apart (container-hub's docstring defines both).
+// A session's running jobs, runs and watchers apart (container-hub's docstring defines both).
 const runs = (u) => (u?.background ?? []).filter((r) => !r.watcher);
 const watchers = (u) => (u?.background ?? []).filter((r) => r.watcher);
 // A page is named by its artefact; the unit already says which ticket it works on. A diff page's artefact is the
@@ -4592,14 +4592,12 @@ const OFFERS = {
   write: { button: "write handoff", says: "no handoff yet", title: "asks the session to write its handoff and commit it" },
 };
 const offerOf = (u) => u?.unreachable ? null : u?.handoff;
-const offerShows = (u) => (h => h ? `${h.offer} ${h.path ?? ""} ${h.at ?? ""} ${!!h.behind} ${!!h.unheard} ${(h.runs ?? []).map(r => r.id)}` : "")(offerOf(u));
-// The runs the session left going, which a hand-off carries to the new session: "carries 1 shell, 1 job", each named
-// in its tip.
-function carried(runs) {
-  if (!runs?.length) return [];
-  const counts = Object.entries(Object.groupBy(runs, r => r.kind)).map(([kind, of]) => `${of.length} ${kind}${of.length > 1 ? "s" : ""}`);
-  return [Object.assign(document.createElement("span"), { className: "carries", textContent: `carries ${counts.join(", ")}`,
-    title: `a hand-off carries these to the new session, which the pickup line names:\n${runs.map(r => `${r.kind} ${r.command ?? r.what} (${r.id})`).join("\n")}` })];
+const offerShows = (u) => (h => h ? `${h.offer} ${h.path ?? ""} ${h.at ?? ""} ${!!h.behind} ${!!h.unheard} ${(h.jobs ?? []).map(j => j.job)}` : "")(offerOf(u));
+// The session's jobs a hand-off carries to the new session: "carries 2 jobs", each named in its tip.
+function carried(jobs) {
+  if (!jobs?.length) return [];
+  return [Object.assign(document.createElement("span"), { className: "carries", textContent: `carries ${jobs.length} job${jobs.length > 1 ? "s" : ""}`,
+    title: `a hand-off carries these to the new session, which the pickup line names:\n${jobs.map(j => `${j.command} (${j.job})`).join("\n")}` })];
 }
 function showOffer(box, u) {
   const h = offerOf(u);
@@ -4613,12 +4611,12 @@ function showOffer(box, u) {
     go.onclick = () => handOff(box, h, offer);
     return go;
   };
-  const runs = carried(h.runs);
-  if (!h.path) return box.offer.replaceChildren(...runs, Object.assign(button(h.offer), { title: `${OFFERS[h.offer].says}: ${OFFERS[h.offer].title}` }));
+  const jobs = carried(h.jobs);
+  if (!h.path) return box.offer.replaceChildren(...jobs, Object.assign(button(h.offer), { title: `${OFFERS[h.offer].says}: ${OFFERS[h.offer].title}` }));
   const said = h.behind ? "written before your last message" : h.offer === "update" ? "edited since its commit" : "committed";
   const link = Object.assign(document.createElement("a"), { href: h.url, textContent: "handoff", title: `${h.path}\n${said}` });
   link.onclick = (e) => { e.preventDefault(); route(new URL(h.url, location.href).href, box.unit); };
-  if (!h.behind && !h.unheard) return box.offer.replaceChildren(link, ...runs, button(h.offer));
+  if (!h.behind && !h.unheard) return box.offer.replaceChildren(link, ...jobs, button(h.offer));
   const go = button("hand-off");
   if (h.unheard) go.title = `a command it left running still runs, and the new session will not hear of its end\n${go.title}`;
   go.classList.add("behind");
@@ -4628,7 +4626,7 @@ function showOffer(box, u) {
     go.textContent = "hand off anyway? again to confirm";
     setTimeout(() => { go.textContent = OFFERS["hand-off"].button; }, CONFIRM_MS);
   };
-  box.offer.replaceChildren(link, ...runs, go, ...(h.behind ? [button("update")] : []));
+  box.offer.replaceChildren(link, ...jobs, go, ...(h.behind ? [button("update")] : []));
 }
 
 async function handOff(box, { path, at, behind, unheard }, offer) {
@@ -5017,9 +5015,9 @@ function showRuns(U, doc = sessionDoc(U)) {
   addStyle(doc, "hub-runs-style", RUNS_STYLE);
   const el = builder(doc);
   const n = waits.length, oldest = Math.min(...waits.map((r) => r.at || Infinity));
-  const what = n === 1 ? waits[0].what : `${n} background runs`;
+  const what = n === 1 ? waits[0].what : `${n} jobs`;
   const age = Number.isFinite(oldest) ? ` · ${shortTime(Math.max(0, Date.now() / 1000 - oldest))}` : "";
-  const section = el("details", { id: "hub-runs", ariaLabel: "what the session left running in the background", open: !!was?.open },
+  const section = el("details", { id: "hub-runs", ariaLabel: "the session's jobs that still run", open: !!was?.open },
     el("summary", { title: waits.map((r) => r.what).join("\n") }, el("span", { className: "mark" }),
       el("span", { className: "v-meta head" },
         el("span", { className: "who", textContent: u.state === "idle" ? "idle" : "working" }),

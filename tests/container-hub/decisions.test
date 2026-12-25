@@ -117,38 +117,39 @@ try:
     with transcript.open("a") as f:
         f.write(title_line("custom", "saves again")[len('{"type":"custom-title","custo'):])
     check("...which counts once it is whole", "saves again", w.view(NOVICE)["title"])
-    # hub-background-commands: a background command's launch and its end's notification, as Claude Code 2.1.296
-    # writes them: the end as a prompt of its own, or queued into a turn under way
+    # hub-reads-a-sessions-jobs-from-job: what a session waits on is its jobs that still run, as `job running` lists
+    # them. Which session a job is, across a /clear too, is mx/adapters/test_session_jobs.py's to hold.
     compact = lambda entry: json.dumps(entry, separators=(",", ":")) + "\n"
-    launch = lambda call, what, command, at: compact({"type": "assistant", "timestamp": at, "message": {"role": "assistant", "content": [
-        {"type": "tool_use", "id": call, "name": "Bash",
-         "input": {"command": command, "description": what, "run_in_background": True}}]}})
-    notice = lambda call: f"<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>{call}</tool-use-id>\n<status>completed</status>\n</task-notification>"
-    with transcript.open("a") as f:  # launched out of the order they started in, as no transcript is, to sort
-        f.write(launch("toolu_watch", "Render and watch the review page", "diffview a..b --watch --open", "2026-10-12T13:27:00.000Z")
-                + launch("toolu_wait", "Wait for the Backend worker", "dispatch wait backend", "2026-10-12T13:25:00.000Z")
-                + launch("toolu_suite", "Run the test suite", "make test", "2026-10-12T13:26:00.000Z")
-                + launch("toolu_done", "Wait for the docs worker", "dispatch wait docs", "2026-10-12T13:28:00.000Z")
-                + launch("toolu_gone", "Wait for a worker before a restart", "dispatch wait old", "2026-10-12T10:00:00.000Z"))
-    check("a session the registry has idle runs nothing in the background, whatever its transcript started",
-          [], w.view(NOVICE)["background"])
-    started_at = int(datetime.fromisoformat("2026-10-12T12:00:00+00:00").timestamp() * 1000)
-    w.registered(NOVICE, "shell", name="novice-name", started_at=started_at)
-    check("one the registry says runs a shell runs each command its running process started in the background, oldest "
-          "first, a command with --watch a watcher; one started before the process, by one that exited, does not",
-          [("Wait for the Backend worker", False), ("Run the test suite", False), ("Render and watch the review page", True),
-           ("Wait for the docs worker", False)], [(r["what"], r["watcher"]) for r in w.view(NOVICE)["background"]])
-    with transcript.open("a") as f:  # each command's end, read after its launch was, as a turn writes them
-        f.write(compact({"type": "user", "toolUseResult": {"stdout": notice("toolu_wait")},
-                         "message": {"role": "user", "content": [{"type": "tool_result", "content": notice("toolu_wait")}]}})
-                + compact({"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": notice("toolu_done")}})
-                + compact({"type": "attachment", "attachment": {"type": "queued_command", "prompt": notice("toolu_suite")}}))
-    check("...until a notification names it, as a prompt of its own or queued into a turn, read after the launch; a "
-          "command's output quoting a notification ends nothing",
-          [("Wait for the Backend worker", "dispatch wait backend"), ("Render and watch the review page", "diffview a..b --watch --open")],
-          [(r["what"], r["command"]) for r in w.view(NOVICE)["background"]])
-    check("...and is idle, its launch's time kept", ("idle", datetime.fromisoformat("2026-10-12T13:25:00+00:00").timestamp()),
-          (w.view(NOVICE)["state"], w.view(NOVICE)["background"][0]["at"]))
+    with transcript.open("a") as f:
+        f.write(compact({"type": "assistant", "timestamp": "2026-10-12T13:20:00.000Z", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_bg", "name": "Bash", "input": {"command": "make test", "run_in_background": True}}]}}))
+    spawned, cleared = "5ba5ba5b-0000-4000-8000-00000000000a", "c1ea4ed0-0000-4000-8000-00000000000b"
+    own = (os.getpid(), SELF_STARTED)
+    w.job("backend-wait", NOVICE, tty=False, command="dispatch wait backend", agent=own, started="2026-10-12T15:25:00+02:00")
+    w.job("review-watch", NOVICE, tty=False, command="diffview a..b --watch --open", started="2026-10-12T13:27:00+00:00")
+    w.job("make-1a2b3c", NOVICE, tty=False, command="bash -c 'eval make test'", as_="make test", call=True, returned=True,
+          started="2026-10-12T13:26:00+00:00")
+    w.job("docs-survey", spawned, tty=False, origin=NOVICE, command="make docs", as_="subagent docs", started="2026-10-12T13:28:00+00:00")
+    w.job("ls-4d5e6f", NOVICE, tty=False, command="ls", call=True)
+    w.job("old-build", NOVICE, tty=False, command="make old", ended=True)
+    w.job("strangers", STRANGER, tty=False, command="make strange")
+    w.registered(NOVICE, name="novice-name")
+    waits = lambda session: [(r["what"], r["command"], r["watcher"]) for r in w.view(session)["background"]]
+    check("an idle session waits on each of its jobs that still run, the oldest first, a command with --watch a watcher: "
+          "a run, a call that returned without its job, and a job of an agent spawned for it, each as --as names it; not a "
+          "call that has not returned, an ended job, another session's, or a background call in its transcript",
+          ("idle", [("backend-wait", "dispatch wait backend", False), ("make-1a2b3c", "make test", False),
+                    ("review-watch", "diffview a..b --watch --open", True), ("docs-survey", "subagent docs", False)]),
+          (w.view(NOVICE)["state"], waits(NOVICE)))
+    check("...each at its start", datetime.fromisoformat("2026-10-12T13:25:00+00:00").timestamp(), w.view(NOVICE)["background"][0]["at"])
+    w.job("make-1a2b3c", NOVICE, tty=False, ended=True)
+    check("...until it ends", ["backend-wait", "review-watch", "docs-survey"], [what for what, *_ in waits(NOVICE)])
+    w.opened(page(w.home / "notes" / "cleared.html"), cleared)
+    w.registered(cleared, name="novice-name", file=NOVICE[:8])  # the same process, the registry naming its new id
+    check("a /clear gives the session another id, and it waits on the jobs its process started under the old one, and on "
+          "those of an agent spawned for that", ["backend-wait", "docs-survey"], [what for what, *_ in waits(cleared)])
+    shutil.rmtree(w.home / ".local/state/jobs")
+    (w.home / ".claude/sessions" / f"{NOVICE[:8]}.json").unlink()
     w.registered(NOVICE, name="novice-name")
     kept = w.home / ".claude" / "session-pages" / ORCHESTRATOR  # where the mx plugin keeps a running session's page
     page(kept / "agent-repo", f"{alpha / 'agent'}\n")
@@ -435,19 +436,11 @@ try:
     called = lambda at: line({"type": "api-request", "sessionId": WORKER, "id": "r", "timestamp": iso(at), "querySource": "repl_main_thread"})
     turn_end = lambda at: line({"parentUuid": "p", "isSidechain": False, "type": "system", "subtype": "turn_duration",
                                        "durationMs": 1000, "timestamp": iso(at)})
-    launched = line({"type": "user", "timestamp": iso(t0 - 8), "toolUseResult": {"isAsync": True, "status": "async_launched",
-                                                                               "agentId": "a1", "description": "Build the landing show"},
-                     "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_agent", "content": "launched"}]}})
-    resumed = lambda at: line({"type": "user", "timestamp": iso(at), "toolUseResult": {"success": True, "resumedAgentId": "a1"},
-                               "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_send", "content": "resuming"}]}})
-    agent_done = line({"type": "user", "timestamp": iso(t0 - 1), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content":
-                       "<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_agent</tool-use-id>\n<status>completed</status>\n</task-notification>"}})
     worker_transcript = page(w.home / ".claude" / "projects" / "-home-repos-alpha" / f"{WORKER}.jsonl",
                              line({"type": "user", "timestamp": iso(t0 - 9), "message": {"role": "user", "content": "go"}}) + called(t0 - 9)
-                             + launched + called(t0 - 8))
-    check("a busy session whose transcript shows a turn under way is busy, the agent that turn started in the background shown",
-          ("busy", t0 - 10, ["Build the landing show"]),
-          (w.view(WORKER)["state"], w.view(WORKER)["last"], [r["what"] for r in w.view(WORKER)["background"]]))
+                             + called(t0 - 8))
+    check("a busy session whose transcript shows a turn under way is busy", ("busy", t0 - 10),
+          (w.view(WORKER)["state"], w.view(WORKER)["last"]))
     with worker_transcript.open("a") as f:
         f.write(line({"type": "user", "toolUseResult": {"stdout": turn_end(t0 - 4)},
                       "message": {"role": "user", "content": [{"type": "tool_result", "content": turn_end(t0 - 4)}]}}) + called(t0 - 4))
@@ -457,25 +450,20 @@ try:
     check("one whose turn ended, an agent it started still running in the background, is idle, by that turn's end",
           ("idle", t0 - 3), (w.view(WORKER)["state"], w.view(WORKER)["last"]))
     check("...in its place still", [(WORKER, True), (ORCHESTRATOR, True), (SPIKER, True)], ours())
-    check("...waiting on the agent as on a run", [("Build the landing show", "agent", t0 - 8, False)],
-          [(r["what"], r["command"], r["at"], r["watcher"]) for r in w.view(WORKER)["background"]])
     with worker_transcript.open("a") as f:
         f.write(line({"type": "user", "timestamp": iso(t0 - 2), "message": {"role": "user", "content": "<command-name>/reload-plugins</command-name>"}})
                 + line({"type": "system", "subtype": "local_command", "timestamp": iso(t0 - 2), "content": "<local-command-stdout>Reloaded</local-command-stdout>"}))
     check("...and stays idle through a local command, which calls no model", "idle", w.view(WORKER)["state"])
     with worker_transcript.open("a") as f:
-        f.write(agent_done + called(t0 - 1))
-    check("...until its next turn calls the model, the agent's end notified", ("busy", []), (w.view(WORKER)["state"], w.view(WORKER)["background"]))
+        f.write(called(t0 - 1))
+    check("...until its next turn calls the model", "busy", w.view(WORKER)["state"])
     with worker_transcript.open("a") as f:
-        f.write(resumed(t0) + turn_end(t0))
-    check("an agent resumed by a message runs in the background again, under the description it was launched with",
-          ("idle", [("Build the landing show", t0)]), (w.view(WORKER)["state"], [(r["what"], r["at"]) for r in w.view(WORKER)["background"]]))
+        f.write(turn_end(t0))
     w.hub = fakes.load(w.clock, w.hub.STATE)  # the hub restarted, which reads the transcript whole
-    check("...read the same from the whole transcript at once, its earlier end before the resume", [("Build the landing show", t0)],
-          [(r["what"], r["at"]) for r in w.view(WORKER)["background"]])
+    check("...and idle once that turn ends, read the same from the whole transcript at once", ("idle", t0),
+          (w.view(WORKER)["state"], w.view(WORKER)["last"]))
     with worker_transcript.open("a") as f:
-        f.write(agent_done.replace(iso(t0 - 1), iso(t0)) + called(t0))
-    check("...until notified again", ("busy", []), (w.view(WORKER)["state"], w.view(WORKER)["background"]))
+        f.write(called(t0))
     w.registered(SPIKER, "waiting", t0 - 1000, waiting_for="permission prompt")
     check("a session blocked in its terminal rises to the top, however long ago its turn ended",
           [(SPIKER, True), (WORKER, True), (ORCHESTRATOR, True)], ours())

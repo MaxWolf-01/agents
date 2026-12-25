@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
@@ -14,11 +14,6 @@ class SessionState:
     title: str = ""
     prompted: float | None = None  # when the user last sent it a prompt
     ended: float | None = None  # when its last turn ended, where none has started since
-    # what it left running in the background with no notice of its end: each id's {"what", "command", "at"}, the command
-    # `agent` for an agent
-    background: Mapping[str, dict] = field(default_factory=dict)
-    notified: frozenset = frozenset()  # every id a notice of an end named, which may be a run of the session before it
-    cleared_from: str | None = None  # the session it was started from by clearing that one
     handoffs: tuple[str, ...] = ()  # every file in a `handoffs/` directory a tool call of its named
     refused: tuple[dict, ...] = ()  # the latest slash commands no turn was started for: {"command", "says", "at"}
 

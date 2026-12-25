@@ -400,17 +400,13 @@ while data := os.read(0, 4096):
         # --- hub-set-aside-closes-the-session: set aside closes as the ✕ does, and never a session at work
         doubled("idle", "shell")
         status_code, answer = hub.set_aside({"unit": DOUBLED})
-        check("a session whose transcript names nothing it left running in the background, though one runs, is set aside "
-              "but closed not, the answer saying so", (200, [], ["a shell or an agent it left in the background"]),
+        check("a session whose base harness runs something in the background for it is set aside but closed not, the "
+              "answer saying so", (200, [], ["a shell or an agent it left in the background"]),
               (status_code, answer.get("closed"), answer.get("runs")))
-        page(HOME / ".claude/projects/-w" / f"{DOUBLED}.jsonl", json.dumps(
-            {"type": "assistant", "sessionId": DOUBLED, "timestamp": "2026-10-12T13:25:00.000Z", "message": {"role": "assistant", "content": [
-                {"type": "tool_use", "id": "toolu_wait", "name": "Bash",
-                 "input": {"command": "dispatch wait backend", "description": "Wait for the Backend worker", "run_in_background": True}}]}}) + "\n")
         for (first, second, extra), runs_now in (
                 (("busy", "idle", {}), ["its turn"]),
                 (("waiting", "idle", {"waiting_for": "permission prompt"}), ["its turn, blocked in its terminal"]),
-                (("idle", "shell", {}), ["the command Wait for the Backend worker"])):
+                (("idle", "shell", {}), ["a shell or an agent it left in the background"])):
             doubled(first, second, **extra)
             TMUX_CALLS.write_text("")
             status_code, answer = hub.set_aside({"unit": DOUBLED})
@@ -420,10 +416,19 @@ while data := os.read(0, 4096):
         hub.mark("recall", {"unit": DOUBLED})
 
         doubled()
+        runner = subprocess.Popen(["sleep", "600"])  # a job's runner, in a tmux session of the job's own
+        fakes.job(HOME, "doubled-build", DOUBLED, tty=False, pid=runner.pid, command="make build")
+        check("a session waiting on a job of its own has nothing a close needs its force for", (["doubled-build"], []),
+              ([r["what"] for r in view(DOUBLED)["background"]], view(DOUBLED)["runs"]))
         status_code, answer = pane_route("/api/close-panes")
-        check("a close of an idle session kills every pane holding one of its processes, the shell's too, and no other",
-              (200, [shell_pane, own_pane], sorted(r for r in all_panes if r.split()[2] not in (shell_pane, own_pane))),
-              (status_code, answer.get("closed"), panes()))
+        check("a close of an idle session, a job of its own running, kills at once every pane holding one of its "
+              "processes, the shell's too, and no other, naming the job as left",
+              (200, [shell_pane, own_pane], ["doubled-build"], sorted(r for r in all_panes if r.split()[2] not in (shell_pane, own_pane))),
+              (status_code, answer.get("closed"), answer.get("left"), panes()))
+        check("...and the job runs on", None, runner.poll())
+        runner.kill()
+        runner.wait()
+        shutil.rmtree(HOME / ".local/state/jobs/doubled-build")
         deadline = time.monotonic() + 10
         while view(DOUBLED).get("state") != "ended" and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -654,30 +659,17 @@ while data := os.read(0, 4096):
         idle_in_pane()
         check("...and again once it is idle in its pane", "hand-off", (offered() or {}).get("offer"))
 
-        # Runs the session left going: a command and an agent in the background, and a job it started, which a /clear
-        # keeps running in the session it starts (Claude Code 2.1.353).
-        def wrote(**line) -> None:
-            with said.open("a") as f:
-                f.write(json.dumps({**line, "sessionId": CONTINUER,  # a type first, as Claude Code writes it
-                                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(h0 + 80))}, separators=(",", ":")) + "\n")
-        wrote(type="assistant", message={"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_suite", "name": "Bash", "input": {
-            "command": "make test-full-path\necho done", "description": "the full-path suite", "run_in_background": True}}]})
-        wrote(type="user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_review", "content": "launched"}]},
-              toolUseResult={"status": "async_launched", "agentId": "a7reviewer", "description": "review the branch"})
-        wrote(type="system", subtype="turn_duration", durationMs=1000)
-        suite_job = fakes.job(HOME, "kappa-bench", CONTINUER, tty=False, command="python bench.py /tmp/bench.png")
-        others = [fakes.job(HOME, "kappa-done", CONTINUER, tty=False, ended=True), fakes.job(HOME, "elsewhere", STALLED, tty=False)]
-        runs = [{"kind": "shell", "what": "the full-path suite", "command": "make test-full-path", "id": "toolu_suite"},
-                {"kind": "agent", "what": "review the branch", "command": None, "id": "a7reviewer"},
-                {"kind": "job", "what": "kappa-bench", "command": "python bench.py /tmp/bench.png", "id": "kappa-bench"}]
+        # What the session left going: its jobs, and a shell of its base harness's own, which a /clear keeps running in the
+        # session it starts (Claude Code 2.1.353).
+        in_pane_now = int(tmux("display-message", "-p", "-t", pane, "#{pane_pid}"))
+        benches = [fakes.job(HOME, "kappa-bench", CONTINUER, tty=False, agent=(in_pane_now, start_of(in_pane_now)), command="python bench.py /tmp/bench.png\necho done"),
+                   fakes.job(HOME, "kappa-survey", "5ba5ba5b-0000-4000-8000-00000000000a", origin=CONTINUER, tty=False),
+                   fakes.job(HOME, "kappa-done", CONTINUER, tty=False, ended=True), fakes.job(HOME, "elsewhere", STALLED, tty=False)]
+        jobs = [{"job": "kappa-bench", "command": "python bench.py /tmp/bench.png"}]
         idle_in_pane("shell")
-        check("a session idle but for a shell it left in the background is offered to hand off, with every run it "
-              "left going, its jobs but those ended or another session's among them, which the hand-off carries over",
-              {"offer": "hand-off", **offer, "behind": False, "runs": runs}, offered())
-        idle_in_pane("busy")
-        check("...and so is one whose turn ended on an agent it left in the background, which a /clear keeps as well",
-              ("hand-off", runs), ((offered() or {}).get("offer"), (offered() or {}).get("runs")))
-        idle_in_pane("shell")
+        check("a session idle but for what it left running is offered to hand off, with its jobs the hand-off carries over: "
+              "not one that ended, another session's, or a spawned agent's, whose end that agent is told",
+              {"offer": "hand-off", **offer, "behind": False, "jobs": jobs}, offered())
         then.write_text(json.dumps({"sessionId": CARRIED, "status": "shell"}))
         status_code, answer = asked("hand-off")
         check("a hand-off from it waits, after the /clear, for the new session's start to end, which its transcript "
@@ -685,33 +677,20 @@ while data := os.read(0, 4096):
               (status_code, "still working" in answer.get("error", ""), got(pasted(b"/clear"))))
         typed_in.write_bytes(b"")
         idle_in_pane("shell")
-        carried_said = said.parent / f"{CARRIED}.jsonl"  # its first line, as Claude Code 2.1.353 writes it after a /clear
-        carried_said.write_text(json.dumps({"type": "derived-from", "v": 1, "sessionId": CARRIED, "sessions": [
-            {"type": "claude_code_session", "id": CONTINUER, "via": "clear"}]}, separators=(",", ":")) + "\n")
+        (said.parent / f"{CARRIED}.jsonl").write_text(json.dumps({"type": "user", "sessionId": CARRIED}) + "\n")
         status_code, answer = asked("hand-off")
         carried_line = hub.pickup_line(str(handoff.resolve())).encode() + (
-            b" The session before you left these running, and the notice of each one's end comes to you: the background shell "
-            b"`make test-full-path` (the full-path suite), tool use toolu_suite; the background agent review the branch, agent id "
-            b"a7reviewer. It also left these jobs running, and a message from each tells you its end: `kappa-bench` "
+            b" The session before you left these jobs running, and a message from each tells you its end: `kappa-bench` "
             b"(`python bench.py '/tmp/bench.png'`).")
-        check("...and then types the line that picks up the handoff, naming each run the old session left going, what runs "
-              "and the id or name its notice gives it, a job's as one whose message comes; pasted as text, though a command "
-              "names an image", (200, CARRIED, pasted(b"/clear", carried_line)),
+        check("...and then types the line that picks up the handoff, naming each of those jobs; pasted as text, though a "
+              "command names an image", (200, CARRIED, pasted(b"/clear", carried_line)),
               (status_code, answer.get("unit"), got(pasted(b"/clear", carried_line))))
         commit_handoff(h0 + 90, "# Hand the work on again\n", handoffs / "2026-10-08-carried.md", session=CARRIED)
-        with carried_said.open("a") as f:
-            f.write(json.dumps({"type": "user", "sessionId": CARRIED, "message": {"role": "user", "content":
-                "<task-notification><task-id>a7reviewer</task-id><tool-use-id>toolu_review</tool-use-id></task-notification>"}}, separators=(",", ":")) + "\n")
-        check("the session the hand-off started is offered to hand off in turn, carrying what the one before left going "
-              "and is still running: its notice of the agent's end leaves the agent out",
-              ("hand-off", [r for r in runs if r["kind"] != "agent"]), ((offered(CARRIED) or {}).get("offer"), (offered(CARRIED) or {}).get("runs")))
+        check("the session the hand-off started is offered to hand off in turn, carrying the jobs the one before left",
+              ("hand-off", jobs), ((offered(CARRIED) or {}).get("offer"), (offered(CARRIED) or {}).get("jobs")))
         typed_in.write_bytes(b"")
-        shutil.rmtree(suite_job)
-        for d in others:
+        for d in benches:
             shutil.rmtree(d)
-        wrote(type="api-request")  # a turn under way again, which ends with the runs below
-        wrote(type="user", message={"role": "user", "content": "<task-notification><tool-use-id>toolu_suite</tool-use-id></task-notification>"})
-        wrote(type="user", message={"role": "user", "content": "<task-notification><task-id>a7reviewer</task-id><tool-use-id>toolu_review</tool-use-id></task-notification>"})
         idle_in_pane()
 
         then.write_text(json.dumps({"sessionId": CONTINUED}))
