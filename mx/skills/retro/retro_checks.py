@@ -9,7 +9,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from history import InMemory
+
 SINCE = datetime(2026, 10, 5, tzinfo=UTC)
+FIRST = datetime(2026, 10, 12, 2, tzinfo=UTC)
 
 
 class Transcript:
@@ -63,3 +66,51 @@ def git(repo: Path, *args: str) -> str:
 def ticket(status: str, repos: tuple[str, ...] = ()) -> str:
     listed = f"repos: [{', '.join(repos)}]\n" if repos else ""
     return f"---\nstatus: {status}\npriority: 2\n{listed}---\n\n# A ticket\n"
+
+
+def at(when: datetime) -> int:
+    return int(when.timestamp())
+
+
+def checked_out(repo: InMemory, where: Path) -> Path:
+    git(repo.write(where), "reset", "-q", "--hard")
+    return where
+
+
+def last_logged(tmp_path: Path, repo: str = "agents") -> str:
+    """The message of the run log's last line, after its time and run."""
+    return (tmp_path / f"data/{repo}/runs.log").read_text().splitlines()[-1].split(" ", 2)[2]
+
+
+SLOW_SUITE = ("## Findings\n\n### F1 The suite is slow\n\n- **State**: {state}\n"
+              "- **History**: first seen 2026-10-05{history}\n")
+
+# What each stage writes, keyed by the stage its prompt's first line names. It records its
+# command line, one argument per line, the order the stages ran in, and what the run directory
+# held when it started. Before synthesis writes, it runs $STUB_BEFORE_SYNTHESIS.
+# The stage $STUB_FAILS_AT names exits 1 instead, writing nothing, as a model run that errored does.
+# Synthesis writes $STUB_REPORT under the report's title, $STUB_TAKE_UPS as its take-ups, and a line of its changes
+# for each open comment. With $STUB_HANG set it starts a child
+# and waits on it instead, recording both pids, and takes a second to end on TERM, as a model run
+# ending its work does; the child ends only by its own TERM. Run as `claude auto-mode config`, as
+# collect runs it, it prints a config.
+STUB = r"""#!/usr/bin/env bash
+[ "$1" = auto-mode ] && { echo '{"allow": []}'; exit 0; }
+prompt=$(cat)
+stage=$(head -1 <<< "$prompt" | sed 's/.*: //')
+printf '%s\n' "$@" > "$STUB_LOG/$stage.argv"
+env > "$STUB_LOG/$stage.env"
+echo "$stage" >> "$STUB_LOG/order"
+find . -path ./prompts -prune -o -type f -print | sort > "$STUB_LOG/$stage.seen"
+if [ -n "${STUB_HANG:-}" ]; then trap "sleep 1; exit 143" TERM; sleep 300 & echo "$$ $!" > "$STUB_LOG/$stage.pids.tmp" && mv "$STUB_LOG/$stage.pids.tmp" "$STUB_LOG/$stage.pids"; wait; fi
+[ "$stage" = "${STUB_FAILS_AT:-}" ] && { echo "API Error: overloaded"; exit 1; }
+case $stage in
+    "read fresh") mkdir -p notes && echo "notes" > notes/git.md && for b in $(jq -r '.[].name' batches.json); do echo notes > "notes/$b.md"; done ;;
+    "follow up") echo "follow-up" > follow-up.md ;;
+    "go deep") mkdir -p deep && for f in leading-words permissions; do echo "deep" > "deep/$f.md"; done ;;
+    "lens pass") mkdir -p lens-pass && for f in architecture bloat tests footguns escaped-defects; do echo "lens" > "lens-pass/$f.md"; done ;;
+    synthesize) eval "${STUB_BEFORE_SYNTHESIS:-}"; printf '# Workflow retro: %s\n\n%s\n' "$(basename "$PWD")" "${STUB_REPORT:-}" > report.md && echo "- F1 sharpened: seen again $(basename "$PWD")" > changes.md && printf '%s\n' "${STUB_TAKE_UPS:-[]}" > take-ups.json && { grep -o '^- C[0-9]*' previous/comments.md 2>/dev/null | sed 's/$/ read as context/' >> changes.md; true; } ;;
+esac
+# the end of a turn, as claude reports it
+echo '{"type": "result", "subtype": "success"}'
+"""

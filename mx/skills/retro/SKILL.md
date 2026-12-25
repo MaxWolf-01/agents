@@ -23,7 +23,7 @@ A retro is one per tracker. It reads, through every code lens, the code of every
 
 ## The nightly check
 
-Two nightly timers in max's dotfiles run the retros on his laptop: `workflow-retro` runs `retro <agents repo> --after-merges <n>`, and `repo-retros` runs it for each project on its list of repo retros, Helferline's on the work profile, whose sessions alone it reads and which its stages log in as. `retro --help` says when a gated run is due; `workflow-retro --help`, in mx's `services/`, describes the list, where a project's line gives its own number.
+Two nightly timers in max's dotfiles run the retros on his laptop: `workflow-retro` runs `retro <agents repo> --after-merges <n>`, and `repo-retros` runs it for each project on its list of repo retros, Helferline's on the work profile, whose sessions alone it reads and which its stages log in as. Given `--place`, a retro's stages run on a worker host that `hosts place` names, and the laptop, which holds the sessions, max's comments and the hypervisor, collects and commits. `retro --help` says when a gated run is due; `workflow-retro --help`, in mx's `services/`, describes the list, where a project's line gives its own number.
 
 ## The parts
 
@@ -33,4 +33,5 @@ Two nightly timers in max's dotfiles run the retros on his laptop: `workflow-ret
 - `probe.py`, which the lens pass's tests lens runs its mutations and property tests with, sandboxed, through each repo's own `make test`; `mutate`, which it runs a group of them with.
 - `report_page.py`, the report's page, which `report_page.html` lays out: an overview of every entry, its full text in a sheet beside it, what changed in it since the report's previous committed version, its State across every committed version, and max's comments on it, saved through the container hub; given no page, it prints what changed, entry by entry.
 - `retro_decisions.py`, what a run decides: whether it is due or held, its period, the stage table with each stage's model, what it owes and what it may touch, the batches, and what it commits and files or refuses to.
+- `placed.py`, the run's stages on a worker host: what the host gets, how the laptop waits for it, and what a run left there becomes.
 - `retro_run.py`, the run: collect, the stages of the project's kind in order, then the tickets max's comments took up, the commit of the report, its page and its comments alone, and a ping to the hypervisor naming those tickets.

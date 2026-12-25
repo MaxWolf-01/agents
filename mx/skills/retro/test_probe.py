@@ -12,7 +12,6 @@ The rest run the sandbox without its scope.
 import json
 import os
 import random
-import shutil
 import socket
 import subprocess
 import sys
@@ -62,14 +61,6 @@ def group(run: Path, name: str, **patches: str) -> Path:
 def probed(run: Path, **env: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, probe.__file__, str(run)], capture_output=True, text=True, timeout=120,
                           env={**os.environ, **env})
-
-
-@pytest.fixture(scope="session")
-def user_systemd() -> None:
-    """Whether this host has a user systemd manager that starts a scope."""
-    if not shutil.which("systemd-run") or subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true"],
-                                                         capture_output=True).returncode:
-        pytest.skip("no user systemd manager here, without which probe.py runs nothing")
 
 
 @pytest.fixture

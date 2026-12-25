@@ -4579,86 +4579,122 @@ def dot_shots(w: World, state: str) -> None:
         context.close()
 
 
-@scenario
-def a_peers_sessions(w: World) -> None:
-    """hub-relays-peer-backends: the world's hub is pc's, relaying a laptop's hub on a HOME of its own. The laptop's
-    session runs in a pane of the world's tmux server, which the laptop's hub types into."""
-    home = w.scratch / "lap"
-    (home / ".claude/sessions").mkdir(parents=True)
-    (home / ".claude/projects").mkdir()  # an account the form offers
-    fakes.with_reader(home)
-    env = {**w.env, "HOME": str(home)}
-    lap = [str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
-           "--state", str(w.scratch / "lap-state"), "--host", "laptop", "--tmux-socket", str(w.tmux_socket)]
+class Laptop:
+    """A laptop's hub on a HOME of its own, relayed by the world's hub, which is pc's. Its one session, PEER, runs in a
+    pane of the world's tmux server, which the laptop's hub types into, and has a page and a figure open."""
 
-    def start_laptop() -> subprocess.Popen:
-        hub = subprocess.Popen(lap, env=env, stdout=subprocess.DEVNULL, stderr=(w.scratch / "lap.log").open("a"), start_new_session=True)
-        until(lambda: (w.scratch / "lap.sock").exists() or hub.poll() is not None, "the laptop's hub to listen")
-        return hub
+    def __init__(self, w: World):
+        self.w, self.key = w, f"laptop/{PEER}"
+        self.home, self.sock = w.scratch / "lap", w.scratch / "lap.sock"
+        (self.home / ".claude/sessions").mkdir(parents=True)
+        (self.home / ".claude/projects").mkdir()  # an account the form offers
+        fakes.with_reader(self.home)
+        self.received, recorder = w.scratch / "lap-received", w.scratch / "recorder.py"
+        recorder.write_text("import os, sys, tty\ntty.setraw(0)\nos.write(1, b'\\x1b[?2004h')\nout = open(sys.argv[1], 'ab', buffering=0)\n"
+                            "while data := os.read(0, 4096):\n    out.write(data)\n")
+        w.tmux("-f", "/dev/null", "new-session", "-d", "-s", "lap", "-x", "100", "-y", "20", f"exec {sys.executable} {recorder} {self.received}")
+        self.pane, pid = w.tmux("display-message", "-p", "-t", "lap:", "#{pane_id} #{pane_pid}").split()
+        (self.home / ".claude/sessions" / f"{pid}.json").write_text(json.dumps({
+            "pid": int(pid), "procStart": started(pid), "sessionId": PEER, "status": "idle", "statusUpdatedAt": int(w.t0 * 1000) - 50_000,
+            "tmux": f"lap:@1.{self.pane}"}))
+        self.shown = fakes.page(self.home / "notes/laptop.html", "<!doctype html><h1>written on the laptop</h1>")
+        self.figure = fakes.page(self.home / "notes/figure.svg",
+                                 '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')
 
-    def stop(hub: subprocess.Popen) -> None:
-        os.killpg(hub.pid, signal.SIGKILL)
-        hub.wait()
+    def start(self) -> None:
+        self.hub = subprocess.Popen(
+            [str(BIN / "container-hub"), "--socket", str(self.sock), "--url", "http://laptop.invalid", "--state", str(self.w.scratch / "lap-state"),
+             "--host", "laptop", "--tmux-socket", str(self.w.tmux_socket)],
+            env={**self.w.env, "HOME": str(self.home)}, stdout=subprocess.DEVNULL, stderr=(self.w.scratch / "lap.log").open("a"), start_new_session=True)
+        until(lambda: self.sock.exists() or self.hub.poll() is not None, "the laptop's hub to listen")
 
-    received, recorder = w.scratch / "lap-received", w.scratch / "recorder.py"
-    recorder.write_text("import os, sys, tty\ntty.setraw(0)\nos.write(1, b'\\x1b[?2004h')\nout = open(sys.argv[1], 'ab', buffering=0)\n"
-                        "while data := os.read(0, 4096):\n    out.write(data)\n")
-    w.tmux("-f", "/dev/null", "new-session", "-d", "-s", "lap", "-x", "100", "-y", "20", f"exec {sys.executable} {recorder} {received}")
-    pane, pid = w.tmux("display-message", "-p", "-t", "lap:", "#{pane_id} #{pane_pid}").split()
-    (home / ".claude/sessions" / f"{pid}.json").write_text(json.dumps({
-        "pid": int(pid), "procStart": started(pid), "sessionId": PEER, "status": "idle", "statusUpdatedAt": int(w.t0 * 1000) - 50_000,
-        "tmux": f"lap:@1.{pane}"}))
-    laptop = start_laptop()
+    def stop(self) -> None:
+        os.killpg(self.hub.pid, signal.SIGKILL)
+        self.hub.wait()
+
+    def api(self, path: str, body: dict | None = None) -> dict:
+        """What the laptop's own hub answers, past the relay."""
+        sent = ["-H", "Content-Type: application/json", "-d", json.dumps(body)] if body else []
+        return json.loads(subprocess.run(["curl", "-sf", "--unix-socket", str(self.sock), *sent, f"http://hub{path}"],
+                                         check=True, capture_output=True).stdout)
+
+    def pane_open(self) -> bool:
+        listed = subprocess.run([self.w.tmux_shim, "-S", self.w.tmux_socket, "list-panes", "-a", "-F", "#{pane_id}"],
+                                env=self.w.env, capture_output=True, text=True)  # its server goes with its last pane
+        return self.pane in listed.stdout.split()
+
+
+@contextmanager
+def laptop_relayed(w: World):
+    """The world's Laptop, its hub up, and the hub tab in its session's unit."""
+    lap = Laptop(w)
+    lap.start()
     try:
-        shown = home / "notes" / "laptop.html"
-        shown.parent.mkdir()
-        shown.write_text("<!doctype html><h1>written on the laptop</h1>")
-        figure = home / "notes" / "figure.svg"
-        figure.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')
         # the page in the right pane, a frame there, beside the figure in the left, an image there
-        for opened in ({"target": str(shown), "lane": "code"}, {"target": str(figure)}):
-            subprocess.run(["curl", "-sf", "--unix-socket", str(w.scratch / "lap.sock"), "-H", "Content-Type: application/json", "-d",
-                            json.dumps({**opened, "session": PEER}), "http://hub/api/open"], check=True, capture_output=True)
+        for opened in ({"target": str(lap.shown), "lane": "code"}, {"target": str(lap.figure)}):
+            lap.api("/api/open", {**opened, "session": PEER})
         w.kill_hub()
-        w.hub_args += ["--host", "pc", "--peer", f"laptop={w.scratch / 'lap.sock'}"]
+        w.hub_args += ["--host", "pc", "--peer", f"laptop={lap.sock}"]
         w.start_hub()
         w.view.reload()
-        key = f"laptop/{PEER}"
-        w.view.wait_for_function(f"window.wc && wc.state.units.some(u => u.unit === {json.dumps(key)})", timeout=30000)
+        w.view.wait_for_function(f"window.wc && wc.state.units.some(u => u.unit === {json.dumps(lap.key)})", timeout=30000)
+        w.view.locator(f'#units button[data-session="{PEER}"] .name').click()
+        until(lambda: w.current() == lap.key, "the laptop's unit")
+        yield lap
+    finally:
+        lap.stop()
+
+
+def box(w: World):
+    """What the box of the unit the tab is in says it does: its state, and in words."""
+    return w.view.evaluate(f"(b => b && [b.dataset.state, b.querySelector('.how').textContent])({BOX})")
+
+
+def starts_on(w: World) -> list[str]:
+    """The hosts the open form offers to start a session on."""
+    return w.view.evaluate("[...document.querySelectorAll('#starter .pick[data-k=host] .o')].map(o => o.dataset.value)")
+
+
+@scenario
+def a_peers_sessions(w: World) -> None:
+    """hub-relays-peer-backends: a laptop's session on the rail, its pages, and its box, which types into its pane."""
+    with laptop_relayed(w) as lap:
         hosts = lambda: w.view.evaluate("[...document.querySelectorAll('#units .nav')].map(b => [b.dataset.session, b.querySelector('.host')?.textContent])")
         settles("one rail holds both hosts' sessions, each row naming its host", sorted([[ORCHESTRATOR, "pc"], [PEER, "laptop"]]),
                 lambda: sorted(hosts()))
-        w.view.locator(f'#units button[data-session="{PEER}"] .name').click()
-        until(lambda: w.current() == key, "the laptop's unit")
         check("its session page is the laptop's hub's, through the relay", f"/h/laptop/pages/{PEER}",
               urllib.parse.urlsplit(until(w.sidebar_url, "the session sidebar")).path)
         page = w.frame_at("/laptop.html")  # its page, in its pane
         page.evaluate("href => document.body.append(Object.assign(document.createElement('a'), { id: 'local', href, textContent: 'local' }))",
-                      f"file://{urllib.parse.quote(str(figure))}")
+                      f"file://{urllib.parse.quote(str(lap.figure))}")
         with w.context.expect_page(timeout=30000) as tab:
             page.click("#local", modifiers=["Control"])
         check("a ctrl-click on a file:// link in a laptop's page opens the file as the laptop's hub serves it",
-              f"/h/laptop/f{urllib.parse.quote(str(figure))}", urllib.parse.urlsplit(tab.value.url).path)
+              f"/h/laptop/f{urllib.parse.quote(str(lap.figure))}", urllib.parse.urlsplit(tab.value.url).path)
         tab.value.close()
-        box = lambda: w.view.evaluate(f"(b => b && [b.dataset.state, b.querySelector('.how').textContent])({BOX})")
         settles("the box types into the laptop's pane, and its page's chip offers to move its session here",
-                [["waiting", ""], ["profile", "claude*", "host", "laptop*", "pc"]], lambda: [box(), w.view.evaluate(MENU)])
+                [["waiting", ""], ["profile", "claude*", "host", "laptop*", "pc"]], lambda: [box(w), w.view.evaluate(MENU)])
         w.view.keyboard.press("Escape")
         w.view.evaluate(f"{BOX}.querySelector('textarea').focus()")
         w.view.keyboard.type("from pc")
         w.view.keyboard.press("Enter")
         settles("...and what it sends, the laptop's hub types there", b"\x1b[200~from pc\x1b[201~\r",
-                lambda: received.read_bytes() if received.exists() else b"")
+                lambda: lap.received.read_bytes() if lap.received.exists() else b"")
 
+
+@scenario
+def a_peer_down(w: World) -> None:
+    """The laptop's hub too busy to answer, then gone, then back: what the tab shows of its session meanwhile."""
+    with laptop_relayed(w) as lap:
         dot = lambda: w.view.evaluate("(d => [d.dataset.peers, d.dataset.tip])(document.querySelector('#rail .conn'))")
         check("with every host answering, no dot stands beside the hub", False, w.view.evaluate("document.querySelector('#rail .conn').checkVisibility()"))
-        os.killpg(laptop.pid, signal.SIGSTOP)  # the laptop's hub there, its socket taking reads, too busy to answer one
+        os.killpg(lap.hub.pid, signal.SIGSTOP)  # the laptop's hub there, its socket taking reads, too busy to answer one
         w.registered(ORCHESTRATOR, time.time())  # pc's orchestrator finishes a turn: the tab reads every host again
         settles("with the laptop's hub too busy to answer, the dot says so, its tip naming the laptop and why",
                 ["slow", "laptop answers too slowly: nothing within 5 s"], dot, within=30)
         dot_shots(w, "slow")
-        os.killpg(laptop.pid, signal.SIGCONT)
-        stop(laptop)
+        os.killpg(lap.hub.pid, signal.SIGCONT)
+        lap.stop()
         aside = lambda: w.view.evaluate("[...document.querySelectorAll('#aside-units > *')].map(e => e.tagName === 'H2' ? e.textContent.replace(/; as read at .*/, '') : e.querySelector('.nav').dataset.session)")
         settles("with the laptop down, its session shows under the laptop, as last read, and not among the ended",
                 ["laptop does not answer", PEER], aside, within=20)
@@ -4667,8 +4703,8 @@ def a_peers_sessions(w: World) -> None:
         settles("...and the dot says it does not answer, rather than that it is slow", ["gone", True],
                 lambda: (lambda d: [d[0], d[1].split("\n") == ["laptop does not answer: [Errno 111] Connection refused"]])(dot()))
         dot_shots(w, "gone")
-        settles("...and its box sends nothing, saying why", "none", lambda: (box() or [None])[0])
-        settles("...in so many words", True, lambda: box()[1].startswith("laptop does not answer; as read at "))
+        settles("...and its box sends nothing, saying why", "none", lambda: (box(w) or [None])[0])
+        settles("...in so many words", True, lambda: box(w)[1].startswith("laptop does not answer; as read at "))
         check("...and offers none of what it refuses: no jump, no close, no handoff", [False, False],
               w.view.evaluate(f"(b => [b.querySelector('.acts').checkVisibility(), b.querySelector('.offer')?.checkVisibility() ?? false])({BOX})"))
         # A tab opened while the laptop is down: each page of its unit is a notice in the hub's style, in place of the page.
@@ -4694,28 +4730,36 @@ def a_peers_sessions(w: World) -> None:
         check("...under a box with no send button", False, phone.evaluate(f"{BOX}.querySelector('.send').checkVisibility()"))
         phone.close()
         w.view.locator("#start-button").click()
-        starts_on = lambda: w.view.evaluate("[...document.querySelectorAll('#starter .pick[data-k=host] .o')].map(o => o.dataset.value)")
-        settles("...and the form that starts a session offers this host alone", ["pc"], starts_on)
+        settles("...and the form that starts a session offers this host alone", ["pc"], lambda: starts_on(w))
         w.view.keyboard.type("@l")
         check("...completing no @ to the laptop", [], w.view.evaluate("[...document.querySelectorAll('#start-projects .completion')].map(c => c.textContent)"))
         w.view.keyboard.press("Escape")
-        laptop = start_laptop()
+        lap.start()
         settles("the laptop back, its session is numbered on the rail again", True,
-                lambda: w.view.evaluate(f"!!wc.state.units.find(u => u.unit === {json.dumps(key)})?.number"), within=20)
+                lambda: w.view.evaluate(f"!!wc.state.units.find(u => u.unit === {json.dumps(lap.key)})?.number"), within=20)
+        w.view.locator("#start").click()
+        settles("...and the form offers it again", ["pc", "laptop"], lambda: starts_on(w))
+        w.view.keyboard.press("Escape")
         settles("...and the tab opened while it was down shows its pages in place of the notices",
                 sorted([[PEER, None], ["laptop.html", None], ["figure.svg", None]]), lambda: notices(desk), within=20)
         desk.close()
+
+
+@scenario
+def a_peers_projects(w: World) -> None:
+    """The form that starts a session, over the projects of both hosts."""
+    with laptop_relayed(w) as lap:
         # the laptop's hub started a session in its notes, which pc does not have, last
         # and in a directory both hosts have, after pc's hub had
         shared = w.scratch / "shared"
         shared.mkdir()
         fakes.page(w.scratch / "lap-state" / "project-starts.json", json.dumps({
-            str(shown.parent): {"account": str(home / ".claude"), "model": "haiku", "effort": "max", "mode": "plan", "at": w.t0 - 60},
-            str(shared): {"account": str(home / ".claude"), "model": "opus", "effort": "low", "mode": "auto", "at": w.t0 - 60}}))
+            str(lap.shown.parent): {"account": str(lap.home / ".claude"), "model": "haiku", "effort": "max", "mode": "plan", "at": w.t0 - 60},
+            str(shared): {"account": str(lap.home / ".claude"), "model": "opus", "effort": "low", "mode": "auto", "at": w.t0 - 60}}))
         fakes.page(w.scratch / "state" / "project-starts.json", json.dumps({
             str(shared): {"account": str((w.home / ".claude").resolve()), "model": "sonnet", "effort": "high", "mode": "plan", "at": w.t0 - 600}}))
         w.view.locator("#start-button").click()
-        settles("...and the form names the host a session starts on: either", ["pc", "laptop"], starts_on)
+        settles("the form names the host a session starts on: either", ["pc", "laptop"], lambda: starts_on(w))
         check("...a project both hosts have on the host of its latest start, with what that start picked", ["opus", "low", "auto", "laptop"],
               w.view.evaluate(f"""[...([...document.querySelectorAll('#start-projects li')].find(li => li.querySelector('.path').title === {json.dumps(str(shared))})
                   ?.querySelectorAll('.c:not(.age)') ?? [])].map(c => c.textContent)"""))
@@ -4723,38 +4767,54 @@ def a_peers_sessions(w: World) -> None:
         w.view.keyboard.type("notes")
         check("...and a project only the laptop has is offered on the laptop, with what its last start there picked",
               ["~/notes", "haiku", "max", "plan", "laptop", "claude"], row())
-        check("...the profiles the laptop's hub offers", [str(home / ".claude")],
+        check("...the profiles the laptop's hub offers", [str(lap.home / ".claude")],
               w.view.evaluate("document.querySelector('#starter .pick[data-k=host] .o.on').dataset.value === 'laptop' && [...document.querySelectorAll('#starter .pick[data-k=profile] .o')].map(o => o.title.split('; ').find(t => t.startsWith('/')))"))
         # a model no hub takes: pc's hub would refuse the directory, the laptop's refuses the model, before it starts anything
         w.view.keyboard.type(" m:no;model")
         w.view.keyboard.press("Control+Enter")
         settles("...and starts it there: the laptop's hub is the one that answers", ["not started: 'no;model' is no model name"],
                 lambda: w.view.locator("#units .unit.failed .phase").all_text_contents())
-        w.view.locator("#units .unit.failed .acts button", has_text="dismiss").click()
-        on_laptop = lambda: json.loads(subprocess.run(["curl", "-sf", "--unix-socket", str(w.scratch / "lap.sock"), f"http://hub/api/u/{PEER}"],
-                                                      check=True, capture_output=True).stdout)
+
+
+@scenario
+def a_peers_session_set_aside(w: World) -> None:
+    """ctrl+alt+d in the laptop's unit, which closes its session as it does one of this host's."""
+    with laptop_relayed(w) as lap:
+        dismissed = lambda: lap.api(f"/api/u/{PEER}")["dismissed"]
+        state = lambda: w.view.evaluate(f"wc.state.units.find(u => u.unit === {json.dumps(lap.key)}).state")
+        check("the laptop's session is idle, its pane open", (False, True, "idle"), (dismissed(), lap.pane_open(), state()))
         w.view.keyboard.press("Control+Alt+d")
-        settles("ctrl+alt+d sets the laptop's session aside on the laptop's hub", True, lambda: on_laptop()["dismissed"])
+        settles("ctrl+alt+d sets it aside on the laptop's hub, which closes its pane and so ends it", (True, False, "ended"),
+                lambda: (dismissed(), lap.pane_open(), state()))
         w.view.keyboard.press("Control+Alt+d")
-        settles("...and again brings it back", False, lambda: on_laptop()["dismissed"])
-        if fakes.READER:
-            asking = home / ".claude/session-pages" / PEER
-            fakes.page(asking / "index.html")
-            fakes.page(asking / "turns/01.md", QUEUE_RECORD.format(todo="Upload the raw logs"))
-            (w.scratch / "judgments.json").write_text(json.dumps({f"{PEER}/A1": {"urgent": 2, "important": 3, "why": "", "step": ""}}))
-            w.view.keyboard.press("Control+Alt+Space")
-            settles("a judgment this host's hub reads places the laptop's item too", ["Upload the raw logs"],
-                    lambda: w.view.evaluate("[...document.querySelectorAll('#queue-overlay.on .q-card h3')].map(h => h.textContent)"))
-            w.view.keyboard.press("Escape")
-        else:
-            skipped("a judgment of the laptop's item", "no mx plugin here, whose session page reader the hub reads a question by")
+        settles("...and again brings it back, ended where the laptop's hub finds no transcript to resume",
+                (False, "ended", "not resumed: this host keeps no transcript of the session, so there is nothing to resume"),
+                lambda: (dismissed(), state(), (box(w) or [None, None])[1]))
+
+
+@scenario
+def a_peers_item_judged(w: World) -> None:
+    """hypervisor-ranks-what-waits-on-max: this host's hub reads the judgments of every host's items."""
+    if not fakes.READER:
+        return skipped("a judgment of the laptop's item", "no mx plugin here, whose session page reader the hub reads a question by")
+    with laptop_relayed(w) as lap:
+        asking = lap.home / ".claude/session-pages" / PEER
+        fakes.page(asking / "index.html")
+        fakes.page(asking / "turns/01.md", QUEUE_RECORD.format(todo="Upload the raw logs"))
+        (w.scratch / "judgments.json").write_text(json.dumps({f"{PEER}/A1": {"urgent": 2, "important": 3, "why": "", "step": ""}}))
+        w.view.keyboard.press("Control+Alt+Space")
+        settles("a judgment this host's hub reads places the laptop's item too", ["Upload the raw logs"],
+                lambda: w.view.evaluate("[...document.querySelectorAll('#queue-overlay.on .q-card h3')].map(h => h.textContent)"))
+
+
+@scenario
+def a_peers_session_closed(w: World) -> None:
+    """ctrl+alt+x in the laptop's unit."""
+    with laptop_relayed(w) as lap:
+        check("the laptop's session has its pane", True, lap.pane_open())
         w.view.keyboard.press("Control+Alt+x")
         w.view.keyboard.press("Control+Alt+x")
-        settles("ctrl+alt+x twice closes the laptop's session's pane, through the laptop's hub", False,
-                lambda: pane in subprocess.run([w.tmux_shim, "-S", w.tmux_socket, "list-panes", "-a", "-F", "#{pane_id}"],
-                                               env=w.env, capture_output=True, text=True).stdout.split())  # its server goes with its last pane
-    finally:
-        stop(laptop)
+        settles("ctrl+alt+x twice closes it, through the laptop's hub", False, lap.pane_open)
 
 
 TOLD = session_id(0x26)  # a session on the laptop, running, an agent's page new in its unit

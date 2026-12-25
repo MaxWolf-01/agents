@@ -1,6 +1,6 @@
 """What a retro's run decides, as functions from values to values: whether it is due, the period and
-terms it keeps, which stages run and what each may touch, what a stage's output lacks, what the run
-commits and files and when it refuses to. `retro_run.py` reads what they take and does what they say.
+terms it keeps, which stages run, where, and what each may touch, what a stage's output lacks, what the run
+commits and files and when it refuses to. `retro_run.py`, and `placed.py` for the stages on another host, read what they take and do what they say.
 
 A refusal is a SystemExit carrying its reason. A run's files are handed over as a `Read`.
 """
@@ -34,6 +34,8 @@ REPORT_PATH = f"{qualified.RETRO}/report.md"  # in the agent repo, which synthes
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
 TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for max's take-ups
 PROBE = HERE / "probe.py"
+GIVE_UP = 3600  # seconds without a free host, or without an answer from one, on a clock that stands still while this host sleeps
+CONNECTED = 60  # seconds past which a try had reached the host: one that cannot ends at ssh's connect timeout
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
 # path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;
 # `log -p` and `show` read the same history from the repo's objects alone.
@@ -97,11 +99,11 @@ class Terms:
     base: str | None
     """The report's object id at HEAD when the run began."""
 
-    def kept(self, code: Mapping[str, Path]) -> str:
+    def kept(self, code: Mapping[str, Path], repos: Sequence[Path]) -> str:
         """`run.json`'s text; `code` is the repos whose code the lens pass reads, by their names in
-        the run directory, which `probe.py` reads there."""
+        the run directory, which `probe.py` reads there, and `repos` every repo it reads the git of."""
         return json.dumps(dict(repo=str(self.repo), since=stamp(self.since), until=stamp(self.until), focus=self.focus,
-                               seed=[str(p) for p in self.seed], base=self.base,
+                               seed=[str(p) for p in self.seed], base=self.base, repos=[str(r) for r in repos],
                                code={name: str(path) for name, path in code.items()})) + "\n"
 
 
@@ -115,10 +117,11 @@ def period_start(kind: Kind, report: Path, last: datetime | None, until: datetim
 
 
 def resumed(run: Path, kept: str | None, repo: Path, report: Path, base: str | None, since: datetime | None,
-            focus: str, seed: list[Path]) -> Terms:
+            focus: str, seed: list[Path], elsewhere: bool = False) -> Terms:
     """The terms of the run in `run`, from `kept`, its `run.json`. Exits when the run was of another
     repo, or when `report` was committed to since the run began, `base` being its object id now: the
-    run's stages read the report as it was, and its commit would undo the change."""
+    run's stages read the report as it was, and its commit would undo the change. One whose stages are
+    `elsewhere`, on another host, is brought back all the same, and its commit is refused then."""
     if kept is None:
         raise SystemExit(f"{run} holds no run.json: no retro run finished collecting into it; start a new run")
     if since or focus or seed:
@@ -126,10 +129,15 @@ def resumed(run: Path, kept: str | None, repo: Path, report: Path, base: str | N
     state = json.loads(kept)
     if state.get("repo") != str(repo):
         raise SystemExit(f"{run} is a run of {state.get('repo', 'a repo its run.json does not name')}, not of {repo}; start a new run")
-    if base != state["base"]:
+    if base != state["base"] and not elsewhere:
         raise SystemExit(f"{report} was committed to since {run.name} began; start a new run, which reads it as it is")
     return Terms(repo, parse_time(state["since"]), parse_time(state["until"]), state["focus"],
-                 [Path(p) for p in state["seed"]], base)
+                 [Path(p) for p in state["seed"]], state["base"])
+
+
+def kept_repos(kept: str) -> list[Path]:
+    """The repos a run was collected for, from its `run.json`; none in one written before it held them."""
+    return [Path(p) for p in json.loads(kept).get("repos", [])]
 
 
 def dirname(until: datetime) -> str:
@@ -304,6 +312,84 @@ def prompt_values(kind: Kind, terms: Terms, run: Path, agent: Path, repos: list[
 def render(template: str, values: dict[str, str]) -> str:
     """A stage's prompt with each `{{name}}` replaced by its value; an unknown name is an error."""
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values[m.group(1)], template)
+
+
+# ── where the stages run ─────────────────────────────────────────────────────
+
+
+def picked_up(left: Path | None, host: str, resume: Path | None, since: datetime | None, focus: str, seed: Sequence[Path]) -> bool:
+    """Whether a run given --place goes on with `left`, the run whose stages an earlier one left on `host`, unasked.
+    Exits where it was asked for anything else, which would leave those stages there."""
+    if left and (since or focus or seed or (resume and resume != left)):
+        raise SystemExit(f"the stages of {left} are still on {host}: a run with --place and no --resume, "
+                         f"--since, --focus or --seed brings them back first")
+    return bool(left and not resume)
+
+
+def isolated_host(account: str, targets: str, status: int, listing: str) -> str:
+    """The host for a worker on `account` that keeps it from max's own files: the first such one of `listing`, what
+    `hosts place` printed, best first, as it exited `status`; empty where none is free now. Exits where none ever will be."""
+    # `hosts place` offers max's own user on this host for any account, so its answer never refuses one no worker has.
+    if account not in {target["account"] for target in json.loads(targets)}:
+        raise SystemExit(f"no worker host is on the account {account or 'an empty --place names'}")
+    if status not in (0, 3):
+        raise SystemExit(f"`hosts place {account}` names no host for the stages; it says why above")
+    return next((host for host, kept in (line.split("\t") for line in listing.splitlines()) if kept == "isolated"), "")
+
+
+def last_answer(answered: float, began: float, now: float) -> float | None:
+    """When a host last answered, after a try that `began` then and failed `now`; None once it has been silent for GIVE_UP.
+    A connection that held a while and then dropped was an answer."""
+    if now - began > CONNECTED:
+        return now
+    return None if now - answered > GIVE_UP else answered
+
+
+def given_up(host: str, tree: str, last_try: bool) -> str:
+    return (f"{host} has not answered for {GIVE_UP // 60} minutes, or its home is locked; "
+            + (f"the run is given up, and ~/{tree} stays there" if last_try else "the next run with --place looks for its stages there"))
+
+
+def stages_command(repo: Path, run: Path, model: str, effort: str) -> list[str]:
+    """What the other host runs, its script named by its path in mx."""
+    return ["skills/retro/retro_run.py", str(repo), "--resume", str(run), "--stages-only",
+            *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
+
+
+def outside(home: Path, paths: Iterable[Path]) -> str:
+    """Why `paths` cannot all go to another host, or nothing: its stages get a copy of this `home`, at the home's own path."""
+    return next((f"{p} is outside {home}, whose copy is all the stages get on another host" for p in paths if not p.is_relative_to(home)), "")
+
+
+@dataclass(frozen=True)
+class Ended:
+    """How a run's stages ended on another host."""
+    printed: str
+    status: str
+    """Their exit status; `full` where the host had no slot for them after all, `gone` where it no longer holds
+    their tree, and empty where they were cut off."""
+
+    @classmethod
+    def of(cls, answer: str) -> Ended:
+        """From what the wait there printed: what they printed, then their status on a line of its own."""
+        printed, _, status = answer.removesuffix("\n").rpartition("\n")
+        return cls(printed.strip(), status)
+
+    @property
+    def ran(self) -> bool:
+        """Whether the host holds something of theirs."""
+        return self.status not in ("gone", "full")
+
+    def logged(self, run: str) -> list[str]:
+        """The lines `run` logged there, less the one saying it was resumed."""
+        return [line for line in self.printed.splitlines() if line.split(" ")[1:2] == [run] and " resumed: " not in line]
+
+    def failed(self, host: str, lacking: Sequence[Stage]) -> str:
+        """Why the run cannot go on with the stages it is still `lacking`, or nothing: a full host is tried again."""
+        if not lacking or self.status == "full":
+            return ""
+        how = {"gone": "left nothing there", "": "were cut off"}.get(self.status, f"exited {self.status}")
+        return f"the stages on {host} {how}: {self.printed.rpartition(chr(10))[2] or 'they printed nothing'}"
 
 
 # ── the commit ───────────────────────────────────────────────────────────────
