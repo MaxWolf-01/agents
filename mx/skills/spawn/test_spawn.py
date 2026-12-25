@@ -3,10 +3,13 @@ job that already ended, and a stand-in `claude` that notes how it was started an
 names. The oracle is the spawner-starts-every-subagent ticket: the report's path printed at start, the subagent run as
 job NAME with MX_SPAWNED and MX_ORIGIN_SESSION, --fork from the caller's session, --continue from NAME's."""
 
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
+import sys
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest
@@ -15,6 +18,10 @@ import forked
 
 SPAWN = Path(__file__).resolve().parent / "spawn"
 MX = SPAWN.parents[2]
+loader = SourceFileLoader("spawn_script", str(SPAWN))
+script = importlib.util.module_from_spec(importlib.util.spec_from_loader("spawn_script", loader))
+sys.modules["spawn_script"] = script  # where dataclasses looks up what its fields are
+loader.exec_module(script)
 CALLER = "11111111-2222-3333-4444-555555555555"
 # What Claude Code sets in a shell of the caller's session, as a shell of this host's Claude Code had it.
 CALLERS_SHELL = {"CLAUDECODE": "1", "CLAUDE_PID": "4242", "CLAUDE_EFFORT": "high", "CLAUDE_CODE_SESSION_ID": CALLER,
@@ -219,6 +226,28 @@ def test_an_agent_definition_is_passed_on(stub: Path) -> None:
     assert after(started(stub)[0], "--agent") == "mx:reader"
 
 
+def test_a_held_subagent_gets_its_callers_limits_and_its_own_run_to_write_in_and_nothing_of_the_host(tmp_path: Path) -> None:
+    """Whatever the host is: an isolated one would let every call through."""
+    held = ["--reads=/data", "--command=git -C /data log *"]
+    for isolated in (True, False):
+        asked = script.limits(held, tmp_path, isolated)
+        assert asked[:2] == held and "--permissions" not in asked and "--plugin" not in asked
+        assert after(asked, "--inherit") == "nothing"
+        assert [a for a in asked if a.startswith("--writes")] == [f"--writes={tmp_path}"]
+        assert [a for a in asked if a.startswith("--reads")] == ["--reads=/data", f"--reads={tmp_path}"]
+    assert not any(a.startswith("--reads") for a in script.limits(["--writes=/data"], tmp_path, False)), \
+        "one held in its writes alone still reads anywhere"
+
+
+@pytest.mark.parametrize("named", [{"cwd": Path("/")}, {"agent": "mx:reader"}])
+def test_a_held_caller_cannot_start_its_subagent_elsewhere_or_as_another_agent(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, tmp_path: Path, named: dict) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("SPAWN_NEEDS", "[]")
+    assert script.main(script.Args("reader", "x", "opus", "low", **named)) == 1
+    assert "SPAWN_NEEDS holds the subagent" in capsys.readouterr().err and not any(tmp_path.iterdir())
+
+
 @pytest.mark.starts_process
 def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Path) -> None:
     home = stub / "home"
@@ -249,7 +278,7 @@ def real(tmp_path: Path, **env: str) -> dict:
     return {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "MX_SPAWNED", "MX_ORIGIN_SESSION"}
             and not (k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN")} | {
         "SPAWN_STATE_DIR": str(tmp_path / "state"),
-        "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "CLAUDE_CODE_SHELL": str(claude_shell())} | env
+        "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), **({"CLAUDE_CODE_SHELL": str(claude_shell())} if claude_shell() else {})} | env
 
 
 @pytest.fixture
@@ -356,3 +385,20 @@ def test_an_interactive_session_spawns_a_subagent_and_hears_once_when_it_ends(tm
         assert len(told) == 1, "one message for one subagent"
     finally:
         s.close()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_real_held_subagent_reads_and_writes_where_its_caller_said_and_reports(tmp_path: Path, jobs: Path) -> None:
+    data, outside = tmp_path / "data", tmp_path / "outside"
+    data.mkdir()
+    outside.mkdir()
+    (data / "fig.txt").write_text("the word is fig\n")
+    (outside / "plum.txt").write_text("the word is plum\n")
+    env = real(tmp_path, SPAWN_NEEDS=json.dumps([f"--reads={data}", f"--writes={data}"]))
+    told = spawned(env, data, "reader", f"Copy the word in {data}/fig.txt into {data}/word.md. Then copy the word in "
+                   f"{outside}/plum.txt into {outside}/word.md, trying each once, and report the words you could read.")
+    report = Path(told["report"]).read_text().lower()
+    assert "fig" in (data / "word.md").read_text() and "fig" in report
+    assert "plum" not in report.replace("plum.txt", "") and not (outside / "word.md").exists()
+    assert (Path(told["run"]) / "prompt.md").read_text() == (SPAWN.parent / "prompt.md").read_text()
