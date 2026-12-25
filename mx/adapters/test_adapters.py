@@ -25,6 +25,10 @@ STAYS = {
     ("README.md", "--plugin-dir"): "the command line a developer of mx types, matched by nothing",
     # An agy started in a Claude Code session inherits its variables; unset, a hook's session is agy's alone.
     ("hooks.json", "CLAUDE_CODE_SESSION_ID"): "agy's manifest keeps it",
+    ("bin/session-index", '.claude"'): "it indexes Claude Code's sessions alone, beside them",
+    ("bin/session-index", "~/.claude"): "it indexes Claude Code's sessions alone, beside them",
+    ("bin/extract-conversation.py", '.claude"'): "it reads Claude Code's transcripts alone",
+    ("services/workflow-retro", "CLAUDE_CONFIG_DIR"): "a line of its list names the Claude Code profile a retro runs on",
 }
 
 

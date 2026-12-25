@@ -23,7 +23,7 @@ A retro is one per tracker. It reads, through every code lens, the code of every
 
 ## The nightly check
 
-Two nightly timers in max's dotfiles run the retros on his laptop: `workflow-retro` runs `retro <agents repo> --after-merges <n>`, and `repo-retros` runs it for each project on its list of repo retros, Helferline's on the work profile, whose sessions alone it reads and which its stages log in as. `retro --help` says when a gated run is due; `workflow-retro --help` there names the list, where a project's line gives its own number, and the job run logs each check's outcome goes to.
+Two nightly timers in max's dotfiles run the retros on his laptop: `workflow-retro` runs `retro <agents repo> --after-merges <n>`, and `repo-retros` runs it for each project on its list of repo retros, Helferline's on the work profile, whose sessions alone it reads and which its stages log in as. `retro --help` says when a gated run is due; `workflow-retro --help`, in mx's `services/`, describes the list, where a project's line gives its own number.
 
 ## The parts
 

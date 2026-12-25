@@ -15,12 +15,12 @@ selected session in the night scheme, the one the README shows, to mx/assets/hub
 taken. Re-run it whenever the hub tab or the session page changes how it looks.
 
 Needs chromium and tmux on PATH and the network (the hub fetches its pane library from jsDelivr, the pages their
-fonts). The container hub lives in the dotfiles repo, with diffview beside it.
+fonts).
 
 Examples:
 
     docs/figures/hub-fixture/build.py
-    docs/figures/hub-fixture/build.py --hub ~/.dotfiles/bin/container-hub
+    docs/figures/hub-fixture/build.py --hub ../base/mx/bin/container-hub
 """
 
 import json
@@ -64,8 +64,8 @@ GIT = {"GIT_AUTHOR_NAME": "demo", "GIT_AUTHOR_EMAIL": "demo@example.com", "GIT_C
 
 @dataclass
 class Args:
-    hub: Path = Path(shutil.which("container-hub") or "container-hub")
-    """The container hub to run: its script in the dotfiles' bin/, with diffview beside it."""
+    hub: Path = MX / "bin/container-hub"
+    """The container hub to run, with diffview beside it."""
     keep: bool = False
     """Leave the temp directory and its hub log in place, and print where, to look at what the hub was given."""
 
@@ -249,6 +249,7 @@ def register(s: fixture.Session, code: Path, home: Path, now: float, last: float
     write(home / ".local" / "state" / "mx" / "status" / f"{s.id}.json", json.dumps({
         "harness": "claude", "session": s.id, "home": str(home / ".claude"), "account": "personal", "at": now, "model": "", "effort": "",
         "context": {"used": pct, "tokens": tokens},
+        "limits_at": now,
         "limits": [{"id": "seven_day", "window": "week", "seconds": 7 * 86400, "used": used, "resets_at": now + 3600 * hours, "models": ""}]}))
 
 
@@ -430,7 +431,7 @@ def shoot(port: int, selected: str, panes: int, front: str) -> list[Path]:
 def main(args: Args) -> None:
     hub_path = args.hub.expanduser().resolve()
     if not hub_path.is_file():
-        fail(f"no container hub at {args.hub}; pass --hub with the dotfiles' bin/container-hub")
+        fail(f"no container hub at {args.hub}")
     diffview = hub_path.parent / "diffview"
     if not diffview.is_file():
         fail(f"no diffview beside the hub, at {diffview}")

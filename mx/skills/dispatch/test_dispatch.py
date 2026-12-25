@@ -19,7 +19,7 @@ test_landing.py's; the checks that drive `dispatch` here hold that a command's p
 the tracker, mq, diffview and `dispatch-ctl` do what its steps ask of them.
 
 A second seam is `dispatch.act`, which performs one step. The placer and the slots are the worker
-hosts' own (`hosts place`, `host-slots`, in the dotfiles), each tested there; here they are
+hosts' own (`hosts place`, checked by tests/hosts/, and the dotfiles' `host-slots`); here they are
 stand-ins.
 """
 

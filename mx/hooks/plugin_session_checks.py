@@ -61,18 +61,16 @@ def claude_p(prompt: str, env: dict, cwd: Path,
 
 
 def settings_env() -> dict:
-    """The env of the user settings, with the shell they name taken from beside the `job` on PATH, and bash where
-    there is none: the settings name the shell by a path on max's machines."""
+    """The env of the user settings, with the shell they name where this host has it, and bash where it has none: the
+    settings name the shell by a path on max's machines."""
     env = json.loads((MX.parent / "claude" / "settings.json").read_text())["env"]
     return env | {"CLAUDE_CODE_SHELL": str(claude_shell() or "bash")}
 
 
 def claude_shell() -> Path | None:
-    """Claude Code's shell that moves a long Bash call to `job`, from the dotfiles bin/ the `job` on PATH is in, where
-    that bin/ has one: dotfiles and mx are released apart."""
-    job = shutil.which("job")
-    shell = job and Path(job).parent / "claude-shell" / "bash"
-    return shell if shell and shell.exists() else None
+    """Claude Code's shell that moves a long Bash call to `job`: the one $CLAUDE_CODE_SHELL names, else the dotfiles'."""
+    shell = Path(os.environ.get("CLAUDE_CODE_SHELL") or Path.home() / ".dotfiles/bin/claude-shell/bash")
+    return shell if shell.parent.name == "claude-shell" and shell.exists() else None
 
 
 def unspawned(env: dict) -> dict:

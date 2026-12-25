@@ -11,7 +11,7 @@ How long you expect it to take is the wrong test: this exists for the command yo
 
 ## Anything you will wait on: `job`
 
-`job --help` is the manual: run it before your first job. Where `job` is not found, install https://raw.githubusercontent.com/MaxWolf-01/dotfiles/master/bin/job into a directory on PATH, executable. Its messages go through mx's `session-message`, which has to be on PATH too.
+`job --help` is the manual: run it before your first job. Where `job` is not found, put the `bin/` of the installed mx plugin on PATH, or, on a host without mx, install https://raw.githubusercontent.com/MaxWolf-01/agents/master/mx/bin/job into a directory on PATH, executable. Its messages go through mx's `session-message`, so without mx a job sends none.
 
 In a main session a job you start messages you when it ends (`job --help`, Messages), and that message is the wait: a job, a shell call that came back as one or one you started with `job run`, needs no other. A session with nobody at it gets none, nor does one whose messages are typed into its terminal where that is no tmux pane, so they wait in the foreground with a `--deadline` inside any timeout the tool has, and again until the job has ended: a wait that ends leaves the job running.
 
