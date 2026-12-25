@@ -52,7 +52,7 @@ mkdir -p "$scratch/bin" "$scratch/run"
 ln -s "$(dirname "$job")/notify" "$scratch/bin/notify"
 export PATH="$scratch/bin:$PATH" XDG_RUNTIME_DIR="$scratch/run"
 # The session and the agent a job records are its caller's; this test names them where it needs them.
-unset CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_CONFIG_DIR ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA \
+unset MX_ORIGIN_SESSION MX_PI_PID MX_PI_MODE MX_PI_PANE PI_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_CONFIG_DIR ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA \
     CLAUDE_CODE_SESSION_ATTENDED MX_SPAWNED
 fake_notifications_start "$scratch"
 
@@ -965,6 +965,17 @@ check "and without a session, every session's" "jt-r-call jt-r-other jt-r-run jt
 check "and for a person one line each, the oldest first, named as --as says" \
     "jt-r-run  since $(sed -n 's/^started=//p' "$JOB_STATE_DIR/jt-r-run/meta")  bash -c sleep 6201 [redacted]|jt-r-spawned|$as_text" \
     "$("$job" running --session s-mine | sed -n '1p;3{s/  since [^ ]*  /|/;p}' | paste -sd'|')"
+check "job log names a call by its text, its secrets redacted" "jt-r-call running  nap [redacted]; wake up" "$("$job" log jt-r-call | head -n 1)"
+# older_job <name> <start>: jt-r-run as a job without origin, call and as in its meta left it, started then.
+older_job() {
+    mkdir -p "$scratch/older/$1"
+    sed "/^origin=/d;/^call=/d;/^as=/d;s/^started=.*/started=$2/" "$JOB_STATE_DIR/jt-r-run/meta" > "$scratch/older/$1/meta"
+}
+older_job jt-r-after-the-clock-change 2026-10-25T02:10:00+01:00
+older_job jt-r-before-it 2026-10-25T02:50:00+02:00
+check "a job an older job started is listed too, by when it started and not by what the clock read" \
+    'jt-r-before-it null null|jt-r-after-the-clock-change null null' \
+    "$(JOB_STATE_DIR=$scratch/older "$job" running --json | jq -r '.[] | "\(.job) \(.origin) \(.as)"' | paste -sd'|')"
 for name in jt-r-run jt-r-call jt-r-spawned jt-r-other; do "$job" stop "$name" >/dev/null; done
 kill -TERM "$window"
 wait "$window"
