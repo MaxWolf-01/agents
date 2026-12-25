@@ -28,6 +28,7 @@ STAYS = {
     # So does a pi, whose extension unsets them for its calls.
     ("adapters/pi/job.ts", "CLAUDE_CODE_SESSION_ID"): "pi's extension takes it out",
     ("adapters/pi/job.ts", "ANTIGRAVITY_CONVERSATION_ID"): "pi's extension takes it out",
+    ("adapters/pi/job.ts", "ANTIGRAVITY_SOURCE_METADATA"): "pi's extension takes it out",
     ("bin/session-index", '.claude"'): "it indexes Claude Code's sessions alone, beside them",
     ("bin/session-index", "~/.claude"): "it indexes Claude Code's sessions alone, beside them",
     ("bin/extract-conversation.py", '.claude"'): "it reads Claude Code's transcripts alone",
