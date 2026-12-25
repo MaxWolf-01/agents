@@ -50,7 +50,10 @@ def send(text: str, to: str, deadline: float) -> int:
 
 
 def stopped(signum: int, _) -> None:
-    """Exits by an exception, so that a wait undoes what it set up."""
+    """Exits by an exception, so that a wait undoes what it set up. tmux closing a session and a kill can both stop
+    this, and the second is not to cut that short."""
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(stop, signal.SIG_IGN)
     print("stopped before the session took it", file=sys.stderr)
     sys.exit(128 + signum)
 

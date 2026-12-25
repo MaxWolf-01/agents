@@ -3,6 +3,7 @@ its terminal and what ends each wait are stand-ins. Run: make test, or pytest on
 
 import math
 import os
+import runpy
 import signal
 from contextlib import nullcontext
 from pathlib import Path
@@ -89,3 +90,17 @@ def test_a_process_that_runs_on_is_no_session_that_closes(monkeypatch: pytest.Mo
     assert ends(2**22 + 1, by=0)  # past the highest pid Linux gives
     monkeypatch.setattr(typed_message, "CLOSING", 0)
     assert not ends(os.getpid(), by=math.inf)
+
+
+def test_a_second_stop_leaves_the_first_to_say_why(capsys: pytest.CaptureFixture) -> None:
+    """tmux hangs up a closing session's processes as `job` ends them."""
+    stopped = runpy.run_path(str(Path(__file__).with_name("session-message")))["stopped"]
+    before = {stop: signal.signal(stop, stopped) for stop in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        with pytest.raises(SystemExit) as first:
+            signal.raise_signal(signal.SIGHUP)
+        signal.raise_signal(signal.SIGTERM)
+    finally:
+        for stop, handler in before.items():
+            signal.signal(stop, handler)
+    assert (first.value.code, capsys.readouterr().err) == (128 + signal.SIGHUP, "stopped before the session took it\n")

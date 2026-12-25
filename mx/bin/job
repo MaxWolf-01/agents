@@ -425,7 +425,12 @@ started_by() {
 retire() {
     [ "$(job_state "$status" "$meta")" = running ] &&
         die "job '$name' is running (pid $(metaval pid "$meta"), since $(metaval started "$meta")); \`job wait $name\` for it, or \`job stop $name\`"
-    own_session && own_tmux kill-session -t "$session_id" 2>/dev/null
+    # The runner may have a message on its way, which it keeps with its run as it ends: the files move after that.
+    if own_session && own_tmux kill-session -t "$session_id" 2>/dev/null; then
+        local ends event detail
+        ends_in 5
+        until_event pid "$(metaval pid "$meta")" ends "$ends"
+    fi
     rm -f "$dir/env" "$dir/argv" "$dir/agent"
     rmdir "$dir/claim" 2>/dev/null
     # A run that never wrote meta (a failed start) left nothing to keep, and

@@ -27,7 +27,7 @@ class Model(BaseHTTPRequestHandler):
     """Runs COMMAND when the user says so, and answers anything else with a word
     (https://ai.google.dev/api/generate-content)."""
 
-    heard: list[str] = []  # what the user said last, at each call
+    heard: list[str] = []  # the conversation, as each call gives it
 
     def do_GET(self) -> None:
         self.answer("application/json", {})
@@ -35,7 +35,7 @@ class Model(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         last = (asked.get("contents") or [{"parts": []}])[-1]["parts"]
-        self.heard.append(json.dumps(last))
+        self.heard.append(json.dumps(asked.get("contents")))
         wants = "start the job" in json.dumps(last) and not any("functionResponse" in part for part in last)
         part = {"functionCall": {"name": "run_command", "args": {
             "CommandLine": COMMAND, "WaitMsBeforeAsync": 5000, "toolSummary": "Run it"}}} if wants else {"text": "noted"}
@@ -106,14 +106,17 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
 
 
 @pytest.mark.starts_process
-def test_a_session_closed_as_its_job_ends_hears_of_it_once_resumed(sessions: Sessions, own_home: Path) -> None:
+def test_a_session_closed_before_its_job_ends_hears_of_it_once_resumed(sessions: Sessions, own_home: Path) -> None:
     job = own_home / "jobs/resumed-check"
     sessions.start()
     sessions.until(lambda: sessions.terminal.holds_nothing(sessions.pane), "input box")
     assert sessions.terminal.paste(sessions.pane, "start the job") == ""
     sessions.until((job / "meta").exists, "job")
     session = next(line.removeprefix("session=") for line in (job / "meta").read_text().splitlines() if line.startswith("session="))
+    agy = sessions.tmux("display-message", "-p", "-t", sessions.pane, "#{pane_pid}")
     sessions.tmux("kill-pane", "-t", sessions.pane)
+    # As agy 1.6.2 has it, a message it accepts while it closes goes with it.
+    sessions.until(lambda: not Path("/proc", agy).exists(), "end of agy")
     (sessions.cwd / "go").touch()
     subprocess.run(["job", "wait", "resumed-check", "--deadline", "30"], check=True, capture_output=True)
     sessions.start("--conversation", session)
@@ -121,5 +124,5 @@ def test_a_session_closed_as_its_job_ends_hears_of_it_once_resumed(sessions: Ses
     runner = next(line.removeprefix("pid=") for line in (job / "meta").read_text().splitlines() if line.startswith("pid="))
     sessions.until(lambda: not Path("/proc", runner).exists(), "end of the job's runner")
     sessions.until(lambda: sessions.terminal.holds_nothing(sessions.pane), "input box")
-    assert sessions.terminal.screen(sessions.pane).count(NOTICE) == 1
+    assert max(said.count(NOTICE) for said in Model.heard) == 1
     assert not (job / "kept").exists()
