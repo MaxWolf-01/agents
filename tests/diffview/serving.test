@@ -39,7 +39,10 @@ for _ in $(seq 300); do curl -sf -o /dev/null "$hub/.health" && break; sleep 0.2
 
 . "$(dirname "${BASH_SOURCE[0]}")/../check.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/data.sh"
-with_hljs "$work"
+
+# this user's own highlight.js cache, so a diffview under $work fetches only what it lacks, and the next run finds it
+mkdir -p ~/.cache/diffview "$work/.cache"
+ln -s ~/.cache/diffview "$work/.cache/diffview"
 
 # a repo with three commits, so that HEAD~2..HEAD and HEAD~1..HEAD name different diffs
 repo="$work/repo"

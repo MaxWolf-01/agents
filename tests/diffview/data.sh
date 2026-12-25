@@ -1,11 +1,4 @@
-# What the diffview tests share, sourced by each: the highlight.js a scratch home finds, and the data a rendered page embeds.
-
-# This user's own highlight.js cache under the home given, so a diffview there fetches only what the user's has not yet,
-# and what it fetches stays for the next run.
-with_hljs() {
-    mkdir -p ~/.cache/diffview "$1/.cache"
-    ln -s ~/.cache/diffview "$1/.cache/diffview"
-}
+# Read a page diffview rendered: the data it embeds. Sourced by the diffview tests.
 
 # a Python expression over a page's data: data is all of it, f the file at path (None for an empty path),
 # baked(side) the sha256 of that image version as baked, "none" when the card has no such version,
