@@ -2,8 +2,7 @@
 
 The seam is `main`, with a stand-in for the browser, which hands it a page's words, and one for the reader, which
 hands it findings by entry; the page's words themselves are read in Chromium, a full-path check. The oracle is
-cold-read's --help: a word judged once, a finding named while the page still shows its word, the exit codes, and a mark
-that holds for the page as it stands.
+cold-read's --help: what is listed, the exit codes, and a mark that holds for the page as it stands.
 """
 
 import json
@@ -23,8 +22,7 @@ PAGE = "<!doctype html>\n<html><head><title>Banks</title></head><body><p>Two ban
 
 
 @pytest.fixture
-def page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+def page(tmp_path: Path) -> Path:
     path = tmp_path / "index.html"
     path.write_text(PAGE)
     return path
@@ -58,19 +56,22 @@ def struck(said: dict) -> list[str]:
     return [f["text"] for f in said["findings"]]
 
 
-def test_a_word_is_judged_once_and_a_finding_stands_while_the_page_shows_it(page: Path, capsys: pytest.CaptureFixture) -> None:
-    reader = Reader([strike(1), strike(3)], [strike(1, "a second thought"), strike(2)])
-    code, said = run(page, capsys, words("This page shows banks", "Two banks", "one at a time"), reader)
-    assert (code, struck(said)) == (1, ["This page shows banks", "one at a time"])
-    code, said = run(page, capsys, words("Two banks", "one at a time"), reader)
-    assert (code, struck(said)) == (1, ["one at a time"])
-    code, said = run(page, capsys, words("Two banks"), reader)
-    assert (code, struck(said), len(reader.prompts)) == (0, [], 1), "struck words cost no second read"
-    code, said = run(page, capsys, words("Two banks", "60 more"), reader)
-    assert (code, struck(said), len(reader.prompts)) == (1, ["60 more"], 2), "a judged word is not judged again"
+def test_a_finding_names_the_word_it_is_about_with_its_kind(page: Path, capsys: pytest.CaptureFixture) -> None:
+    code, said = run(page, capsys, words("Two banks", "one at a time"), Reader([strike(2, "the rows show it")]))
+    assert (code, said["findings"]) == (1, [{"verdict": "strike", "kind": "text", "text": "one at a time", "why": "the rows show it", "instead": ""}])
 
 
-def test_the_reader_gets_every_word_with_its_kind_and_count_and_the_pictures_in_order(page: Path) -> None:
+def test_an_edit_made_while_the_page_is_read_survives_and_the_page_counts_as_unread(page: Path, capsys: pytest.CaptureFixture) -> None:
+    def read(prompt: str, shots: Path) -> list[dict]:
+        page.write_text(PAGE.replace("Two", "Three"))
+        return []
+
+    code, said = run(page, capsys, words("Two banks"), read)
+    assert (code, said["unread"]) == (2, "the page changed while it was read")
+    assert page.read_text() == PAGE.replace("Two", "Three")
+
+
+def test_the_reader_gets_the_first_500_entries_with_their_kind_and_count_and_the_pictures_in_order(page: Path, capsys: pytest.CaptureFixture) -> None:
     reader = Reader([])
     shown = [{"kind": "checkbox", "text": ""}, *words("Seen", "Seen"), *words(*(f"row {n}" for n in range(600)))]
 
@@ -83,7 +84,8 @@ def test_the_reader_gets_every_word_with_its_kind_and_count_and_the_pictures_in_
     lines = reader.prompts[0].splitlines()
     assert [Path(line).name for line in lines[1:4]] == ["1.png", "2.png", "10.png"]
     assert "1. [checkbox] (no words)" in lines and "2. [text] Seen ×2" in lines
-    assert lines[-1] == "102 more entries further down are not listed."
+    assert lines[-1] == "102 more entries further down are not listed" and "row 498" not in reader.prompts[0]
+    assert "102 more entries further down are not listed" in capsys.readouterr().err, "the maker hears of it too"
 
 
 def test_a_finding_on_an_entry_that_is_not_there_is_none(page: Path, capsys: pytest.CaptureFixture) -> None:
@@ -130,7 +132,7 @@ def test_findings_are_printed_with_what_to_show_instead(page: Path, capsys: pyte
     assert "0 to strike, 1 to show" in err
 
 
-def test_the_reader_runs_on_the_strike_test_and_may_read_the_pictures_alone(tmp_path: Path) -> None:
+def test_the_reader_runs_on_the_strike_test_as_the_skill_words_it(tmp_path: Path) -> None:
     ran = {}
 
     def model(command: list[str], **how) -> SimpleNamespace:
@@ -140,7 +142,7 @@ def test_the_reader_runs_on_the_strike_test_and_may_read_the_pictures_alone(tmp_
     assert cold_read.reader("the words", tmp_path, model) == [strike(1)]
     given = dict(zip(ran["command"], ran["command"][1:]))
     assert "## The strike test" in given["--system-prompt"] and "## Produce and present" not in given["--system-prompt"]
-    assert (given["--reads"], given["--inherit"], ran["input"]) == (str(tmp_path), "nothing", "the words")
+    assert ran["input"] == "the words"
 
 
 @pytest.mark.parametrize("stdout, stderr, said", [("", "usage limit reached\n", "usage limit reached"), ('{"result": "no"}', "", '{"result": "no"}'), ("", "", "exit 1")])
@@ -151,8 +153,8 @@ def test_a_reader_that_gave_no_findings_leaves_the_page_unread_saying_why(stdout
 
 def test_a_usage_error_and_a_run_that_fails_exit_3_and_help_0(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     codes = []
-    for argv in (["cold-read"], ["cold-read", "--help"], ["cold-read", str(tmp_path / "missing.html")]):
-        monkeypatch.setattr("sys.argv", argv)
+    for args in ([], ["--help"], [str(tmp_path / "missing.html")]):
+        monkeypatch.setattr("sys.argv", ["cold-read", *args])
         with pytest.raises(SystemExit) as stop:
             cold_read.cli()
         codes.append(stop.value.code)

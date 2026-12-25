@@ -117,7 +117,7 @@ agy_reads = ("git grep *",)
 REVIEWERS = {"read": "R", "tests": "T"}
 
 # What a test file is called in the languages this workflow meets, what a
-# process document is, and what a glossary or an ADR is.
+# process document is, what a glossary or an ADR is, and what a page is.
 KINDS = {
     "test": r"(^|/)(tests?|spec)/|(^|/)(test_[^/]+|conftest)\.py$|_test\.(py|go|ts|js|rs)$|\.(test|spec)\.[jt]sx?$|_spec\.rb$|Test\.java$",
     "process": r"(^|/)(SKILL|AGENTS|CLAUDE)\.md$|(^|/)skills/|(^|/)\.?claude/(commands|agents|output-styles)/|prompt[^/]*\.md$",

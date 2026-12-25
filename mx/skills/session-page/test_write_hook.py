@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from cold_stamp import marked
+import blind_test
 import session_page
 import write_hook
 from stop_hook import END
@@ -204,17 +205,25 @@ def test_a_record_linking_a_file_that_does_not_exist_goes_back_until_the_link_fi
     assert run(wrote(record, writing, "Edit")) == ""
 
 
-@pytest.mark.parametrize("listed", ["## Links\n\n- [The page]({path}): it\n", "## Questions\n\n- [Q90] **Which one?**\n  - (a) One\n  - (b) Two\n  - [The page]({path}): both\n"],
-                         ids=["under Links", "under a question"])
-def test_a_record_putting_a_page_in_front_of_the_user_goes_back_until_the_page_was_read_cold(
-    listed: str, worked_example: Path, writing: Path, run: Callable[[dict], str],
+PUT = {
+    "under Links": "## Links\n\n- [The page]({path}): it\n",
+    "under a question": "## Questions\n\n- [Q90] **Which one?**\n  - (a) One\n  - (b) Two\n  - [The page]({path}): both\n",
+    "as a path in the Details": "## Details\n\nIt is `{path}`.\n\n",
+}
+
+
+@pytest.mark.parametrize("put", PUT.values(), ids=PUT)
+def test_a_record_linking_a_page_goes_back_until_the_page_was_read_cold(
+    put: str, worked_example: Path, writing: Path, run: Callable[[dict], str],
 ) -> None:
     """A page changed since its read counts as unread; one whose read failed says so itself and passes."""
     page = worked_example / "show" / "rule.html"
     page.parent.mkdir()
+    page.write_text("<p>The rule</p>")
     record = worked_example / "turns" / "04.md"
-    heading = listed.split("\n")[0] + "\n\n"
-    record.write_text(record.read_text().replace(heading, listed.format(path="show/rule.html"), 1))
+    text = record.read_text()
+    record.write_text(text.replace(put.split("\n")[0] + "\n\n", put.format(path="show/rule.html"), 1))
+    assert record.read_text() != text
     for unread in ("<p>The rule</p>", marked("<p>The rule</p>", "read").replace("rule", "rules")):
         page.write_text(unread)
         answer = run(wrote(record, writing))
@@ -224,15 +233,25 @@ def test_a_record_putting_a_page_in_front_of_the_user_goes_back_until_the_page_w
         assert run(wrote(record, writing, "Edit")) == ""
 
 
-def test_only_a_page_an_agent_wrote_for_the_user_needs_a_cold_read(tmp_path: Path) -> None:
-    """A diff's page and a file outside a show or prototype directory are a command's or nobody's."""
-    pages = {"show/x/index.html": "<p>", "prototypes/x/index.html": "<p>", "show/x/diff.html": '<head><meta name="diffview-code" content="ab">',
-             "show/x/figure.svg": "<svg/>", "board.html": "<p>"}
-    for path, text in pages.items():
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).write_text(text)
-    assert [path for path in pages if session_page.made_page(tmp_path / path)] == ["show/x/index.html", "prototypes/x/index.html"]
-    assert not session_page.made_page(tmp_path / "show/x/missing.html")
+NO_AGENTS_PAGE = {
+    "a diff's page": ("agent/show/x/diff.html", lambda: (Path(session_page.__file__).parents[2] / "bin" / "diffview.html").read_text()),
+    "a blind test": ("agent/show/x/blind-q7.html", lambda: blind_test.page(
+        {"question": "Q7", "title": "Style", "options": {"a": "one", "b": "two"}, "pairs": [{"a": "x", "b": "y"}]}, SESSION)),
+    "a page of a skill of mx's": ("mx/skills/show/examples/page.html", lambda: "<p>"),
+    "a figure": ("agent/show/x/figure.svg", lambda: "<svg/>"),
+}
+
+
+@pytest.mark.parametrize("path, text", NO_AGENTS_PAGE.values(), ids=NO_AGENTS_PAGE)
+def test_a_file_that_is_no_page_an_agent_wrote_for_the_user_needs_no_cold_read(
+    path: str, text: Callable[[], str], worked_example: Path, writing: Path, run: Callable[[dict], str],
+) -> None:
+    file = project_of(worked_example) / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text())
+    record = worked_example / "turns" / "04.md"
+    record.write_text(record.read_text().replace("## Links\n\n", f"## Links\n\n- [It]({path}): it\n", 1))
+    assert run(wrote(record, writing)) == ""
 
 
 SECRETS = {

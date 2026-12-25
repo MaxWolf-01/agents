@@ -900,22 +900,28 @@ def check_written(session: "Session", written: set[Path], turn: "Turn | None") -
         check_current_forms(turn.path)
         check_ticket_questions(session.root, turn)
         check_links(session.root, session.directory, turn)
-        check_secrets(session, turn)
-        check_cold_reads(session.root, session.directory, turn)
+        check_linked(session, turn)
 
 
-def check_secrets(session: "Session", turn: "Turn") -> None:
+def check_linked(session: "Session", turn: "Turn") -> None:
     """No link of the turn's record, or of its notes where `turn` is read from them, opens a file that holds a secret,
-    which the Stop hook keeps from the container hub."""
+    which the Stop hook keeps from the container hub, or a page an agent made that nobody read cold as it stands
+    (`cold-read`). A page whose read failed says so, and passes."""
     text = turn.path.read_text()
     front = FRONTMATTER.match(text)  # the user's own words, which the page links nothing in
     bare = [*(link.path for link in turn.links), *(q.blind for q in turn.questions if isinstance(q, Question) and q.blind)]
     with rendering(session):
         linked = linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in bare))
-    for file in filter(holds_secret, linked):
+    for file in linked:
+        if holds_secret(file):
+            why = (f"{file} holds a secret by its place, so the container hub is not given it and a link to it opens nothing there. "
+                   "Name it in plain text, with no link and no backticks")
+        elif made_page(file) and read_as(file.read_text(errors="replace")) is None:
+            why = f"nobody read {file} cold as it stands. Run `cold-read {file}` and act on each word it names"
+        else:
+            continue
         n = next((n for n, line in enumerate(text.split("\n"), start=1) if file.name in line), None)
-        raise RecordError(turn.path, n, f"{file} holds a secret by its place, so the container hub is not given it and a link to it "
-                                        "opens nothing there. Name it in plain text, with no link and no backticks")
+        raise RecordError(turn.path, n, why)
 
 
 def check_links(root: Path, directory: Path, turn: "Turn") -> None:
@@ -932,27 +938,18 @@ def check_links(root: Path, directory: Path, turn: "Turn") -> None:
                                         "or an absolute one")
 
 
-def check_cold_reads(root: Path, directory: Path, turn: "Turn") -> None:
-    """Every page an agent made that the turn puts in front of the user, under ## Links or a question, was read cold
-    as it stands (`cold-read`). Where the read failed the page says so, and passes."""
-    leaned = (link for q in turn.questions if isinstance(q, Question) for link in q.links)
-    for link in (*turn.links, *leaned):
-        file = local_file(file_part(link.path), root, directory)
-        if made_page(file) and read_as(file.read_text(errors="replace")) is None:
-            n = next((n for n, line in enumerate(turn.path.read_text().split("\n"), start=1) if link.path in line), None)
-            raise RecordError(turn.path, n, f"nobody read {file} cold as it stands. Run `cold-read {file}` and act on each word it names")
-
-
-MADE_IN = {ARTEFACTS, "prototypes"}  # the directories an agent's own pages go in
-TOOL_MADE = '<meta name="diffview-code"'  # in the head of a page `diffview` renders, whose words are the diff's
+# Where an agent's own pages go: its projects' agent repos, a session's `show/`, and the throwaways'.
+MADE_IN = re.compile(rf"/(agent/(show|prototypes)|({PAGES}|{SESSIONS.name})/[^/]+/{ARTEFACTS}|Downloads/show)/")
+TOOL_MADE = ('<meta name="diffview-code"', ", blind test</title>")  # in the head of a page `diffview` or `blind-test` renders
 
 
 def made_page(file: Path) -> bool:
     """Whether a file is a page an agent wrote for the user to read, rather than one a command of mx's rendered."""
-    if file.suffix != ".html" or not MADE_IN & set(file.parts) or not file.is_file():
+    if file.suffix != ".html" or not MADE_IN.search(str(file)):
         return False
     with file.open(errors="replace") as page:
-        return TOOL_MADE not in page.read(4096)
+        head = page.read(4096)
+    return not any(mark in head for mark in TOOL_MADE)
 
 
 def check_ticket_questions(root: Path, turn: "Turn") -> None:

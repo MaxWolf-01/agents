@@ -10,12 +10,9 @@ Renders PAGE at rest at 1400px, lists every word a reader sees there with the ki
 both, the render and the list, to the reader. Its test is the strike test of the skill this script belongs to
 (SKILL.md). The words are those on screen as the page opens: what a click or a hover brings up is not among them.
 
-A word is judged once: a later run reads only a page that shows words no earlier run on this machine judged, and
-otherwise answers from what those found, so a run after striking words costs no model call. What an earlier run found
-and the page still shows is named again.
-
-The run leaves one `<meta name="cold-read">` line in PAGE, which holds for the page's content as it stands: `read`, or
-`unread: <why>` where the page never came to rest or the reader gave no answer. Any later change to the page voids it.
+Each run reads the page anew. It leaves one `<meta name="cold-read">` line in PAGE, which holds for the page's content
+as it stands: `read`, or `unread: <why>` where the page did not render or the reader gave no answer. Any later change to
+the page voids it. A page that changed while it was read is left as it is.
 
 A finding is `strike`, a word whose loss costs the reader nothing, or `show`, a control or a label that leaves a
 stranger unable to say what it does.
@@ -38,7 +35,6 @@ Examples:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -49,12 +45,15 @@ import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import tyro
 
 import render_lint
 from cold_stamp import marked
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Playwright
 
 HERE = Path(__file__).resolve().parent
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
@@ -134,23 +133,32 @@ class Unread(Exception):
 
 def chromium(page: Path, shots: Path) -> list[dict]:  # pragma: no cover: drives Chromium, which test_cold_read.py's full-path checks run
     """Every word on the page at rest, in its order, and a picture of each screenful in `shots`."""
-    from playwright.sync_api import TimeoutError, sync_playwright
+    from playwright.sync_api import Error, sync_playwright
+
+    try:
+        with sync_playwright() as pw:
+            return rendered(pw, page, shots)
+    except Error as e:
+        raise Unread(f"the browser failed: {str(e).splitlines()[0][:200]}") from None
+
+
+def rendered(pw: Playwright, page: Path, shots: Path) -> list[dict]:  # pragma: no cover: as chromium
+    from playwright.sync_api import TimeoutError
 
     look = render_lint.Args(files=[page])
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=render_lint.browser_path(),
-                                     args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
-        tab = browser.new_page(viewport={"width": look.width, "height": 900})
-        tab.clock.install()
-        [(width, restless)] = render_lint.at_widths(tab, page, look, TimeoutError)
-        if restless:
-            raise Unread(f"the page was {restless}")
-        tall = tab.viewport_size["height"]
-        for n, top in enumerate(range(0, tall, SHOT)[:SHOTS]):
-            tab.screenshot(path=str(shots / f"{n + 1}.png"), full_page=True,
-                           clip={"x": 0, "y": top, "width": width, "height": min(SHOT, tall - top)})
-        words = tab.evaluate(WORDS)
-        browser.close()
+    browser = pw.chromium.launch(executable_path=render_lint.browser_path(),
+                                 args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
+    tab = browser.new_page(viewport={"width": look.width, "height": 900})
+    tab.clock.install()
+    [(width, restless)] = render_lint.at_widths(tab, page, look, TimeoutError)
+    if restless:
+        raise Unread(f"the page was {restless}")
+    tall = tab.viewport_size["height"]
+    for n, top in enumerate(range(0, tall, SHOT)[:SHOTS]):
+        tab.screenshot(path=str(shots / f"{n + 1}.png"), full_page=True,
+                       clip={"x": 0, "y": top, "width": width, "height": min(SHOT, tall - top)})
+    words = tab.evaluate(WORDS)
+    browser.close()
     return words
 
 
@@ -185,10 +193,12 @@ def main(args: Args, browse: Callable[[Path, Path], list[dict]] = chromium,
         try:
             words = counted(browse(args.page, shots))
             if not args.words:
-                findings = judged(args.page, words, lambda: read(asked(words, shots), shots))
+                findings = named(read(asked(words, shots), shots), words[:LISTED])
         except Unread as e:
             unread = str(e)
-    if not args.words:
+    if args.page.read_text() != html:
+        unread = "the page changed while it was read"
+    elif not args.words:
         args.page.write_text(marked(html, f"unread: {unread}" if unread else "read"))
     if args.json:
         print(json.dumps({"page": str(args.page), "unread": unread, "words": words, "findings": findings}, indent=1))
@@ -198,13 +208,24 @@ def main(args: Args, browse: Callable[[Path, Path], list[dict]] = chromium,
         for f in findings:
             print(f"{f['verdict']:6} {f['kind']} {f['text']!r}: {f['why']}{' Instead: ' + f['instead'] if f['instead'] else ''}")
         print(f"unread: {unread}" if unread else f"{len(words)} entries" if args.words else
-              f"{len(words)} entries, {tally(findings)}", file=sys.stderr)
+              ", ".join(filter(None, [f"{len(words)} entries", unlisted(words), tally(findings)])), file=sys.stderr)
     return 2 if unread else 1 if findings else 0
+
+
+def named(found: list[dict], listed: list[dict]) -> list[dict]:
+    """Each finding with the entry it names by number; one naming none is dropped."""
+    return [{"verdict": f["verdict"], "kind": listed[f["entry"] - 1]["kind"], "text": listed[f["entry"] - 1]["text"],
+             "why": f["why"], "instead": f["instead"]} for f in found if 1 <= f["entry"] <= len(listed)]
 
 
 def tally(findings: list[dict]) -> str:
     strikes = sum(f["verdict"] == "strike" for f in findings)
     return f"{strikes} to strike, {len(findings) - strikes} to show"
+
+
+def unlisted(words: list[dict]) -> str:
+    """Said of the entries past those a reader gets; empty where there are none."""
+    return f"{len(words) - LISTED} more entries further down are not listed" if len(words) > LISTED else ""
 
 
 def counted(words: list[dict]) -> list[dict]:
@@ -227,26 +248,7 @@ def asked(words: list[dict], shots: Path) -> str:
     """The reader's prompt: where the pictures are, and the words, numbered."""
     pictures = sorted(shots.glob("*.png"), key=lambda p: int(p.stem))
     lines = [f"{n}. [{w['kind']}] {w['text'] or '(no words)'}{times(w)}" for n, w in enumerate(words[:LISTED], 1)]
-    left = [f"{len(words) - LISTED} more entries further down are not listed."] if len(words) > LISTED else []
-    return "\n".join(["The page, top to bottom:", *map(str, pictures), "", "Its words:", *lines, *left])
-
-
-def judged(page: Path, words: list[dict], read: Callable[[], list[dict]]) -> list[dict]:
-    """What stands against the page's words: what earlier runs found, and what `read` finds in the words none of them
-    judged, where there are any."""
-    memory = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "mx" / "cold-reads"
-    kept = memory / f"{hashlib.sha256(str(page.resolve()).encode()).hexdigest()[:16]}.json"
-    before = json.loads(kept.read_text()) if kept.exists() else {"judged": [], "findings": []}
-    known = {tuple(k) for k in before["judged"]}
-    found = before["findings"]
-    if any(key(w) not in known for w in words):
-        for f in read():
-            if 1 <= f["entry"] <= len(words) and key(word := words[f["entry"] - 1]) not in known:
-                found.append({"verdict": f["verdict"], "kind": word["kind"], "text": word["text"], "why": f["why"], "instead": f["instead"]})
-        memory.mkdir(parents=True, exist_ok=True)
-        kept.write_text(json.dumps({"page": str(page.resolve()), "judged": sorted(known | {key(w) for w in words}), "findings": found}))
-    here = {key(w) for w in words}
-    return [f for f in found if key(f) in here]
+    return "\n".join(["The page, top to bottom:", *map(str, pictures), "", "Its words:", *lines, unlisted(words)])
 
 
 def cli() -> None:
@@ -262,5 +264,4 @@ def cli() -> None:
     sys.exit(code)
 
 
-if __name__ == "__main__":
-    cli()
+if __name__ == "__main__": cli()

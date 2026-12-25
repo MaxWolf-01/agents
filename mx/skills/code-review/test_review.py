@@ -114,11 +114,11 @@ def test_with_nothing_that_leaves_a_diff_the_review_asks_for_a_fixed_point() -> 
 CLASSED = {
     "test": ["test/lamp.sh", "tests/lamp.ts", "spec/lamp_helper.rb", "pkg/test_lamp.py", "pkg/conftest.py",
              "pkg/lamp_test.py", "lamp_test.go", "src/lamp_test.rs", "web/lamp_test.ts", "web/lamp_test.js",
-             "web/lamp.test.tsx", "web/lamp.spec.js", "lib/lamp_spec.rb", "src/LampTest.java"],
+             "web/lamp.test.tsx", "web/lamp.spec.tsx", "web/lamp.spec.js", "lib/lamp_spec.rb", "src/LampTest.java"],
     "process": ["SKILL.md", "sub/AGENTS.md", "CLAUDE.md", "mx/skills/lamp/run.sh", ".claude/commands/lamp.md",
                 "claude/agents/lamp.md", "claude/output-styles/lamp.md", "worker-prompt.md"],
     "format": ["GLOSSARY.md", "docs/GLOSSARY-MAP.md", "decisions/0001-lamp.md"],
-    "page": ["bin/lamp.html", "web/lamp.css", "web/Lamp.tsx", "web/Lamp.vue"],
+    "page": ["bin/lamp.html", "web/lamp.css", "web/Lamp.tsx", "web/Lamp.jsx", "web/Lamp.vue", "web/Lamp.svelte"],
 }
 HANDS = {"test": "TEST-SMELLS.md", "process": "writing-for-agents", "format": "GLOSSARY-FORMAT.md", "page": "show/SKILL.md"}
 # Files whose names come near those without being any.
@@ -197,6 +197,7 @@ def test_a_kind_of_file_hands_read_its_standards_after_the_baselines_and_beside_
     assert [f"{path.parent.name}/{path.name}" for path in given[:3]] == \
         ["code-review/SMELLS.md", "writing-for-humans/SKILL.md", "writing-for-humans/CATALOGUE.md"]
     assert own in given
+    assert any(source.match("show/house-style/SKILL.md") for source in given) == (kind == "page")
 
 
 @pytest.mark.parametrize(("kinds", "runs", "handed"), [

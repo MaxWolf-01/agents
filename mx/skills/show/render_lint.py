@@ -505,7 +505,8 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
     made: set[tuple] = set()
     for width, restless in at_widths(page, spec, args, slow, clock):
         if restless:
-            return [*found, unmeasurable(width, restless)]
+            found.append(unmeasurable(width, restless))
+            continue
         here = page.evaluate(MEASURE, args.pad)
         for f in [f for f in here if same(f) not in made]:
             f["width"] = width
