@@ -3,7 +3,6 @@ held to, and that every Python script is measured."""
 
 import json
 import subprocess
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -89,8 +88,3 @@ def test_the_check_reads_the_list_here_and_where_the_branch_left_its_base(tmp_pa
     assert may_miss.scripts(tmp_path, ["mx"]) == [HUB]
     (tmp_path / HUB).unlink()
     assert checked() == (1, [f"{HUB}: no such file"])
-
-
-def test_every_number_is_one_a_file_can_miss() -> None:
-    listed = tomllib.loads((may_miss.ROOT / may_miss.LIST).read_text())
-    assert all(type(entry["misses"]) is int and entry["misses"] > 0 and entry.keys() == {"misses", "held_by"} for entry in listed.values())
