@@ -7,7 +7,7 @@
 
 Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, says on stderr at once whether it is running or at which position it waits and behind what, says so again when its turn comes, and returns when the request has landed or been refused. A call that is killed gives up its place. `status` lists the queues without joining one.
 
-In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The check then runs in that worktree, on the exact tree the target would point at. A green check moves the target from that tip to the new commit. A check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs can use the queues of its repo: any mq call made there, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
+In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. Before a check, a setup command installs the project's environment in that worktree. The check then runs there, on the exact tree the target would point at. Every command mq runs gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs can use the queues of its repo: any mq call made there, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
 
 Every checkout that has the target out follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
 
@@ -23,13 +23,13 @@ Exit codes:
 - 1: refused for another reason, which stderr gives; the target is unchanged.
 - 2: usage error.
 - 3: conflict: the branch does not merge into the target's tip; the target is unchanged.
-- 4: red: the check failed, or was still running at --deadline; the target is unchanged, and the check's whole output stays in the file stderr names.
+- 4: red: the setup or the check failed, or was still running at --deadline; the target is unchanged, and that command's whole output stays in the file stderr names.
 
 JSON schema (merge and commit, --json), on stdout for every outcome but a usage error:
 
     {"outcome": "landed|conflict|red|refused", "target": "str", "commit": "the landed commit, or null",
      "reason": "str, for refused", "conflicts": ["path"], "tail": "the failed command's last lines",
-     "log": "the failed check's whole output, a path, or null", "followed": ["checkout"],
+     "log": "the failed setup's or check's whole output, a path, or null", "followed": ["checkout"],
      "left": [{"checkout": "path", "at": "the old tip its HEAD is detached at", "why": "str"}]}
 
 JSON schema (status --json), one entry per target with a request, each queue in the order queued:
@@ -37,7 +37,7 @@ JSON schema (status --json), one entry per target with a request, each queue in 
     [{"target": "str", "running": REQUEST, "waiting": [REQUEST]}]
 
     REQUEST = {"what": "the branch, or the build command", "queued": "ISO time", "started": "ISO time, or null while it waits",
-               "check": "the check running, or null before one runs", "log": "the running check's output, a path, or null"}
+               "check": "the setup or check running, or null before one runs", "log": "its output, a path, or null"}
 
 Examples:
 
@@ -57,7 +57,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -92,8 +92,11 @@ class Merge:
     check: str = ""
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
 
+    setup: str = ""
+    """Shell command that installs the project's environment in the scratch worktree, run before each check. Default: `make install` where the Makefile there has an install target, inside `nix develop -c` where a flake.nix sits beside it, else nothing."""
+
     deadline: int = 3600
-    """Seconds the check may run before it is stopped."""
+    """Seconds the setup and the check may each run before it is stopped."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -112,8 +115,11 @@ class Commit:
     check: str = ""
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
 
+    setup: str = ""
+    """Shell command that installs the project's environment in the scratch worktree, run before each check. Default: `make install` where the Makefile there has an install target, inside `nix develop -c` where a flake.nix sits beside it, else nothing."""
+
     deadline: int = 3600
-    """Seconds the build and the check may each run before it is stopped."""
+    """Seconds the build, the setup and the check may each run before it is stopped."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -150,12 +156,13 @@ def main(args: "Merge | Commit | Status") -> int:
     for ending in STOPS:
         if signal.getsignal(ending) != signal.SIG_IGN:
             signal.signal(ending, stop)
+    leave_mqs_own_environment(os.environ)
     try:
         if isinstance(args, Merge):
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
         else:
             what, candidate = args.build, building(args.build, args.into, args.deadline)
-        result = land(args.into, what, candidate, args.check, args.deadline)
+        result = land(args.into, what, candidate, args.check, args.setup, args.deadline)
     except Outcome as refusal:
         result = refusal
     report(result)
@@ -173,6 +180,14 @@ def stop(number: int, _: object) -> None:
     sys.exit(128 + number)
 
 
+def leave_mqs_own_environment(env: MutableMapping[str, str]) -> None:
+    """Takes out what `uv run` set to run mq: its virtualenv, that virtualenv's bin/ on PATH, and uv's own markers."""
+    venv = env.pop("VIRTUAL_ENV", None)
+    for set_by_uv in ("UV", "UV_RUN_RECURSION_DEPTH"):
+        env.pop(set_by_uv, None)
+    env["PATH"] = os.pathsep.join(entry for entry in env.get("PATH", "").split(os.pathsep) if entry != f"{venv}/bin")
+
+
 def report(result: Outcome) -> None:
     if result.outcome == "landed":
         say(f"landed on {result.target} as {result.commit}")
@@ -183,7 +198,7 @@ def report(result: Outcome) -> None:
     if result.tail:
         print(result.tail, file=sys.stderr)
     if result.log:
-        say(f"the check's whole output: {result.log}")
+        say(f"the failed command's whole output: {result.log}")
     for left in result.left:
         say(f"{left['checkout']} did not follow and its HEAD is detached at {left['at']}, the old tip: {left['why']}. "
             f"With that out of the way, `git checkout {result.target}` there catches it up.")
@@ -230,7 +245,7 @@ def building(command: str, target: str, deadline: int) -> Candidate:
     return build
 
 
-def land(target: str, what: str, candidate: Candidate, check: str, deadline: int) -> Outcome:
+def land(target: str, what: str, candidate: Candidate, check: str, setup: str, deadline: int) -> Outcome:
     ref = f"refs/heads/{target}"
     found = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     if found.returncode or git("rev-parse", "--verify", "-q", ref).returncode:
@@ -255,12 +270,15 @@ def land(target: str, what: str, candidate: Candidate, check: str, deadline: int
                 if not command:
                     say(f"{target} has no check (no --check, no Makefile check or test target), so this lands unchecked")
                 else:
-                    note(check=command, log=str(scratch / "check.log"))
-                    say(f"checking {new} with `{command}`, its output in {scratch / 'check.log'}")
-                    if failed := failure(command, tree, scratch / "check.log", deadline):
-                        kept = tempfile.mkstemp(prefix="mq-", suffix=".log")[1]
-                        shutil.move(scratch / "check.log", kept)
-                        raise Outcome("red", target, reason=f"on {what} on top of {target} at {tip}, `{command}` {failed}", tail=tail(Path(kept)), log=kept)
+                    for doing, step, log in (("setting up", setup or default_setup(tree), scratch / "setup.log"), ("checking", command, scratch / "check.log")):
+                        if not step:
+                            continue
+                        note(check=step, log=str(log))
+                        say(f"{doing} {new} with `{step}`, its output in {log}")
+                        if failed := failure(step, tree, log, deadline):
+                            kept = tempfile.mkstemp(prefix="mq-", suffix=".log")[1]
+                            shutil.move(log, kept)
+                            raise Outcome("red", target, reason=f"on {what} on top of {target} at {tip}, `{step}` {failed}", tail=tail(Path(kept)), log=kept)
                 try:
                     moved = move_branch.move(ref, tip, new, f"mq: {what}")
                 except move_branch.Refused as refusal:
@@ -380,9 +398,18 @@ def now() -> str:
 
 
 def default_check(tree: Path) -> str:
+    return next((f"make {target}" for target in ("check", "test") if target in make_targets(tree)), "")
+
+
+def default_setup(tree: Path) -> str:
+    if "install" not in make_targets(tree):
+        return ""
+    return "nix develop -c make install" if (tree / "flake.nix").exists() else "make install"
+
+
+def make_targets(tree: Path) -> set[str]:
     makefile = tree / "Makefile"
-    targets = {line.split(":")[0] for line in makefile.read_text().splitlines()} if makefile.exists() else set()
-    return next((f"make {target}" for target in ("check", "test") if target in targets), "")
+    return {line.split(":")[0] for line in makefile.read_text().splitlines()} if makefile.exists() else set()
 
 
 def inside(common: str) -> str:
