@@ -1018,7 +1018,8 @@ function hubStream(url) {
   streamsPort.postMessage({ follow: url });
   return stream;
 }
-const hostOf = (U) => (U?.includes("/") ? U.slice(0, U.indexOf("/")) : home);
+const peerOf = (U) => (U?.includes("/") ? U.slice(0, U.indexOf("/")) : null); // null for a unit of this hub's own host
+const hostOf = (U) => peerOf(U) ?? home;
 const keyOf = (U) => (U?.includes("/") ? U.slice(U.indexOf("/") + 1) : U);
 const keyIn = (host, key) => (host === home || key == null ? key : `${host}/${key}`);
 const base = (host) => (!host || host === home ? "" : `/h/${encodeURIComponent(host)}`);
@@ -1057,6 +1058,10 @@ const outgoing = (body) => ({ ...body, ...(body.unit !== undefined && { unit: ke
 // The hosts that do not answer, each with when it was last read (null where it never was), by the last reads, and
 // whether it is there but too slow to answer, which the relay tells from a host that is gone.
 const unanswered = () => (read.hosts ?? []).filter((h) => h.unreachable);
+// Those the tab says so of: a peer it has not read yet is on its way for PEER_WAIT, and only then counts as not answering.
+const PEER_WAIT = 1500;
+const late = new Set();
+const silentHosts = () => unanswered().filter((h) => peerReads.has(h.host) || late.has(h.host));
 const silent = (host, slow) => `${host} ${slow ? "answers too slowly" : "does not answer"}`;
 const notAnswering = (host, { at, slow }) => `${silent(host, slow)}${at ? `; as read at ${dayClock(at * 1000)}` : ""}`;
 
@@ -1108,12 +1113,19 @@ function local(change, what, body, then = null) {
   renumber(state);
   send(p);
 }
-// One after another: the hub takes each request on a thread of its own, so a close and the reopen right after it
-// sent at once could land the other way round, and the hub would keep the page closed.
-let sending = Promise.resolve();
+// One after another to each host: a hub takes each request on a thread of its own, so a close and the reopen right after
+// it sent at once could land the other way round, and the hub would keep the page closed.
+const turns = new Map(); // host -> the last request in turn there
+let sending = Promise.resolve(); // the last to every host
+function inTurn(host, act) {
+  const turn = (turns.get(host) ?? Promise.resolve()).then(act);
+  turns.set(host, turn);
+  sending = Promise.all(turns.values());
+  return turn;
+}
 function send(p) {
   p.unsent = false;
-  sending = sending.then(() => fetch(`${base(hostOf(p.body.unit))}/api/${p.what}`, { method: "POST",
+  inTurn(hostOf(p.body.unit), () => fetch(`${base(hostOf(p.body.unit))}/api/${p.what}`, { method: "POST",
     headers: { "Content-Type": "application/json", "X-Hub-Token": TOKEN }, body: JSON.stringify(outgoing(p.body)) })
     .then(async (r) => {
       if (!r.ok) note(`the hub refused ${p.what} (${r.status})`);
@@ -1126,55 +1138,85 @@ function send(p) {
     }));
 }
 
-// The index, then the details of the units laid out: read again for those `changed` names, and for those a change
-// made here waits on. True where the hub answered.
-async function refresh(changed = []) {
-  const started = performance.now(), since = tellings;
-  let r;
+// A host's index, then the details of its units laid out: those the tab holds none of, and read again those `changed`
+// names and those a change made here waits on. True where the hub answered. A host is read on its own, so what this one
+// answers waits on no other, and one read at a time: one asked for meanwhile starts once that is done, for all who asked.
+const readers = new Map(); // peer, null for this hub's own host -> { again: units to read again, last: its last read, next: the one that waits }
+function refresh(changed = [], host = home) {
+  const peer = host === home ? null : host;
+  if (!readers.has(peer)) readers.set(peer, { again: new Set(), last: Promise.resolve(), next: null });
+  const r = readers.get(peer);
+  for (const U of changed) r.again.add(U);
+  if (r.next) return r.next;
+  const start = () => { r.next = null; return readHost(peer, r); };
+  r.last = r.last.then(start, start);
+  return r.next = r.last.then((done) => done.newer ?? done);
+}
+const heldUnits = (host = home) => [...details.keys()].filter((U) => hostOf(U) === host);
+async function readHost(peer, r) {
+  const started = performance.now();
+  if (!(await (peer ? peerIndex(peer) : ownIndex()))) return false;
+  const answered = [...pending].filter((p) => p.answered !== null && p.answered < started && peerOf(p.body.unit) === peer);
+  for (const p of answered) r.again.add(p.body.unit);
+  merge();
+  if (peer) draw();
+  if (!(await hold(peer, r))) return { newer: r.next }; // for who asked; awaited here, it would wait on this read
+  for (const p of answered) pending.delete(p);
+  derive();
+  if (peer) settled.add(peer);
+  for (const k of Object.keys(localStorage)) {
+    const [, kind, U] = k.match(/^hub:(panes|draft):(.*)$/s) ?? [];
+    // a host that does not answer, or has not yet, keeps what was kept of its units
+    if (kind && !read.units.some((u) => u.unit === U) && !unanswered().some((h) => h.host === hostOf(U))) localStorage.removeItem(k);
+  }
+  if (peer) draw();
+  else {
+    if (ws) begin(); // the tab's first read found the hub restarting: it starts on the first that answers
+    // what a host that does not answer shows is this hub's to say, from what it keeps and copied of it
+    for (const { host } of unanswered()) if (peerReads.has(host)) refresh([], host);
+  }
+  return true;
+}
+const settled = new Set(); // the peers read whole once
+const merge = () => { read = merged(ownRead, peers.map((host) => [host, heldOf(host)])); derive(); };
+// What a peer's read brought, which nobody waits on.
+const draw = () => {
+  if (!ws) return;
+  begun ? apply() : begin();
+  loadShown(); // the pages held back while it did not answer
+};
+
+// This hub's own index learns the peers it relays, whose streams the tab then listens to.
+async function ownIndex() {
+  const since = tellings;
+  let own;
   try {
-    r = await fetch("/api/hub");
+    const r = await fetch("/api/hub");
     if (!r.ok) return note(`the hub could not read its units (${r.status})`), false;
+    own = await r.json();
   } catch {
     return false; // the hub is down: the status line says so, and the tab reads again once it is back
   }
-  ownRead = withTold(null, await r.json(), since);
-  read = merged(ownRead, await Promise.all(peersOf(ownRead).map(peerIndex)));
-  const answered = [...pending].filter((p) => p.answered !== null && p.answered < started);
-  derive();
-  await hold([...changed, ...answered.map((p) => p.body.unit)]);
-  for (const p of answered) pending.delete(p);
-  derive();
-  for (const k of Object.keys(localStorage)) {
-    const [, kind, U] = k.match(/^hub:(panes|draft):(.*)$/s) ?? [];
-    // a host that does not answer keeps what was kept of its units
-    if (kind && !read.units.some((u) => u.unit === U) && !unanswered().some((h) => h.host === hostOf(U))) localStorage.removeItem(k);
-  }
-  if (ws) begin(); // the tab's first read found the hub restarting: it starts on the first that answers
-  return true;
-}
-
-// This hub's own index learns the peers it relays, whose streams the tab then listens to.
-function peersOf(own) {
+  ownRead = withTold(null, own, since);
   home = own.host ?? "";
   peers = own.peers ?? [];
-  for (const host of peers) if (!peerStreams.has(host)) listenTo(host);
-  return peers;
+  for (const host of peers) if (!peerStreams.has(host)) {
+    listenTo(host);
+    refresh([], host);
+    setTimeout(() => { if (!peerReads.has(host)) { late.add(host); draw(); } }, PEER_WAIT);
+  }
+  return true;
 }
-// A peer's index as its relay answers it: live, or as last read and marked unreachable. One that has not answered within
-// PEER_WAIT, as a peer gone to sleep behind a forward that still holds does not, is the index the tab last had, so this
-// host's own rail is never held up by another's; the answer, when it comes, reads every host again where it says the
-// peer's reach changed.
-const PEER_WAIT = 1500;
+// A peer's index as its relay answers it: live, or as last read and marked unreachable.
 async function peerIndex(host) {
-  const held = () => [host, heldOf(host)], since = tellings;
-  const asking = fetch(`${base(host)}/api/hub`).then(async (r) => {
-    const got = await r.json(), was = peerReads.get(host);
+  const since = tellings;
+  try {
+    const r = await fetch(`${base(host)}/api/hub`), got = await r.json();
     peerReads.set(host, r.ok ? withTold(host, got, since) : { units: [], usage: [], unreachable: got.unreachable ?? { at: null, why: got.error } });
-    return !was || answers(was) !== answers(peerReads.get(host));
-  }, () => false); // this hub is down: the status line says so
-  const late = await Promise.race([asking.then(() => false), new Promise((done) => setTimeout(() => done(true), PEER_WAIT))]);
-  if (late) asking.then((changed) => changed && refresh().then(() => apply()));
-  return held();
+    return true;
+  } catch {
+    return false; // this hub is down: the status line says so
+  }
 }
 const answers = (index) => (!index.unreachable ? "yes" : index.unreachable.slow ? "slowly" : "no");
 const heldOf = (host) => peerReads.get(host) ?? { units: [], usage: [], unreachable: { at: null, why: "not read yet" } };
@@ -1198,8 +1240,7 @@ function layOver(stream, ev) {
     : { ...index, units: index.units.map((u) => (u.unit === key ? { ...u, ...visitedAt(u, ev.visited) } : u)) };
   if (stream === null) ownRead = changed;
   else peerReads.set(stream, changed);
-  read = merged(ownRead, peers.map((host) => [host, heldOf(host)]));
-  derive();
+  merge();
   render();
 }
 // A unit's row once visited at `at`, by the hub's rule (needs_you and rail_index in container-hub).
@@ -1236,17 +1277,31 @@ function merged(own, others) {
     hosts: [{ host: home, unreachable: null }, ...others.map(([host, index]) => ({ host, unreachable: index.unreachable ?? null }))] };
 }
 
-// The details of every unit laid out, read where the tab holds none yet or `again` names the unit; others are let go.
-async function hold(again = []) {
-  const wanted = new Set(laidOut().map((u) => u.unit));
-  for (const U of details.keys()) if (!wanted.has(U)) details.delete(U);
-  await Promise.all([...wanted].filter((U) => !details.has(U) || again.includes(U)).map(async (U) => {
+// The details of a host's units laid out, read where the tab holds none yet, where `again` names the unit, and where what
+// it holds was kept from before the host answered; others are let go. A peer's come one after another, the unit you are in
+// first, each drawn as it comes: a browser opens at most six connections to one HTTP/1.1 origin, and one request for each
+// unit to a peer that answers none would leave this host no connection. False where a newer read of the peer cut it short.
+async function hold(peer, { again } = { again: new Set() }) {
+  const mine = laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => (b === current) - (a === current));
+  for (const U of details.keys()) if (peerOf(U) === peer && !mine.includes(U)) details.delete(U);
+  const wanted = mine.filter((U) => !details.has(U) || again.has(U) || (details.get(U).unreachable && !unit(U).unreachable));
+  for (const U of again) if (!wanted.includes(U)) again.delete(U);
+  const fetched = async (U) => {
+    again.delete(U);
     try {
       const r = await fetch(`${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`);
       if (r.ok) details.set(U, hosted(hostOf(U), await r.json()));
       else details.delete(U); // gone since the index was read
     } catch {} // the hub is down: held as it was, and read again once it is back
-  }));
+  };
+  if (!peer) return await Promise.all(wanted.map(fetched)), true;
+  for (const U of wanted) {
+    if (readers.get(peer).next) return false;
+    await fetched(U);
+    derive();
+    draw();
+  }
+  return true;
 }
 
 // The state from the hub's last answers: a hidden account's units leave it, and with them its pages, its numbers
@@ -1496,6 +1551,7 @@ const panelsIn = (n) => (n.kind === "panel" ? [n] : n.children.flatMap(panelsIn)
 // hub's keys do not reach into it, and could not take the keyboard back out.
 const reachable = (n) => (n ? panelsIn(n).filter((p) => ws.view(p.selected)?.params.url.startsWith("/")) : []);
 // The unit you are in has nothing open beside its session page, so the workspace would show another unit's pages.
+const starting = () => !begun && !!peerOf(current); // the tab waits for the peer whose unit it starts in (begin)
 const bare = () => !!unit(current) && !nodeOf(ws.getDocument(), current);
 function frameCurrent() {
   const n = current && nodeOf(ws.getDocument(), current);
@@ -1621,6 +1677,7 @@ const visit = (key, at = now()) => unit(key)?.unreachable || unit(key)?.found ||
 
 function enter(U) {
   if (U === current) return;
+  if (!begun) begunElsewhere();
   restore(false); // whoever moves you frames where you go
   const board = boardOf();
   handed = null; // the board follows you to the unit's own tree
@@ -1634,7 +1691,7 @@ function enter(U) {
   loadShown();
   // the keyboard goes into the unit's pages once they are read, unless you moved it meanwhile: a late answer moves nothing
   const at = acted;
-  if (U && !details.has(U)) hold().then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
+  if (U && !details.has(U)) (peerOf(U) ? refresh([], hostOf(U)) : hold(null)).then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
   // an unnumbered unit leaves the layout with you, and an open board is the new unit's tree's
   if ((left && !unit(left)?.number) || (boardOpen && boardOf() !== board)) apply();
   render();
@@ -1838,15 +1895,15 @@ function route(href, U, win = window, el = null) {
   const target = toHost(host, href.startsWith(`${location.origin}/`) ? href.slice(location.origin.length) : href);
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
   // stays open. What it sends next waits while the hub asks another origin whether it may be framed.
-  sending = sending.then(() => fetch(`${base(host)}/api/open`, { method: "POST", headers: { "Content-Type": "application/json" },
+  inTurn(host, () => fetch(`${base(host)}/api/open`, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...(hostOf(U) === host && { unit: keyOf(U) }), target, by: "user", ...(phone() && { aside: true }) }) })
     // a link to the copy of another host's session page names that host's unit (`host`), as this tab keys it
     .then((r) => r.json()).then((r) => (r.host ? { ...r, unit: keyIn(r.host, r.unit) } : hosted(host, r))).then((r) => {
       if (r.board) return openBoard(r.board, U);
-      if (r.unit && r.unit !== U) return refresh().then(() => frameUnit(r.unit));
+      if (r.unit && r.unit !== U) return refresh([], hostOf(r.unit)).then(() => frameUnit(r.unit));
       if (r.copy) return copy(r.copy, win, el);
       if (r.error) return note(`not opened: ${r.error}`);
-      if (phone() && r.id) return refresh([r.unit]).then(() => {
+      if (phone() && r.id) return refresh([r.unit], hostOf(r.unit)).then(() => {
         const m = state.members.find((x) => x.group === r.unit && x.mid === r.id);
         openOnPhone(r.unit, m?.url ?? under(host, target), m ? shortTitle(m) : target);
       });
@@ -2322,7 +2379,9 @@ async function naturalSize(img, url) {
 function figure(element, view) {
   const pane = Object.assign(document.createElement("div"), { className: "pane" });
   const box = Object.assign(document.createElement("div"), { className: "figure" });
-  const img = Object.assign(document.createElement("img"), { src: view.params.url, alt: view.title, draggable: false });
+  const img = Object.assign(document.createElement("img"), { alt: view.title, draggable: false });
+  unloaded.set(img, view);
+  for (const end of ["load", "error"]) img.addEventListener(end, () => loaded(img));
   box.append(img);
   // An image of a host that does not answer has the relay's notice in its place, the same address loaded as a frame,
   // which is what the relay answers with its notice; until the image loads.
@@ -2334,8 +2393,9 @@ function figure(element, view) {
   pane.append(box);
   element.append(pane);
   figures.set(view.id, zoomable(box, img, view.params.url, (s) => view.setBadge(s ? `${Math.round(s * 100)}%` : null)));
+  loadShown();
   const offGuard = view.guardClose(() => { close(view.id); return false; });
-  return () => { offGuard(); figures.delete(view.id); pane.remove(); };
+  return () => { offGuard(); figures.delete(view.id); unloaded.delete(img); loaded(img); pane.remove(); };
 }
 
 // An image fitted to its box, zoomed with the wheel about the pointer, panned by dragging, and double-clicked to 100%
@@ -2452,31 +2512,38 @@ function unlook() {
 // until the frames on screen and the session page have loaded, then load one at a time as the browser idles, so an open
 // or a reload fetches first what it shows. A phone shows no desk, and opens a page in a frame of its own: its desk
 // frames load once the tab is wide enough to show them, rather than every unit's pages loading and polling out of sight.
-const unloaded = new Map(); // iframe -> its view
-const loading = new Set(); // the frames on their way, which the rest wait on
+const unloaded = new Map(); // iframe, or a figure's img -> its view
+const loading = new Map(); // those on their way, which the rest wait on -> their views
 let idling = false;
 const whenIdle = window.requestIdleCallback
   ? (f) => requestIdleCallback(f, { timeout: 1000 }) // a renderer kept busy may not idle for half a minute: a second at most
   : (f) => setTimeout(f); // Safari has none: the next task, then
-function loadFrame(iframe) {
-  const view = unloaded.get(iframe);
-  unloaded.delete(iframe);
-  loading.add(iframe);
-  iframe.src = view.params.url;
+function loadFrame(frame) {
+  const view = unloaded.get(frame);
+  unloaded.delete(frame);
+  loading.set(frame, view);
+  frame.src = view.params.url;
 }
+// A peer's come one at a time, and one out of sight only while it answers: a page it does not answer holds a connection
+// (hold) until the relay gives it up.
 function loadShown() {
   if (phone()) return;
-  for (const [iframe, view] of unloaded) if (!view.params.group || view.params.group === current) loadFrame(iframe);
-  if (loading.size || idling || !unloaded.size) return;
+  const peer = ([, view]) => peerOf(view.params.group), coming = (host) => [...loading].some((x) => peer(x) === host);
+  const may = (x) => !peer(x) || !coming(peer(x));
+  for (const x of unloaded) if ((!x[1].params.group || x[1].params.group === current) && may(x)) loadFrame(x[0]);
+  const next = () => (phone() || coming(null) ? null : [...unloaded].sort((a, b) => !!peer(a) - !!peer(b))
+    .find((x) => may(x) && !unit(x[1].params.group)?.unreachable));
+  if (idling || !next()) return;
   idling = true;
   whenIdle(() => {
     idling = false;
-    if (!loading.size && unloaded.size && !phone()) loadFrame(unloaded.keys().next().value);
+    const x = next();
+    if (x) { loadFrame(x[0]); loadShown(); }
   });
 }
 // A frame's load, or its leaving the tab before one.
-function loaded(iframe) {
-  if (loading.delete(iframe)) loadShown();
+function loaded(frame) {
+  if (loading.delete(frame)) loadShown();
 }
 const blank = (iframe) => { try { return iframe.contentDocument?.URL === "about:blank"; } catch { return false; } };
 
@@ -2591,11 +2658,12 @@ function render() {
   for (const U of sessionPages.keys()) { drawSentState(U); showRuns(U); sessionTools(U); }
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
-  document.body.classList.toggle("bare", bare() && !(boardOpen && boardOf())); // the board floats over all as it is
+  document.body.classList.toggle("bare", (bare() || starting()) && !(boardOpen && boardOf())); // the board floats over all as it is
   queued = queueItems();
   drawHome();
   drawQueue();
-  if (bare()) $("bare").textContent = `nothing of ${unit(current).title} is open beside its session page. Its lines there open a page, `
+  if (starting()) $("bare").textContent = `${hostOf(current)} has not answered yet; its session opens here once it does`;
+  else if (bare()) $("bare").textContent = `nothing of ${unit(current).title} is open beside its session page. Its lines there open a page, `
     + "ctrl+alt+shift+w the one minimized last.";
   drawPhone();
 }
@@ -2669,7 +2737,7 @@ function listUnits(unitRow) {
       const rows = [...rest.filter(mine).map(unitRow), ...under.filter(mine).map((x) => startRow(x.s))];
       return g ? section(`${railView.group}:${g}`, g, rows) : rows;
     }));
-  const down = unanswered().map((h) => [`down:${h.host}`, notAnswering(h.host, h.unreachable),
+  const down = silentHosts().map((h) => [`down:${h.host}`, notAnswering(h.host, h.unreachable),
     (u) => u.host === h.host && u.session && u.state !== "ended", true]);
   const lists = [...down, ["loose", "no session", (u) => !u.session], ["ended", "ended", (u) => u.state === "ended" && !u.dismissed],
     ["aside", "set aside", (u) => u.dismissed && (!u.unreachable || u.state === "ended")]];
@@ -2815,7 +2883,7 @@ addEventListener("pointerdown", () => { pinning = false; }, true);
 // The dot beside "hub", there while something is amiss: whether a peer answers too slowly, or else does not answer at all,
 // each named with why in its tip. This hub's own stream lost turns it the alarm's (#status).
 function drawConn() {
-  const peers = unanswered(), dot = document.querySelector("#rail .conn");
+  const peers = silentHosts(), dot = document.querySelector("#rail .conn");
   dot.dataset.peers = peers.some((h) => h.unreachable.slow) ? "slow" : peers.length ? "gone" : "";
   dot.title = peers.map(({ host, unreachable: { why, slow } }) =>
     (why?.startsWith(`${host} `) ? why : `${silent(host, slow)}${why ? `: ${why}` : ""}`)).join("\n");
@@ -3675,7 +3743,7 @@ function numbers(h) {
   const contexts = L.filter((u) => u.context).sort((a, b) => b.context.used_percentage - a.context.used_percentage);
   const tone = (pct) => (pct < 50 ? null : pct < 75 ? "ahead" : "over"); // as a session's meter on the rail has it
   const idle = L.filter((u) => u.state === "idle" && u.last).sort((a, b) => a.last - b.last).slice(0, 5);
-  const down = unanswered().map((x) => x.host);
+  const down = silentHosts().map((x) => x.host);
   const d = h("details", { className: "numbers", open: numbersOpen }, h("summary", { className: "q", textContent: "numbers" }),
     h("div", { className: "band" }, startsByAccount(h, units),
       fig("live sessions per model", or(models, "none reports its model", (r) => bars(r, r[0][1])))),
@@ -4003,10 +4071,10 @@ function readIndexes() {
       indexes.set(host, { unread: got.unread, sessions: got.sessions.map(([session, title, account, last]) => ({
         unit: keyIn(host, session), host, session, title: title || `session ${session.slice(0, 8)}`, short: session.slice(0, 8),
         account: got.accounts[account], last, state: "ended", number: null, unreachable: got.unreachable ?? null, indexed: true })) });
+      if (found()) render();
     } catch {} // the hub is down: what was read stays
   })).then(() => {
     indexing = null;
-    if (found()) render();
     const searching = () => document.activeElement === $("search");
     if (searching() && [...indexes.values()].some((i) => i.unread)) setTimeout(() => searching() && readIndexes(), 1000);
   });
@@ -4372,7 +4440,7 @@ function drawSession() {
     const view = { id: null, title: `session · ${u.title}`, element, params: { url: u.session_page.url, group: u.unit, kind: "session" },
       written: u.session_page.written, setBadge() {} };
     framed.set(iframe, view);
-    loading.add(iframe); // the desk's other units wait on it too
+    loading.set(iframe, view); // the desk's other units wait on it too
     iframe.addEventListener("load", () => { wire(iframe, view); loaded(iframe); });
     element.append(iframe);
     $("session-frames").append(element);
@@ -4437,12 +4505,17 @@ function keepDraft(box, wait = DRAFT_SAVE_MS) {
   clearTimeout(box.saveAfter);
   box.saveAfter = setTimeout(() => saveDraft(box), wait);
 }
+// To a peer in turn with what else goes there, over one connection (hold).
+const postDraft = (box, body) => {
+  const ask = () => post(hostOf(box.unit), "/api/draft", body);
+  return peerOf(box.unit) ? inTurn(hostOf(box.unit), ask) : ask();
+};
 // One write at a time, so the hub ends on the newest words; a box that changed meanwhile saves again.
 async function saveDraft(box) {
   if (box.saving) return void (box.saveAgain = true);
   box.saving = true;
   const draft = box.area.value;
-  const answer = await post(hostOf(box.unit), "/api/draft", { unit: box.unit, draft, by: TAB });
+  const answer = await postDraft(box, { unit: box.unit, draft, by: TAB });
   box.saving = false;
   if (answer.ok && box.area.value === draft) {
     box.unsaved = false;
@@ -4457,7 +4530,7 @@ async function saveDraft(box) {
 // the last one asked is the one shown.
 async function readDraft(box) {
   const asked = box.reads = (box.reads ?? 0) + 1;
-  const answer = await post(hostOf(box.unit), "/api/draft", { unit: box.unit });
+  const answer = await postDraft(box, { unit: box.unit });
   const draft = answer.draft ?? "";
   if (!answer.ok || asked !== box.reads || box.unsaved || box.area.value === draft) return;
   box.area.value = draft;
@@ -4646,11 +4719,11 @@ async function handOff(box, { path, at, behind, unheard }, offer) {
   // a step refused after the /clear started a new session: the old one is gone, and the new one is where to act
   if (!answer.ok && !answer.unit) {
     const refusal = refuse(box, `${offer === "hand-off" ? "not handed off" : "not asked"}: ${answer.error}`, null);
-    await refresh();
+    await refresh([], hostOf(box.unit));
     if (box.held === refusal) refusal.offer = offerShows(unit(box.unit));
     return;
   }
-  await refresh();
+  await refresh([], hostOf(box.unit));
   frameUnit(answer.unit);
   if (current !== answer.unit) return answer.ok ? tell(box, `handed off to session ${answer.unit.slice(0, 8)}`) : refuse(box, `not handed off: ${answer.error}`);
   focusBox();
@@ -5243,7 +5316,7 @@ async function resumeIn(box) {
     tell(box, answer.pane ? `started, unconfirmed: ${answer.error}` : `not resumed: ${answer.error}`, true);
     return !!answer.pane;
   }
-  await refresh([box.unit]);
+  await refresh([box.unit], hostOf(box.unit));
   const ran = answer.restored ?? {}, left = (answer.defaulted ?? []).map((k) => RAN_WITH[k]);
   const on = [ran.model && `on ${ran.model}`, ran.effort && `at ${ran.effort} effort`, ran.mode && `in ${ran.mode} mode`].filter(Boolean);
   tell(box, `resumed in tmux pane ${answer.pane}${on.length ? ` ${on.join(", ")}` : ""}`
@@ -5500,7 +5573,7 @@ async function moveProfile(box, p) {
   box.launch = null;
   box.held = 0;
   if (!answer.moved) return tell(box, `not moved: ${answer.error}`, true);
-  await refresh([box.unit]);
+  await refresh([box.unit], hostOf(box.unit));
   if (!answer.ok) return tell(box, `moved to profile ${p.name}, but ${answer.pane ? "started unconfirmed" : "not resumed"}: ${answer.error}`, true, 10000);
   tell(box, `moved to profile ${p.name}, resumed in tmux pane ${answer.pane}`, false, 8000);
 }
@@ -5524,7 +5597,7 @@ async function moveIn(box, to) {
   box.sending = false;
   box.held = 0;
   if (!answer.ok) return tell(box, `not moved: ${answer.error}`, true);
-  await refresh();
+  await Promise.all([refresh([], u.host), refresh([], to)]);
   if (!answer.taken?.length) return tell(box, `released to ${to}, which takes it over at its resume: ${answer.pulled}`, true, 10000);
   frameUnit(keyIn(to, u.session));
   note(`moved ${u.title} to ${to}; resume it there from its row`);
@@ -5542,7 +5615,7 @@ async function resumeOn(box, to) {
   box.launch = null;
   box.held = 0;
   if (!answer.ok) return tell(box, answer.pane ? `started on ${to}, unconfirmed: ${answer.error}` : `not resumed on ${to}: ${answer.error}`, true);
-  await refresh();
+  await Promise.all([refresh([], u.host), refresh([], to)]);
   frameUnit(keyIn(to, u.session));
   note(`resumed ${u.title} on ${to} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
 }
@@ -5570,7 +5643,7 @@ async function moveHost(from, to) {
   const answer = await post(to, "/api/receive", { host: from });
   hostMoving.sending = false;
   if (!answer.ok) return note(`nothing moved from ${from} to ${to}: ${answer.error}`);
-  await refresh();
+  await Promise.all([refresh([], from), refresh([], to)]);
   const refused = answer.refused.map((r) => `${r.title} (${r.error})`);
   note(`moved ${answer.taken.length} of ${from}'s sessions to ${to}`
     + (answer.released.length > answer.taken.length ? `; ${answer.released.length - answer.taken.length} more released, taken over at their resume: ${answer.pulled}` : "")
@@ -5582,7 +5655,7 @@ async function moveHost(from, to) {
 // offers is each answering host's hub's to say (/api/start), read at each opening.
 
 const starter = $("starter").querySelector(".card");
-const start = { offers: new Map(), projects: [], shown: [], hl: 0, taken: false, completing: null, typedDir: null,
+const start = { asked: new Map(), at: null, offers: new Map(), projects: [], shown: [], hl: 0, taken: false, completing: null, typedDir: null,
   project: null, host: "", profile: "", model: "", effort: "", mode: "", touched: new Set() };
 const offer = (host = start.host) => start.offers.get(host);
 const shownProfiles = (host = start.host) => offer(host)?.profiles ?? [];
@@ -5694,7 +5767,7 @@ const applyTokens = (tokens) => { for (const [k, v] of tokens) if (start[k] !== 
 // The projects: latest first, and as fzf ranks them once something is typed, one whose path is what was typed first.
 // A typed path no project is comes first where the host's hub says it is a directory, since typed whole it means
 // itself, and last otherwise, so a fragment of one (~/rep/dot-f) finds the projects. The highlighted one is the pick.
-function findProjects() {
+function findProjects(keep = null) { // `keep`, a path: the highlight stays on it
   const { tokens, query, last } = parseLine();
   start.completing = completions(last);
   if (!start.completing?.length) start.completing = null;
@@ -5704,7 +5777,8 @@ function findProjects() {
   const asTyped = /^[/~]/.test(typed) && !ranked.some(typedIs);
   const itself = { path: untilde(typed, start.host), shown: typed, typed: true, hosts: [start.host] };
   start.shown = !asTyped ? ranked : typed === start.typedDir ? [itself, ...ranked] : [...ranked, itself];
-  start.hl = Math.min(start.hl, Math.max(0, start.shown.length - 1));
+  const kept = start.shown.findIndex((p) => p.path === keep);
+  start.hl = kept >= 0 ? kept : Math.min(start.hl, Math.max(0, start.shown.length - 1));
   const hl = start.shown[start.hl];
   if (!start.taken && hl && start.project?.path !== hl.path) pickProject(hl);
   applyTokens(tokens);
@@ -5927,20 +6001,32 @@ async function openStarter(repo = null) {
   $("start-line").value = "";
   $("start-projects").replaceChildren(); // a start submitted before the offers are read again finds no project picked
   say("");
-  const hosts = answering();
-  const offers = await Promise.all(hosts.map((h) => hubFetch(`${base(h)}/api/start`).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
-  start.offers = new Map(hosts.map((h, i) => [h, offers[i]]).filter(([, o]) => o));
-  if (!start.offers.size) { start.shown = []; drawStarter(); return say("no host's hub answers; nothing can start", true); }
-  mergeProjects();
-  pickProject(null);
-  findProjects();
-  $("start-line").focus();
-  if (!repo) return;
-  // the hub names a repo by its main checkout's directory, `.dotfiles` read as `dotfiles` (Tracker.repo)
-  const checkout = start.projects.find((p) => p.agent && p.path.split("/").pop().replace(/^\./, "") === repo);
-  $("start-line").value = checkout?.shown ?? repo;
-  findProjects();
-  if (checkout) takeProject(0);
+  const hosts = answering(), at = start.at = acted, asked = start.asked = new Map(hosts.map((h) =>
+    [h, hubFetch(`${base(h)}/api/start`).then((r) => (r.ok ? r.json() : null)).catch(() => null)]));
+  start.offers = new Map();
+  // This host's offer opens the form; a peer's joins it as it comes, bringing its defaults only where you did nothing yet.
+  const offered = async (host) => {
+    const o = await asked.get(host);
+    if (!o || start.asked !== asked || !card.open) return;
+    const pick = start.shown[start.hl]?.path;
+    start.offers = new Map(hosts.flatMap((h) => (h === host ? [[h, o]] : start.offers.has(h) ? [[h, start.offers.get(h)]] : [])));
+    mergeProjects();
+    if (start.offers.size > 1 && (start.at !== at || acted !== at)) return findProjects(pick);
+    Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
+    pickProject(null);
+    findProjects();
+    $("start-line").focus();
+    if (!repo) return;
+    // the hub names a repo by its main checkout's directory, `.dotfiles` read as `dotfiles` (Tracker.repo)
+    const checkout = start.projects.find((p) => p.agent && p.path.split("/").pop().replace(/^\./, "") === repo);
+    $("start-line").value = checkout?.shown ?? repo;
+    findProjects();
+    if (checkout) takeProject(0);
+  };
+  const others = hosts.filter((h) => h !== home).map(offered);
+  await offered(home);
+  if (!start.offers.size) await Promise.all(others);
+  if (!start.offers.size && start.asked === asked) { start.shown = []; drawStarter(); say("no host's hub answers; nothing can start", true); }
 }
 
 // A submit hands the start to the rail at once: the form closes, cleared, and the start shows as a row where its session
@@ -5964,7 +6050,7 @@ async function startSession() {
     s.error = answer.unit ? answer.error : answer.pane ? `started, unconfirmed: ${answer.error}` : `not started: ${answer.error}`;
     starts.set(s.ask, s);
   }
-  await refresh();
+  await refresh([], s.host);
   // started under an account hidden from the rail, the session would never show there: you just picked that account
   const account = read.units.find((u) => u.unit === s.unit)?.account;
   if (hiddenAccounts.has(account)) toggleAccount(account);
@@ -5996,6 +6082,8 @@ async function startAgain(s) {
   const prompt = $("start-prompt").value.trim();
   if (!prompt || prompt === s.prompt.trim()) starts.delete(s.ask);
   if (!$("starter").open) await openStarter();
+  await start.asked.get(s.host);
+  start.at = null; // its picks are this start's, whatever offer comes later
   if (start.offers.has(s.host) && start.host !== s.host) setPick("host", s.host);
   $("start-line").value = s.shown;
   findProjects();
@@ -6318,6 +6406,7 @@ fitViewport();
 // ---- the workspace
 
 let begun = false; // see begin()
+let waitedAt = null; // what you had done (acted) when begin() first waited for a peer
 const answered = await refresh();
 ws = createWorkspace($("app"), {
   types,
@@ -6370,9 +6459,17 @@ ws.on("navigate", (framed) => {
   render();
 });
 // Where the tab starts, once the hub has answered a read: a tab reloaded while the hub restarts reads nothing at first,
-// and starts on the first read that answers (refresh), in the unit it was in.
+// and starts on the first read that answers (refresh), in the unit it was in. In a peer's, it starts once the peer has
+// answered for that unit, or in the unit you go to before that; the rail is there meanwhile.
 function begin() {
   if (begun) return;
+  const waits = peers.includes(peerOf(current)) && !settled.has(peerOf(current)) && !(unit(current) && details.has(current));
+  if (waits) {
+    if (phone()) screen = "rail";
+    waitedAt ??= acted;
+    return apply();
+  }
+  const waited = waitedAt !== null && waitedAt !== acted; // you did something meanwhile: the keyboard stays where you have it
   begun = true;
   if (current && !unit(current)) { // remembered from before the unit went away, or an address at none
     if (asked) {
@@ -6389,9 +6486,15 @@ function begin() {
   // Arriving at a unit enters it; a reload stays as it was.
   const start = current;
   if (asked) current = null;
-  if (start) frameUnit(start);
-  if (arrived && !phone()) ws.focus(arrived.id);
-  if (phone()) startPhone(arrived);
+  if (start && waited) { enter(start); frameCurrent(); }
+  else if (start) frameUnit(start);
+  if (arrived && !phone() && !waited) ws.focus(arrived.id);
+  if (phone()) waited ? drawPhone() : startPhone(arrived);
+}
+// You went to a unit, or home, before the tab could start in the peer's.
+function begunElsewhere() {
+  begun = true;
+  if (asked) history.replaceState(null, "", "/");
 }
 if (answered) begin();
 
@@ -6479,13 +6582,13 @@ events.onopen = () => {
   }
   if (!lost) {
     const read = JSON.stringify(state);
-    return refresh([...details.keys()]).then(() => JSON.stringify(state) !== read && apply());
+    return refresh(heldUnits()).then(() => JSON.stringify(state) !== read && apply());
   }
   lost = false;
   for (const p of pending) if (p.unsent) send(p);
   tellPages({ type: "again" });
-  underWayAgain();
-  refresh([...details.keys()]).then(() => apply()); // events sent while away are gone
+  underWayAgain(home); // a peer's stream says for itself when it is back
+  refresh(heldUnits()).then(() => apply()); // events sent while away are gone
   if (saidDown) note("hub back; caught up");
   saidDown = false;
 };
@@ -6508,7 +6611,7 @@ events.onerror = () => {
 };
 events.onmessage = (e) => heard(JSON.parse(e.data));
 // A peer's stream, through its relay, and its events as this tab keys them. The relay says when the peer answers again
-// and when it stops, and the tab reads every host again then; a stream that drops is opened again by the browser.
+// and when it stops, and the tab reads it again then; a stream that drops is opened again by the browser.
 // What shows a host's notice in place of its page loads again once the host answers: an image, and a frame showing the
 // relay's notice page.
 function showAgain(host) {
@@ -6539,20 +6642,21 @@ function listenTo(host) {
         tellPages({ type: "again" });
         underWayAgain(host);
       }
-      return refresh([...details.keys()].filter((U) => hostOf(U) === host)).then(() => apply());
+      return refresh(heldUnits(host), host);
     }
     heard({ ...ev, ...(ev.unit && { unit: keyIn(host, ev.unit) }), ...(ev.units && { units: ev.units.map((k) => keyIn(host, k)) }),
-      ...(ev.url && { url: under(host, ev.url) }) });
+      ...(ev.url && { url: under(host, ev.url) }) }, host);
   };
 }
-async function heard(ev) {
+async function heard(ev, host = home) {
   if (ev.type === "code") return newCode(ev);
   if (ev.type === "page") return tellPages(ev); // nothing of the hub's index changed
   if (ev.type === "under-way") return ev.by === TAB ? undefined : underWay(ev.unit, ev.kind);
   if (ev.type === "numbers") return layOver(null, ev);
   if (ev.type === "launch") return launchAt(ev);
   if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
-  await refresh(ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) ? [ev.unit] : []));
+  const inLayout = !!ws.view(vid(ev.unit, ev.id));
+  await refresh(ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) ? [ev.unit] : []), host);
   // a click answered already; a hidden account's agent puts nothing over the tab
   const hidden = (U) => hiddenAccounts.has(read.units.find((u) => u.unit === U)?.account);
   if (ev.type === "board") return ev.by === "user" || hidden(ev.unit) ? render() : openBoard(ev.url, ev.unit, false);
@@ -6561,7 +6665,6 @@ async function heard(ev) {
   if (!m) return apply();
   if (m.kind === "session") return render(); // its sidebar's, never the layout's; drawSession reloads it once rewritten
   const here = m.group === current;
-  const inLayout = !!ws.view(m.id);
   apply({ select: here || ev.by === "user" ? m.id : undefined });
   const v = ws.view(m.id);
   // an agent opening a page again has something new on it, whichever unit it is in. A page coming back from minimized
