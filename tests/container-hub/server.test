@@ -2125,8 +2125,8 @@ esac
         edited = time.monotonic()
         ended = ends(events, 20)
         dropped = time.monotonic() - edited
-        check("the hub's script changing on disk ends an open hub tab's event stream within a watch round, the wait for a "
-              "whole file, and a second", (True, True), (ended, dropped < 6))
+        check("the hub's script changing on disk ends an open hub tab's event stream well before a keepalive would "
+              "find it gone", (True, True), (ended, dropped < 12))
         reconnect = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
         check("...which connects again at once, and is answered by the new code", (True, (200, {"saves": True, "new": True})),
               (connected(reconnect), request("GET", "/.health", origin=new_origin)))

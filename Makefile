@@ -93,10 +93,11 @@ UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
 UV_COVERAGE = $(UV_RUN) --with pytest-cov
 RUFF = uvx --quiet ruff@0.17.0
 # worksteal: neighbouring checks take alike long, and the default scheduler hands a file's slow ones to one process.
-PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist worksteal
+DIST = worksteal
+PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist $(DIST)
 # The test files a run is held to, where the command line names some: test runs their fast checks, test-full-path their
 # full-path ones. Never read from the environment, so an exported TESTS cannot narrow a release.
-TESTS = mx/ tests/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
+TESTS = tests/ mx/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
 NAMED = $(if $(filter command line,$(origin TESTS)),$(strip $(TESTS)))
 
 EXTENSION := hypervisor/extension
@@ -173,12 +174,18 @@ coverage: packages
 # A named file's full-path checks may all be marked user_systemd, which leaves the first stage none.
 test-full-path: PYTEST_PASSING = $(if $(NAMED),--passing 5)
 test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
+# One check at a time to each process, in the order collected, which puts the longest, those under tests/, first: a check
+# of a minute handed out last would run alone.
+test-full-path: DIST = load --maxschedchunk 1
 test-full-path: packages $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
 	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/cli/.*\.ts$$'); \
-	s=0; { [ -z "$$py" ] || $(PYTEST_STAGE) -m 'full_path and not user_systemd' $$py; } || s=1; \
-	{ [ -z "$$py" ] || $(USER_SYSTEMD_STAGE) $$py; } || s=1; { [ -z "$$ts" ] || $(NODE_STAGE) $$ts; } || s=1; \
-	{ [ -z "$$bun" ] || $(BUN_STAGE) $$(printf './%s ' $$bun); } || s=1; exit $$s
+	s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
+	[ -z "$$py" ] || { $(USER_SYSTEMD_STAGE) $$py & beside="$$beside $$!"; }; \
+	[ -z "$$ts" ] || { $(NODE_STAGE) $$ts & beside="$$beside $$!"; }; \
+	[ -z "$$bun" ] || { $(BUN_STAGE) $$(printf './%s ' $$bun) & beside="$$beside $$!"; }; \
+	[ -z "$$py" ] || $(PYTEST_STAGE) -m 'full_path and not user_systemd' $$py || s=1; \
+	for stage in $$beside; do wait $$stage || s=1; done; exit $$s
 
 $(EXTENSION)/node_modules: $(EXTENSION)/package-lock.json
 	cd $(EXTENSION) && npm ci --no-audit --no-fund

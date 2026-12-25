@@ -92,10 +92,11 @@ def tagged(tag: str) -> list[int]:
 
 
 def pytest_under(root: int) -> int:
-    """The process running pytest itself, among root's descendants; uv's own command line names pytest too."""
+    """The process running pytest itself, among root's descendants, and not the stage of the checks that drive systemd
+    beside it; uv's own command line names pytest too."""
     for child in map(int, subprocess.run(["pgrep", "-P", str(root)], capture_output=True, text=True).stdout.split()):
         argv = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
-        if "python" in os.path.basename(argv[0].decode()) and os.path.basename(argv[1].decode()) == "pytest":
+        if "python" in os.path.basename(argv[0].decode()) and os.path.basename(argv[1].decode()) == "pytest" and b"user_systemd" not in argv:
             return child
         if found := pytest_under(child):
             return found
@@ -187,29 +188,38 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
     assert [path.name for path in called.iterdir()] == ["org.freedesktop.secrets"]
 
 
-def suite_run(tmp_path: Path, beside: str) -> list[str]:
-    """`make test` with its node stage running `beside` and its other stages passing at once."""
+# What names a check of every kind to `make test-full-path`, whose pytest stage starts none of them here.
+OF_EVERY_KIND = "TESTS=tools/none.py hypervisor/extension/none.test.ts mx/cli/none.test.ts"
+
+
+def suite_run(tmp_path: Path, beside: str, target: str = "test", named: str = "TESTS=") -> list[str]:
+    """The target with its node stage running `beside` and its other stages passing at once."""
     log, stage = tmp_path / "test.log", ROOT / "tools" / "run_stage"
-    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", "test", "TESTS=",
+    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", target, named,
             f"TEST_LOG={log}", f"STAGE=true {stage}", f"PYTEST_STAGE={stage} pytest {log} /^x/p echo passed",
             f"NODE_STAGE={stage} beside {log} /^x/p {beside}"]
 
 
+EACH_SUITE = pytest.mark.parametrize("suite", [("test", "TESTS="), ("test-full-path", OF_EVERY_KIND)], ids=lambda suite: suite[0])
+
+
 @pytest.mark.starts_process
-def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Path) -> None:
+@EACH_SUITE
+def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Path, suite: tuple[str, str]) -> None:
     (tmp_path / "fails").write_text("exit 4\n")
-    run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}"), cwd=ROOT, capture_output=True, text=True, timeout=60)
+    run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}", *suite), cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert run.returncode != 0
     assert "pytest: passed" in run.stdout and "ERROR beside - exited 4" in run.stdout
 
 
 @pytest.mark.starts_process
-def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awaited: Callable[..., None]) -> None:
+@EACH_SUITE
+def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awaited: Callable[..., None], suite: tuple[str, str]) -> None:
     """Ctrl-C reaches every process of the terminal's group but those a shell started in the background, which ignore it."""
     ready, tag = tmp_path / "ready", f"600.{random.randrange(10**9)}"
     os.mkfifo(ready)
     (tmp_path / "hangs").write_text(f"echo > {ready}\nexec sleep {tag}\n")
-    run = subprocess.Popen(suite_run(tmp_path, f"sh {tmp_path / 'hangs'}"), cwd=ROOT, start_new_session=True,
+    run = subprocess.Popen(suite_run(tmp_path, f"sh {tmp_path / 'hangs'}", *suite), cwd=ROOT, start_new_session=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         # The write end held here makes the fifo read as empty, not as closed, until the stage writes.
