@@ -1,3 +1,13 @@
+## 1.2.2
+
+- The retro tests no longer trip over a crash in tee
+  The stand-in for ssh in test_placed.py copies with python in place of uutils tee, which panics on a pipe read in parts.
+- What explains a page waits behind a key
+  A page of max's is laid out for the days it is used: its keys show at their controls on a held Ctrl, and `?`, with a button beside the day and night toggle, opens a short card on what the page is, its keys, and what lies behind it. The show skill says once what belongs on the page, on Ctrl and behind `?`, and that being done with an item puts it away and takes the next in hand. `house-style/keys.js` is the part a page takes whole: from one list it binds the keys, shows them and fills the card, and refuses the seven a browser keeps for itself on Ctrl. The demo page, the retro report's page and `docs/how-a-ui-behaves.html` wear it; on the retro page comment is `m`, the whole report `f`, day and night `i`.
+- A release's checks take under three minutes
+- A page is read cold before the user sees it
+  Agents that build HTML pages for the user have a command, `cold-read`, that gives the rendered page to a model that did not make it. That model names words the page could lose and controls that do not show what they do, on what a click opens too. The command marks the page as read, and any later edit voids the mark. A turn record that links an agent's page without a valid mark is sent back; a page whose read failed still passes. The show skill holds the rule once, as the strike test, and a code review that touches page files applies it with the house style.
+
 ## 1.2.1
 
 - The last slow checks off the network
