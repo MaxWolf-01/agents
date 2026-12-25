@@ -151,6 +151,8 @@ def test_a_failing_bun_stage_names_each_failure_with_its_reason(tmp_path: Path) 
     ]
 
 
+@pytest.mark.full_path
+@pytest.mark.starts_process
 def test_every_bun_test_file_of_a_run_is_held_to_the_makefiles_deadline(tmp_path: Path) -> None:
     for name in ("one", "two"):
         (tmp_path / f"{name}.test.ts").write_text('import { test } from "bun:test";\ntest("hangs", () => new Promise(() => {}));\n')

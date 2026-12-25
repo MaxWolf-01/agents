@@ -1,68 +1,70 @@
-"""What `make packages` asks the network for before a test run: what uv's cache lacks, and nothing else.
-The uv here is a stand-in that notes how it was called and has every package offline but the one `LACKED` names."""
+"""What `make packages` asks the network for before a test run: what uv's cache lacks, and nothing else."""
 
 import json
 import os
 import shutil
 import subprocess
-import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+import cache_packages
+
 ROOT = Path(__file__).resolve().parent.parent
 
-UV = """#!/bin/sh
-asked="$* $(cat)"
-[ "$UV_OFFLINE" = 1 ] || { echo "$asked" >> "$ONLINE"; [ -z "$DOWN" ] || { echo "no route to the index" >&2; exit 2; }; exit 0; }
-case "$asked" in *$LACKED*) exit 1;; esac
+SCRIPT = """#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [{0}]
+# ///
+print("{0}")
 """
+LAMP = "uv run --with lamp true"
 
 
 @pytest.fixture
-def cache_packages(tmp_path: Path):
-    """Runs it over one command, `uv run --with lamp true`, the cache lacking what `lacked` names; hands back the run and what was asked online."""
-    (tmp_path / "uv").write_text(UV)
-    (tmp_path / "uv").chmod(0o755)
+def packages(in_process: Callable, monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[subprocess.CompletedProcess, list[str]]]:
+    """Runs it over LAMP in a repo whose scripts name shade, bulb and bulb again, with a cache that lacks the package `lacked`.
+    Hands back the run and the first package named by each thing asked of the network."""
 
-    def run(lacked: str, down: str = "") -> tuple[subprocess.CompletedProcess, str]:
-        online = tmp_path / "online"
-        online.write_text("")
-        done = subprocess.run([sys.executable, ROOT / "tools/cache_packages.py", "uv run --with lamp true"], capture_output=True, text=True, timeout=60,
-                              env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "ONLINE": str(online), "LACKED": lacked, "DOWN": down})
-        return done, online.read_text()
+    def run(lacked: str = "", down: bool = False) -> tuple[subprocess.CompletedProcess, list[str]]:
+        asked = []
+
+        def uv(command: str, script: str, offline: bool) -> subprocess.CompletedProcess:
+            named = next(package for package in ("lamp", "shade", "bulb") if package in command + script)
+            if not offline:
+                asked.append(named)
+            failed = named == lacked if offline else down
+            return subprocess.CompletedProcess(command, int(failed), "", "no route to the index" if failed else "")
+
+        monkeypatch.setattr(cache_packages, "uv", uv)
+        monkeypatch.setattr(cache_packages, "scripts", lambda: [SCRIPT.format(name) for name in ("shade", "bulb", "bulb")])
+        return in_process(cache_packages.main, LAMP), asked
 
     return run
 
 
-def test_a_cache_that_holds_everything_asks_the_network_nothing(cache_packages) -> None:
-    done, online = cache_packages("nothing-lacked")
-    assert (done.returncode, online) == (0, ""), done.stderr
+def test_a_cache_that_holds_everything_asks_the_network_nothing(packages) -> None:
+    done, asked = packages()
+    assert (done.returncode, done.stderr, asked) == (0, "", [])
 
 
-def test_only_what_the_cache_lacks_is_asked_for(cache_packages) -> None:
-    """A command's packages, and a script's: playwright is what the scripts that render ask for."""
-    assert cache_packages("lamp")[1].split() == "run --with lamp true".split()
-    done, online = cache_packages("playwright")
-    assert done.returncode == 0, done.stderr
-    named = subprocess.run(["git", "grep", "-h", "^# dependencies = .*playwright", "--", ":!:**/test_*"], cwd=ROOT, capture_output=True, text=True,
-                           check=True).stdout.splitlines()
-    assert set(named) <= set(online.splitlines()), "every set of packages that names it"
-    assert online.count("playwright") == online.count("# /// script"), "and no other"
+@pytest.mark.parametrize("lacked", ["lamp", "shade", "bulb"])
+def test_only_what_the_cache_lacks_is_asked_for_and_once(packages, lacked: str) -> None:
+    done, asked = packages(lacked)
+    assert (done.returncode, asked) == (0, [lacked]), done.stderr
 
 
-def test_a_network_that_does_not_give_what_the_cache_lacks_fails_naming_it(cache_packages) -> None:
-    done, _ = cache_packages("lamp", down="1")
-    assert done.returncode == 1
-    assert "uv run --with lamp true" in done.stderr and "no route to the index" in done.stderr
+@pytest.mark.parametrize(("lacked", "stops"), [("lamp", True), ("bulb", False)])
+def test_a_network_that_does_not_give_what_the_cache_lacks_is_told_and_stops_the_run_for_a_command_alone(packages, lacked: str, stops: bool) -> None:
+    done, _ = packages(lacked, down=True)
+    assert bool(done.returncode) == stops
+    assert lacked in done.stderr and "no route to the index" in done.stderr
 
 
-def test_a_script_whose_packages_cannot_be_had_is_named_and_stops_no_run(cache_packages) -> None:
-    done, _ = cache_packages("playwright", down="1")
-    assert done.returncode == 0
-    assert "playwright" in done.stderr and "no route to the index" in done.stderr
-
-
+@pytest.mark.full_path
+@pytest.mark.starts_process
 def test_a_make_target_fetches_first_and_runs_offline_on_the_cache_it_filled(tmp_path: Path) -> None:
     """The uv here notes UV_OFFLINE as it was called with, and is the real one otherwise."""
     (tmp_path / "test_handed.py").write_text(f"import json, os\n\ndef test_handed(): json.dump(dict(os.environ), open({str(tmp_path / 'handed')!r}, 'w'))\n")
@@ -79,6 +81,7 @@ def test_a_make_target_fetches_first_and_runs_offline_on_the_cache_it_filled(tmp
     calls = [call.split(" ", 1) for call in (tmp_path / "calls").read_text().splitlines()]
     fetched = [n for n, (_, asked) in enumerate(calls) if "cache_packages.py" in asked]
     assert [calls[n][0] for n in fetched] == ["unset"], "it may go online"
+    assert ["1", "run --quiet -"] in calls, "the repo's scripts are looked at too"
     assert {offline for offline, _ in calls[fetched[0] + 1:]} == {"1"}, calls
     handed = json.loads((tmp_path / "handed").read_text())
     assert {"UV_OFFLINE": "1", **kept}.items() <= handed.items()
