@@ -164,6 +164,7 @@ def test_a_run_is_given_no_user_bus_and_signs_no_commit(tmp_path: Path) -> None:
     assert seen.read_text() == "unix:path=/dev/null [] signs=false"
 
 
+@pytest.mark.starts_process
 @pytest.mark.skipif(not all(map(shutil.which, ("dbus-daemon", "dbus-send", "xdg-dbus-proxy"))), reason="no dbus-daemon, dbus-send or xdg-dbus-proxy on PATH")
 def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(tmp_path: Path) -> None:
     """The user's bus is a dbus-daemon of the test's own, which starts a stand-in for whichever service is called."""
