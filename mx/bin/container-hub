@@ -460,8 +460,8 @@ page_reader, handoff_hooks = load_skills() if sys.argv[1:2] != ["open"] else (No
 
 def skill_code() -> tuple[Path, ...]:
     """The skills' files this process has loaded: most of a skill's directory is no part of the hub."""
-    loaded = {Path(m.__file__) for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
-    return tuple(sorted(p for p in loaded if p.is_relative_to(SKILLS)))
+    loaded = {m.__file__ for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
+    return tuple(sorted(Path(p) for p in loaded if p.startswith(f"{SKILLS}{os.sep}")))
 
 
 SKILL_CODE = skill_code()
@@ -840,11 +840,15 @@ def tracker_at(agent: Path | None, wait: bool = False) -> Tracker | None:
     return BEHIND.get(("tracker", agent), stamp, lambda: read_tracker(agent), wait=wait)
 
 
-def read_tracker(agent: Path) -> Tracker:
+def tracker_data(agent: Path) -> dict:
     run = subprocess.run([TRACKER, "data"], cwd=agent.parent, capture_output=True, text=True, check=False, timeout=ASK_WAIT)
     if run.returncode != 0:
         raise RuntimeError(f"tracker data in {agent.parent} failed: {run.stderr.strip()[:300]}")
-    data = json.loads(run.stdout)
+    return json.loads(run.stdout)
+
+
+def read_tracker(agent: Path) -> Tracker:
+    data = tracker_data(agent)
     root = Path(data["root"]).resolve()
     tickets = {t["slug"]: {"status": t["status"], "parent": t.get("parent"), "title": t.get("title") or t["slug"],
                            "diff": t.get("diff") or []} for t in data["tickets"]}
@@ -4887,17 +4891,21 @@ def render_diff(tracker_root: Path, ticket: str) -> tuple[Path | None, int, str]
     if out.exists():
         return out, 200, ""
     out.parent.mkdir(parents=True, exist_ok=True)
-    command = [str(HERE / "diffview"), *specs, "-o", str(out), "--no-auto-summary", "--title", f"{ticket} · diff"]
-    try:
-        run = subprocess.run(command, cwd=code, capture_output=True, text=True, check=False, timeout=300)
-    except subprocess.TimeoutExpired:
-        why = f"diffview {' '.join(specs)} took over 300 s"
-    else:
-        if out.exists():
-            return out, 200, ""
-        why = f"diffview {' '.join(specs)} failed: {run.stderr.strip()[-500:]}"
+    said = run_diffview([*specs, "-o", str(out), "--no-auto-summary", "--title", f"{ticket} · diff"], code)
+    if out.exists():
+        return out, 200, ""
+    why = f"diffview {' '.join(specs)} {said}"
     print(f"rendering {ticket}'s diff: {why}", file=sys.stderr, flush=True)
     return None, 502, why
+
+
+def run_diffview(args: list[str], cwd: Path) -> str:
+    """How the run went, for a caller that finds no page written."""
+    try:
+        run = subprocess.run([str(HERE / "diffview"), *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=300)
+    except subprocess.TimeoutExpired:
+        return "took over 300 s"
+    return f"failed: {run.stderr.strip()[-500:]}"
 
 
 def trellis(name: str) -> Path | None:
