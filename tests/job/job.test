@@ -46,10 +46,10 @@ trap cleanup EXIT
 . "$(dirname "${BASH_SOURCE[0]}")/../fake-notifications.sh"
 
 needs tmux jq
-# A --tty job notifies through the repo's own notify, on a stand-in for the desktop's notification service. Only
-# notify joins PATH: the rest of bin/ would change what the other cases run, nosleep for one.
+# A job notifies and messages through the repo's own notify and session-message, on a stand-in for the desktop's
+# notification service. Only these two join PATH: the rest of bin/ would change what the other cases run, nosleep for one.
 mkdir -p "$scratch/bin" "$scratch/run"
-ln -s "$(dirname "$job")/notify" "$scratch/bin/notify"
+ln -s "$(dirname "$job")"/{notify,session-message} "$scratch/bin/"
 export PATH="$scratch/bin:$PATH" XDG_RUNTIME_DIR="$scratch/run"
 # The session and the agent a job records are its caller's; this test names them where it needs them.
 unset MX_ORIGIN_SESSION MX_PI_PID MX_PI_MODE MX_PI_PANE PI_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_CONFIG_DIR ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA \
@@ -732,10 +732,6 @@ kill "$(cat "$scratch/heard.pid")"  # the answer still to come
 
 # --- into the pane of a Claude Code session
 
-if ! command -v session-message >/dev/null; then
-    skipped "a job's messages in its agent's pane" "session-message is not on PATH"
-    finish
-fi
 
 # A stand-in for the agent: an interactive Claude Code session's input box in a
 # tmux pane, and its entry in the session registry under a home of the test's.
