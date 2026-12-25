@@ -4,7 +4,7 @@
 # What an orchestrator relies on: a host whose /home is locked shows as locked, with the command that unlocks it,
 # rather than as an idle host ready for work; the record printed for a host it cannot read is that host's own,
 # whose "After a reboot" names the right unlock; and `hosts place` waits on a host that is locked. Where the placer
-# puts a spawn, given readings, is tests/hosts/placement.test. What a front-end and `clawd push` rely on: --json
+# puts a spawn, given readings, is tests/hosts/test_placement.py. What a front-end and `clawd push` rely on: --json
 # gives the readings as fields, --watch --json one line of them per round, and `targets` each worker user, with its
 # account under --json.
 

@@ -1,5 +1,7 @@
 [run]
-source = mx
+source =
+    mx
+    bin
 patch =
     subprocess
     # mx/adapters/unattended.py ends by becoming the program it starts, and a measurement is otherwise lost there.
@@ -20,9 +22,17 @@ omit =
     */*_checks.py
     # The board's browser probes: test code of test_board_layout.py's full-path checks, run by Playwright.
     mx/skills/tracker/board_probe_*.py
-    # Commands whose checks are the .test files under tests/, which this measurement does not run.
-    mx/bin/*
-    mx/services/*
+    # Commands whose decisions no call tests: their checks are the .test files under tests/, which this measurement does not run.
+    mx/bin/container-hub
+    mx/bin/diffview
+    mx/bin/extract-conversation.py
+    mx/bin/ratings
+    mx/bin/session-index
+    mx/bin/tre
+    mx/services/session-copies
+    bin/claude-redact-secrets
+    bin/container-hub-address
+    bin/quota-spender
 # A script its tests only start as a process, as test_checkpoint.py starts checkpoint.py, never takes its guard's false side.
 partial_also =
     if __name__ == .__main__.:
