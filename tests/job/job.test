@@ -384,7 +384,9 @@ if [[ $(ssh -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChe
 else
     skipped "ssh to a host it does not know asks" "no ssh server on localhost"
 fi
-if command -v sudo >/dev/null && ! sudo -n true 2>/dev/null; then
+if grep -qs pam_u2f /etc/pam.d/sudo; then
+    skipped "sudo asks" "sudo here asks a security key first, which is a touch of the user's for each run"
+elif command -v sudo >/dev/null && ! sudo -n true 2>/dev/null; then
     began=$EPOCHREALTIME
     asked=$("$job" call jt-asks-sudo --within 20 -- sudo -k true)
     # sudo runs its PAM stack before it touches the terminal (a key lookup takes seconds on a host with one), so the
