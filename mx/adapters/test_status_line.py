@@ -84,7 +84,8 @@ def test_a_line_before_the_first_prompt_names_no_session_and_keeps_none(home: Pa
     who, use = rows(payload)
     assert who.startswith("[") and who.endswith(" in lamp")
     assert use == "ctx ────── 0"
-    in_process(status_line.main, stdin=json.dumps(payload))
+    done = in_process(status_line.main, stdin=json.dumps(payload))
+    assert done.returncode == 0 and len(done.stdout.splitlines()) == 2
     assert not (home / "state").exists()
 
 

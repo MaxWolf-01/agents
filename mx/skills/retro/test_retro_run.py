@@ -512,8 +512,8 @@ def test_a_commit_git_cannot_make_logs_the_command_and_what_git_printed_and_the_
 
 
 @pytest.mark.starts_process
-def test_mid_rebase_or_merge_nothing_is_committed_and_the_run_log_says_why(tmp_path: Path, stub: Path, repo: Path) -> None:
-    """Each stopped by git on a conflict of its own."""
+def test_in_the_middle_of_a_git_operation_nothing_is_committed_and_the_run_log_says_why(tmp_path: Path, stub: Path, repo: Path) -> None:
+    """The rebase and the merge are each stopped by git on a conflict; the other operations are asked about alone."""
     agent, held = repo / "agent", InMemory()
     base = held.commit("base", files={"notes.md": "1"})
     held.tips |= {f"refs/heads/{name}": held.commit(name, base, files={"notes.md": name}) for name in ("main", "other")}
@@ -527,6 +527,14 @@ def test_mid_rebase_or_merge_nothing_is_committed_and_the_run_log_says_why(tmp_p
         assert last_logged(tmp_path) == (
             f"not committed: {agent} is in the middle of a {operation}; the report stays in {tmp_path / 'data/agents/runs' / dirname(FIRST + WEEK)}")
         git(agent, operation, "--abort")
+    for start, end, said in ((("rebase", "--apply", "other"), ("rebase", "--abort"), "a rebase"),
+                             (("cherry-pick", "other"), ("cherry-pick", "--abort"), "a cherry-pick"),
+                             (("revert", "--no-commit", "HEAD"), ("revert", "--abort"), "a revert"),
+                             (("bisect", "start"), ("bisect", "reset"), "a bisect")):
+        subprocess.run(["git", "-C", str(agent), *start], capture_output=True)
+        assert retro_run.underway_in(agent) == said
+        git(agent, *end)
+        assert retro_run.underway_in(agent) is None
 
 
 @pytest.mark.starts_process

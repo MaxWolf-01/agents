@@ -3485,10 +3485,12 @@ def test_a_stamp_is_of_what_dispatch_stages_and_a_setup_line_is_no_part_of_it(sh
     assert (given[-1].name, given[-1].read_text()) == ("setup", "make it\n")
 
 
-def test_a_stamp_moves_with_the_adapters_it_stages(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_stamp_moves_with_what_the_adapters_say_and_not_with_when_they_were_written(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(dispatch, "ADAPTERS", tmp_path)
     (tmp_path / "unattended.py").write_text("one version\n")
     before, _ = dispatch.act(dispatch_steps.Staged(""), shell)
+    os.utime(tmp_path / "unattended.py", (0, 0))
+    assert dispatch.act(dispatch_steps.Staged(""), shell)[0] == before
     (tmp_path / "unattended.py").write_text("the next\n")
     after, _ = dispatch.act(dispatch_steps.Staged(""), shell)
     assert after != before
@@ -3501,8 +3503,11 @@ def test_a_command_reads_its_message_and_works_from_the_directory_it_enters(
     monkeypatch.setattr("sys.stdin", io.StringIO("Work it.\n"))
     dispatch.act(dispatch_steps.Enter(tmp_path / "lamp"), shell)
     assert Path.cwd() == tmp_path / "lamp"
-    assert dispatch.act(dispatch_steps.HistoryOf(tmp_path / "Backend"), shell).top == tmp_path / "Backend"
     assert dispatch.act(dispatch_steps.Stdin(), shell) == "Work it.\n"
+
+
+def test_a_history_is_of_the_repo_its_step_names_and_not_of_the_directory_the_command_is_in(shell: dispatch.Shell, tmp_path: Path) -> None:
+    assert dispatch.act(dispatch_steps.HistoryOf(tmp_path / "Backend"), shell).top == tmp_path / "Backend"
 
 
 @pytest.mark.starts_process
