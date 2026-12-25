@@ -123,10 +123,12 @@ tail -c +"$2" out"""
 # Its exit status, empty where it was cut off.
 STATUS = f'[ -d "$HOME" ] || exit 1; cd ~/{RUNS}/"$1" 2> /dev/null || {{ echo {GONE}; exit 0; }}; flock -s lock true; cat status 2> /dev/null || echo'
 # A script outlives the ssh that started it, and the git command it was in outlives the script. `stop`, where the run wrote
-# one, ends what its process group does not hold.
+# one, ends what its process group does not hold, and does so for a run that was cut off too.
 REMOVE = f"""[ -d "$HOME" ] || exit 1; cd ~/{RUNS}/"$1" 2> /dev/null || {{ echo removed; exit 0; }}
 exec 7>> writing; flock -n 7 || {{ kill "$(< writing)"; flock 7; }}
-exec 9>> lock; flock -n 9 || {{ kill -TERM -- "-$(< pid)"; [ ! -e stop ] || bash stop; flock -w 10 9 || kill -KILL -- "-$(< pid)"; }}
+exec 9>> lock; flock -n 9 || kill -TERM -- "-$(< pid)"
+[ ! -e stop ] || bash stop
+flock -w 10 9 || kill -KILL -- "-$(< pid)"
 rm -rf -- ~/{RUNS}/"$1" && echo removed"""
 
 

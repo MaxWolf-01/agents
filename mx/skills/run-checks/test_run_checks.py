@@ -187,9 +187,12 @@ def test_a_run_outlasts_the_line_and_the_call_and_its_result_is_the_one_runs(rep
 @pytest.mark.full_path
 def test_a_run_cut_off_there_gives_no_result_and_the_same_call_starts_it_anew(repo: Path, held) -> None:
     call, go = held()
-    os.killpg(int(next((repo.parent / "machines/plain/.cache/mx-runs").glob("*/pid")).read_text()), signal.SIGKILL)
+    tree = next((repo.parent / "machines/plain/.cache/mx-runs").iterdir())
+    scratch = Path((tree / "stop").read_text().split()[-1])
+    assert scratch.is_dir()
+    os.killpg(int((tree / "pid").read_text()), signal.SIGKILL)
     _, err = call.communicate(timeout=60)
-    assert call.returncode == 125 and "was cut off" in err and left_on(repo, "plain") == []
+    assert call.returncode == 125 and "was cut off" in err and left_on(repo, "plain") == [] and not scratch.exists()
     call, go = held()
     go.write_text("the end\n")
     assert call.wait(60) == 3
