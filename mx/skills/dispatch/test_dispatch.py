@@ -3296,53 +3296,71 @@ def test_a_commit_hook_the_agent_repo_already_has_is_its_owners(toy: Path, stage
 
 
 STALE_JOB = "#!/bin/sh\necho stale\n"
-CURRENT_JOB = "#!/bin/sh\necho current\n"
+CURRENT_JOB = "#!/bin/sh\nexit 5\n"  # as `job wait` ends at its deadline
 
 
-def init_with_job(toy: Path, job_dir: Path, on_path: str = "") -> subprocess.CompletedProcess:
-    """`dispatch-ctl init`, CURRENT_JOB staged beside it, on a host whose first `job` on PATH is a stale
-    one in `job_dir`. `on_path` is how PATH spells `job_dir`, itself unless given."""
-    scratch = toy.parent / "scratch"
+def ctl_with_job(toy: Path, path: str, *args: str) -> subprocess.CompletedProcess:
+    """`dispatch-ctl <args>` from a scratch dir that `init` has set up with CURRENT_JOB staged in it, `path` the host's PATH."""
+    scratch, repos = toy.parent / "scratch", toy.parent / "repos"
     scratch.mkdir()
     shutil.copy(SKILL / "dispatch-ctl", scratch / "dispatch-ctl")
     shutil.copy(SKILL.parent / "tracker" / "pre-commit", scratch / "pre-commit")
     (scratch / "job").write_text(CURRENT_JOB)
-    job_dir.mkdir(parents=True, exist_ok=True)
-    (job_dir / "job").write_text(STALE_JOB)
-    (job_dir / "job").chmod(0o755)
-    env = environment(toy)
-    env["PATH"] = f"{on_path or job_dir}:{env['PATH']}"
-    repos = toy.parent / "repos"
-    return subprocess.run(["bash", str(scratch / "dispatch-ctl"), "init", "lamp", "main", str(repos / "lamp.git"),
-                           str(repos), str(repos / "lamp-agent.git"), "main"],
-                          capture_output=True, text=True, env=env, timeout=60)
+    (scratch / "manifest").write_text("dispatch-lamp-warm-preset\trun-1\n")
+    (scratch / "run-1.status").write_text("exit=0\n")
+    ctl = ["bash", str(scratch / "dispatch-ctl")]
+    init = ["init", "lamp", "main", str(repos / "lamp.git"), str(repos), str(repos / "lamp-agent.git"), "main"]
+    env = {**environment(toy), "PATH": path}
+    said = subprocess.run([*ctl, *init], capture_output=True, text=True, env=env, timeout=60)
+    assert said.returncode == 0, said.stderr
+    return subprocess.run([*ctl, *args], capture_output=True, text=True, env=env, timeout=60)
+
+
+def stale_job(at: Path) -> None:
+    at.mkdir(parents=True)
+    (at / "job").write_text(STALE_JOB)
+    (at / "job").chmod(0o755)
+
+
+def path_without_job(toy: Path) -> str:
+    """This machine's PATH, each directory that holds a `job` stood in for by links to the rest of it."""
+    kept = []
+    for n, at in enumerate(Path(one) for one in os.environ["PATH"].split(":")):
+        if (at / "job").exists():
+            links = toy.parent / f"path-{n}"
+            links.mkdir()
+            for tool in at.iterdir():
+                if tool.name != "job":
+                    (links / tool.name).symlink_to(tool)
+            at = links
+        kept.append(str(at))
+    return ":".join(kept)
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize("spelling", ["as HOME spells it", "through a symlink"])
-def test_init_brings_the_job_it_installed_current(toy: Path, spelling: str) -> None:
-    """`dispatch-init-refreshes-fetched-job`: a host whose `job` is the copy at ~/.local/bin/job
-    has the one staged beside `dispatch-ctl` after `init`, however PATH spells that directory."""
-    installed = toy.parent / "home" / ".local" / "bin"
-    on_path = {"as HOME spells it": "", "through a symlink": str(toy.parent / "linked-bin")}[spelling]
-    if spelling == "through a symlink":
+@pytest.mark.parametrize("before", ["none", "a stale one, its directory on PATH through a symlink"])
+def test_init_gives_a_host_the_staged_job(toy: Path, before: str) -> None:
+    """A fresh host gets the `job` staged with `dispatch-ctl`, and so does one whose `job` an earlier `init` installed."""
+    installed, path = toy.parent / "home" / ".local" / "bin", path_without_job(toy)
+    if before != "none":
+        stale_job(installed)
         (toy.parent / "linked-bin").symlink_to(installed)
-    said = init_with_job(toy, installed, on_path=on_path)
-    assert said.returncode == 0, said.stderr
+        path = f"{toy.parent / 'linked-bin'}:{path}"
+    ctl_with_job(toy, path, "probe")
     assert (installed / "job").read_text() == CURRENT_JOB
     assert os.access(installed / "job", os.X_OK)
     assert [p.name for p in installed.iterdir()] == ["job"]
 
 
 @pytest.mark.starts_process
-def test_init_leaves_a_job_elsewhere_on_path_alone(toy: Path) -> None:
-    """`dispatch-init-refreshes-fetched-job`: home-manager's `job` on the orchestrator's machine is
-    not dispatch's to replace."""
+def test_a_job_elsewhere_on_path_stays_and_dispatch_ctl_runs_the_staged_one(toy: Path) -> None:
+    """home-manager's `job` on the orchestrator's machine is not dispatch's to replace, and may be of another version."""
     elsewhere = toy.parent / "nix-profile" / "bin"
-    said = init_with_job(toy, elsewhere)
-    assert said.returncode == 0, said.stderr
+    stale_job(elsewhere)
+    waited = ctl_with_job(toy, f"{elsewhere}:{os.environ['PATH']}", "wait", "warm-preset")
     assert (elsewhere / "job").read_text() == STALE_JOB
     assert not (toy.parent / "home" / ".local" / "bin" / "job").exists()
+    assert waited.returncode == 5, waited.stderr
 
 
 @pytest.mark.starts_process
