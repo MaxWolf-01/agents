@@ -305,10 +305,12 @@ def launch(stage: Stage, held: list[str]) -> list[str]:
             *(f"--{need}={value}" for need, value in READERS)]
 
 
-def environment(held: list[str], run: Path, socket: Path, path: str) -> dict[str, str]:
+def environment(stage: Stage, held: list[str], run: Path, socket: Path, path: str) -> dict[str, str]:
     """What a stage's environment adds to the run's, whose PATH is `path`. Its readers are `held` as it is, their runs
-    and jobs are kept in the run directory, and they run on the tmux server at `socket`."""
-    return dict(GIT_OPTIONAL_LOCKS="0", PATH=f"{HERE.parents[1] / 'bin'}:{path}", SPAWN_NEEDS=json.dumps(held),
+    and jobs are kept in the run directory, and they run on the tmux server at `socket`. Their prompt cache is the short,
+    cheaper one, but where a script they run can outlast it."""
+    needs = held if stage.runs else [*held, "--short-cache"]
+    return dict(GIT_OPTIONAL_LOCKS="0", PATH=f"{HERE.parents[1] / 'bin'}:{path}", SPAWN_NEEDS=json.dumps(needs),
                 SPAWN_STATE_DIR=str(run / "readers"), JOB_STATE_DIR=str(run / "jobs"), JOB_TMUX_SOCKET=str(socket),
                 MX_SPAWNED="1")  # its waits block in place, where the user's shell moves a long call to `job`
 

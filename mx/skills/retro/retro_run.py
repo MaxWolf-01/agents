@@ -360,7 +360,7 @@ def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) ->
     (run / "prompts" / f"{stage.name}.md").write_text(prompt)
     limits = held(stage, run, within)
     with (run / f"{stage.name}.log").open("w") as out, tmux_server() as socket:
-        env = {**os.environ, **environment(limits, run, socket, os.environ["PATH"])}
+        env = {**os.environ, **environment(stage, limits, run, socket, os.environ["PATH"])}
         # A session of its own, so a signal meant for the run (a closed terminal's HUP, a Ctrl-C) reaches
         # the stage only through `end`, which `model-runs` turns into the model run's end.
         process = subprocess.Popen(launch(stage, limits), cwd=run, stdin=subprocess.PIPE, stdout=out,

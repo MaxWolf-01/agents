@@ -158,7 +158,7 @@ def asked(stage: decide.Stage, within: Reach, need: str, reader: bool = False) -
     """The values of one need of a stage's model run, or of one of its readers'."""
     held = decide.held(stage, RUN, within)
     if reader:
-        held = json.loads(decide.environment(held, RUN, Path("/tmp/s"), "/bin")["SPAWN_NEEDS"])
+        held = json.loads(decide.environment(stage, held, RUN, Path("/tmp/s"), "/bin")["SPAWN_NEEDS"])
     return [arg.split("=", 1)[1] for arg in (held if reader else decide.launch(stage, held)) if arg.startswith(f"--{need}=")]
 
 
@@ -204,6 +204,13 @@ def test_a_reader_may_do_what_its_stage_may_but_start_readers(kind: decide.Kind,
     assert bool(commands) != stage.fresh, "one of read-fresh's runs no command at all"
     for d in within.git:
         assert refused(f"git -C {d} log --output=/x", stage, within, reader=True)
+
+
+@pytest.mark.parametrize(("kind", "stage"), STAGES)
+def test_a_readers_prompt_cache_is_the_cheap_short_one_unless_it_may_run_the_probes(kind: decide.Kind, stage: decide.Stage) -> None:
+    held = decide.held(stage, RUN, KINDS[kind])
+    needs = json.loads(decide.environment(stage, held, RUN, Path("/tmp/s"), "/bin")["SPAWN_NEEDS"])
+    assert ("--short-cache" in needs) == (stage.name != "lens-pass") and "--short-cache" not in decide.launch(stage, held)
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
