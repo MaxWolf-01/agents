@@ -1,0 +1,347 @@
+"""Checks for a retro whose stages run on a worker host (`retro_run.py --place`). What it decides is
+test_retro_decisions.py's; the two waits enter at `placed.free_host` and `placed.wait`, given what answers and the clock.
+
+The full-path checks go through the command: a scratch home with the project in it, and a worker host that is a second
+home on this machine, reached by a stand-in `ssh` that runs what it is handed there, `rsync`'s own remote side included.
+`hosts` and `host-slots` are stand-ins too. Their oracles are git's record of the agent repo, what the stub `claude`
+recorded of where it ran and what it found there, and the run log."""
+
+import fcntl
+import itertools
+import json
+import os
+import select
+import signal
+import subprocess
+import sys
+from collections.abc import Callable
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+import placed
+import retro_decisions
+import retro_run
+from retro_checks import FIRST, SINCE, SLOW_SUITE, Transcript, git, last_logged
+
+SSH = r"""#!/usr/bin/env bash
+while [[ $1 = -* ]]; do case $1 in -l|-o) shift 2 ;; *) shift ;; esac; done
+host=$1; shift
+echo "${host#*@}" >> "$STUB_LOG/reached"
+[ -e "$STUB_LOG/down" ] && { echo "ssh: connect to host $host: No route to host" >&2; exit 255; }
+cd "$WORKER" && HOME=$WORKER exec sh -c "$*"
+"""
+HOSTS = r"""#!/usr/bin/env bash
+[ "$1" = targets ] && { echo '[{"target": "agent@box", "account": "personal"}, {"target": "max@laptop", "account": null}]'; exit; }
+echo "$*" >> "$STUB_LOG/hosts"
+[ -e "$STUB_LOG/answers" ] || { printf 'max@laptop\tnot isolated\nagent@box\tisolated\n'; exit; }
+IFS= read -r line < "$STUB_LOG/answers"; sed -i 1d "$STUB_LOG/answers"
+printf "${line#* }"; exit "${line%% *}"
+"""
+# A machine whose slots are all held at the first take, and never again.
+SLOTS = r"""#!/usr/bin/env bash
+echo "$1" >> "$STUB_LOG/slots"
+[ "$(wc -l < "$STUB_LOG/slots")" -gt 1 ] || exit 3
+"""
+LAPTOP_ALONE = "0 max@laptop\\tnot isolated\\n\n"  # a line of `answers`: the exit status, then what is printed
+TARGETS = '[{"target": "agent@box", "account": "personal"}, {"target": "max@laptop", "account": null}]'
+TREE = "agents-2026-10-12T020000Z"
+
+
+def test_a_run_waits_an_hour_for_a_free_host_and_says_so(capsys: pytest.CaptureFixture) -> None:
+    laptop_alone, now = (0, "max@laptop\tnot isolated\n"), [0.0]
+    answers = iter([(3, ""), laptop_alone, (0, "max@laptop\tnot isolated\nagent@box\tisolated\n")])
+
+    def hosts(*args: str) -> tuple[int, str]:
+        return (0, TARGETS) if args[0] == "targets" else next(answers)
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    assert placed.free_host("personal", hosts, sleep, lambda: now[0]) == "agent@box"
+    assert now[0] == 120 and "no worker host on personal is free" in capsys.readouterr().err
+    answers = itertools.repeat(laptop_alone)
+    assert placed.free_host("personal", hosts, sleep, lambda: now[0]) == ""
+    assert 3600 <= now[0] - 120 <= 3720
+
+
+def test_a_wait_outlasts_a_connection_that_drops_after_hours_and_ends_after_an_hour_of_silence() -> None:
+    now, tries = [0.0], []
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    def ask(*seconds: float, then: str | None) -> Callable[[], str | None]:
+        """Each connection holds so many seconds and drops; after those, every try has `then` for an answer."""
+        held = iter(seconds)
+
+        def one() -> str | None:
+            tries.append(now[0])
+            if (took := next(held, None)) is None:
+                return then
+            now[0] += took
+            return None
+        return one
+
+    assert placed.wait(ask(7200, 5, 7200, then="done\n0\n"), sleep, lambda: now[0]) == "done\n0\n"
+    assert len(tries) == 4
+    started = now[0]
+    assert placed.wait(ask(7200, then=None), sleep, lambda: now[0]) is None
+    assert 3600 <= now[0] - started - 7200 <= 3720, "counted from when the connection dropped"
+
+
+@pytest.fixture
+def worker(tmp_path: Path, stub: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The worker user's home on the other host, with this machine's own uv cache, so the run there fetches nothing."""
+    home = tmp_path / "worker"
+    home.mkdir()
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("UV_CACHE_DIR", subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip())
+    for name, text in {"ssh": SSH, "hosts": HOSTS, "host-slots": SLOTS}.items():
+        (stub / "bin" / name).write_text(text)
+        (stub / "bin" / name).chmod(0o755)
+    monkeypatch.setenv("WORKER", str(home))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    return home
+
+
+@pytest.fixture
+def mine(tmp_path: Path, repo: Path, worker: Path) -> Path:
+    """The agents repo in max's home, which the stand-ins lie outside of, as the worker's home does."""
+    mine = repo.rename(tmp_path / "home/agents")
+    commit(mine / "agent", {"retro/repos": f"{mine}\n"}, "the repos")
+    return mine
+
+
+def commit(repo: Path, files: dict[str, str], message: str) -> None:
+    """Those files alone, whatever else is staged."""
+    for name, text in files.items():
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, "add", "--", *files)
+    git(repo, "commit", "-q", "-m", message, "--only", "--", *files)
+
+
+def command(mine: Path, *args: str) -> list[str]:
+    Transcript(mine.parent / ".claude/projects", str(mine), FIRST - timedelta(days=2)).says("why is the suite so slow").answers("Looking.")
+    return [sys.executable, retro_run.__file__, str(mine), "--data", str(mine.parent / "data"), *args]
+
+
+def ran(mine: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command(mine, *args), capture_output=True, text=True, timeout=120)
+
+
+def run_of(mine: Path) -> Path:
+    return next((mine.parent / f"data/{mine.name.lstrip('.')}/runs").glob("*Z"))
+
+
+def left(mine: Path) -> Path:
+    """A run whose collect has finished and whose record says its stages are on the other host."""
+    run = mine.parent / "data/agents/runs/2026-10-12T020000Z"
+    run.mkdir(parents=True)
+    (run / "run.json").write_text(json.dumps(dict(repo=str(mine), since=SINCE.isoformat(), until=FIRST.isoformat(),
+                                                  repos=[str(mine)], focus="", seed=[], base=None)))
+    (run / "batches.json").write_text("[]")
+    (run / placed.RECORD).write_text(json.dumps({"host": "agent@box", "tree": TREE}))
+    return run
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("kind", ["workflow retro", "repo retro"])
+def test_a_placed_runs_stages_get_what_they_read_and_no_more_and_its_report_is_committed_here(
+        tmp_path: Path, stub: Path, worker: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """The paths are the ones they have here, on a host whose own files at those paths are others. Its slots are all
+    held when the stages first get there, so it is asked for once more."""
+    if kind == "workflow retro":
+        mine, stages = request.getfixturevalue("mine"), ["read fresh", "follow up", "go deep", "lens pass", "synthesize"]
+    else:
+        request.getfixturevalue("code")
+        for one in (".dotfiles", "quartz", "jarvis"):
+            (tmp_path / one).rename(tmp_path / "home" / one)
+        mine = tmp_path / "home/.dotfiles"
+        stages = ["read fresh", "follow up", "lens pass", "synthesize"]
+    agent, seed = mine / "agent", mine.parent / "october/REPORT.md"
+    seed.parent.mkdir()
+    seed.write_text("# An earlier retro\n")
+    (mine / ".env").write_text("a key nobody committed\n")
+    commit(mine, {"key": "a key committed and taken back\n"}, "oops")
+    taken_back = git(mine, "rev-parse", "HEAD:key").strip()
+    git(mine, "reset", "-q", "--hard", "HEAD~1")
+    (mine.parent / "diary.md").write_text("in the home, in no repo\n")
+    commit(agent, {"retro/report.md": SLOW_SUITE.format(state="live", history="")}, "a report")
+    comment = {"id": "C1", "entry": "F1", "at": "2026-10-14T09:00:00Z", "report": "2026-10-12", "text": "keep an eye on this"}
+    (agent / "retro/report.html.state.json").write_text(json.dumps({"comments": [comment]}))
+    monkeypatch.setenv("STUB_BEFORE_SYNTHESIS", f"ls -A {mine.parent} {mine} > $STUB_LOG/there; "
+                                                f"git -C {mine} cat-file -e {taken_back} && echo taken-back >> $STUB_LOG/there")
+    done = ran(mine, "--place", "personal", "--since", SINCE.isoformat(), "--seed", str(seed), "--model", "claude-sonnet-5-5")
+    assert done.returncode == 0, done.stderr
+
+    assert (stub / "hosts").read_text().splitlines() == ["place personal"] * 3, "before collect, after it, and once the host was full"
+    assert set((stub / "reached").read_text().split()) == {"box"}, "the host max's own files are on is never chosen"
+    assert (stub / "order").read_text().split("\n")[:-1] == stages
+    there = set((stub / "there").read_text().split())
+    assert {"agent", mine.name} <= there and not {".env", "diary.md", ".claude", "taken-back"} & there
+    run = run_of(mine)
+    assert "keep an eye on this" in (run / "previous/comments.md").read_text() and (run / "previous/seed/REPORT.md").is_file()
+    assert "claude-sonnet-5-5" in (stub / "lens pass.argv").read_text().split()
+    assert git(agent, "show", "HEAD:retro/report.md") == (run / "report.md").read_text()
+    assert list((run / "sessions").glob("*.md")), "the digests were collected here"
+    log = (run.parents[1] / "runs.log").read_text()
+    assert [log.count(line) for line in ("synthesize done", " started: ", "committed ")] == [1, 1, 1]
+    assert list((worker / ".cache/retro").iterdir()) == [], "nothing of the run stays on the host"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("then", ["the next check", "a resume", "a verdict committed meanwhile"])
+def test_a_run_whose_host_was_shut_down_while_its_stages_ran_is_brought_back_later(
+        stub: Path, mine: Path, monkeypatch: pytest.MonkeyPatch, then: str) -> None:
+    for fifo in ("go", "waiting"):
+        os.mkfifo(stub / fifo)
+    waiting = os.open(stub / "waiting", os.O_RDWR)
+    monkeypatch.setenv("STUB_BEFORE_SYNTHESIS", "echo > $STUB_LOG/waiting; read -r < $STUB_LOG/go")
+    first = subprocess.Popen(command(mine, "--place", "personal", "--since", SINCE.isoformat()), stderr=subprocess.DEVNULL)
+    assert select.select([waiting], [], [], 90)[0], "synthesis never started on the other host"
+    os.close(waiting)
+    first.send_signal(signal.SIGTERM)
+    assert first.wait(30) == 128 + signal.SIGTERM
+    assert last_logged(mine.parent) == "stopped: SIGTERM; the stages go on on agent@box, and the next run with --place brings them back"
+    focused = ran(mine, "--place", "personal", "--focus", "the tests are overbuilt")
+    assert focused.returncode == 1 and "are still on agent@box" in focused.stderr, "a focus the run out there does not have is refused"
+    if then == "a verdict committed meanwhile":
+        commit(mine / "agent", {"retro/report.md": "F1 dismissed by max\n"}, "verdict")
+    (stub / "go").write_text("\n")
+
+    done = ran(mine, *(["--resume", str(run_of(mine))] if then == "a resume" else ["--place", "personal", "--after-merges", "10"]))
+    assert (stub / "order").read_text().count("\n") == 5, "no stage ran twice, and no second run started"
+    assert placed.still_out(mine.parent / "data/agents") is None
+    if then == "a verdict committed meanwhile":
+        assert done.returncode == 1 and last_logged(mine.parent).startswith("not committed: ")
+        assert git(mine / "agent", "log", "-1", "--format=%s") == "verdict\n" and (run_of(mine) / "report.md").is_file()
+    else:
+        assert done.returncode == 0, done.stderr
+        assert git(mine / "agent", "log", "-1", "--format=%s").startswith("retro: the workflow retro of 2026-10-05")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_whose_stages_failed_there_says_why_and_a_resume_places_the_rest(
+        stub: Path, mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STUB_FAILS_AT", "lens pass")
+    assert ran(mine, "--place", "personal", "--since", SINCE.isoformat()).returncode == 1
+    assert "failed: the stages on agent@box exited 1: " in last_logged(mine.parent) and "lens-pass exited 1" in last_logged(mine.parent)
+    assert "retro: " not in git(mine / "agent", "log", "--format=%s")
+    monkeypatch.delenv("STUB_FAILS_AT")
+    done = ran(mine, "--place", "personal", "--resume", str(run_of(mine)))
+    assert done.returncode == 0, done.stderr
+    assert (stub / "order").read_text().split("\n")[3:-1] == ["lens pass", "lens pass", "synthesize"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("there", ["nothing", "a tree whose stages never ended"])
+def test_a_run_its_host_lost_fails_saying_so_and_holds_up_no_later_run(worker: Path, mine: Path, there: str) -> None:
+    """A worker host rebooted, or its cache was cleared."""
+    run = left(mine)
+    if there != "nothing":
+        (worker / f".cache/retro/{TREE}{run}").mkdir(parents=True)
+    assert ran(mine, "--place", "personal").returncode == 1
+    assert last_logged(mine.parent).startswith("failed: the stages on agent@box " + ("left nothing there" if there == "nothing" else "were cut off"))
+    assert placed.still_out(mine.parent / "data/agents") is None
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_on_a_silent_host_is_kept_for_the_next_check_which_gives_it_up(
+        stub: Path, mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = left(mine)
+    (stub / "down").touch()
+    monkeypatch.setattr(retro_decisions, "GIVE_UP", 0)
+    with pytest.raises(SystemExit):
+        retro_run.run_retro(mine, mine.parent / "data", [], place="personal", resume=run)
+    assert "the next run with --place looks for its stages there" in last_logged(mine.parent)
+    with pytest.raises(SystemExit):
+        retro_run.run_retro(mine, mine.parent / "data", [], place="personal")
+    assert "the run is given up" in last_logged(mine.parent)
+    assert placed.still_out(mine.parent / "data/agents") is None
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_retro_that_finds_no_free_host_is_a_skip_and_a_resumed_one_says_how_to_go_on(
+        stub: Path, mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = left(mine)
+    (run / placed.RECORD).unlink()
+    (stub / "answers").write_text(LAPTOP_ALONE * 100)
+    monkeypatch.setattr(retro_decisions, "GIVE_UP", 0)
+    with pytest.raises(SystemExit) as ended:
+        retro_run.run_retro(mine, mine.parent / "data", [], SINCE, place="personal")
+    assert ended.value.code == retro_run.SKIPPED and last_logged(mine.parent) == "skipped: no worker host on personal was free"
+    with pytest.raises(SystemExit):
+        retro_run.run_retro(mine, mine.parent / "data", [], place="personal", resume=run)
+    assert f"--resume {run} --place personal goes on" in last_logged(mine.parent)
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_of_its_stages_alone_leaves_the_report_for_a_resume_to_commit(stub: Path, mine: Path) -> None:
+    head = git(mine / "agent", "rev-parse", "HEAD")
+    done = ran(mine, "--since", SINCE.isoformat(), "--stages-only")
+    assert done.returncode == 0, done.stderr
+    assert (run_of(mine) / "report.md").is_file() and git(mine / "agent", "rev-parse", "HEAD") == head
+    assert ran(mine, "--resume", str(run_of(mine))).returncode == 0
+    assert git(mine / "agent", "log", "-1", "--format=%s").startswith("retro: ")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_the_check_that_meets_a_run_another_retro_waits_for_is_a_skip(mine: Path) -> None:
+    """The nightly check, and a run started by hand whose stages are still out."""
+    run = left(mine)
+    with (run / placed.RECORD).open() as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert ran(mine, "--place", "personal", "--after-merges", "10").returncode == retro_run.SKIPPED
+        assert last_logged(mine.parent) == "skipped: another retro is waiting for this run's stages"
+        with pytest.raises(SystemExit, match="another retro is already waiting"):
+            placed.bring_back(run)
+    assert placed.still_out(mine.parent / "data/agents") == run, "the run stays the other one's"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_send_that_fails_leaves_nothing_on_the_host(stub: Path, worker: Path, mine: Path) -> None:
+    run = left(mine)
+    (run / placed.RECORD).unlink()
+    with pytest.raises(SystemExit, match="is outside"):
+        placed.send("agent@box", run, "agents", [Path("/srv/elsewhere")], [], ["skills/retro/retro_run.py"])
+    with pytest.raises(subprocess.CalledProcessError):
+        placed.send("agent@box", run, "agents", [mine], [mine.parent / "gone.md"], ["skills/retro/retro_run.py"])
+    assert list((worker / ".cache/retro").iterdir()) == []
+    assert placed.still_out(mine.parent / "data/agents") is None
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+def test_a_placed_run_probes_a_repos_tests_on_its_host(user_systemd: None, stub: Path, mine: Path) -> None:
+    """The probes' scope and sandbox start inside the tree's view of the home, on the clone there."""
+    commit(mine, {"Makefile": "test:\n\t@for t in $(TESTS); do sh $$t || { echo FAILED $$t; exit 1; }; done\n",
+                  "retries": "3\n", "test_retries.sh": '[ "$(cat retries)" -gt 1 ]\n'}, "retries")
+    run = left(mine)
+    (run / placed.RECORD).unlink()
+    (run / "run.json").write_text(json.dumps({"code": {"agents": str(mine)}}))
+    group = run / "lens-pass/probes/agents/retries"
+    group.mkdir(parents=True)
+    (group / "tests").write_text("test_retries.sh\n")
+    for name, value in {"fewer": 2, "none": 0}.items():
+        (group / f"{name}.patch").write_text(f"--- a/retries\n+++ b/retries\n@@ -1,1 +1,1 @@\n-3\n+{value}\n")
+    (stub / "slots").write_text("held\n")
+
+    placed.send("agent@box", run, "agents", [mine], [], ["skills/retro/probe.py", str(run)])
+    ended = placed.bring_back(run)
+
+    assert ended.status == "0", ended.printed
+    assert (group / "verdicts.txt").read_text().splitlines() == ["fewer.patch: survived", "none.patch: killed: FAILED test_retries.sh"]

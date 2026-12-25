@@ -18,7 +18,8 @@ gets a repo retro: it reads the commits, tickets and code of the project's repo 
 its `agent/repos.toml` lists but one with `retro = false` and one with an agent repo of its own,
 which its own tracker's retro reads, and the sessions of every profile that worked in those repos
 (`retro_collect.Worked`); it runs read-fresh, follow-up, the lens pass and synthesize. A run's
-stages log in as the profile the environment names, as every session started here does. Both kinds also read
+stages log in as the profile the environment names, as every session started here does; with --place, as the worker user's own
+account, on a worker host (`placed.py`). Both kinds also read
 max's TODO files at the root of each repo whose git they read, as `retro_collect.py`'s docstring says.
 
 A run's period starts where the last run committed to the report ended, or at --since; a
@@ -50,8 +51,8 @@ log's last line says why.
 
 A run that ends without its commit, there, in collect or at a stage that failed, left out a file
 it owes or wrote take-ups its report disagrees with, exits 1, and its last line in the log says why. A run stopped by TERM, INT or HUP ends the
-stage it is in, and whatever that stage started, before it exits; one stopped during the commit lets the
-commit finish. On Linux, a run killed outright takes its stage down with it.
+stage it is in, and whatever that stage started, before it exits, but for stages on another host, which go on there; one stopped during the commit lets the
+commit finish. On Linux, a run killed outright takes a stage it runs here down with it.
 
 A new run given --after-merges N first checks whether it is due: when the trunks of the repos whose
 code its lens pass reads took N merges since the period's start, or {backstop} days have passed
@@ -72,6 +73,7 @@ Examples:
     retro_run.py ~/.dotfiles --after-merges 10
     retro_run.py ~/.dotfiles --focus "the backup scripts"
     retro_run.py ~/work/helferline --after-merges 10 --homes <the work profile's directory>
+    retro_run.py ~/repos/github/MaxWolf-01/agents --after-merges 10 --place personal
     retro_run.py ~/repos/github/MaxWolf-01/agents --resume ~/.local/share/retro/agents/runs/<end of period>
 """
 
@@ -94,6 +96,7 @@ import tyro
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import placed  # noqa: E402
 import report_page  # noqa: E402
 import retro_collect  # noqa: E402
 import qualified  # noqa: E402  what a qualified tag on the report's page names, which the page links
@@ -102,8 +105,8 @@ from in_step import underway_in  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
     BACKSTOP, CAPS, FIRST_WEEKS, REPO, REPORT_PATH, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
-    batches, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, launch, period_start, prompt_values,
-    reach, render, resumed, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted, went_wrong)
+    batches, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, kept_repos, launch, period_start, picked_up, prompt_values,
+    reach, render, resumed, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted, went_wrong)
 
 SKIPPED = 3  # the exit status of an --after-merges run that was not due, or was held
 UNTOLD = 4  # the exit status of a run that committed and filed take-ups the hypervisor could not be told of
@@ -124,14 +127,16 @@ def kind_of(repo: Path) -> Kind:
 
 def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None = None, focus: str = "",
               seed: Sequence[Path] = (), until: datetime | None = None, resume: Path | None = None,
-              after_merges: int = 0, model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS) -> Path:
+              after_merges: int = 0, model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS,
+              place: str | None = None, stages_only: bool = False) -> Path:
     """A whole retro on `repo`, or the rest of the one `resume` names; returns its run directory.
     The handlers of STOP are the caller's again afterwards, for a caller that goes on in the same
     process: a signal left ignored is inherited by every process it starts later, which no TERM then
     stops. `model` and `effort`, where given, replace every stage's own."""
     found = {s: signal.getsignal(s) for s in STOP}
     try:
-        return retro(repo, data, homes, since, focus, seed, until, resume, after_merges, model, effort, first_weeks)
+        return retro(repo, data, homes, since, focus, seed, until, resume, after_merges, model, effort, first_weeks,
+                     place, stages_only)
     finally:
         for s, handler in found.items():
             signal.signal(s, handler)
@@ -139,7 +144,7 @@ def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | N
 
 def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None, focus: str,
           seed: Sequence[Path], until: datetime | None, resume: Path | None, after_merges: int,
-          model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS) -> Path:
+          model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS, place: str | None = None, stages_only: bool = False) -> Path:
     repo = repo.expanduser().resolve()
     if not repo.is_dir():
         sys.exit(f"{repo} does not exist")
@@ -150,9 +155,12 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
     seed = [Path(p).expanduser().resolve() for p in seed]
     if len({p.name for p in seed}) < len(seed):
         sys.exit("two seed files share a name; each is copied into previous/seed/ under its own")
-    if resume:
-        run = resume.expanduser().resolve()
-        terms = resumed(run, reads(run)("run.json"), repo, agent / REPORT_PATH, head, since, focus, seed)
+    resume = resume and resume.expanduser().resolve()
+    left = placed.still_out(data.expanduser().resolve() / repo.name.lstrip(".")) if place is not None else None
+    unasked = picked_up(left, placed.host_of(left) if left else "", resume, since, focus, seed)
+    if resume := resume or left:
+        run = resume
+        terms = resumed(run, reads(run)("run.json"), repo, agent / REPORT_PATH, head, since, focus, seed, (run / placed.RECORD).is_file())
         home = run.parent.parent
     else:
         until = until or datetime.now(UTC)
@@ -162,7 +170,9 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
         run = home / "runs" / dirname(terms.until)
     retro_collect.refuse_inside_git(home)
     log = Log(home / "runs.log", run.name)
-    if kind is WORKFLOW:
+    if resume and (kept := kept_repos(reads(run)("run.json") or "{}")):
+        listed, left_out, trunks = kept, [], {}
+    elif kind is WORKFLOW:
         listed, left_out, trunks = [Path(p).expanduser().resolve() for p in read_list(agent / "retro" / "repos")], [], {}
     else:
         listed, left_out, trunks = retro_collect.planned(agent)
@@ -170,6 +180,9 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
     where = "the check whether it is due"
     try:
         retro_collect.refuse_unless_git(repos)
+        if unasked and placed.waited_for(run):
+            log("skipped: another retro is waiting for this run's stages")
+            sys.exit(SKIPPED)
         due = ""
         if after_merges and not resume:
             due, held = gate(after_merges, retro_collect.merges(code_of(kind, repos), terms.since, trunks), terms.since, terms.until,
@@ -177,6 +190,9 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
             if held:
                 log(f"skipped: {held}")
                 sys.exit(SKIPPED)
+        if place is not None and not resume and not placed.free_host(place):
+            log(f"skipped: no worker host on {place} was free")
+            sys.exit(SKIPPED)
         log(start_line(kind, terms, bool(resume), due))
         for s in STOP:
             signal.signal(s, on_stop)
@@ -185,7 +201,9 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
             collect(kind, terms, run, home, list(homes), repos, agent, left_out)
         values = prompt_values(kind, terms, run, agent, repos)
         within = reach(kind, repos, [d.resolve() for d in (agent, *(r / "agent" for r in repos if (r / "agent" / ".git").exists()))])
-        for stage in stages_to_run(kind, bool(resume), reads(run), model, effort):
+        where = "the stages on another host"
+        stages_elsewhere(kind, run, place, unasked, log, lambda host: send_stages(host, run, home, agent, within, terms, model, effort))
+        for stage in stages_to_run(kind, bool(resume) or place is not None, reads(run), model, effort):
             where = stage.name
             if not stage.fresh and not (run / "previous").exists():
                 write_previous(run, agent, runs, terms.seed)
@@ -193,7 +211,13 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
                 log(f"failed: {stage.name} {failed}; its output is {run / stage.name}.log")
                 sys.exit(1)
             log(f"{stage.name} done")
+        if stages_only:
+            log(f"stages done; the report is {run / 'report.md'}")
+            return run
     except Stopped as stop:
+        if (run / placed.RECORD).is_file():
+            log(f"stopped: {stop.signal.name}; the stages go on on {placed.host_of(run)}, and the next run with --place brings them back")
+            sys.exit(128 + stop.signal)
         log(f"stopped: {stop.signal.name} during {where}, which ended with it; the run's directory is {run}")
         sys.exit(128 + stop.signal)
     except SystemExit as e:
@@ -208,6 +232,34 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
         signal.signal(s, signal.SIG_IGN)
     land(agent, run, terms, kind, log)
     return run
+
+
+def stages_elsewhere(kind: Kind, run: Path, place: str | None, last_try: bool, log: Log, start: Callable[[str], None]) -> None:
+    """Bring back the stages of `run` that are on another host; then, given `place`, have a host run those
+    still missing. Exits, the run's log saying why, when they ended without finishing."""
+    def lacking() -> list[Stage]:
+        return stages_to_run(kind, True, reads(run), "", "")
+
+    while (out := (run / placed.RECORD).is_file()) or (place is not None and lacking()):
+        if not out:
+            if not (host := placed.free_host(place)):
+                sys.exit(f"no worker host on {place} was free; --resume {run} --place {place} goes on")
+            start(host)
+            log(f"stages started on {host}")
+        host = placed.host_of(run)
+        ended = placed.bring_back(run, last_try)
+        log.take_in(ended.logged(run.name))
+        if failed := ended.failed(host, lacking()):
+            log(f"failed: {failed}")
+            sys.exit(1)
+        last_try = False
+
+
+def send_stages(host: str, run: Path, home: Path, agent: Path, within: Reach, terms: Terms, model: str, effort: str) -> None:
+    """Start the stages `run` still lacks on `host`, on the repos they may read here."""
+    comments = agent / COMMENTS_PATH  # the hub saves them uncommitted, so no clone holds them
+    placed.send(host, run, home.name, [d for d in within.read if (d / ".git").exists()],
+                [*terms.seed, *([comments] if comments.is_file() else [])], stages_command(terms.repo, run, model, effort))
 
 
 def land(agent: Path, run: Path, terms: Terms, kind: Kind, log: Log) -> None:
@@ -242,7 +294,7 @@ def collect(kind: Kind, terms: Terms, run: Path, home: Path, homes: list[Path], 
     code = code_of(kind, repos)
     retro_collect.collect_touched(terms.since, terms.until, run, code)
     # What a resumed run keeps; written last, so its presence says collect finished.
-    (run / "run.json").write_text(terms.kept({name: r for r, name in zip(repos, retro_collect.repo_names(repos)) if r in code}))
+    (run / "run.json").write_text(terms.kept({name: r for r, name in zip(repos, retro_collect.repo_names(repos)) if r in code}, repos))
 
 
 def reads(run: Path) -> Read:
@@ -274,6 +326,13 @@ class Log:
         print(line, file=sys.stderr)
         with self.path.open("a") as f:
             f.write(line + "\n")
+
+    def take_in(self, lines: Sequence[str]) -> None:
+        """Lines this run logged on another host."""
+        for line in lines:
+            print(line, file=sys.stderr)
+        with self.path.open("a") as f:
+            f.writelines(f"{line}\n" for line in lines)
 
 
 def read_list(path: Path) -> list[str]:
@@ -495,13 +554,17 @@ class Args:
     data: Path = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "retro"
     """The retro's data directory, outside every git repo."""
     homes: list[Path] = field(default_factory=recording_homes)
-    """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. The stages log in as the profile the environment names, whichever these are, so a retro of another profile's sessions is started with that profile in its environment too, as `workflow-retro` starts one."""
+    """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. Without --place the stages log in as the profile the environment names, whichever these are, so a retro of another profile's sessions is started with that profile in its environment too, as `workflow-retro` starts one."""
     after_merges: int = 0
     """Skip the run, exiting 3, unless it is due and not held, as above; due once its trunks took this many merges since the period's start. 0 runs it regardless."""
     resume: Path | None = None
     """An earlier run's directory: the run keeps its period, focus and seed, and picks up at the first stage that left out a file it owes."""
     model: str = ""
     """The model every stage of this run runs on, in place of each stage's own (`Stage.model`, in the stage table of `retro_decisions.py`); a try on a cheaper model is `--model claude-sonnet-5-5`."""
+    place: str | None = None
+    """Run the stages on a worker host that `hosts place` names for this account, with collect and the commit here. The host holds the digests, and a clone of each repo the stages read, for as long as they run. This host may sleep or shut down meanwhile: the next run given --place brings back the stages an earlier one left there and commits their report, and starts none of its own."""
+    stages_only: bool = False
+    """End once the stages are done: the report stays in the run directory, uncommitted, for a later --resume to commit."""
     effort: str = ""
     """The effort every stage of this run runs at, in place of each stage's own."""
 
@@ -510,4 +573,5 @@ if __name__ == "__main__":
     caps = " or ".join(f"{n} run{'s' * (n > 1)} in {'a day' if days == 1 else f'{days} days'}" for n, days in CAPS)
     args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, caps=caps, untold=UNTOLD))
     run_retro(args.repo, args.data, args.homes, parse_time(args.since) if args.since else None, args.focus, args.seed,
-              resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks)
+              resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks,
+              place=args.place, stages_only=args.stages_only)
