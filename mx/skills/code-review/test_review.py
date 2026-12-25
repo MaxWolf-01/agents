@@ -673,21 +673,28 @@ def test_a_checkout_from_before_range_locks_is_left_and_named(repo):
 
 @pytest.mark.starts_process
 def test_the_tests_reviewers_checkout_holds_the_worktrees_installs_and_its_removal_keeps_them(repo):
-    """A suite that needs its installed dependencies once failed in a checkout that held none."""
-    dep = repo / "web" / "node_modules" / "dep" / "index.js"
-    dep.parent.mkdir(parents=True)
-    dep.write_text("module.exports = 2;\n")
-    commit(repo, "web/package.json", "{}\n")
+    """A suite that needs its installed dependencies once failed in a checkout that held none, and a `make test` in one
+    that held them once ran `npm ci` through the link, which emptied the worktree's."""
+    dep, moved = (repo / name / "node_modules" / "dep" / "index.js" for name in ("web", "moved"))
+    for one in (dep, moved):
+        commit(repo, f"{one.parts[-4]}/package-lock.json", "{}\n")
+        one.parent.mkdir(parents=True)
+        one.write_text("module.exports = 2;\n")
+    (repo / "moved" / "package-lock.json").write_text('{"packages": {}}\n')
+    commit(repo, "Makefile", "%/node_modules: %/package-lock.json\n\t@echo installs $@; mkdir -p $@; rm -rf $@/*; touch $@\n")
     commit(repo, "web/tests/test_two.js", "require('dep');\n")
 
-    done = run(repo, "--reviewers", "tests", FAKE_RUNS="readlink web/node_modules; echo \"$PATH\"")
+    done = run(repo, "--reviewers", "tests",
+               FAKE_RUNS="readlink web/node_modules; echo \"$PATH\"; make -s web/node_modules moved/node_modules")
 
     assert done.returncode == 0, done.stderr
-    linked, path = Path(f"{argv_file(repo)}.ran").read_text().splitlines()
+    linked, path, *made = Path(f"{argv_file(repo)}.ran").read_text().splitlines()
+    assert [line for line in made if line.startswith("installs")] == ["installs moved/node_modules"]
+    assert "moved/node_modules left out: moved/package-lock.json" in done.stderr
     assert linked == str(dep.parent.parent.resolve()), "no link, no reuse"
     assert path == command(repo, 0, ())["env"]["PATH"], "the suite runs on the caller's programs"
     assert not (review_dir(repo) / "checkout").exists()
-    assert dep.read_text() == "module.exports = 2;\n"
+    assert [one.read_text() for one in (dep, moved)] == ["module.exports = 2;\n"] * 2
 
 
 @pytest.mark.starts_process
