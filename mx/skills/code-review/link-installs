@@ -18,11 +18,11 @@
 #   workspace's does: <into>'s tests would import <from>'s code, with the
 #   uncommitted edits there and without a mutation made in <into>.
 #   It is named on stderr, and the copy's suite fails for the want of it.
-# - a node_modules whose lock file, the one beside it, is not the same in
-#   <from> as in <into>: what installs <into>'s would write through the link.
+# - a node_modules whose lock file or package.json, beside it, is not the same
+#   in <from> as in <into>: what installs <into>'s would write through the link.
 #   It is named on stderr, and an install in <into> is <into>'s own.
-# A lock file beside a link gets the install's modification time, so a make
-# rule that installs when the lock file is the newer finds nothing to do.
+# Those files beside a link are dated 2000, so a make rule that installs when
+# one is newer than the install finds nothing to do.
 # What runs in a copy writes into <from>'s node_modules wherever a tool keeps
 # its cache there (`.cache`, `.vite`), from every copy at once.
 set -u
@@ -50,18 +50,18 @@ while IFS= read -r path; do
         echo "link-installs: $path left out: it links to $own, the repo's own code, which a copy imports from itself" >&2
         continue
     fi
-    locks=() differs=
-    for name in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock bun.lockb; do
-        lock=${path%node_modules}$name
-        [ -e "$into/$lock" ] || continue
-        locks+=("$into/$lock")
-        cmp -s "$from/$lock" "$into/$lock" || differs=$lock
+    pins=() differs=
+    for name in package.json package-lock.json pnpm-lock.yaml; do
+        pin=${path%node_modules}$name
+        [ -e "$into/$pin" ] || continue
+        pins+=("$into/$pin")
+        cmp -s "$from/$pin" "$into/$pin" || differs=$pin
     done
     if [ -n "$differs" ]; then
         echo "link-installs: $path left out: $differs is not the same in $from as in $into" >&2
         continue
     fi
-    [ ${#locks[@]} -eq 0 ] || touch -r "$target" "${locks[@]}" || { status=1; continue; }
+    [ ${#pins[@]} -eq 0 ] || touch -d 2000-01-01 "${pins[@]}" || { status=1; continue; }
     ln -s "$target" "$into/$path" && echo "$into/$path -> $target" || status=1
 done < <(printf '%s\n' "$installs" | grep -E '(^|/)node_modules/?$')
 exit "$status"

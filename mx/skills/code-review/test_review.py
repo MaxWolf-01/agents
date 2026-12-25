@@ -676,12 +676,16 @@ def test_the_tests_reviewers_checkout_holds_the_worktrees_installs_and_its_remov
     """A suite that needs its installed dependencies once failed in a checkout that held none, and a `make test` in one
     that held them once ran `npm ci` through the link, which emptied the worktree's."""
     dep, moved = (repo / name / "node_modules" / "dep" / "index.js" for name in ("web", "moved"))
-    for one in (dep, moved):
-        commit(repo, f"{one.parts[-4]}/package-lock.json", "{}\n")
+    for one, lock in ((dep, "package-lock.json"), (moved, "pnpm-lock.yaml")):
+        commit(repo, f"{one.parts[-4]}/package.json", "{}\n")
+        commit(repo, f"{one.parts[-4]}/{lock}", "{}\n")
         one.parent.mkdir(parents=True)
         one.write_text("module.exports = 2;\n")
-    (repo / "moved" / "package-lock.json").write_text('{"packages": {}}\n')
-    commit(repo, "Makefile", "%/node_modules: %/package-lock.json\n\t@echo installs $@; mkdir -p $@; rm -rf $@/*; touch $@\n")
+    (repo / "moved" / "pnpm-lock.yaml").write_text("packages: {}\n")
+    # the worktree's own install is older than its lock file
+    os.utime(dep.parent.parent, (1e9, 1e9))
+    commit(repo, "Makefile", "web/node_modules: web/package.json web/package-lock.json\nmoved/node_modules: moved/pnpm-lock.yaml\n"
+                             "%/node_modules:\n\t@echo installs $@; mkdir -p $@; rm -rf $@/*; touch $@\n")
     commit(repo, "web/tests/test_two.js", "require('dep');\n")
 
     done = run(repo, "--reviewers", "tests",
@@ -690,7 +694,7 @@ def test_the_tests_reviewers_checkout_holds_the_worktrees_installs_and_its_remov
     assert done.returncode == 0, done.stderr
     linked, path, *made = Path(f"{argv_file(repo)}.ran").read_text().splitlines()
     assert [line for line in made if line.startswith("installs")] == ["installs moved/node_modules"]
-    assert "moved/node_modules left out: moved/package-lock.json" in done.stderr
+    assert "moved/node_modules left out: moved/pnpm-lock.yaml" in done.stderr
     assert linked == str(dep.parent.parent.resolve()), "no link, no reuse"
     assert path == command(repo, 0, ())["env"]["PATH"], "the suite runs on the caller's programs"
     assert not (review_dir(repo) / "checkout").exists()
