@@ -371,6 +371,17 @@ try:
     w.job("pin", READER, pid=runner.pid, ended=True)
     watched.until_told()
     watched.settled()
+    call = w.job("make-1a2b3c", READER, tty=False, pid=runner.pid, call=True)
+    watched.until_told()
+    watched.settled()
+    before = w.view(READER)["background"]
+    (call / "claim").mkdir()
+    check("a call that returns without its job is heard, and the unit waits on the job from then",
+          ([{"type": "disk", "units": []}], [], ["make-1a2b3c"]),
+          (watched.until_told(), before, [r["what"] for r in w.view(READER)["background"]]))
+    w.job("make-1a2b3c", READER, tty=False, pid=runner.pid, ended=True)
+    watched.until_told()
+    watched.settled()
     runner = sleeper()
     killed = w.job("unlock", READER, pid=runner.pid)
     watched.until_told()

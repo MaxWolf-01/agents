@@ -62,6 +62,7 @@ def test_a_session_is_titled_by_its_user_over_the_title_made_up_for_it(account: 
     assert read(path).title == "A lamp"
     wrote(account, ONE, {"type": "custom-title", "customTitle": "Mend the lamp"}, {"type": "ai-title", "aiTitle": "Lamps"}, '{"type":"ai-title" cut')
     assert read(path).title == "Mend the lamp"
+    assert read(path) is read(path), "a transcript that did not grow is not read again"
 
 
 def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> None:
@@ -77,6 +78,7 @@ def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> N
 
 @pytest.mark.parametrize("line, counts", [
     (said(5, "go on"), True),
+    (said(5, "go on", quotes={"type": "user"}), True),
     (said(5, [{"type": "text", "text": "go on"}]), True),
     ({"type": "user", "timestamp": at(5), "message": {"content": "go on"}}, True),
     (said(5, "go on", origin={"kind": "task-notification"}), False),
@@ -89,7 +91,7 @@ def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> N
     (said(5, "what was said so far", isCompactSummary=True), False),
     ({"type": "user", "timestamp": at(5), "message": {"content": "<task-notification>x</task-notification>"}}, False),
     ({"type": "user", "timestamp": at(5), "message": {"content": "<local-command-stdout>x</local-command-stdout>"}}, False),
-], ids=["typed", "in blocks", "by an older Claude Code", "a notification", "a hook's", "a tool's result", "no text", "a reload", "undated", "cut",
+], ids=["typed", "naming its type twice", "in blocks", "by an older Claude Code", "a notification", "a hook's", "a tool's result", "no text", "a reload", "undated", "cut",
         "a compaction's summary", "an older Claude Code's notification", "an older one's command output"])
 def test_a_session_was_prompted_when_its_user_last_wrote(account: Path, line: dict | str, counts: bool) -> None:
     path = wrote(account, ONE, said(1, "start"), line)
