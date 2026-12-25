@@ -28,7 +28,7 @@ CAPS = ((1, 1), (3, 7))  # (runs, days): a gated run is held once this many star
 RUN_NAME = "%Y-%m-%dT%H%M%SZ"  # a run's directory and its name in the log: the end of its period, in UTC
 STARTED = re.compile(r"\S+ (\S+) started: ")  # a log line saying a run started, its run's name captured
 STAGE_TIMEOUT = 4 * 3600  # seconds; a stage reading a heavy week runs about an hour
-BATCH_CHARS = 300_000  # digest text one read-fresh subagent reads
+BATCH_CHARS = 300_000  # digest text one read-fresh reader reads
 FIRST_WEEKS = 8  # how far back a repo retro's first run reads, given no --since; --first-weeks overrides it
 REPORT_PATH = f"{qualified.RETRO}/report.md"  # in the agent repo, which synthesis writes
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
@@ -37,6 +37,9 @@ PROBE = HERE / "probe.py"
 GIVE_UP = 3600  # seconds without a free host, or without an answer from one, on a clock that stands still while this host sleeps
 SEND_AT_MOST = 100  # MB: a quarter of an hour on a phone hotspot at 100 KB/s
 CONNECTED = 60  # seconds past which a try had reached the host: one that cannot ends at ssh's connect timeout
+# How a stage starts its readers and waits on them. `spawn` holds a reader to what the environment says; `job wait`
+# reads any file these options name.
+READERS = (("command", "spawn *"), ("command", "job wait *"), ("refuse", "job wait *--log*"), ("refuse", "job wait *--status*"))
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
 # path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;
 # `log -p` and `show` read the same history from the repo's objects alone.
@@ -55,7 +58,7 @@ class Stage:
     fresh: bool = False
     """Confined to the run directory, which holds no earlier report while it runs."""
     model: str = MODEL
-    """The model the stage and its subagents run on; a run's --model overrides it for every stage."""
+    """The model the stage and its readers run on; a run's --model overrides it for every stage."""
     effort: str = EFFORT
     runs: tuple[Path, ...] = ()
     """Scripts the stage may run, each given the run directory and nothing else."""
@@ -278,8 +281,8 @@ def went_wrong(stage: Stage, status: int, read: Read) -> str:
     return ""
 
 
-def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
-    """The command line of a stage's model run. It starts from none of the host's settings and reads the run
+def held(stage: Stage, run: Path, within: Reach) -> list[str]:
+    """What a stage and each of its readers may do, as `model-runs run`'s flags. It reads the run
     directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, and runs git
     without the options that write a file or read one outside the repo. Every other call is refused, since nobody is there to approve it."""
     needs = [("reads", run), ("writes", run)]
@@ -291,9 +294,24 @@ def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
         needs += [("command", f"git -C {d} {sub}{rest}") for d in within.git for sub in GIT_READS for rest in ("", " *")]
     if stage.runs:
         needs += [("command", f"{script} {run}") for script in stage.runs] + [("command-timeout", STAGE_TIMEOUT)]
+    return [f"--{need}={value}" for need, value in needs]
+
+
+def launch(stage: Stage, held: list[str], place: Path) -> list[str]:
+    """The command line of a stage's model run, which starts from none of the host's settings and does what it is
+    `held` to, and starts its readers in `place`, waits on them and reads their reports."""
     return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
-            "--model", stage.model, "--effort", stage.effort, "--subagents", stage.model, "--inherit", "nothing",
-            *(f"--{need}={value}" for need, value in needs)]
+            "--model", stage.model, "--effort", stage.effort, "--inherit", "nothing", *held,
+            f"--reads={place / 'readers'}", *(f"--{need}={value}" for need, value in READERS)]
+
+
+def environment(held: list[str], place: Path, path: str) -> dict[str, str]:
+    """What a stage's environment adds to the run's, whose PATH is `path`. Its readers are `held` as it is, and their
+    runs, their jobs and the tmux server they run on are in `place`, where neither it nor a reader may write but in the
+    reader's own run: a job runs a file from there, and holds the whole environment in another as it starts."""
+    return dict(GIT_OPTIONAL_LOCKS="0", PATH=f"{HERE.parents[1] / 'bin'}:{path}", SPAWN_NEEDS=json.dumps(held),
+                SPAWN_STATE_DIR=str(place / "readers"), JOB_STATE_DIR=str(place / "jobs"), JOB_TMUX_SOCKET=str(place / "tmux"),
+                MX_SPAWNED="1")  # its waits block in place, where the user's shell moves a long call to `job`
 
 
 def prompt_values(kind: Kind, terms: Terms, run: Path, agent: Path, repos: list[Path]) -> dict[str, str]:
@@ -308,6 +326,12 @@ def prompt_values(kind: Kind, terms: Terms, run: Path, agent: Path, repos: list[
                        f"{retro_collect.SAMPLE_WINDOW[0].days // 7} to {retro_collect.SAMPLE_WINDOW[1].days // 7} "
                        f"weeks before the period's end",
                 focus=f'max named a focus for this run: "{terms.focus}".' if terms.focus else "max named no focus for this run.")
+
+
+def stage_prompt(stage: Stage, template: str, readers: str, values: Mapping[str, str]) -> str:
+    """A stage's prompt, from its template and the one on readers that every stage's holds."""
+    values = {**values, "stage": stage.name, "model": stage.model, "effort": stage.effort}
+    return render(template, values | {"readers": render(readers, values)})
 
 
 def render(template: str, values: dict[str, str]) -> str:

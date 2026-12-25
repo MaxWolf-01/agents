@@ -20,8 +20,9 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
 
@@ -94,9 +95,11 @@ def eventually(check: Callable[[], bool], seconds: float = 30) -> bool:
 
 
 @pytest.mark.starts_process
-def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stays_staged(tmp_path: Path, stub: Path, repo: Path) -> None:
+def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stays_staged(
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A first run from a session's ticket worktree, whose agent/ is a worktree of the agent repo: the
     report lands in the agent repo's main checkout."""
+    monkeypatch.delenv("MX_SPAWNED", raising=False)
     agent, worktree, branch = repo / "agent", tmp_path / "agents-ticket", "ticket/x"
     git(repo, "worktree", "add", "-q", "-b", branch, str(worktree))
     git(agent, "worktree", "add", "-q", "-b", branch, str(worktree / "agent"))
@@ -123,14 +126,16 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     assert re.findall(r"^- ([\d.]+) \w{10} \(.*\): (.*)$", (run / "versions.md").read_text(), re.M) == [("1.0.0", "mx v1.0.0")]
     assert (run / "permissions/claude/auto-mode.json").is_file()
     fresh = (stub / "read fresh.argv").read_text().splitlines()
-    assert "--restricted" in fresh and "--add-dir" not in fresh and "Bash" not in fresh[fresh.index("--tools") + 1]
+    assert "--restricted" in fresh and Path(fresh[fresh.index("--add-dir") + 1]).name == "readers"
+    assert fresh[fresh.index("--add-dir") + 2].startswith("--"), "beside its readers' reports, its run directory alone"
+    assert "Bash(spawn *)" in fresh
     args, denied, allowed = rules(stub, "lens pass")
     assert args[args.index("--permission-mode") + 1] == "manual" and args[args.index("--permission-prompts") + 1] == "none"
     assert f"Bash({retro_run.HERE / 'probe.py'} {run})" in allowed and f"Bash(git -C {agent} * --output*)" in denied
     assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{run}/**)"]
     env = (stub / "lens pass.env").read_text().splitlines()
-    assert {f"CLAUDE_CODE_SUBAGENT_MODEL={WORKFLOW.stages[3].model}", "BASH_DEFAULT_TIMEOUT_MS=14400000",
-            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0", "GIT_OPTIONAL_LOCKS=0"} <= set(env)
+    assert {"BASH_DEFAULT_TIMEOUT_MS=14400000", "GIT_OPTIONAL_LOCKS=0", "MX_SPAWNED=1"} <= set(env)
+    assert "Agent" not in args[args.index("--tools") + 1].split(",") and not any("SUBAGENT_MODEL" in line for line in env)
 
 
 @pytest.mark.starts_process
@@ -230,12 +235,20 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
         resume()
 
 
+@pytest.fixture
+def short_tmp(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A TMPDIR for what a killed run leaves there, on a path short enough for a tmux socket."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+        monkeypatch.setenv("TMPDIR", scratch)
+        yield
+
+
 @pytest.mark.starts_process
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc, and the parent-death signal is Linux's")
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL], ids=["stopped", "killed"])
 def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
         tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, sig: signal.Signals,
-        awaited: Callable[..., None]) -> None:
+        awaited: Callable[..., None], short_tmp: None) -> None:
     """Started with no --homes, it has read the sessions of the profiles under the home by then."""
     monkeypatch.setenv("STUB_HANG", "1")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
@@ -262,6 +275,63 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
     if sig == signal.SIGTERM:
         assert run.returncode == 128 + signal.SIGTERM
         assert last_logged(tmp_path).startswith("stopped: SIGTERM during read-fresh, which ended with it")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc, and the parent-death signal is Linux's")
+@pytest.mark.parametrize("how", ["left", signal.SIGTERM, signal.SIGKILL], ids=["left by its stage", "stopped", "killed"])
+def test_a_reader_ends_with_its_stage_however_that_ends(
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, how: str | signal.Signals,
+        awaited: Callable[..., None], short_tmp: None) -> None:
+    """A real `spawn`, `job` and tmux, and the stub `claude` for the stage and for its reader."""
+    (stub / "bin/tmux").unlink()
+    monkeypatch.setenv("STUB_READER", "left" if how == "left" else "waited on")
+    monkeypatch.setenv("STUB_FAILS_AT", "follow up")
+    pids = stub / "reader.pids"
+    run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
+                            "--data", str(tmp_path / "data"), "--homes", str(tmp_path / ".claude")],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert eventually(pids.exists), "the reader started its model run"
+        if how != "left":
+            run.send_signal(how)
+        run.wait(60)
+        reader = [int(p) for p in pids.read_text().split()]
+        if how != signal.SIGKILL:
+            assert not any(map(alive, reader)), "the reader ended before the run went on"
+            assert [json.loads(line)["exit"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()
+                    if json.loads(line)["site"] == "spawn"] == ["stopped"], "with its line in the model run log"
+        assert eventually(lambda: not any(map(alive, reader))), "the reader ended with the run"
+        for left in ("tmux -D", "job __exec", "session-message"):
+            awaited(left, within=10)
+    finally:
+        run.kill()
+        awaited(kill=True)
+
+
+def test_the_readers_still_running_are_stopped_and_the_ended_ones_left(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ended", "running"):
+        (tmp_path / "jobs" / name).mkdir(parents=True)
+        (tmp_path / "jobs" / name / "meta").touch()
+    (tmp_path / "jobs/ended/status").write_text("exit=0\n")
+    asked: list[tuple[list[str], dict[str, str]]] = []
+    monkeypatch.setattr(retro_run.subprocess, "run", lambda command, env, **_: asked.append((command, env)))
+    stages = {"JOB_STATE_DIR": str(tmp_path / "jobs")}
+    retro_run.end_readers(tmp_path, stages)
+    assert asked == [(["job", "stop", "running"], stages)], "in the stage's own jobs, not the user's of that name"
+
+
+def test_the_run_directory_keeps_each_readers_run_and_output_and_none_of_its_jobs_other_files(tmp_path: Path) -> None:
+    """A stage that ran again in a resumed run adds to what its first run left."""
+    place, into = tmp_path / "place", tmp_path / "run/readers/lens-pass"
+    for file, text in {"readers/tests/1/report.md": "found\n", "jobs/tests/log": "report: x\n", "jobs/tests/env": "TOKEN=x"}.items():
+        (place / file).parent.mkdir(parents=True, exist_ok=True)
+        (place / file).write_text(text)
+    (into / "before/1").mkdir(parents=True)
+    retro_run.keep(place, into)
+    assert sorted(str(p.relative_to(into)) for p in into.rglob("*")) == [
+        "before", "before/1", "tests", "tests/1", "tests/1/report.md", "tests/log"]
 
 
 @pytest.mark.starts_process
@@ -494,17 +564,23 @@ def test_a_run_that_fails_before_its_stages_says_why_as_its_last_line(tmp_path: 
 
 
 @pytest.mark.starts_process
-def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_last_line(tmp_path: Path, stub: Path, repo: Path) -> None:
+@pytest.mark.parametrize("broken, says", [("collect", "collect: NotADirectoryError: "),
+                                          ("tmux", "read-fresh: RuntimeError: tmux exited 1 before a reader could run on it")])
+def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_last_line(
+        tmp_path: Path, stub: Path, repo: Path, broken: str, says: str) -> None:
     """And it leaves its caller's signal handlers as it found them: a run in-process once left TERM
     ignored, and every process started after it unstoppable."""
-    (tmp_path / "data/agents").mkdir(parents=True)
-    (tmp_path / "data/agents/runs").write_text("a file where the runs' directory goes")
+    if broken == "tmux":
+        (stub / "bin/tmux").write_text("#!/usr/bin/env bash\nexit 1\n")
+    else:
+        (tmp_path / "data/agents").mkdir(parents=True)
+        (tmp_path / "data/agents/runs").write_text("a file where the runs' directory goes")
     found = {s: signal.getsignal(s) for s in retro_run.STOP}
 
-    with pytest.raises(OSError):
+    with pytest.raises((OSError, RuntimeError)):
         retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST)
 
-    assert last_logged(tmp_path).startswith("failed: collect: NotADirectoryError: ")
+    assert last_logged(tmp_path).startswith(f"failed: {says}") and ran(stub) == []
     assert {s: signal.getsignal(s) for s in retro_run.STOP} == found
 
 

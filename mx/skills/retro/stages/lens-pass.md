@@ -25,11 +25,12 @@ The report's rules and the weighing are `{{skills}}/retro/REPORT.md`. You may re
 
 1. Read REPORT.md, `follow-up.md`, `touched.md` and the tickets in `proposed/`; `notes/` too, and in a workflow retro `deep/`. Then list the tickets in flight that `in-flight.md` names, each by its slug and a line on what it changes, read from `in-flight/`.
 2. Point the pass: the code the period's commits touched, the code the proposed tickets name, the focus max named, the code his TODO files name, and the code and commands the period's friction and max's corrections concern. Write this direction down, a path or module per line with what pointed at it, as `lens-pass/direction.md`.
-3. Spawn one subagent per code lens but architecture, in parallel, and architecture's once `lens-pass/tests.md` is written, with that file added to what it is given: where tests are slow, need heavy fakes or hold nothing is where it looks first. Each is given the prompt below, its code lens's section, `lens-pass/direction.md`, the list of tickets in flight, and the candidates of its code lens that `previous/current.md` carries, Dismissed included.
-4. When they return, check each wrote its file; spawn a fresh one for any that did not.
+3. Start one reader per code lens but architecture, as Readers below says, each at {{effort}} effort, and architecture's once the tests reader has ended, with `lens-pass/tests.md` added to what it is given: where tests are slow, need heavy fakes or hold nothing is where it looks first. The tests reader alone starts without `--short-cache`: its probes run for longer than that cache lasts. Each follows the prompt below and its code lens's section, and is given `lens-pass/direction.md`, the list of tickets in flight, and the candidates of its code lens that `previous/current.md` carries, Dismissed included; write the last two into a file of the run directory for it to read.
+4. When they have ended, check each wrote its file; start a fresh reader for any that did not.
 
 The stage is done when `lens-pass/` holds `architecture.md`, `bloat.md`, `tests.md`, `footguns.md` and `escaped-defects.md`.
 
+{{readers}}
 ## A code lens's prompt
 
 You read the code of the repos named above through one code lens, starting from the direction you were given and following what you find past it. A candidate is a change the code or its environment should get. Each carries:
@@ -40,7 +41,7 @@ You read the code of the repos named above through one code lens, starting from 
 - **In flight**: the ticket in flight that already takes it up, where one does. The candidate then cites that ticket, and proposes nothing beside it.
 - **Standing**: the id of the candidate in `previous/current.md` it is, where it is one, so it is rechecked under that id. One max dismissed comes back only on evidence dated after his verdict, which it names.
 
-Write `{{run}}/lens-pass/<code lens>.md`: the candidates in the order of REPORT.md's weighing, then a line on where you looked. A code lens that finds nothing gets that line alone. Reply with the file's path alone.
+Write `{{run}}/lens-pass/<code lens>.md`: the candidates in the order of REPORT.md's weighing, then a line on where you looked. A code lens that finds nothing gets that line alone. Name the file's path in your report.
 
 ## The code lenses
 
