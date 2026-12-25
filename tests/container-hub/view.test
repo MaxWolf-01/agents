@@ -84,7 +84,6 @@ def reading(read):
 
 QUESTION = ("---\ndate: 2026-10-07\n---\n\n# {title}\n\n## Questions\n\n"
             "- [Q1] **Which way?** A call only the user can make.\n  - (a) this way *my pick*\n  - (b) that way\n")
-TRELLIS_VERSION = re.search(r'TRELLIS_VERSION = "(.+)"', (BIN / "container-hub").read_text())[1]
 HLJS_VERSION = re.search(r'HLJS_VERSION = "(.+)"', (BIN / "diffview").read_text())[1]
 # A page that records each POST it makes to the hub, so a check that the tab sent nothing reads what it sent.
 RECORD_POSTS = """if (window === top) { const f = window.fetch; window.posts = [];
@@ -164,8 +163,7 @@ exit 1
         self.tmux_shim.chmod(0o755)
         self.env = fakes.scrubbed(self.home)
         self.env["PATH"] = f"{self.tmux_shim.parent}:{self.env['PATH']}"
-        (self.home / ".cache/container-hub").mkdir(parents=True)
-        (self.home / ".cache/container-hub" / f"trellis-{TRELLIS_VERSION}").symlink_to(run / "trellis")
+        fakes.with_trellis(self.home)
 
         (self.agent / "tickets").mkdir(parents=True)
         self.git(self.code, "init", "-q")
@@ -5050,8 +5048,6 @@ def main(args: Args) -> None:
     if args.shuffle:
         random.Random(args.shuffle).shuffle(names)
     scratch = Path(tempfile.mkdtemp(prefix="hub-view."))  # every world's, and what they share; short, as World.build says
-    # trellis, which a hub fetches on first use into its HOME's cache: fetched once, by the first world's hub
-    (scratch / "trellis").mkdir()
     try:
         with sync_playwright() as pw:
             try:
