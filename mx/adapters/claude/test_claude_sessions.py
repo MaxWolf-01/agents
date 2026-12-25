@@ -159,8 +159,8 @@ ENVELOPE = re.compile(
 
 
 @contextmanager
-def inbox(profile: Path, path: Path, read: Callable[[str], None]) -> Iterator[None]:
-    """This process registered as a session whose inbox hands each message to `read`, then closes the connection."""
+def inbox(profile: Path, path: Path, read: Callable[[str], None], answer: bytes = b"") -> Iterator[None]:
+    """This process registered as a session whose inbox answers each message with `answer`, hands it to `read`, then closes the connection."""
     with socket.socket(socket.AF_UNIX) as listening:
         listening.bind(str(path))
         listening.listen()
@@ -172,7 +172,9 @@ def inbox(profile: Path, path: Path, read: Callable[[str], None]) -> Iterator[No
                 except OSError:  # shut down
                     return
                 with connection, connection.makefile(newline="", encoding="utf-8") as message:
-                    read(message.read())
+                    text = message.read()
+                    connection.sendall(answer)
+                    read(text)
 
         taking = threading.Thread(target=take, daemon=True)
         taking.start()
@@ -203,11 +205,12 @@ def test_a_message_reaches_the_inbox_as_one_line_claude_code_reads_as_a_cross_se
         holds()
 
 
-def test_sending_ends_once_the_session_has_read_the_message(profile: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("answer", [b"", b"ok"], ids=["a silent inbox", "one that answers first"])
+def test_sending_ends_once_the_session_has_read_the_message(profile: Path, tmp_path: Path, answer: bytes) -> None:
     returned = threading.Event()
     early: list[bool] = []
     # The clock is how long a `send` that waits for nobody has to give itself away.
-    with inbox(profile, tmp_path / "inbox.sock", lambda _: early.append(returned.wait(0.2))):
+    with inbox(profile, tmp_path / "inbox.sock", lambda _: early.append(returned.wait(0.2)), answer):
         base_harness.send(base_harness.live_sessions()[0], "ship it", "hypervisor")
         returned.set()
     assert early == [False]

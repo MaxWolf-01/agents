@@ -208,6 +208,12 @@ def test_a_command_about_a_run_goes_to_the_host_its_ticket_is_on_and_answers_as_
     assert world.ran[-1] == f"{FAR}$ env DISPATCH_EFFORT=low bash {SCRATCH}/dispatch-ctl {' '.join(command)}"
 
 
+def test_a_command_about_a_run_nothing_records_asks_for_its_host() -> None:
+    world = World()
+    assert world.play("ctl", "stop", SLUG) == 1
+    assert world.said == [f"no run of {SLUG} recorded here; --host names the host to run this on"]
+
+
 def test_a_spawn_naming_this_machine_local_is_refused_with_its_name() -> None:
     world = spawning()
     assert world.play("ctl", "--host", "local", "spawn", SLUG, "opus") == 1

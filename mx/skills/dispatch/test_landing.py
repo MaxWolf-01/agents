@@ -11,6 +11,7 @@ and the one a session renders by hand beside it.
 
 import os
 import re
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -541,3 +542,5 @@ def test_a_landing_goes_on_without_the_commands_mx_does_not_install(tmp_path: Pa
     monkeypatch.setenv("PATH", str(tmp_path))
     assert landing.Gh({"Backend": str(tmp_path)}).pull_request("helferline/Backend", "7") is None
     assert landing.called(["diffview", "--serve", str(tmp_path)]).returncode == 127
+    with pytest.raises(FileNotFoundError, match="gone"):  # a directory that is missing is no missing command
+        landing.called([sys.executable, "-c", ""], cwd=tmp_path / "gone")

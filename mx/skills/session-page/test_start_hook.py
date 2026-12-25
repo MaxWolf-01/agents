@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 from collections.abc import Callable
@@ -42,7 +43,7 @@ def started(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> C
     def start(cwd: Path, session: str) -> str:
         hook = {"session_id": session, "cwd": str(cwd), "hook_event_name": "SessionStart", "source": "startup"}
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
-        start_hook.main()
+        runpy.run_path(start_hook.__file__, run_name="__main__")
         out = capsys.readouterr().out
         return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
 

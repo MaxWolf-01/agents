@@ -32,12 +32,14 @@ import http.server
 import json
 import os
 import re
+import runpy
 import select
 import shlex
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -1181,7 +1183,7 @@ def test_the_board_renders_the_agent_repo_its_project_holds(tmp_path: Path, path
 
 @pytest.mark.starts_process
 def test_a_project_whose_agent_directory_is_not_a_repo_yet_still_renders(
-    tmp_path: Path, path_with: Callable[..., Path]
+    tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The state a project is in before the split: one repo holding both. The board reads it rather
     than dying on a checkout that is not there."""
@@ -1190,7 +1192,8 @@ def test_a_project_whose_agent_directory_is_not_a_repo_yet_still_renders(
     tickets.mkdir(parents=True)
     ticket(tickets / "map-columns.md", "open", priority=1, size="S", name="Map columns once per bank")
     one_commit(code, "the project, tracker and all")
-    board.main(board.Args(tickets_root=tickets, out=tmp_path / "board.html", open=False, watch=False))
+    monkeypatch.setattr(sys, "argv", ["board", str(tickets), "--out", str(tmp_path / "board.html"), "--no-open", "--no-watch"])
+    runpy.run_path(board.__file__, run_name="__main__")
     page = (tmp_path / "board.html").read_text()
     assert "Map columns once per bank" in page and "the project, tracker and all" in page
 
