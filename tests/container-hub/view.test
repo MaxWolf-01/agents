@@ -166,7 +166,6 @@ exit 1
         self.env["PATH"] = f"{self.tmux_shim.parent}:{self.env['PATH']}"
         (self.home / ".cache/container-hub").mkdir(parents=True)
         (self.home / ".cache/container-hub" / f"trellis-{TRELLIS_VERSION}").symlink_to(run / "trellis")
-        fakes.with_reader(self.home)
 
         (self.agent / "tickets").mkdir(parents=True)
         self.git(self.code, "init", "-q")
@@ -4588,7 +4587,6 @@ class Laptop:
         self.home, self.sock = w.scratch / "lap", w.scratch / "lap.sock"
         (self.home / ".claude/sessions").mkdir(parents=True)
         (self.home / ".claude/projects").mkdir()  # an account the form offers
-        fakes.with_reader(self.home)
         self.received, recorder = w.scratch / "lap-received", w.scratch / "recorder.py"
         recorder.write_text("import os, sys, tty\ntty.setraw(0)\nos.write(1, b'\\x1b[?2004h')\nout = open(sys.argv[1], 'ab', buffering=0)\n"
                             "while data := os.read(0, 4096):\n    out.write(data)\n")
@@ -4795,8 +4793,6 @@ def a_peers_session_set_aside(w: World) -> None:
 @scenario
 def a_peers_item_judged(w: World) -> None:
     """hypervisor-ranks-what-waits-on-max: this host's hub reads the judgments of every host's items."""
-    if not fakes.READER:
-        return skipped("a judgment of the laptop's item", "no mx plugin here, whose session page reader the hub reads a question by")
     with laptop_relayed(w) as lap:
         asking = lap.home / ".claude/session-pages" / PEER
         fakes.page(asking / "index.html")

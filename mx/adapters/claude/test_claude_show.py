@@ -261,14 +261,10 @@ def test_a_transcript_brought_to_another_account_keeps_what_is_beside_it(account
     assert {claude.label(h) for h in front_end.homes_in(account.parent)} == {"claude", "work"}
 
 
-def test_the_newest_plugin_is_read_and_what_each_account_and_session_has_of_it(account: Path) -> None:
-    for version in ("1.0.9", "1.0.10"):
-        (account / f"plugins/cache/market/mx/{version}/skills").mkdir(parents=True)
-        (account / f"plugins/cache/market/mx/{version}/skills/a.py").touch()
+def test_the_plugin_each_account_and_session_has_is_read(account: Path) -> None:
     claude = front_end.at(account)
-    assert front_end.plugin_file("skills/a.py") == account / "plugins/cache/market/mx/1.0.10/skills/a.py"
-    assert front_end.plugin_file("skills/none.py") is None
     assert (claude.plugin_installed(account), claude.plugin_loaded(account, ONE)) == (None, None)
+    (account / "plugins").mkdir()
     (account / "plugins/installed_plugins.json").write_text(json.dumps({"plugins": {"mx@MaxWolf-01": [{"version": "1.0.10"}]}}))
     (account / "plugins/data/mx-MaxWolf-01/sessions").mkdir(parents=True)
     (account / f"plugins/data/mx-MaxWolf-01/sessions/{ONE}").write_text("1.0.9\n")

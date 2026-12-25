@@ -4,7 +4,7 @@
 import json
 import os
 import shlex
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -170,10 +170,6 @@ def resume_in_a_shell(session: str, home: Path) -> str:
 
 def unreleased(session: str, home: Path, released: str) -> str:
     return ""
-
-
-def plugin_file(path: str) -> Iterator[tuple[tuple[int, ...], Path]]:
-    return iter(())
 
 
 def plugin_installed(home: Path) -> str | None:

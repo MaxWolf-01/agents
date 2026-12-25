@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
-from check import check, finish, skipped, until  # noqa: E402
+from check import check, finish, until  # noqa: E402
 from fakes import page  # noqa: E402
 
 ASKER = "efefefef-0000-4000-8000-000000000009"
@@ -53,44 +53,37 @@ date: 2026-12-17
 - [A1] **Upload the raw logs** from the lab machine.
 """
 
-if not fakes.READER:
-    skipped("a session's open questions and to-dos", "no mx plugin here, whose session page reader the hub reads a page by")
-else:
-    alpha = world.repo("alpha", [])
-    page(alpha / "agent/tickets/voice-picker.md", fakes.ticket_text("voice-picker") + "\n## Questions\n\n- [D1] **Does it remember the voice per book?**\n")
-    asking = home / ".claude" / "session-pages" / ASKER
-    page(asking / "agent-repo", f"{alpha / 'agent'}\n")
-    unblocks = "Unblocks" in fakes.READER.read_text()  # an older reader refuses the line
-    page(asking / "turns" / "01.md", RECORD + "  - Unblocks: the `parser`, an hour\n" * unblocks)
-    os.utime(asking / "turns" / "01.md", (world.clock.now - 50,) * 2)
-    world.opened(page(asking / "index.html"), ASKER)
-    world.registered(ASKER, "idle")
-    asks = world.view(ASKER)["asks"]
-    check("an idle session's unit carries every open question, then every to-do, by its handle",
-          [("Q1", "question"), ("Q2", "question"), ("A1", "todo")], [(a["handle"], a["kind"]) for a in asks])
-    q1 = asks[0]
-    check("a question's headline is HTML, as its card shows it", "Which layout does the <em>picker</em> take?", q1["headline"])
-    check("...and so are its options, each by its letter", [("a", "A list with a <code>preview</code> button"), ("b", "A grid of cards")],
-          [(o["letter"], o["text"]) for o in q1["options"]])
-    check("its recap is the whole of it as HTML, a list under it a list",
-          True, "Today the voice is one setting." in q1["recap"] and "<li>a list under it stays a list</li>" in q1["recap"])
-    check("the artefact it leans on links where the session page links it: under the session's show/, as a file URL",
-          [{"text": "the three layouts", "href": (asking / "show/picker/index.html").as_uri()}], q1["links"])
-    check("a question put to the user for a ticket links the ticket, as its card does, and has no recap",
-          ("", [{"text": "voice-picker, its ticket", "href": (alpha / "agent/tickets/voice-picker.md").as_uri()}]), (asks[1]["recap"], asks[1]["links"]))
-    check("a to-do's detail is its words after the headline", "from the lab machine.", asks[2]["detail"])
-    if unblocks:
-        check("what an answer unblocks is HTML, and empty where the record does not say", ["", "the <code>parser</code>, an hour"],
-              [a["unblocks"] for a in asks[1:]])
-    else:
-        skipped("what an answer unblocks", "the mx plugin here is from before a record says it")
-    check("each says when the record asking it was written", world.clock.now - 50, q1["written"])
-    for state in ("busy", "waiting"):
-        world.registered(ASKER, state, **({"waiting_for": "permission prompt"} if state == "waiting" else {}))
-        check(f"a {state} session's unit still carries them, to be answered once its turn ends", 3, len(world.view(ASKER)["asks"]))
-    world.ended(ASKER)
-    ended = world.view(ASKER)
-    check("an ended session's carries none: nothing can take its answer", [], ended["asks"] if ended else [])
+alpha = world.repo("alpha", [])
+page(alpha / "agent/tickets/voice-picker.md", fakes.ticket_text("voice-picker") + "\n## Questions\n\n- [D1] **Does it remember the voice per book?**\n")
+asking = home / ".claude" / "session-pages" / ASKER
+page(asking / "agent-repo", f"{alpha / 'agent'}\n")
+page(asking / "turns" / "01.md", RECORD + "  - Unblocks: the `parser`, an hour\n")
+os.utime(asking / "turns" / "01.md", (world.clock.now - 50,) * 2)
+world.opened(page(asking / "index.html"), ASKER)
+world.registered(ASKER, "idle")
+asks = world.view(ASKER)["asks"]
+check("an idle session's unit carries every open question, then every to-do, by its handle",
+      [("Q1", "question"), ("Q2", "question"), ("A1", "todo")], [(a["handle"], a["kind"]) for a in asks])
+q1 = asks[0]
+check("a question's headline is HTML, as its card shows it", "Which layout does the <em>picker</em> take?", q1["headline"])
+check("...and so are its options, each by its letter", [("a", "A list with a <code>preview</code> button"), ("b", "A grid of cards")],
+      [(o["letter"], o["text"]) for o in q1["options"]])
+check("its recap is the whole of it as HTML, a list under it a list",
+      True, "Today the voice is one setting." in q1["recap"] and "<li>a list under it stays a list</li>" in q1["recap"])
+check("the artefact it leans on links where the session page links it: under the session's show/, as a file URL",
+      [{"text": "the three layouts", "href": (asking / "show/picker/index.html").as_uri()}], q1["links"])
+check("a question put to the user for a ticket links the ticket, as its card does, and has no recap",
+      ("", [{"text": "voice-picker, its ticket", "href": (alpha / "agent/tickets/voice-picker.md").as_uri()}]), (asks[1]["recap"], asks[1]["links"]))
+check("a to-do's detail is its words after the headline", "from the lab machine.", asks[2]["detail"])
+check("what an answer unblocks is HTML, and empty where the record does not say", ["", "the <code>parser</code>, an hour"],
+      [a["unblocks"] for a in asks[1:]])
+check("each says when the record asking it was written", world.clock.now - 50, q1["written"])
+for state in ("busy", "waiting"):
+    world.registered(ASKER, state, **({"waiting_for": "permission prompt"} if state == "waiting" else {}))
+    check(f"a {state} session's unit still carries them, to be answered once its turn ends", 3, len(world.view(ASKER)["asks"]))
+world.ended(ASKER)
+ended = world.view(ASKER)
+check("an ended session's carries none: nothing can take its answer", [], ended["asks"] if ended else [])
 
 # --- the marks the user puts on the queue's items
 
