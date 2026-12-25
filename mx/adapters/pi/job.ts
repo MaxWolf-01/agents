@@ -1,0 +1,65 @@
+// The extension pi's install links: every bash call of a pi session runs under `job call`, and says in its environment
+// which pi it is of, for `pi_hook.py` to read. The commands beside the adapters come first on a call's PATH, since pi
+// takes no plugin that would put them there.
+//
+// pi resolves its own package for an extension wherever the file lies
+// (https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md).
+
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { type BashSpawnContext, createBashToolDefinition, type ExtensionAPI, SettingsManager } from "@earendil-works/pi-coding-agent";
+
+const BIN = path.resolve(realpathSync(fileURLToPath(import.meta.url)), "../../../bin");
+
+export default function (pi: ExtensionAPI) {
+	const settings = SettingsManager.create(process.cwd());
+	const prefix = settings.getShellCommandPrefix();
+	let mode = "";
+	pi.registerTool(
+		createBashToolDefinition(process.cwd(), {
+			...(settings.getShellPath() && { shellPath: settings.getShellPath()! }),
+			spawnHook: (call) => underJob(call, mode, prefix),
+		}),
+	);
+	pi.on("session_start", (_event, ctx) => {
+		mode = ctx.mode;
+		if (mode === "tui") register(ctx.sessionManager.getSessionId());
+	});
+}
+
+/** A bash call of a pi in `mode` as it runs under `job call`: for 30 s where a message can say later how it ended, else to its end. */
+export function underJob({ command, cwd, env }: BashSpawnContext, mode: string, prefix = ""): BashSpawnContext {
+	const window = mode === "tui" && !env.MX_SPAWNED ? "--within 30" : "--no-window";
+	const whole = prefix ? `${prefix}\n${command}` : command;
+	return {
+		command: `exec job call ${jobName(command)} ${window} --as ${quoted(command)} -- bash -c ${quoted(whole)}`,
+		cwd,
+		env: { ...env, PATH: `${BIN}:${env.PATH}`, MX_PI_PID: String(process.pid), MX_PI_MODE: mode },
+	};
+}
+
+/** The command's first word, past a `cd … &&` and the variables it sets, then six hex digits. */
+function jobName(command: string): string {
+	const words = command.replace(/^cd [^]*? && /, "").trim().split(/\s+/);
+	const first = words.find((word) => !word.includes("=")) ?? "";
+	return `${first.split("/").at(-1)!.toLowerCase().replace(/[^a-z0-9]/g, "") || "call"}-${randomBytes(3).toString("hex")}`;
+}
+
+const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * Says which session this process holds, for a message to one that was resumed in another process (`pi_send.py`). The
+ * entries of processes that have ended go here, since a pi whose pane is closed gets to run nothing more.
+ */
+function register(session: string) {
+	const entries = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-running");
+	mkdirSync(entries, { recursive: true });
+	for (const entry of readdirSync(entries)) if (!existsSync(`/proc/${parseInt(entry)}`)) rmSync(path.join(entries, entry), { force: true });
+	const own = path.join(entries, `${process.pid}.json`);
+	const began = readFileSync("/proc/self/stat", "utf8").split(")").at(-1)!.trim().split(" ")[19];
+	writeFileSync(`${own}.new`, JSON.stringify({ session, began }));
+	renameSync(`${own}.new`, own);
+}
