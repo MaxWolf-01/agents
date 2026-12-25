@@ -142,7 +142,7 @@ def first(state: str, repo: Path, now: datetime) -> Briefing | None:
     `now` is the moment the run starts, not the moment it answers: the session's last activity is
     what a change is read as told or untold against (on_change), and a change arriving while the
     repo is being explored is one the session has not heard."""
-    answer = ask(["--system-prompt", SYSTEM], state, repo)
+    answer = ask(["--because", "first", "--system-prompt", SYSTEM], state, repo)
     if not answer:
         return None
     return Briefing(answer["result"].strip(), now, answer["session_id"], now, now, 0)
@@ -183,7 +183,7 @@ def ask(args: list[str], prompt: str, repo: Path) -> dict | None:
     # CLAUDE.md is a file it reads like any other.
     try:
         done = subprocess.run(
-            [str(MODEL_RUNS), "run", "--site", "briefing", "--kind", "pass-on", "--because", "first", "--json", "--timeout", str(RUN_LIMIT), *args,
+            [str(MODEL_RUNS), "run", "--site", "briefing", "--kind", "pass-on", "--json", "--timeout", str(RUN_LIMIT), *args,
              "--model", MODEL, "--effort", EFFORT, "--inherit", "nothing",
              *(part for command in COMMANDS for part in ("--command", command))],
             input=prompt, cwd=repo, capture_output=True, text=True, timeout=RUN_LIMIT + 30,  # the limit model-runs sets ends the run and writes its line; this one is for a model-runs that hangs
