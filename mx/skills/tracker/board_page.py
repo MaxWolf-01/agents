@@ -930,6 +930,7 @@ ${groups}
       const s = Object.assign(document.createElement("script"), { src, integrity, crossOrigin: "anonymous" });
       s.onload = loaded;
       s.onerror = () => failed(new Error("refused or missing: " + src));
+      setTimeout(() => failed(new Error("no answer in 15 s: " + src)), 15000);  // a connection that hangs fires neither
       document.head.append(s);
     }).then(() => document.fonts.ready);  // a label is measured as it is drawn, so in the board's own font
     loading.catch((e) => console.error("the graph engine did not load:", e));

@@ -9,47 +9,47 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+import house_css
 
 SHOW = Path(__file__).resolve().parent
 MX = SHOW.parents[1]
 FAMILIES = ["400 17px Newsreader", "600 17px Newsreader", "italic 400 17px Newsreader", "400 12px IBM Plex Mono", "500 12px IBM Plex Mono"]
 
 
-def house_css(*pages: Path) -> subprocess.CompletedProcess:
-    return subprocess.run([str(SHOW / "house_css.py"), *map(str, pages)], capture_output=True, text=True, timeout=120)
-
-
-@pytest.mark.starts_process
-def test_a_page_gets_the_house_css_where_it_linked_it_and_a_second_run_changes_nothing(tmp_path: Path) -> None:
+def test_a_page_gets_the_house_css_where_it_linked_it_and_a_second_run_brings_it_up_to_date(tmp_path: Path) -> None:
     page = tmp_path / "index.html"
-    page.write_text('<head><link rel="stylesheet" href="../fonts/fonts.css">\n<link href="tokens.css" rel="stylesheet">\n'
+    page.write_text('<head><' 'link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader&display=swap">\n'
+                    '<link rel="stylesheet" href="../fonts/fonts.css">\n<link href="tokens.css" rel="stylesheet">\n'
                     '<link rel="icon" href="a.svg"><style>:root { --page: 70rem }</style></head><p>\\1 text')
-    assert house_css(page).returncode == 0
+    house_css.main((page,))
     first = page.read_text()
     assert "tokens.css\"" not in first and "fonts.css\"" not in first and '<link rel="icon" href="a.svg">' in first
     assert first.index("--ground:") < first.index("--page: 70rem"), "the page's own rules no longer win over the house's"
+    assert "googleapis" not in first
     assert first.endswith("<p>\\1 text")
     assert set(re.findall(r"url\((.{5})", first)) == {"data:"}, "the page asks for a file beside it"
-    assert house_css(page).returncode == 0 and page.read_text() == first
+    page.write_text(first.replace("--ground:", "--stale:"))
+    house_css.main((page,))
+    assert page.read_text() == first
 
 
-@pytest.mark.starts_process
 def test_with_a_page_that_has_no_place_for_it_no_page_is_written(tmp_path: Path) -> None:
     placed, bare = tmp_path / "placed.html", tmp_path / "bare.html"
     placed.write_text('<link rel="stylesheet" href="tokens.css">')
     bare.write_text("<style>p { margin: 0 }</style>")
-    done = house_css(placed, bare)
-    assert done.returncode == 1 and str(bare) in done.stderr and str(placed) not in done.stderr
+    with pytest.raises(SystemExit) as refused:
+        house_css.main((placed, bare))
+    assert str(bare) in str(refused.value) and str(placed) not in str(refused.value)
     assert placed.read_text() == '<link rel="stylesheet" href="tokens.css">'
 
 
-@pytest.mark.starts_process
-def test_with_no_page_the_css_is_printed() -> None:
-    said = house_css().stdout
+def test_with_no_page_the_css_is_printed(capsys: pytest.CaptureFixture[str]) -> None:
+    house_css.main()
+    said = capsys.readouterr().out
     assert said.count("@font-face") == 4 and "--ground:" in said
 
 
@@ -57,22 +57,26 @@ PROBE = r"""
 import json, os, re, shutil, sys
 from playwright.sync_api import sync_playwright
 
-url, families, act = json.loads(sys.argv[1])
+url, families, (act, took) = json.loads(sys.argv[1])
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"),
                                  args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
     page = browser.new_page()
     page.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda route: None)
+    page.clock.install()
     page.goto(url, wait_until="commit")
     page.wait_for_function("document.readyState === 'complete'", timeout=60000)
     loaded = page.evaluate('''async (families) => (await Promise.all(families.map((f) => document.fonts.load(f))))
         .map((faces) => faces.map((f) => f.status))''', families)
-    print(json.dumps({"loaded": loaded, "worked": page.evaluate(act)}))
+    page.evaluate(act)
+    page.clock.run_for(60_000)
+    page.wait_for_function(took, timeout=30000)
+    print(json.dumps(loaded))
 """
 
 
 @pytest.fixture
-def board(tmp_path: Path) -> Iterator[str]:
+def board(tmp_path: Path) -> str:
     subprocess.run([str(SHOW.parent / "tracker/demo_tracker.py"), str(tmp_path / "demo")], check=True, capture_output=True, timeout=120)
     tickets = tmp_path / "demo/agent/tickets"
     bin_dir = tmp_path / "bin"  # no model writes this board's briefing, and GitHub is not asked
@@ -82,28 +86,44 @@ def board(tmp_path: Path) -> Iterator[str]:
         (bin_dir / tool).chmod(0o755)
     subprocess.run([str(MX / "bin/board"), str(tickets), "--no-watch", "--no-open"], check=True, capture_output=True, timeout=120,
                    env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
-    yield (tickets.parent / "board.html").as_uri()
+    return (tickets.parent / "board.html").as_uri()
 
 
 @pytest.fixture
-def blind_test(tmp_path: Path) -> Iterator[str]:
+def blind_test(tmp_path: Path) -> str:
     pairs = tmp_path / "blind.json"
     pairs.write_text(json.dumps({"question": "Q1", "title": "t", "options": {"a": "x", "b": "y"}, "pairs": [{"a": "one", "b": "two"}]}))
     subprocess.run([str(SHOW / "blind_test.py"), str(pairs)], check=True, capture_output=True, timeout=120)
-    yield pairs.with_suffix(".html").as_uri()
+    return pairs.with_suffix(".html").as_uri()
 
 
 @pytest.fixture
-def demo() -> Iterator[str]:
-    yield (SHOW / "house-style/demo.html").as_uri()
+def demo() -> str:
+    return (SHOW / "house-style/demo.html").as_uri()
 
 
-# What a reader does first on each page, and whether it took.
+@pytest.fixture
+def demo_alone(tmp_path: Path) -> str:
+    """The demo copied out of the plugin and filled by the command, as an agent makes a page that stands alone."""
+    page = tmp_path / "alone.html"
+    page.write_text((SHOW / "house-style/demo.html").read_text())
+    subprocess.run([str(MX / "bin/house-css"), str(page)], check=True, capture_output=True, timeout=120)
+    return page.as_uri()
+
+
+# What a reader does first on each page, and what shows that it took, a minute later by the page's clock.
+SWITCHES = ("window.was = document.documentElement.dataset.theme; document.querySelector('.scheme').click()", "document.documentElement.dataset.theme !== was")
 WORKS = {
-    "board": "(() => { document.getElementById('helpbtn').click(); return document.getElementById('help').classList.contains('open') })()",
-    "blind_test": "(() => { document.getElementById('reveal-button').click(); return document.getElementById('answer').textContent.startsWith('Q1 blind') })()",
-    "demo": "(() => { const was = document.documentElement.dataset.theme; document.querySelector('.scheme').click(); return document.documentElement.dataset.theme !== was })()",
+    "board": ("document.querySelector('#modes [data-gmode=all]').click()", "document.getElementById('gunloaded').checkVisibility()"),
+    "blind_test": ("document.getElementById('reveal-button').click()", "document.getElementById('answer').textContent.startsWith('Q1 blind')"),
+    "demo": SWITCHES,
+    "demo_alone": SWITCHES,
 }
+
+
+def test_a_page_that_is_not_there_is_named(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="gone.html"):
+        house_css.main((tmp_path / "gone.html",))
 
 
 @pytest.mark.starts_process
@@ -116,4 +136,4 @@ def test_a_page_completes_and_works_in_its_own_fonts_with_every_outside_request_
     done = subprocess.run(["uv", "run", "--quiet", "--with", "playwright", "python", "-", json.dumps([request.getfixturevalue(name), FAMILIES, WORKS[name]])],
                           input=PROBE, capture_output=True, text=True, timeout=180, env=os.environ)
     assert done.returncode == 0, done.stderr[-2000:]
-    assert json.loads(done.stdout) == {"loaded": [["loaded"]] * len(FAMILIES), "worked": True}
+    assert json.loads(done.stdout) == [["loaded"]] * len(FAMILIES)

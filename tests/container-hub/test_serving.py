@@ -53,6 +53,8 @@ def test_every_page_the_hub_writes_takes_the_house_palette_from_the_stylesheet_i
     of_its_own = re.compile(rf"--({'|'.join(palette)})\s*:")
     link = '<link rel="stylesheet" href="/static/tokens.css">'
     assert palette and {name: (link in text, of_its_own.findall(text)) for name, text in pages.items()} == dict.fromkeys(pages, (True, []))
+    fonts = '<link rel="stylesheet" href="/static/fonts/fonts.css">'
+    assert [name for name, text in pages.items() if fonts in text] == ["the hub tab", "a markdown file"]
 
 
 @pytest.mark.parametrize(("name", "body", "kind"), [

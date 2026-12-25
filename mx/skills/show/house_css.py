@@ -8,10 +8,10 @@ house tokens. About 420 KB.
 
 With no page, it goes to stdout. Each page given has it written into its head, in place, as `<style data-house>`: where
 the page links `tokens.css` or `fonts.css`, the links making way for it, or over the one an earlier run wrote, so a
-second run brings a page up to date. Everything else on the page stays as it is, its own rules after the house's still
+second run brings a page up to date. A link to Google's fonts goes too. Everything else on the page stays as it is, its own rules after the house's still
 winning over them.
 
-Exits 1, naming the page and writing none, where one has neither a link nor an earlier `<style data-house>`.
+Exits 1, naming the page and writing none, where one cannot be read, or has neither a link nor an earlier `<style data-house>`.
 
 Examples:
 
@@ -29,6 +29,7 @@ FACES = HERE / "fonts" / "fonts.css"
 TOKENS = HERE / "house-style" / "tokens.css"
 
 PLACE = re.compile(r"""<link\b[^>]*\bhref=["']?(?:[^"'>\s]*/)?(?:tokens|fonts)\.css["']?[^>]*>|<style data-house>.*?</style>""", re.S)
+GOOGLES = re.compile(r"<link\b[^>]*//fonts\.(?:googleapis|gstatic)\.com[^>]*>\s*")
 
 
 def main(pages: tuple[Path, ...] = (), /) -> None:
@@ -40,7 +41,10 @@ def main(pages: tuple[Path, ...] = (), /) -> None:
     if not pages:
         sys.stdout.write(css)
         return
-    texts = {page: page.read_text() for page in pages}
+    try:
+        texts = {page: GOOGLES.sub("", page.read_text()) for page in pages}
+    except OSError as e:
+        sys.exit(str(e))
     if bare := [str(page) for page, text in texts.items() if not PLACE.search(text)]:
         sys.exit(f'{", ".join(bare)}: nowhere to write the house CSS; put <link rel="stylesheet" href="tokens.css"> '
                  "in the head, before the page's own styles")
@@ -60,7 +64,7 @@ def filled(page: str, css: str) -> str:
     return page[:first.start()] + f"<style data-house>\n{css}</style>" + PLACE.sub("", page[first.end():])
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover: the full-path check of a page that stands alone runs the command
     import tyro  # here, for the pages that import this without it
 
     tyro.cli(main, description=__doc__)
