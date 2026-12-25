@@ -3338,6 +3338,7 @@ def path_without_job(toy: Path) -> str:
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 @pytest.mark.parametrize("before", ["none", "a stale one, its directory on PATH through a symlink"])
 def test_init_gives_a_host_the_staged_job(toy: Path, before: str) -> None:
     """A fresh host gets the `job` staged with `dispatch-ctl`, and so does one whose `job` an earlier `init` installed."""
@@ -3353,6 +3354,7 @@ def test_init_gives_a_host_the_staged_job(toy: Path, before: str) -> None:
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_job_elsewhere_on_path_stays_and_dispatch_ctl_runs_the_staged_one(toy: Path) -> None:
     """home-manager's `job` on the orchestrator's machine is not dispatch's to replace, and may be of another version."""
     elsewhere = toy.parent / "nix-profile" / "bin"
