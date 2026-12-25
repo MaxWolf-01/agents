@@ -15,13 +15,12 @@ import random
 import socket
 import subprocess
 import sys
-import time
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 import probe
+from retro_checks import eventually
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 MAKEFILE = "test:\n\t@for t in $(TESTS); do sh $$t || { echo \"FAILED $$t\"; exit 1; }; done\n"
@@ -69,13 +68,6 @@ def probed(run: Path, **env: str) -> subprocess.CompletedProcess:
 @pytest.fixture
 def unscoped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(probe, "scope", lambda seconds: [])
-
-
-def eventually(holds: Callable[[], bool]) -> bool:
-    deadline = time.monotonic() + 30
-    while not (held := holds()) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    return held
 
 
 def verdicts(at: Path) -> dict[str, str]:
