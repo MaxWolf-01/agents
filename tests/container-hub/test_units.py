@@ -4,7 +4,6 @@ No session here runs in a tmux pane: what the hub does in tmux, and what only it
 """
 
 import hashlib
-import json
 import os
 import shutil
 import urllib.parse

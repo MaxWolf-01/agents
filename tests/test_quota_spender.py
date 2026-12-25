@@ -381,7 +381,7 @@ def test_the_controller_wakes_two_hours_before_the_reset_and_at_it():
 
 
 @pytest.fixture
-def controller(outside, tmp_path, monkeypatch):
+def controller(outside, monkeypatch):
     """The controller of alpha, behind the line, and beta, past it, ten hours before the reset."""
     outside.weeks["beta"] = week("0.95")
     monkeypatch.setattr(qs.time, "time", lambda: TEN_OUT)
@@ -410,7 +410,7 @@ def test_the_state_holds_every_account_and_a_pause_holds_for_all(outside, contro
     assert "resume the runs the pause stopped" in outside.told[-1]
 
 
-def test_status_is_the_state_in_words_or_json(outside, controller, in_process):
+def test_status_is_the_state_in_words_or_json(controller, in_process):
     assert in_process(qs.main, "status").stdout == "off: not running\n"
     controller.step()
     assert "alpha:\n  spending: the drain is open" in in_process(qs.main, "status").stdout
