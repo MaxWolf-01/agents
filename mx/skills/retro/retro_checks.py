@@ -92,7 +92,9 @@ SLOW_SUITE = ("## Findings\n\n### F1 The suite is slow\n\n- **State**: {state}\n
 # Synthesis writes $STUB_REPORT under the report's title, $STUB_TAKE_UPS as its take-ups, and a line of its changes
 # for each open comment. With $STUB_HANG set it starts a child
 # and waits on it instead, recording both pids, and takes a second to end on TERM, as a model run
-# ending its work does; the child ends only by its own TERM. Run as `claude auto-mode config`, as
+# ending its work does; the child ends only by its own TERM. With $STUB_READER set, read-fresh starts
+# a reader: one that records what it sees and reports (looks), or one that hangs, which the stage
+# waits on (waited on) or leaves running (left). Run as `claude auto-mode config`, as
 # collect runs it, it prints a config.
 STUB = r"""#!/usr/bin/env bash
 [ "$1" = auto-mode ] && { echo '{"allow": []}'; exit 0; }

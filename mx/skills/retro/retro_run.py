@@ -34,8 +34,8 @@ The first, read-fresh, may read nothing outside it either, and runs before the e
 copied into it, under `previous/`. A repo retro's stages read sessions as the digests in the run
 directory alone: they may not read the session pages in its agent repos, and run no git command
 there. A stage hands its reading to readers, each a model run it starts with `spawn` and waits on
-with `job wait`, held to what the stage itself may do. Their runs and jobs are kept in the run directory,
-under `readers/` and `jobs/`, and they end with their stage.
+with `job wait`, held to what the stage itself may do. They end with their stage, and `readers/<stage>/` then holds
+the run and the output of each.
 
 The commit's body is the why of each change synthesis made, its `changes.md`. The commit holds the report, its page, `report.html` beside it, which `report_page.py` builds from it,
 and the comments max saved on the page, `report.html.state.json`, alone, and leaves whatever else is
@@ -359,11 +359,11 @@ def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) ->
     (run / "prompts").mkdir(exist_ok=True)
     (run / "prompts" / f"{stage.name}.md").write_text(prompt)
     limits = held(stage, run, within)
-    with (run / f"{stage.name}.log").open("w") as out, tmux_server() as socket:
-        env = {**os.environ, **environment(stage, limits, run, socket, os.environ["PATH"])}
+    with (run / f"{stage.name}.log").open("w") as out, readers_place() as place:
+        env = {**os.environ, **environment(limits, place, os.environ["PATH"])}
         # A session of its own, so a signal meant for the run (a closed terminal's HUP, a Ctrl-C) reaches
         # the stage only through `end`, which `model-runs` turns into the model run's end.
-        process = subprocess.Popen(launch(stage, limits), cwd=run, stdin=subprocess.PIPE, stdout=out,
+        process = subprocess.Popen(launch(stage, limits, place), cwd=run, stdin=subprocess.PIPE, stdout=out,
                                    stderr=subprocess.STDOUT, text=True, start_new_session=True,
                                    preexec_fn=dies_with(os.getpid()), env=env)
         try:
@@ -372,17 +372,21 @@ def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) ->
             end(process)
             raise
         finally:
-            end_readers(run, env)
+            end_readers(place, env)
+            keep(place, run / "readers" / stage.name)
     return went_wrong(stage, process.returncode, reads(run))
 
 
 @contextmanager
-def tmux_server() -> Iterator[Path]:
-    """A tmux server's socket, for the jobs of one stage's readers. It is the run's own child, so it and every job on it
-    end with the run, one killed outright included, and the jobs see the run's own file system where that is not the host's
-    (a server already running on the host would start them in its own)."""
-    with tempfile.TemporaryDirectory(prefix="retro-") as scratch:  # a socket's path is at most 107 bytes, which a run directory's can pass
-        socket, settings = Path(scratch) / "tmux", Path(scratch) / "tmux.conf"
+def readers_place() -> Iterator[Path]:
+    """A directory for one stage's readers, which holds their runs, their jobs and the socket of a tmux server for those. The
+    server is the run's own child, so it and every job on it end with the run, one killed outright included, and the jobs see
+    the run's own file system where that is not the host's (a server already running on the host would start them in its own)."""
+    # Of a short path, since a socket's is at most 107 bytes. A job's last writes can come as it is removed.
+    with tempfile.TemporaryDirectory(prefix="retro-", ignore_cleanup_errors=True) as scratch:
+        place = Path(scratch)
+        (place / "readers").mkdir()
+        socket, settings = place / "tmux", place / "tmux.conf"
         # `job` types a line of bash into a new pane, and a zsh without its files asks a question there first.
         settings.write_text(f"set -g default-shell {shutil.which('bash')}\n")
         server = subprocess.Popen(["tmux", "-D", "-S", str(socket), "-f", str(settings)], stdin=subprocess.DEVNULL,
@@ -392,16 +396,24 @@ def tmux_server() -> Iterator[Path]:
                 if server.poll() is not None:
                     raise RuntimeError(f"tmux exited {server.returncode} before a reader could run on it")
                 time.sleep(0.01)
-            yield socket
+            yield place
         finally:
             end(server)
 
 
-def end_readers(run: Path, env: dict[str, str]) -> None:
+def end_readers(place: Path, env: dict[str, str]) -> None:
     """Stop the readers still running, each of which writes its line in the model run log as it ends."""
-    for job in sorted((run / "jobs").glob("*")):
-        if not (job / "status").exists():
-            subprocess.run(["job", "stop", job.name], env=env, capture_output=True)
+    for meta in sorted(place.glob("jobs/*/meta")):
+        if not meta.with_name("status").exists():
+            subprocess.run(["job", "stop", meta.parent.name], env=env, capture_output=True)
+
+
+def keep(place: Path, into: Path) -> None:
+    """The runs of a stage's readers and what each printed, for the run directory."""
+    shutil.copytree(place / "readers", into, dirs_exist_ok=True)
+    for log in place.glob("jobs/*/log"):
+        (into / log.parent.name).mkdir(exist_ok=True)
+        shutil.copy(log, into / log.parent.name / "log")
 
 
 class Stopped(Exception):

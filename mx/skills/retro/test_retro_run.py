@@ -123,7 +123,8 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     assert re.findall(r"^- ([\d.]+) \w{10} \(.*\): (.*)$", (run / "versions.md").read_text(), re.M) == [("1.0.0", "mx v1.0.0")]
     assert (run / "permissions/claude/auto-mode.json").is_file()
     fresh = (stub / "read fresh.argv").read_text().splitlines()
-    assert "--restricted" in fresh and "--add-dir" not in fresh
+    assert "--restricted" in fresh and Path(fresh[fresh.index("--add-dir") + 1]).name == "readers"
+    assert fresh[fresh.index("--add-dir") + 2].startswith("--"), "beside its readers' reports, its run directory alone"
     assert [a for a in fresh if a.startswith("Bash(")] == [
         "Bash(job wait *--log*)", "Bash(job wait *--status*)", "Bash(spawn *)", "Bash(job wait *)"]
     args, denied, allowed = rules(stub, "lens pass")
@@ -131,7 +132,7 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     assert f"Bash({retro_run.HERE / 'probe.py'} {run})" in allowed and f"Bash(git -C {agent} * --output*)" in denied
     assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{run}/**)"]
     env = (stub / "lens pass.env").read_text().splitlines()
-    assert {"BASH_DEFAULT_TIMEOUT_MS=14400000", "GIT_OPTIONAL_LOCKS=0", f"JOB_STATE_DIR={run}/jobs"} <= set(env)
+    assert {"BASH_DEFAULT_TIMEOUT_MS=14400000", "GIT_OPTIONAL_LOCKS=0"} <= set(env)
     assert "Agent" not in args[args.index("--tools") + 1].split(",") and not any("SUBAGENT_MODEL" in line for line in env)
 
 
@@ -292,7 +293,8 @@ def test_a_reader_ends_with_its_stage_however_that_ends(
             assert [json.loads(line)["exit"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()
                     if json.loads(line)["site"] == "spawn"] == ["stopped"], "with its line in the model run log"
         assert eventually(lambda: not any(map(alive, reader))), "the reader ended with the run"
-        awaited("tmux -D", within=10)
+        for left in ("tmux -D", "job __exec", "session-message"):
+            awaited(left, within=10)
     finally:
         run.kill()
         awaited(kill=True)
@@ -301,11 +303,24 @@ def test_a_reader_ends_with_its_stage_however_that_ends(
 def test_the_readers_still_running_are_stopped_and_the_ended_ones_left(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("ended", "running"):
         (tmp_path / "jobs" / name).mkdir(parents=True)
+        (tmp_path / "jobs" / name / "meta").touch()
     (tmp_path / "jobs/ended/status").write_text("exit=0\n")
     asked: list[list[str]] = []
     monkeypatch.setattr(retro_run.subprocess, "run", lambda command, **_: asked.append(command))
     retro_run.end_readers(tmp_path, {})
     assert asked == [["job", "stop", "running"]]
+
+
+def test_the_run_directory_keeps_each_readers_run_and_output_and_none_of_its_jobs_other_files(tmp_path: Path) -> None:
+    """A stage that ran again in a resumed run adds to what its first run left."""
+    place, into = tmp_path / "place", tmp_path / "run/readers/lens-pass"
+    for file, text in {"readers/tests/1/report.md": "found\n", "jobs/tests/log": "report: x\n", "jobs/tests/env": "TOKEN=x"}.items():
+        (place / file).parent.mkdir(parents=True, exist_ok=True)
+        (place / file).write_text(text)
+    (into / "before/1").mkdir(parents=True)
+    retro_run.keep(place, into)
+    assert sorted(str(p.relative_to(into)) for p in into.rglob("*")) == [
+        "before", "before/1", "tests", "tests/1", "tests/1/report.md", "tests/log"]
 
 
 def test_a_tmux_that_cannot_start_fails_the_stage_saying_so(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -321,7 +336,7 @@ def test_a_tmux_that_cannot_start_fails_the_stage_saying_so(monkeypatch: pytest.
             return 1
 
     monkeypatch.setattr(retro_run.subprocess, "Popen", Exited)
-    with pytest.raises(RuntimeError, match="tmux exited 1 before a reader could run on it"), retro_run.tmux_server():
+    with pytest.raises(RuntimeError, match="tmux exited 1 before a reader could run on it"), retro_run.readers_place():
         pass
 
 

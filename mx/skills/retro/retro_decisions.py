@@ -297,21 +297,20 @@ def held(stage: Stage, run: Path, within: Reach) -> list[str]:
     return [f"--{need}={value}" for need, value in needs]
 
 
-def launch(stage: Stage, held: list[str]) -> list[str]:
+def launch(stage: Stage, held: list[str], place: Path) -> list[str]:
     """The command line of a stage's model run, which starts from none of the host's settings and does what it is
-    `held` to, and starts its readers and waits on them."""
+    `held` to, and starts its readers in `place`, waits on them and reads their reports."""
     return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
             "--model", stage.model, "--effort", stage.effort, "--inherit", "nothing", *held,
-            *(f"--{need}={value}" for need, value in READERS)]
+            f"--reads={place / 'readers'}", *(f"--{need}={value}" for need, value in READERS)]
 
 
-def environment(stage: Stage, held: list[str], run: Path, socket: Path, path: str) -> dict[str, str]:
-    """What a stage's environment adds to the run's, whose PATH is `path`. Its readers are `held` as it is, their runs
-    and jobs are kept in the run directory, and they run on the tmux server at `socket`. Their prompt cache is the short,
-    cheaper one, but where a script they run can outlast it."""
-    needs = held if stage.runs else [*held, "--short-cache"]
-    return dict(GIT_OPTIONAL_LOCKS="0", PATH=f"{HERE.parents[1] / 'bin'}:{path}", SPAWN_NEEDS=json.dumps(needs),
-                SPAWN_STATE_DIR=str(run / "readers"), JOB_STATE_DIR=str(run / "jobs"), JOB_TMUX_SOCKET=str(socket),
+def environment(held: list[str], place: Path, path: str) -> dict[str, str]:
+    """What a stage's environment adds to the run's, whose PATH is `path`. Its readers are `held` as it is, and their
+    runs, their jobs and the tmux server they run on are in `place`, where neither it nor a reader may write but in the
+    reader's own run: a job runs a file from there, and holds the whole environment in another as it starts."""
+    return dict(GIT_OPTIONAL_LOCKS="0", PATH=f"{HERE.parents[1] / 'bin'}:{path}", SPAWN_NEEDS=json.dumps(held),
+                SPAWN_STATE_DIR=str(place / "readers"), JOB_STATE_DIR=str(place / "jobs"), JOB_TMUX_SOCKET=str(place / "tmux"),
                 MX_SPAWNED="1")  # its waits block in place, where the user's shell moves a long call to `job`
 
 

@@ -26,7 +26,8 @@ true`. Every run goes through `model-runs run --site spawn`.
 Where $SPAWN_NEEDS is set, the subagent is held: that is a JSON list of flags for `model-runs run`, such as
 ["--reads=/data", "--writes=/data/notes"], which say all it may do beside reading and writing in its run's directory. It loads no
 project settings and no plugin, whose hooks reach past what holds it, and runs in the caller's directory as no other
-agent, so --cwd and --agent are refused. A caller that is itself held cannot loosen it, since it cannot set it.
+agent and in a conversation of its own, so --cwd, --agent, --fork and --continue are refused. A caller that is itself
+held cannot loosen it, since it cannot set it.
 
 JSON schema (--json):
 
@@ -82,10 +83,10 @@ class Args:
     """Resume NAME's latest run's session with TASK, as a new run of NAME."""
     agent: Annotated[str | None, tyro.conf.arg(metavar="AGENT")] = None
     """An agent definition of the project's or the plugin's (mx:<name>)."""
-    cwd: Path = Path(".")
     short_cache: bool = False
     """Its calls come close together, so its prompt cache need outlive only a few minutes, which costs less to write.
     One that waits longer on a command writes its whole context again."""
+    cwd: Path = Path(".")
     """The directory the subagent runs in."""
     base: Literal["claude", "pi"] = "claude"
     """The base harness. pi's adapter starts no sessions yet."""
@@ -109,8 +110,8 @@ def main(args: Args) -> int:
         return refuse(f"no run of {args.name} to continue under {runs}")
 
     held = json.loads(os.environ.get("SPAWN_NEEDS") or "null")
-    if held is not None and (args.agent or args.cwd != Path(".")):
-        return refuse("SPAWN_NEEDS holds the subagent to the caller's directory and to no agent definition: --cwd and --agent are not taken")
+    if held is not None and (args.agent or args.fork or args.continue_ or args.cwd != Path(".")):
+        return refuse("SPAWN_NEEDS holds the subagent, which starts afresh in the caller's directory: --cwd, --agent, --fork and --continue are not taken")
     run = runs / str(int(before.name) + 1 if before else 1)
     run.mkdir(parents=True)
     report = run / "report.md"

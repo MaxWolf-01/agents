@@ -154,12 +154,15 @@ def test_a_resume_of_a_run_it_cannot_continue_is_refused_naming_it(change: dict,
 # ── what a stage may touch ───────────────────────────────────────────────────
 
 
+PLACE = Path("/tmp/retro-x")
+
+
 def asked(stage: decide.Stage, within: Reach, need: str, reader: bool = False) -> list[str]:
     """The values of one need of a stage's model run, or of one of its readers'."""
     held = decide.held(stage, RUN, within)
     if reader:
-        held = json.loads(decide.environment(stage, held, RUN, Path("/tmp/s"), "/bin")["SPAWN_NEEDS"])
-    return [arg.split("=", 1)[1] for arg in (held if reader else decide.launch(stage, held)) if arg.startswith(f"--{need}=")]
+        held = json.loads(decide.environment(held, PLACE, "/bin")["SPAWN_NEEDS"])
+    return [arg.split("=", 1)[1] for arg in (held if reader else decide.launch(stage, held, PLACE)) if arg.startswith(f"--{need}=")]
 
 
 def refused(command: str, stage: decide.Stage, within: Reach, reader: bool = False) -> bool:
@@ -190,15 +193,17 @@ def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_
     assert not refused("job wait batch-01 --deadline 100", stage, within)
     for command in ("job run x -- rm -rf /data", "job wait batch-01 --log /etc/passwd", "job wait --status /etc/passwd"):
         assert refused(command, stage, within), command
-    line = decide.launch(stage, decide.held(stage, RUN, within))
+    line = decide.launch(stage, decide.held(stage, RUN, within), PLACE)
     assert line[line.index("--inherit") + 1] == "nothing" and "--subagents" not in line
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
 def test_a_reader_may_do_what_its_stage_may_but_start_readers(kind: decide.Kind, stage: decide.Stage) -> None:
     within = KINDS[kind]
-    for need in ("reads", "writes", "hides", "command-timeout"):
+    for need in ("writes", "hides", "command-timeout"):
         assert asked(stage, within, need, reader=True) == asked(stage, within, need)
+    assert set(asked(stage, within, "reads")) - set(asked(stage, within, "reads", reader=True)) == {str(PLACE / "readers")}, \
+        "a stage reads its readers' reports, and a reader no other's run"
     commands = asked(stage, within, "command", reader=True)
     assert set(asked(stage, within, "command")) - set(commands) == {"spawn *", "job wait *"}
     assert bool(commands) != stage.fresh, "one of read-fresh's runs no command at all"
@@ -207,10 +212,13 @@ def test_a_reader_may_do_what_its_stage_may_but_start_readers(kind: decide.Kind,
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
-def test_a_readers_prompt_cache_is_the_cheap_short_one_unless_it_may_run_the_probes(kind: decide.Kind, stage: decide.Stage) -> None:
-    held = decide.held(stage, RUN, KINDS[kind])
-    needs = json.loads(decide.environment(stage, held, RUN, Path("/tmp/s"), "/bin")["SPAWN_NEEDS"])
-    assert ("--short-cache" in needs) == (stage.name != "lens-pass") and "--short-cache" not in decide.launch(stage, held)
+def test_what_a_stages_readers_are_kept_in_is_out_of_reach_of_what_it_and_they_write(kind: decide.Kind, stage: decide.Stage) -> None:
+    env = decide.environment(decide.held(stage, RUN, KINDS[kind]), PLACE, "/bin")
+    kept = [Path(env[name]) for name in ("SPAWN_STATE_DIR", "JOB_STATE_DIR", "JOB_TMUX_SOCKET")]
+    for written in map(Path, asked(stage, KINDS[kind], "writes")):
+        assert not any(k.is_relative_to(written) for k in kept)
+    read = list(map(Path, asked(stage, KINDS[kind], "reads")))
+    assert [any(k.is_relative_to(r) for r in read) for k in kept] == [True, False, False], "a job's directory holds the environment as it starts"
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
@@ -219,6 +227,8 @@ def test_a_stages_prompt_says_how_its_readers_start_and_on_what(kind: decide.Kin
     prompt = decide.stage_prompt(replace(stage, model="opus", effort="low"), template, readers,
                                  decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS]))
     assert "spawn <reader> '<task>' --model opus --effort " in prompt and f"{RUN}/prompts/{stage.name}.md" in prompt
+    assert "--effort <effort> --short-cache\n" in prompt
+    assert ("The tests reader alone starts without `--short-cache`" in prompt) == (stage.name == "lens-pass"), "it runs the probes"
     assert "subagent" not in prompt.lower() and "{{" not in prompt
     assert ("medium effort" if stage.fresh else "at low effort") in prompt
 
@@ -227,10 +237,8 @@ def test_a_stages_prompt_says_how_its_readers_start_and_on_what(kind: decide.Kin
 def test_read_fresh_reads_its_run_directory_alone_and_the_later_stages_the_repos_their_trackers_and_the_skills(
         kind: decide.Kind, stage: decide.Stage) -> None:
     repos = {WORKFLOW: [AGENTS, DOTFILES, AGENT, DOTFILES / "agent"], REPO: [DOTFILES, QUARTZ, DOTFILES / "agent"]}[kind]
-    assert "--effort <effort> --short-cache\n" in prompt
-    assert ("The tests reader alone starts without `--short-cache`" in prompt) == (stage.name == "lens-pass"), "it runs the probes"
     assert stage.fresh == (stage is kind.stages[0])
-    assert asked(stage, KINDS[kind], "reads") == [str(d) for d in ([RUN] if stage.fresh else [RUN, *repos, decide.HERE.parent])]
+    assert asked(stage, KINDS[kind], "reads", reader=True) == [str(d) for d in ([RUN] if stage.fresh else [RUN, *repos, decide.HERE.parent])]
 
 
 def test_a_repo_retros_stages_reach_no_session_page_of_its_agent_repos_and_a_workflow_retros_do() -> None:
@@ -282,7 +290,7 @@ def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
     own, named = (decide.stages_to_run(WORKFLOW, False, {}.get, *given) for given in (("", ""), ("claude-sonnet-5-5", "medium")))
     assert [(s.model, s.effort) for s in own] == [(s.model, s.effort) for s in WORKFLOW.stages]
     assert {(s.model, s.effort) for s in named} == {("claude-sonnet-5-5", "medium")}
-    line = decide.launch(named[1], [])
+    line = decide.launch(named[1], [], PLACE)
     assert [line[line.index(flag) + 1] for flag in ("--model", "--effort")] == ["claude-sonnet-5-5", "medium"]
 
 

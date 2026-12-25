@@ -531,5 +531,5 @@ def test_a_placed_runs_readers_run_in_the_trees_view_of_the_home_and_their_repor
     run = run_of(mine)
     saw = (stub / "reader-saw").read_text().split()
     assert "agents" in saw and "diary.md" not in saw and str(run) in saw
-    assert (run / "readers/looks/1/report.md").read_text() == "looked\n"
+    assert (run / "readers/read-fresh/looks/1/report.md").read_text() == "looked\n"
     assert list((worker / ".cache/retro").iterdir()) == [], "nothing of the run stays on the host"
