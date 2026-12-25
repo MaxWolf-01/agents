@@ -13,6 +13,7 @@ and are committed as it ends, read off git's own record of the commit and of `gi
 """
 
 import io
+import itertools
 import json
 import os
 import select
@@ -29,8 +30,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import end_hook  # which puts the adapters on the path
 import base_harness
-import end_hook
 import session_log
 from session_checks import project_of
 from session_page import FORKED_FROM, PAGE, agent_repo_of
@@ -380,14 +381,15 @@ def let_commit(agent: Path) -> Iterator[Callable[[], None]]:
 
 
 def test_the_hook_imports_the_standard_library_alone() -> None:
-    """Whatever it imports is found among mx's own files or in the standard library. The base harness's operations and
-    adapters are imported by a name read off their files, so each is read too."""
+    """Whatever it imports is found among mx's own files or in the standard library. `base_harness` imports its
+    operations and its adapters' modules by names it puts together, so those are asked for by name."""
     skills, adapters = Path(__file__).parents[1], Path(__file__).parents[2] / "adapters"
     own = [adapters / name for name in base_harness.NAMES]
     finder = ModuleFinder([str(p) for p in (*own, skills / "session-page", skills / "tracker", adapters)])
     finder.run_script(end_hook.__file__)
-    for module in [*adapters.glob("operation_*.py"), *(module for directory in own for module in directory.glob(f"{directory.name}*.py"))]:
-        finder.import_hook(module.stem)
+    adapted = [(name, f"{name}_{operation}") for name in base_harness.NAMES for operation in base_harness.ADAPTERS[name].IMPLEMENTS]
+    for module in {*(f"operation_{name}" for name in base_harness.OPERATIONS), *itertools.chain(*adapted)}:
+        finder.import_hook(module)
     assert {"session_dir", "agent_repo", "claude_hook"} <= finder.modules.keys()
     assert {name.partition(".")[0] for name in finder.badmodules} - sys.stdlib_module_names == set()
 
