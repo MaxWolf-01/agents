@@ -161,6 +161,9 @@
 #            line), and the command line log shows, has its secret-shaped
 #            tokens, such as a session key or an API token, printed as
 #            [redacted]; the file holds them whole
+#   claim    a directory: whichever of a call and its runner makes it says how
+#            the job ends, so a call without one, nor a status file, has not
+#            returned yet
 #   prev/    the previous run's log, meta and status, moved here when a run
 #            replaced it
 #   meta     written by the runner on entry, one key=value per line: pid,
@@ -173,7 +176,8 @@
 #            agent did, unknown (why that could not be told, else empty),
 #            origin (the caller's $MX_ORIGIN_SESSION: the session an agent was
 #            spawned for), call (1 for `job call`), as (the text given with
-#            --as, else empty), and cmd last.
+#            --as, on one line, a call's line ends as `;`, else empty), and
+#            cmd last.
 #            A job waits on max while its meta says tty=1, it has no
 #            status file, and its runner lives
 #   kept     the messages that did not reach the agent, each under the line saying when and why
@@ -500,7 +504,7 @@ cmd_exec() {
     rm -f "$dir/argv"
     set -- "${argv[@]:1}"
     what=$(shorten "${argv[0]:-$*}") label=$(one_line "${argv[0]}")
-    [ "$call" = 1 ] || [ -z "$label" ] || what=$label
+    if [ "$call" = 1 ]; then label=$(one_line "$(commands_on_one_line "${argv[0]}")"); elif [ -n "$label" ]; then what=$label; fi
     PATH=$(caller_var PATH)
     agent= unknown=
     { IFS= read -r -t 5 agent_session && IFS= read -r agent && IFS= read -r unknown; } <> "$dir/agent" ||
@@ -664,6 +668,9 @@ message() {
     at=$(run_dir) &&
         printf '%s  not sent: %s\n%s\n' "$(iso)" "$(tail -n 1 <<<"$why")" "$1" >> "$at/${kept##*/}"
 }
+
+# A shell's text with its line ends as `;`, so that its commands stay apart on one line.
+commands_on_one_line() { local text=${1//$'\\\n'/ }; tr -s '\n' <<<"$text" | sed '$!s/$/;/'; }
 
 # <text> on one line, a backtick that would end a message's code span early made a quote.
 one_line() { printf '%s' "$1" | tr '\n\t`' "  '" | tr -s ' '; }
