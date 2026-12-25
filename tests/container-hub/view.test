@@ -2151,6 +2151,36 @@ def the_rails_view_from_the_keyboard(w: World) -> None:
 
 
 @scenario
+def a_session_waiting_on_its_jobs(w: World) -> None:
+    """An idle session with a job of its own still running waits on it: a sand dot on the rail, and its session page
+    lists each run at the top of its turns, the watchers after them (hub-reads-a-sessions-jobs-from-job). With
+    HUB_JOBS_SCREENSHOT set, the hub tab is photographed there."""
+    v = w.view
+    w.enter()
+    ago = lambda seconds: datetime.fromtimestamp(time.time() - seconds).astimezone().isoformat(timespec="seconds")
+    fakes.job(w.home, "review-watch", ORCHESTRATOR, tty=False, command="diffview main.. --watch --open", started=ago(1800))
+    fakes.job(w.home, "backend-wait", ORCHESTRATOR, tty=False, command="dispatch wait backend", started=ago(720))
+    fakes.job(w.home, "make-3f9a1c", ORCHESTRATOR, tty=False, command="bash -c 'eval make test-full-path'",
+              as_="make test-full-path", call=True, returned=True, started=ago(95))
+    mark = lambda: v.evaluate(f"""(m => m && [m.hasAttribute("data-runs"), m.dataset.tip])
+        (document.querySelector('#units button[data-session="{ORCHESTRATOR}"] .mark'))""")
+    settles("an idle session with jobs of its own running: a sand dot, saying which runs it waits on",
+            [True, "waiting on backend-wait; make-3f9a1c"], mark)
+    shown = lambda: v.evaluate(f"""(d => d && [[...d.querySelectorAll("#hub-runs li")].map(li => [li.firstChild.textContent,
+        li.querySelector("code").textContent]), d.querySelector("#hub-runs .watching")?.textContent ?? null])
+        ({SIDEBAR_PAGE}?.contentDocument)""")
+    settles("...its session page lists each run at the top of its turns, by name and command, the oldest first, and the "
+            "watchers after them", [[["backend-wait", "dispatch wait backend"], ["make-3f9a1c", "make test-full-path"]],
+                                    "also running until stopped: review-watch · 30m"], shown)
+    if shot := os.environ.get("HUB_JOBS_SCREENSHOT"):
+        v.evaluate(f"(runs => runs && (runs.open = true))({SIDEBAR_PAGE}.contentDocument.getElementById('hub-runs'))")
+        v.screenshot(path=shot)
+    for name in ("backend-wait", "make-3f9a1c"):
+        fakes.job(w.home, name, ORCHESTRATOR, tty=False, ended=True)
+    settles("...until its runs end, the watcher alone filling no dot", [False, []], lambda: [(mark() or [None])[0], (shown() or [None])[0]])
+
+
+@scenario
 def a_tty_job_waiting(w: World) -> None:
     """A session with a `job run --tty` job of its own running shows a purple dot on the rail, and the job's command
     where its status line goes, until the job ends (hub-shows-a-waiting-prompt)."""

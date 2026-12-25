@@ -2373,7 +2373,7 @@ def unit_view(key: str, live: dict[str, dict], memo: dict, unkept: dict | None =
             "status_line": said["status_line"], "needs_you": needs_you(state, said, data.get("visited") or 0),
             "asks": said["asks"] if state in LIVE_STATES else [],
             "refused": list(transcript_read(session, memo).refused) if session else [],
-            "runs": still_runs(session, entry, memo) if entry else [],
+            "runs": still_runs(entry, memo) if entry else [],
             "resume": front_end.resume_line(session, transcripts_of(session, memo)) if session else "", "tickets": tickets, "pages": pages, "members": members,
             "board": page_of_path(board).url if board and board.is_file() else None,
             "worked_on": [s for s in committed if tracker.tickets[s]["status"] != "done"],  # what is done is worked on no more
@@ -2731,7 +2731,8 @@ def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs
     s = view["session"]
     own = jobs.get(s, [])
     waiting = next((j for j in own if j["tty"]), None)
-    return {**view, "context": contexts.get(s) if s in live else None, "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
+    return {**view, "context": contexts.get(s) if s in live else None,
+            "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
             "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
                             "watcher": "--watch" in f"{j['command']} {j['as']}"} for j in own],
             "handoff": handoff_offer(live.get(s), memo, own),
@@ -3258,7 +3259,7 @@ def close_panes(body: dict) -> tuple[int, dict]:
         if not body.get("force") and entry and any(p.get("status") in (*RUNNING, "waiting") for p in entry["processes"]):
             return 409, {"error": "the session is at work, blocked in its terminal, or a shell or an agent it left in the background "
                                   "still runs; its force closes it anyway",
-                         "runs": still_runs(str(body["unit"]), entry, {})}
+                         "runs": still_runs(entry, {})}
         if not panes:
             return 409, {"error": why}
         left = [j["job"] for j in session_jobs(running_jobs(wait=True), registry()).get(str(body["unit"]), [])]
@@ -3288,7 +3289,7 @@ def set_aside(body: dict) -> tuple[int, dict]:
     return 200, {**closed, "ok": True, "closed": closed.get("closed", [])}
 
 
-def still_runs(session: str, entry: dict, memo: dict) -> list[str]:
+def still_runs(entry: dict, memo: dict) -> list[str]:
     """What keeps a close from killing a session without its force, in words: its turn, under way or blocked in its
     terminal, or what its base harness runs in the background for it. None for a session the close kills on its own."""
     statuses = {p["status"] for p in entry["processes"]}
