@@ -59,7 +59,9 @@ SKILLS = Path(__file__).resolve().parent.parent
 MUTATE = ("retro/mutate", "code-review/link-installs")  # the second is called by the first, from there
 PROBES = Path("lens-pass/probes")
 # Runs in each copy, its arguments the test files. make passes over a TESTS that no rule reads, so the recipe is asked first.
-TEST = """make -n test JOBS=1 TESTS=any-TESTS | grep -q TESTS || { echo "FAILED: the recipe of make test names no TESTS"; exit 1; }
+# A Makefile that stops on a file it does not know names it on stderr.
+TEST = """asked=$(make -n test JOBS=1 TESTS=any-TESTS 2>&1)
+[[ $asked == *TESTS* ]] || { echo "$asked"; echo "FAILED: the recipe of make test names no TESTS"; exit 1; }
 exec make -s test JOBS=1 TESTS="$*\""""
 VERDICTS = "verdicts.txt"
 SPENT = "seconds-spent"  # beside the groups: how long each group that ran took, a line each

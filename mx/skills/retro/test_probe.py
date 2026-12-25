@@ -6,7 +6,7 @@ the budget and the bounds, which no flag sets. The oracle is the ticket
 alone, and the review of 2026-12-22 it quotes, whose six findings are what a run must not reach.
 
 The checks of what the scope holds, and of a whole sandbox, start a scope of the user's systemd and are full-path checks.
-The rest run the sandbox without its scope.
+The rest run the sandbox without its scope, one case of them a full-path check since no fast test gains a process start.
 """
 
 import json
@@ -24,6 +24,8 @@ import probe
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 MAKEFILE = "test:\n\t@for t in $(TESTS); do sh $$t || { echo \"FAILED $$t\"; exit 1; }; done\n"
+UNKNOWN = "$(filter-out $(wildcard test_*.sh),$(TESTS))"
+STOPS_ON_UNKNOWN = f"$(if {UNKNOWN},$(error no such test file: {UNKNOWN}))\n{MAKEFILE}"
 
 
 @pytest.fixture
@@ -73,7 +75,11 @@ def verdicts(at: Path) -> dict[str, str]:
 
 
 @pytest.mark.starts_process
-def test_each_patch_is_put_to_the_repos_make_test_and_the_group_keeps_its_verdicts(run, repo, unscoped, capsys):
+@pytest.mark.parametrize("makefile", [pytest.param(MAKEFILE, id="any file taken"),
+                                      pytest.param(STOPS_ON_UNKNOWN, id="stops on an unknown file", marks=pytest.mark.full_path)])
+def test_each_patch_is_put_to_the_repos_make_test_and_the_group_keeps_its_verdicts(run, repo, unscoped, capsys, makefile):
+    (repo / "Makefile").write_text(makefile)
+    subprocess.run([*GIT, "commit", "-qam", "makefile", "--allow-empty"], cwd=repo, check=True)
     at = group(run, "backup/retries", fewer=("retries", "-3\n+2"), none=("retries", "-3\n+0"), word=("retries", "-3\n+9"))
     (at / "tests").write_text("test_retries.sh\ntest_one_digit_below_nine.sh\n")
 
@@ -306,9 +312,10 @@ def test_a_sandbox_that_prints_without_end_is_stopped_and_what_is_no_archive_hol
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize("makefile", ["test:\n\t@sh test_retries.sh\n", "check:\n\t@true\n"], ids=["TESTS ignored", "no test target"])
-def test_a_repo_whose_make_test_names_no_TESTS_reads_as_a_baseline_that_failed_for_it(run, repo, unscoped, makefile):
-    """make itself passes over a TESTS that no rule reads and runs whatever the target runs."""
+@pytest.mark.parametrize("makefile, said", [("test:\n\t@sh test_retries.sh\n", "sh test_retries.sh\n"),
+                                            ("check:\n\t@true\n", "No rule to make target 'test'")], ids=["TESTS ignored", "no test target"])
+def test_a_repo_whose_make_test_names_no_TESTS_reads_as_a_baseline_that_failed_for_it(run, repo, unscoped, makefile, said):
+    """make itself passes over a TESTS that no rule reads and runs whatever the target runs. The log holds what make said."""
     (repo / "Makefile").write_text(makefile)
     subprocess.run([*GIT, "commit", "-qam", "takes no TESTS"], cwd=repo, check=True)
     at = group(run, "backup/retries", fewer=("retries", "-3\n+2"))
@@ -316,6 +323,7 @@ def test_a_repo_whose_make_test_names_no_TESTS_reads_as_a_baseline_that_failed_f
     probe.probe(run)
 
     assert verdicts(at)["baseline"].startswith("HEAD unmutated failed: FAILED: the recipe of make test names no TESTS")
+    assert said in (at / "fewer.patch.baseline.log").read_text()
 
 
 @pytest.mark.starts_process
