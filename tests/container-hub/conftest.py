@@ -13,4 +13,6 @@ def w(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[fakes.InProce
     """A world whose hub starts no process."""
     monkeypatch.delenv("RUN_LOG_DIR", raising=False)  # the hub reads the world's ~/logs/runs, never this host's
     with fakes.process_kept():
-        yield fakes.InProcess(tmp_path)
+        world = fakes.InProcess(tmp_path)
+        monkeypatch.chdir(world.home)  # where the hub finds a session of this process running, whose registry file names no directory
+        yield world

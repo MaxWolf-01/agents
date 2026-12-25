@@ -10,7 +10,7 @@ The hub's module is loaded in this process (fakes.World), and its watch loop is 
 here one wait at a time (watch_step), on waits a few hundredths of a second long in place of its own (PACE, SETTLE),
 but for one world where the loop runs as the hub runs it, in a thread of its own. A listener is a queue, as a hub
 tab's event stream holds one, and joins as the stream joins it. That every kind of change a unit is read from reaches
-the read is work-containers.test's (view_of_disk), which runs its worlds with the watch on.
+the read is test_work_containers.py's, which runs its worlds with the watch on.
 """
 
 import errno
