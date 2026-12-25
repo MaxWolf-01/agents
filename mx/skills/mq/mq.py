@@ -7,7 +7,7 @@
 
 Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, says on stderr at once whether it is running or at which position it waits and behind what, says so again when its turn comes, and returns when the request has landed or been refused. A call that is killed gives up its place. `status` lists the queues without joining one.
 
-In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. Before a check, a setup command installs the project's environment in that worktree. The check then runs there, on the exact tree the target would point at. Every command mq runs gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs can use the queues of its repo: any mq call made there, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
+In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. Before a check, a setup command installs the project's environment in that worktree. A tracked file that differs from the commit after the setup, as a lockfile it rewrote does, makes the request red before the check runs, its path in the reason; ignored and untracked files do not count. The check then runs there, on the exact tree the target would point at. Every command mq runs gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs can use the queues of its repo: any mq call made there, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
 
 Every checkout that has the target out follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
 
@@ -23,12 +23,12 @@ Exit codes:
 - 1: refused for another reason, which stderr gives; the target is unchanged.
 - 2: usage error.
 - 3: conflict: the branch does not merge into the target's tip; the target is unchanged.
-- 4: red: the setup or the check failed, or was still running at --deadline; the target is unchanged, and that command's whole output stays in the file stderr names.
+- 4: red: the setup or the check failed or was still running at --deadline, or a tracked file differed after the setup; the target is unchanged, and that command's whole output stays in the file stderr names.
 
 JSON schema (merge and commit, --json), on stdout for every outcome but a usage error:
 
     {"outcome": "landed|conflict|red|refused", "target": "str", "commit": "the landed commit, or null",
-     "reason": "str, for refused", "conflicts": ["path"], "tail": "the failed command's last lines",
+     "reason": "str, empty for landed", "conflicts": ["path"], "tail": "the failed command's last lines",
      "log": "the failed setup's or check's whole output, a path, or null", "followed": ["checkout"],
      "left": [{"checkout": "path", "at": "the old tip its HEAD is detached at", "why": "str"}]}
 
@@ -275,7 +275,10 @@ def land(target: str, what: str, candidate: Candidate, check: str, setup: str, d
                             continue
                         note(check=step, log=str(log))
                         say(f"{doing} {new} with `{step}`, its output in {log}")
-                        if failed := failure(step, tree, log, deadline):
+                        failed = failure(step, tree, log, deadline)
+                        if not failed and doing == "setting up" and (changed := changed_from(new, tree)):
+                            failed = f"left tracked files other than what would land: {', '.join(changed)}"
+                        if failed:
                             kept = tempfile.mkstemp(prefix="mq-", suffix=".log")[1]
                             shutil.move(log, kept)
                             raise Outcome("red", target, reason=f"on {what} on top of {target} at {tip}, `{step}` {failed}", tail=tail(Path(kept)), log=kept)
@@ -291,6 +294,11 @@ def land(target: str, what: str, candidate: Candidate, check: str, setup: str, d
             shutil.rmtree(scratch)
         left = [{"checkout": checkout, "at": tip, "why": why} for checkout, why in moved.left.items()]
         return Outcome("landed", target, commit=new, followed=moved.followed, left=left)
+
+
+def changed_from(commit: str, tree: Path) -> list[str]:
+    """The tracked paths, staged ones included, that differ in the tree from the commit."""
+    return must("diff", "--name-only", "--no-renames", "-z", commit, cwd=tree).split("\0")[:-1]
 
 
 @contextmanager

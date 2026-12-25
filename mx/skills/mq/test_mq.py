@@ -95,6 +95,35 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
 
 
 @pytest.mark.starts_process
+def test_a_setup_that_changes_tracked_files_is_red_before_the_check_and_names_them(repo: Path, tmp_path: Path) -> None:
+    write(repo, "uv.lock", "stale\n")
+    write(repo, ".gitignore", ".venv\n")
+    branch(repo, "feature", "feature file.txt")
+    before = git(repo, "rev-parse", "master")
+    setup = "echo resolved; mkdir .venv; touch .venv/lib untracked; echo fresh > uv.lock; rm 'feature file.txt'; git add uv.lock"
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--setup", setup, "--check", f"touch {tmp_path}/checked", "--json")
+
+    assert run.returncode == 4, run.stderr
+    assert git(repo, "rev-parse", "master") == before
+    assert not (tmp_path / "checked").exists()
+    result = json.loads(run.stdout)
+    assert (result["outcome"], result["tail"]) == ("red", "resolved")
+    assert result["reason"].endswith(": feature file.txt, uv.lock")
+
+
+@pytest.mark.starts_process
+def test_a_setup_that_only_makes_ignored_and_untracked_files_lands(repo: Path) -> None:
+    write(repo, ".gitignore", ".venv\n")
+    branch(repo, "feature", "feature.txt")
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--setup", "mkdir .venv; touch .venv/lib untracked base.txt", "--check", "test -f .venv/lib -a -f untracked")
+
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == git(repo, "rev-parse", "master")
+
+
+@pytest.mark.starts_process
 def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(repo: Path) -> None:
     write(repo, "Makefile", "test:\n\t@echo ran test; exit 1\n")
     branch(repo, "feature", "feature.txt")
