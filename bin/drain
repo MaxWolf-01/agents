@@ -41,6 +41,9 @@ Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), w
 The loop runs $DRAIN_TELL (default `hv tell --ping`, with the bin/hv beside this file) with a message for the hypervisor on its stdin, once when somebody but the
 hypervisor changed the prompt or a limit, and once a plan when a budget has nothing left to do.
 
+One host runs the drain. On any other, $DRAIN_HOST, or else the one line of ~/.config/drain/host, names it as ssh does, and
+every command here but `run` and `meter` runs there, from this repo at the same place under the home directory.
+
 `status --json`, and each line of `watch`:
     {"running": bool, "prompt": str, "plan": plan, "errors": [str],
      "budgets": {budget: {"rate", "until", "paused", "every_week", "used", "resets_at", "five_hour", "read_at", "error",
@@ -89,6 +92,7 @@ REPO = Path(__file__).resolve().parents[1]
 DIR = Path(os.environ.get("DRAIN_DIR") or Path.home() / ".local/state/drain")
 JOBS = Path(os.environ.get("DRAIN_JOBS") or REPO / "drain/jobs")
 LOG = DIR / "log.jsonl"
+HOST_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "drain/host"
 BUDGETS = ("claude/personal", "agy/gemini", "agy/3p")
 AT_ONCE = 12
 FRESH = 15 * 60  # seconds a reading of the week counts
@@ -305,6 +309,10 @@ COMMANDS = {"run": Run, "set": Set, "prompt": Prompt, "plan": Plan, "status": St
 
 def main() -> None:
     args = sys.argv[1:] or ["status"]
+    if (host := elsewhere()) and args[0] not in ("-h", "--help", "meter", "_item"):
+        if args[0] == "run":
+            die(f"the drain runs on {host}, by {'$DRAIN_HOST' if os.environ.get('DRAIN_HOST') else HOST_FILE}")
+        go_to(host, args)
     if args[0] == "_item":
         run_item(args[1], args[2], json.loads(args[3]), int(args[4]))
         return
@@ -320,6 +328,24 @@ def main() -> None:
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
     except KeyboardInterrupt:
         sys.exit(130)
+
+
+def elsewhere() -> str | None:
+    """The host the drain runs on, None where it is this one. A log named by $DRAIN_DIR is always read here."""
+    if os.environ.get("DRAIN_DIR"):
+        return None
+    named = os.environ.get("DRAIN_HOST") or (HOST_FILE.read_text() if HOST_FILE.exists() else "")
+    return named.strip() or None
+
+
+def go_to(host: str, args: list[str]) -> NoReturn:
+    """Becomes the same command on `host`. A shell that ssh starts for one command has no Nix profile on its PATH, where uv is."""
+    here = Path(__file__).resolve()
+    if not here.is_relative_to(Path.home()):
+        die(f"{here} is not under the home directory, so {host} has none at the same place")
+    command = shlex.join([f"DRAIN_WHO={WHO}", str(here.relative_to(Path.home())), *args])
+    remote = f'PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:$PATH" env {command}'
+    os.execvp("ssh", ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", host, remote])
 
 
 def die(message: str) -> NoReturn:

@@ -6,6 +6,7 @@ import json
 import os
 import runpy
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -303,6 +304,9 @@ def own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     monkeypatch.setattr(drain, "DIR", tmp_path / "state")
     monkeypatch.setattr(drain, "LOG", tmp_path / "state/log.jsonl")
     monkeypatch.setattr(drain, "JOBS", tmp_path / "jobs")
+    monkeypatch.setattr(drain, "HOST_FILE", tmp_path / "host")
+    for name in ("DRAIN_HOST", "DRAIN_DIR"):
+        monkeypatch.delenv(name, raising=False)
     (tmp_path / "jobs").mkdir()
 
     def says(*args: str) -> str:
@@ -853,6 +857,38 @@ def test_the_script_run_by_its_path_is_the_command_line(own, capsys) -> None:
     own.monkeypatch.setattr(sys, "argv", ["drain", "prompt"])
     runpy.run_path(str(DRAIN), run_name="__main__")
     assert capsys.readouterr().out == "none\n"
+
+
+@pytest.mark.parametrize("by", ["file", "variable"])
+def test_on_another_host_than_the_drains_a_command_becomes_the_same_one_there(own, by: str) -> None:
+    if by == "file":
+        (own.home / "host").write_text("pc\n")
+    else:
+        own.monkeypatch.setenv("DRAIN_HOST", "pc")
+    own.monkeypatch.setattr(drain, "WHO", "an agent")
+    own.monkeypatch.setattr(drain.Path, "home", lambda: DRAIN.parents[1])
+    became = []
+
+    def become(_, args: list[str]) -> None:
+        became.append(args)
+        sys.exit(0)
+
+    own.monkeypatch.setattr(os, "execvp", become)
+    own.refuses("prompt", "it's $HOME; first")
+    *_, host, line = became[0]
+    assert host == "pc"
+    # What the far shell makes of the line, with `env` standing for the program it would start.
+    words = shlex.split(line)
+    assert words[1:] == ["env", "DRAIN_WHO=an agent", "bin/drain", "prompt", "it's $HOME; first"]
+    assert "the drain runs on pc" in own.refuses("run"), "a second loop would work beside the first"
+    own.monkeypatch.setenv("DRAIN_DIR", str(own.home / "state"))
+    assert own.says("prompt") == "none\n", "a log named by hand is read here"
+
+
+def test_a_drain_outside_the_home_directory_has_no_place_on_another_host(own) -> None:
+    own.monkeypatch.setenv("DRAIN_HOST", "pc")
+    own.monkeypatch.setattr(drain.Path, "home", lambda: own.home)
+    assert "is not under the home directory" in own.refuses("status")
 
 
 def test_a_reader_that_goes_away_is_no_error(own) -> None:
