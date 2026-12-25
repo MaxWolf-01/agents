@@ -6932,7 +6932,7 @@ SCRIPT = Path(__file__).resolve()
 CODE = (SCRIPT, HERE / "diffview", *ADAPTER_CODE, *SKILL_CODE)
 TAB = HERE / "container-hub.html"
 STREAMS = HERE / "container-hub-streams.js"
-PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html")
+PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html", TOKENS, TOKENS.with_name("keys.js"))
 """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
 LOADED = tuple(map(stamp, CODE))
 LISTENING = "CONTAINER_HUB_LISTENING"

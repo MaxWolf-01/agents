@@ -8,209 +8,217 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="diffview-code" content="__CODE__">
 <title>__TITLE__</title>
+<script>
+/* the scheme before first paint: ?theme= pins it, else the one picked here before, else the system's; the container hub sets its own on a page it frames */
+{
+  let kept = null;
+  try { kept = localStorage.getItem("dv-scheme"); } catch (e) {}
+  const asked = new URLSearchParams(location.search).get("theme");
+  document.documentElement.dataset.theme = ["day", "night"].find(t => t === asked) ?? kept ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day");
+}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
+<style>__TOKENS__</style>
 <style>
+/* the roles the house tokens lack; the values are those of the nvim colorscheme `house` */
 :root {
-  --bg: #141519; --panel: #1b1d23; --raised: #22252c; --border: #2c303a;
-  --ink: #d6dae2; --ink2: #9aa1af; --ink3: #6a7180;
-  --accent: #7aa2f7; --accent-dim: #4b689f;
-  --comment: #b083d9; --comment-dim: #7a5a9e;
-  --comment-bg: #1f1c27; --comment-field: #16141c; --comment-border: #383049;
-  --note: #63bfae; --note-dim: #3d7268;
-  --note-bg: #1b2023; --note-border: #2f3a3c;
-  --border-strong: #3a4050; --toast-bg: #3a1512;
-  --add-no: #6f9a72; --del-no: #a8756f;
-  --syn-comment: #7c8494; --syn-keyword: #c792c0; --syn-string: #a8c187; --syn-number: #d0a06b;
-  --syn-title: #82aaff; --syn-attr: #9fbcd4; --syn-builtin: #86c0b6; --syn-meta: #d9a648;
-  --add: #57ab5a; --add-ink: #85d18d; --add-bg: rgba(87,171,90,.13); --add-mark: rgba(87,171,90,.32);
-  --del: #e5534b; --del-ink: #f09a90; --del-bg: rgba(229,83,75,.11); --del-mark: rgba(229,83,75,.30);
-  --mod: #8fa7c9; --ren: #b083d9;
-  --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --topbar-h: 45px;
+  --faint: light-dark(#675f59, #888076);
+  --red: light-dark(#77443e, #c4887e);
+  --orange: light-dark(#825642, #b88467);
+  --yellow: light-dark(#5c5034, #bda773);
+  --green: light-dark(#59653f, #8b956a);
+  --cyan: light-dark(#466662, #72a09a);
+  --blue: light-dark(#39506e, #6583a0);
+  --purple: light-dark(#4b4268, #8a85aa);
+  --magenta: light-dark(#6f4258, #af7791);
+  --add: var(--green);
+  --del: var(--red);
+}
+:root {
+  --size-body: 17px; --leading-body: 1.5;
+  --small: .9375rem; --meta: .8125rem; --tiny: .75rem;
+  --comment: var(--purple); --note: var(--cyan);
+  --topbar-h: 49px;
 }
 * { box-sizing: border-box; }
 /* overscroll-behavior-x: Chromium translates the page on two-finger horizontal swipe
    (rubber-band + back/forward gesture), incl. when a diffbody's inner scroll chains to the root. */
-html { scrollbar-color: #3a3f4b var(--bg); overscroll-behavior-x: none; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--sans); }
+html { scrollbar-color: var(--edge) var(--ground); overscroll-behavior-x: none; }
 button, input, textarea, select { font: inherit; color: inherit; }
-a { color: var(--accent); text-decoration: none; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input[type=checkbox], input[type=range] { accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
-.eyebrow { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); }
-.mono { font-family: var(--mono); }
-.dim { color: var(--ink2); }
+.label { font-size: var(--small); color: var(--muted); }
+.mono { font-family: var(--font-mono); font-size: var(--meta); }
+.dim { color: var(--muted); }
+.icon { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
-.churn { display: inline-flex; height: 8px; width: 52px; border-radius: 2px; overflow: hidden; background: var(--raised); flex: none; align-self: center; }
+.churn { display: inline-flex; height: 8px; width: 52px; border-radius: 2px; overflow: hidden; background: var(--ground-2); flex: none; align-self: center; }
 .churn i { display: block; height: 100%; }
 .churn .ca { background: var(--add); }
 .churn .cd { background: var(--del); }
 
-.st { font-family: var(--mono); font-size: 11px; font-weight: 700; width: 16px; height: 16px; line-height: 16px;
-      text-align: center; border-radius: 3px; flex: none; align-self: center; }
-.st.added { color: var(--add-ink); background: var(--add-bg); }
-.st.deleted { color: var(--del-ink); background: var(--del-bg); }
-.st.modified { color: var(--mod); background: rgba(143,167,201,.12); }
-.st.renamed { color: var(--ren); background: rgba(176,131,217,.12); }
-.st.untouched { color: var(--ink3); background: var(--raised); }
+.st { font: 500 var(--tiny)/1.125rem var(--font-mono); width: 1.125rem; height: 1.125rem; text-align: center; border-radius: 3px; flex: none; align-self: center;
+      color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+.st.added { --c: var(--add); }
+.st.deleted { --c: var(--del); }
+.st.modified { --c: var(--blue); }
+.st.renamed { --c: var(--orange); }
+.st.untouched { --c: var(--faint); }
 
-.adds { color: var(--add-ink); font-family: var(--mono); font-size: 12px; }
-.dels { color: var(--del-ink); font-family: var(--mono); font-size: 12px; }
+.adds, .dels { font-family: var(--font-mono); font-size: var(--meta); font-variant-numeric: tabular-nums; }
+.adds { color: var(--add); }
+.dels { color: var(--del); }
 
-.btn { background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px;
-       cursor: pointer; color: var(--ink2); font-size: 12.5px; white-space: nowrap; }
-.btn:hover { color: var(--ink); border-color: var(--border-strong); }
-.btn.on { color: var(--accent); border-color: var(--accent-dim); }
-.btngrp { display: inline-flex; }
-.btngrp .btn:first-child { border-radius: 6px 0 0 6px; }
-.btngrp .btn + .btn { border-radius: 0 6px 6px 0; border-left: 0; }
-input[type=search], textarea { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; color: var(--ink); }
-input[type=search]::placeholder { color: var(--ink3); }
+.btn { display: inline-flex; align-items: center; gap: .375rem; background: none; border: 1px solid var(--edge); border-radius: var(--radius); padding: .125rem .625rem;
+       cursor: pointer; color: var(--body); font-size: var(--small); line-height: 1.5; white-space: nowrap; transition: color 150ms, border-color 150ms; }
+.btn:hover { color: var(--accent); border-color: var(--accent); }
+.btn.solid { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+.btn:disabled { opacity: .45; pointer-events: none; }
+.btn .icon { width: 1rem; height: 1rem; }
+input[type=search], textarea { background: var(--ground-2); border: 1px solid var(--edge); border-radius: var(--radius); padding: .25rem .625rem; color: var(--body); outline: none; }
+input[type=search]:focus, textarea:focus { border-color: var(--accent); }
+input[type=search]::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+.pill { background: none; border: 1px solid var(--edge); border-radius: 999px; padding: .125rem .75rem; cursor: pointer;
+  color: var(--muted); font: 400 var(--meta)/1.5 var(--font-mono); transition: color 150ms, border-color 150ms; }
+.pill:hover { color: var(--accent); border-color: var(--accent); }
+.pill.on { background: var(--accent); border-color: var(--accent); color: var(--ground); }
 
 /* ---- diff tables ---- */
-.diffbody { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; overflow-x: auto; border-radius: 0 0 8px 8px; }
+.diffbody { font-family: var(--font-mono); font-size: .8125rem; line-height: 1.5; overflow-x: auto; border-radius: 0 0 var(--radius) var(--radius); }
 table.diff { border-collapse: collapse; width: 100%; }
 table.diff td { padding: 0 8px; white-space: pre; vertical-align: top; }
 body.wrap table.diff td.code, body.wrap tr.hunkhdr td { white-space: pre-wrap; word-break: break-word; }
-td.no { width: 1%; min-width: 46px; text-align: right; color: var(--ink3); user-select: none; font-size: 11px; padding-top: 2px; position: relative; }
-td.no[data-no] { cursor: pointer; }
-td.no[data-no]::before { content: "+"; position: absolute; left: 3px; top: 1px; font-weight: 700; color: var(--comment); opacity: 0; }
-table.diff tr:hover td.no[data-no]::before { opacity: .95; }
-td.no[data-no]:hover { color: var(--comment); background: rgba(176,131,217,.16) !important; }
-td.no.csel { background: rgba(176,131,217,.25) !important; color: var(--comment); }
-td.no.lcur { outline: 2px solid var(--comment); outline-offset: -2px; }
-input[type=checkbox] { accent-color: var(--accent); }
+td.no { width: 1%; min-width: 46px; text-align: right; color: var(--faint); user-select: none; font-size: var(--tiny); line-height: 1.625; position: relative; }
+td.no[data-no] { cursor: pointer; touch-action: none; }
+td.no[data-no]::before { content: "+"; position: absolute; left: 3px; font-weight: 500; color: var(--comment); opacity: 0; }
+table.diff tr:hover td.no[data-no]::before { opacity: 1; }
 td.code { width: 49%; }
-tr.add td.code, tr.add td.no { background: var(--add-bg); }
-tr.del td.code, tr.del td.no { background: var(--del-bg); }
-tr.add td.no { color: var(--add-no); } tr.del td.no { color: var(--del-no); }
+tr.add td, td.add { background: color-mix(in srgb, var(--add) 14%, transparent); }
+tr.del td, td.del { background: color-mix(in srgb, var(--del) 14%, transparent); }
+td.none { background: var(--wash-ink); }
+tr.add td.no, td.no.add { color: var(--add); }
+tr.del td.no, td.no.del { color: var(--del); }
 td.code mark { background: transparent; color: inherit; border-radius: 2px; }
-tr.add mark { background: var(--add-mark); } tr.del mark { background: var(--del-mark); }
-tr.hunkhdr td { background: var(--raised); color: var(--ink3); font-size: 11px; padding: 3px 12px; }
-tr.hunkhdr.joined td { padding: 0; height: 2px; font-size: 0; line-height: 0; background: var(--border); }
-tr.gap td { color: var(--ink3); font-size: 11px; text-align: center; background: var(--panel); padding: 2px; user-select: none; }
-tr.gap button { background: none; border: 0; color: var(--ink2); font-size: 11px; padding: 0 8px; cursor: pointer; }
+tr.add mark, td.add mark { background: color-mix(in srgb, var(--add) 34%, transparent); }
+tr.del mark, td.del mark { background: color-mix(in srgb, var(--del) 34%, transparent); }
+/* the lines a comment is about while it is picked and written */
+td.no[data-no]:hover { color: var(--comment); background: color-mix(in srgb, var(--comment) 18%, transparent); }
+td.csel { background: color-mix(in srgb, var(--comment) 24%, transparent) !important; }
+td.no.csel { color: var(--comment); }
+td.lcur { box-shadow: inset 0 1px var(--comment), inset 0 -1px var(--comment); }
+td.no.lcur { box-shadow: inset 3px 0 var(--comment), inset 0 1px var(--comment), inset 0 -1px var(--comment); }
+body.dragging { user-select: none; }
+tr.hunkhdr td { background: var(--ground-2); color: var(--faint); font-size: var(--tiny); padding: 3px 12px; }
+tr.hunkhdr.joined td { padding: 0; height: 2px; font-size: 0; line-height: 0; background: var(--edge); }
+tr.gap td { color: var(--faint); font-size: var(--tiny); text-align: center; padding: 2px; user-select: none; }
+tr.gap button { background: none; border: 0; color: var(--muted); padding: 0 8px; cursor: pointer; }
 tr.gap button:hover { color: var(--accent); }
-tbody.hunk.focus, .fbody.focus { outline: 2px solid var(--accent-dim); outline-offset: -2px; animation: landed .45s ease-out; }
+tbody.hunk.focus, .fbody.focus, .fhead.focus-file { outline: 2px solid var(--accent); outline-offset: -2px; }
+tbody.hunk.focus, .fbody.focus { animation: landed .45s ease-out; }
 /* the outline flares when it arrives on a hunk, and stays quiet while j only pages inside one */
-@keyframes landed { from { outline-color: var(--accent); box-shadow: 0 0 0 4px rgba(122,162,247,.35); } }
-.fhead.focus-file { outline: 2px solid var(--accent-dim); outline-offset: -2px; }
-#toast { position: fixed; bottom: 14px; left: 14px; z-index: 200; background: var(--toast-bg); border: 1px solid var(--del);
-  color: var(--del-ink); border-radius: 8px; padding: 8px 14px; font-size: 12.5px; max-width: 480px; display: none; }
-.chip { background: none; border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; cursor: pointer;
-  color: var(--ink3); font-size: 11.5px; }
-.chip.on { color: var(--accent); border-color: var(--accent-dim); }
-/* ctrl+alt held: a control's key, on its corner */
-kbd.key-over { position: fixed; z-index: 300; transform: translate(-60%, -45%); pointer-events: none; font: 500 10px/1.5 var(--mono);
-  color: var(--ink); background: var(--raised); border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+@keyframes landed { from { box-shadow: 0 0 0 4px var(--wash); } }
+#toast { position: fixed; bottom: 14px; left: 14px; z-index: 200; background: var(--ground); border: 1px solid var(--accent-2);
+  color: var(--accent-2); border-radius: var(--radius); padding: .5rem .875rem; font-size: var(--small); max-width: 30rem; display: none; }
 
-/* hljs — quiet palette so diff colors stay the loudest thing */
-.hljs-comment, .hljs-quote { color: var(--syn-comment); font-style: italic; }
-.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-type { color: var(--syn-keyword); }
-.hljs-string, .hljs-regexp { color: var(--syn-string); }
-.hljs-number, .hljs-symbol { color: var(--syn-number); }
-.hljs-title, .hljs-name, .hljs-function .hljs-title { color: var(--syn-title); }
-.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable { color: var(--syn-attr); }
-.hljs-built_in, .hljs-builtin-name { color: var(--syn-builtin); }
-.hljs-meta, .hljs-section { color: var(--syn-meta); }
-.hljs-subst { color: inherit; }
+/* the house's syntax mapping */
+.hljs-comment, .hljs-quote, .hljs-doctag { color: var(--faint); }
+.hljs-string, .hljs-regexp, .hljs-char, .hljs-code { color: var(--cyan); }
+.hljs-number { color: var(--purple); }
+.hljs-literal, .hljs-type, .hljs-built_in, .hljs-builtin-name, .hljs-symbol, .hljs-attr, .hljs-title.class_, .hljs-title.class_.inherited__ { color: var(--yellow); }
+.hljs-title, .hljs-title.function_, .hljs-section { color: var(--orange); }
+.hljs-keyword { color: var(--green); }
+.hljs-name, .hljs-selector-tag, .hljs-tag .hljs-name, .hljs-meta { color: var(--blue); }
+.hljs-meta .hljs-keyword { color: var(--red); }
+.hljs-char.escape_, .hljs-variable.language_, .hljs-template-tag { color: var(--magenta); }
+.hljs-operator, .hljs-punctuation, .hljs-tag, .hljs-bullet { color: var(--muted); }
+.hljs-attribute, .hljs-selector-class, .hljs-selector-id, .hljs-selector-attr, .hljs-selector-pseudo { color: var(--yellow); }
+.hljs-strong { font-weight: 500; }
+.hljs-section { color: var(--strong); font-weight: 500; }
+.hljs-link { color: var(--accent); }
+.hljs-subst, .hljs-variable, .hljs-template-variable, .hljs-property, .hljs-params { color: inherit; }
 
-/* ---- comments ---- */
+/* ---- comments and the agent's notes ---- */
 tr.crow > td, tr.arow > td { padding: 0; white-space: normal; }
 /* a reply sits one indent step in from what it answers; --depth is set per box when placed */
-.cbox, .abox { --indent: 48px; margin: 6px 8px 10px; margin-left: calc(var(--indent) + var(--depth, 0) * 24px); max-width: 720px;
-               border-radius: 8px; padding: 8px 12px; font-family: var(--sans); }
-.cbox { background: var(--comment-bg); border: 1px solid var(--comment-border); border-left: 3px solid var(--comment); }
-.cbox .cref { font-family: var(--mono); font-size: 11px; color: var(--comment); opacity: .85; margin-bottom: 5px; }
-.cbox .ctext { font-size: 13px; white-space: pre-wrap; }
-.cbox textarea { width: 100%; min-height: 46px; font-size: 13px; background: var(--comment-field); border-color: var(--comment-border); }
-.cbox .cbtns { display: flex; gap: 6px; margin-top: 8px; justify-content: flex-end; }
-.cbox .btn:hover { border-color: var(--comment-dim); }
-.cbox .btn.on { color: var(--comment); border-color: var(--comment-dim); }
+.cbox, .abox { --indent: 48px; margin: 6px 8px 10px; margin-left: calc(var(--indent) + var(--depth, 0) * 24px); max-width: 45rem;
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: var(--radius); padding: .5rem .75rem;
+  background: color-mix(in srgb, var(--c) 8%, var(--ground)); font: 400 var(--size-body)/var(--leading-body) var(--font-body); }
+.cbox { --c: var(--comment); border-left: 3px solid var(--c); }
+.abox { --c: var(--note); }
+.cref, .aref { display: flex; flex-wrap: wrap; gap: .25rem .5rem; align-items: center; font: 400 var(--meta)/1.5 var(--font-mono); color: var(--c); margin-bottom: .25rem; }
+.cref .icon, .aref .icon { width: 1rem; height: 1rem; }
+.cbox .ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cbox textarea { width: 100%; min-height: 4rem; resize: vertical; background: var(--ground); }
+.cbtns { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: .5rem; justify-content: flex-end; }
+.aref .btns { display: flex; gap: .375rem; margin-left: auto; }
+.aref .btn { font-family: var(--font-body); }
 /* a resolved comment, or a note marked seen, collapses to one dim line — present enough to say
    "handled, here", cheap enough to scroll past; arriving at one is how you read or revive it */
-.cbox.resolved, .abox.seen { opacity: .5; margin-top: 2px; margin-bottom: 2px; padding: 1px 12px; cursor: pointer; }
-.cbox.resolved { border-left-color: var(--comment-dim); }
-.abox.seen { border-left-color: var(--note-dim); }
-.cbox.resolved .ctext, .cbox.resolved .cbtns, .abox.seen .atext, .abox.seen .aref .btn { display: none; }
-.cbox.resolved .cref, .abox.seen .aref { margin-bottom: 0; }
-.cbox.focus-ann, .abox.focus-ann { outline: 2px solid var(--accent); outline-offset: 2px; opacity: 1; }
-.cbox.resolved.focus-ann, .abox.seen.focus-ann { padding: 8px 12px; }
-.cbox.resolved.focus-ann .ctext, .abox.seen.focus-ann .atext { display: block; }
-.cbox.resolved.focus-ann .cbtns { display: flex; }
-.abox.seen.focus-ann .aref .btn { display: inline-block; }
-.cbox.resolved.focus-ann .cref, .abox.seen.focus-ann .aref { margin-bottom: 5px; }
-#copy-btn { color: var(--comment); border-color: var(--comment-dim); }
+.cbox.resolved, .abox.seen { opacity: .6; margin-top: 2px; margin-bottom: 2px; padding: 1px .75rem; cursor: pointer; }
+:is(.cbox.resolved, .abox.seen):not(.focus-ann) :is(.ctext, .cbtns, .atext, .btns) { display: none; }
+:is(.cbox.resolved, .abox.seen):not(.focus-ann) :is(.cref, .aref) { margin-bottom: 0; }
+.focus-ann { outline: 2px solid var(--accent); outline-offset: 2px; opacity: 1 !important; padding: .5rem .75rem !important; }
 /* one quiet line saying the page cannot save; a save that failed is loud, since typed work is at stake */
-.readonly { position: relative; margin: 6px 16px 0; padding: 1px 2rem 1px 10px; font-size: 11.5px; color: var(--ink3);
-  border-left: 2px solid var(--comment-dim); }
-.readonly strong { font-weight: 600; }
-.readonly:not(.savefail) .rox { top: -3px; }
-.savefail { margin: 0 1rem .8rem; padding: .5rem 2.2rem .5rem .8rem; font-size: 12.5px; color: var(--ink2);
-  background: var(--panel); border: 1px solid var(--border); border-left: 3px solid #e06c75; border-radius: 6px; }
-.savefail strong { color: #e06c75; }
-.readonly .btn { margin: 0 .1rem 0 .5rem; }
-.rox { position: absolute; top: .3rem; right: .45rem; padding: 0 .3rem; font-size: 15px; line-height: 1.2;
-  background: none; border: 0; color: var(--ink3); cursor: pointer; }
-.rox:hover { color: var(--ink); }
-.readonly strong { color: var(--comment); font-weight: 600; }
-.readonly code { font-family: var(--mono); font-size: 11.5px; color: var(--ink); background: var(--raised);
-  border: 1px solid var(--border); border-radius: 4px; padding: 0 .3rem; }
-#copy-btn:hover { color: #c9a4e8; border-color: var(--comment); }
-
-/* ---- agent notes (display-only, from --notes) ---- */
-.abox { background: var(--note-bg); border: 1px solid var(--note-border); border-left: 3px solid var(--note); }
-.abox .aref { display: flex; gap: 8px; align-items: center; font-family: var(--mono); font-size: 11px;
-              color: var(--note); margin-bottom: 5px; }
-.abox .badge { background: var(--note-dim); color: #dff5ef; font-size: 9.5px; font-weight: 700;
-               letter-spacing: .1em; text-transform: uppercase; padding: 1px 7px; border-radius: 4px; }
-.abox .aref .btn { padding: 1px 8px; font-size: 11px; }
-.abox .aref .btn:first-of-type { margin-left: auto; }
-.abox .aref .btn:hover { border-color: var(--note-dim); }
-.abox .atext { font-size: 13px; }
-.abox .atext p { margin: .2em 0; }
-.abox .atext code { font-family: var(--mono); font-size: .9em; background: rgba(99,191,174,.12); border-radius: 4px; padding: 0 4px; }
-/* the notes file's text that is not a note: one block at the top, as wide as the summary */
-.abox.agent-text { margin: 0 auto 16px; max-width: 78ch; }
+.readonly { position: relative; margin: .5rem 1rem 0; padding: 0 2rem 0 .75rem; font-size: var(--small); color: var(--muted); border-left: 2px solid var(--edge); }
+.savefail { color: var(--body); border-left-color: var(--accent-2); padding-block: .375rem; }
+.readonly strong { color: var(--strong); font-weight: 600; }
+.savefail strong { color: var(--accent-2); }
+.readonly .btn { margin: 0 .125rem 0 .5rem; }
+.rox { position: absolute; top: .125rem; right: .375rem; display: inline-flex; padding: .25rem; background: none; border: 0; color: var(--muted); cursor: pointer; }
+.rox:hover { color: var(--accent); }
+.readonly code, .summary code, .atext code, .prose code { background: var(--ground-2); border-radius: 3px; padding: .1em .35em; }
+.atext p { margin: .25em 0; }
+.atext code { background: color-mix(in srgb, var(--c) 14%, transparent); }
+/* the notes file's text that is not a note, and the comments on the whole diff: blocks at the top, as wide as the summary */
+.abox.agent-text, .whole .cbox, .whole .abox { --indent: 0px; margin-right: 0; margin-bottom: .5rem; max-width: none; }
 .abox.file, .cbox.file { --indent: 12px; margin-top: 10px; margin-bottom: 10px; margin-right: 12px; }
-.fhead .acount { font-size: 11px; color: var(--note); }
-body.hide-notes tr.arow, body.hide-notes .abox.file, body.hide-notes .abox.agent-text { display: none; }
+.fhead .ccount, .fhead .acount { display: inline-flex; align-items: center; gap: .25rem; font: 400 var(--meta)/1.5 var(--font-mono); }
+.fhead .ccount { color: var(--comment); }
+.fhead .acount { color: var(--note); }
+.fhead .icon { width: 1rem; height: 1rem; }
+body.hide-notes tr.arow, body.hide-notes .abox { display: none; }
 
 /* ---- file card ---- */
-.fcard { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); margin: 0 0 14px;
+.fcard { border: 1px solid var(--edge); border-radius: var(--radius); margin: 0 0 14px;
          scroll-margin-top: var(--topbar-h); }   /* scrolled to, a card lands under the sticky bar rather than behind it */
-.fcard.viewed > .fhead > * { opacity: .55; }   /* its contents, not the head: a see-through sticky head shows the code under it */
-.fhead { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--raised);
-         position: sticky; top: var(--topbar-h); z-index: 3; cursor: pointer; border-bottom: 1px solid var(--border);
-         border-radius: 8px 8px 0 0; }
+.fcard.viewed > .fhead > * { opacity: .6; }   /* its contents, not the head: a see-through sticky head shows the code under it */
+.fhead { display: flex; gap: .5rem; align-items: center; min-height: 2.25rem; padding: .25rem .625rem; background: var(--ground-2);
+         position: sticky; top: var(--topbar-h); z-index: 3; cursor: pointer; border-bottom: 1px solid var(--edge);
+         border-radius: var(--radius) var(--radius) 0 0; }
+.fcard.collapsed .fhead { border-bottom: 0; border-radius: var(--radius); }
 /* a long path is cut in its directories first, and in the file name only once they are gone */
-.fhead .path { display: flex; min-width: 0; font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
-.fhead .path b { font-weight: 600; color: var(--ink); flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.fhead .path span { color: var(--ink2); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fhead .path { display: flex; min-width: 0; font-family: var(--font-mono); font-size: var(--meta); white-space: nowrap; }
+.fhead .path b { font-weight: 500; color: var(--strong); flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.fhead .path span { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fhead:hover .path b { color: var(--accent); }
+.fhead .dim { font-size: var(--small); }
 .fhead .spacer { flex: 1; }
-.fhead label { display: flex; gap: 5px; align-items: center; font-size: 11.5px; color: var(--ink3); cursor: pointer; }
-.fhead .ccount { font-size: 11px; color: var(--comment); }
-.fhead .pos { font-family: var(--mono); font-size: 11px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
-.fhead .pos b { color: var(--accent); font-weight: 600; }
-.fcard.collapsed .diffbody, .fcard.collapsed .imgblock, .fcard.collapsed .binmsg { display: none; }
-.binmsg { padding: 10px 14px; color: var(--ink3); font-size: 12.5px; }
+.fhead label { display: flex; gap: .375rem; align-items: center; line-height: 1; font-size: var(--small); color: var(--muted); cursor: pointer; }
+.fhead label span { translate: 0 .1em; }
+.fhead label:hover { color: var(--accent); }
+.fhead .pos { font: 400 var(--tiny)/1.5 var(--font-mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.fhead .pos b { color: var(--accent); font-weight: 500; }
+.fcard.collapsed .fbody { display: none; }
+.binmsg { padding: .625rem .875rem; color: var(--muted); font-size: var(--small); }
 
 /* ---- images ---- */
 /* --img-cap: the tallest a fitted image gets; --view-cap: the tallest its window grows zoomed in,
    scrolling past that. In CSS pixels, which the browser's zoom scales */
 .imgblock { --img-cap: 600px; --view-cap: 75vh; padding: 10px 14px 12px; }
 .imgmeta { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-bottom: 8px;
-  font-family: var(--mono); font-size: 11.5px; color: var(--ink2); }
-.imgmeta .imgzoom { color: var(--ink3); }
-.imgmeta .chips { display: flex; gap: 4px; margin-left: auto; font-family: var(--sans); }
+  font: 400 var(--meta)/1.5 var(--font-mono); color: var(--muted); }
+.imgmeta .imgzoom { color: var(--faint); }
+.imgmeta .pills { display: flex; gap: 4px; margin-left: auto; }
 .imgscroll:has(> .imgview.stacked) { overflow: auto; }
 .imgscroll, .imgframe { scrollbar-width: thin; }
 .imgview { position: relative; }
 .imgview.zoomed { user-select: none; }
 .imgcanvas { position: relative; }
 .imgframe img { display: block; max-width: 100%; height: auto; cursor: zoom-in;
-  background: repeating-conic-gradient(#30333b 0 25%, #24262d 0 50%) 0 0 / 16px 16px; }
+  background: repeating-conic-gradient(var(--edge) 0 25%, var(--ground-2) 0 50%) 0 0 / 16px 16px; }
 .imgview.zoomed img { cursor: grab; }
 .imgblock.panning img { cursor: grabbing; }
 /* from twice natural size each image pixel shows as a square block, as it is, not smoothed into its
@@ -218,13 +226,13 @@ body.hide-notes tr.arow, body.hide-notes .abox.file, body.hide-notes .abox.agent
 .imgview.magnified img { image-rendering: pixelated; }
 /* where the pointer is in the other version; its middle is left open so the pixel under it shows */
 .imgghost { position: absolute; left: 0; top: 0; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
-  border: 2px solid var(--accent); box-shadow: 0 0 0 1px rgba(0,0,0,.6), inset 0 0 0 1px rgba(0,0,0,.6);
+  border: 2px solid var(--accent); box-shadow: 0 0 0 1px var(--ground), inset 0 0 0 1px var(--ground);
   pointer-events: none; display: none; }
 .imgghost.on { display: block; }
-.imgmiss { padding: 10px 12px; color: var(--ink3); font-size: 12.5px; border: 1px dashed var(--border-strong); border-radius: 6px; }
-.imglabel { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 5px; }
-.imgside.old .imglabel { color: var(--del-ink); }
-.imgside.new .imglabel { color: var(--add-ink); }
+.imgmiss { padding: 10px 12px; color: var(--muted); font-size: var(--small); border: 1px dashed var(--edge); border-radius: var(--radius); }
+.imglabel { font: 400 var(--meta)/1.5 var(--font-mono); margin-bottom: 5px; }
+.imgside.old .imglabel { color: var(--del); }
+.imgside.new .imglabel { color: var(--add); }
 /* 2-up: a column per version, each a window as wide as its drawing up to the column's width,
    outlined in the diff's colours */
 .imgview.twoup { display: flex; gap: 16px; align-items: flex-start; }
@@ -244,184 +252,186 @@ body.hide-notes tr.arow, body.hide-notes .abox.file, body.hide-notes .abox.agent
   margin-left: -1px; background: var(--accent); pointer-events: none; }
 .imgview.onion > .imgside.new { opacity: calc(var(--p) / 100); }
 .imgview.onion > .imgside.new img, .imgview.difference img { background: none; }
-/* difference: equal pixels cancel to black; isolated, so the blend never reaches past the two images */
-.imgview.difference { background: #000; isolation: isolate; }
+/* difference: equal pixels cancel to black, which the ground is darkened to; isolated, so the blend never reaches past the two images */
+.imgview.difference { isolation: isolate; }
+.imgview.difference::before { content: ""; grid-area: 1 / 1; background: var(--ground); filter: brightness(0); }
 .imgview.difference > .imgside.new { mix-blend-mode: difference; }
-.imgslider { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 11px; color: var(--ink3); }
+.imgslider { display: flex; gap: 8px; align-items: center; margin-top: 8px; font: 400 var(--meta)/1.5 var(--font-mono); color: var(--muted); }
 .imgslider input { flex: 0 1 420px; }
 
-/* ---- layout ---- */
-/* the bar wraps onto more rows when the window is narrow; --topbar-h is measured from it, so
-   everything that sticks below it (file headers, the tree, the panels) follows */
-.top { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-height: var(--topbar-h);
-  padding: 6px 16px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(6px);
-  border-bottom: 1px solid var(--border); }
-.top h1 { font-size: 14px; margin: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 40vw; }
+/* ---- the bar ---- */
+/* everything that sticks below the bar (file headers, the tree, the panels) follows --topbar-h, measured from it */
+.top { position: sticky; top: 0; z-index: 10; display: flex; gap: .25rem .75rem; align-items: center; min-height: 49px;
+  padding: .375rem 1rem; background: var(--ground); border-bottom: 1px solid var(--edge); font-size: var(--small); }
+.top h1 { font-size: 1.0625rem; margin: 0; font-weight: 600; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .top h1 .root-copy { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }   /* a button clips whole, unless it is the box that cuts */
-.top .dim { white-space: nowrap; }   /* a narrow window shortens the title, not the counters */
-.top #filter { width: 110px; flex: none; }   /* fits its placeholder */
+.top .count { font: 400 var(--meta)/1.5 var(--font-mono); font-variant-numeric: tabular-nums; }
+.top .progress { color: var(--muted); white-space: nowrap; }
+.top .title { display: flex; flex: 0 1 auto; gap: .25rem; align-items: center; min-width: 0; margin-right: auto; }
+.top #filter { width: clamp(5rem, 14vw, 11rem); flex: none; }
 /* the filter's modes drop down under it while it is in use, taking no room in the bar */
 .top .filterbox { position: relative; display: flex; }
 .top .modes { display: none; gap: 4px; position: absolute; top: calc(100% + 4px); left: 0; z-index: 1; padding: 4px;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+  background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); }
 .top .filterbox:focus-within .modes, .top .filterbox:has(#filter:not(:placeholder-shown)) .modes { display: flex; }
-#more-btn, .top .fold-break { display: none; }
-/* one row: the title shortens to make room, down to what fitTop's test keeps readable */
-.top:not(.compact) { flex-wrap: nowrap; }
-.top .title { display: flex; gap: 10px; align-items: center; min-width: 0; }
-.top.measuring .title { min-width: auto; }
-.top.measuring h1 { flex: none; width: min(24ch, 40vw); }
-.top.compact .title { flex: 1 1 0; }
-.top.compact h1 { max-width: none; }
-.top.measuring { flex-wrap: nowrap; }   /* so what does not fit overflows, which is what fitTop measures */
-.top:not(.more) .folded, .top.measuring .folded { display: none; }
-/* ⋯ opens a row under the bar with what is folded, in the order the bar shows it */
-.top.compact.more:not(.measuring) .fold-break { display: block; flex-basis: 100%; order: 1; }
-.top.compact.more .folded { order: 2; }
-.top.compact.more .filterbox.folded { flex: 1; gap: 6px 8px; flex-wrap: wrap; }
-.top.compact.more .folded #filter { flex: 1; min-width: 0; }
-.top.compact.more .folded .modes { position: static; padding: 0; border: 0; background: none; }
-.top.compact #more-btn { display: inline-block; }
+/* a key shows to the right of its control while Ctrl is held, in the room the window has for it */
+.tools { display: flex; align-items: center; gap: clamp(0px, (100vw - 50rem) / 14, 1.25rem); }
+.tool { position: relative; display: inline-flex; }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; gap: .25rem; min-width: 1.875rem; height: 2rem; padding: 0 .25rem; border: 1px solid transparent; border-radius: var(--radius);
+  background: none; color: var(--muted); cursor: pointer; transition: color 150ms, border-color 150ms; }
+.icon-button:hover, .icon-button:focus-visible { border-color: var(--edge); color: var(--accent); }
+.icon-button.on { color: var(--accent); background: var(--wash); }
+.icon-button.done .icon { color: var(--accent); }
+.tip { position: absolute; z-index: 2; top: calc(100% + .375rem); left: 50%; translate: -50% 0; display: none; gap: .25rem; width: max-content; max-width: 17rem; padding: .5rem .75rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); font-size: var(--small); line-height: 1.5; opacity: 0; pointer-events: none; transition: opacity 200ms, display 200ms allow-discrete; }
+.tip p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.tip p:first-child { color: var(--strong); }
+.tool.end .tip { left: auto; right: 0; translate: none; }
+.tool.start .tip { left: 0; translate: none; }
+.tool:hover .tip { display: grid; opacity: 1; transition: opacity 200ms 750ms, display 0s 750ms allow-discrete; }
+.tool:has(:focus-visible) .tip { display: grid; opacity: 1; transition: opacity 200ms 500ms, display 0s 500ms allow-discrete; }
+@starting-style { .tool:hover .tip, .tool:has(:focus-visible) .tip { opacity: 0; } }
+.top .title { min-width: min(9rem, 20vw); }
+.more-tool { display: none; }
+.top.compact .more-tool { display: inline-flex; }
+.top.compact:not(.more) .folded { position: absolute; top: 0; left: 0; clip-path: inset(50%); }
+.top.more, .top.more .tools { flex-wrap: wrap; }
+[data-theme="night"] .sun, [data-theme="day"] .moon { display: none; }
+
+/* ---- layout ---- */
 .layout { display: grid; grid-template-columns: 300px minmax(0,1fr); }
 /* z-index: the tree paints after the diff's positioned line numbers, which keeps them in the document's
    GPU layer; a sticky tree painted before them lifts them all into one layer as tall as every rendered card */
 .side { position: sticky; top: var(--topbar-h); height: calc(100vh - var(--topbar-h)); overflow-y: auto; z-index: 1;
-  padding: 10px 6px 80px; border-right: 1px solid var(--border); font-size: 12.5px; background: var(--bg); }
+  padding: 10px 6px 80px; border-right: 1px solid var(--edge); font-size: var(--small); background: var(--ground); }
 body.no-side .layout { grid-template-columns: minmax(0,1fr); }
 body.no-side .side { display: none; }
+.main { padding: 14px 18px 60vh; min-width: 0; }
 /* narrow: the tree is not worth a column; shown, it slides over the diff and closes when a file is picked */
 @media (max-width: 1099px) {
   .layout { grid-template-columns: minmax(0,1fr); }
-  .side { position: fixed; left: 0; width: min(300px, 85vw); z-index: 20; box-shadow: 10px 0 30px rgba(0,0,0,.45); }
+  .side { position: fixed; left: 0; width: min(300px, 85vw); z-index: 20; }
 }
 @media (max-width: 899px) {
   .main { padding: 10px 8px 60vh; }
+  .top { gap: .25rem .5rem; padding-inline: .625rem; }
   .fhead .pos span { display: none; }   /* the hunk's number stays, its label goes */
 }
 /* a phone: the code gets the width the gutters and indents gave up */
 @media (max-width: 699px) {
-  .top { padding: 6px 10px; gap: 6px 8px; }
   .main { padding: 8px 4px 60vh; }
-  .fhead { gap: 6px; padding: 6px 8px; }
   .fhead .churn, .fhead .pos, .fhead label span { display: none; }
   table.diff td { padding: 0 5px; }
-  td.no { min-width: 30px; font-size: 10.5px; }
+  td.no { min-width: 30px; }
   .cbox, .abox { --indent: 6px; margin-right: 4px; }
 }
-/* a touch screen has no keys to name and no keyboard for the help to explain */
-@media (hover: none) {
-  #help-btn { display: none; }
-}
-.side .src { margin: 12px 6px 4px; display: flex; gap: 8px; align-items: baseline; font-size: 12px; font-weight: 600; color: var(--ink2); }
-.side .src .mono { font-size: 11px; font-weight: 400; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-dir { color: var(--ink2); padding: 2px 6px; cursor: pointer; user-select: none; }
-.tree-dir::before { content: "▾ "; font-size: 9px; color: var(--ink3); }
+.side .src { margin: 12px 6px 4px; display: flex; gap: 8px; align-items: baseline; font-weight: 600; color: var(--strong); }
+.side .src .mono { font-size: var(--tiny); font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-dir { font: 400 var(--tiny)/1.7 var(--font-mono); color: var(--muted); padding: 1px 6px; cursor: pointer; user-select: none; }
+.tree-dir:hover { color: var(--accent); }
+.tree-dir::before { content: "▾ "; }
 .tree-dir.closed::before { content: "▸ "; }
-.tree-kids { margin-left: 12px; border-left: 1px solid var(--border); padding-left: 4px; }
+.tree-kids { margin-left: 12px; border-left: 1px solid var(--edge); padding-left: 4px; }
 .tree-dir.closed + .tree-kids { display: none; }
-.tree-file { display: flex; gap: 6px; align-items: center; padding: 2px 6px; border-radius: 5px; cursor: pointer; font-family: var(--mono); font-size: 11.5px; }
-.tree-file:hover { background: var(--raised); }
-.tree-file.current, .tree-dir.current { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+.tree-file { display: flex; gap: 6px; align-items: center; padding: 1px 6px; border-radius: 3px; cursor: pointer; font: 400 var(--tiny)/1.7 var(--font-mono); }
+.tree-file:hover .nm { color: var(--accent); }
+.tree-file.current, .tree-dir.current { background: var(--wash); }
 .tree-file.current .nm, .tree-dir.current { color: var(--accent); }
-.tree-file.viewed { opacity: .45; }
+.tree-file.viewed:not(.current) { opacity: .5; }
 .tree-file .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-file .churn { width: 34px; height: 6px; }
-.main { padding: 14px 18px 60vh; min-width: 0; }
-.summary { position: relative; max-width: 78ch; font-size: 14px; line-height: 1.6; color: var(--ink); background: var(--panel);
-  border: 1px solid var(--border); border-radius: 8px; padding: 4px 16px; margin: 0 auto 16px; }
-.summary code { font-family: var(--mono); font-size: .9em; background: var(--raised); border-radius: 4px; padding: 1px 5px; }
-.summary.pending { color: var(--ink2); font-style: italic; padding: 10px 16px; }
-.summary.pending:has(.rox) { padding-right: 2.2rem; }
-.summary .rewrite { position: absolute; top: 5px; right: 6px; background: none; border: 0; padding: 2px 6px;
-  color: var(--ink3); font-size: 15px; cursor: pointer; border-radius: 4px; }
-.summary .rewrite:hover { background: var(--raised); color: var(--ink); }
-.summary .rewrite.stale { color: var(--accent); }
-.summary .lnk { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
-.src-hdr { margin: 26px 0 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.summary, .whole, .abox.agent-text { max-width: var(--measure); margin: 0 auto 1rem; }
+.summary { position: relative; padding: .25rem 2.5rem .25rem 1rem; border-left: 2px solid var(--edge); }
+.summary p { margin: .5em 0; }
+.summary.pending { color: var(--muted); }
+.summary .rewrite { position: absolute; top: .25rem; right: .25rem; display: inline-flex; background: none; border: 0; padding: .375rem; color: var(--muted); cursor: pointer; }
+.summary .rewrite:hover, .summary .rewrite.stale { color: var(--accent); }
+.summary .btn { margin-left: .5rem; }
+.src-hdr { margin: 26px 0 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; border-bottom: 1px solid var(--edge); padding-bottom: 6px; }
 .src-hdr .mono { overflow-wrap: anywhere; }
-.src-hdr h2 { font-size: 16px; margin: 0; }
-.root-copy { all: unset; cursor: pointer; border-radius: 3px; }
-.root-copy:hover { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 3px; }
-.root-copy:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.src-hdr h2 { font-size: 1.3em; line-height: 1.3; font-weight: 600; color: var(--strong); margin: 0; }
+.root-copy { all: unset; cursor: pointer; border-radius: 2px; }
+.root-copy:hover { color: var(--accent); }
+.root-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hidden { display: none !important; }
 
 /* ---- history panel ---- */
 /* beside the diff on a wide window, so the diff stays in view while commits are selected; over the diff on a narrow one */
-#commits { --hist-w: min(480px, 40vw); position: fixed; top: var(--topbar-h); right: 0; bottom: 0; width: var(--hist-w); background: var(--bg);
-  border-left: 1px solid var(--border); z-index: 20; overflow-y: auto; padding: 10px 10px 60px; display: none; }
+#commits { --hist-w: min(480px, 40vw); position: fixed; top: var(--topbar-h); right: 0; bottom: 0; width: var(--hist-w); background: var(--ground);
+  border-left: 1px solid var(--edge); z-index: 20; overflow-y: auto; padding: 10px 10px 60px; display: none; }
 #commits.open { display: block; }
 @media (min-width: 1100px) { body.history-open .layout { margin-right: min(480px, 40vw); } }
-@media (max-width: 1099px) { #commits { --hist-w: min(480px, 92vw); background: var(--panel); box-shadow: -10px 0 30px rgba(0,0,0,.45); } }
+@media (max-width: 1099px) { #commits { --hist-w: min(480px, 92vw); } }
 .hist-top { display: flex; justify-content: space-between; align-items: center; margin: 0 4px 2px; }
-.hist-hint { font-size: 11.5px; color: var(--ink3); margin: 0 4px 10px; }
-.hc { padding: 6px 8px 7px; margin-bottom: 3px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; user-select: none; }
-.hc:hover { background: var(--panel); border-color: var(--border); }
-.hc.sel { background: rgba(122,162,247,.09); border-color: var(--accent-dim); box-shadow: inset 3px 0 0 var(--accent); }
-.hc-head { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; }
-.hc-head .sha { font-family: var(--mono); font-size: 11px; color: var(--ink3); flex: none; }
+.hist-hint { font-size: var(--small); color: var(--muted); margin: 0 4px 10px; }
+.hc { padding: 6px 8px 7px; margin-bottom: 3px; border-radius: var(--radius); cursor: pointer; user-select: none; }
+.hc:hover .subj { color: var(--accent); }
+.hc.sel { background: var(--wash); }
+.hc-head { display: flex; gap: 8px; align-items: baseline; font-size: var(--small); }
+.hc-head .sha, .hc-head .when { font: 400 var(--tiny)/1.5 var(--font-mono); color: var(--faint); flex: none; }
 .hc.sel .sha { color: var(--accent); }
-.hc.wt .sha { color: var(--syn-meta); }
+.hc.wt .sha { color: var(--accent-2); }
 .hc-head .subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hc-head .when { font-family: var(--mono); font-size: 10.5px; color: var(--ink3); flex: none; }
 /* the disclosure triangle in front of a commit whose message has more than its subject; an empty one keeps the rest aligned */
-.fold { flex: none; width: 12px; padding: 0; background: none; border: 0; color: var(--ink3); font-size: 10px; }
+.fold { flex: none; width: 12px; padding: 0; background: none; border: 0; color: var(--muted); font-size: var(--tiny); }
 button.fold { cursor: pointer; }
 button.fold::before, .has-body .fold::before { content: "▸"; }
 .hc.open > .hc-head > .fold::before, .item.open > .has-body .fold::before { content: "▾"; }
 button.fold:hover, .has-body:hover .fold { color: var(--accent); }
-.hc-body { display: none; margin: 4px 0 2px 20px; color: var(--ink2); font-size: 12px; white-space: pre-wrap; }
+.hc-body { display: none; margin: 4px 0 2px 20px; color: var(--muted); font-size: var(--small); white-space: pre-wrap; }
 .hc.open .hc-body { display: block; }
-.hist-day { margin: 14px 8px 4px; font-size: 11px; color: var(--ink3); letter-spacing: .04em; border-bottom: 1px solid var(--border); padding-bottom: 3px; }
+.hist-day { margin: 14px 8px 4px; font: 400 var(--tiny)/1.5 var(--font-mono); color: var(--muted); border-bottom: 1px solid var(--edge); padding-bottom: 3px; }
 .hc-files { margin: 3px 0 0 16px; }
 /* each count column is as wide as its widest count in the panel, so every row's counts and bars line up */
-.hc-file { display: grid; grid-template-columns: 16px minmax(0,1fr) var(--adds-w) var(--dels-w) 52px; gap: 7px; align-items: center; padding: 0 4px 0 2px;
-  border-radius: 4px; font-family: var(--mono); font-size: 11.5px; line-height: 1.6; }
-.hc-file:hover { background: var(--raised); }
-.hc-file .st { width: 14px; height: 14px; line-height: 14px; font-size: 10px; }
+.hc-file { display: grid; grid-template-columns: 1.125rem minmax(0,1fr) var(--adds-w) var(--dels-w) 52px; gap: 7px; align-items: center; padding: 0 4px 0 2px;
+  font: 400 var(--tiny)/1.6 var(--font-mono); }
 .hc-p { display: flex; min-width: 0; white-space: nowrap; }
 /* a long path is cut in its directories first, and in the file name only once they are gone */
-.hc-p .d { overflow: hidden; text-overflow: ellipsis; color: var(--ink3); min-width: 0; }
-.hc-p b { font-weight: 500; color: var(--ink); flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.hc-p .d { overflow: hidden; text-overflow: ellipsis; color: var(--muted); min-width: 0; }
+.hc-p b { font-weight: 400; color: var(--body); flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .hc-file:hover .hc-p b { color: var(--accent); }
-.hc-file .adds, .hc-file .dels { font-size: 11px; text-align: right; }
-.hc-file .zero { color: var(--ink3); opacity: .6; }
+.hc-file .adds, .hc-file .dels { font-size: var(--tiny); text-align: right; }
+.hc-file .zero { color: var(--faint); opacity: .6; }
 .hc-file .churn { height: 6px; justify-self: start; }
 /* ---- the lens: the page showing some commits, not the full diff ---- */
-.lensbar { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 0 0 12px; padding: 8px 12px;
-  border: 1px solid var(--accent-dim); border-left: 3px solid var(--accent); border-radius: 8px; background: rgba(122,162,247,.07); font-size: 13px; }
-.lensbar b { color: var(--accent); font-weight: 600; }
-.strays { margin: 0 0 14px; padding: 8px 12px 1px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.lensbar { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 0 0 12px; padding: .5rem .75rem;
+  border-left: 2px solid var(--accent); background: var(--wash); font-size: var(--small); }
+.lensbar b { color: var(--strong); font-weight: 600; }
+.strays { margin: 0 0 14px; }
 .strays .cbox { margin-left: 0; }
-.src-msg { margin: -4px 0 14px; max-width: 90ch; font-size: 13px; }
-.src-msg .subj { font-weight: 600; }
-.src-msg .dim.mono { font-size: 11px; margin: 1px 0 4px; }
-.src-msg .body { color: var(--ink2); white-space: pre-wrap; font-size: 12.5px; }
-.src-msg .line { display: flex; gap: 4px; align-items: baseline; white-space: nowrap; }
+.src-msg { margin: -4px 0 14px; max-width: var(--measure); }
+.src-msg .subj { font-weight: 600; color: var(--strong); }
+.src-msg .dim.mono { margin: 1px 0 4px; }
+.src-msg .body { white-space: pre-wrap; font-size: var(--small); }
+.src-msg .line { display: flex; gap: 4px; align-items: baseline; white-space: nowrap; font-size: var(--small); }
 .src-msg .line .t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .src-msg .line.has-body { cursor: pointer; }
 .src-msg .line.has-body:hover { color: var(--accent); }
 .src-msg .item > .body { display: none; margin: 2px 0 8px 16px; }
 .src-msg .item.open > .body { display: block; }
 
-/* ---- overlays: the help sheet and the Ctrl+K jump prompt ---- */
-#help, #jump { position: fixed; inset: 0; z-index: 100; background: rgba(10,11,13,.7); display: none; justify-content: center; }
-#help { align-items: center; }
-#jump { align-items: flex-start; z-index: 110; background: rgba(10,11,13,.55); }
-#help.open, #jump.open { display: flex; }
-#help .card, #jump .card { background: var(--panel); border: 1px solid var(--border-strong); border-radius: 10px;
-  padding: 20px 26px; box-shadow: 0 10px 40px rgba(0,0,0,.6); max-width: 94vw; max-height: 92vh; overflow: auto; }
-#jump .card { margin-top: 18vh; padding: 14px 18px; width: min(420px, 86vw); }
-#jump input { width: 100%; margin-top: 8px; font-family: var(--mono); }
-#help table { border-collapse: collapse; font-size: 13px; }
-#help td { padding: 3px 14px 3px 0; }
-#help kbd { font-family: var(--mono); background: var(--raised); border: 1px solid var(--border); border-radius: 4px; padding: 1px 7px; font-size: 12px; }
+/* ---- the jump prompt ---- */
+#jump { width: min(26rem, 90vw); margin-top: 18vh; padding: 1rem; background: var(--ground); color: var(--body); border: 1px solid var(--edge); border-radius: var(--radius); }
+#jump::backdrop { background: color-mix(in srgb, var(--strong) 40%, transparent); }
+#jump input { width: 100%; margin-top: .5rem; font-family: var(--font-mono); font-size: var(--meta); }
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="commits"></div>
-<div id="jump"></div>
-<div id="help"></div>
+<dialog id="jump"><form><label for="jump-id">jump to a note or a comment</label><input id="jump-id" type="search" placeholder="a3 or c7" autocomplete="off"></form></dialog>
+<template id="about">
+<p>The changes named in the title, side by side with the code around them, to read and to comment on. A comment is saved beside the page, where the agent that wrote the change reads it.</p>
+<details><summary>By pointer</summary>
+<ul>
+<li>A line number: a comment on that line. Drag over several for a range, or Shift-click another to move its end.</li>
+<li>A hunk, a file header, a note or a comment: the keys go on from there.</li>
+<li>A directory in the tree: folded or unfolded, its files on the page with it.</li>
+<li>The title, or a source's range: copied as what diffview takes, each end pinned to its commit. A source's name copies its path.</li>
+<li>A commit in the history: only its changes. Ctrl-click adds or removes one, Shift-click takes every one between. A comment written there shows in the full diff too, on its file.</li>
+<li>An image: zoomed in there, or back to fit. Ctrl+scroll or a pinch zooms around the pointer, and dragging moves both versions.</li>
+</ul></details>
+</template>
+<script>__KEYSJS__</script>
 <div id="toast"></div>
 <script>__HLJS__</script>
 <script>
@@ -445,7 +455,7 @@ const withTexts = fn => TEXTS ? fn() : unpacked().then(fn);
 
 /* ================= state ================= */
 const changed = f => f.status !== "untouched";   // an untouched file is on the page because a note put it there
-/* Everything that lists files follows one order, the tree's read top to bottom: the cards, j/J/Ctrl+d,
+/* Everything that lists files follows one order, the tree's read top to bottom: the cards, j/J/d,
    the copies. Changed files, then the untouched ones; within a directory its own files, then its
    subdirectories; names compare case-insensitively, digits as numbers. */
 const NAME_ORDER = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
@@ -691,13 +701,13 @@ function saveBroke() {
     h("strong", null, "not saving"),
     ": the container hub stopped answering. What you type stays in this browser and is saved once the hub is back; reload only after that. Start it again with ",
     h("code", null, cmd), copyButton(cmd),
-    ", and this page saves everything back on its own. Or press ", h("code", null, "C"), " to copy your comments out.",
-    h("button", { cls: "rox", title: "dismiss", onclick: () => bar.remove() }, "×"));
+    ", and this page saves everything back on its own. Or press ", h("code", null, "y"), " to copy your comments out.",
+    dismiss(() => bar.remove()));
   document.querySelector(".top").after(bar);
 }
 function copyButton(cmd) {
-  const copy = h("button", { cls: "btn", title: "copy the command" }, "copy");
-  copy.addEventListener("click", () => copyText(cmd, () => { copy.textContent = "copied ✓"; setTimeout(() => copy.textContent = "copy", 1200); }));
+  const copy = h("button", { cls: "btn", title: "copy the command" }, icon("copy"), "copy");
+  copy.addEventListener("click", () => copyText(cmd, () => { copy.lastChild.data = "copied"; setTimeout(() => copy.lastChild.data = "copy", 1200); }));
   return copy;
 }
 /* the file moved between this page's last sync and this write: take the file, keep what this page
@@ -857,6 +867,44 @@ function h(tag, attrs, ...kids) {
   for (const kid of kids.flat(9)) if (kid != null) el.append(kid.nodeType ? kid : document.createTextNode(kid));
   return el;
 }
+/* Lucide's icons (lucide.dev), each the inside of its 24 × 24 svg */
+const ICONS = {
+  tree: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  split: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>',
+  wrap: '<path d="m16 16-3 3 3 3"/><path d="M3 12h14.5a1 1 0 0 1 0 7H13"/><path d="M3 19h6"/><path d="M3 5h18"/>',
+  agent: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+  commit: '<circle cx="12" cy="12" r="3"/><path d="M3 12h6"/><path d="M15 12h6"/>',
+  comment: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  addComment: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  patch: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/>',
+  patchComments: '<path d="m5 19-2 2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2z"/><path d="M9 9h6"/><path d="M12 6v6"/><path d="M9 15h6"/>',
+  terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  back: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  again: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+  edit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  reply: '<path d="M20 18v-2a4 4 0 0 0-4-4H4"/><path d="m9 17-5-5 5-5"/>',
+  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/>',
+};
+function icon(name, cls = "") {
+  const el = document.createElement("template");
+  el.innerHTML = `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+  return el.content.firstChild;
+}
+const button = (cls, name, label, title, onclick) => h("button", { cls: `btn ${cls}`, title, onclick }, icon(name), label);
+const dismiss = onclick => h("button", { cls: "rox", title: "dismiss", "aria-label": "dismiss", onclick }, icon("close"));
+/* one control of the bar: its icon, a number beside it where it has one, and a tooltip that keys.js adds its key to */
+function tool(id, name, what, more, onclick, { count = false, end = false } = {}) {
+  return h("span", "tool" + (end ? " end" : ""),
+    h("button", { cls: "icon-button", id, "aria-label": what, onclick }, icon(name), count ? h("span", "count") : null),
+    h("div", { cls: "tip", role: "tooltip" }, h("p", null, what), more ? h("p", null, more) : null));
+}
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 let toastTimer = null;
 function toast(msg) {
@@ -885,7 +933,7 @@ function copyText(t, onDone) {
 /* text, as a button that copies value */
 function clickCopy(text, value, what) {
   const btn = h("button", { cls: "root-copy", title: `${value}\nclick to copy ${what}`,
-                            onclick: () => copyText(value, () => { btn.textContent = "copied ✓"; setTimeout(() => btn.textContent = text, 1200); }) }, text);
+                            onclick: () => copyText(value, () => { btn.textContent = "copied"; setTimeout(() => btn.textContent = text, 1200); }) }, text);
   return btn;
 }
 /* a source's name, as a button that copies the absolute path of the tree it was read from */
@@ -1013,11 +1061,9 @@ function codeCell(text, lang, ranges) {
 }
 function noCell(side, no) {
   const td = h("td", "no", no == null ? "" : no);
-  if (no != null) { td.dataset.side = side; td.dataset.no = no; td.title = "comment on this line (shift-click to end a range)"; }
+  if (no != null) { td.dataset.side = side; td.dataset.no = no; td.title = "comment on this line; drag over several for a range"; }
   return td;
 }
-const emptyHatch = "repeating-linear-gradient(45deg, transparent 0 6px, rgba(255,255,255,.015) 6px 12px)";
-
 function renderDiff(file) {
   const split = S.split && changed(file);   // an untouched file has one side; two columns would show it twice
   const cols = split ? 4 : 3;
@@ -1028,6 +1074,7 @@ function renderDiff(file) {
     const td = e.target.closest("td.no");
     if (td && td.dataset.no) gutterClick(file, td, e.shiftKey);
   });
+  table.addEventListener("pointerdown", e => dragLines(file, e));
   file.hunks.forEach((hunk, hi) => {
     const tbody = h("tbody", { cls: "hunk", "data-key": file.key, "data-hi": hi, "data-cols": cols });
     table.append(tbody);
@@ -1045,19 +1092,12 @@ function renderDiff(file) {
       let rd = [], ra = [];
       if (row.del && row.add) [rd, ra] = wordDiff(row.del[3], row.add[3]);
       if (split) {
-        const tr = h("tr", "split",
-          noCell("old", row.del ? row.del[1] : null),
-          row.del ? codeCell(row.del[3], file.lang, rd) : h("td", "code"),
-          noCell("new", row.add ? row.add[2] : null),
-          row.add ? codeCell(row.add[3], file.lang, ra) : h("td", "code"));
-        const [noL, codeL, noR, codeR] = tr.children;
-        if (row.del) { noL.style.background = "var(--del-bg)"; codeL.style.background = "var(--del-bg)"; noL.style.color = "var(--del-no)";
-                       codeL.querySelectorAll("mark").forEach(m => m.style.background = "var(--del-mark)"); }
-        else codeL.style.background = emptyHatch;
-        if (row.add) { noR.style.background = "var(--add-bg)"; codeR.style.background = "var(--add-bg)"; noR.style.color = "var(--add-no)";
-                       codeR.querySelectorAll("mark").forEach(m => m.style.background = "var(--add-mark)"); }
-        else codeR.style.background = emptyHatch;
-        tbody.append(tr);
+        const half = (side, ln, no, ranges) => {
+          const cells = [noCell(side, ln && no), ln ? codeCell(ln[3], file.lang, ranges) : h("td", "code")];
+          cells.forEach(td => ln ? td.classList.add(side === "old" ? "del" : "add") : td.classList.contains("code") && td.classList.add("none"));
+          return cells;
+        };
+        tbody.append(h("tr", "split", half("old", row.del, row.del?.[1], rd), half("new", row.add, row.add?.[2], ra)));
       } else {
         if (row.del) tbody.append(h("tr", "del", noCell("old", row.del[1]), h("td", "no"), codeCell(row.del[3], file.lang, rd)));
         if (row.add) tbody.append(h("tr", "add", h("td", "no"), noCell("new", row.add[2]), codeCell(row.add[3], file.lang, ra)));
@@ -1076,7 +1116,7 @@ function renderDiff(file) {
 function gapRow(file, hi, gap, cols, where) {
   const td = h("td", { colspan: cols }, `⋯ ${gap} unchanged lines`);
   if (file.length != null) {
-    const btn = (label, key, of, fn) => h("button", { "aria-keyshortcuts": key, "data-for": `hunk:${file.key}:${of}`,
+    const btn = (label, key, of, fn) => h("button", { "data-opens": `${key} ${file.key}:${of}`,
                                                        onclick: e => { e.stopPropagation(); fn(); } }, label);
     const step = `${EXPAND_STEP}`;
     if (where === "above" && hi > 0) td.append(btn("↓ " + step, "]", hi - 1, () => expandHunk(file, hi - 1, 1, EXPAND_STEP, hi)));
@@ -1255,14 +1295,13 @@ function imageBlock(f) {
     }
     stage.append(h("div", { cls: "imgside " + side, "data-side": side }, both ? h("div", "imglabel", side) : null, frame));
   }
-  const chips = h("span", "chips", Object.keys(IMAGE_VIEWS).map(view =>
-    h("button", { cls: "chip", "data-view": view, "aria-keyshortcuts": viewKey(view), title: "the view for every image on the page",
+  const pills = h("span", "pills", Object.keys(IMAGE_VIEWS).map(view =>
+    h("button", { cls: "pill", "data-view": view, title: "the view for every image on the page",
                   onclick: () => setImageView(view) }, view)));
-  const range = h("input", { type: "range", min: 0, max: 100, value: f.imgSlider, "aria-label": "from the old version to the new",
-                             "aria-keyshortcuts": "[ ]", "data-for": `hunk:${f.key}:-1` });
+  const range = h("input", { type: "range", min: 0, max: 100, value: f.imgSlider, "aria-label": "from the old version to the new" });
   range.addEventListener("input", () => { f.imgSlider = +range.value; layoutImages(block, f); });
   const scroller = h("div", "imgscroll", stage);
-  block.append(h("div", "imgmeta", h("span", "imgdims"), h("span", "imgzoom"), both ? chips : null),
+  block.append(h("div", "imgmeta", h("span", "imgdims"), h("span", "imgzoom"), both ? pills : null),
                scroller,
                h("div", "imgslider", h("span", null, "old"), range, h("span", null, "new")));
   wireZoom(block, scroller, f);
@@ -1280,7 +1319,7 @@ function imageBlock(f) {
 function layoutImages(block, f) {
   const view = imageView(f), stage = block.querySelector(".imgview"), scroller = block.querySelector(".imgscroll");
   stage.style.setProperty("--p", f.imgSlider);
-  block.querySelectorAll(".chips .chip").forEach(c => c.classList.toggle("on", c.dataset.view === view));
+  block.querySelectorAll(".pills .pill").forEach(c => c.classList.toggle("on", c.dataset.view === view));
   block.querySelector(".imgslider").classList.toggle("hidden", !SLIDER_VIEWS.includes(view));
   stage.className = `imgview ${IMAGE_VIEWS[view]}`;   // first, so the measuring below sees this view's columns
   if (view === "2-up") stage.style.width = "";         // an overlaid view's width would squeeze them
@@ -1473,13 +1512,13 @@ function fileCard(x) {
   const nNotes = unseenNotes(f.key).length;
   const head = h("div", "fhead",
     stat(f),
-    h("span", { cls: "path", title: f.path, "aria-keyshortcuts": "Enter", "data-for": `file:${f.key}` },
+    h("span", { cls: "path", title: f.path },
       f.oldPath ? h("span", null, f.oldPath + " → ") : null, h("span", null, dir), h("b", null, base)),
     changed(f) ? churnBar(f.adds, f.dels) : null,
     !changed(f) ? h("span", "dim", "untouched · here because a note points at it")
       : f.image && !f.hunks.length ? sizeChange(f) : plusMinus(f.adds, f.dels),
-    h("span", { cls: "ccount" + (nComments ? "" : " hidden") }, `💬 ${nComments}`),
-    h("span", { cls: "acount" + (nNotes ? "" : " hidden"), title: "agent notes not yet marked seen (N hides them all)" }, `✦ ${nNotes}`),
+    h("span", { cls: "ccount" + (nComments ? "" : " hidden") }, icon("comment"), h("span", null, nComments)),
+    h("span", { cls: "acount" + (nNotes ? "" : " hidden"), title: "agent notes not yet marked seen" }, icon("agent"), h("span", null, nNotes)),
     h("span", "spacer"),
     h("span", "pos"),
     changed(f) ? viewedBox(f) : null);
@@ -1515,7 +1554,7 @@ function viewedBox(f) {
   const box = h("input", { type: "checkbox" });
   box.checked = S.viewed.has(f.key);
   box.addEventListener("change", () => setViewed(f.key, box.checked));
-  return h("label", { "aria-keyshortcuts": "v", "data-for": `file:${f.key}` }, box, h("span", null, "viewed"));
+  return h("label", null, box, h("span", null, "viewed"));
 }
 function setViewed(key, on) {
   changeReading(r => on ? r.viewed.add(key) : r.viewed.delete(key));
@@ -1534,13 +1573,12 @@ function showViewed() {
       if (box) box.checked = on;
     }
   });
-  const c = document.getElementById("viewed-count"); if (c) c.textContent = viewedCount();
+  drawBar();
 }
 function viewedCount() { return ALL.filter(x => changed(x.f) && S.viewed.has(x.f.key)).length; }
 
 /* ================= comments ================= */
 function gutterClick(file, td, shift) {
-  exitLineMode();
   const side = td.dataset.side, no = +td.dataset.no;
   const tbody = td.closest("tbody.hunk");
   const hi = +tbody.dataset.hi;
@@ -1553,12 +1591,42 @@ function gutterClick(file, td, shift) {
     highlightSel(tbody, side, start, end);
     return;
   }
+  commentOn({ fileKey: file.key, hi, side, start: no, end: no });
+}
+/* a new comment's editor; one open already keeps its place while there is something in it */
+function commentOn(ref) {
+  exitLineMode();
+  const openBox = document.querySelector(".cbox[data-editing]");
   if (openBox) {
     if (openBox.querySelector("textarea").value.trim()) { openBox.querySelector("textarea").focus(); return; }
-    (openBox.closest("tr.crow") || openBox).remove();
-    if (openBox.dataset.existingId) refreshAnnotations(openBox.dataset.fileKey);
+    openBox.querySelector(".cancel").click();
   }
-  openCommentEditor({ fileKey: file.key, hi, side, start: no, end: no }, null);
+  openCommentEditor(ref, null);
+}
+/* a press on a line number, dragged over others of its side in the hunk, picks the lines between; one let go where it began is a click */
+function dragLines(file, e) {
+  const from = e.target.closest("td.no[data-no]");
+  if (!from || e.button || e.shiftKey || e.pointerType === "touch") return;
+  const tbody = from.closest("tbody.hunk"), side = from.dataset.side;
+  let start = +from.dataset.no, end = start;
+  const over = ev => {
+    const td = ev.target.closest?.("tr")?.querySelector(`td.no[data-side="${side}"][data-no]`);
+    if (!td || !tbody.contains(td)) return;
+    [start, end] = [+from.dataset.no, +td.dataset.no].sort((a, b) => a - b);
+    document.body.classList.add("dragging");
+    highlightSel(tbody, side, start, end);
+  };
+  const done = ev => {
+    removeEventListener("pointerover", over);
+    removeEventListener("pointerup", done);
+    removeEventListener("pointercancel", done);
+    document.body.classList.remove("dragging");
+    highlightSel(tbody, "hunk");
+    if (ev.type === "pointerup" && start !== end) commentOn({ fileKey: file.key, hi: +tbody.dataset.hi, side, start, end });
+  };
+  addEventListener("pointerover", over);
+  addEventListener("pointerup", done);
+  addEventListener("pointercancel", done);
 }
 function editorRef(file, ref, re, existingId) {
   return (existingId != null ? `C${existingId} · ` : "") + refLabel(file, ref.side, ref.start, ref.end)
@@ -1569,7 +1637,7 @@ function refLabel(file, side, start, end) {
   return file.path + " · " + tag;
 }
 function excerptFor(file, hi, side, start, end) {
-  if (side === "file") return cardFacts(file);
+  if (side === "file") return file.hunks.length ? [`+${file.adds} −${file.dels}`] : cardFacts(file);
   if (side === "hunk") return [file.hunks[hi].label];
   const out = [];
   for (const ln of file.hunks[hi].lines) {
@@ -1589,11 +1657,12 @@ function anchorRow(fileKey, hi, side, end) {
     if (+td.dataset.no <= end) best = td.closest("tr");
   return [tbody, best];
 }
+const codeOf = td => { while (td && !td.classList.contains("code")) td = td.nextElementSibling; return td; };
 function highlightSel(tbody, side, start, end) {
-  tbody.querySelectorAll("td.no.csel").forEach(td => td.classList.remove("csel"));
+  tbody.querySelectorAll("td.csel").forEach(td => td.classList.remove("csel"));
   if (side === "hunk") return;
   for (const td of tbody.querySelectorAll(`td.no[data-side="${side}"]`))
-    if (+td.dataset.no >= start && +td.dataset.no <= end) td.classList.add("csel");
+    if (+td.dataset.no >= start && +td.dataset.no <= end) [td, codeOf(td)].forEach(cell => cell.classList.add("csel"));
 }
 function openCommentEditor(ref, existing, draft) {
   if (!canEdit()) return;
@@ -1603,13 +1672,13 @@ function openCommentEditor(ref, existing, draft) {
   if (!atFile && !row) return;
   if (existing) document.querySelectorAll(`[data-ann="c${existing.id}"]`).forEach(el => (el.closest("tr.crow") || el).remove());
   if (tbody) highlightSel(tbody, ref.side, ref.start, ref.end);
-  const unselect = () => tbody && tbody.querySelectorAll("td.no.csel").forEach(td => td.classList.remove("csel"));
+  const unselect = () => tbody && highlightSel(tbody, "hunk");
   const re = existing ? existing.re : ref.re;
   const box = h("div", { cls: "cbox", "data-editing": "1", "data-file-key": ref.fileKey, "data-hi": ref.hi,
                          "data-side": ref.side, "data-start": ref.start, "data-end": ref.end,
                          ...(re != null ? { "data-re": re } : {}),
                          ...(existing ? { "data-existing-id": existing.id } : {}) });
-  const ta = h("textarea", { placeholder: "comment for the authoring agent… (Ctrl+Enter saves, Esc cancels)" });
+  const ta = h("textarea", { placeholder: "a comment for the agent that wrote this" });
   ta.value = draft != null ? draft : existing ? existing.text : "";
   const save = () => {
     const text = ta.value.trim();
@@ -1638,16 +1707,11 @@ function openCommentEditor(ref, existing, draft) {
     unselect();
     deleteComment(existing);
   };
-  ta.addEventListener("keydown", e => {
-    e.stopPropagation();
-    if (e.key === "Enter" && e.ctrlKey) save();
-    if (e.key === "Escape") cancel();
-  });
   box.append(h("div", "cref", editorRef(file, ref, re, existing ? existing.id : null)), ta,
     h("div", "cbtns",
-      existing ? h("button", { cls: "btn", onclick: dropExisting }, "delete") : null,
-      h("button", { cls: "btn", "aria-keyshortcuts": "Escape", onclick: cancel }, "cancel"),
-      h("button", { cls: "btn on", "aria-keyshortcuts": "Control+Enter", onclick: save }, "save")));
+      existing ? button("", "trash", "delete", "delete this comment", dropExisting) : null,
+      button("cancel", "close", "cancel", "leave it as it was (Esc)", cancel),
+      button("solid save", "check", "save", "save the comment (Ctrl+Enter)", save)));
   const holder = atFile ? box : h("tr", "crow", h("td", { colspan: tbody.dataset.cols }, box));
   // a reply is written under the note it answers, where it will sit once saved
   const parent = re != null && document.querySelector(`[data-ann="a${re}"]`);
@@ -1739,8 +1803,12 @@ function writtenOn(c) {
   const where = c.side === "hunk" ? "a hunk" : c.side === "file" ? "the file" : `${c.side} L${c.start}${c.end !== c.start ? "–" + c.end : ""}`;
   return `written on ${name === "worktree" ? "the uncommitted changes" : `${name.includes("..") ? "commits" : "commit"} ${name}`}, at ${where}`;
 }
-// a key a focused annotation's own button answers to, shown with ctrl+alt only on the annotation focused
-const onAnn = (id, key) => ({ "aria-keyshortcuts": key, "data-for": `ann:${id}` });
+/* the way back to the commits a comment was written on, disabled once they are gone from the history */
+function toCommits(sel, then) {
+  const btn = button("", "commit", "show those commits", sel ? "the page as it was when this was written" : "those commits are no longer in the history", () => setLens(sel, then));
+  btn.disabled = !sel;
+  return btn;
+}
 function commentEl(a, orphan) {
   const c = a.obj, elsewhere = c.fileKey !== a.fileKey, f = ALL.find(x => x.f.key === a.fileKey).f;
   const sel = elsewhere && runSelection(lensOf(c.fileKey));
@@ -1750,11 +1818,12 @@ function commentEl(a, orphan) {
                                : commentRef(f, c) + (orphan ? "  (these lines are no longer in the diff)" : "")),
     h("div", "ctext", c.text),
     h("div", "cbtns",
-      elsewhere ? h("button", { cls: "btn", ...(sel ? {} : { disabled: "", title: "those commits are no longer in the history" }),
-                                onclick: () => sel && setLens(sel, () => gotoAnn(threads(c.fileKey).find(t => t.kind === "comment" && t.obj.id === c.id))) }, "show those commits") : null,
-      SERVED ? h("button", { cls: "btn", ...onAnn("c" + c.id, "r"), onclick: () => toggleResolved(c) }, isResolved(c.id) ? "unresolve" : "resolve") : null,
-      SERVED ? (orphan || elsewhere ? h("button", { cls: "btn", ...onAnn("c" + c.id, "D"), onclick: () => deleteComment(c) }, "delete")
-                                    : h("button", { cls: "btn", ...onAnn("c" + c.id, "e"), onclick: () => openCommentEditor(c, c) }, "edit")) : null));
+      elsewhere ? toCommits(sel, () => gotoAnn(threads(c.fileKey).find(t => t.kind === "comment" && t.obj.id === c.id))) : null,
+      ...(SERVED ? [
+        isResolved(c.id) ? button("resolve", "back", "unresolve", "open it again (r)", () => toggleResolved(c)) : button("resolve", "check", "resolve", "dealt with: fold it away and leave it out of the copy (r)", () => toggleResolved(c)),
+        orphan || elsewhere ? null : button("edit", "edit", "edit", "edit this comment (e)", () => openCommentEditor(c, c)),
+        button("delete", "trash", "delete", "delete this comment (Backspace); u brings it back", () => deleteComment(c)),
+      ] : [])));
   focusOnClick(box, a);
   return box;
 }
@@ -1763,9 +1832,9 @@ function noteEl(a) {
   const where = n.re != null ? `re C${n.re}` + (a.depth ? "" : " (deleted)")
     : n.line == null ? "whole file" : n.side + " L" + n.line + (n.end && n.end !== n.line ? "–" + n.end : "");
   const box = h("div", { cls: "abox" + (isSeen(n) ? " seen" : ""), "data-ann": "a" + n.id },
-    h("div", "aref", h("span", "badge", "agent"), h("span", null, `A${n.id} · ${where}` + (isSeen(n) ? " · seen" : "")),
-      SERVED ? h("button", { cls: "btn", ...onAnn("a" + n.id, "n"), onclick: () => replyToNote(n) }, "reply") : null,
-      SERVED ? h("button", { cls: "btn", ...onAnn("a" + n.id, "r"), onclick: () => toggleSeen(n) }, isSeen(n) ? "mark unseen" : "mark seen") : null),
+    h("div", "aref", icon("agent"), h("span", null, `A${n.id} · ${where}` + (isSeen(n) ? " · seen" : "")),
+      SERVED ? h("span", "btns", button("reply", "reply", "reply", "answer this note (c)", () => replyToNote(n)),
+        isSeen(n) ? button("seen", "back", "mark unseen", "open it again (r)", () => toggleSeen(n)) : button("seen", "eye", "mark seen", "read, nothing to add: fold it away (r)", () => toggleSeen(n))) : null),
     h("div", { cls: "atext", html: mdInline(n.text) }));
   focusOnClick(box, a);
   return box;
@@ -1785,9 +1854,7 @@ function replyToNote(n) {
   openCard(card);
   ensureRendered(n.fileKey);
   const t = threads(n.fileKey).find(a => a.kind === "note" && a.obj.id === n.id);
-  // a thread with no line of its own gets answered at file level: on the first hunk, or on the whole file of a card without any
   const ref = t.hi >= 0 ? { fileKey: n.fileKey, hi: t.hi, side: t.side, start: t.start, end: t.end, re: n.id }
-    : f.hunks.length ? { fileKey: n.fileKey, hi: 0, side: "hunk", start: 0, end: 0, re: n.id }
     : { fileKey: n.fileKey, hi: -1, side: "file", start: 0, end: 0, re: n.id };
   openCommentEditor(ref, null);
 }
@@ -1830,7 +1897,7 @@ function deleteComment(c) {
   if (S.ann && S.ann.kind === "comment" && S.ann.id === c.id) S.ann = null;
   persist();
   refreshAnnotations(shownOn(c));
-  toast(`deleted C${c.id} — press u to undo`);
+  toast(`deleted C${c.id} — u brings it back`);
 }
 function undoDelete() {
   if (!S.undo) return;
@@ -1849,16 +1916,14 @@ function refreshAnnotations(fileKey) {
     placeAnnotations(fileKey);
     const nc = openOn(fileKey);
     const cc = card.querySelector(".ccount");
-    if (cc) { cc.textContent = `💬 ${nc}`; cc.classList.toggle("hidden", !nc); }
+    if (cc) { cc.lastChild.textContent = nc; cc.classList.toggle("hidden", !nc); }
     const nn = unseenNotes(fileKey).length;
     const ac = card.querySelector(".acount");
-    if (ac) { ac.textContent = `✦ ${nn}`; ac.classList.toggle("hidden", !nn); }
+    if (ac) { ac.lastChild.textContent = nn; ac.classList.toggle("hidden", !nn); }
   }
-  const lbl = document.querySelector("#copy-btn .lbl");
-  if (lbl) { lbl.textContent = copyLabel(); fitTop(); }
+  drawBar();
   drawAnn();
 }
-function copyLabel() { const n = unresolvedCount(); return `copy ${n} comment${n === 1 ? "" : "s"}`; }
 function commentsMarkdown() {
   const out = [`# review comments: ${DATA.title}`, "",
     "Anchor by excerpt; line numbers may have drifted. Once a comment is addressed, list it as " +
@@ -1909,12 +1974,12 @@ function commentsMarkdown() {
   return out.join("\n");
 }
 
-/* ---- the diff as text (y / Y) ----
+/* ---- the diff as text (p / Y) ----
    Rebuilt from the hunks as the page shows them: expanded context is in, a file folded back
    is out, and each @@ line counts the lines under it. What git prints and the page does not
    carry stays out: index and mode lines, and "no newline at end of file", so a patch for a
    file without a final newline will not apply cleanly. Annotated, the open comments and the
-   unseen notes (none, while a hides them) follow the lines they are about, as # lines; an
+   unseen notes (none, while they are hidden) follow the lines they are about, as # lines; an
    untouched file is in only then, and only with something on it. */
 function diffText(annotated) {
   const out = [];
@@ -1980,7 +2045,7 @@ const annKey = (kind, id) => (kind === "note" ? "a" : "c") + id;
 const findNote = id => [...NOTES.values()].flat().find(n => n.id === id);
 const findComment = id => S.comments.find(c => c.id === id);
 
-// document order, one entry per annotation, as the threads render; the same list backs n/m motion and the Ctrl+K jump
+// document order, one entry per annotation, as the threads render; the same list backs the motions and the jump
 function annList(opts) {
   const { kind = "all", withFolded = false, withHidden = false, over = ALL } = opts || {};   // folded: resolved comments, seen notes
   const out = [];
@@ -2017,6 +2082,7 @@ function moveAnn(dir, kind) {
   if (behind.length) gotoAnn(dir > 0 ? behind[behind.length - 1] : behind[0]);
 }
 function gotoAnn(a, opts) {
+  exitLineMode();
   const card = ensureRendered(a.fileKey);
   if (card && card.classList.contains("hidden")) {
     // named by id, but the filter is hiding it: the filter is the stale intent, so drop it
@@ -2041,45 +2107,20 @@ function drawAnn(opts) {
   if (opts && opts.scroll) el.scrollIntoView({ block: "center" });
 }
 function clearAnn() { S.ann = null; drawAnn(); }
-/* keys that act on the focused annotation; returns true when it consumed the key */
-const ANN_KEYS = ["e", "D"];   // comment-only verbs: a focused note swallows them rather than letting them mean something else
-function annKeys(e) {
-  if (e.key === "Escape") {
-    if (document.querySelector("#help.open, #jump.open, #commits.open") || sideOver()) return false;   // panels close first
-    clearAnn();
-    return true;
-  }
-  if (S.ann.kind === "note") {
-    if (ANN_KEYS.includes(e.key)) return true;
-    if (e.key !== "n" && e.key !== "r") return false;
-    const n = findNote(S.ann.id);
-    if (!n) return false;
-    if (e.key === "r") toggleSeen(n);
-    else replyToNote(n);
-    return true;
-  }
-  const c = findComment(S.ann.id);
-  if (!c) return false;
-  if (e.key === "e") { openCommentEditor(c, c); return true; }
-  if (e.key === "D") { deleteComment(c); return true; }
-  if (e.key === "r") { toggleResolved(c); return true; }
-  return false;
-}
 
-/* ---- jump straight to an id (Ctrl+K): the page's own find, since the browser's cannot
-   see file cards that are collapsed or not rendered yet ---- */
-function renderJump() {
-  const input = h("input", { type: "search", placeholder: "a3 · c7" });
-  input.addEventListener("keydown", e => {
-    e.stopPropagation();
-    if (e.key === "Escape") { closeJump(); return; }
-    if (e.key !== "Enter") return;
+/* ---- jump straight to an id: the page's own find, since the browser's cannot see file cards that are collapsed or
+   not rendered yet ---- */
+function wireJump() {
+  const box = document.getElementById("jump"), input = box.querySelector("input");
+  box.addEventListener("click", e => { if (e.target === box) box.close(); });
+  box.querySelector("form").addEventListener("submit", e => {
+    e.preventDefault();
     const q = input.value.trim().toLowerCase().replace(/^#/, "");
     const find = () => annList({ withFolded: true, withHidden: true }).find(a => annKey(a.kind, a.obj.id) === q);
     const go = () => {
       const target = find();
       if (!target) { toast(`no ${q || "annotation"} on this page`); return; }
-      closeJump();
+      box.close();
       gotoAnn(target);
     };
     // it may be in another view: the full diff, or the selection of commits it was written on
@@ -2087,26 +2128,17 @@ function renderJump() {
     const lens = obj && lensOf(obj.fileKey), sel = !obj ? null : lens ? runSelection(lens) : new Set();
     sel ? setLens(sel, go) : go();
   });
-  const box = document.getElementById("jump");
-  box.append(h("div", "card", h("div", "eyebrow", "jump to a note or comment"), input));
-  box.addEventListener("click", e => { if (e.target.id === "jump") closeJump(); });
 }
 function openJump() {
   exitLineMode();   // jumping away from the hunk line mode was anchored to
   const box = document.getElementById("jump");
-  box.classList.add("open");
-  const input = box.querySelector("input");
-  input.value = "";
-  input.focus();
-}
-function closeJump() {
-  document.getElementById("jump").classList.remove("open");
-  document.querySelector("#jump input").blur();
+  box.querySelector("input").value = "";
+  box.showModal();
 }
 
 /* ================= folding =================
    A folded directory is closed in the tree and every card under it is collapsed, subdirectories
-   included; j/J/Ctrl+d pass it as one stop, and opening any card inside unfolds it. A section's root
+   included; j/J/d pass it as one stop, and opening any card inside unfolds it. A section's root
    has no row in the tree, so folding the root takes only its own files. A fold is {si, changed, dir},
    so the untouched section folds apart from the changed one. Folds last the session, as collapsed
    cards do. */
@@ -2142,6 +2174,7 @@ function openCard(card) {
   card.classList.remove("collapsed");
 }
 function toggleCard(card) {
+  exitLineMode();
   isClosed(card) ? openCard(card) : card.classList.add("collapsed");
 }
 /* z: fold the directory of the file the tree marks, and move on to what follows it; on a folded one, unfold it */
@@ -2201,6 +2234,7 @@ function focusHunk(idx, opts) {
   idx = Math.min(idx, HUNKS.length - 1);
   S.focus = idx;
   const { x, hi } = HUNKS[idx];
+  if (LINE && (LINE.fileKey !== x.f.key || LINE.hi !== hi)) exitLineMode();
   document.querySelectorAll("tbody.hunk.focus, .fbody.focus").forEach(el => el.classList.remove("focus"));
   document.querySelectorAll(".fhead.focus-file").forEach(el => el.classList.remove("focus-file"));
   const card = CARDS.get(x.f.key);
@@ -2321,156 +2355,174 @@ function pageWithinHunk(dir) {
   return false;
 }
 
-/* ---- line-select mode (V on a focused hunk): j/k move, v anchors a range, n comments, Esc leaves ---- */
-let LINE = null;  // {fileKey, hi, rows: [{tr, td, side, no}], cur, anchor}
+/* ---- the line cursor: v puts it on a line of the focused hunk, V starts a range there, j and k move the end ---- */
+let LINE = null;  // {fileKey, hi, rows: [{tr, side, no}], cur, anchor}
 function enterLineMode() {
+  if (S.focus < 0) focusFile(spyCard?.dataset.key);
   if (S.focus < 0) return;
   clearAnn();   // line mode and annotation focus are exclusive
   const { x, hi } = HUNKS[S.focus];
-  const card = CARDS.get(x.f.key);
-  if (isClosed(card)) return;
+  if (isClosed(CARDS.get(x.f.key))) return;
   ensureRendered(x.f.key);
   const tbody = hunkTbody(x.f.key, hi);
   if (!tbody) return;
   const rows = [...tbody.querySelectorAll("tr")].map(tr => {
     const td = tr.querySelector('td.no[data-side="new"][data-no]') || tr.querySelector('td.no[data-side="old"][data-no]');
-    return td ? { tr, td, side: td.dataset.side, no: +td.dataset.no } : null;
+    return td ? { tr, side: td.dataset.side, no: +td.dataset.no } : null;
   }).filter(Boolean);
   if (!rows.length) return;
-  const firstChanged = rows.findIndex(r => /(^| )(add|del|split)( |$)/.test(r.tr.className));
-  LINE = { fileKey: x.f.key, hi, rows, cur: Math.max(0, firstChanged), anchor: null };
+  // the first changed line on screen, else the first line on screen, else the first changed one
+  const seen = r => { const b = r.tr.getBoundingClientRect(); return b.top >= stickyHeight(r.tr) && b.bottom <= innerHeight; };
+  const edited = r => /(^| )(add|del|split)( |$)/.test(r.tr.className);
+  const cur = [r => edited(r) && seen(r), seen, edited, () => true].map(is => rows.findIndex(is)).find(i => i >= 0);
+  LINE = { fileKey: x.f.key, hi, rows, cur, anchor: null };
   drawLineMode();
 }
+/* what the picked lines come to as a comment: on the new side, or on the old one where all of them were removed */
+function pickedLines() {
+  const [a, b] = [LINE.anchor ?? LINE.cur, LINE.cur].sort((m, n) => m - n), rows = LINE.rows.slice(a, b + 1);
+  const side = rows.some(r => r.side === "new") ? "new" : "old", nos = rows.filter(r => r.side === side).map(r => r.no);
+  return { fileKey: LINE.fileKey, hi: LINE.hi, side, start: Math.min(...nos), end: Math.max(...nos) };
+}
 function drawLineMode() {
-  document.querySelectorAll("td.no.csel, td.no.lcur").forEach(td => td.classList.remove("csel", "lcur"));
+  document.querySelectorAll("td.lcur").forEach(td => td.classList.remove("lcur"));
   if (!LINE) return;
-  if (!LINE.rows[LINE.cur].tr.isConnected) { exitLineMode(); return; }
-  const [a, b] = LINE.anchor == null ? [LINE.cur, LINE.cur] : [Math.min(LINE.anchor, LINE.cur), Math.max(LINE.anchor, LINE.cur)];
-  for (let i = a; i <= b; i++) LINE.rows[i].td.classList.add("csel");
-  LINE.rows[LINE.cur].td.classList.add("lcur");
-  LINE.rows[LINE.cur].tr.scrollIntoView({ block: "nearest" });
+  const { tr } = LINE.rows[LINE.cur];
+  if (!tr.isConnected) { exitLineMode(); return; }
+  const { side, start, end } = pickedLines();
+  highlightSel(tr.closest("tbody"), side, start, end);
+  tr.querySelectorAll("td").forEach(td => td.classList.add("lcur"));
+  tr.scrollIntoView({ block: "nearest" });
 }
 function exitLineMode() {
-  document.querySelectorAll("td.no.csel, td.no.lcur").forEach(td => td.classList.remove("csel", "lcur"));
+  if (!LINE) return;
+  document.querySelectorAll("td.csel, td.lcur").forEach(td => td.classList.remove("csel", "lcur"));
   LINE = null;
+  setTimeout(reloadWhenFree);   // a comment on the lines may open next
 }
-function lineModeKeys(e) {
-  if (e.key === "j") { LINE.cur = Math.min(LINE.cur + 1, LINE.rows.length - 1); drawLineMode(); }
-  else if (e.key === "k") { LINE.cur = Math.max(LINE.cur - 1, 0); drawLineMode(); }
-  else if (e.key === "v") { LINE.anchor = LINE.anchor == null ? LINE.cur : null; drawLineMode(); }
-  else if (e.key === "n" || e.key === "Enter") {
-    const side = LINE.rows[LINE.cur].side;
-    const [a, b] = LINE.anchor == null ? [LINE.cur, LINE.cur] : [Math.min(LINE.anchor, LINE.cur), Math.max(LINE.anchor, LINE.cur)];
-    const nos = LINE.rows.slice(a, b + 1).filter(r => r.side === side).map(r => r.no);
-    const ref = { fileKey: LINE.fileKey, hi: LINE.hi, side, start: Math.min(...nos), end: Math.max(...nos) };
-    exitLineMode();
-    openCommentEditor(ref, null);
-    e.preventDefault();
-  }
-  else if (e.key === "Escape" || e.key === "V") exitLineMode();
+function moveLine(dir) {
+  LINE.cur = Math.max(0, Math.min(LINE.cur + dir, LINE.rows.length - 1));
+  drawLineMode();
+}
+function startRange() {
+  if (!LINE) enterLineMode();
+  if (!LINE) return;
+  LINE.anchor = LINE.cur;
+  drawLineMode();
+}
+/* c: on the picked lines, else the note in hand, else the focused hunk, else the file */
+function commentHere() {
+  if (LINE) return commentOn(pickedLines());
+  const note = S.ann?.kind === "note" && findNote(S.ann.id);
+  if (note) return replyToNote(note);
+  const { x, hi } = HUNKS[S.focus] ?? {}, key = x?.f.key ?? spyCard?.dataset.key;
+  if (!key) return;
+  const card = CARDS.get(key), closed = isClosed(card);
+  openCard(card);
+  ensureRendered(key);
+  commentOn(x && hi >= 0 && !closed ? { fileKey: key, hi, side: "hunk", start: 0, end: 0 } : { fileKey: key, hi: -1, side: "file", start: 0, end: 0 });
 }
 let allCollapsed = false;
-let gPending = false, gTimer = null;
-document.addEventListener("keydown", e => {
-  if (!S) return;   // the state file is still being read
-  if (e.target.matches && e.target.matches("input, textarea, [contenteditable]")) {
-    if (e.key === "Escape") e.target.blur();
-    return;
-  }
-  if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "k") { e.preventDefault(); openJump(); return; }
-  if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "d" || e.key === "u")) {
-    if (LINE) return;
-    e.preventDefault();
-    moveFocus(e.key === "d" ? 1 : -1, "dir");
-    return;
-  }
-  if (e.ctrlKey && e.altKey && !e.metaKey && isQuestionMark(e)) { e.preventDefault(); toggleHelp(); return; }
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (LINE) { lineModeKeys(e); e.preventDefault(); return; }
-  if (S.ann && annKeys(e)) { e.preventDefault(); return; }
-  if ((e.key === " " || e.key === "Enter") && e.target.closest && e.target.closest("button, a, label, input")) return;
-  if (e.key === "?") { toggleHelp(); return; }
-  if (e.key === "Escape") {
-    document.getElementById("help").classList.remove("open"); closeJump(); toggleHistory(false);
-    closeSideOver();
-    return;
-  }
-  if (e.key === "g") {
-    if (gPending) { clearTimeout(gTimer); gPending = false; window.scrollTo(0, 0); clearFocus(); }
-    else { gPending = true; gTimer = setTimeout(() => gPending = false, 500); }
-    return;
-  }
-  switch (e.key) {
-    case "G": window.scrollTo(0, document.body.scrollHeight); { const st = stops(); if (st.length) focusHunk(st[st.length - 1], { scroll: false }); } break;
-    case "j": moveFocus(1, "hunk"); break;
-    case "k": moveFocus(-1, "hunk"); break;
-    case "J": moveFocus(1, "file"); break;
-    case "K": moveFocus(-1, "file"); break;
-    case "a": moveAnn(1, "note"); break;
-    case "A": moveAnn(-1, "note"); break;
-    case "m": moveAnn(1, "comment"); break;
-    case "M": moveAnn(-1, "comment"); break;
-    case "u": undoDelete(); break;
-    case "n": if (S.focus >= 0) { const { x, hi } = HUNKS[S.focus];
-      const card = CARDS.get(x.f.key);
-      openCard(card);
-      focusHunk(S.focus, { scroll: false });
-      openCommentEditor({ fileKey: x.f.key, hi, side: hi < 0 ? "file" : "hunk", start: 0, end: 0 }, null); e.preventDefault(); } break;
-    case "V": enterLineMode(); break;
-    case "v": { const f = focusedFile(); if (f) { setViewed(f.key, !S.viewed.has(f.key)); focusHunk(S.focus, { scroll: false }); } break; }
-    case " ": { const f = focusedFile(); if (f) { e.preventDefault(); setViewed(f.key, true); moveFocus(1, "file"); } break; }
-    case "Backspace": { const f = focusedFile(); if (f && S.viewed.has(f.key)) { setViewed(f.key, false); focusHunk(S.focus, { scroll: false }); } break; }
-    case "x": case "o": case "Enter": {
-      const f = focusedFile();
-      if (f) { toggleCard(CARDS.get(f.key)); focusHunk(S.focus, { scroll: false }); }
-      break;
-    }
-    case "z": foldHere(); break;
-    case "X": case "O": allCollapsed = !allCollapsed;
-      if (!allCollapsed) [...S.folded.values()].forEach(fold => setFold(fold, false));   // everything open leaves nothing folded
-      document.querySelectorAll(".main .fcard").forEach(el => el.classList.toggle("collapsed", allCollapsed));
-      if (S.focus >= 0) focusHunk(S.focus, { scroll: false });
-      break;
-    case "[": case "]": case "{": case "}": {
-      if (S.focus < 0) break;
-      const { x, hi } = HUNKS[S.focus];
-      const dir = "[{".includes(e.key) ? -1 : 1, whole = "{}".includes(e.key);
-      if (hi < 0 && x.f.image) moveSlider(x.f, dir * (whole ? 100 : SLIDER_STEP));
-      else expandHunk(x.f, hi, dir, whole ? Infinity : EXPAND_STEP);
-      break;
-    }
-    case "i": cycleImageView(); break;
-    case "1": case "2": case "3": case "4": setImageView(Object.keys(IMAGE_VIEWS)[e.key - 1]); break;
-    case "+": case "=": case "-": case "0": {
-      const f = focusedFile();
-      if (f && f.image) zoomStep(f, e.key === "0" ? 0 : e.key === "-" ? -1 : 1);
-      else toast("+ − 0 zoom an image: focus its card first (J / K, or click it)");
-      break;
-    }
-    case "F": { const f = focusedFile(); if (f) { toggleWholeFile(f); focusHunk(S.focus, { scroll: false }); } break; }
-    case "s": document.getElementById("split-btn").click(); break;
-    case "w": document.getElementById("wrap-btn").click(); break;
-    case "h": if (COMMITS) toggleHistory(); break;
-    case "<": stepLens(-1); break;
-    case ">": stepLens(1); break;
-    case "H": if (LENS.size) setLens(new Set()); break;
-    case "b": toggleSide(); break;
-    case "C": document.getElementById("copy-btn").click(); break;
-    case "R": document.getElementById("session-btn")?.click(); break;
-    case "y": document.getElementById("diff-btn").click(); break;
-    case "Y": document.getElementById("diff-ann-btn").click(); break;
-    case "N": document.body.classList.toggle("hide-notes"); break;
-    case "p": case "t": case "f": {
-      const name = { p: "path", t: "text", f: "fuzzy" }[e.key];
-      const chip = [...document.querySelectorAll(".chip")].find(el => el.textContent === name);
-      if (chip) { e.preventDefault(); chip.click(); }
-      break;
-    }
-    case "/": e.preventDefault();
-      if (document.querySelector(".filterbox.folded")) toggleMore(true);
-      document.getElementById("filter").focus(); break;
-  }
-});
+function foldAll() {
+  allCollapsed = !allCollapsed;
+  exitLineMode();
+  if (!allCollapsed) [...S.folded.values()].forEach(fold => setFold(fold, false));   // everything open leaves nothing folded
+  document.querySelectorAll(".main .fcard").forEach(el => el.classList.toggle("collapsed", allCollapsed));
+  if (S.focus >= 0) focusHunk(S.focus, { scroll: false });
+}
+function onFile(act) { const f = focusedFile(); if (f) { act(f); focusHunk(S.focus, { scroll: false }); } }
+function openGap(dir, whole) {
+  if (S.focus < 0) return;
+  const { x, hi } = HUNKS[S.focus];
+  if (hi < 0 && x.f.image) moveSlider(x.f, dir * (whole ? 100 : SLIDER_STEP));
+  else expandHunk(x.f, hi, dir, whole ? Infinity : EXPAND_STEP);
+}
+function zoomFocused(dir) {
+  const f = focusedFile();
+  if (f && f.image) zoomStep(f, dir);
+}
+
+/* ---- the keys: where each shows is what it acts on ---- */
+const inHand = () => LINE ? codeOf(LINE.rows[LINE.cur].tr.querySelector("td.no")) : null;
+const headOf = part => () => (S.focus >= 0 ? CARDS.get(keyOf(S.focus)) : spyCard)?.querySelector(".fhead " + part);
+const fileHead = headOf(".path");
+const hunkHead = () => (S.focus >= 0 && HUNKS[S.focus].hi >= 0 && !isClosed(CARDS.get(keyOf(S.focus))) && hunkTbody(keyOf(S.focus), HUNKS[S.focus].hi)?.querySelector(".hunkhdr td")) || fileHead();
+const reading = () => inHand() ?? hunkHead();
+const treeRow = () => (document.body.classList.contains("no-side") ? null : document.querySelector(".side .current")) ?? fileHead();
+const annIn = part => () => S.ann && document.querySelector(`[data-ann="${annKey(S.ann.kind, S.ann.id)}"] ${part}`);
+const gap = key => () => {
+  if (S.focus < 0) return null;
+  const { x, hi } = HUNKS[S.focus];
+  return document.querySelector(`[data-opens="${CSS.escape(`${key} ${x.f.key}:${hi}`)}"]`) ?? imagePart(".imgslider:not(.hidden) input")() ?? hunkHead();
+};
+const imagePart = part => () => { const f = focusedFile(); return f?.image ? CARDS.get(f.key)?.querySelector(part) : null; };
+/* what Escape leaves: the innermost of what is open, as [where it shows, how it is left] */
+function leaving() {
+  const typing = document.activeElement?.closest?.(".cbox[data-editing]"), filter = document.getElementById("filter");
+  if (typing) return [typing.querySelector(".cancel")];
+  if (document.activeElement === filter) return [filter, () => filter.blur()];
+  if (LINE) return [inHand(), exitLineMode];
+  if (sideOver()) return [document.getElementById("side-btn")];
+  if (document.getElementById("commits").classList.contains("open")) return [document.querySelector("#commits .rox")];
+  if (S.ann) return [annIn(":is(.cref, .aref)")(), clearAnn];
+  return [null];
+}
+const KEYS = [
+  { key: "j", does: "next hunk, a page of it first where it is taller than the window; next line under the line cursor", at: reading, run: () => LINE ? moveLine(1) : moveFocus(1, "hunk") },
+  { key: "k", does: "previous hunk, or line", at: reading, run: () => LINE ? moveLine(-1) : moveFocus(-1, "hunk") },
+  { key: "c", does: "comment on the picked lines, else answer the note in hand, else comment on the hunk or the file", at: () => inHand() ?? annIn(".reply")() ?? hunkHead(), run: commentHere },
+  { key: "v", does: "pick one line of the hunk; again, let it go", at: reading, run: () => LINE ? exitLineMode() : enterLineMode() },
+  { key: "V", does: "pick a range of lines, from here", at: reading, run: startRange },
+  { key: "ctrl+Enter", does: "save the comment", at: () => document.querySelector(".cbox[data-editing] .save") },
+  { key: "Escape", does: "leave what is open, or the line cursor", at: () => leaving()[0], run: () => { const [el, how] = leaving(); how ? how() : el.click(); } },
+  { key: "e", does: "edit the comment in hand", at: annIn(".edit") },
+  { key: "r", does: "resolve the comment in hand, or mark the note seen; again takes it back", at: annIn(":is(.resolve, .seen)") },
+  { key: "Backspace", does: "delete the comment in hand", at: annIn(".delete") },
+  { key: "u", does: "bring back the comment deleted last", at: () => S.undo && hunkHead(), run: undoDelete },
+  { key: "J", does: "next file", at: fileHead, run: () => moveFocus(1, "file") },
+  { key: "K", does: "previous file", at: fileHead, run: () => moveFocus(-1, "file") },
+  { key: ["o", "Enter"], does: "fold or open the file", at: fileHead, run: () => onFile(f => toggleCard(CARDS.get(f.key))) },
+  { key: "F", does: "the whole file, or back to its hunks", at: fileHead, run: () => onFile(toggleWholeFile) },
+  { key: "x", does: "mark the file viewed, or not", at: headOf("label"), run: () => onFile(f => setViewed(f.key, !S.viewed.has(f.key))) },
+  { key: " ", does: "mark it viewed and go on to the next", at: headOf("label"), run: () => { const f = focusedFile(); if (f) { setViewed(f.key, true); moveFocus(1, "file"); } } },
+  { key: "a", does: "next note of the agent's", at: headOf(".spacer"), run: () => moveAnn(1, "note") },
+  { key: "A", does: "previous note", at: headOf(".spacer"), run: () => moveAnn(-1, "note") },
+  { key: "m", does: "next comment of yours", at: headOf(".spacer"), run: () => moveAnn(1, "comment") },
+  { key: "M", does: "previous comment", at: headOf(".spacer"), run: () => moveAnn(-1, "comment") },
+  { key: "#", does: "jump to a note or a comment by its id", at: headOf(".spacer"), run: openJump },
+  { key: "d", does: "next directory", at: treeRow, run: () => moveFocus(1, "dir") },
+  { key: "D", does: "previous directory", at: treeRow, run: () => moveFocus(-1, "dir") },
+  { key: "z", does: "fold the directory and go on, or unfold it", at: treeRow, run: foldHere },
+  { key: "O", does: "fold or open all files", at: treeRow, run: foldAll },
+  { key: "g", does: "to the top", at: "#title", run: () => { exitLineMode(); scrollTo(0, 0); clearFocus(); } },
+  { key: "G", does: "to the bottom", at: "#title", run: () => { exitLineMode(); scrollTo(0, document.body.scrollHeight); const last = stops().at(-1); if (last != null) focusHunk(last, { scroll: false }); } },
+  { key: "[", does: `${EXPAND_STEP} more lines above the hunk; on an image, its slider`, at: gap("["), run: () => openGap(-1) },
+  { key: "]", does: `${EXPAND_STEP} more lines below`, at: gap("]"), run: () => openGap(1) },
+  { key: "{", does: "all the lines above", at: gap("{"), run: () => openGap(-1, true) },
+  { key: "}", does: "all the lines below", at: gap("}"), run: () => openGap(1, true) },
+  { key: "/", does: "filter the files", at: "#filter", run: () => { if (document.querySelector(".filterbox.folded")) toggleMore(true); document.getElementById("filter").focus(); } },
+  { key: "b", does: "show or hide the file tree", at: "#side-btn" },
+  { key: "s", does: "two columns, or one", at: "#split-btn" },
+  { key: "l", does: "wrap long lines, or not", at: "#wrap-btn" },
+  { key: ".", does: "show or hide the agent's notes", at: "#notes-btn" },
+  ...(COMMITS ? [
+    { key: "h", does: "show or hide the history", at: "#hist-btn" },
+    { key: ">", does: "the next commit on its own", at: "#hist-btn", run: () => stepLens(1) },
+    { key: "<", does: "the previous commit on its own", at: "#hist-btn", run: () => stepLens(-1) },
+    { key: "H", does: "back to the full diff", at: () => document.querySelector(".lensbar .btn") },
+  ] : []),
+  { key: "y", does: "copy your comments", at: "#copy-btn" },
+  { key: "p", does: "copy the patch", at: "#diff-btn" },
+  { key: "Y", does: "copy the patch with the comments and notes in it", at: "#diff-ann-btn" },
+  ...(DATA.session ? [{ key: "R", does: "copy the command that resumes the session", at: "#session-btn" }] : []),
+  ...(RANGE.all.some(x => x.f.image) ? [
+    ...Object.keys(IMAGE_VIEWS).map(view => ({ key: `${viewKey(view)}`, does: `every image as ${view}`, at: () => imagePart(`[data-view="${view}"]`)() ?? document.querySelector(`.pill[data-view="${view}"]`), run: () => setImageView(view) })),
+    { key: "i", does: "the next view of every image", at: () => imagePart(".pills")() ?? document.querySelector(".imgmeta .pills"), run: cycleImageView },
+    { key: ["+", "="], does: "zoom the image in", at: imagePart(".imgzoom"), run: () => zoomFocused(1) },
+    { key: "-", does: "zoom it out", at: imagePart(".imgzoom"), run: () => zoomFocused(-1) },
+    { key: "0", does: "fit it", at: imagePart(".imgzoom"), run: () => zoomFocused(0) },
+  ] : []),
+];
 
 /* ================= tree + filter ================= */
 /* files arrive in treeOrder, so each directory meets its files and subdirectories in the order they are drawn */
@@ -2812,14 +2864,14 @@ function renderHistory() {
   const panel = document.getElementById("commits");
   panel.replaceChildren(
     h("div", "hist-top",
-      h("span", "eyebrow", `history · ${COMMITS} commit${COMMITS === 1 ? "" : "s"}, oldest first`),
-      h("button", { cls: "btn", "aria-keyshortcuts": "h", onclick: () => toggleHistory(false) }, "close")),
-    h("div", "hist-hint", "Click a commit to see its changes. Ctrl-click adds or removes one, Shift-click selects a range. < and > step through the commits, H goes back to the full diff."));
+      h("span", "label", `${COMMITS} commit${COMMITS === 1 ? "" : "s"}, oldest first`),
+      h("button", { cls: "rox", style: "position:static", title: "close the history", "aria-label": "close the history", onclick: () => toggleHistory(false) }, icon("close"))),
+    h("div", "hist-hint", "Click a commit to see its changes. Ctrl-click adds or removes one, Shift-click selects a range."));
   const files = DATA.sources.flatMap(s => (s.commits || []).flatMap(c => c.files));
   for (const k of ["adds", "dels"]) panel.style.setProperty("--" + k + "-w", String(Math.max(0, ...files.map(f => f[k]))).length + 1 + "ch");
   DATA.sources.forEach((s, si) => {
     if (!s.commits || !s.commits.length) return;
-    if (DATA.sources.length > 1) panel.append(h("div", { cls: "eyebrow", style: "margin:12px 0 4px" }, s.label));
+    if (DATA.sources.length > 1) panel.append(h("div", { cls: "label", style: "margin:12px 4px 4px" }, s.label));
     const max = Math.max(1, ...s.commits.flatMap(c => c.files.map(f => f.adds + f.dels)));
     let day = "";
     for (const c of s.commits) {
@@ -2873,173 +2925,90 @@ function toggleHistory(on = !document.getElementById("commits").classList.contai
   document.getElementById("commits").classList.toggle("open", on);
   document.body.classList.toggle("history-open", on);
   sessionStorage.setItem("dv-history:" + DATA.key, on ? "1" : "");
-  document.getElementById("hist-btn")?.classList.toggle("on", on || LENS.size > 0);
+  drawBar();
 }
-
-/* ================= the keys ================= */
-const KEYS = [
-  ["j / k", "next / previous hunk (a collapsed file, a folded directory, or a card without lines such as an image, is one stop); inside a hunk taller than the screen, a page down / up first"],
-  ["J / K", "next / previous file"],
-  ["Ctrl+d / Ctrl+u", "next / previous directory in the tree"],
-  ["gg / G", "top / bottom"],
-  ["n", "comment on the focused hunk, or on the whole file when its card has no lines — or reply to the focused agent note (its reply button does the same), tagged re A<n>; replies sit under what they answer"],
-  ["a / A", "next / previous agent note (A1, A2…), skipping seen ones"],
-  ["m / M", "next / previous comment of yours (C1, C2…), skipping resolved ones"],
-  ["Ctrl+k", "jump straight to an id: a3, c7. For a comment written with commits selected, it selects those commits again"],
-  ["e / D", "edit / delete the focused comment"],
-  ["u", "restore the last comment you deleted"],
-  ["r (on a comment)", "resolve ⇄ unresolve it; resolved folds to one line and leaves the copy"],
-  ["r (on a note)", "seen ⇄ unseen; the focus stays, the note folds to one line once it leaves, a/A skip it, and the copy lists it under notes read, nothing needed"],
-  ["click a note or comment", "focus it — a folded one opens back up"],
-  ["click inside a hunk", "focus it, so j/k, n, V and [ ] carry on from where the mouse left off; the page does not move"],
-  ["click a file in the tree", "open it, scroll to its top and focus its first hunk"],
-  ["V", "line mode on the focused hunk: j/k move the line cursor, v anchors a range, n comments, Esc leaves"],
-  ["[ / ]", `show ${EXPAND_STEP} more lines above / below the focused hunk; on an image, move its swipe or onion-skin slider`],
-  ["{ / }", "open the whole gap above / below it; on an image, the slider all the way"],
-  ["F", "whole file ⇄ back to the hunks (expanded lines take comments like any other)"],
-  ["1 2 3 4 / i", `view of every image: ${Object.keys(IMAGE_VIEWS).map(v => `${viewKey(v)} ${v}`).join(", ")}; i cycles them (difference: changed pixels bright, the rest black)`],
-  ["click an image", "zoom in on that spot (natural size, or the last zoom) ⇄ back to fit. Both versions keep one scale and one position: drag or scroll either and the other follows, and a ring marks the pointer's spot in the other"],
-  ["+ / − / 0", "zoom the focused image in / out a step, or back to fit"],
-  ["Ctrl+scroll, pinch", "zoom an image around the pointer"],
-  ["click a line number", "comment on that line (a + appears on hover; shift-click another number to end a range)"],
-  ["Enter / o / x", "open ⇄ collapse the focused file"],
-  ["click a file header", "open ⇄ collapse that file; opening focuses it, collapsing leaves the focus where it is"],
-  ["z", "fold the directory of the file you are on, in the tree and on the page, subdirectories included, and move on to what follows it; on a folded directory, unfold it"],
-  ["click a directory in the tree", "fold ⇄ unfold it, as z does"],
-  ["X / O", "collapse ⇄ open all files; opening them all unfolds every directory"],
-  ["Space", "mark focused file viewed (dims + collapses it), jump to the next file"],
-  ["Backspace", "un-view the focused file (re-opens it)"],
-  ["v", "toggle viewed on the focused file"],
-  ["C", "copy all comments as markdown"],
-  ["R", "copy the command that resumes the session this page was rendered for, in the directory it ran in"],
-  ["click the title / a range", "copy what the page shows as diffview specs, one per source / that source's, each end pinned to its commit; a working tree carries the time the page read it. A source's name copies its path"],
-  ["y / Y", "copy the diff as shown (expanded context included) / with your open comments and the agent's notes inline, under the lines they are about"],
-  ["N", "show / hide the agent's notes"],
-  ["s", "split ⇄ unified"], ["w", "wrap long lines"],
-  ["h", "open or close the history, the list of commits and the files each one changed"],
-  ["click a commit", "show only its changes. Ctrl-click adds or removes a commit, Shift-click selects every commit between it and the last one clicked. Selected commits next to each other show as one diff"],
-  ["click a file under a commit", "show that commit and go to the file"],
-  ["< / >", "show the previous / next commit on its own"],
-  ["H", "back to the full diff"],
-  ["b", "show ⇄ hide the file tree (a narrow window starts without it, and shows it over the diff)"],
-  ["/", "focus filter"], ["p / t / f", "filter mode: path / text (the path or any diff line) / fuzzy (the typed characters, in order, anywhere in the path)"],
-  ["Esc", "close panels / blur"], ["? / Ctrl+Alt+?", "this list"],
-  ["Ctrl+Alt", "held: each control's key on its corner; a focused hunk's, file's, note's or comment's own controls only there"],
-];
-// The list is also a page-keys block, which the container hub reads to list a framed page's keys beside its own.
-function renderHelp() {
-  document.head.append(h("script", { type: "application/json", id: "page-keys" },
-    JSON.stringify({ title: "diffview", keys: KEYS.map(([keys, does]) => ({ keys, does })) })));
-  document.getElementById("help").append(h("div", "card",
-    h("div", { cls: "eyebrow", style: "margin-bottom:10px" }, "keyboard"),
-    h("table", null, KEYS.map(([k, d]) => h("tr", null, h("td", null, h("kbd", null, k)), h("td", "dim", d))))));
-  document.getElementById("help").addEventListener("click", e => {
-    if (e.target.id === "help") e.target.classList.remove("open");
-  });
-}
-const toggleHelp = () => document.getElementById("help").classList.toggle("open");
-// ? is shift+ß on a German layout, the key US layouts have - on, and ctrl+alt can act as AltGr there and type \
-const isQuestionMark = e => e.key === "?" || (e.shiftKey && e.code === "Minus" && e.key !== "_");
-
-/* Ctrl+Alt held shows each control's key on its corner, and only then. The container hub's keys are ctrl+alt and
-   another key, so the page takes none of them but ctrl+alt+?, which the hub keeps for itself where it frames the page.
-   A control marked data-for answers its key only where the focus is, and shows it only there. */
-let overKeys = [], keysHeld = false;
-const hideKeys = () => { overKeys.forEach(k => k.remove()); overKeys = []; };
-function showKeys() {
-  hideKeys();
-  const here = new Set();
-  if (S && S.focus >= 0) { const { x, hi } = HUNKS[S.focus]; here.add(`file:${x.f.key}`).add(`hunk:${x.f.key}:${hi}`); }
-  if (S && S.ann) here.add(`ann:${annKey(S.ann.kind, S.ann.id)}`);
-  for (const el of document.querySelectorAll("[aria-keyshortcuts]")) {
-    if (el.dataset.for && !here.has(el.dataset.for)) continue;
-    const r = el.getBoundingClientRect();
-    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || r.bottom < 0 || r.top > innerHeight) continue;
-    const k = h("kbd", "key-over", el.getAttribute("aria-keyshortcuts"));
-    Object.assign(k.style, { left: `${Math.min(r.right, innerWidth - 16)}px`, top: `${Math.max(r.top, 8)}px` });
-    document.body.append(k);
-    overKeys.push(k);
-  }
-}
-const letGo = () => { keysHeld = false; hideKeys(); };
-addEventListener("keydown", e => {
-  keysHeld = e.ctrlKey && e.altKey && (e.key === "Control" || e.key === "Alt");
-  keysHeld ? showKeys() : hideKeys();
-}, true);
-addEventListener("keyup", e => { if (e.key === "Control" || e.key === "Alt") letGo(); }, true);
-addEventListener("blur", letGo);
-// what scrolls under held keys, a j's smooth scroll still running say, takes its keys along
-let keysFrame = 0;
-addEventListener("scroll", () => { if (keysHeld) { cancelAnimationFrame(keysFrame); keysFrame = requestAnimationFrame(showKeys); } },
-                 { capture: true, passive: true });
 
 /* ================= layout ================= */
-function render() {
-  const app = document.getElementById("app");
-  const filter = h("input", { type: "search", placeholder: "filter…", id: "filter", "aria-keyshortcuts": "/" });
+const byId = id => document.getElementById(id);
+const VISIBLE_SPECS = DATA.sources.filter(s => s.spec).map(specOf);
+/* the bar, made once: what changes in it is its counts and which toggles are on (drawBar) */
+function renderBar() {
+  const filter = h("input", { type: "search", placeholder: "filter files", id: "filter", "aria-label": "filter the files" });
   filter.addEventListener("input", applyFilter);
   // shown while filtering; pressing one keeps the focus in the filter, so they stay up to be clicked
-  const modeChips = h("span", "modes", Object.keys(FILTER_MODES).map(m => {
-    const chip = h("button", { cls: "chip" + (S.filterMode === m ? " on" : ""), "aria-keyshortcuts": m[0], onmousedown: e => e.preventDefault() }, m);
-    chip.addEventListener("click", () => {
+  const modes = h("span", "modes", Object.entries({ path: "by path", text: "by path or any line of the diff", fuzzy: "by the letters typed, in order, anywhere in the path" }).map(([m, title]) =>
+    h("button", { cls: "pill" + (S.filterMode === m ? " on" : ""), title, onmousedown: e => e.preventDefault(), onclick: e => {
       S.filterMode = m;
-      modeChips.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c.textContent === m));
+      modes.querySelectorAll(".pill").forEach(p => p.classList.toggle("on", p === e.target));
       applyFilter(); filter.focus();
-    });
-    return chip;
-  }));
-  const toggle = (id, label, key, setup) => {
-    const b = h("button", { cls: "btn" + (S[key] ? " on" : ""), id, "aria-keyshortcuts": id === "split-btn" ? "s" : "w" }, label);
-    b.addEventListener("click", () => { S[key] = !S[key]; b.classList.toggle("on", S[key]); setup(); });
-    return b;
+    } }, m)));
+  const copies = (id, name, what, more, text, opts) => {
+    const el = tool(id, name, what, more, () => copyText(text(), () => {
+      btn.classList.add("done");
+      btn.firstChild.replaceWith(icon("check"));
+      setTimeout(() => { btn.classList.remove("done"); btn.firstChild.replaceWith(icon(name)); }, 1200);
+    }), opts), btn = el.firstChild;
+    return el;
   };
-  const copyButton = (id, key, title, label, text) => {
-    const btn = h("button", { cls: "btn", id, title, "aria-keyshortcuts": key });
-    const fill = () => btn.replaceChildren(h("span", "lbl", label()));
-    fill();
-    btn.addEventListener("click", () => copyText(text(), () => { btn.replaceChildren("copied ✓"); setTimeout(fill, 1200); }));
-    return btn;
-  };
-  const copyBtn = copyButton("copy-btn", "C", "your open comments as markdown, for the authoring agent", copyLabel, commentsMarkdown);
-  const diffBtns = h("span", "btngrp",
-    copyButton("diff-btn", "y", "the diff as the page shows it, expanded context included", () => "copy diff", () => diffText(false)),
-    copyButton("diff-ann-btn", "Y", "the same, with your open comments and the agent's notes inline under the lines they are about",
-               () => "+ comments", () => diffText(true)));
-  const sideBtn = h("button", { cls: "btn", id: "side-btn", "aria-keyshortcuts": "b", onclick: () => toggleSide() }, "tree");
-  // the title copies every source's range, one per line: what this page showed, to paste where it is talked about
-  const specs = DATA.sources.filter(s => s.spec).map(specOf);
-  const titleCopy = specs.length ? clickCopy(DATA.title, specs.join("\n"), "the ranges") : DATA.title;
-  if (specs.length) titleCopy.title = `${DATA.title}\n\n${titleCopy.title}`;   // the full title too, which the bar may cut short
-  // the session this page was rendered for, as the command that resumes it
-  const sessionBtn = DATA.session ? copyButton("session-btn", "R", `rendered for session ${DATA.session}\nclick to copy: ${DATA.resume}`,
-                                               () => "resume", () => DATA.resume) : null;
-  // a bar too narrow for one row keeps the title, the progress and the tree, and folds controls behind ⋯ one at a
-  // time, lowest rank first, until the rest fit (fitTop)
-  const moreBtn = h("button", { cls: "btn", id: "more-btn", title: "the controls that do not fit in the bar",
-    onclick: () => toggleMore() }, "⋯");
+  const toggles = (key, then) => () => { S[key] = !S[key]; then(); drawBar(); };
+  // a bar too narrow for one row folds controls behind ⋯ one at a time, lowest rank first, until the rest fit (fitTop)
   const ranked = (rank, el) => { if (el) el.dataset.fold = rank; return el; };
-  app.append(h("div", "top",
-    h("span", "title", h("h1", { title: DATA.title }, titleCopy), sessionBtn),
-    ranked(1, plusMinus(TOTALS.adds, TOTALS.dels)),
-    h("span", "dim progress", h("span", { id: "viewed-count" }, viewedCount()), ` / ${TOTALS.files} viewed`),
-    ranked(7, h("span", "filterbox", filter, modeChips)),
-    sideBtn,
-    ranked(4, toggle("split-btn", "split", "split", () => rerenderBodies())),
-    ranked(3, toggle("wrap-btn", "wrap", "wrap", () => document.body.classList.toggle("wrap", S.wrap))),
-    ranked(6, COMMITS ? h("button", { cls: "btn" + (LENS.size || document.body.classList.contains("history-open") ? " on" : ""), id: "hist-btn",
-                                      title: "the list of commits and the files each one changed. Select commits to see only their changes",
-                                      "aria-keyshortcuts": "h", onclick: () => toggleHistory() },
-      LENS.size ? `${LENS.size} of ${COMMITS} commits` : `${COMMITS} commits`) : null),
-    ranked(2, h("button", { cls: "btn", id: "help-btn", title: "the keys", "aria-keyshortcuts": "?", onclick: toggleHelp }, "?")),
-    ranked(5, diffBtns), ranked(8, copyBtn),
-    h("span", "fold-break"),
-    moreBtn));
+  // the title copies every source's range, one per line: what this page showed, to paste where it is talked about
+  const title = VISIBLE_SPECS.length ? clickCopy(DATA.title, VISIBLE_SPECS.join("\n"), "the ranges") : DATA.title;
+  if (VISIBLE_SPECS.length) title.title = `${DATA.title}\n\n${title.title}`;   // the full title too, which the bar may cut short
+  const scheme = tool("scheme", "sun", "day or night", "Without it the page follows the system.", () => {
+    const pick = document.documentElement.dataset.theme === "night" ? "day" : "night";
+    document.documentElement.dataset.theme = pick;
+    try { localStorage.setItem("dv-scheme", pick); } catch (e) {}
+  }, { end: true });
+  scheme.firstChild.replaceChildren(icon("sun", "sun"), icon("moon", "moon"));
+  document.getElementById("app").before(h("div", "top",
+    h("span", "title", h("h1", { id: "title", title: DATA.title }, title),
+      DATA.session ? ranked(4, copies("session-btn", "terminal", "copy the command that resumes the session", DATA.resume, () => DATA.resume)) : null),
+    ranked(1, h("span", { cls: "totals", title: "lines added and removed" })),
+    h("span", { cls: "progress", title: "files viewed" }, h("span", { cls: "count", id: "viewed-count" })),
+    ranked(7, h("span", "filterbox", filter, modes)),
+    h("span", "tools",
+      tool("side-btn", "tree", "the file tree", null, () => toggleSide()),
+      ranked(3, tool("split-btn", "split", "two columns, or one", "The old version beside the new, or removed lines above added ones.", toggles("split", rerenderBodies))),
+      ranked(2, tool("wrap-btn", "wrap", "wrap long lines", null, toggles("wrap", () => document.body.classList.toggle("wrap", S.wrap)))),
+      ranked(5, tool("notes-btn", "agent", "the agent's notes", "Shown among the code, or hidden.", () => { document.body.classList.toggle("hide-notes"); drawBar(); })),
+      COMMITS ? ranked(9, tool("hist-btn", "commit", "the commits", "The files each one changed. Select commits to see only their changes.", () => toggleHistory(), { count: true })) : null,
+      copies("copy-btn", "copy", "copy your comments", "The open ones, as markdown for the agent that wrote this.", commentsMarkdown, { count: true }),
+      ranked(6, copies("diff-btn", "patch", "copy the patch", "The diff as the page shows it, the lines you opened around it included.", () => diffText(false))),
+      ranked(8, copies("diff-ann-btn", "patchComments", "copy the patch with the comments in it", "Your open comments and the agent's notes, each under the lines it is about.", () => diffText(true), { end: true })),
+      h("span", "tool end more-tool", h("button", { cls: "icon-button", id: "more-btn", "aria-label": "the controls that do not fit in the bar", title: "the controls that do not fit in the bar", onclick: () => toggleMore() }, icon("more"))),
+      scheme)));
+  const top = document.querySelector(".top");
+  // a control behind ⋯ still answers its key, and Tab reaching one opens ⋯
+  top.addEventListener("focusin", e => { if (e.target.closest(".folded") && !top.classList.contains("more")) toggleMore(true); });
+  TOP_SIZE.observe(top);
+}
+function drawBar() {
+  const top = document.querySelector(".top");
+  if (!top) return;
+  const on = (id, is) => byId(id)?.classList.toggle("on", is);
+  const count = (id, n) => { const el = byId(id)?.querySelector(".count"); if (el) el.textContent = n; };
+  top.querySelector(".totals").replaceChildren(plusMinus(TOTALS.adds, TOTALS.dels));
+  byId("viewed-count").textContent = `${viewedCount()}/${TOTALS.files}`;
+  on("side-btn", !document.body.classList.contains("no-side"));
+  on("split-btn", S.split);
+  on("wrap-btn", S.wrap);
+  on("notes-btn", !document.body.classList.contains("hide-notes"));
+  on("hist-btn", LENS.size > 0 || document.body.classList.contains("history-open"));
+  count("hist-btn", LENS.size ? `${LENS.size}/${COMMITS}` : COMMITS);
+  count("copy-btn", unresolvedCount());
+  fitTop();
+}
+/* the tree and the cards of the view on screen */
+function render() {
+  const app = document.getElementById("app");
   if (!SERVED) {
     const bar = h("div", "readonly",
       h("strong", null, "read-only"),
       ...(HTTP ? [", served by a server that does not save comments: it shows the ones saved and takes no new ones."]
                : [", opened as a file. To comment, run ", h("code", null, `diffview --serve ${DATA.key}`), " and open the page it prints."]),
-      h("button", { cls: "rox", title: "dismiss", onclick: () => bar.remove() }, "×"));
+      dismiss(() => bar.remove()));
     app.append(bar);
   }
   const side = h("div", "side");
@@ -3063,19 +3032,18 @@ function render() {
     awaitSummary(box);
   }
   else if (SERVED && ALL.length && !sessionStorage.getItem("dv-summary-declined:" + DATA.key)) offerSummary(main);
-  if (DATA.agentText) main.append(h("div", "abox agent-text", h("div", "aref", h("span", "badge", "agent"), h("span", null, "notes")),
+  if (DATA.agentText) main.append(h("div", "abox agent-text", h("div", "aref", icon("agent"), h("span", null, "notes")),
                                     h("div", { cls: "atext", html: mdInline(DATA.agentText, true) })));
   if (!LENS.size) {
     // a comment written on commits that changed a file the whole range leaves as it was: no card carries it
     const stray = S.comments.filter(c => lensOf(c.fileKey) && !isResolved(c.id) && !RANGE.all.some(x => x.f.key === shownOn(c)));
-    if (stray.length) main.append(h("div", "strays", h("div", "eyebrow", "comments on files the full diff does not show"),
+    if (stray.length) main.append(h("div", "strays", h("div", "label", "comments on files the full diff does not show"),
       stray.map(c => {
         const sel = runSelection(lensOf(c.fileKey));
         return h("div", { cls: "cbox file", "data-ann": "c" + c.id },
           h("div", "cref", `C${c.id} · ${lensOf(c.fileKey).path} · ${writtenOn(c)}`),
           h("div", "ctext", c.text),
-          h("div", "cbtns", h("button", { cls: "btn", ...(sel ? {} : { disabled: "", title: "those commits are no longer in the history" }),
-                                          onclick: () => setLens(sel) }, "show those commits")));
+          h("div", "cbtns", toCommits(sel)));
       })));
   }
   if (!ALL.length) main.append(h("div", "summary pending", LENS.size ? "the selected commits undo each other, so together they change nothing"
@@ -3104,35 +3072,28 @@ function render() {
   });
   app.append(h("div", "layout", side, main));
   document.body.classList.toggle("wrap", S.wrap);
-  const top = app.querySelector(".top");
-  fitTop();
-  TOP_SIZE.disconnect();
-  TOP_SIZE.observe(top);
+  drawBar();
 }
 /* the bar is one row: while its controls do not fit beside a readable title, the lowest-ranked one left folds behind ⋯ */
 function fitTop() {
   const top = document.querySelector(".top");
-  if (!top) return;
   const ranked = [...top.querySelectorAll("[data-fold]")].sort((a, b) => a.dataset.fold - b.dataset.fold);
+  const more = top.classList.contains("more");
+  top.classList.remove("compact", "more");
   ranked.forEach(el => el.classList.remove("folded"));
-  top.classList.remove("compact");
-  top.classList.add("measuring");
-  const over = () => top.scrollWidth > top.clientWidth + 1;
-  if (over()) {
-    top.classList.add("compact");   // shows ⋯, which needs its own room
-    for (const el of ranked) {
-      el.classList.add("folded");
-      if (!over()) break;
-    }
+  const over = () => top.scrollWidth > top.clientWidth;
+  if (!over()) return;
+  top.classList.add("compact");   // shows ⋯, which needs its own room
+  for (const el of ranked) {
+    el.classList.add("folded");
+    if (!over()) break;
   }
-  top.classList.remove("measuring");
-  if (!top.classList.contains("compact")) toggleMore(false);
+  if (more) toggleMore(true);
 }
-/* opens or closes the row under the bar that holds the folded controls */
+/* opens or closes the rows under the bar that hold the folded controls */
 function toggleMore(open) {
-  const top = document.querySelector(".top");
-  open = top.classList.toggle("more", open);
-  document.getElementById("more-btn").classList.toggle("on", open);
+  open = document.querySelector(".top").classList.toggle("more", open);
+  byId("more-btn").classList.toggle("on", open);
 }
 let fitFrame = 0;
 addEventListener("resize", () => { cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fitTop); });
@@ -3148,11 +3109,10 @@ function rerenderApp() {
   CARDS.clear();
   io.disconnect();
   spyCard = null;
-  const query = document.getElementById("filter")?.value || "";
   document.getElementById("app").replaceChildren();
   render();
   toggleSide(!document.body.classList.contains("no-side"));
-  if (query) { document.getElementById("filter").value = query; applyFilter(); }
+  if (byId("filter").value) applyFilter();
   scrollTo(0, 0);
   spySoon();
 }
@@ -3162,7 +3122,7 @@ function lensBar() {
   return h("div", "lensbar",
     h("span", null, h("b", null, `${n} of ${COMMITS} commit${COMMITS === 1 ? "" : "s"} selected.`),
       ` Below are only ${n === 1 ? "its" : "their"} changes. A comment written here shows on its file in the full diff too; the agent's notes on the full diff stay there.`),
-    h("button", { cls: "btn", "aria-keyshortcuts": "H", onclick: () => setLens(new Set()) }, "full diff"));
+    button("", "back", "full diff", "back to every change (H)", () => setLens(new Set())));
 }
 /* a run's commit messages, the way git show heads its diff: one commit in full, several by subject */
 function runMessage(run) {
@@ -3184,7 +3144,7 @@ function runMessage(run) {
 const SIDE_OVER = matchMedia("(max-width: 1099px)");
 function toggleSide(on = document.body.classList.contains("no-side")) {
   document.body.classList.toggle("no-side", !on);
-  document.getElementById("side-btn").classList.toggle("on", on);
+  drawBar();
 }
 const sideOver = () => SIDE_OVER.matches && !document.body.classList.contains("no-side");
 function closeSideOver() { if (sideOver()) toggleSide(false); }
@@ -3271,9 +3231,8 @@ function awaitSummary(box) {
 async function offerSummary(main) {
   if (!(await watched())) return;
   const box = h("div", "summary pending", "no summary was written for this render. ",
-    h("button", { cls: "lnk", onclick: () => requestSummary(box) }, "write one"),
-    h("button", { cls: "rox", title: "dismiss",
-      onclick: () => { sessionStorage.setItem("dv-summary-declined:" + DATA.key, "1"); box.remove(); } }, "×"));
+    button("", "edit", "write one", "a model reads the diff and says what it does", () => requestSummary(box)),
+    dismiss(() => { sessionStorage.setItem("dv-summary-declined:" + DATA.key, "1"); box.remove(); }));
   main.prepend(box);
 }
 async function requestSummary(box) {
@@ -3302,7 +3261,7 @@ async function offerRewrite(box) {
     : moved ? `written ${at} for +${written.adds} −${written.dels}; the diff is now +${DATA.size.adds} −${DATA.size.dels}. Click to rewrite it for the diff as it is.`
     : `written ${at} for this diff. Click to rewrite it.`;
   const btn = h("button", { cls: "rewrite" + (moved || !sidecar.summary ? " stale" : ""), title,
-    onclick: () => requestSummary(box) }, "↻");
+    "aria-label": "write the summary again", onclick: () => requestSummary(box) }, icon("again"));
   box.append(btn);
 }
 /* breaks keeps a single newline a line break, for text written as lines rather than as paragraphs */
@@ -3318,11 +3277,13 @@ READY.then(() => {
   applyStoredExpand();
   const lens = lensFromHash();   // a reload, --watch's included, comes back to the same lens
   if (lens.size) useLens(lens);
+  renderBar();
   render();
   toggleSide(!SIDE_OVER.matches);
   renderHistory();
-  renderJump();
-  renderHelp();
+  wireJump();
+  pageKeys(KEYS, "diffview");
+  drawBar();   // the ? button takes its room
   if (sessionStorage.getItem("dv-history:" + DATA.key)) toggleHistory(true);
   spySoon();
   if (UNSAVED) persist();   // the local copy held a write the file never got: land it, merged with whatever the file gained meanwhile
@@ -3399,14 +3360,14 @@ function onCode(ev) {
   NEWER_WAITS = true;
   reloadWhenFree();
 }
-/* what ends the typing a reload waits on is a key or a click, or a save landing after the hub was down (saveWorks);
+/* what ends the typing a reload waits on is a click, which a key is too (keys.js clicks the control it shows at), the
+   line cursor let go (exitLineMode), or a save landing after the hub was down (saveWorks);
    a hub tab that holds this page waits on it the same way, for its own reload or this page's, and hears it (pageFree) */
 function reloadWhenFree() {
   if (reloadWouldLose()) return;
   try { if (parent !== window) parent.pageFree?.(window); } catch (e) {}   // a parent on another origin
   if (NEWER_WAITS) location.reload();
 }
-addEventListener("keyup", reloadWhenFree);
 addEventListener("click", reloadWhenFree);
 /* never yank a review mid-comment, nor over comments that never reached disk (a restarted --watch rebuilds
    on sight); a container view asks this too before it reloads the page */
@@ -3425,7 +3386,7 @@ function watcherStopped(stopped, watch) {
     ...(watch.gone ? [" A repo this page was read from has been removed, so this page is final; comments still save."]
       : [" The diffview watcher that rebuilt this page has stopped; comments still save. Start it again with ",
          h("code", null, DATA.restart), copyButton(DATA.restart), " and the page catches up."]),
-    h("button", { cls: "rox", title: "dismiss", onclick: () => { watcherBarDismissed = true; note.remove(); } }, "×"));
+    dismiss(() => { watcherBarDismissed = true; note.remove(); }));
   document.querySelector(".top").after(note);
 }
 </script>

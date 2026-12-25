@@ -215,13 +215,19 @@ def adapters() -> ModuleType:
 
 
 TEMPLATE = Path(__file__).resolve().parent / "diffview.html"
+HOUSE = Path(__file__).resolve().parents[1] / "skills/show/house-style"
 CODE_MARK = re.compile(r'<meta name="diffview-code" content="([0-9a-f]*)">')
 """Where a page names the version of the template it was rendered from (code_version), which the page knows itself by."""
 
 
 def write_page(out: Path, data: dict, hljs: str) -> None:
     """Render the page and move it into place atomically, so no request sees it half written."""
-    replace_page(out, render_page(TEMPLATE.read_text(), data, hljs))
+    replace_page(out, render_page(page_template(), data, hljs))
+
+
+def page_template() -> str:
+    """The template on disk around the house style's tokens and keys, which a page of one file carries itself."""
+    return TEMPLATE.read_text().replace("__TOKENS__", (HOUSE / "tokens.css").read_text()).replace("__KEYSJS__", (HOUSE / "keys.js").read_text())
 
 
 def render_page(template: str, data: dict, hljs: str) -> str:
@@ -240,7 +246,7 @@ def code_version(template: bytes) -> str:
 def template_version() -> str | None:
     """The version of the template on disk: what a page rendered now runs."""
     try:
-        return code_version(TEMPLATE.read_bytes())
+        return code_version(page_template().encode())
     except OSError:
         return None
 
@@ -259,7 +265,7 @@ def on_current_template(page: bytes) -> bytes | None:
     if b"Template for bin/diffview" not in page[:200]:
         return None
     try:
-        template = TEMPLATE.read_text()
+        template = page_template()
     except OSError:
         return None
     version = code_version(template.encode())

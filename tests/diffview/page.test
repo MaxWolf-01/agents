@@ -359,7 +359,7 @@ def history(w: World) -> None:
     page.wait_for_selector(".fcard .cbox.file")
     check("the full diff shows it on the file it is about, and says which commit it was written on",
           True, "written on commit" in page.locator(".cbox .cref").inner_text())
-    exported = yanked(page, "C")
+    exported = yanked(page, "y")
     check("the copied comments name that commit too", True,
           "## on selected commits" in exported and f"new line 25 · in commit {sha}" in exported)
     page.locator(".cbox .btn", has_text="show those commits").click()
@@ -369,7 +369,7 @@ def history(w: World) -> None:
     page.keyboard.press("H")
     page.wait_for_selector(".fcard .cbox.file")
     jump(page, page.locator(".cbox[data-ann]").first.get_attribute("data-ann"))
-    check("and Ctrl+K on its id lands on it from the full diff", "C1", at(page))
+    check("and # on its id lands on it from the full diff", "C1", at(page))
     page.close()
 
 
@@ -416,7 +416,7 @@ def focused(page) -> str | None:
 
 
 def yanked(page, key: str) -> str:
-    """What a key puts on the clipboard: y the diff as a patch, Y the same with the annotations inline, C the open
+    """What a key puts on the clipboard: p the diff as a patch, Y the same with the annotations inline, y the open
     comments as markdown, for the authoring agent."""
     page.evaluate("navigator.clipboard.writeText('')")
     page.keyboard.press(key)
@@ -439,7 +439,7 @@ NOTE_ON_UNTOUCHED = [{"id": 1, "path": "c/w.txt", "line": 5, "text": "read, left
 
 @scenario
 def order(w: World) -> None:
-    """The page lists files the way the tree reads top to bottom, and j/J/Ctrl+d walk that same order:
+    """The page lists files the way the tree reads top to bottom, and j/J/d walk that same order:
     a directory's own files before its subdirectories, names compared case-insensitively with digits
     as numbers, the untouched files a note brings in after the changed ones."""
     root, browser = w.root, w.browser
@@ -458,13 +458,13 @@ def order(w: World) -> None:
         marked.append(paths(page, ".tree-file.current"))
     check("J walks the files in that order", listed, walked)
     check("and the tree marks the file J lands on, not the one above it on screen", [[rel] for rel in listed], marked)
-    heads = [line.split(" b/", 1)[1] for line in yanked(page, "y").splitlines() if line.startswith("diff --git ")]
+    heads = [line.split(" b/", 1)[1] for line in yanked(page, "p").splitlines() if line.startswith("diff --git ")]
     check("y copies them in that order", tree, heads)
-    page.keyboard.press("g"); page.keyboard.press("g")
-    check("Ctrl+d goes a directory at a time, the untouched section on its own, and stops at the last",
-          ["b.txt", "a/x.txt", "c/d.txt", "c/e/f.txt", "n/file2.txt", "c/w.txt", "c/w.txt"], walk(page, "Control+d", 7))
-    check("Ctrl+u goes back the same way, to the first file of each",
-          ["n/file2.txt", "c/e/f.txt", "c/d.txt", "a/x.txt", "b.txt", "b.txt"], walk(page, "Control+u", 6))
+    page.keyboard.press("g")
+    check("d goes a directory at a time, the untouched section on its own, and stops at the last",
+          ["b.txt", "a/x.txt", "c/d.txt", "c/e/f.txt", "n/file2.txt", "c/w.txt", "c/w.txt"], walk(page, "d", 7))
+    check("D goes back the same way, to the first file of each",
+          ["n/file2.txt", "c/e/f.txt", "c/d.txt", "a/x.txt", "b.txt", "b.txt"], walk(page, "D", 6))
     page.close()
 
 
@@ -481,7 +481,7 @@ def fold(w: World) -> None:
     closed = lambda: page.locator(".tree-dir.closed").all_inner_texts()
     directory = lambda name: page.locator(".tree-dir", has_text=name)
 
-    page.keyboard.press("Control+d"); page.keyboard.press("Control+d")
+    page.keyboard.press("d"); page.keyboard.press("d")
     page.keyboard.press("z")
     check("z folds the directory of the file you are on, subdirectories included, in the tree and on the page, and moves on",
           (["c/d.txt", "c/z.txt", "c/e/f.txt"], ["c/"], "m/img.bin"), (collapsed(), closed(), focused(page)))
@@ -493,7 +493,7 @@ def fold(w: World) -> None:
     page.keyboard.press("K")
     page.keyboard.press("z")
     check("z on a folded directory unfolds it in both places and stays there", ([], [], "c/d.txt"), (collapsed(), closed(), focused(page)))
-    page.keyboard.press("g"); page.keyboard.press("g")
+    page.keyboard.press("g")
     page.keyboard.press("z")
     check("with no keyboard focus, z folds the file at the top of the page: the root's own files", (["b.txt", "Makefile"], [], "c/d.txt"),
           (collapsed(), closed(), focused(page)))
@@ -506,7 +506,7 @@ def fold(w: World) -> None:
     page.locator('.fcard[data-key="0:c/e/f.txt"] .fhead .path').click()
     check("opening a card inside both unfolds both", ([], []), (collapsed(), closed()))
 
-    page.keyboard.press("g"); page.keyboard.press("g")
+    page.keyboard.press("g")
     page.locator('.fcard[data-key="0:m/img.bin"]').evaluate('el => scrollTo(0, el.getBoundingClientRect().top + scrollY - document.querySelector(".top").offsetHeight)')
     page.keyboard.press("z")
     check("z on a directory with no hunks in it moves on past it, not to the top of the page", (["m/"], "n/y.txt"), (closed(), focused(page)))
@@ -521,7 +521,7 @@ def fold(w: World) -> None:
     page.locator('.fcard[data-key="0:c/z.txt"] .fhead input').check()
     directory("c/").first.click(); directory("c/").first.click()
     check("unfolding shows the cards as the page loads them: a viewed file stays collapsed", ["c/z.txt", "n/y.txt"], collapsed())
-    page.keyboard.press("X"); page.keyboard.press("O")
+    page.keyboard.press("O"); page.keyboard.press("O")
     check("opening all files unfolds every directory", ([], []), (collapsed(), closed()))
     page.close()
 
@@ -572,6 +572,16 @@ def mouse(w: World) -> None:
 
     hunk("a.txt", 0).locator("td.no[data-no]").first.click()   # the gutter is user-select: none, so the drag above outlives this click
     check("clicking a line number, the gesture that comments on it, focuses its hunk too", ["a.txt", 0], focus_at(page))
+
+    show(hunk("a.txt", 0))
+    number = lambda n: hunk("a.txt", 0).locator(f'td.no[data-side="new"][data-no="{n}"]')
+    number(22).hover()
+    page.mouse.down()
+    number(20).hover(); number(19).hover()
+    check("dragging over line numbers shows the lines it takes in, upwards too", ["19", "20", "21", "22"], page.locator("td.no.csel").all_inner_texts())
+    page.mouse.up()
+    check("and lets go into a comment on them" + ("" if page.locator(".cbox[data-editing]").count() else ", or the reason a page opened as a file takes none"),
+          True, page.locator(".cbox[data-editing]").count() == 1 or "read-only" in page.locator("#toast").inner_text())
 
     page.locator('.fcard[data-key="0:a.txt"] .fhead input').check()
     check("the viewed box marks the file without taking the focus", (["a.txt", 0], True),
@@ -649,9 +659,9 @@ def at(page) -> str:
 
 
 def jump(page, target: str) -> None:
-    """Ctrl+K to an annotation by its handle."""
+    """# to an annotation by its handle."""
     page.evaluate("document.activeElement && document.activeElement.blur()")   # keys are the page's only while no input has focus
-    page.keyboard.press("Control+k")
+    page.keyboard.press("#")
     page.locator("#jump input").fill(target)
     page.locator("#jump input").press("Enter")
 
@@ -670,7 +680,7 @@ def eventually(cond, seconds: float = 10) -> bool:
 
 @scenario
 def resolve(w: World) -> None:
-    """A comment the agent called resolved folds away and leaves the count; Ctrl+K still reaches it, and r there
+    """A comment the agent called resolved folds away and leaves the count; # still reaches it, and r there
     overrides the agent, in the state file too, so a rebuild cannot bring the agent's word back. Resolving the
     comment you stand on folds it and lets the focus go; a click opens it again. Space stays the key that marks
     the file viewed, even on a comment."""
@@ -680,39 +690,39 @@ def resolve(w: World) -> None:
     state = Path(f"{out}.state.json")
     notes = {"notes": [{"id": 1, "path": "b.txt", "line": 3, "text": "kept the old order on purpose"}], "resolved": ["C1"]}
     page = review(browser, repo, out, notes, [remark(1, "first thought"), remark(2, "second thought", re=1)], url=served(out))
-    label = lambda: page.locator("#copy-btn .lbl").inner_text()
+    label = lambda: page.locator("#copy-btn .count").inner_text()
     verdicts = lambda: json.loads(state.read_text()).get("verdict")
 
     check("the agent's resolution folds C1 away, and the copy button counts only the open comment",
-          (True, False, "copy 1 comment"), (folded(page, "C1"), folded(page, "C2"), label()))
+          (True, False, "1"), (folded(page, "C1"), folded(page, "C2"), label()))
     page.keyboard.press("m")
     check("m lands on the next open comment", "C2", at(page))
-    md = yanked(page, "C")
+    md = yanked(page, "y")
     check("the copied comments name C2 as a reply to the note, and leave the resolved C1 out", (True, True, False),
           ("**C2** · " in md, "reply to your note A1" in md, "**C1**" in md))
     page.keyboard.press("r")
     check("resolving the comment you stand on folds it and lets the focus go, nothing else being open",
-          (True, "-", "copy 0 comments"), (folded(page, "C2"), at(page), label()))
+          (True, "-", "0"), (folded(page, "C2"), at(page), label()))
     page.locator('[data-ann="c2"] .cref').click()
     check("clicking a folded comment opens it back up", ("C2", False), (at(page), folded(page, "C2")))
     page.keyboard.press("r")
 
     jump(page, "c1")
-    check("Ctrl+K reaches a comment the agent resolved, and opens it", ("C1", False), (at(page), folded(page, "C1")))
+    check("# reaches a comment the agent resolved, and opens it", ("C1", False), (at(page), folded(page, "C1")))
     page.keyboard.press("r")
-    check("r there overrides the agent's resolution", "copy 2 comments", label())
+    check("r there overrides the agent's resolution", "2", label())
     check("and the override is written to the state file beside the page", True, eventually(lambda: [1, False] in (verdicts() or [])))
 
     page.keyboard.press(" ")
     check("Space on a focused comment marks the file viewed, and never resolves it",
-          (True, "copy 2 comments", "-"), (page.locator('.fcard[data-key="0:b.txt"] .fhead input').is_checked(), label(), at(page)))
+          (True, "2", "-"), (page.locator('.fcard[data-key="0:b.txt"] .fhead input').is_checked(), label(), at(page)))
     page.locator('.fcard[data-key="0:b.txt"] .fhead input').uncheck()
 
     jump(page, "a1")
     page.keyboard.press("r")
     page.keyboard.press("Escape")
     check("a note marked seen that has a reply is left to the reply: the copy does not list it as read",
-          (True, False), (folded(page, "A1"), "notes read, nothing needed" in yanked(page, "C")))
+          (True, False), (folded(page, "A1"), "notes read, nothing needed" in yanked(page, "y")))
     page.close()
 
 
@@ -734,10 +744,9 @@ def two_hunks(root: Path) -> Path:
 
 @scenario
 def keys(w: World) -> None:
-    """The controls name no key until Ctrl+Alt is held; then each shows its key, and a control whose key acts on the
-    focused hunk, file or annotation shows it only there. Ctrl+Alt+? and ? open the list of every key, which the
-    page also writes as the page-keys block the container hub reads; n, as on the retro page, comments on the focused
-    hunk, and in line mode on the line."""
+    """The controls name no key until Ctrl is held; then each shows its key, and a key that acts on the focused hunk,
+    file or annotation shows only there. ? opens the list of every key, which the page also writes as the page-keys block
+    the container hub reads. c comments on what is in hand: the picked lines, the note, the hunk, else the file."""
     root, pages, browser = w.root, w.pages, w.browser
     w.served()
     out = pages / "review-keys.html"
@@ -746,59 +755,77 @@ def keys(w: World) -> None:
                "excerpt": ["+ line 10 changed"]}
     page = review(browser, two_hunks(root), out, {"notes": [{"id": 1, "path": "k.txt", "line": 50, "text": "a note"}]}, [comment],
                   url=served(out))
-    shown = lambda: sorted(page.locator("kbd.key-over").all_inner_texts())
-    check("no control names its key on its own", (0, []), (page.locator("kbd:visible").count(), shown()))
+    shown = lambda: page.locator(".key-layer kbd:visible").all_inner_texts()
+    check("no control names its key on its own", [], shown())
 
     def held() -> list[str]:
-        page.keyboard.down("Control"); page.keyboard.down("Alt")
+        page.keyboard.down("Control")
+        page.wait_for_selector(".key-layer:popover-open")
         keys = shown()
-        page.keyboard.up("Alt"); page.keyboard.up("Control")
+        page.keyboard.up("Control")
         return keys
 
     keys = held()
-    check("Ctrl+Alt held shows the bar's keys", True, {"/", "?", "b", "s", "w", "y", "Y", "C"} <= set(keys))
-    check("and no hunk's, file's or annotation's, with none focused", [],
-          sorted({"e", "r", "n", "Enter", "v", "[", "]", "{", "}"} & set(keys)))
+    check("Ctrl held shows the bar's keys", True, {"/", "?", "b", "s", "l", ".", "y", "p", "Y"} <= set(keys))
+    check("and none of a hunk's or an annotation's, with none focused", [], sorted({"e", "r", "Backspace", "[", "]", "{", "}"} & set(keys)))
     check("letting go puts them away", [], shown())
-    gaps = lambda keys: [keys.count(k) for k in ("[", "{", "]", "}")]
     page.keyboard.press("j")
-    keys = held()
-    check("on the first hunk: its file's keys once, and the gap keys that widen it, above it and below it",
-          (1, 1, [1, 1, 1, 0]), (keys.count("Enter"), keys.count("v"), gaps(keys)))
-    page.keyboard.press("j")
-    check("on the second hunk, the gap keys that widen it", [1, 1, 1, 1], gaps(held()))
+    check("on a hunk: the keys that widen it, and none of an annotation's", (["[", "]", "{", "}"], []),
+          (sorted({"[", "{", "]", "}"} & set(keys := held())), sorted({"e", "r"} & set(keys))))
     page.keyboard.press("m")
-    keys = held()
-    check("on a focused comment, its edit and resolve keys show, the note's reply does not", (True, False),
-          ({"e", "r"} <= set(keys), "n" in keys))
+    check("on a focused comment, its edit and resolve keys show", True, {"e", "r"} <= set(held()))
+    page.hover("#split-btn")
+    check("a control's tooltip names its key", True, eventually(lambda: page.locator(".tool:has(#split-btn) .tip kbd:visible").all_inner_texts() == ["s"]))
 
-    page.keyboard.press("Control+Alt+?")
-    check("Ctrl+Alt+? opens the list of every key", True, page.locator("#help").is_visible())
-    listed = json.loads(page.locator("#page-keys").text_content())
-    check("the page-keys block the hub reads names the page, n the comment key and a / A the notes", ("diffview", True, True),
-          (listed["title"], any(k["keys"] == "n" and k["does"].startswith("comment on the focused hunk") for k in listed["keys"]),
-           any(k["keys"] == "a / A" and "agent note" in k["does"] for k in listed["keys"])))
     page.keyboard.press("?")
-    check("? closes it", False, page.locator("#help").is_visible())
-    # on a German layout ? is shift+ß, the key US layouts have - on, and with ctrl+alt held it types \
-    page.evaluate("""document.dispatchEvent(new KeyboardEvent("keydown",
-      { key: "\\\\", code: "Minus", ctrlKey: true, altKey: true, shiftKey: true, bubbles: true }))""")
-    check("so does Ctrl+Alt+? on a German layout", True, page.locator("#help").is_visible())
-    page.keyboard.press("Escape")
+    check("? opens the list of every key", True, page.locator(".page-card").is_visible())
+    listed = json.loads(page.locator("#page-keys").text_content())
+    check("the page-keys block the hub reads names the page, and c the comment key", ("diffview", True),
+          (listed["title"], any(k["keys"] == "c" and k["does"].startswith("comment on") for k in listed["keys"])))
+    page.keyboard.press("?")
+    check("? closes it", False, page.locator(".page-card").is_visible())
 
-    page.keyboard.press("g"); page.keyboard.press("g")
+    comments = lambda: json.loads(state.read_text())["comments"] if state.is_file() else []
+    where = lambda text: next(((c["hi"], c["side"], c["start"], c["end"]) for c in comments() if c["text"] == text), None)
+
+    def says(text: str) -> tuple | None:
+        page.keyboard.type(text)
+        page.keyboard.press("Control+Enter")
+        eventually(lambda: where(text) is not None)
+        return where(text)
+
+    picked = lambda: page.locator("td.no.csel").all_inner_texts()
+    page.keyboard.press("g")
     page.keyboard.press("j"); page.keyboard.press("j")
-    page.keyboard.press("n")
-    check("n on the focused hunk opens a comment on it", (1, "1"),
+    page.keyboard.press("c")
+    check("c on the focused hunk opens a comment on it", (1, "1"),
           (page.locator("tbody.hunk.focus .cbox[data-editing]").count(), page.locator(".cbox[data-editing]").get_attribute("data-hi")))
     page.keyboard.press("Escape")
     page.keyboard.press("k")
-    page.keyboard.press("V"); page.keyboard.press("j"); page.keyboard.press("n")
-    page.keyboard.type("on the line after")
-    page.keyboard.press("Control+Enter")
-    written = lambda: next((c for c in json.loads(state.read_text())["comments"] if c["text"] == "on the line after"), None)
-    check("n in line mode comments on the line under the cursor", True,
-          eventually(lambda: (c := written()) is not None and (c["hi"], c["side"], c["start"], c["end"]) == (0, "new", 11, 11)))
+    page.keyboard.press("v")
+    check("v picks the hunk's changed line", ["10"], picked())
+    page.keyboard.press("j"); page.keyboard.press("c")
+    check("j moves the pick, and c comments on that line", (0, "new", 11, 11), says("one line"))
+    page.keyboard.press("V")
+    check("V starts a range straight from the hunk", ["10"], picked())
+    page.keyboard.press("j"); page.keyboard.press("j")
+    check("which shows as j moves its end", ["10", "11", "12"], picked())
+    page.keyboard.press("c")
+    check("and c comments on all of it", (0, "new", 10, 12), says("a range"))
+    page.keyboard.press("v"); page.keyboard.press("j"); page.keyboard.press("V"); page.keyboard.press("k")
+    check("V after v starts the range at the cursor, and k takes its end up", ["10", "11"], picked())
+    page.keyboard.press("Escape")
+    check("Esc lets the lines go", [], picked())
+    page.keyboard.press("v"); page.keyboard.press("v")
+    check("and so does v again", [], picked())
+    page.keyboard.press("o"); page.keyboard.press("c")
+    check("c on a folded file comments on the whole file, and opens it", (-1, "file", 0, 0), says("the file"))
+    page.keyboard.press("a"); page.keyboard.press("c")
+    check("c on a note replies to it", ((1, "new", 50, 50), 1), (says("a reply"), next(c.get("re") for c in comments() if c["text"] == "a reply")))
+    page.keyboard.press("x")
+    check("x marks the file viewed", 1, page.locator(".fcard.viewed").count())
+    page.keyboard.press("x")
+    check("and x again takes it back", 0, page.locator(".fcard.viewed").count())
     page.close()
 
 
@@ -843,7 +870,7 @@ def seen(w: World) -> None:
     page.keyboard.press("r")
     check("the last note seen, the focus stays and the file's note count goes", ("A9", True),
           (at(page), page.locator('.fcard[data-key="0:b.txt"] .fhead .acount').is_hidden()))
-    check("the copy lists both as read with nothing needed", True, "## notes read, nothing needed\n\nA2, A9" in yanked(page, "C"))
+    check("the copy lists both as read with nothing needed", True, "## notes read, nothing needed\n\nA2, A9" in yanked(page, "y"))
     seen = lambda: json.loads(state.read_text()).get("seen") if state.is_file() else None
     check("the seen marks are written beside the page, each with the text it was given for", True,
           eventually(lambda: seen() == [[2, "listed second, sits first"], [9, "listed first, sits last"]]))
@@ -884,7 +911,7 @@ def thread(w: World) -> None:
     check("every note offers a reply and a seen mark, nested ones included", [["reply", "mark seen"]] * 3,
           [page.locator(f'[data-ann="{a}"] .aref button').all_inner_texts() for a in ("a1", "a6", "a5")])
     jump(page, "a5")
-    page.keyboard.press("n")
+    page.keyboard.press("c")
     page.keyboard.type("answers A5")
     page.keyboard.press("Control+Enter")
     written = lambda: next((c for c in json.loads(state.read_text())["comments"] if c["text"] == "answers A5"), None)
@@ -905,10 +932,10 @@ def readonly(w: World) -> None:
     page = review(browser, repo, out, notes, [remark(1, "first thought"), remark(2, "second thought", re=1)])
     check("a page opened as a file says it is read-only, with the command that enables comments", (True, f"diffview --serve {out}"),
           ("read-only" in page.locator(".readonly").inner_text(), page.locator(".readonly code").inner_text()))
-    for key in ("j", "n", "m", "r", "a", "r"):
+    for key in ("j", "c", "m", "r", "a", "r"):
         page.keyboard.press(key)
-    check("and opens no comment editor, resolves nothing, marks nothing seen", (0, "copy 1 comment", False, False),
-          (page.locator(".cbox[data-editing]").count(), page.locator("#copy-btn .lbl").inner_text(), folded(page, "C2"), folded(page, "A1")))
+    check("and opens no comment editor, resolves nothing, marks nothing seen", (0, "1", False, False),
+          (page.locator(".cbox[data-editing]").count(), page.locator("#copy-btn .count").inner_text(), folded(page, "C2"), folded(page, "A1")))
     page.close()
 
     # a plain file server, as a directory published with `tailscale serve` is: it serves the state file but saves nothing
@@ -929,10 +956,10 @@ def readonly(w: World) -> None:
         page.wait_for_selector("tbody.hunk")
         check("a page from a server that does not save says so, with no command to run",
               (True, 0), ("does not save" in page.locator(".readonly").inner_text(), page.locator(".readonly code").count()))
-        check("and shows what the file beside it holds, not only what the render baked in", "copy 2 comments",
-              page.locator("#copy-btn .lbl").inner_text())
+        check("and shows what the file beside it holds, not only what the render baked in", "2",
+              page.locator("#copy-btn .count").inner_text())
         page.keyboard.press("j")
-        page.keyboard.press("n")
+        page.keyboard.press("c")
         check("and opens no comment editor, saying why", (0, True),
               (page.locator(".cbox[data-editing]").count(), "does not save" in page.locator("#toast").inner_text()))
         check("and writes nothing to the state file", 3, len(json.loads(state.read_text())["comments"]))
@@ -958,7 +985,7 @@ def bullets(w: World) -> None:
     check("above the first section", True, page.evaluate(
         "(m => [...m.children].findIndex(e => e.matches('.agent-text')) < [...m.children].findIndex(e => e.matches('.src-hdr, .fcard')))"
         "(document.querySelector('.main'))"))
-    page.keyboard.press("N")
+    page.keyboard.press(".")
     check("N hides it with the other agent notes", False, page.locator(".agent-text").is_visible())
     page.close()
 
@@ -1005,6 +1032,7 @@ def gap(w: World) -> None:
     before = shape()
     page.keyboard.press("j")
     page.keyboard.press("]")   # 20 lines below the first hunk: the whole gap and beyond
+    page.wait_for_function("TEXTS")   # unpacked for the first gap opened
     check("a fully opened gap leaves the gaps above and below, and the lower hunk's header a 2px hairline",
           (3, True, (2, 2)), (before[0], before[1] > 2, shape()))
     page.close()
@@ -1456,7 +1484,7 @@ def two_tabs(w: World) -> None:
 
     # a comment restored with u after its deletion landed keeps its number through a merge
     jump(a, "c1")
-    a.keyboard.press("D")
+    a.keyboard.press("Backspace")
     check("the deletion lands", True, wait_for(lambda: (1, "from A") not in on_disk()))
     race["pending"] = {"text": "meanwhile"}
     a.keyboard.press("u")
@@ -1567,7 +1595,7 @@ def two_tabs(w: World) -> None:
     a.keyboard.press("End")
     a.keyboard.type(" (still typing)")
     jump(b, f"c{cid}")
-    b.keyboard.press("D")
+    b.keyboard.press("Backspace")
     check("the deletion reaches A while A edits that comment", True, wait_for(lambda: f"C{cid} was deleted in another tab" in a.locator("#toast").inner_text()))
     editor = a.locator(".cbox[data-editing]")
     check("the editor is still open, as a new comment, with the text", (1, None, True),
@@ -1714,7 +1742,8 @@ def images(w: World) -> None:
 
     check("an added image shows its new version, at its own size", ([120, 80], 0), (natural("added.png", "new"), card("added.png").locator(".imgside.old").count()))
     checker = pixels(browser, card("added.png").locator(".imgside.new img").screenshot(), [(4, 4), (12, 4)])
-    check("its transparent pixels show a checkerboard", (True, True), (near(checker[0], (36, 38, 45)), near(checker[1], (48, 51, 59))))
+    check("its transparent pixels show a checkerboard, neither of its squares the image's own colour there", (False, [False, False]),
+          (near(checker[0], checker[1]), [near(square, (2 * x, 12, 200)) for square, x in zip(checker, (4, 12))]))
     check("a deleted image shows its old version", ([30, 20], 0), (natural("gone.png", "old"), card("gone.png").locator(".imgside.new").count()))
     check("a modified image names dimensions its versions share once", "240×160", dims("shot.png"))
     check("and both where they differ, old first", "900×60 → 960×60", dims("wide.png"))
@@ -1736,7 +1765,7 @@ def images(w: World) -> None:
         return sorted(seen - {None})
 
     def focus(path: str) -> None:
-        page.keyboard.press("g"); page.keyboard.press("g")
+        page.keyboard.press("g")
         for _ in range(12):
             page.keyboard.press("J")
             if focused(page) == path:
@@ -1745,10 +1774,10 @@ def images(w: World) -> None:
     check("the fixture has a card without hunks of every kind", ["added.png", "data.bin", "gone.png", "new-name.txt", "run.sh", "shot.png", "still.png", "tall.png", "wide.png"],
           sorted(paths(page, ".main .fcard:not(:has(tbody.hunk))")))   # every card is rendered, above
     every = sorted(paths(page, ".main .fcard"))
-    page.keyboard.press("g"); page.keyboard.press("g")
+    page.keyboard.press("g")
     check("J lands on every card, each one without hunks included", every, walk("J"))
     check("and K on every one back", every, walk("K"))
-    page.keyboard.press("g"); page.keyboard.press("g")
+    page.keyboard.press("g")
     check("so does j, a card without hunks being one stop", every, walk("j"))
     focus("shot.png")
     check("the focus outlines a card without hunks as a whole", 1, card("shot.png").locator(".fbody.focus").count())
@@ -1776,7 +1805,7 @@ def images(w: World) -> None:
         page.keyboard.press("]")
     check("and halfway, half of each: (red + blue) / 2", True, near(at(inside)[0], (130, 55, 100)))
     page.keyboard.press("4")                  # → difference, by its own key
-    check("4 picks the difference view, and its button says so", "difference", card("shot.png").locator(".chip.on").get_attribute("data-view"))
+    check("4 picks the difference view, and its button says so", "difference", card("shot.png").locator(".pill.on").get_attribute("data-view"))
     changed_px, unchanged_px = at(inside, outside)
     check("difference: the changed square is |red − blue| per channel, the rest black", (True, True),
           (near(changed_px, (180, 30, 120)), near(unchanged_px, (0, 0, 0))))
@@ -1854,13 +1883,13 @@ def images(w: World) -> None:
         return held
 
     focus("wide.png")
-    page.keyboard.press("n")
+    page.keyboard.press("c")
     page.keyboard.type("the strip is new")
     page.keyboard.press("Control+Enter")
     first = (saved(lambda cs: len(cs) == 1) or [{}])[0]
     check("n on an image card comments on the whole file, above the image", ("file", -1, 1),
           (first.get("side"), first.get("hi"), card("wide.png").locator(".fbody > .cbox.file + .imgblock").count()))
-    exported = yanked(page, "C")
+    exported = yanked(page, "y")
     check("the export describes each version where a line comment quotes lines", True,
           "**C1** · whole file" in exported and "  old PNG 900×60" in exported and "  new PNG 960×60" in exported)
     page.keyboard.press("e")                  # saving left the focus on C1
@@ -1927,6 +1956,7 @@ def a_review_page(w: World) -> None:
     check("the hunk header is git's, function context included", "@@ −17 +17  line 16", header(0))
     page.keyboard.press("j")          # focus hunk 0
     page.keyboard.press("[")          # 20 above, but only 16 exist
+    page.wait_for_function("TEXTS")   # unpacked for the first gap opened
     check("[ opens the whole leading gap when it is under 20 lines", 1, hunk_nos(0, "new")[0])
     check("leading gap row is gone", 2, len(gaps()))
     check("a widened hunk keeps the name git gave it", "@@ −17 +17  line 16", header(0))
@@ -1959,10 +1989,10 @@ def a_review_page(w: World) -> None:
     page.locator('tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="3"]').click()
     page.keyboard.type("comment on an expanded line")
     page.keyboard.press("Control+Enter")
-    md = yanked(page, "C")
+    md = yanked(page, "y")
     check("a comment on an expanded line exports with its line and text", True, "new line 3" in md and "  line 3" in md)
-    raw = yanked(page, "y")
-    check("y says it copied", "copied ✓", page.locator("#diff-btn").inner_text())
+    raw = yanked(page, "p")
+    check("p says it copied", 1, page.locator("#diff-btn.done").count())
     check("y copies a patch with git's file and hunk headers", ["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1,43 +1,44 @@ line 16"], raw.splitlines()[:4])
     check("a hunk widened on the page is counted as shown", True, "@@ -44,20 +45,20 @@ line 56" in raw)
     check("the untouched file is not part of the plain diff", False, "b.txt" in raw)
@@ -1973,9 +2003,9 @@ def a_review_page(w: World) -> None:
     check("Y puts the comment under its line", True, " line 3\n## C1 · reviewer · new L3\n#  comment on an expanded line\n line 4\n" in ann)
     check("and an untouched file with a note on it, the note under the note's last line", True,
           "diff --git a/b.txt b/b.txt\n# untouched" in ann and " other 6\n## A1 · agent · new L5–6\n#  read this, left it alone\n other 7\n" in ann)
-    page.keyboard.press("N")
+    page.keyboard.press(".")
     check("notes hidden with a stay out, and take the untouched file with them", False, "b.txt" in yanked(page, "Y"))
-    page.keyboard.press("N")
+    page.keyboard.press(".")
     # an added and a deleted file: without their mode lines git reads /dev/null as a path and the patch fails
     (repo / "c.txt").write_text("fresh\n")
     (repo / "b.txt").unlink()
@@ -1984,7 +2014,7 @@ def a_review_page(w: World) -> None:
     other = browser.new_page(permissions=["clipboard-read", "clipboard-write"])
     other.goto(f"file://{churn}")
     other.wait_for_selector("tbody.hunk")
-    churned = yanked(other, "y")
+    churned = yanked(other, "p")
     other.close()
     check("added and deleted files carry their mode lines", True,
           "new file mode 100644\n--- /dev/null\n+++ b/c.txt\n" in churned and "deleted file mode 100644\n--- a/b.txt\n+++ /dev/null\n" in churned)
@@ -2001,7 +2031,7 @@ def a_review_page(w: World) -> None:
     check("the untouched file is on the page as its own card", 1, page.locator('.fcard[data-key="0:b.txt"] .st.untouched').count())
     check("the untouched card opens at the noted lines plus 3", "L2", page.locator('.fcard[data-key="0:b.txt"] tr.hunkhdr').first.inner_text())
     check("the note anchors inside the untouched card", 1, page.locator('.fcard[data-key="0:b.txt"] .abox').count())
-    check("the untouched card does not count as a file", "0 / 1 viewed", page.locator(".top .progress").inner_text())
+    check("the untouched card does not count as a file", "0/1", page.locator(".top .progress").inner_text())
     check("the untouched card has no old side to comment on", 0, page.locator('.fcard[data-key="0:b.txt"] td.no[data-side="old"][data-no]').count())
     check("the untouched card has no viewed box", 0, page.locator('.fcard[data-key="0:b.txt"] .fhead input').count())
     page.locator('.fcard[data-key="0:b.txt"] tr.gap button', has_text="⇕").last.click()
@@ -2010,7 +2040,7 @@ def a_review_page(w: World) -> None:
     # a hunk taller than the screen: j lands on its top, pages through it, then moves on
     page.set_viewport_size({"width": 1280, "height": 500})
     page.keyboard.press("F")          # every gap open: a.txt is two tall hunks
-    page.keyboard.press("g"); page.keyboard.press("g")
+    page.keyboard.press("g")
     page.keyboard.press("j")
     top = lambda: page.locator('tbody.hunk[data-key="0:a.txt"][data-hi="0"]').evaluate(   # below the bar and the file's header
         'el => el.getBoundingClientRect().top - document.querySelector(".top").offsetHeight - el.closest(".fcard").querySelector(".fhead").offsetHeight')
@@ -2047,22 +2077,30 @@ def a_review_page(w: World) -> None:
     check("a narrow window starts unified and without the tree", (True, True),
           (page.locator(".main tr.add").count() > 0 and page.locator(".main tr.split").count() == 0, no_side()))
     bar_height = lambda: page.evaluate("document.querySelector('.top').offsetHeight")
-    check("the bar folds to one row", (True, True), (bar_height() < 60, page.locator("#split-btn").is_hidden()))
+    check("the bar is one row at 700, every control in it", (True, True, 0),
+          (bar_height() < 60, page.evaluate("document.querySelector('.top').scrollWidth <= innerWidth"), page.locator("#more-btn:visible").count()))
+    page.set_viewport_size({"width": 420, "height": 700})
+    page.wait_for_timeout(200)
+    in_bar = lambda: page.evaluate("!document.querySelector('.folded #split-btn') || document.querySelector('.top').classList.contains('more')")
+    check("narrower still, controls fold behind ⋯ and it stays one row", (True, False), (bar_height() < 60, in_bar()))
+    page.keyboard.press("s")
+    check("where they still answer their keys", True, page.locator(".main tr.split").count() > 0)
+    page.keyboard.press("s")
     check("one control at a time: copy comments, folded last, stays in the bar", True, page.locator("#copy-btn").is_visible())
     check("the title still ends in an ellipsis when cut", True,
           page.evaluate("(b => b.scrollWidth <= b.clientWidth || getComputedStyle(b).textOverflow === 'ellipsis')(document.querySelector('.top h1 .root-copy'))"))
     page.locator("#more-btn").click()
     page.wait_for_timeout(100)
-    check("⋯ opens the folded controls onto more rows", (True, True), (bar_height() > 60, page.locator("#split-btn").is_visible()))
+    check("⋯ opens the folded controls onto more rows", (True, True), (bar_height() > 60, in_bar()))
     check("and the sticky offset follows its height", f"{bar_height()}px",
           page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--topbar-h').trim()"))
     page.locator("#more-btn").click()
-    if page.locator(".filterbox.folded").count():
-        page.keyboard.press("/")
-        check("/ opens ⋯ when the filter is folded, and focuses it", (True, "filter"),
-              (page.locator("#filter").is_visible(), page.evaluate("document.activeElement.id")))
-        page.keyboard.press("Escape")
-        page.locator("#more-btn").click()
+    page.keyboard.press("/")
+    check("/ opens ⋯ when the filter is folded, and focuses it", (True, "filter"),
+          (in_bar(), page.evaluate("document.activeElement.id")))
+    page.keyboard.press("Escape")
+    page.locator("#more-btn").click()
+    page.set_viewport_size({"width": 700, "height": 700})
     page.keyboard.press("b")
     page.wait_for_timeout(100)
     check("b slides the tree over the diff", ("fixed", False), (page.evaluate("getComputedStyle(document.querySelector('.side')).position"), no_side()))

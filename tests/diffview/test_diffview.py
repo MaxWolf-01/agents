@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import threading
 from pathlib import Path
@@ -39,6 +40,17 @@ def test_pages_rendered_anew_stay_within_the_bytes_allowed_them(diffview: Module
     monkeypatch.setattr(diffview, "ANEW_BYTES", size // 2)
     assert b"page 3" in diffview.on_current_template(fourth), "a page over the bound alone is answered"
     assert not diffview.RENDERED_ANEW, "and not held"
+
+
+# --- the page's colours
+
+
+def test_every_colour_of_the_page_is_a_token_or_a_role(diffview: ModuleType) -> None:
+    text = diffview.TEMPLATE.read_text()
+    colour = re.compile(r"#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(?:rgba?|hsla?|oklch|oklab|light-dark)\(", re.I)
+    roles = re.search(r":root \{\n(?:  --[a-z]+: light-dark\(#\w+, #\w+\);\n)+(?:  --(?:add|del): var\(--\w+\);\n)+\}", text)
+    assert set(re.findall(r"--(\w+):", roles[0])) == {"faint", "add", "del", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "magenta"}
+    assert colour.findall(text.replace(roles[0], "")) == []
 
 
 # --- what wakes a watcher

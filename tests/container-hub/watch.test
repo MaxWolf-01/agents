@@ -488,8 +488,9 @@ try:
     reader = own_skills / "session-page/session_page.py"
     w.hub.CODE = (code / "container-hub", code / "diffview", adapter, reader)
     w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
-    w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE = w.hub.PAGE_CODE = (
+    w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE = (
         code / "container-hub.html", code / "container-hub-streams.js", code / "diffview.html")
+    w.hub.PAGE_CODE = (w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE, *w.hub.PAGE_CODE[3:])
     w.hub.PAGES_TOLD = tuple(map(w.hub.stamp, w.hub.PAGE_CODE))
     watched = Watched(w)
     w.hub.listeners.clear()  # code changing is heard with no tab listening
