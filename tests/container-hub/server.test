@@ -5,7 +5,7 @@
 # ///
 """Drive mx/bin/container-hub where it reaches past its module's decisions: the tmux panes it types into, goes to and
 closes, the hand-off it types there, a page on another origin it asks whether it may frame, and what only its
-server does. Run it directly; no framework. What the hub decides from files on disk is decisions.test's.
+server does. Run it directly; no framework. What the hub decides from files on disk is the Python tests' beside it.
 
 One world (fakes.World) holds it all: a scratch HOME with the repos alpha and gamma, each holding an agent repo whose
 tickets were committed by sessions (a `Session:` trailer), and a few pages already open in their sessions' units. The

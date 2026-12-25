@@ -1,45 +1,23 @@
-#!/usr/bin/env -S uv run --script --quiet
-# /// script
-# requires-python = ">=3.12"
-# dependencies = ["hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]  # and the hub's own, whose module this loads
-# ///
-"""Check the properties of work containers the hub's module decides, and that a hub unit's view is a function of what
-is on disk and the time. Run it directly; no framework.
+"""The properties of work containers the hub's module decides, and that a hub unit's view is a function of what is on
+disk and the time.
 
-The properties are checked against the container hub's module, loaded in this process with HOME in a scratch
-directory, as decisions.test loads it; no example starts a hub. What only container-hub open and diffview show, a plain
-tab with no hub and a diffview page served by one, is work-containers-tools.test's. Links and keys inside a page are
-reviewed in a browser; view.test drives them in headless Chromium. Which container a page went to is read from the
-hub's answer: the key is the hub's to choose. A container here is a unit of the hub: one orchestrator session's pages.
+No example starts a hub. What only container-hub open and diffview show, a plain tab with no hub and a diffview page
+served by one, is work-containers-tools.test's. Links and keys inside a page are reviewed in a browser; view.test drives
+them in headless Chromium. Which container a page went to is read from the hub's answer: the key is the hub's to choose.
+A container here is a unit of the hub: one orchestrator session's pages.
 
 Hypothesis draws whole worlds: one or two repos, each with an agent repo of ticket trees, every ticket
 committed by one of a few sessions (a `Session:` trailer), pages under the tickets' show, prototype and
 diffview paths, and loose pages under no ticket. Then what the sessions do: open those pages, several times,
 by different sessions and by different spellings of the same file, and close them.
-
-Which container a page lands in is read off the tracker. The hub asks the mx plugin's `tracker data` for it, which
-the worlds here have answered by a stand-in that reads their ticket files: the plugin's own takes a quarter of a second
-a world, and decisions.test reads by it.
-
-Examples:
-
-    tests/container-hub/work-containers.test
-    tests/container-hub/work-containers.test restart    # only the properties whose statement holds one of these strings
 """
 
-import atexit
-import contextlib
-import io
 import itertools
 import json
 import os
 import random
 import re
 import shutil
-import signal
-import subprocess
-import sys
-import tempfile
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,25 +25,9 @@ from pathlib import Path
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-# This process stands in for every session the worlds register (`running`): run inside a dispatched worker, it sheds
-# the worker's DISPATCH_WORKLOG, or the hub would take each for a worker's and make it no unit. Before anything makes a
-# scratch directory, which the exec would leave behind.
-if __name__ == "__main__" and "DISPATCH_WORKLOG" in os.environ:
-    os.execve(sys.argv[0], sys.argv, {k: v for k, v in os.environ.items() if k != "DISPATCH_WORKLOG"})
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import fakes  # noqa: E402  (the hub's module in this process, its clock, and the environment it runs in)
-from check import checked, finish, prop, run_properties  # noqa: E402
-
-SCRATCH = Path(tempfile.mkdtemp(prefix="work-containers-test."))
-HOME = SCRATCH / "home"
-"""The HOME of the hub's module in this process, which the worlds are placed in."""
-PORT = 18377
-"""The port the hub's module takes for its own in this process, so that one of its addresses names a page it serves.
-Nothing listens on it."""
-ORIGINS = (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}")
-"""The hub's own origins, as a request on that port knows them: the hub tab's first."""
+import fakes
+from check import checked
+from fakes import InProcess
 
 # --------------------------------------------------------------------------
 # the world: repos, ticket trees, sessions and pages, on disk
@@ -85,7 +47,7 @@ SPELLINGS = ["path", "file-url", "dotted", "symlink", "served"]
 """How an opener names a page: its path, a file:// URL, a path through `/./`, a path through a symlinked
 directory, or the address the hub serves it at (a link followed inside a page)."""
 
-WORLDS = itertools.count()
+WORLDS, STATES = itertools.count(), itertools.count()
 
 
 @dataclass(frozen=True)
@@ -128,6 +90,9 @@ class Placed:
 
     world: World
     root: Path
+    home: Path
+    origin: str
+    """The hub's own."""
     sessions: list[str]
     linked: tuple[list[Path], str | None] = ([], None)
     """The pages, and the session whose page, the last session page rendered links."""
@@ -136,67 +101,36 @@ class Placed:
         return self.root / self.world.pages[i]
 
 
-def git(cwd: Path, *args: str, env: dict | None = None) -> None:
-    subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", *args],
-                   cwd=cwd, env=env or fakes.scrubbed(SCRATCH), check=True, capture_output=True)
-
-
-def place(world: World, home: Path) -> Placed:
+def place(world: World, w: InProcess) -> Placed:
     n = next(WORLDS)
-    root = home / f"world-{n}"
+    root = w.home / f"world-{n}"
     sessions = [f"{n:08x}-0000-4000-8000-{s:012x}" for s in range(world.sessions)]
     for repo in sorted({t.repo for t in world.tickets}):
         code = root / "repos" / repo
         (code / "agent" / "tickets").mkdir(parents=True)
-        git(code, "init", "-q")
+        w.init(code)
         (code / ".git" / "info" / "exclude").write_text("agent/\n")
         (code / "README.md").write_text(f"{repo}\n")
-        git(code, "add", "README.md")
-        git(code, "commit", "-q", "-m", "init")
+        w.commit(code, "init", "README.md")
         agent = code / "agent"
-        git(agent, "init", "-q")
-        for i, t in enumerate(x for x in world.tickets if x.repo == repo):
+        w.init(agent)
+        for t in (x for x in world.tickets if x.repo == repo):
             (agent / "tickets" / f"{t.slug}.md").write_text(fakes.ticket_text(
                 t.slug, "claimed" if t.parent else "open", t.parent, title=t.slug.replace("-", " ").capitalize(),
                 brief=f"The {t.slug} ticket of {repo}."))
-            stamp = f"2026-10-01T10:{i:02d}:00+00:00"
-            env = {**fakes.scrubbed(SCRATCH), "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp}
-            git(agent, "add", f"tickets/{t.slug}.md", env=env)
-            git(agent, "commit", "-q", "-m", f"file {t.slug}\n\nSession: {sessions[t.session]}", env=env)
+            w.commit(agent, f"file {t.slug}\n\nSession: {sessions[t.session]}", f"tickets/{t.slug}.md")
     for rel in world.pages:
         page = root / rel
         page.parent.mkdir(parents=True, exist_ok=True)
         page.write_text(f"<!doctype html><title>{rel}</title><p>{rel}</p>\n" if page.suffix == ".html"
                         else f'<svg xmlns="http://www.w3.org/2000/svg"><title>{rel}</title></svg>\n')
     (root / "link").symlink_to(root, target_is_directory=True)
-    return Placed(world, root, sessions)
+    return Placed(world, root, w.home, w.origins[0], sessions)
 
 
 # --------------------------------------------------------------------------
-# the hub: its module in this process, and the environment everything under test runs in
+# the hub: its module in this process
 # --------------------------------------------------------------------------
-
-
-TRACKER = r"""#!/bin/sh
-# `tracker data` as the hub reads it, for the worlds here: the tickets of the repo it runs in, by their frontmatter
-[ "$*" = data ] && [ -d agent/tickets ] || { echo "tracker: refused: no tracker here" >&2; exit 1; }
-root=$(cd agent/tickets && pwd -P)
-set -- agent/tickets/*.md
-[ -e "$1" ] || set --
-LC_ALL=C exec awk -v root="$root" '
-    function str(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return "\"" s "\"" }
-    function whole() { if (file != "" && (status == "" || !titled)) { print file ": no status or no title" > "/dev/stderr"; bad = 1 } }
-    FNR == 1 { whole(); file = FILENAME; fence = 0; status = ""; parent = "null"; titled = 0; slug = FILENAME; sub(/.*\//, "", slug); sub(/\.md$/, "", slug) }
-    /^---$/ { fence++; next }
-    fence == 1 && /^status: / { status = substr($0, 9) }
-    fence == 1 && /^parent: / { parent = str(substr($0, 9)) }
-    fence >= 2 && !titled && /^# / {
-        titled = 1
-        out = out (out ? ", " : "") "{\"slug\": " str(slug) ", \"status\": " str(status) ", \"parent\": " parent ", \"title\": " str(substr($0, 3)) ", \"diff\": []}"
-    }
-    END { whole(); if (bad) exit 1; print "{\"root\": " str(root) ", \"tickets\": [" out "]}" }
-' "$@" </dev/null
-"""
 
 
 class Hub:
@@ -204,17 +138,16 @@ class Hub:
     decides, with no server. What a restart keeps is what is on disk, so a hub loaded anew on the same state is
     the hub restarted."""
 
-    def __init__(self, state: Path, clock: fakes.Clock):
-        self.module, self.state, self.clock = fakes.load(clock, state), state, clock
-        self.module.URL = ORIGINS[0]
-        self.module.TRACKER = SCRATCH / "bin" / "tracker"
+    def __init__(self, w: InProcess, state: Path):
+        self.w, self.state, self.clock = w, state, w.clock
+        self.module = w.loaded(state)
 
     def restarted(self) -> "Hub":
-        return Hub(self.state, self.clock)
+        return Hub(self.w, self.state)
 
     def open(self, target: str, session: str) -> tuple[str, str]:
         """The unit the page went to, and its member id there."""
-        status, answer = self.module.open_page({"target": target, "session": session}, ORIGINS, from_page=False)
+        status, answer = self.module.open_page({"target": target, "session": session}, self.w.origins, from_page=False)
         assert status == 200 and "unit" in answer, f"opening {target} as {session} answered {status}: {answer}"
         return answer["unit"], answer["id"]
 
@@ -236,12 +169,14 @@ class Hub:
                       for u in self.view()["units"] if u["unit"] in sessions)
 
 
-def fresh_hub() -> Hub:
+def fresh_hub(w: InProcess) -> Hub:
     """A hub on a state directory of its own, its clock at a fixed time: a read of every unit reads one world's."""
-    return Hub(Path(tempfile.mkdtemp(prefix="state.", dir=SCRATCH)), fakes.Clock(1_790_000_000.0))
+    (state := w.scratch / f"state-{next(STATES)}").mkdir()
+    w.clock.now = 1_790_000_000.0
+    return Hub(w, state)
 
 
-def spell(placed: Placed, i: int, how: str, member_url: str | None) -> str:
+def spell(placed: Placed, i: int, how: str, member_url: str | None = None) -> str:
     page = placed.page(i)
     if how == "file-url":
         return "file://" + urllib.parse.quote(str(page))
@@ -250,7 +185,7 @@ def spell(placed: Placed, i: int, how: str, member_url: str | None) -> str:
     if how == "symlink":
         return str(placed.root / "link" / page.relative_to(placed.root))
     if how == "served" and member_url:
-        return urllib.parse.urljoin(f"http://127.0.0.1:{PORT}", member_url)
+        return urllib.parse.urljoin(placed.origin, member_url)
     return str(page)
 
 
@@ -267,7 +202,7 @@ def running(placed: Placed, rng: random.Random) -> list[Path]:
     the others idle since a turn of their own, so the rail numbers them, and in an order the opens do not give. The
     files, which the caller deletes once the world is done with, so the next world's sessions are numbered among
     themselves."""
-    registry = [HOME / ".claude" / "sessions" / f"{s}.json" for s in placed.sessions]
+    registry = [placed.home / ".claude" / "sessions" / f"{s}.json" for s in placed.sessions]
     registry[0].parent.mkdir(parents=True, exist_ok=True)
     for path, s, at in zip(registry, placed.sessions, rng.sample(range(10**6), len(placed.sessions))):
         path.write_text(json.dumps({"pid": os.getpid(), "procStart": fakes.SELF_STARTED, "sessionId": s,
@@ -283,8 +218,7 @@ STEP = st.tuples(st.sampled_from(["open", "open", "open", "close"]), st.integers
                  st.sampled_from(SPELLINGS), st.integers(0, 2))
 
 
-@prop("Opening a page never produces a second copy of a page the container already holds.")
-def no_second_copy():
+def test_opening_a_page_never_adds_a_second_copy_of_one_the_container_holds(w: InProcess) -> None:
     """Whatever spelling the opener uses and whichever session opens it, a container holds one member per page
     opened into it: the first open adds one, every later one leaves the count as it was. A closed page is
     still held, so opening it again adds nothing either."""
@@ -292,8 +226,8 @@ def no_second_copy():
     @checked(12)
     @given(worlds(), st.lists(STEP, min_size=1, max_size=12))
     def holds(world, steps):
-        hub = fresh_hub()
-        placed = place(world, HOME)
+        hub = fresh_hub(w)
+        placed = place(world, w)
         into: dict[str, set[int]] = {}
         last: dict[int, tuple[str, str]] = {}
         done = []
@@ -325,8 +259,7 @@ def no_second_copy():
 # P2: survives a restart
 # --------------------------------------------------------------------------
 
-@prop("A container's pages, and which of them are closed, survive a hub restart.")
-def survives_restart():
+def test_a_containers_pages_and_which_are_closed_survive_a_hub_restart(w: InProcess) -> None:
     """The hub is loaded anew on its state once the container has answered with every page opened and closed: what a
     restart keeps is what the hub wrote before it answered. Loaded anew, each container answers the same members and
     the same closed members."""
@@ -334,11 +267,11 @@ def survives_restart():
     @checked(8)
     @given(worlds(), st.lists(st.integers(0, 2), min_size=1, max_size=8), st.lists(st.integers(0, 7), max_size=8))
     def survives(world, openers, closes):
-        hub = fresh_hub()
-        placed = place(world, HOME)
+        hub = fresh_hub(w)
+        placed = place(world, w)
         ids: dict[int, tuple[str, str]] = {}
         for i in range(len(world.pages)):
-            ids[i] = hub.open(spell(placed, i, "path", None), placed.sessions[openers[i % len(openers)] % world.sessions])
+            ids[i] = hub.open(spell(placed, i, "path"), placed.sessions[openers[i % len(openers)] % world.sessions])
         closed = set()
         for i in closes:
             key, mid = ids[i % len(world.pages)]
@@ -368,8 +301,7 @@ def snapshot(view: dict) -> frozenset:
 # --------------------------------------------------------------------------
 
 
-@prop("The container is derived from files on disk: the hub's own state can go.")
-def derived_from_disk():
+def test_the_container_is_derived_from_files_on_disk_so_the_hubs_own_state_can_go(w: InProcess) -> None:
     """Each page is opened by one or two of the world's sessions. The hub's state directory is deleted, and the hub
     loaded anew; opening the same pages by the same sessions, in another order, answers the same unit for each, and
     the rail derives the same of each unit: its title, its tree and repo, its session's state and its number."""
@@ -382,8 +314,8 @@ def derived_from_disk():
                    ("repos/alpha/agent/show/map-columns/index.html", "repos/alpha/agent/show/csv-import/index.html"), 2),
              [1], random.Random(1))
     def derived(world, openers, rng):
-        hub = fresh_hub()
-        placed = place(world, HOME)
+        hub = fresh_hub(w)
+        placed = place(world, w)
         registry = running(placed, rng)
         try:
             opens = []
@@ -422,6 +354,8 @@ CHANGES = ["status", "retire", "commit", "board", "turn", "end", "heading", "ren
            "launch", "cwd", "page", "diffview", "watch", "worktree", "statusline", "open", "close", "visit", "dismiss"]
 """What `change` does under a running hub, each touching one input of a unit's view (the hub's `unit_inputs`), so
 that a change the hub misses shows."""
+
+
 def lived(placed: Placed, rng: random.Random) -> None:
     """What the world's sessions leave besides their commits, each for some of them, and a worktree a watch record
     may name."""
@@ -433,16 +367,16 @@ def lived(placed: Placed, rng: random.Random) -> None:
             kept, first, *_ = session_dirs(placed, s)  # tied to the agent repo it commits into, as mx ties it
             (kept / "agent-repo").write_text(f"{first.parents[1]}\n")
         if rng.random() < 0.5:
-            titled(s, rng)
+            titled(placed.home, s, rng)
         if rng.random() < 0.5:
-            statusline(s, rng)
+            statusline(placed.home, s, rng)
     (placed.root / "worktree").mkdir()
 
 
 def session_dirs(placed: Placed, session: str) -> list[Path]:
     """A session's page directory under its account, where the mx plugin keeps it and the hub looks first, and in each
     of the world's repos, where an older mx kept it, all written alike: its unit's tracker is one of the repos."""
-    return [HOME / ".claude" / "session-pages" / session,
+    return [placed.home / ".claude" / "session-pages" / session,
             *(placed.root / "repos" / repo / "agent" / "sessions" / session for repo in sorted({t.repo for t in placed.world.tickets}))]
 
 
@@ -452,21 +386,21 @@ def heading(session_dir: Path, rng: random.Random) -> None:
                                            f"# Session {rng.randrange(10**6)}\n")
 
 
-def transcribed(session: str, line: dict) -> None:
-    path = HOME / ".claude" / "projects" / "-world" / f"{session}.jsonl"
+def transcribed(home: Path, session: str, line: dict) -> None:
+    path = home / ".claude" / "projects" / "-world" / f"{session}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
         f.write(json.dumps({**line, "sessionId": session}) + "\n")
 
 
-def titled(session: str, rng: random.Random) -> None:
+def titled(home: Path, session: str, rng: random.Random) -> None:
     kind = rng.choice(["ai", "custom"])
-    transcribed(session, {"type": f"{kind}-title", f"{kind}Title": f"title {rng.randrange(10**6)}"})
+    transcribed(home, session, {"type": f"{kind}-title", f"{kind}Title": f"title {rng.randrange(10**6)}"})
 
 
-def statusline(session: str, rng: random.Random) -> None:
+def statusline(home: Path, session: str, rng: random.Random) -> None:
     used = rng.randrange(100)
-    fakes.kept_status(HOME, session, HOME / ".claude", 1_790_000_000 + rng.randrange(10**6), (used, used * 2000),
+    fakes.kept_status(home, session, home / ".claude", 1_790_000_000 + rng.randrange(10**6), (used, used * 2000),
                       [fakes.week_limit(used, 1_790_100_000)])
 
 
@@ -483,13 +417,13 @@ def change(hub: Hub, placed: Placed, registry: list[Path], what: str, rng: rando
         path.write_text(re.sub(r"^status: .*$", f"status: {rng.choice(['open', 'claimed', 'review', 'done'])}", path.read_text(),
                                count=1, flags=re.M))
     elif what == "retire" and tickets:
-        rng.choice(tickets).unlink()
+        rng.choice([path for path in tickets if not any(  # one with a child left would have the tracker refused
+            f"parent: {path.stem}\n" in other.read_text() for other in path.parent.glob("*.md"))]).unlink()
     elif what == "commit" and tickets:
         path = rng.choice(tickets)
         agent, note = path.parents[1], f"show/{path.stem}/note-{rng.randrange(10**6)}.md"
         fakes.page(agent / note, "a note\n")
-        git(agent, "add", note)
-        git(agent, "commit", "-q", "-m", f"note on {path.stem}\n\nSession: {session}")
+        hub.w.commit(agent, f"note on {path.stem}\n\nSession: {session}", note)
     elif what == "board":
         board = rng.choice(agents) / "board.html"
         if board.exists():
@@ -530,13 +464,13 @@ def change(hub: Hub, placed: Placed, registry: list[Path], what: str, rng: rando
         for d in session_dirs(placed, session):
             fakes.page(d / "turns" / f"{rng.randrange(1, 4):02d}.md", record)
     elif what == "title":
-        titled(session, rng)
+        titled(placed.home, session, rng)
     elif what == "launch":
-        transcribed(session, {"type": "assistant", "timestamp": "2026-10-01T10:00:00Z", "message": {"content": [
+        transcribed(placed.home, session, {"type": "assistant", "timestamp": "2026-10-01T10:00:00Z", "message": {"content": [
             {"type": "tool_use", "id": f"toolu_{rng.randrange(10**6)}", "name": "Bash",
              "input": {"command": rng.choice(["make test", "diffview --watch"]), "description": "a run", "run_in_background": True}}]}})
     elif what == "cwd":
-        transcribed(session, {"type": "user", "cwd": str(rng.choice([worktree, placed.root])), "message": {"content": "go on"}})
+        transcribed(placed.home, session, {"type": "user", "cwd": str(rng.choice([worktree, placed.root])), "message": {"content": "go on"}})
     elif what == "page" and pages:
         rng.choice(pages).unlink()
     elif what == "diffview" and html:
@@ -550,7 +484,7 @@ def change(hub: Hub, placed: Placed, registry: list[Path], what: str, rng: rando
         else:
             worktree.mkdir()
     elif what == "statusline":
-        statusline(session, rng)
+        statusline(placed.home, session, rng)
     elif what == "open" and pages:
         hub.open(str(rng.choice(pages)), session)
     elif what in ("close", "visit", "dismiss") and (units := hub.view()["units"]):
@@ -561,8 +495,7 @@ def change(hub: Hub, placed: Placed, registry: list[Path], what: str, rng: rando
             hub.close(unit["unit"], rng.choice(unit["members"])["id"])
 
 
-@prop("A hub unit's view and the rail are a function of what is on disk and the time.")
-def view_of_disk():
+def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_time(w: InProcess) -> None:
     """The world's sessions run, and open and close its pages, at times a fixed clock gives, and leave session pages,
     transcripts and statusline files behind them. Read again with nothing changed, the hub builds no unit again. Then
     every kind of change in CHANGES happens, one at a time in some order, and the clock moves on. After each, the hub
@@ -589,8 +522,8 @@ def view_of_disk():
               "title", "statusline", "cwd", "dismiss", "turn", "status", "open", "heading", "visit", "page", "board"],
              ["watch", "status"], random.Random(55))
     def same(world, steps, every, again, rng):
-        hub = fresh_hub()  # whose view is this world's alone
-        placed = place(world, HOME)
+        hub = fresh_hub(w)  # whose view is this world's alone
+        placed = place(world, w)
         registry = running(placed, rng)
         lived(placed, rng)
         try:
@@ -601,7 +534,7 @@ def view_of_disk():
                 if op == "close" and i in last:
                     hub.close(*last[i])
                 elif op == "open":
-                    last[i] = hub.open(spell(placed, i, how if how != "served" else "path", None), session)
+                    last[i] = hub.open(spell(placed, i, how if how != "served" else "path"), session)
             hub.view()  # which writes the units' trees into their state files, a change the next read reads
             first = hub.view()
             with Builds(hub) as built:
@@ -668,31 +601,3 @@ class Builds(list):
 
     def __exit__(self, *_) -> None:
         self.module.unit_view = self.unit_view
-
-
-# --------------------------------------------------------------------------
-
-
-def main(only: list[str]) -> None:
-    # the hub's module runs in this process, so what it runs (git, tracker, curl) gets the scratch HOME's environment
-    HOME.mkdir()
-    tracker = SCRATCH / "bin" / "tracker"
-    tracker.parent.mkdir()
-    tracker.write_text(TRACKER)
-    tracker.chmod(0o755)
-    moved = fakes.scrubbed(HOME)
-    os.environ.clear()
-    os.environ.update(moved)
-
-    def run(check) -> None:
-        with contextlib.redirect_stderr(io.StringIO()):  # what the hub prints on the way, as its log would hold it
-            check()
-
-    run_properties(run, only)
-    finish()
-
-
-if __name__ == "__main__":
-    atexit.register(shutil.rmtree, SCRATCH, ignore_errors=True)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    main(sys.argv[1:])

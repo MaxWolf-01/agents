@@ -1,0 +1,210 @@
+"""Which sessions the hub makes a unit of, lists in its search, and types a reload into."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from fakes import InProcess, page, served
+from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, TREE, WORKER, line, titled, transcript_of, values, written
+
+# --- every session running on the host is a unit from its start
+
+
+def test_a_session_started_in_a_terminal_is_a_unit_at_once(w: InProcess) -> None:
+    alpha = w.repo("alpha", TREE)
+    w.registered(ORCHESTRATOR, cwd=alpha / "agent/show", kind="interactive")
+    w.registered(NOVICE, cwd=w.home)
+    unit = w.view(ORCHESTRATOR)
+    assert unit["number"] is not None and unit["session_page"]["url"] == f"/pages/{ORCHESTRATOR}"
+    assert values(unit, "tree", "state", "project") == ("map-columns", "idle", "alpha"), "under the tree of the repo it works in"
+    assert values(w.view(NOVICE), "tree", "project") == (None, "home"), "in no repo with a tracker, the directory it runs in"
+
+
+def test_a_dispatched_workers_session_is_no_unit_nor_is_one_nobody_types_into(w: InProcess) -> None:
+    w.worker(WORKER, cwd=w.home)
+    w.registered(SPIKER, cwd=w.home, kind="sdk-py")
+    assert w.rail() == []
+
+
+def test_an_ended_session_keeps_its_unit_only_where_its_page_was_rendered(w: InProcess) -> None:
+    for session in (ORCHESTRATOR, NOVICE):
+        w.registered(session, cwd=w.home)
+    rendered = page(w.home / ".claude/session-pages" / NOVICE / "index.html")
+    assert w.view(NOVICE)["session_page"]["url"] == served(rendered.resolve()), "it takes its stand-in's place"
+    for session in (ORCHESTRATOR, NOVICE):
+        w.ended(session)
+    assert (w.view(ORCHESTRATOR), w.view(NOVICE)["state"]) == (None, "ended")
+
+
+# --- which sessions the hub types /reload-plugins into
+
+
+class Reloads:
+    """An interactive session, idle, under an account with no mx installed yet."""
+
+    def __init__(self, w: InProcess):
+        self.w, self.plugins = w, w.home / ".claude/plugins"
+        w.registered(ORCHESTRATOR)
+
+    def installed(self, version: str) -> None:
+        page(self.plugins / "installed_plugins.json", json.dumps({"version": 2, "plugins": {"mx@MaxWolf-01": [{"scope": "user", "version": version}]}}))
+
+    def runs(self, version: str) -> None:
+        page(self.plugins / "data/mx-MaxWolf-01/sessions" / ORCHESTRATOR, version + "\n")
+
+    def due(self, session: str = ORCHESTRATOR) -> str | None:
+        return self.w.hub.reload_due(session, self.w.hub.registry()[session])
+
+
+@pytest.fixture
+def reloads(w: InProcess) -> Reloads:
+    return Reloads(w)
+
+
+def test_a_session_is_due_a_reload_while_it_runs_an_older_mx_than_is_installed(reloads: Reloads) -> None:
+    assert reloads.due() is None, "no mx is installed"
+    reloads.installed("1.0.55")
+    assert reloads.due() == "1.0.55", "a session that recorded no version is due"
+    reloads.runs("1.0.54")
+    assert reloads.due() == "1.0.55"
+    reloads.installed("1.0.100")
+    assert reloads.due() == "1.0.100", "versions compared as numbers"
+    reloads.runs("1.0.100")
+    assert reloads.due() is None
+
+
+def test_a_session_is_due_a_version_once(reloads: Reloads) -> None:
+    reloads.installed("1.0.55")
+    reloads.runs("1.0.54")
+    reloads.w.hub.RELOADED[ORCHESTRATOR] = "1.0.55"
+    assert reloads.due() is None
+    reloads.installed("1.0.56")
+    assert reloads.due() == "1.0.56"
+    reloads.w.hub.RELOADED[ORCHESTRATOR] = "1.0.56"
+    page(reloads.w.home / ".claude/sessions" / f"{ORCHESTRATOR[:8]}.json", "")  # as Claude Code's in-place rewrite leaves it
+    reloads.w.hub.reload_round()
+    reloads.w.registered(ORCHESTRATOR)
+    assert (reloads.w.hub.RELOADED.get(ORCHESTRATOR), reloads.due()) == ("1.0.56", None), "kept through a registry file read mid-write"
+
+
+@pytest.mark.parametrize(("registered", "due"), [
+    ({"status": "busy"}, None), ({"status": "waiting"}, None), ({"status": "shell"}, "1.0.55"), ({"kind": "sdk-cli"}, None),
+], ids=["busy", "waiting", "idle with a background shell", "no interactive session"])
+def test_only_an_idle_interactive_session_is_due_one(reloads: Reloads, registered: dict, due: str | None) -> None:
+    reloads.installed("1.0.55")
+    reloads.w.registered(ORCHESTRATOR, **registered)
+    assert reloads.due() == due
+
+
+def test_a_dispatched_worker_is_due_none(reloads: Reloads) -> None:
+    reloads.installed("1.0.55")
+    reloads.w.worker(WORKER)
+    assert reloads.due(WORKER) is None
+
+
+def test_the_hub_types_into_tmuxs_default_server_on_its_default_state_alone(w: InProcess) -> None:
+    default, other, named = (w.home / ".local/state/container-hub").resolve(), w.scratch / "preview-state", Path("/s")
+    assert [w.hub.tmux_server(state, socket) for state in (default, other) for socket in (None, named)] == [
+        None, named, other / "tmux.sock", named]
+
+
+# --- the search: what it lists of a host, read from its transcripts as Claude Code writes them
+
+
+class Search:
+    """alpha's sessions, each titled by Claude Code after its name here."""
+
+    NAMES = ["renamed", "worker", "released", "paged", "committed", "helferline", "fork source", "growing"]
+
+    def __init__(self, w: InProcess):
+        self.w, alpha = w, w.repo("alpha", [])
+        self.ids = {name: f"{n:08x}-0000-4000-8000-0000000000{n:02x}" for n, name in enumerate(self.NAMES, 0x51)}
+        self.transcripts = {}
+        for name, session in self.ids.items():
+            self.transcripts[name] = transcript_of(w, session, ".claude-helferline" if name == "helferline" else ".claude")
+            written(self.transcripts[name], self.first_line(session, alpha, "sdk-cli" if name == "worker" else "cli"),
+                    titled("ai", f"the {name} one", session))
+        renamed, paged = self.ids["renamed"], w.home / ".claude/session-pages" / self.ids["paged"]
+        written(self.transcripts["renamed"], titled("custom", "renamed by the user", renamed), titled("ai", "the AI's later title", renamed))
+        page(self.transcripts["released"].with_name(f"{self.ids['released']}.release.json"), json.dumps({"to": "elsewhere", "at": 1, "from": "here"}))
+        page(paged / "session.md", "---\ndate: 2026-10-23\n---\n\n# Its session page's heading\n")
+        self.page = page(paged / "index.html", "<!doctype html><h1>Its session page's heading</h1>")
+        page(alpha / "agent/sessions" / self.ids["committed"] / "session.md", "# Committed into the agent repo\n")
+        page(w.hub.STATE / "fork-sources.json", json.dumps({self.ids["fork source"]: "pc"}))
+        w.hub.SEARCH_READ = 60.0
+
+    @staticmethod
+    def first_line(session: str, cwd: Path, entry: str = "cli") -> str:
+        return line(type="user", sessionId=session, cwd=str(cwd), entrypoint=entry, message={"content": "go"})
+
+    def listed(self, hub=None) -> dict[str, str]:
+        return {session: title for session, title, *_ in (hub or self.w.hub).own_sessions()["sessions"]}
+
+    def restarted(self, reads_for: float):
+        hub = self.w.loaded(self.w.hub.STATE)
+        hub.SEARCH_READ = reads_for
+        return hub
+
+
+@pytest.fixture
+def search(w: InProcess) -> Search:
+    return Search(w)
+
+
+def test_the_search_lists_every_session_a_person_started_titled_as_its_unit_would_be(search: Search) -> None:
+    """Of every account; a dispatched worker's left out, a session released to another host, and the copy a fork started
+    from."""
+    index = search.w.hub.own_sessions()
+    claude, helferline = (str((search.w.home / account).resolve()) for account in (".claude", ".claude-helferline"))
+    assert {s[0]: (s[1], index["accounts"][s[2]]) for s in index["sessions"]} == {
+        search.ids["renamed"]: ("renamed by the user", claude), search.ids["paged"]: ("Its session page's heading", claude),
+        search.ids["committed"]: ("Committed into the agent repo", claude), search.ids["helferline"]: ("the helferline one", helferline),
+        search.ids["growing"]: ("the growing one", claude)}
+    assert index["unread"] == 0
+
+
+def test_a_read_of_the_index_that_runs_out_of_time_says_how_many_it_did_not_read(search: Search) -> None:
+    search.w.hub.SEARCH_READ = 0
+    assert values(search.w.hub.own_sessions(), "sessions", "unread") == ([], 6)
+
+
+def test_a_hub_started_anew_reads_only_what_was_written_since_it_kept_the_index(search: Search) -> None:
+    growing, transcript = search.ids["growing"], search.transcripts["growing"]
+    assert search.listed()[growing] == "the growing one"
+    again = titled("custom", "grown again", growing)
+    written(transcript, titled("custom", "grown since", growing), again[:30])
+    out_of_time = search.restarted(reads_for=0)
+    assert (len(search.listed(out_of_time)), out_of_time.own_sessions()["unread"], search.listed(out_of_time)[growing]) == (5, 1, "the growing one")
+    hub = search.restarted(reads_for=60)
+    assert search.listed(hub)[growing] == "grown since", "a line still being written not yet"
+    written(transcript, again[30:])
+    assert search.listed(hub)[growing] == "grown again"
+
+
+def test_a_read_of_the_index_while_another_runs_gets_the_last_listing(search: Search) -> None:
+    before, new = search.listed(), "99999999-0000-4000-8000-000000000099"
+    written(transcript_of(search.w, new), search.first_line(new, search.w.home))
+    with search.w.hub.index_lock:  # as two tabs, or a tab and a peer's relay, ask at once
+        assert search.listed() == before
+    assert search.listed().keys() == before.keys() | {new}
+
+
+def test_an_index_kept_in_another_shape_is_read_again_from_scratch(search: Search) -> None:
+    search.listed()
+    kept = json.loads(search.w.hub.index_file().read_text())
+    older = {**kept, "version": 0, "transcripts": {path: held[:3] for path, held in kept["transcripts"].items()}}
+    search.w.hub.index_file().write_text(json.dumps(older))
+    assert search.restarted(reads_for=0).own_sessions()["unread"] == 6
+
+
+def test_a_session_the_search_lists_is_shown_as_the_unit_it_would_be_and_kept_nowhere(search: Search) -> None:
+    hub, renamed = search.w.hub, search.ids["renamed"]
+    unit = hub.unit_read(renamed)
+    assert (*values(unit, "state", "title"), unit["session_page"]["url"]) == ("ended", "renamed by the user", f"/pages/{renamed}")
+    assert renamed in unit["resume"] and b"renamed by the user" in hub.stand_in_page(unit)
+    assert hub.unit_read(search.ids["paged"])["session_page"]["url"] == served(search.page.resolve())
+    assert [hub.unit_read(search.ids[name]) for name in ("worker", "released", "fork source")] == [None] * 3
+    assert (search.w.rail(), list((hub.STATE / "units").glob("*.json"))) == ([], [])
+    search.w.clicked(search.page, search.ids["paged"])
+    assert [u["unit"] for u in search.w.rail()] == [search.ids["paged"]], "a page opened in it makes it a unit"

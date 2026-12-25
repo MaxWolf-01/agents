@@ -42,7 +42,7 @@ def check() -> int:
     return checked(ROOT, os.environ.get("BASE", "master"))
 
 
-def mark(paths: tyro.conf.Positional[tuple[str, ...]] = ("mx/", "tools/", "docs/")) -> int:
+def mark(paths: tyro.conf.Positional[tuple[str, ...]] = ("mx/", "tests/", "tools/", "docs/")) -> int:
     """Run the fast and the full-path tests in paths, then mark each test that started a process, and take the mark off each that started none.
 
     A test this host skips, or that failed before it started one, keeps what it has and is named.

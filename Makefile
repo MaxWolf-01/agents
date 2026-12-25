@@ -126,7 +126,7 @@ BUN_TIMEOUT ?= 120000
 BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test --timeout $(BUN_TIMEOUT)
 
 # What the fast suite runs, by the runner of each: the whole of it, or what TESTS names.
-FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/)
+FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/ tests/)
 FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
 FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./tools)
 
@@ -161,7 +161,7 @@ test-affected: packages
 # environments `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py
 # and a directory holding coverage alone into them. TESTS on the command line names the test files to run instead, and
 # the report then holds no threshold, since a part of the suite runs a part of the code.
-coverage: COVERED = $(if $(NAMED),$(NAMED) --cov-fail-under=0,mx/)
+coverage: COVERED = $(if $(NAMED),$(NAMED) --cov-fail-under=0,mx/ tests/)
 coverage: packages
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_COVERAGE) python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \

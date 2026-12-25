@@ -89,7 +89,7 @@ BARE_NAMES: dict[str, str] = {
     "affected_tests.py": "agents tools",
     "changelog_section.py": "agents tools",
     **dict.fromkeys(
-        "container-hub decisions.test server.test view.test work-containers.test".split(), "hub"
+        "container-hub decisions.test server.test view.test work-containers.test test_units.py test_rail.py test_serving.py test_reports.py test_work_containers.py".split(), "hub"
     ),
     **dict.fromkeys(
         "github-mirror.test vault-sync.test whatsapp-chat.test worker.nix timers.nix "

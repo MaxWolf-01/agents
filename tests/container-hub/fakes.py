@@ -20,13 +20,18 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
+import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
-from check import BIN, bin_module  # tests/ is on sys.path in every test that imports this
+from check import BIN, bin_module, uv_homes  # tests/ is on sys.path in every test that imports this
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
@@ -96,22 +101,22 @@ def ticket(agent: Path, slug: str, status: str = "open", parent: str | None = No
     (agent / "tickets" / f"{slug}.md").write_text(ticket_text(slug, status, parent))
 
 
-@cache
-def uv_dirs() -> dict[str, str]:
-    """uv's own directories, which would otherwise move into a scratch HOME and fetch everything again."""
-    return {k: subprocess.run(["uv", *args], capture_output=True, text=True, check=True).stdout.strip()
-            for k, args in (("UV_CACHE_DIR", ("cache", "dir")), ("UV_PYTHON_INSTALL_DIR", ("python", "dir")))}
+uv_dirs = cache(uv_homes)
 
 
-def scrubbed(home: Path, **extra: str) -> dict[str, str]:
+def moved(home: Path, **extra: str) -> dict[str, str]:
     """This environment with HOME moved, no session or dispatched run of its own, no tmux server, and no git or XDG
     configuration of the user's: a global commit hook would stamp the fixture's commits with this run's session, and
     the hub takes a process whose environment names a DISPATCH_WORKLOG for a dispatched worker's. This checkout's
     commands come first on its PATH."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CLAUDE", "ANTIGRAVITY", "MX_", "GIT_", "XDG_", "CONTAINER_HUB", "TMUX", "JOB_", "DISPATCH_"))}
-    return {**env, **{k: v for k, v in uv_dirs().items() if v}, "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_NOSYSTEM": "1", "PATH": f"{BIN}:{env['PATH']}", **extra}
+    return {**env, "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PATH": f"{BIN}:{env['PATH']}", **extra}
+
+
+def scrubbed(home: Path, **extra: str) -> dict[str, str]:
+    """`moved`, for what starts the scripts under it, each by uv."""
+    return {**moved(home), **{k: v for k, v in uv_dirs().items() if v}, **extra}
 
 
 def own_bin(plugin: Path, *names: str) -> Path:
@@ -301,8 +306,8 @@ class World:
 
     The helpers write what Claude Code, the tracker and the statusline leave on disk, as the hub reads it."""
 
-    def __init__(self, port: int = 18377, tmux: bool = False):
-        self.scratch = Path(tempfile.mkdtemp(prefix="world.", dir=RUN))
+    def __init__(self, port: int = 18377, tmux: bool = False, scratch: Path | None = None):
+        self.scratch = scratch or Path(tempfile.mkdtemp(prefix="world.", dir=RUN))
         self.home, self.temp = self.scratch / "home", self.scratch / "tmp"
         self.home.mkdir()
         self.temp.mkdir()  # beside HOME and not around it, so each guard is checked on its own
@@ -323,7 +328,7 @@ exit 1
 """)
         shim.chmod(0o755)
         self.tmux = shim
-        self.env = scrubbed(self.home, TMPDIR=str(self.temp))
+        self.env = self.environment()
         self.env["PATH"] = f"{shim.parent}:{self.env['PATH']}"
         os.environ.clear()
         os.environ.update(self.env)
@@ -336,11 +341,18 @@ exit 1
         self.clock = Clock(self.t0)
         self.commits = itertools.count(int(self.t0) - 100_000, 10)
         """When each fixture commit is made: ten seconds after the one before, so their order never rests on the wall clock."""
-        self.hub = load(self.clock, (self.scratch / "state").resolve())
-        self.hub.STATE.mkdir()
-        self.hub.TMUX_SOCKET = self.tmux_socket
-        self.hub.URL = self.origins[0]
+        (state := (self.scratch / "state").resolve()).mkdir()
+        self.hub = self.loaded(state)
         WORLDS.append(self)
+
+    def environment(self) -> dict[str, str]:
+        return scrubbed(self.home, TMPDIR=str(self.temp))
+
+    def loaded(self, state: Path):
+        """The hub's module on `state`: the hub restarted, where it has run there before."""
+        hub = load(self.clock, state)
+        hub.TMUX_SOCKET, hub.URL = self.tmux_socket, self.origins[0]
+        return hub
 
     def refused(self) -> str:
         """Every tmux call that named no server of the world's."""
@@ -353,17 +365,24 @@ exit 1
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd,
                        env={**self.env, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}, check=True, capture_output=True)
 
+    def init(self, repo: Path) -> None:
+        self.git(repo, "init", "-q")
+
+    def commit(self, repo: Path, message: str, *paths: str) -> None:
+        """The files at `paths`, as they stand, in a commit of their own."""
+        self.git(repo, "add", *paths)
+        self.git(repo, "commit", "-q", "-m", message)
+
     def repo(self, name: str, tickets: list[tuple[str, str | None, str]]) -> Path:
         """A code repo holding an agent repo; each ticket (slug, parent, session) committed by its session."""
         code = self.home / "repos" / name
         agent = code / "agent"
         (agent / "tickets").mkdir(parents=True)
-        self.git(code, "init", "-q")
+        self.init(code)
         (code / ".git" / "info" / "exclude").write_text("agent/\n")
         (code / "README.md").write_text(name)
-        self.git(code, "add", "README.md")
-        self.git(code, "commit", "-q", "-m", "init")
-        self.git(agent, "init", "-q")
+        self.commit(code, "init", "README.md")
+        self.init(agent)
         for slug, parent, session in tickets:
             self.committed(agent, slug, session, "claimed" if parent else "open", parent)
         return code
@@ -371,8 +390,7 @@ exit 1
     def committed(self, agent: Path, slug: str, session: str, status: str = "open", parent: str | None = None) -> None:
         """A ticket filed, or changed, and committed by a session."""
         ticket(agent, slug, status, parent)
-        self.git(agent, "add", f"tickets/{slug}.md")
-        self.git(agent, "commit", "-q", "-m", f"file {slug}", "-m", f"Session: {session}")
+        self.commit(agent, f"file {slug}\n\nSession: {session}", f"tickets/{slug}.md")
 
     def registered(self, session: str, status: str = "idle", at: float | None = None, pid: int | None = None,
                    started: str | None = SELF_STARTED, name: str | None = None, tmux: str | None = None,
@@ -446,6 +464,140 @@ exit 1
 
     def member_of(self, opened: dict) -> dict:
         return next(m for m in self.view(opened["unit"])["members"] if m["id"] == opened["id"])
+
+
+NO_PROCESS = 2**22 + 1
+"""A pid no process has: one past the most the kernel gives (PID_MAX_LIMIT)."""
+
+
+NO_COMMIT = "0123abc"
+"""A commit no repo of a world has."""
+
+
+@dataclass(frozen=True)
+class Commit:
+    sha: str
+    at: int
+    message: str
+    paths: tuple[str, ...]
+
+
+class Git:
+    """What the hub asks git of a world's repos (its `git`), answered from the commits the world made. Each commit
+    writes its branch's file under `.git/refs`, as git does, which the hub reads to know that a repo moved. A question
+    no test has asked yet fails the test that asks it: what is answered here, test_stand_ins.py holds to git's own."""
+
+    def __init__(self):
+        self.repos: dict[Path, list[Commit]] = {}
+
+    def init(self, repo: Path) -> None:
+        for made in ("info", "refs/heads"):
+            (repo / ".git" / made).mkdir(parents=True)
+        self.repos[repo.resolve()] = []
+
+    def commit(self, repo: Path, message: str, at: int, paths: tuple[str, ...]) -> None:
+        held = self.repos[repo.resolve()]
+        held.append(Commit(f"{len(held) + 1:040x}", at, message, paths))
+        written = repo / ".git" / "refs" / "heads" / "main.lock"
+        written.write_text(held[-1].sha + "\n")
+        written.rename(written.with_suffix(""))
+
+    def __call__(self, cwd: Path, *args: str, timeout: float | None = None, strict: bool = False) -> str:
+        cwd = Path(cwd).resolve()
+        repo = next((at for at in (cwd, *cwd.parents) if at in self.repos), None)
+        commits = self.repos.get(repo, [])
+        match args:
+            case ("for-each-ref", "--format=%(objectname)"):
+                return "".join(f"{one.sha}\n" for one in commits[-1:])
+            case ("log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only"):
+                return "".join(f"\x1e{one.at}\x1f{' '.join(re.findall(r'^Session: (.+)$', one.message, re.M))}\n\n"
+                               + "".join(f"{path}\n" for path in one.paths) for one in reversed(commits))
+            case ("ls-files", "--error-unmatch", "--", path):
+                return f"{path}\n" if repo and any(repo / held == Path(path).resolve() for one in commits for held in one.paths) else ""
+        import pytest
+        pytest.fail(f"the hub asked git {args} in {cwd}, which no stand-in answers")
+
+
+class InProcess(World):
+    """A World whose hub starts no process: git, `tracker data`, diffview and what /proc says of a session's process
+    are answered in this one. So a session's process is this test's own, a dispatched worker's the one that started it
+    (`worker`), and an ended one no process at all."""
+
+    def __init__(self, scratch: Path):
+        self.answers, self.workers = Git(), set()
+        self.renders: list[list[str]] = []
+        """What each run of diffview was asked, its options left out."""
+        super().__init__(scratch=scratch)
+
+    def environment(self) -> dict[str, str]:
+        return moved(self.home, TMPDIR=str(self.temp))
+
+    def loaded(self, state: Path):
+        hub = super().loaded(state)
+        hub.git, hub.tracker_data, hub.run_diffview, hub.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
+        weakref.finalize(hub.BEHIND, os.close, hub.BEHIND.wake)
+        return hub
+
+    def init(self, repo: Path) -> None:
+        self.answers.init(repo)
+
+    def commit(self, repo: Path, message: str, *paths: str) -> None:
+        self.answers.commit(repo, message, next(self.commits), paths)
+
+    def ended(self, session: str, **extra) -> None:
+        self.registered(session, pid=NO_PROCESS, started=None, **extra)
+
+    def worker(self, session: str, **extra) -> None:
+        """The session registered as a dispatched worker's."""
+        self.workers.add(pid := os.getppid())
+        self.registered(session, pid=pid, started=started(pid), **extra)
+
+    def diffview(self, args: list[str], cwd: Path) -> str:
+        """A page naming the ranges it was asked for; none for a range that ends at NO_COMMIT."""
+        specs = args[:args.index("-o")]
+        self.renders.append(specs)
+        if any(spec.endswith(f"..{NO_COMMIT}") for spec in specs):
+            return f"failed: no commit {NO_COMMIT}"
+        page(Path(args[args.index("-o") + 1]), diffview_page(cwd, "notes.txt"))
+        return ""
+
+
+def diffview_page(root: Path, *paths: str) -> str:
+    """As much of a diffview page as the hub reads: the files it shows of the repo at `root`."""
+    data = {"sources": [{"kind": "git", "root": str(root), "files": [{"path": path} for path in paths]}]}
+    return f"<!doctype html><script>const DATA = {json.dumps(data)};</script>"
+
+
+def tracker_data(agent: Path) -> dict:
+    """What `tracker data` prints in an agent directory's repo, by the tracker's own rules."""
+    import tracker as tr  # on the path of the Python tests alone
+
+    root = (agent / "tickets").resolve()
+    if not root.is_dir():
+        raise RuntimeError(f"no tracker at {agent}")
+    held = tr.indexed(root, {path: path.read_text() for path in sorted(root.glob("*.md"))})
+    tickets = list(held.tickets.values())
+    tr.refuse([refusal for one in tickets for refusal in tr.refusals_of(one, held)])
+    return {"root": str(root), "tickets": [tr.as_data(one, held) for one in tickets]}
+
+
+@contextmanager
+def process_kept() -> Iterator[None]:
+    """What a world changes of this process, as it was once this ends: the environment, the import path, and the modules under
+    mx/ the hub loads, each a set of its own, which another test of this process may hold."""
+    under_mx = lambda: {name for name, module in list(sys.modules.items()) if (getattr(module, "__file__", None) or "").startswith(f"{MX}{os.sep}")}
+    env, path, temp, writes = dict(os.environ), sys.path[:], tempfile.tempdir, sys.dont_write_bytecode
+    modules = {name: sys.modules.pop(name) for name in under_mx()}
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(env)
+        sys.path[:] = path
+        tempfile.tempdir, sys.dont_write_bytecode = temp, writes
+        for name in under_mx():
+            del sys.modules[name]
+        sys.modules.update(modules)
 
 
 class Reads(list):
