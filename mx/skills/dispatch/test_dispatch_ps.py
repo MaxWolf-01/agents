@@ -79,6 +79,7 @@ def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str
     (tmp_path / "zdotdir").mkdir()
     # An interactive zsh with no .zshrc in ZDOTDIR starts its new-user wizard in the pane.
     (tmp_path / "zdotdir" / ".zshrc").touch()
+    (tmp_path / "zdotdir" / ".zshenv").write_text("unsetopt GLOBAL_RCS\n")  # nor the machine's, slow in a new home
     env["ZDOTDIR"] = str(tmp_path / "zdotdir")
     yield env
     subprocess.run(["tmux", "-S", str(sockets / f"tmux-{os.getuid()}" / "default"), "kill-server"],

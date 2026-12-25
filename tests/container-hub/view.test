@@ -52,7 +52,7 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the fixtures a hub's world is written with)
-from check import BIN, Skip, check, chromium, fail, finish, free_port, needs, settles, skip, until  # noqa: E402
+from check import BIN, SCENARIOS, Skip, check, chromium, fail, finish, free_port, needs, scenario, settles, skip, until  # noqa: E402
 from fakes import SELF_STARTED, started  # noqa: E402
 
 sys.path.insert(0, fakes.ADAPTERS)
@@ -293,8 +293,7 @@ exit 1
         return next(m for m in self.hub_view(unit)["members"] if m["id"] == mid)
 
     def start_hub(self) -> None:
-        self.hub = subprocess.Popen(self.hub_args, env=self.env, stdout=subprocess.DEVNULL,
-                                    stderr=(self.scratch / "hub.log").open("a"), start_new_session=True)
+        self.hub = fakes.hub_process(self.hub_args, self.env, (self.scratch / "hub.log").open("a"))
 
         def listening() -> bool:
             try:
@@ -675,14 +674,6 @@ class Pane:
         self.w.opened(self.session_page, ANSWERING)
 
 
-SCENARIOS = {}
-
-
-def scenario(fn):
-    SCENARIOS[fn.__name__.replace("_", "-")] = fn
-    return fn
-
-
 # ---- a unit, its pages and the keys inside them
 
 @scenario
@@ -821,6 +812,25 @@ def the_homepages_numbers(w: World) -> None:
           ("delta" in [n for n, _ in w.projects()], w.homepage("h.querySelector('details.numbers').open")))
 
 
+@scenario
+def a_look_stays_with_its_report(w: World) -> None:
+    """On the homepage's reports, whose "seen" buttons read alike, the key that marks one never marks another after the redraw."""
+    v, looks = w.view, w.home / "logs/looks.jsonl"
+    for job in ("backups", "retro", "review"):
+        page = fakes.page(w.home / f"Documents/dashboards/{job}.html", f"<title>{job}</title>")
+        run = {"ts": datetime.now().astimezone().isoformat(timespec="seconds"), "unit": job, "outcome": "ok", "page": str(page)}
+        fakes.page(w.home / f"logs/runs/{job}.jsonl", json.dumps(run) + "\n")
+    v.reload()
+    v.locator("#home .plist button", has_text="reports").click()
+    v.locator("#home .reports .seen").last.focus()
+    v.evaluate("document.querySelector('#home .reports').id = 'drawn-before'")
+    v.keyboard.press("Enter")
+    until(lambda: v.locator("#drawn-before").count() == 0, "the reports redrawn")
+    check("the key that marks a report seen leaves no other report's button under the keyboard", (["review"], True),
+          ([json.loads(line)["unit"] for line in looks.read_text().splitlines()],
+           v.evaluate("!document.activeElement.matches('.seen') || document.activeElement === [...document.querySelectorAll('.seen')].at(-1)")))
+
+
 def hours(noon: datetime, read: list[str], ratio: float = 12.0, ticket: Path | None = None) -> dict:
     """What the command that counts the agent hours prints, `noon` a time in the one week anything was done in."""
     figure = lambda key, label, chart=False, band=None: {"key": key, "head": key, "label": label, "says": label, "chart": chart, "band": band}
@@ -885,8 +895,11 @@ def agent_hours(w: World) -> None:
         settles("ctrl+alt+y goes to the homepage and its table, the last 7 days on top and then the newest week",
                 (True, ["last 7 days", "12.0", "6.0", "0.0", "0.2"], monday(datetime.now()), 10),
                 lambda: (w.at_home(), *((r[1][:5], r[2][0], len(r)) if len(r := shown()) > 2 else ())))
+        v.evaluate("document.querySelector('#home .agent-hours').id = 'drawn-before'")
+        w.registered(ORCHESTRATOR, time.time(), "busy")
+        until(lambda: v.locator("#drawn-before").count() == 0, "the homepage redrawn")
         v.keyboard.press("Enter")
-        settles("...and enter copies both tables as text", True,
+        settles("...and enter copies both tables as text, the homepage redrawn since or not", True,
                 lambda: v.evaluate("navigator.clipboard.readText()") == "\n".join(["\t".join(r) for r in shown()] + [
                     "", "ticket\trepo\thours\t", "Ship the lamp\tproj\t0.8\tlanded"]))
         check("...the tickets under the weeks in it too", 1, len(worked()))
@@ -2704,8 +2717,8 @@ def a_sent_message_the_page_shows_otherwise(w: World) -> None:
     settles("...and leaves once the page shows a turn that ended after it was sent, whatever it shows of its words", False, held)
     at = int(time.time() * 1000)
     sent("/wrp", at)
-    block = lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate(
-        "(s => s && [s.dataset.state, s.querySelector('.state').textContent, s.querySelector('.refused')?.textContent ?? null])(document.getElementById('hub-sent'))")
+    block = reading(lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate(
+        "(s => s && [s.dataset.state, s.querySelector('.state').textContent, s.querySelector('.refused')?.textContent ?? null])(document.getElementById('hub-sent'))"))
     p.rendered("render 5", ended=datetime.fromtimestamp(at / 1000 - 60).astimezone().isoformat())
     settles("a slash command sent shows as not taken up yet", ["idle", "not taken up yet", None], block)
     transcript = w.home / ".claude/projects/-alpha" / f"{ANSWERING}.jsonl"
@@ -3886,7 +3899,7 @@ IN_ALARM = """(() => { const probe = Object.assign(document.createElement('span'
     return e && getComputedStyle(e).color === alarm; })()"""
 PROJECTS = lambda tab: tab.evaluate("[...document.querySelectorAll('#start-projects li .path')].map(p => p.title)")
 OPTIONS = """[...document.querySelectorAll('#starter .pick')].reduce((rows, r) => ({ ...rows,
-    [r.dataset.k]: [...r.querySelectorAll('.o')].map(o => o.textContent.replace(/\\d+$/, '')) }), {})"""
+    [r.dataset.k]: [...r.querySelectorAll('.o')].map(o => [...o.childNodes].filter(n => !n.matches?.('.cap')).map(n => n.textContent).join('')) }), {})"""
 PICKED = "[...document.querySelectorAll('#starter .pick .o.on')].map(o => o.dataset.value)"
 # what the form would start: the project picked in its list, and the option lit in each row ("" where none is), a model
 # named under "other" by its name
@@ -4598,10 +4611,10 @@ class Laptop:
                                  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')
 
     def start(self) -> None:
-        self.hub = subprocess.Popen(
+        self.hub = fakes.hub_process(
             [str(BIN / "container-hub"), "--socket", str(self.sock), "--url", "http://laptop.invalid", "--state", str(self.w.scratch / "lap-state"),
              "--host", "laptop", "--tmux-socket", str(self.w.tmux_socket)],
-            env={**self.w.env, "HOME": str(self.home)}, stdout=subprocess.DEVNULL, stderr=(self.w.scratch / "lap.log").open("a"), start_new_session=True)
+            {**self.w.env, "HOME": str(self.home)}, (self.w.scratch / "lap.log").open("a"))
         until(lambda: self.sock.exists() or self.hub.poll() is not None, "the laptop's hub to listen")
 
     def stop(self) -> None:
@@ -4823,9 +4836,8 @@ def numbers_told(w: World) -> None:
     env = {**w.env, "HOME": str(home)}
     fakes.page(home / ".claude/sessions/told.json", json.dumps({"pid": os.getpid(), "procStart": SELF_STARTED, "sessionId": TOLD,
                                                                  "status": "idle", "statusUpdatedAt": int(w.t0 * 1000) - 600_000}))
-    lap = subprocess.Popen([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
-                            "--state", str(w.scratch / "lap-state"), "--host", "laptop"],
-                           env=env, stdout=subprocess.DEVNULL, stderr=(w.scratch / "lap.log").open("a"), start_new_session=True)
+    lap = fakes.hub_process([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
+                             "--state", str(w.scratch / "lap-state"), "--host", "laptop"], env, (w.scratch / "lap.log").open("a"))
     on_laptop = lambda path, body: json.loads(subprocess.run(
         ["curl", "-sf", "--unix-socket", str(w.scratch / "lap.sock"), "-H", "Content-Type: application/json", "-d", json.dumps(body),
          f"http://hub{path}"], check=True, capture_output=True).stdout)
@@ -4840,7 +4852,8 @@ def numbers_told(w: World) -> None:
         w.view.wait_for_function(f"window.wc && wc.state.units.some(u => u.unit === {json.dumps(key)})", timeout=30000)
         w.settle()
         rail = lambda page=w.view: page.evaluate("""[...document.querySelectorAll('#usage > *, #units .nav, #aside-units .nav')]
-            .map(e => [e.title, e.textContent, e.dataset.tone ?? ''])""")
+            .map(e => (e = e.cloneNode(true), e.querySelectorAll('.ago[data-at]').forEach(a => a.textContent = a.dataset.at),
+                       [e.title, e.textContent, e.dataset.tone ?? '']))""")  # each tab moves its "2m ago" on by a clock of its own
         ctx = lambda session: w.view.evaluate(f"document.querySelector('#units button[data-session=\"{session}\"] .ctx')?.textContent ?? null")
         new = lambda session: w.view.evaluate(f"!!document.querySelector('#units button[data-session=\"{session}\"] .ic.new')")
         check("the laptop's session has an agent's page new in its unit, the tab elsewhere", (True, True), (new(TOLD), w.current() != key))
@@ -4855,12 +4868,12 @@ def numbers_told(w: World) -> None:
 
         t = time.time()
         w.statusline(ORCHESTRATOR, w.home / ".claude", context=(42.5, 85000),
-                     week=(31, t + 3700), limits_at=t)
+                     week=(31, t + 5400), limits_at=t)
         settles("pc's statusline changed shows its numbers on the rail", "42%", lambda: ctx(ORCHESTRATOR))
-        fakes.kept_status(home, TOLD, home / ".claude-lap", t, (64, 128000), [fakes.week_limit(12, t + 3700)])
+        fakes.kept_status(home, TOLD, home / ".claude-lap", t, (64, 128000), [fakes.week_limit(12, t + 5400)])
         settles("...and the laptop's, through the relay, its usage too", ("64%", True),
                 lambda: (ctx(TOLD), w.view.locator('#usage button.account:text-is("lap")').count() == 1))
-        fakes.kept_status(home, session_id(0x27), w.home / ".claude", t - 1, limits=[fakes.week_limit(47, t + 3700)], limits_at=t + 1)
+        fakes.kept_status(home, session_id(0x27), w.home / ".claude", t - 1, limits=[fakes.week_limit(47, t + 5400)], limits_at=t + 1)
         week = lambda name: w.view.evaluate(f"""[...document.querySelectorAll('#usage button.account')]
             .find(b => b.textContent === {json.dumps(name)})?.nextElementSibling?.querySelector('.pct')?.textContent ?? null""")
         settles("an account both hubs read shows the newer limits, here the laptop's over pc's own", "47%",
@@ -4969,9 +4982,9 @@ def a_session_moved(w: World) -> None:
         {"type": "user", "sessionId": MOVING, "cwd": str(w.home), "message": {"content": "go"}}) + "\n")
     page = fakes.page(home / ".claude/session-pages" / MOVING / "index.html", "<!doctype html><body><h1>moving</h1><p>its turns</p>")
     env = {**w.env, "HOME": str(home)}
-    laptop = subprocess.Popen([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
-                               "--state", str(w.scratch / "lap-state"), "--host", "laptop", "--tmux-socket", str(w.tmux_socket)],
-                              env=env, stdout=subprocess.DEVNULL, stderr=(w.scratch / "lap.log").open("a"), start_new_session=True)
+    laptop = fakes.hub_process([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
+                                "--state", str(w.scratch / "lap-state"), "--host", "laptop", "--tmux-socket", str(w.tmux_socket)],
+                               env, (w.scratch / "lap.log").open("a"))
     try:
         until(lambda: (w.scratch / "lap.sock").exists() or laptop.poll() is not None, "the laptop's hub to listen")
         subprocess.run(["curl", "-sf", "--unix-socket", str(w.scratch / "lap.sock"), "-H", "Content-Type: application/json", "-d",

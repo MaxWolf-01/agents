@@ -329,8 +329,10 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
     (bin_dir / "host-slots").write_text(FAKE_HOST_SLOTS)
     (bin_dir / "host-slots").chmod(0o755)
     (toy.parent / "home").mkdir(exist_ok=True)
-    # An interactive zsh with no .zshrc in ZDOTDIR starts its new-user wizard in the pane.
+    # An interactive zsh with no .zshrc in ZDOTDIR starts its new-user wizard in the pane. Without GLOBAL_RCS it skips
+    # the machine's /etc/zshrc, whose compinit takes a home it has not seen over a second of CPU on NixOS.
     (toy.parent / "home" / ".zshrc").touch()
+    (toy.parent / "home" / ".zshenv").write_text("unsetopt GLOBAL_RCS\n")
     plugin = mx(toy.parent)
     tmux_dir(toy).mkdir(exist_ok=True)
     (toy.parent / "tmp").mkdir(exist_ok=True)
