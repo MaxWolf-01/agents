@@ -24,6 +24,13 @@ let
     } > /root/said.new
     mv /root/said.new /root/said
   '';
+  # Reading a tar, mkfs.erofs first stretches the image to a sparse 2 TiB, whatever the store's size.
+  # Under a file-size limit SIGXFSZ kills it there; with the signal ignored it spools to a temporary file instead.
+  # The test driver's Python resets the signal in what it starts, so it is ignored here.
+  erofs-utils = pkgs.writeShellScriptBin "mkfs.erofs" ''
+    trap "" XFSZ
+    exec ${pkgs.erofs-utils}/bin/mkfs.erofs "$@"
+  '';
 in
 pkgs.testers.runNixOSTest {
   name = "job-suspend";
@@ -31,6 +38,7 @@ pkgs.testers.runNixOSTest {
     # virtiofs, which the VM would share the host's store over, refuses a suspend.
     virtualisation.useNixStoreImage = true;
     virtualisation.sharedDirectories = lib.mkForce { };
+    virtualisation.host.pkgs = lib.mkForce (pkgs // { inherit erofs-utils; });
     # On the clock source a test VM picks, acpi_pm, no timer fires after the wake.
     boot.kernelParams = lib.mkAfter [ "clocksource=kvm-clock" ];
     environment.systemPackages = with pkgs; [ tmux perl procps util-linux ];
