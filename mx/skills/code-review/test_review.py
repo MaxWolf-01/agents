@@ -109,7 +109,7 @@ def test_with_nothing_that_leaves_a_diff_the_review_asks_for_a_fixed_point() -> 
 
 # What `review` takes a changed file for, by the conventions of the languages this workflow meets
 # (pytest, Go, Rust, Jest, RSpec, JUnit) and of its own documents: a test, which hands the reader of
-# the diff the test sources; a process document, which hands it writing-for-agents; and a glossary
+# the diff the test sources; a process document, which hands it writing-for-agents; a glossary
 # or an ADR, which hands it their formats; and a page, which hands it show and the house style.
 CLASSED = {
     "test": ["test/lamp.sh", "tests/lamp.ts", "spec/lamp_helper.rb", "pkg/test_lamp.py", "pkg/conftest.py",

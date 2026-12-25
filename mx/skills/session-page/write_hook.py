@@ -16,9 +16,9 @@ fix. A record written through the shell is the Stop hook's to review.
   with the session's directory: a session running since records went there may still name it.
 - A turn record whose prose points at another part of the page in words ("under Details") rather
   than linking it is sent back the same way, every time, and so is the turn's own record where it
-  puts to the user a ticket's question its ticket does not hold open, or lists under its Links a
-  file that does not exist or a page nobody read cold (`session_page.made_page`), or links one that holds a
-  secret (`session_page.holds_secret`).
+  puts to the user a ticket's question its ticket does not hold open, lists under its Links a
+  file that does not exist, or links anywhere a page nobody read cold (`session_page.made_page`) or a file that
+  holds a secret (`session_page.holds_secret`).
 
 What a record says is the narrator's (narrator.py), which the hook never sees write; these are the agent's own
 writes, a correction or a record it wrote where no narrator could.

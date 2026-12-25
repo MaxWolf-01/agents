@@ -232,12 +232,8 @@ def counted(words: list[dict]) -> list[dict]:
     """Each entry once, where it first stands, with how often it does."""
     seen: dict[tuple, dict] = {}
     for w in words:
-        seen.setdefault(key(w), {**w, "times": 0})["times"] += 1
+        seen.setdefault((w["kind"], w["text"]), {**w, "times": 0})["times"] += 1
     return list(seen.values())
-
-
-def key(entry: dict) -> tuple[str, str]:
-    return entry["kind"], entry["text"]
 
 
 def times(word: dict) -> str:
