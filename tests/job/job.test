@@ -757,6 +757,14 @@ check "a job that ends tells the agent that started it: its name, command and ex
     "$(heard)"
 check "and its session closes once the message is typed" closed "$(session_gone jt-told)"
 
+as_text='subagent survey, its report at /home/someone/.local/state/spawn/survey/12/report.md'
+as_agent "$job" run jt-told-as --as "$as_text" -- bash -c 'exit 0' >/dev/null
+told jt-told-as
+# In the path is a run of characters that job takes for a secret in a command.
+check "a run's --as stands for its command in the message and in the log, uncut" \
+    "Job jt-told-as ended with exit 0 after … s: \`$as_text\`. \`job log jt-told-as\` shows its output.|jt-told-as done  $as_text" \
+    "$(heard)|$("$job" log jt-told-as | head -n 1)"
+
 # It ends once both reminders have arrived.
 printf '#!/bin/sh\nfor _ in $(seq 200); do [ "$(wc -l < "$1")" -ge 2 ] && exit; sleep 0.1; done\n' > "$scratch/until-two"
 chmod +x "$scratch/until-two"
@@ -850,12 +858,12 @@ check "a job started where session-message is missing says so" \
 
 as_agent "$job" call jt-call-told --within 10 -- true >/dev/null
 check "a call that ends in its window sends no message: it returned the output" "" "$(heard)"
-slow=$(as_agent "$job" call jt-call-left --within 1 --as 'nap 2' -- sleep 2)
+slow=$(as_agent "$job" call jt-call-left --within 1 --as 'nap 2 # and a comment long enough that the message cuts it short' -- sleep 2)
 check "a call left running says a message will tell its end" \
     'job jt-call-left is still running after 1s: `job wait jt-call-left` waits for its end, `job log jt-call-left` reads its output, `job stop jt-call-left` ends it, and a message will say when it ends' \
     "$(tail -n 1 <<<"$slow")"
 told jt-call-left
-check "and one does, naming the command as --as says" 'Job jt-call-left ended with exit 0 after … s: `nap 2`. `job log jt-call-left` shows its output.' "$(heard)"
+check "and one does, naming the command as --as says, cut at 60 characters" 'Job jt-call-left ended with exit 0 after … s: `nap 2 # and a comment long enough that the message cuts it s…`. `job log jt-call-left` shows its output.' "$(heard)"
 asked=$(as_agent "$job" call jt-call-asks --within 20 --as 'ask' -- bash -c 'read -r a < /dev/tty; exit 4')
 check "a call that waits for input says a message will tell its end" \
     "$(asks_line jt-call-asks), and a message will say when it ends" "$asked"
