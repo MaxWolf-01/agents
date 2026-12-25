@@ -257,8 +257,13 @@ def test_a_run_past_the_groups_memory_ends_the_group_with_no_verdicts_and_its_un
     GNOME tells the user of each unit whose result is `oom-kill`."""
     monkeypatch.setattr(probe, "MEMORY", 256 << 20)
     unit, scope = f"probe-test-{os.getpid()}-{random.randrange(10**9)}.scope", probe.scope
-    # without --collect, a unit that failed stays to be asked for its result
-    monkeypatch.setattr(probe, "scope", lambda seconds: [f"--unit={unit}" if arg == "--collect" else arg for arg in scope(seconds)])
+
+    def named(seconds: int) -> list[str]:
+        systemd_run, *rest = scope(seconds)
+        rest.remove("--collect")  # without it, a unit that failed stays to be asked for its result
+        return [systemd_run, f"--unit={unit}", *rest]
+
+    monkeypatch.setattr(probe, "scope", named)
     at = group(run, "backup/fills", fills=("test_retries.sh", '-[ "$(cat retries)" -gt 1 ]\n+head -c 1G /dev/zero > /tmp/filled'))
 
     assert probe.probe(run) == 1
@@ -335,7 +340,7 @@ def test_nothing_starts_where_the_scopes_bounds_are_not_in_force():
 @pytest.mark.usefixtures("user_systemd")
 def test_nothing_starts_where_the_scope_cannot_be_killed_whole():
     *systemd_run, bash, c, bounded, bounds = probe.scope(60)
-    closed = "chmod a-w /sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup) && exec \"$@\""
+    closed = "chmod a-w /sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/cgroup.subtree_control && exec \"$@\""
     done = subprocess.run([*systemd_run, "bash", "-c", closed, "closed", bash, c, bounded, bounds, "echo", "started"], capture_output=True, text=True)
 
     assert (done.returncode, done.stdout) == (1, "the scope cannot be set to be killed whole\n")
@@ -346,7 +351,7 @@ def test_nothing_starts_where_the_scope_cannot_be_killed_whole():
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
 def test_the_hosts_other_work_goes_first_on_the_cpu():
-    weight = "cat /sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/../cpu.weight"
+    weight = "cat /sys/fs/cgroup$(sed -n 's/^0::\\(.*[.]scope\\).*/\\1/p' /proc/self/cgroup)/cpu.weight"
     done = subprocess.run([*probe.scope(60), "bash", "-c", weight], capture_output=True, text=True, check=True)
 
     assert int(done.stdout) < 100, "100 is every other unit's"
