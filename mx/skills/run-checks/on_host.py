@@ -33,7 +33,7 @@ KEPT_DAYS = 60  # well past the longest a gated retro waits (retro_decisions.BAC
 IDLE_DAYS = 7
 GIVE_UP = 3600  # seconds without an answer from a host, on a clock that stands still while this machine sleeps
 CONNECTED = 60  # a connection that held this long before it dropped was an answer
-RETRY = 30  # seconds between two tries to reach a host that does not answer
+RETRY = 30  # seconds at most between two tries to reach a host that does not answer; the first come sooner
 FULL, GONE = "full", "gone"  # how a run ended that had no slot, and one whose tree is not there
 SSH = ("ssh", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=15", "-oServerAliveCountMax=3")
 
@@ -269,15 +269,16 @@ def wait(host: str, tree: str, log: BinaryIO, show: Callable[[bytes], object] = 
 def answer_of(ask: Callable[[], str | None], sleep: Callable[[float], None] = time.sleep,
               clock: Callable[[], float] = time.monotonic) -> str | None:
     """The answer to `ask`, over as many tries as that takes; None once the host has not answered for GIVE_UP."""
-    answered = began = clock()
+    answered, began, pause = clock(), clock(), 1
     while (answer := ask()) is None:
         now = clock()
         if now - began > CONNECTED:
-            answered = now
+            answered, pause = now, 1
         elif now - answered > GIVE_UP:
             return None
-        print(f"no connection; trying again in {RETRY}s", file=sys.stderr)
-        sleep(RETRY)
+        print(f"no connection; trying again in {pause}s", file=sys.stderr, flush=True)
+        sleep(pause)
+        pause = min(2 * pause, RETRY)
         began = clock()
     return answer
 

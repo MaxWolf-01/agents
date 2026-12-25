@@ -20,6 +20,8 @@ import pytest
 
 import browsing
 
+pytest_plugins = ["check_needs", "pytester"]
+
 STARTED: list[str] = []
 """Each process this one started, with the lines of the repo that led to it. An audit hook fills it, so a process that
 ends within the test is in it too. One that a started process or a multiprocessing pool starts is not. One started

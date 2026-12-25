@@ -1,0 +1,193 @@
+"""`run-checks` run as its callers run it, on machines that are second homes here, reached by a stand-in ssh; `hosts`,
+git, rsync and pytest are the real ones. The oracles: the command's own exit, output and files, and what is left in the
+machine's home and process table."""
+
+import json
+import os
+import select
+import signal
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+COMMAND = Path(__file__).resolve().parents[2] / "bin" / "run-checks"
+# A connection that follows a run is a process group of its own, named in `follows`, for a check to cut.
+SSH = r"""#!/usr/bin/env bash
+while [[ $1 = -* ]]; do case $1 in -o|-l) shift 2 ;; *) shift ;; esac; done
+target=$1 name=${1#*@}; shift
+export HOME=$FAKES/$name PATH=$FAKES/$name/bin:$PATH
+cd "$HOME"
+case $* in *"tail -c"*) setsid bash -c "$*" & echo $! >> "$FAKES/follows"; wait $!; exit ;; esac
+bash -c "$*"
+"""
+TESTS = """import os, pytest
+
+@pytest.mark.needs("gpu")
+def test_forward():
+    assert os.environ["QUEUED"] == "1"
+
+@pytest.mark.needs("camera")
+def test_photo(): pass
+
+def test_plain(): pass
+"""
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repo here, and two machines: agent@plain, and agent@gpus, which has a GPU and its queue, and comes last."""
+    fakes = tmp_path / "machines"
+    for name in ("plain", "gpus"):
+        (fakes / name / "bin").mkdir(parents=True)
+        executable(fakes / name / "bin/host-slots", '#!/bin/sh\n[ "$1" = count ] && echo 0 4\nexit 0\n')
+    executable(fakes / "gpus/bin/gpu-run", '#!/bin/sh\necho "$@" >> "$HOME/queued"; while [ "$1" != -- ]; do shift; done; shift; QUEUED=1 exec "$@"\n')
+    executable(tmp_path / "bin/ssh", SSH)
+    (tmp_path / "machines.json").write_text(json.dumps([
+        dict(name=name, workers=[dict(user="agent", account="personal", has=has, withholds=withholds, placement=placement)])
+        for name, has, withholds, placement in (("plain", [], ["gpu"], None), ("gpus", ["gpu"], [], "last"))]))
+    for name, value in dict(PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}", FAKES=fakes, MACHINES_FILE=tmp_path / "machines.json",
+                            XDG_STATE_HOME=tmp_path / "state", UV_CACHE_DIR=said("uv", "cache", "dir"), UV_PYTHON_INSTALL_DIR=said("uv", "python", "dir"),
+                            GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t").items():
+        monkeypatch.setenv(name, str(value))
+    for name in ("CHECK_OFFERS", "CHECK_ONLY", "CHECK_REPORT", "PYTEST_ADDOPTS"):
+        monkeypatch.delenv(name, raising=False)
+    repo = tmp_path / "repo"
+    said("git", "init", "-q", "-b", "main", str(repo))
+    commit(repo, "kept.txt", "committed\n")
+    return repo
+
+
+def executable(path: Path, text: str) -> None:
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text)
+    path.chmod(0o755)
+
+
+def said(*command: str, cwd: Path | None = None) -> str:
+    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def commit(repo: Path, name: str, text: str) -> None:
+    (repo / name).write_text(text)
+    said("git", "add", name, cwd=repo)
+    said("git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", name, cwd=repo)
+
+
+def run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(COMMAND), *args], cwd=repo, capture_output=True, text=True, timeout=90)
+
+
+def left_on(repo: Path, machine: str) -> list[str]:
+    home = repo.parent / "machines" / machine
+    return [path.name for path in (home / ".cache/mx-runs").glob("*")]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_command_runs_on_the_commit_there_and_its_status_output_and_files_are_here_afterwards(repo: Path) -> None:
+    (repo / "kept.txt").write_text("not committed\n")
+    done = run(repo, "--bring", "made", "--bring", "never", "sh", "-c",
+               'cat kept.txt; echo "$HOME"; git status --porcelain; mkdir made; echo it > made/file; touch "$TMPDIR/left"; echo "$TMPDIR" > made/tmp; '
+               "setsid sleep 300 & echo $! > made/pid; exit 7")
+    assert done.returncode == 7, done.stderr
+    assert "committed\n" in done.stdout and "not committed" not in done.stdout and str(repo.parent / "machines/plain") in done.stdout
+    assert (repo / "made/file").read_text() == "it\n"
+    assert "1 uncommitted changes here are not in" in done.stderr and "left no never on agent@plain" in done.stderr
+    log = next((repo.parent / "state/run-checks").glob("*/1.log"))
+    assert log.read_text() == done.stdout and f"exited 7, its output in {log}" in done.stderr
+    assert left_on(repo, "plain") == [] and not Path((repo / "made/tmp").read_text().strip()).exists()
+    assert [path.name for path in (repo.parent / "machines/plain/.cache/mx-kept").glob("*.git")] == [f"{str(repo).replace('/', '%')}.git"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+def test_what_a_command_leaves_running_ends_with_it(repo: Path) -> None:
+    done = run(repo, "--bring", "pid", "sh", "-c", "setsid sleep 300 > /dev/null 2>&1 & echo $! > pid")
+    assert done.returncode == 0, done.stderr
+    assert not Path(f"/proc/{(repo / 'pid').read_text().strip()}").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_test_runs_on_the_machine_that_has_what_it_needs_and_one_no_machine_has_fails_the_run_by_name(repo: Path) -> None:
+    commit(repo, "test_t.py", TESTS)
+    pytest_there = ("uv", "run", "--quiet", "--offline", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider")
+    done = run(repo, *pytest_there)
+    assert done.returncode == 1, done.stderr
+    lines = [line.removeprefix("run-checks:").strip() for line in done.stderr.splitlines()]
+    assert "ran there: test_t.py::test_forward (needs gpu)" in lines[lines.index(next(line for line in lines if line.startswith("agent@gpus ran"))):]
+    assert lines[-1] == "ran nowhere: test_t.py::test_photo (needs camera)"
+    assert any(line.startswith("agent@plain ran everything but 2 tests it left and exited 0") for line in lines)
+    assert "1 passed, 2 skipped" in done.stdout and "--eta 10m" in (repo.parent / "machines/gpus/queued").read_text()
+    said("git", "rm", "-q", "test_t.py", cwd=repo)
+    commit(repo, "test_t.py", TESTS.replace('needs("camera")', 'needs("sh")'))
+    assert run(repo, *pytest_there).returncode == 0
+    assert run(repo, "--needs", "camera", "true").returncode == 125
+
+
+@pytest.fixture
+def held(repo: Path) -> Callable[[], tuple[subprocess.Popen[str], Path]]:
+    """Starts a call whose command waits for `go`, and hands it on once the command has printed that it runs."""
+    fifo = repo.parent / "go"
+    os.mkfifo(fifo)
+    calls = []
+
+    def start() -> tuple[subprocess.Popen[str], Path]:
+        call = subprocess.Popen([str(COMMAND), "sh", "-c", f"echo started $$; echo run >> {repo.parent}/runs; cat {fifo}; exit 3"], cwd=repo,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        calls.append(call)
+        assert select.select([call.stdout], [], [], 60)[0], "the command never started there"
+        assert call.stdout.readline().startswith("started")
+        return call, fifo
+
+    yield start
+    for call in calls:
+        if call.poll() is None:
+            os.killpg(call.pid, signal.SIGKILL)
+        call.communicate()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("after", ["a line that drops", "a call that was killed"])
+def test_a_run_outlasts_the_line_and_the_call_and_its_result_is_the_one_runs(repo: Path, held, after: str) -> None:
+    call, go = held()
+    if after == "a call that was killed":
+        os.killpg(call.pid, signal.SIGKILL)
+        call.wait()
+        call, _ = held()
+    else:
+        os.killpg(int((repo.parent / "machines/follows").read_text().split()[-1]), signal.SIGKILL)
+        for line in call.stderr:
+            if "no connection" in line:
+                break
+    go.write_text("the end\n")
+    out, err = call.communicate(timeout=60)
+    assert call.returncode == 3, err
+    assert out == "the end\n" and (repo.parent / "runs").read_text() == "run\n"
+    assert left_on(repo, "plain") == []
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_call_that_is_stopped_ends_its_run_there(repo: Path, held) -> None:
+    call, _ = held()
+    call.send_signal(signal.SIGTERM)
+    os.killpg(call.pid, signal.SIGTERM)
+    assert call.wait(60) == 128 + signal.SIGTERM
+    assert left_on(repo, "plain") == []
+    assert not list((repo.parent / "state/run-checks").glob("*/state.json"))
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_where_no_list_names_machines_the_command_runs_on_this_one(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MACHINES_FILE", str(tmp_path / "none.json"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    done = run(repo, "--needs", "sh", "sh", "-c", "pwd; exit 4")
+    assert done.returncode == 4 and str(tmp_path / "home/.cache/mx-runs") in done.stdout, done.stderr
+    assert run(repo, "--needs", "camera", "true").returncode == 125

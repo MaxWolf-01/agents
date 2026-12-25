@@ -1,0 +1,347 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""Run a command on a commit of this repo, on a machine that offers what it needs, and exit with its status.
+
+    run-checks [options] <command> [args...]
+
+The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour. Without a machines list (`hosts --help`) this machine is the only one.
+
+The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` may use that much memory and no more.
+
+A line that drops, or this machine asleep, costs nothing: the run goes on there, and this goes on waiting. So it does after SIGHUP, SIGKILL or a power cut here: the same call on the same commit waits for the same run. SIGINT and SIGTERM end the run. Once a machine has not answered for an hour, this exits 125, and the same call later goes on. Nothing stays on the machine but a copy of the repo's commits, which the next run is sent from.
+
+A pytest test says what it needs with `@pytest.mark.needs("gpu")`, and `-m gpu` selects it; run-checks loads the mark's plugin itself. The tests whose need the first machine did not offer run next, alone, by the same command, on a machine that offers it; a test needing `gpu` is one of them wherever the command was not placed for it. The end says which tests went where. It fails, naming them, where no machine has what one needs, and names each test that skipped itself, with its reason. Another test runner takes part through CHECK_OFFERS, CHECK_REPORT and CHECK_ONLY, as check_needs.py beside this script describes.
+
+Exit codes: the command's own; where every run passed and a test found no machine, 1; 125 where there is no result, which stderr explains.
+
+Examples:
+
+    run-checks make check test test-full-path
+    run-checks --needs gpu --eta 5m uv run pytest -m gpu
+    run-checks --needs mem=12G --bring coverage.xml make coverage
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Annotated, NoReturn
+
+import tyro
+from tyro.conf import UseAppendAction, arg
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import on_host  # noqa: E402
+from check_runs import NO_RESULT, Next, Run, Needing, counted, held_to, named, next_run, offered, reported, summary, verdict  # noqa: E402
+
+HOSTS = str(HERE.parents[1] / "bin" / "hosts")
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "run-checks"
+LOG_DAYS = 30
+SLOT_WAIT = 60  # seconds between two looks for a free machine, which has no way to say it became one
+UNPLACED, WAITS = 1, 3  # `hosts place`'s exits where no machine ever could, and where one may later
+NO_LIST = 2  # `hosts`' exit without a machines list
+# Runs the command, given the memory it may use, its estimate for the GPU's queue, and what the machine offers it.
+# `stop` ends what is left of it, for this script and for `on_host.remove`.
+SCRIPT = r"""mem=$1 eta=$2 CHECK_OFFERS=$3; shift 3
+tree=$PWD unit=mx-$(basename "$PWD") held=()
+TMPDIR=$(mktemp -d /tmp/mx-XXXXXX) || exit 125
+export TMPDIR CHECK_OFFERS CHECK_REPORT=$tree/report
+echo "systemctl --user stop $unit.scope 2> /dev/null; rm -rf $TMPDIR" > stop
+: > report
+if [ -e only ]; then export CHECK_ONLY=$tree/only; else unset CHECK_ONLY; fi
+export PYTHONPATH=$tree/plugin${PYTHONPATH:+:$PYTHONPATH} PYTEST_ADDOPTS="-p check_needs${PYTEST_ADDOPTS:+ $PYTEST_ADDOPTS}"
+if systemctl --user show-environment > /dev/null 2>&1; then
+    held=(systemd-run --user --scope --quiet --collect --unit="$unit" -p TimeoutStopSec=10)
+    [ -z "$mem" ] || held+=(-p "MemoryMax=$mem" -p MemorySwapMax=0)
+elif [ -n "$mem" ]; then
+    echo "run-checks: no user systemd manager here, which would hold the run to $mem" >&2; exit 125
+fi
+[ -z "$eta" ] || ! command -v gpu-run > /dev/null || held+=(gpu-run --eta "$eta" --name run-checks --)
+(cd src && exec "${held[@]}" "$@")
+status=$?
+bash stop
+exit $status
+"""
+
+
+@dataclass(frozen=True)
+class Options:
+    needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="CAPABILITY")] = ()
+    """What the command needs of its machine: a capability as `hosts place --help` lists them, or mem=<N>G. Repeatable."""
+
+    commit: str = "HEAD"
+    """The commit to run on."""
+
+    bring: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="PATH")] = ()
+    """A file or directory the command writes, by its path in the repo, copied to the same path here afterwards; a later run's, for the tests the first machine left, to that path with the run's number after it, `.2` for the second. Repeatable."""
+
+    account: str = os.environ.get("DISPATCH_ACCOUNT") or "personal"
+    """The account a machine's agent has to run on: its worker's login is what a check that calls a model finds there. DISPATCH_ACCOUNT sets the default."""
+
+    eta: str = "10m"
+    """How long a run placed for `gpu` expects to hold the GPU, as `gpu-run --eta` takes it."""
+
+
+def main() -> int:
+    given, command = split(sys.argv[1:])
+    options = tyro.cli(Options, args=given, description=__doc__, prog="run-checks")
+    if not command:
+        sys.exit("a command to run comes after the options; --help shows some")
+    # A git hook or alias exports the checkout it runs in, and every git here would act on that one.
+    for name in subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True).stdout.split():
+        if not name.startswith("GIT_CONFIG"):
+            os.environ.pop(name, None)
+    if outside := [path for path in options.bring if Path(path).is_absolute() or ".." in Path(path).parts]:
+        sys.exit(f"--bring takes a path inside the repo, not {outside[0]}")
+    top = Path(on_host.git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+    commit = on_host.git(top, "rev-parse", "--verify", f"{options.commit}^{{commit}}").strip()
+    changed = on_host.git(top, "status", "--porcelain").splitlines() if options.commit == "HEAD" else []
+    if changed:
+        say(f"{len(changed)} uncommitted changes here are not in {commit[:12]}, which this runs on")
+    asked = Asked(on_host.home_of(top), commit, tuple(command), options.needs, options.bring, options.account, options.eta)
+    for ending in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(ending, stop)
+    runs = carried_out(asked, top)
+    print("\n".join(f"run-checks: {line}" for line in summary(runs)), file=sys.stderr)
+    return verdict(runs)
+
+
+def split(words: Sequence[str]) -> tuple[list[str], list[str]]:
+    """The options, each of which takes a value, and the command."""
+    at = 0
+    while at < len(words) and words[at].startswith("-") and words[at] != "--":
+        at += 1 if "=" in words[at] or words[at] in ("-h", "--help") else 2
+    return list(words[:at]), list(words[at + 1:] if words[at:at + 1] == ["--"] else words[at:])
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What tells one call from another: the same again goes on with what the first one started."""
+
+    repo: Path
+    commit: str
+    command: tuple[str, ...]
+    needs: tuple[str, ...]
+    bring: tuple[str, ...]
+    account: str
+    eta: str
+
+    @property
+    def key(self) -> str:
+        return hashlib.sha256(json.dumps(asdict(self), default=str).encode()).hexdigest()[:12]
+
+
+class Stopped(BaseException):
+    pass
+
+
+def stop(number: int, _: object) -> None:
+    """A second signal, or the same one through `uv run`, leaves the end of the run there to finish."""
+    for ending in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(ending, signal.SIG_IGN)
+    raise Stopped(number)
+
+
+# ---- the runs of a call ------------------------------------------------------
+
+
+@dataclass
+class State:
+    """What a later call needs to go on: the runs that ended, and the one still out."""
+
+    path: Path
+    runs: list[Run]
+    out: dict | None = None
+
+    @classmethod
+    def at(cls, path: Path) -> State:
+        if not path.exists():
+            return cls(path, [])
+        kept = json.loads(path.read_text())
+        return cls(path, [run_of(one) for one in kept["runs"]], kept["out"])
+
+    def keep(self) -> None:
+        aside = self.path.with_suffix(".tmp")
+        aside.write_text(json.dumps({"runs": [asdict(run) for run in self.runs], "out": self.out}))
+        aside.replace(self.path)
+
+
+def tests_of(kept: Sequence[dict]) -> tuple[Needing, ...]:
+    return tuple(Needing(one["id"], tuple(one["needs"])) for one in kept)
+
+
+def run_of(kept: dict) -> Run:
+    return Run(**kept | {name: tests_of(kept[name]) for name in ("only", "here", "left")}
+               | {"ran": tuple(kept["ran"]), "skipped": tuple(map(tuple, kept["skipped"]))})
+
+
+def carried_out(asked: Asked, top: Path) -> list[Run]:
+    """Every run of the call, those an earlier one of the same started included."""
+    home = STATE / asked.key
+    home.mkdir(parents=True, exist_ok=True)
+    forget_old_logs()
+    with open(home / "lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("another call is waiting for this command on this commit already")
+        state = State.at(home / "state.json")
+        try:
+            while (upcoming := next_run(asked.needs, state.runs)) or state.out:
+                if state.out:
+                    say(f"going on with the run on {state.out['host']}")
+                elif not start(asked, top, upcoming, state):
+                    state.runs.append(Run("", only=upcoming.only))
+                    continue
+                follow(asked, top, state)
+        except Stopped as stopped:
+            if state.out:
+                say(f"ending the run on {state.out['host']}")
+                on_host.remove(state.out["host"], state.out["tree"])
+            state.path.unlink(missing_ok=True)
+            sys.exit(128 + stopped.args[0])
+        state.path.unlink(missing_ok=True)
+        return state.runs
+
+
+def forget_old_logs() -> None:
+    for old in STATE.iterdir():
+        if time.time() - old.stat().st_mtime > LOG_DAYS * 86400 and not (old / "state.json").exists():
+            shutil.rmtree(old, ignore_errors=True)
+
+
+def start(asked: Asked, top: Path, upcoming: Next, state: State) -> bool:
+    """Start the run on the machine placed for it, `state.out` naming it; False where none takes it."""
+    if not (machine := placed(asked.account, upcoming)):
+        return False
+    host, tree = machine["target"], f"checks-{asked.key[:8]}-{time.time_ns() // 1_000_000}"
+    say(f"{asked.commit[:12]} goes to {host}" + (f" for {counted(len(upcoming.only))}: {', '.join(map(named, upcoming.only))}" if upcoming.only else ""))
+    log = state.path.parent / f"{len(state.runs) + 1}.log"
+    log.write_bytes(b"")
+    # Kept first, so that a later call finds the tree, and one stopped here removes it.
+    state.out = {"host": host, "tree": tree, "only": [asdict(test) for test in upcoming.only], "log": str(log)}
+    state.keep()
+    try:
+        on_host.make(host, tree)
+        sent = [on_host.Sent(top, "src", asked.commit)]
+        say(f"sending {on_host.lacking(host, tree, sent)[0] / 1e6:.1f} MB of commits")
+        on_host.send(host, tree, sent)
+        on_host.write(host, tree, "plugin/check_needs.py", (HERE / "check_needs.py").read_text())
+        if upcoming.only:
+            on_host.write(host, tree, "only", "".join(f"{test.id}\n" for test in upcoming.only))
+        held = held_to(upcoming.needs)
+        on_host.start(host, tree, SCRIPT, f"{held}G" if held else "", asked.eta if "gpu" in upcoming.needs else "",
+                      " ".join(offered(upcoming.needs, machine["offers"], machine["most_kb"] and machine["most_kb"] // 1048576)), *asked.command)
+    except SystemExit:  # a step failed, so nothing runs there for a later call to find
+        on_host.remove(host, tree)
+        state.out = None
+        state.keep()
+        raise
+    return True
+
+
+def follow(asked: Asked, top: Path, state: State) -> None:
+    """Wait for the run that is out, and take in what it left."""
+    host, tree, only, log = state.out["host"], state.out["tree"], tests_of(state.out["only"]), Path(state.out["log"])
+    show(log.read_bytes())
+    with log.open("ab") as mirror:
+        status = on_host.wait(host, tree, mirror, show)
+    if status is None:
+        sys.exit(f"{host} has not answered for {on_host.GIVE_UP // 60} minutes, or its home is locked; the same call again goes on with the run there")
+    if status == on_host.FULL:
+        say(f"{host} had no slot after all; looking for a machine again")
+    elif status in ("", on_host.GONE):
+        on_host.remove(host, tree)
+        state.path.unlink()
+        sys.exit(f"the run on {host} was cut off, as by a reboot there; the same call again starts it anew")
+    else:
+        report = on_host.on(host, "read the run's report", f'cat ~/{on_host.RUNS}/"$1"/report', tree)
+        bring(asked, top, host, tree, len(state.runs) + 1)
+        state.runs.append(Run(host, int(status), str(log), only, **reported(report, only)))
+    state.out = None
+    state.keep()
+    on_host.remove(host, tree)
+
+
+def bring(asked: Asked, top: Path, host: str, tree: str, number: int) -> None:
+    for path in asked.bring:
+        at = f"{on_host.RUNS}/{tree}/src/{path.rstrip('/')}"
+        kind = on_host.on(host, f"look for {path}", '[ -d ~/"$1" ] && echo directory || { [ -e ~/"$1" ] && echo file; } || echo none', at).strip()
+        if kind == "none":
+            say(f"the command left no {path} on {host}, so none is brought")
+            continue
+        to = top / (path.rstrip("/") + (f".{number}" if number > 1 else ""))
+        to.parent.mkdir(parents=True, exist_ok=True)
+        slash = "/" if kind == "directory" else ""
+        # Another machine's files are data for reading, so no link or device of theirs lands here.
+        on_host.copy(f"bring {path} from {host}", "--no-links", "--no-D", "--no-perms", on_host.address(host, at) + slash, f"{to}{slash}")
+        say(f"brought {to}")
+
+
+# ---- where a run goes --------------------------------------------------------
+
+
+def placed(account: str, upcoming: Next) -> dict | None:
+    """The reading (`hosts place --json`) of the machine the run goes to; None where none takes it."""
+    since, asking = time.monotonic(), [HOSTS, "place", account, "--json", *(word for need in upcoming.needs for word in ("--needs", need))]
+    while True:
+        asked = subprocess.run(asking, capture_output=True, text=True)
+        if asked.returncode == 0:
+            return json.loads(asked.stdout)[0]
+        if asked.returncode == NO_LIST and subprocess.run([HOSTS, "targets"], capture_output=True).returncode == NO_LIST:
+            return this_machine(upcoming.needs)
+        if asked.returncode not in (UNPLACED, WAITS):
+            sys.exit(f"`hosts place` failed: {asked.stderr.strip()}")
+        if asked.returncode == UNPLACED or time.monotonic() - since > on_host.GIVE_UP:
+            print(asked.stderr, end="", file=sys.stderr)
+            return None
+        say(f"no machine that offers {' '.join(upcoming.needs) or 'a slot'} is free; looking again in {SLOT_WAIT}s")
+        time.sleep(SLOT_WAIT)
+
+
+def this_machine(needs: Sequence[str]) -> dict | None:
+    """This machine, where no list names others, if it offers `needs`."""
+    offers = subprocess.run([HOSTS, "offers", *(need for need in needs if "=" not in need)], stdout=subprocess.PIPE, text=True, check=True).stdout.split()
+    most = max((int(word[4:-1]) for word in offers if word.startswith("mem=")), default=0)
+    if held_to(needs) > most or any(need not in offers for need in needs if "=" not in need):
+        say(f"no machines list, and this machine does not offer {' '.join(needs)}")
+        return None
+    return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "most_kb": most * 1048576}
+
+
+def show(new: bytes) -> None:
+    sys.stdout.buffer.write(new)
+    sys.stdout.buffer.flush()
+
+
+def say(line: str) -> None:
+    print(f"run-checks: {line}", file=sys.stderr, flush=True)
+
+
+def ended(code: int | str | None) -> NoReturn:
+    """Why there is no result goes to stderr, with the exit that tells it from the command's own."""
+    if isinstance(code, str):
+        say(code)
+        code = NO_RESULT
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    try:
+        ended(main())
+    except SystemExit as refused:
+        ended(refused.code)
