@@ -616,7 +616,7 @@ def changes_block(changes: dict[str, list[dict]], prev_run: str) -> str:
                 f'<a class="crow" href="#{r["a"]}"><span class="id">{r["id"]}</span>'
                 f'<span class="tt">{md.renderInline(r["title"])}</span>{extra}</a>'
             )
-        pills.append(f'<button class="pill cgb" data-k="{kind}" aria-keyshortcuts="{len(pills) + 1}">{label} <span class="n">{len(rows)}</span></button>')
+        pills.append(f'<button class="pill cgb" data-k="{kind}">{label} <span class="n">{len(rows)}</span></button>')
         lists.append(f'<div class="clist" data-k="{kind}" hidden>{"".join(items) or "<p class=v-meta>none</p>"}</div>')
     return (
         f'<section class="changes"><div class="line"><span class="lbl">since {html.escape(prev_run)}</span>{"".join(pills)}</div>'
@@ -769,21 +769,20 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
     areas = Counter(e.area for e in entries)
     states = Counter(e.state_class for e in entries)
     area_pills = "".join(
-        f'<button class="pill" data-area="{html.escape(a)}"{"" if i else " aria-keyshortcuts=\"a\""}>{html.escape(a)} <span class="n">{n}</span></button>'
-        for i, (a, n) in enumerate(sorted(areas.items(), key=lambda kv: (kv[0] == "no area", -kv[1], kv[0])))
+        f'<button class="pill" data-area="{html.escape(a)}">{html.escape(a)} <span class="n">{n}</span></button>'
+        for a, n in sorted(areas.items(), key=lambda kv: (kv[0] == "no area", -kv[1], kv[0]))
     )
     state_order = ["live", "back", "to take up", "taken up", "fix landed", "held", "dismissed"]
     state_pills = "".join(
-        f'<button class="pill" data-state="{html.escape(s)}"{"" if i else " aria-keyshortcuts=\"s\""}>{html.escape(s)} <span class="n">{n}</span></button>'
-        for i, (s, n) in enumerate(sorted(states.items(), key=lambda kv: (state_order.index(kv[0]) if kv[0] in state_order else 99, kv[0])))
+        f'<button class="pill" data-state="{html.escape(s)}">{html.escape(s)} <span class="n">{n}</span></button>'
+        for s, n in sorted(states.items(), key=lambda kv: (state_order.index(kv[0]) if kv[0] in state_order else 99, kv[0]))
     )
 
     header = (
         f'<header class="head"><div><h1 class="ttl">{html.escape(title)}</h1>'
         f'<p class="v-meta">{md.renderInline(run_line)}</p></div>'
-        f'<button id="scheme" title="Switch day and night" aria-keyshortcuts="t">{SUN}{MOON}</button></header>'
+        f'<span class="tools"><button class="chrome" id="scheme" title="Switch day and night">{SUN}{MOON}</button></span></header>'
         + (changes_block(changes, prev_run) if changes else "")
-        + f'<details class="fold prose"><summary aria-keyshortcuts="r">Rulings read before this run</summary>{linkify(md.render(intro), ids)}</details>'
     )
     data = {
         e.anchor: {
@@ -810,41 +809,19 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
         .replace("__GROUPED__", grouped)
         .replace("__FLAT__", flat)
         .replace("__FULL__", full_report(title, run_line, intro, sections, entries, ids))
-        .replace("__PAGEKEYS__", json.dumps({"title": title, "keys": PAGE_KEYS}).replace("</", "<\\/"))
+        .replace("__ABOUT__", ABOUT + f"<details><summary>Rulings read before this run</summary>{linkify(md.render(intro), ids)}</details>")
         .replace("__DATA__", json.dumps(page_data).replace("</", "<\\/"))
     )
 
 
-# Every key the page answers to, which its `?` list shows and the container hub lists beside its own
-# for a page it frames; `keys` holds them space-separated, as the page names them.
-PAGE_KEYS = [
-    {"keys": "j k", "does": "Next and previous entry, opened in the sheet"},
-    {"keys": "↓ ↑", "does": "Next and previous entry, from outside the sheet"},
-    {"keys": "Esc", "does": "Close the sheet or this list, or leave a box"},
-    {"keys": "/", "does": "Filter by id or title"},
-    {"keys": "a", "does": "Go to the area filters"},
-    {"keys": "s", "does": "Go to the state filters"},
-    {"keys": "← →", "does": "Move between the filters in a row; Enter toggles one"},
-    {"keys": "1 2 3 4 5", "does": "What changed: new, state moved, reworked, dropped, unchanged"},
-    {"keys": "g", "does": "Group by lens, or list in the report's order"},
-    {"keys": "c", "does": "Show only entries with a comment"},
-    {"keys": "n", "does": "Comment on the open entry"},
-    {"keys": "e", "does": "Edit the open entry's newest comment"},
-    {"keys": "d", "does": "Delete the open entry's newest comment"},
-    {"keys": "Ctrl+Enter", "does": "Add or save the comment"},
-    {"keys": "y", "does": "Copy every comment as markdown"},
-    {"keys": "r", "does": "Show the rulings read before this run"},
-    {"keys": "w", "does": "Go to the whole report"},
-    {"keys": "t", "does": "Switch day and night"},
-    {"keys": "?", "does": "List these keys"},
-    {"keys": "Ctrl+Alt", "does": "Held, shows each control's key over it"},
-]
+ABOUT = "<p>What a retro found in the work of the agents, the entry that weighs most first. An entry opens beside the list, and the next run reads what you comment on it there.</p>"
 
 SUN = '<svg class="sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
 MOON = '<svg class="moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>'
 
-TOKENS = Path(__file__).resolve().parent.parent / "show" / "house-style" / "tokens.css"
-TEMPLATE = Path(__file__).with_name("report_page.html").read_text().replace("__TOKENS__", TOKENS.read_text())
+HOUSE_STYLE = Path(__file__).resolve().parent.parent / "show" / "house-style"
+TEMPLATE = Path(__file__).with_name("report_page.html").read_text().replace("__TOKENS__", (HOUSE_STYLE / "tokens.css").read_text()).replace(
+    "__KEYSJS__", (HOUSE_STYLE / "keys.js").read_text())
 
 
 def changes_text(text: str, committed: list[Version]) -> str:
