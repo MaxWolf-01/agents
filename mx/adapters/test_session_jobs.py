@@ -1,4 +1,4 @@
-"""Which running jobs each running session has."""
+"""Which running jobs each running session has. Run: make test, or pytest on this file."""
 
 import pytest
 
@@ -42,7 +42,11 @@ def test_a_job_goes_by_its_starters_pid_only_while_that_is_the_same_process(bega
     ("diffview a..b --watch --open", None, True),
     ("bash -c cd x && ./bin/diffview --watch", None, True),
     ("bash -c eval 'diffview --watch'", "diffview --watch", True),
+    ("bash -c eval 'bash -lc \"cd x && diffview --watch\"'", "bash -lc 'cd x && diffview --watch'", True),
+    ("bash -c eval 'nix develop -c sh -c \"tsc --watch\"'", 'nix develop -c sh -c "tsc --watch"', True),
+    ("bash -c eval 'bash -c \"job wait build --watch ready\"'", "bash -c 'job wait build --watch ready'", False),
     ("make test", None, False),
+    ("git commit -m 'the --watch flag'", "git commit -m 'the --watch flag'", False),
     ("job wait build --watch 'FAILED|passed; done' --deadline 600", None, False),
     ("bash -c eval 'job wait build --watch=ready'", "cd x; timeout 900 mx/bin/job wait build --watch=ready", False),
     ("dispatch wait backend --watch", None, False),
