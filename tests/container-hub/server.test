@@ -1675,6 +1675,17 @@ while data := os.read(0, 4096):
     retapped = next(m for m in members(WORKER) if m["id"] == listed["id"])
     check("...while one it has minimized stays minimized, now the one minimized last", ("listed", True, True),
           (told["type"], retapped["closed"], retapped["closed_at"] > minimized["closed_at"]))
+    linked = page(HOME / "linked" / "prompts.ts", "export const a = 1")
+    filing = {"session": WORKER, "target": str(linked), "aside": True, "by": "turn"}
+    filed = request("POST", "/api/open", filing)[1]
+    told = next_told(events)
+    check("a file a turn's end files is served, minimized in its unit, and told to the hub tabs as listed",
+          ("listed", ("listed", filed["id"]), 200, [True]),
+          (filed["action"], (told["type"], told["id"]), request("GET", served(linked))[0],
+           [m["closed"] for m in members(WORKER) if m["id"] == filed["id"]]))
+    by_page = page(HOME / "clicked" / "prompts.ts", "export const b = 2")
+    request("POST", "/api/open", {"unit": WORKER, "target": str(by_page), "aside": True}, {"Origin": ORIGIN})
+    check("...while a page in the hub tab that asks the same gets nothing more served", 403, request("GET", served(by_page))[0])
     events.close()
     events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=10)
     events.readline()

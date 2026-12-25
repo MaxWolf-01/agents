@@ -323,6 +323,8 @@ its file was rendered with.
 
 The line the Stop hook prints under a finished turn links the hub tab at that session's unit, /u/<session id> at the
 hub's --url, wherever the hub answers on its socket; where none does, the session page's file:// link.
+The hook also files in the unit, minimized, each file the session page links that the hub would refuse to serve, but
+for one that holds a secret by its place.
 
 The rail shows what the statusline shows: each session's context use where the hub knows it runs, and each limit of each
 account's plan, read from what mx's status line keeps under `~/.local/state/mx/status/`. A session with no file there
@@ -2089,8 +2091,9 @@ def open_page(body: dict, origins: tuple[str, ...], from_page: bool) -> tuple[in
     by = body.get("by") or "agent"
     if page.kind == "board":
         return 200, open_board(page, key, by)
-    # a tap on the phone, which leaves the desk's layout and focus as they were; a session page is no pane anyway
-    aside = from_page and body.get("aside") and page.kind != "session"
+    # a tap on the phone, or a file a turn's end files, which leaves the desk's layout and focus as they were; a
+    # session page is no pane anyway
+    aside = body.get("aside") and page.kind != "session"
     ticket, tracker = ticket_of(page, key if key != LOOSE else None, body.get("cwd"))
     mid = member_id(page.url)
     with lock:
@@ -2098,7 +2101,12 @@ def open_page(body: dict, origins: tuple[str, ...], from_page: bool) -> tuple[in
         data = load(key) or new_unit(key)
         member = next((m for m in data["members"] if m["id"] == mid), None)
         if aside and member:
-            if member.get("closed"):  # the minimized page the phone looked at last, as below
+            if not from_page:
+                member["agent"] = True
+                save(data)
+                if page.path:
+                    OPENED.add(page.path)
+            elif member.get("closed"):  # the minimized page the phone looked at last, as below
                 member["closed_at"] = now
                 save(data)
                 broadcast({"type": "listed", "unit": key, "id": mid})
@@ -2112,8 +2120,10 @@ def open_page(body: dict, origins: tuple[str, ...], from_page: bool) -> tuple[in
                       "kind": page.kind, "title": body.get("title") or title_of(page), "first": now}
             data["members"].append(member)
         if aside:  # minimized, so the desk's ctrl+alt+shift+w brings back what the phone looked at last
-            member.update(closed=True, closed_at=now, at=now, by=by)
+            member.update(closed=True, at=now, by=by, **({"closed_at": now} if from_page else {"agent": True}))
             save(data)
+            if page.path and not from_page:
+                OPENED.add(page.path)
             broadcast({"type": "listed", "unit": key, "id": mid})
             return 200, {"unit": key, "id": mid, "action": "listed", "say": f"in unit {key}, minimized", "open": None}
         if member["kind"] != page.kind:  # filed by a hub that read what it is otherwise
@@ -5397,7 +5407,9 @@ ROUTES = (
           to its unit joins it minimized, with action "listed" and the event {"type": "listed",
           "unit", "id"}, and a member stays as it is, with action "kept", the event only where it
           is minimized; neither answer has a view. A minimized page the phone opened
-          is the one ctrl+alt+shift+w brings back first."""),
+          is the one ctrl+alt+shift+w brings back first. From a local tool, "aside" files a page
+          the same way, and serves it as any page an agent opens; the Stop hook sends each file
+          the session page links so, with "by" "turn", which numbers no unit as an agent's open does."""),
     Route("POST", "/api/copies", lambda h: copying(h.json(), h.origins()),
           review=True,
           doc="""{"targets": [...]}: answers {"copies": [...]}, those of the targets, as /api/open takes
