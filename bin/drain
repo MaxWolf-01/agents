@@ -94,6 +94,7 @@ JOBS = Path(os.environ.get("DRAIN_JOBS") or REPO / "drain/jobs")
 LOG = DIR / "log.jsonl"
 HOST_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "drain/host"
 BUDGETS = ("claude/personal", "agy/gemini", "agy/3p")
+WEEK = 7 * 86400
 AT_ONCE = 12
 FRESH = 15 * 60  # seconds a reading of the week counts
 FIVE_HOUR_CAP = 85.0
@@ -496,25 +497,29 @@ class State:
             self.unread.pop(budget, None)
             before = self.readings.get(budget)
             self.readings[budget] = {**reading, "at": at}
-            if before:
+            if before and (reading["used"] < before["used"] - 1 or before["resets_at"] and before["resets_at"] <= at
+                           or next_week(before, reading)):
+                self.recent[budget].clear()  # and what ran since shows no cost: its points are gone with the week
+                self.ended = [r for r in self.ended if r.budget != budget or r.ended > at]
+            elif before:
                 self.attribute(budget, before, reading["used"], at)
-                if reading["used"] < before["used"] - 1:  # the week reset
-                    self.recent[budget].clear()
             recent = self.recent[budget]
             recent.append((at, reading["used"]))
             while recent[0][0] < at - 3600:
                 recent.popleft()
 
     def attribute(self, budget: str, before: dict, used: float, at: float) -> None:
-        """Keeps what ran since the reading before and what the week rose by. What max used meanwhile counts as theirs."""
-        ended = [r for r in self.ended if r.budget == budget and r.ended <= at]
-        whole = [r for r in ended if r.outcome in ("done", "failed")]
-        ran = {r.run: (r.job, max(min(r.ended or at, at) - max(r.since, before["at"]), 0)) for r in [*whole, *self.on(budget)]}
+        """Keeps what ran since the reading before and what the week rose by. What max used meanwhile counts as theirs. A
+        run may have ended after `at`, while the meter was asked: it ran until then, and is whole in the next reading."""
+        whole = [r for r in self.ended if r.budget == budget and r.outcome in ("done", "failed")]
+        ran = {r.run: (r.job, max(min(r.ended or at, at) - max(r.since, before["at"]), 0))
+               for r in [*whole, *self.on(budget)] if r.since < at}
         if ran:
             self.shown[budget].append((max(used - before["used"], 0), ran))
         for run in whole:
-            self.lasted.setdefault((budget, run.job), deque(maxlen=30)).append(run.ended - run.since)
-        self.ended = [r for r in self.ended if r not in ended]
+            if run.ended <= at:
+                self.lasted.setdefault((budget, run.job), deque(maxlen=30)).append(run.ended - run.since)
+        self.ended = [r for r in self.ended if r.budget != budget or r.ended > at]
 
     def cost(self, budget: str, job: str, sure: bool = False) -> float | None:
         """The points the meter has shown an item of the job to cost, None before a whole one is in its readings. What
@@ -538,6 +543,16 @@ class State:
 
     def on(self, budget: str) -> list[Running]:
         return [r for r in self.runs.values() if r.budget == budget]
+
+
+def next_week(before: dict, reading: dict) -> bool:
+    """Whether a reading is of a later week than the one before it, by when each resets. The reset of a week nothing was
+    used of yet may move on with the clock, and points used fall by themselves now and then."""
+    if not before["resets_at"]:
+        return False
+    if not reading["resets_at"]:
+        return reading["used"] < before["used"] - 1
+    return reading["resets_at"] - before["resets_at"] > WEEK / 2
 
 
 def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
@@ -659,7 +674,8 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
     if reading["used"] + coming + state.expected(budget, start.job, sure=True) > limits.until:
         return Wait(f"at its cap: {reading['used']:.1f} points are used and {coming:.1f} are running, of {limits.until:g}")
     last = max([*running, *([state.paced[budget]] if budget in state.paced else [])], key=lambda r: r.since, default=None)
-    if last and (due := last.since + state.expected(budget, last.job) / limits.rate * 3600) > now:
+    # What stalls reads as cheap while it runs, so the dearer of the two costs paces.
+    if last and (due := last.since + max(state.expected(budget, last.job, sure) for sure in (False, True)) / limits.rate * 3600) > now:
         return Wait(f"the next item starts at {clock(due)}, by its rate", due)
     return start
 

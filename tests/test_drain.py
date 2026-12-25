@@ -193,12 +193,14 @@ WEEK = 7 * 86400.0
 class Week:
     """A budget's week run forward by a stand-in clock: an item of each job costs its points and lasts its seconds, its
     points are used evenly while it runs, and max uses `his` points an hour beside them. The meter says nothing in
-    `silent`, and an item started in `offline` finds no connection when it is done and costs nothing."""
+    `silent` and takes `lag` seconds to answer, and an item started in `offline` finds no connection when it is done and
+    costs nothing."""
 
     def __init__(self, rate: float, until: float, costs: dict[str, tuple[float, float]], his: float = 0,
-                 silent: tuple[float, float] = (0, 0), offline: tuple[float, float] = (0, 0)):
+                 silent: tuple[float, float] = (0, 0), offline: tuple[float, float] = (0, 0), lag: float = 0):
         self.state, self.jobs = drain.State(), {name: drain.Job(name, ("x",), (BUDGET,)) for name in costs}
         self.now, self.costs, self.his, self.silent, self.offline = 1000.0, costs, his, silent, offline
+        self.lag, self.asked = lag, None  # the reading the meter has yet to give
         self.gone: set[str] = set()
         self.starts: list[tuple[str, float]] = []
         off = {"rate": 0.0, "until": 100.0, "paused": False, "every_week": False}
@@ -221,8 +223,10 @@ class Week:
         for run in [r for r in self.state.runs.values() if self.now - r.since >= self.costs[r.job][1]]:
             self.fold("end", run=run.run, outcome="offline" if run.run in self.gone else "done", item=run.run)
         if self.now % 120 == 0 and not self.silent[0] <= self.now <= self.silent[1]:
-            week = {"used": self.used(), "resets_at": WEEK, "five_hour": None}
-            self.fold("reading", read_at=self.now, budgets={BUDGET: week})
+            self.asked = {"read_at": self.now, "budgets": {BUDGET: {"used": self.used(), "resets_at": WEEK, "five_hour": None}}}
+        if self.asked and self.now >= self.asked["read_at"] + self.lag:
+            self.fold("reading", **self.asked)
+            self.asked = None
         if not isinstance(found := drain.decide(self.state, self.jobs, BUDGET, self.now), drain.Start):
             return False
         self.fold("start", run=str(self.now), budget=BUDGET, job=found.job, entry=found.entry)
@@ -238,9 +242,9 @@ SPANS = st.tuples(st.floats(1000, 10000), st.floats(0, 10000)).map(lambda a: (a[
 
 
 @settings(max_examples=25, deadline=None)
-@given(rate=st.floats(0.5, 200), until=st.floats(5, 100), cost=COSTS, his=st.floats(0, 5), silent=SPANS, offline=SPANS)
-def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, cost, his, silent, offline) -> None:
-    week = Week(rate, until, {"stand-in": cost}, his, silent, offline)
+@given(rate=st.floats(0.5, 200), until=st.floats(5, 100), cost=COSTS, his=st.floats(0, 5), silent=SPANS, offline=SPANS, lag=st.floats(0, 110))
+def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, cost, his, silent, offline, lag) -> None:
+    week = Week(rate, until, {"stand-in": cost}, his, silent, offline, lag)
     for _ in range(2500):
         if not week.step():
             continue
@@ -266,6 +270,64 @@ def test_two_jobs_that_cost_unlike_amounts_keep_to_the_rate_together(rate, one, 
     # An hour may hold beside its rate the item at each end of it, and what the readings had yet to tell apart.
     for _, at in week.starts:
         assert week.points(at, at + 3600) <= rate * 1.1 + 2
+
+
+class Past:
+    """What the log says of one job on one budget, each line at a second of its own."""
+
+    def __init__(self, rate: float, resets_at: float = WEEK):
+        self.state, self.jobs, self.resets_at = drain.State(), {"videos": drain.Job("videos", ("x",), (BUDGET,))}, resets_at
+        off = drain.asdict(drain.Limits())
+        self.fold(0, "limit", budget=BUDGET, **{"from": off, "to": {**off, "rate": rate}})
+
+    def fold(self, at: float, kind: str, **fields: object) -> None:
+        self.state.fold({"at": at, "who": "loop", "type": kind, "why": "", **fields})
+
+    def start(self, at: float, run: str) -> None:
+        self.fold(at, "start", run=run, budget=BUDGET, job="videos", entry=None)
+
+    def done(self, at: float, run: str) -> None:
+        self.fold(at, "end", run=run, outcome="done", item=run)
+
+    def read(self, asked: float, used: float, said: float | None = None) -> None:
+        self.fold(said or asked, "reading", read_at=asked, budgets={BUDGET: {"used": used, "resets_at": self.resets_at, "five_hour": None}})
+
+    def decide(self, now: float):
+        return drain.decide(self.state, self.jobs, BUDGET, now)
+
+
+def test_an_item_that_ends_while_the_meter_is_asked_costs_what_it_used() -> None:
+    past = Past(rate=8)
+    past.read(0, used=10)
+    past.start(10, "first")
+    past.done(105, "first")
+    past.read(100, used=18, said=110)
+    past.read(125, used=18)
+    due = past.decide(130)
+    assert isinstance(due, drain.Wait) and due.until >= 10 + 3600, "8 points are an hour of the rate"
+
+
+def test_an_item_that_stalls_makes_the_next_no_cheaper() -> None:
+    past = Past(rate=10)
+    past.read(0, used=10)
+    past.start(0, "first")
+    past.done(120, "first")
+    past.read(120, used=12)
+    past.start(1000, "stalled")
+    for at in range(1000, 1700, 120):
+        past.read(at, used=12)
+    assert isinstance(past.decide(1700), drain.Wait), "2 points are 12 minutes of the rate"
+
+
+def test_an_item_that_ran_over_the_reset_does_not_read_as_free() -> None:
+    past = Past(rate=1000, resets_at=1000)
+    past.read(880, used=90)
+    past.start(890, "old week")
+    past.done(990, "old week")
+    past.resets_at = 1000 + WEEK
+    past.read(1000, used=0)
+    past.start(1010, "new week")
+    assert past.decide(1100).why == "the first item of videos shows what one costs"
 
 
 def test_from_a_pause_on_nothing_starts_and_from_a_resume_on_it_goes_on() -> None:
