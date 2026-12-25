@@ -3886,7 +3886,7 @@ IN_ALARM = """(() => { const probe = Object.assign(document.createElement('span'
     return e && getComputedStyle(e).color === alarm; })()"""
 PROJECTS = lambda tab: tab.evaluate("[...document.querySelectorAll('#start-projects li .path')].map(p => p.title)")
 OPTIONS = """[...document.querySelectorAll('#starter .pick')].reduce((rows, r) => ({ ...rows,
-    [r.dataset.k]: [...r.querySelectorAll('.o')].map(o => o.textContent.replace(/\\d+$/, '')) }), {})"""
+    [r.dataset.k]: [...r.querySelectorAll('.o')].map(o => [...o.childNodes].filter(n => !n.matches?.('.cap')).map(n => n.textContent).join('')) }), {})"""
 PICKED = "[...document.querySelectorAll('#starter .pick .o.on')].map(o => o.dataset.value)"
 # what the form would start: the project picked in its list, and the option lit in each row ("" where none is), a model
 # named under "other" by its name
