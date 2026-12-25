@@ -8,7 +8,7 @@ from pathlib import Path
 from base_harness import implementing, running
 from operation_hook import current
 
-ADAPTER_DEFINES = ("launch", "read_run", "SESSION_VARIABLES")
+ADAPTER_DEFINES = ("launch", "read_run")
 
 
 class Refused(Exception):
@@ -66,7 +66,7 @@ def launch(ask: Ask) -> Launch:
         raise Refused("a --bare run takes its own --system-prompt: a base harness's default one is written for a session with tools")
     made = running(ask.get("model")).launch(ask)
     if "apart" in ask:
-        made.env.update(dict.fromkeys(name for adapter in implementing("run") for name in adapter.SESSION_VARIABLES))
+        made.env.update(dict.fromkeys(name for adapter in implementing("hook") for name in adapter.SESSION_VARIABLES))
     return made
 
 

@@ -102,7 +102,7 @@ class Subscription:
 class Work:
     kind: str
     runs: Runs = "window"
-    wrote: str = ""  # the family that wrote what a review judges
+    wrote: str = ""  # the family that wrote what a review judges; empty where unknown
     named: str = ""  # the model asked for in the default's place
     account: str = PERSONAL
     drain: str = ""  # the subscription a usage drain is of
@@ -185,8 +185,8 @@ def families(work: Work) -> list[str]:
 
 
 def family_of(harness: str) -> str:
-    """The family whose models run on `harness`."""
-    return next(family for family in FAMILIES if base_harness.for_model(KINDS["review"][family]["model"]) == harness)
+    """The family whose models run on `harness`; empty where that is no one family."""
+    return next((family for family in FAMILIES if base_harness.for_model(KINDS["review"][family]["model"]) == harness), "")
 
 
 # --- what is left
@@ -245,7 +245,7 @@ class Args:
     model: str = ""
     """A model to use in the default's place: one the user named, or one you have a reason for."""
     wrote: Literal["claude", "gemini"] | None = None
-    """The family that wrote what a review judges; the one this session runs on if not given."""
+    """The family that wrote what a review judges; the one this session runs on if not given, where its base harness runs one alone."""
     account: str = ""
     """The account the project's work is on. If not given: DISPATCH_ACCOUNT, else `personal` for a worker and this session's for the rest."""
     drain: str = ""

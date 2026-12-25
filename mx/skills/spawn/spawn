@@ -96,7 +96,7 @@ class Args:
 
 def main(args: Args) -> int:
     if args.base == "pi":
-        return refuse("--base pi starts nothing yet; it waits on the agents ticket pi-moves-long-calls-to-job")
+        return refuse("--base pi starts nothing yet: pi's adapter has no unattended run")
     if not NAME.fullmatch(args.name):
         return refuse(f"bad name '{args.name}': letters, digits, dot, dash and underscore only")
     if args.fork and args.continue_:

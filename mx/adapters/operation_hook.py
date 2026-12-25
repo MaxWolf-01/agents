@@ -11,7 +11,7 @@ from transcripts import SHELLS, WRITES
 
 ADAPTER_DEFINES = (
     "owns", "Event", "present", "is_it", "session_id", "print_mode", "home", "homes", "account_of", "named_account",
-    "on_the_hub", "plugin_data",
+    "on_the_hub", "plugin_data", "SESSION_VARIABLES",
 )
 
 # What an event is to a hook, whatever the base harness calls it. `calls done` gives calls their results; an event
@@ -67,9 +67,11 @@ def read(hook: dict) -> Event:
 
 
 def current():
-    """The adapter of the session this process runs in."""
+    """The adapter of the session this process runs in. A command under `job` has no base harness above it, only its
+    caller's environment, and there the first present in NAMES decides."""
     default, *_ = hooked = implementing("hook")
-    return nearest([adapter for adapter in hooked if adapter.present()], above()) or default
+    present = [adapter for adapter in hooked if adapter.present()]
+    return nearest(present, above()) or next(iter(present), default)
 
 
 def nearest(present: list, processes: Iterable[tuple[int, list[str]]]) -> object | None:

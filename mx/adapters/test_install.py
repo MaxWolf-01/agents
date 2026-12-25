@@ -119,10 +119,11 @@ def test_a_fresh_home_gets_agys_instructions_and_status_line(home: Path) -> None
     assert leads_to(home / script.removeprefix("~/")) == Path("agy/statusline.sh")
 
 
-def test_a_fresh_home_gets_pis_instructions(home: Path) -> None:
+def test_a_fresh_home_gets_pis_instructions_and_extension(home: Path) -> None:
     assert Pi().run() == {}
     assert leads_to(home / ".pi/agent/AGENTS.md") == Path("base-harness/AGENTS.md")
     assert leads_to(home / ".pi/agent/APPEND_SYSTEM.md") == Path("base-harness/PERMISSIONS.md")
+    assert leads_to(home / ".pi/agent/extensions/mx-job.ts") == Path("mx/adapters/pi/job.ts")
 
 
 def test_what_is_in_place_is_not_written_again(home: Path) -> None:
