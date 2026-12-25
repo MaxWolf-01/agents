@@ -129,6 +129,18 @@ def started(pid: int | str = "self") -> str:
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
 
 
+def newer_mx(home: Path) -> Path:
+    """An mx installed under `home`, newer than any release, each of whose files a hub might take for its own fails or
+    says otherwise."""
+    newer = home / ".claude/plugins/cache/market/mx/99.0.0"
+    for script in ("skills/tracker/tracker.py", "bin/tracker"):
+        page(newer / script, "#!/bin/sh\nexit 1\n").chmod(0o755)
+    for module in ("session-page/session_page.py", "handoff/checkpoint.py"):
+        page(newer / "skills" / module, "raise RuntimeError('the installed mx')\n")
+    page(newer / "skills/show/house-style/tokens.css", "/* the installed mx */")
+    return newer
+
+
 def page(path: Path, body: str = "<!doctype html><p>a page</p>") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(body)
@@ -319,6 +331,7 @@ exit 1
         hljs = self.home / ".cache/diffview" / ("hljs-" + re.search(r'HLJS_VERSION = "(.+)"', (BIN / "diffview").read_text())[1])
         hljs.mkdir(parents=True)
         (hljs / "highlight.min.js").write_text("")  # fails its pin, so diffview neither fetches nor highlights
+        newer_mx(self.home)
         self.t0 = float(int(time.time()) + 3600)
         self.clock = Clock(self.t0)
         self.commits = itertools.count(int(self.t0) - 100_000, 10)

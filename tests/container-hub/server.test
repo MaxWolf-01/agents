@@ -742,6 +742,7 @@ while data := os.read(0, 4096):
         then.write_text(json.dumps({"sessionId": CONTINUED, "status": "idle"}))
         status_code, answer = asked("hand-off")
         first = hub.pickup_line(str(handoff.resolve())).encode()
+        check("the line that picks a handoff up runs the hub's own mx", True, f"`{fakes.MX}/skills/handoff/pickup.py ".encode() in first)
         check("a click types /clear, then, once the registry names the new "
               "session, the line that picks up its handoff by its path, and nothing else", (200, CONTINUED, f"/u/{CONTINUED}", pasted(b"/clear", first)),
               (status_code, answer.get("unit"), answer.get("view"), got(pasted(b"/clear", first))))
@@ -1980,17 +1981,12 @@ while data := os.read(0, 4096):
         os.killpg(pc_hub.pid, signal.SIGKILL)
         pc_hub.wait()
 
-    # --- a hub as its user service runs it, beside a newer mx installed under HOME and on PATH, each of whose files the hub
-    # would read fails or says otherwise; and here no diffview beside it
+    # --- a hub as its user service runs it, beside a newer mx installed under HOME and on PATH, (fakes.newer_mx);
+    # and here no diffview beside it
 
     lone_bin = fakes.own_bin(SCRATCH / "lone", "container-hub", "container-hub.html", "container-hub-streams.js")
     service_home = SCRATCH / "service-home"
-    newer = service_home / ".claude/plugins/cache/market/mx/99.0.0"
-    for script in ("skills/tracker/tracker.py", "bin/tracker"):
-        page(newer / script, "#!/bin/sh\nexit 1\n").chmod(0o755)
-    for module in ("session-page/session_page.py", "handoff/checkpoint.py"):
-        page(newer / "skills" / module, "raise RuntimeError('the installed mx')\n")
-    page(newer / "skills/show/house-style/tokens.css", "/* the installed mx */")
+    newer = fakes.newer_mx(service_home)
     page(service_home / ".claude/session-pages" / WORKER / "session.md", "# The importer\n")
     page(service_home / ".claude/session-pages" / WORKER / "index.html")
     page(service_home / ".claude/session-pages" / WORKER / "turns/01.md", "---\ndate: 2026-10-07\n---\n\n# Imported the CSV\n")

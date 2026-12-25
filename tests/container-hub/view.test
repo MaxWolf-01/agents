@@ -4793,8 +4793,6 @@ def a_peers_session_set_aside(w: World) -> None:
 @scenario
 def a_peers_item_judged(w: World) -> None:
     """hypervisor-ranks-what-waits-on-max: this host's hub reads the judgments of every host's items."""
-    if not fakes.READER:
-        return skipped("a judgment of the laptop's item", "no mx plugin here, whose session page reader the hub reads a question by")
     with laptop_relayed(w) as lap:
         asking = lap.home / ".claude/session-pages" / PEER
         fakes.page(asking / "index.html")

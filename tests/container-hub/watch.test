@@ -482,7 +482,11 @@ try:
     skills = fakes.MX / "skills"
     check("the hub's code is that of the session page's reader, the handoff hooks and the tracker too", set(),
           {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker.py"} - set(w.hub.CODE))
-    w.hub.CODE = (code / "container-hub", code / "diffview", adapter)
+    own_skills = w.scratch / "plugin/skills"
+    own_skills.unlink()
+    shutil.copytree(skills, own_skills)
+    reader = own_skills / "session-page/session_page.py"
+    w.hub.CODE = (code / "container-hub", code / "diffview", adapter, reader)
     w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
     w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE = w.hub.PAGE_CODE = (
         code / "container-hub.html", code / "container-hub-streams.js", code / "diffview.html")
@@ -498,6 +502,20 @@ try:
     w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
     adapter.write_text("changed = True\n")
     check("...and so is that of mx's adapters, which it reads sessions through", True, watched.step(3))
+    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
+    whole = reader.read_text()
+    reader.write_text(whole + "\nimport iniconfig\n")  # a package neither this test nor the hub names
+    check("a session page's reader changed to one a new hub could not load leaves the hub on the code it runs", False, watched.step(3))
+    check("...and the log says why", True, re.search(r"its mx does not load.*No module named 'iniconfig'", "\n".join(said()), re.DOTALL) is not None)
+    script = code / "container-hub"
+    script.write_text(script.read_text().replace('# dependencies = ["tyro", ', '# dependencies = ["iniconfig", "tyro", ', 1))
+    check("...until the hub's script names the package it lacked", True, watched.step(3))
+    shutil.copy2(BIN / "container-hub", script)
+    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
+    reader.write_text(whole + "\n# changed\n")
+    check("the session page's reader changed to one that loads is run", True, watched.step(3))
+    shutil.rmtree(own_skills)
+    own_skills.symlink_to(skills)
     w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
     adapters = w.scratch / "plugin/adapters"
     for name, front_end, why in (("without", None, "No module named 'front_end'"), ("broken", "import no_such_module\n", "No module named"),

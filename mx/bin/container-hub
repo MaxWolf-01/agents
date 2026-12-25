@@ -311,8 +311,9 @@ the hub hands to a top-level load of / alone, so a page the hub serves cannot ac
 It shares the tab's origin all the same, so a page that scripts the tab itself is not stopped; only a page served from
 another origin would be.
 
-The hub runs its own code, diffview's beside it, and that of the adapters and the skills' modules of the mx it ships with, as they
-were when it started; an mx installed elsewhere on the host is none of it. Within a few seconds of any
+The hub runs its own code, diffview's beside it, and, of the mx it ships with, the adapters, the session page's reader and the
+handoff hooks, as they were when it started; that mx's tracker it runs from disk at each ask. An mx installed elsewhere on
+the host is none of it. Within a few seconds of any
 changing on disk it runs again, in the same process and on the same sockets, once the requests under way are answered: a
 request made meanwhile waits for the new code, and every event stream is back within a second. Code that does not
 compile it leaves on disk, and says so once in its log. The pages' code (container-hub.html, diffview.html) it reads at
@@ -455,7 +456,15 @@ def load_skills() -> tuple[Any, Any]:
 
 
 page_reader, handoff_hooks = load_skills() if sys.argv[1:2] != ["open"] else (None, None)  # `open` reads no session
-SKILL_CODE = tuple(sorted(Path(f) for m in list(sys.modules.values()) if (f := getattr(m, "__file__", None)) and Path(f).is_relative_to(SKILLS)))
+
+
+def skill_code() -> tuple[Path, ...]:
+    """The skills' files this process has loaded: most of a skill's directory is no part of the hub."""
+    loaded = {Path(m.__file__) for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
+    return tuple(sorted(p for p in loaded if p.is_relative_to(SKILLS)))
+
+
+SKILL_CODE = skill_code()
 
 TRELLIS = {  # fetched, not committed: its licence asks a sponsorship for commercial use
     "index.js": "239bc6506cdc4b4391a34a091d87fe4dc7ab46a2152f24781bd261621a652220",
@@ -6632,7 +6641,7 @@ def code_changed() -> bool:
 
 def mx_fails() -> str:
     """Why a hub started now could not import mx's modules; empty where it would."""
-    loaded = subprocess.run([sys.executable, "-B", str(SCRIPT), "--help"], capture_output=True, text=True, check=False)
+    loaded = subprocess.run(start_commands("--help")[0], capture_output=True, text=True, check=False)
     return loaded.stderr.strip() if loaded.returncode != 0 else ""
 
 
@@ -6690,11 +6699,16 @@ def dependencies(script: Path) -> str | None:
 DEPENDENCIES = dependencies(SCRIPT)
 
 
+def start_commands(*args: str) -> tuple[list[str], ...]:
+    """What starts the script on disk, the first to try first: this interpreter, whose environment holds the script's
+    packages, unless the script names others since; then its `#!`, which has uv install them."""
+    own = [str(SCRIPT), *args]
+    return ([sys.executable, *own], own) if dependencies(SCRIPT) == DEPENDENCIES else (own,)
+
+
 def run_again(held: dict[str, int]) -> None:
     """Exec the script anew in this process, on its flags, lock and listening sockets, once the requests under way are
-    answered and no paste is half typed. It runs on this interpreter, whose environment holds the script's packages,
-    unless the script names others since: then through its `#!`, which has uv install them. Returns only where neither
-    exec started."""
+    answered and no paste is half typed. Returns only where no exec started."""
     changed = [p.name for p, was, now in zip(CODE, LOADED, map(stamp, CODE)) if was != now]
     print(f"running again: {' and '.join(changed)} changed on disk", file=sys.stderr, flush=True)
     RESTARTING.set()
@@ -6705,8 +6719,7 @@ def run_again(held: dict[str, int]) -> None:
         for fd in held.values():
             os.set_inheritable(fd, True)
         env = {**os.environ, LISTENING: json.dumps(held)}
-        argv = [str(SCRIPT), *sys.argv[1:]]
-        for command in ([sys.executable, *argv], argv) if dependencies(SCRIPT) == DEPENDENCIES else (argv,):
+        for command in start_commands(*sys.argv[1:]):
             try:
                 os.execve(command[0], command, env)
             except OSError as e:

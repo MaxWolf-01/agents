@@ -198,7 +198,7 @@ try:
 
     with gate:
         restarted = fakes.load(w.clock, hub.STATE)
-        restarted.BEHIND.waits = False
+        restarted.BEHIND.waits, restarted.TRACKER = False, hub.TRACKER
         first = answered(lambda: next((u for u in restarted.hub_view()["units"] if u["unit"] == READER), None))
         check("a hub started while git and the tracker are held answers its first read, the unit there without its tree "
               "or tickets until they answer", (None, {}), shown(first))
