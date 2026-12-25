@@ -22,7 +22,7 @@ A job is a file drain/jobs/<name>.toml:
 
 `--one` exits 3 when nothing is left, 4 when the connection is gone, and any other code but 0 when the item failed;
 it prints the item then too, so three failures set that item aside. $DRAIN_ASIDE holds the job's items set aside, a
-JSON list of ids to pass over. Three failures that name no item, or five items set aside in a row, set the whole job
+JSON list of ids to pass over, for both calls. Three failures that name no item, or five items set aside in a row, set the whole job
 aside. A command ended by SIGTERM lets go of its item, so a later call does it.
 
 Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), which is only appended to:
@@ -76,7 +76,8 @@ import time
 import tomllib
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, NoReturn, Union
@@ -130,22 +131,6 @@ class Running:
 
 
 @dataclass
-class Cost:
-    """What the meter has shown a job's items to cost on one budget."""
-
-    points: float = 0.0
-    seconds: float = 0.0
-    lasted: deque = field(default_factory=lambda: deque(maxlen=30))
-    seen: bool = False  # whether a reading has come since an item of it ended
-
-    def item(self, unseen: float) -> float:
-        if not self.seen:
-            return GUESS
-        items = self.seconds / max(sum(self.lasted) / len(self.lasted), 1e-3)
-        return (self.points + unseen) / max(items, 1.0)
-
-
-@dataclass
 class State:
     limits: dict = field(default_factory=lambda: {b: Limits() for b in BUDGETS})
     set_at: dict = field(default_factory=dict)  # when a budget's rate or cap was last set
@@ -158,7 +143,11 @@ class State:
     ended: list = field(default_factory=list)  # runs ended since their budget's last reading
     paced: dict = field(default_factory=dict)  # by budget: its last run that counts against the rate
     offline: dict = field(default_factory=dict)  # by budget: when an item last found the connection gone
-    costs: dict = field(default_factory=dict)  # Cost by (budget, job)
+    # By budget, what each time between two readings showed: the points the week rose by, and by run its job and the
+    # seconds it ran. And by (budget, job), how long its last items took.
+    shown: dict = field(default_factory=lambda: {b: deque(maxlen=200) for b in BUDGETS})
+    lasted: dict = field(default_factory=dict)
+    fitted: dict = field(default_factory=dict)  # points_a_second of `shown`, by budget, until its next reading
     left: dict = field(default_factory=dict)  # by (budget, job): its last count, None where not known
     made: dict = field(default_factory=dict)  # items done since the plan was written, by (budget, entry)
     done: dict = field(default_factory=dict)  # by job
@@ -260,37 +249,74 @@ class State:
             self.readings[budget] = {**reading, "at": at}
             if before:
                 self.attribute(budget, before, reading["used"], at)
+                if reading["used"] < before["used"] - 1:  # the week reset
+                    self.recent[budget].clear()
             recent = self.recent[budget]
             recent.append((at, reading["used"]))
             while recent[0][0] < at - 3600:
                 recent.popleft()
 
     def attribute(self, budget: str, before: dict, used: float, at: float) -> None:
-        """Shares what the week rose by since the reading before among the jobs, by how long their items ran in between.
-        What max used meanwhile counts as theirs."""
+        """Keeps what ran since the reading before and what the week rose by. What max used meanwhile counts as theirs."""
+        self.fitted.pop(budget, None)
         ended = [r for r in self.ended if r.budget == budget and r.ended <= at]
-        shares: dict[str, float] = {}
-        for run in [*ended, *(r for r in self.runs.values() if r.budget == budget)]:
-            ran = min(run.ended or at, at) - max(run.since, before["at"])
-            shares[run.job] = shares.get(run.job, 0) + max(ran, 0)
-        rose, ran = max(used - before["used"], 0), sum(shares.values())
-        for job, seconds in shares.items():
-            cost = self.costs.setdefault((budget, job), Cost())
-            # The factor lets what an item cost weeks ago fade.
-            cost.points = cost.points * 0.98 + (rose * seconds / ran if ran else 0)
-            cost.seconds = cost.seconds * 0.98 + seconds
+        ran = {r.run: (r.job, max(min(r.ended or at, at) - max(r.since, before["at"]), 0)) for r in [*ended, *self.on(budget)]}
+        if ran:
+            self.shown[budget].append((max(used - before["used"], 0), ran))
         for run in ended:
-            cost = self.costs.setdefault((budget, run.job), Cost())
             if run.outcome in ("done", "failed"):
-                cost.lasted.append(run.ended - run.since)
-                cost.seen = True
+                self.lasted.setdefault((budget, run.job), deque(maxlen=30)).append(run.ended - run.since)
+            else:  # it was cut short, so its time says nothing of what a whole item costs
+                for _, ran in self.shown[budget]:
+                    ran.pop(run.run, None)
         self.ended = [r for r in self.ended if r not in ended]
 
-    def cost(self, budget: str, job: str) -> float:
-        return self.costs.get((budget, job), Cost()).item(UNSEEN[budget])
+    def cost(self, budget: str, job: str) -> float | None:
+        """The points the meter has shown an item of the job to cost, None before a whole one is in its readings."""
+        seconds = sum(s for _, ran in self.shown[budget] for j, s in ran.values() if j == job)
+        if not (lasted := self.lasted.get((budget, job))) or not seconds:
+            return None
+        mean = max(sum(lasted) / len(lasted), 1e-3)
+        if budget not in self.fitted:
+            self.fitted[budget] = points_a_second(self.shown[budget])
+        return self.fitted[budget][job] * mean + UNSEEN[budget] / max(seconds / mean, 1)
+
+    def expected(self, budget: str, job: str) -> float:
+        cost = self.cost(budget, job)
+        return GUESS if cost is None else cost
+
+    def set_aside(self, job: str) -> list[str]:
+        return [item for name, item in self.aside if name == job and item is not None]
 
     def on(self, budget: str) -> list[Running]:
         return [r for r in self.runs.values() if r.budget == budget]
+
+
+def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
+    """What a second of each job costs, none less than nothing, by the least squares over what the readings showed: jobs that
+    ran side by side are told apart by the times they ran in other shares."""
+    rows = []
+    for rose, ran in shown:
+        row: dict[str, float] = {}
+        for job, seconds in ran.values():
+            row[job] = row.get(job, 0) + seconds
+        rows.append((rose, row))
+    square: dict[tuple[str, str], float] = {}
+    side: dict[str, float] = {}
+    for rose, row in rows:
+        for job, seconds in row.items():
+            side[job] = side.get(job, 0) + rose * seconds
+            for other, others in row.items():
+                square[job, other] = square.get((job, other), 0) + seconds * others
+    # It starts from what each would cost if all cost the same, which stands where the readings cannot tell them apart.
+    total = sum(seconds for _, row in rows for seconds in row.values())
+    found = dict.fromkeys(side, sum(rose for rose, _ in rows) / total if total else 0.0)
+    for _ in range(100 if len(found) > 1 else 1):
+        for job in found:
+            if square[job, job]:
+                rest = sum(square.get((job, other), 0) * found[other] for other in found if other != job)
+                found[job] = max((side[job] - rest) / square[job, job], 0)
+    return found
 
 
 def changed(e: dict) -> str:
@@ -379,15 +405,14 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
     if not (found := candidates(state, jobs, budget, now)):
         return Wait("nothing is left to do", dry=not running)
     start = found[0]
-    known = state.costs.get((budget, start.job))
-    if not (known and known.seen) and any(r.job == start.job for r in [*running, *state.ended] if r.budget == budget):
+    if state.cost(budget, start.job) is None and any(r.job == start.job for r in [*running, *state.ended] if r.budget == budget):
         return Wait(f"the first item of {start.job} shows what one costs")
     # What ran since the reading may not be in it yet, so all of it counts as still to come.
-    coming = sum(state.cost(budget, r.job) for r in [*running, *(r for r in state.ended if r.budget == budget)])
-    if reading["used"] + coming + state.cost(budget, start.job) > limits.until:
+    coming = sum(state.expected(budget, r.job) for r in [*running, *(r for r in state.ended if r.budget == budget)])
+    if reading["used"] + coming + state.expected(budget, start.job) > limits.until:
         return Wait(f"at its cap: {reading['used']:.1f} points are used and {coming:.1f} are running, of {limits.until:g}")
     last = max([*running, *([state.paced[budget]] if budget in state.paced else [])], key=lambda r: r.since, default=None)
-    if last and (due := last.since + state.cost(budget, last.job) / limits.rate * 3600) > now:
+    if last and (due := last.since + state.expected(budget, last.job) / limits.rate * 3600) > now:
         return Wait(f"the next item starts at {clock(due)}, by its rate", due)
     return start
 
@@ -474,7 +499,7 @@ def launch(run: str, job: Job, budget: str, aside: list[str]) -> None:
                                   pass_fds=[fd], start_new_session=True, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   env={**os.environ, "DRAIN_ASIDE": json.dumps(aside)})
-        os.write(fd, str(runner.pid).encode())
+        os.pwrite(fd, str(runner.pid).encode(), 0)
     finally:
         os.close(fd)
 
@@ -491,7 +516,7 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
         with out.open("wb") as o, err.open("wb") as e:
             child = subprocess.Popen([*job["command"], "--one", "--budget", budget], stdin=subprocess.DEVNULL, stdout=o,
                                      stderr=e, cwd=Path.home(), pass_fds=[fd], start_new_session=True)
-        os.write(fd, f" {child.pid}".encode())
+        os.pwrite(fd, f"{os.getpid()} {child.pid}".encode(), 0)  # over the same pid, whichever of the two writes it first
         code, ended = attend(child, stop, job["minutes"] * 60)
     except OSError as e:
         err.write_text(str(e))
@@ -623,7 +648,7 @@ class Loop:
                     return found.until
                 run = f"{time.strftime('%Y%m%dT%H%M%S', time.localtime(now))}-{uuid.uuid4().hex[:6]}"
                 log.append("start", "loop", run=run, budget=budget, job=found.job, entry=found.entry)
-                launch(run, jobs[found.job], budget, [i for j, i in log.state.aside if j == found.job and i is not None])
+                launch(run, jobs[found.job], budget, log.state.set_aside(found.job))
                 self.watch(run)
 
     # - items
@@ -664,10 +689,9 @@ class Loop:
             due = max(due, self.asked.get("tell", 0.0) + TELL_AGAIN)
         if due > now:
             return due
-        said = ("; ".join(n[2] for n in state.news) if state.news else
-                f"nothing is left to do on {', '.join(dry)}, and that budget is open")
+        said = "; ".join([*(n[2] for n in state.news), *(f"{b} is open and nothing is left to do on it" for b in dry)])
         said = f"The drain: {said}. Look with plan_drain and write its plan, by your instructions' The drain."
-        fields = {"about": "change" if state.news else "dry", "upto": state.lines, "budgets": [] if state.news else dry, "said": said}
+        fields = {"about": "change" if state.news else "dry", "upto": state.lines, "budgets": dry, "said": said}
 
         def answer(code, out, error, asked) -> None:
             with self.log as log:
@@ -681,14 +705,15 @@ class Loop:
 
     # - what the loop asks
 
-    def ask(self, key: object, command: list[str], answer: Callable, given: str = "") -> None:
+    def ask(self, key: object, command: list[str], answer: Callable, given: str = "", aside: Iterable[str] = ()) -> None:
         now = self.asked[key] = time.time()
         with tempfile.TemporaryFile() as stdin:
             stdin.write(given.encode())
             stdin.seek(0)
             try:
                 child = subprocess.Popen(command, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         cwd=Path.home(), start_new_session=True)
+                                         cwd=Path.home(), start_new_session=True,
+                                         env={**os.environ, "DRAIN_ASIDE": json.dumps(list(aside))})
             except OSError as e:
                 answer(-1, "", str(e), now)
                 return
@@ -742,7 +767,7 @@ class Loop:
         if not state.on(budget) and (limits.paused or not limits.rate):
             return asked + IDLE_POLL
         fresh = [r.ended for r in state.ended if r.budget == budget
-                 and not state.costs.get((budget, r.job), Cost()).seen]
+                 and state.cost(budget, r.job) is None]
         due = min([asked + POLL, *(max(at, asked) + POLL / 6 for at in fresh)])
         if reading and reading["resets_at"] and reading["resets_at"] > asked:
             due = min(due, reading["resets_at"])
@@ -761,7 +786,8 @@ class Loop:
                 if (due := self.asked.get(key, 0.0) + LEFT_EVERY) > now:
                     dues.append(due)
                     continue
-                self.ask(key, [*jobs[name].command, "--left", "--budget", budget], self.counted(budget, name))
+                self.ask(key, [*jobs[name].command, "--left", "--budget", budget], self.counted(budget, name),
+                         aside=state.set_aside(name))
         return min(dues, default=None)
 
     def counted(self, budget: str, name: str) -> Callable:
@@ -813,8 +839,10 @@ def read_weeks(budgets: list[str]) -> dict[str, dict]:
     for adapter in implementing("quota"):
         if not any(b.startswith(adapter.name + "/") for b in budgets):
             continue
-        # A login of this host is asked before the account's setup-token, whose reading is a paid call of one token.
-        for held in (lambda account: None, token_week):
+        # A login of this host is asked before the account's setup-token, whose reading is a paid call of one token, and
+        # only the token of a budget asked for is opened.
+        unread = lambda account: "error" in found.get(f"{adapter.name}/{account}", {})
+        for held in (lambda account: None, lambda account: token_week(account) if unread(account) else None):
             for plan in adapter.plans(held):
                 if "error" in found.get(budget := f"{adapter.name}/{plan.account}", {}):
                     found[budget] = week_of_plan(plan)
@@ -871,8 +899,7 @@ def status(state: State, now: float) -> dict:
                       "says": found.why if isinstance(found, Wait) else f"{found.job} is next"}
     return {"running": loop_runs(), "prompt": state.prompt, "plan": state.plan, "errors": errors, "budgets": budgets,
             "jobs": {name: {"budgets": list(job.budgets),
-                            "cost": {b: round(state.cost(b, name), 3) for b in job.budgets
-                                     if (b, name) in state.costs and state.costs[b, name].seen},
+                            "cost": {b: round(cost, 3) for b in job.budgets if (cost := state.cost(b, name)) is not None},
                             "left": {b: state.left.get((b, name)) for b in job.budgets},
                             "done": state.done.get(name, 0), "aside": state.aside.get((name, None))}
                      for name, job in jobs.items()},
@@ -1125,6 +1152,7 @@ def main() -> None:
     args = sys.argv[1:] or ["status"]
     if args[0] == "_item":
         run_item(args[1], args[2], json.loads(args[3]), int(args[4]))
+        return
     listing = args[0] in ("-h", "--help")
     command = Union[tuple(
         Annotated[kind, subcommand(name, prefix_name=False,
@@ -1192,11 +1220,12 @@ def end(run: str) -> None:
             fcntl.flock(held, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             runner, *command = map(int, held.read().split())
-            if alive(runner):
-                os.kill(runner, signal.SIGTERM)
-            else:
-                for leader in command:
-                    os.killpg(leader, signal.SIGKILL)
+            with suppress(ProcessLookupError):  # it ended just now
+                if alive(runner):
+                    os.kill(runner, signal.SIGTERM)
+                else:
+                    for leader in command:
+                        os.killpg(leader, signal.SIGKILL)
 
 
 def alive(pid: int) -> bool:

@@ -213,20 +213,23 @@ def test_the_hypervisor_is_told_once_of_a_change_by_somebody_else_and_once_that_
     desk.until(dry, "a dry plan told")
     assert len(desk.paid()) == 2
     change, end = (desk.home / "told").read_text().splitlines()
-    assert "rate 0.0 -> 100000.0" in change and f"nothing is left to do on {BUDGET}" in end
+    assert "rate 0.0 -> 100000.0" in change and f"{BUDGET} is open and nothing is left to do on it" in end
 
 
 WEEK = 7 * 86400.0
 
 
 class Week:
-    """A budget's week run forward by a stand-in clock: every item costs `points` and lasts `lasts` seconds, its points
-    are used evenly while it runs, and max uses `his` points an hour beside it."""
+    """A budget's week run forward by a stand-in clock: an item of each job costs its points and lasts its seconds, its
+    points are used evenly while it runs, and max uses `his` points an hour beside them. The meter says nothing in
+    `silent`, and an item started in `offline` finds no connection when it is done and costs nothing."""
 
-    def __init__(self, rate: float, until: float, points: float, lasts: float, his: float, silent: tuple[float, float]):
-        self.state, self.jobs = drain.State(), {"stand-in": drain.Job("stand-in", ("x",), (BUDGET,))}
-        self.now, self.points, self.lasts, self.his, self.silent = 1000.0, points, lasts, his, silent
-        self.starts: list[float] = []
+    def __init__(self, rate: float, until: float, costs: dict[str, tuple[float, float]], his: float = 0,
+                 silent: tuple[float, float] = (0, 0), offline: tuple[float, float] = (0, 0)):
+        self.state, self.jobs = drain.State(), {name: drain.Job(name, ("x",), (BUDGET,)) for name in costs}
+        self.now, self.costs, self.his, self.silent, self.offline = 1000.0, costs, his, silent, offline
+        self.gone: set[str] = set()
+        self.starts: list[tuple[str, float]] = []
         off = {"rate": 0.0, "until": 100.0, "paused": False, "every_week": False}
         self.fold("limit", budget=BUDGET, **{"from": off, "to": {**off, "rate": rate, "until": until}})
 
@@ -234,46 +237,68 @@ class Week:
         self.state.fold({"at": self.now, "who": "loop", "type": kind, "why": "", **fields})
 
     def used(self) -> float:
-        return self.his * (self.now - 1000) / 3600 + sum(self.points * min((self.now - at) / self.lasts, 1) for at in self.starts)
+        return self.his * (self.now - 1000) / 3600 + sum(
+            self.costs[job][0] * min((self.now - at) / self.costs[job][1], 1) for job, at in self.starts)
 
-    def coming(self) -> float:
-        """The points used once everything that runs has ended."""
-        return self.his * (self.now - 1000) / 3600 + self.points * len(self.starts)
+    def points(self, since: float = 0, until: float = float("inf")) -> float:
+        """What the items started in a time cost once they have ended."""
+        return sum(self.costs[job][0] for job, at in self.starts if since <= at < until)
 
     def step(self) -> bool:
         """Ten seconds on: whether an item started."""
         self.now += 10
-        for run in [r for r in self.state.runs.values() if self.now - r.since >= self.lasts]:
-            self.fold("end", run=run.run, outcome="done", item=run.run)
+        for run in [r for r in self.state.runs.values() if self.now - r.since >= self.costs[r.job][1]]:
+            self.fold("end", run=run.run, outcome="offline" if run.run in self.gone else "done", item=run.run)
         if self.now % 120 == 0 and not self.silent[0] <= self.now <= self.silent[1]:
             week = {"used": self.used(), "resets_at": WEEK, "five_hour": None}
             self.fold("reading", read_at=self.now, budgets={BUDGET: week})
-        if not isinstance(drain.decide(self.state, self.jobs, BUDGET, self.now), drain.Start):
+        if not isinstance(found := drain.decide(self.state, self.jobs, BUDGET, self.now), drain.Start):
             return False
-        self.fold("start", run=str(len(self.starts)), budget=BUDGET, job="stand-in", entry=None)
-        self.starts.append(self.now)
+        self.fold("start", run=str(self.now), budget=BUDGET, job=found.job, entry=found.entry)
+        if self.offline[0] <= self.now <= self.offline[1]:
+            self.gone.add(str(self.now))
+            return False
+        self.starts.append((found.job, self.now))
         return True
 
 
+COSTS = st.tuples(st.floats(0.05, 1), st.floats(30, 1500))
+SPANS = st.tuples(st.floats(1000, 10000), st.floats(0, 10000)).map(lambda a: (a[0], a[0] + a[1]))
+
+
 @settings(max_examples=60, deadline=None)
-@given(rate=st.floats(0.5, 200), until=st.floats(5, 100), points=st.floats(0.05, 1), lasts=st.floats(30, 1500),
-       his=st.floats(0, 5), silent=st.floats(1000, 20000).map(lambda at: (at, at + 5000)))
-def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, points, lasts, his, silent) -> None:
-    week = Week(rate, until, points, lasts, his, silent)
+@given(rate=st.floats(0.5, 200), until=st.floats(5, 100), cost=COSTS, his=st.floats(0, 5), silent=SPANS, offline=SPANS)
+def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, cost, his, silent, offline) -> None:
+    week = Week(rate, until, {"stand-in": cost}, his, silent, offline)
     for _ in range(2500):
         if not week.step():
             continue
         # The one thing the reading cannot hold is what max has used in the minutes since.
-        assert week.coming() <= until + his * 900 / 3600 + 1e-6
+        assert his * (week.now - 1000) / 3600 + week.points() <= until + his * 900 / 3600 + 1e-6
         assert week.now - week.state.readings[BUDGET]["at"] < 900
         assert len(week.state.runs) <= 12
-        since = week.starts[1] if len(week.starts) > 1 else week.now
-        # The points of what started since the second item, the last aside, are what the rate gave in that time.
-        assert points * (len(week.starts) - 2) <= rate * (week.now - since) / 3600 * 1.02 + 1e-6
+        since = week.starts[1][1] if len(week.starts) > 1 else week.now
+        # The points of what started since the second item, the last aside, are what the rate gave in that time. One that
+        # will find no connection reads as cheap until it ends, which is worth less than an item.
+        slack = cost[0] if week.gone else 0
+        assert week.points(since, week.now) <= rate * (week.now - since) / 3600 * 1.02 + slack + 1e-6
+
+
+@settings(max_examples=15, deadline=None)
+@given(rate=st.floats(2, 60), one=COSTS, other=COSTS, turns=st.lists(st.integers(1, 40), min_size=2, max_size=6))
+def test_two_jobs_that_cost_unlike_amounts_keep_to_the_rate_together(rate, one, other, turns) -> None:
+    week = Week(rate, 100, {"one": one, "other": other})
+    plan = [{"job": ("one", "other")[i % 2], "items": n} for i, n in enumerate(turns)] + [{"job": "one", "items": None}]
+    week.fold("plan", **{"from": None, "to": {BUDGET: plan}})
+    for _ in range(1500):
+        week.step()
+    # An hour may hold beside its rate the item at each end of it, and what the readings had yet to tell apart.
+    for _, at in week.starts:
+        assert week.points(at, at + 3600) <= rate * 1.1 + 2
 
 
 def test_from_a_pause_on_nothing_starts_and_from_a_resume_on_it_goes_on() -> None:
-    week = Week(rate=50, until=100, points=0.5, lasts=60, his=0, silent=(0, 0))
+    week = Week(50, 100, {"stand-in": (0.5, 60)})
     on, count = week.state.limits[BUDGET], []
     for paused in (False, True, False):
         week.fold("limit", budget=BUDGET, **{"from": drain.asdict(on), "to": {**drain.asdict(on), "paused": paused}})

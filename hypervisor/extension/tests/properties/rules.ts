@@ -4,11 +4,11 @@ import type { Launch, Seen } from "./effects.ts";
 import { under } from "./effects.ts";
 
 /**
- * The programs a tool may start: tmux, claude, agy and mx's `pick-model`, `sessions` and `model-runs` for sessions, memex for the explorer, job for wait, and ssh as
+ * The programs a tool may start: tmux, claude, agy and mx's `pick-model`, `sessions` and `model-runs` for sessions, memex for the explorer, job for wait, drain for its status and its plan, and ssh as
  * Jarvis's mailbox alone. Stricter than P4, which bans only a shell: a tool that needs another program is a call its
  * slice escalates.
  */
-const PROGRAMS = new Set(["tmux", "claude", "agy", "pick-model", "sessions", "model-runs", "memex", "job"]);
+const PROGRAMS = new Set(["tmux", "claude", "agy", "pick-model", "sessions", "model-runs", "memex", "job", "drain"]);
 /** Shells, and the programs that run another program named in their arguments. */
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "pwsh", "env", "xargs", "nohup", "setsid", "timeout", "nice", "stdbuf", "sudo"]);
 
@@ -59,7 +59,14 @@ function launchProblems(launch: Launch, given: string[]): string[] {
 	if (program === "sessions") return sessionsProblems(launch.args);
 	if (program === "model-runs") return MODEL_RUN.test(launch.args.join(" ")) ? [] : [`${commandLine(launch)}: not a run a tool may start`];
 	if (program === "job") return jobProblems(launch.args);
+	if (program === "drain") return drainProblems(launch.args);
 	return [];
+}
+
+/** A tool may ask what the drain does and write its plan, in the hypervisor's name, and never touch what max sets. */
+function drainProblems(args: string[]): string[] {
+	const plans = args.length === 4 && args[0] === "plan" && args[1].startsWith("{") && args[2] === "--who=hypervisor" && args[3].startsWith("--why=");
+	return plans || args.join(" ") === "status" ? [] : [`drain ${args.join(" ")}: not what a tool may ask of it`];
 }
 
 /** The options every request to the mailbox carries, as `mailbox()` in `jarvis.ts` sets them. */
