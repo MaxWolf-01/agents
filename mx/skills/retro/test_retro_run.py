@@ -20,7 +20,6 @@ import re
 import signal
 import subprocess
 import sys
-import time
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -30,7 +29,7 @@ import pytest
 import retro_collect
 import retro_run
 from history import InMemory
-from retro_checks import FIRST, SINCE, SLOW_SUITE, Transcript, at, checked_out, git, last_logged, ticket
+from retro_checks import FIRST, SINCE, SLOW_SUITE, Transcript, at, checked_out, eventually, git, last_logged, ticket
 from retro_decisions import WORKFLOW, Terms, dirname
 
 WEEK, DAY = timedelta(weeks=1), timedelta(days=1)
@@ -79,15 +78,6 @@ def alive(pid: int) -> bool:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
     except (FileNotFoundError, ProcessLookupError, IndexError):  # a process exiting mid-read raises the second
         return False
-
-
-def eventually(check: Callable[[], bool], seconds: float = 30) -> bool:
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if check():
-            return True
-        time.sleep(0.1)
-    return check()
 
 
 # ── whole runs ───────────────────────────────────────────────────────────────
