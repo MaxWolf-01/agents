@@ -211,15 +211,18 @@ release-patch: PART = patch
 release-minor: PART = minor
 release-major: PART = major
 
-# What a release has to pass, run on the release commit itself, in mq's scratch worktree. That tree holds
+# What a release has to pass, run on the release commit itself, in a clone run-checks makes of it. That tree holds
 # nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
 # the environment, so an exported RELEASE_CHECK cannot narrow a release.
-RELEASE_CHECK = make check test test-full-path
+# On a machine that takes the tests the first one left, run-checks sets CHECK_ONLY, and only their files run.
+RELEASE_CHECK = if [ -n "$$CHECK_ONLY" ]; then make test-full-path TESTS="$$(sed s/::.*// "$$CHECK_ONLY" | sort -u | xargs)"; else make check test test-full-path; fi
+# The memory the whole of it is held to, so that a run which leaks ends alone and not with the machine's other work.
+RELEASE_NEEDS = mem=16G
 
 # The release commit lands through mq on the branch this checkout has out, and is tagged where it landed.
 release-patch release-minor release-major:
 	@set -e; landed=$$(mx/bin/mq commit --into "$$(git branch --show-current)" \
-	  --build 'make release-commit PART=$(PART)' --check '$(RELEASE_CHECK)'); \
+	  --build 'make release-commit PART=$(PART)' $(addprefix --needs ,$(RELEASE_NEEDS)) --check '$(RELEASE_CHECK)'); \
 	V=$$(git show "$$landed:$(PLUGIN)" | jq -r .version); \
 	git tag -a "mx-v$$V" -m "mx v$$V" "$$landed"; \
 	echo "mx v$$V"

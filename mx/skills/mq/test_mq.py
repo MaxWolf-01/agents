@@ -13,6 +13,7 @@ import pytest
 
 import forked
 import mq
+from one_machine import one_machine
 
 SCRIPT = Path(__file__).resolve().parent / "mq.py"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
@@ -387,6 +388,28 @@ def test_a_command_builds_the_commit_on_the_tip_and_runs_again_on_a_tip_that_mov
 
 
 @pytest.mark.starts_process
+def test_a_commits_check_runs_through_run_checks_on_the_commit_that_lands_and_a_merges_in_the_scratch_worktree(repo: Path, tmp_path: Path) -> None:
+    branch(repo, "feature", "feature.txt")
+    says = f'{{ pwd; git rev-parse HEAD; }} > "{tmp_path}/checked"'
+
+    assert queue(repo, "commit", "--into", "master", "--build", "git commit -q --allow-empty -m release", "--check", says).returncode == 0
+    where, checked = (tmp_path / "checked").read_text().split("\n")[:2]
+    assert (Path(where).is_relative_to(tmp_path / "home/.cache/mx-runs"), checked) == (True, git(repo, "rev-parse", "master"))
+
+    assert queue(repo, "merge", "feature", "--into", "master", "--check", says).returncode == 0
+    where, checked = (tmp_path / "checked").read_text().split("\n")[:2]
+    assert (Path(where).is_relative_to(tmp_path / "scratch"), checked) == (True, git(repo, "rev-parse", "master"))
+
+
+@pytest.mark.starts_process
+def test_a_commit_no_machine_can_check_is_refused_and_not_red(repo: Path) -> None:
+    before = git(repo, "rev-parse", "master")
+    run = queue(repo, "commit", "--into", "master", "--build", "git commit -q --allow-empty -m release", "--needs", "camera", "--check", "true")
+    assert (run.returncode, git(repo, "rev-parse", "master")) == (1, before)
+    assert "gave no result" in run.stderr and "does not offer camera" in run.stderr
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("build", "reason"), [
     ("echo no compiler; exit 1", "no compiler"),
     ("true", "adds no commit to master"),
@@ -708,7 +731,7 @@ def finish(run: subprocess.Popen[str]) -> int:
 
 
 def env(repo: Path) -> dict[str, str]:
-    return {**ENV, "TMPDIR": str(repo.parent / "scratch")}
+    return {**ENV, **one_machine(repo.parent / "home"), "TMPDIR": str(repo.parent / "scratch")}
 
 
 def branch(repo: Path, name: str, path: str) -> str:

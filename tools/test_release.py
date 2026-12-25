@@ -8,8 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from one_machine import one_machine
+
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE_RUNS = ("Makefile", ".githooks/pre-commit", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py")
+RELEASE_RUNS = ("Makefile", ".githooks/pre-commit", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py",
+                "mx/bin/run-checks", "mx/skills/run-checks/run_checks.py", "mx/skills/run-checks/check_runs.py",
+                "mx/skills/run-checks/check_needs.py", "mx/skills/run-checks/on_host.py", "mx/bin/hosts")
 PLUGIN = "mx/.claude-plugin/plugin.json"
 MANIFESTS = ("mx/.antigravity-plugin/plugin.json", PLUGIN)
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
@@ -30,7 +34,7 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
         (repo / manifest).write_text('{"version": "1.0.0"}\n')
     (repo / "mx/CHANGELOG.md").write_text("## 1.0.0\n\n- the first release\n\n")
     (tmp_path / "scratch").mkdir()
-    env = {**ENV, "TMPDIR": str(tmp_path / "scratch")}
+    env = {**ENV, **one_machine(tmp_path / "home"), "TMPDIR": str(tmp_path / "scratch")}
     git(repo, "init", "-q", "-b", "master")
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "mx v1.0.0")
@@ -48,7 +52,7 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     merge.stdin.write("feat: the feature the release ships\n")
     merge.stdin.close()
     until(merge, "checking")
-    release = subprocess.Popen(["make", "release-patch", "RELEASE_CHECK=grep -q 1.0.1 " + PLUGIN], cwd=repo, env=env,
+    release = subprocess.Popen(["make", "release-patch", "RELEASE_NEEDS=", "RELEASE_CHECK=grep -q 1.0.1 " + PLUGIN], cwd=repo, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     until(release, "position 2")
     gate.write_text("")
