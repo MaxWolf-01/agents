@@ -2,7 +2,6 @@
 
 import pytest
 
-import base_harness
 from session_jobs import Held, session_jobs, watches
 
 
@@ -37,13 +36,6 @@ def test_a_session_resumed_in_another_process_has_the_jobs_of_the_one_that_ended
 @pytest.mark.parametrize("began, sessions", [("100", ["new"]), ("999", []), (None, ["new"])], ids=["its own", "a later process's", "not known"])
 def test_a_job_goes_by_its_starters_pid_only_while_that_is_the_same_process(began: str | None, sessions: list[str]) -> None:
     assert list(had([job("build", "old", 7)], ("new", 7, began))) == sessions
-
-
-@pytest.mark.parametrize("adapter", base_harness.implementing("send"), ids=lambda adapter: adapter.name)
-def test_every_base_harness_names_the_process_in_the_address_a_job_records(adapter, monkeypatch: pytest.MonkeyPatch) -> None:
-    for variable in adapter.SESSION_VARIABLES:
-        monkeypatch.setenv(variable, "")
-    assert {"pid", "started"} <= adapter.address().keys()
 
 
 @pytest.mark.parametrize("command, typed, watcher", [

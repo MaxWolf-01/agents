@@ -402,6 +402,16 @@ try:
     check("`job running` starting to fail is heard: the tab is told, and the unit says so, its last read jobs standing",
           ([{"type": "disk", "units": []}], "job: broken", ["standing"]),
           (told, w.view(READER)["jobs_unread"], [r["what"] for r in w.view(READER)["background"]]))
+    w.hub.BEHIND.waits = False  # as the hub reads, the answer coming in after the read that asked for it
+    jobs.refuses("job: broken otherwise")
+    jobs.hangs(True)
+    w.job("broken-by-another", READER, tty=False, pid=runner.pid)
+    watched.settled()
+    jobs.hangs(False)
+    check("...as is its failing for another reason", ([{"type": "disk", "units": []}], "job: broken otherwise"),
+          (watched.until_told(), w.view(READER)["jobs_unread"]))
+    w.hub.BEHIND.waits = True
+    w.job("broken-by-another", READER, tty=False, pid=runner.pid, ended=True)
     w.job("broken-by", READER, tty=False, pid=runner.pid, ended=True)
     check("...until the jobs are again those it last listed", ([{"type": "disk", "units": []}], None),
           (watched.until_told(), w.view(READER)["jobs_unread"]))

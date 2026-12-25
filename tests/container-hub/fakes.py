@@ -9,6 +9,7 @@ disk goes: main()'s own start-up (each unit's opened pages served again) runs on
 """
 
 import atexit
+import contextlib
 import http.client
 import importlib.machinery
 import itertools
@@ -125,15 +126,24 @@ def own_bin(plugin: Path, *names: str) -> Path:
 
 
 class Job:
-    """A `job` at `at` that is this checkout's, notes each run in `calls`, and refuses with `why` while that is set."""
+    """A `job` at `at` that is this checkout's, notes each run in `calls`, and refuses with `why`, or `hangs`, while told to."""
 
     def __init__(self, at: Path):
-        self.calls, self.refusal = at.with_name("job.calls"), at.with_name("job.refusal")
-        page(at, f"#!/usr/bin/env bash\necho >> {self.calls}\nif [ -f {self.refusal} ]; then cat {self.refusal} >&2; exit 1; fi\n"
+        self.calls, self.refusal, self.hung = (at.with_name(f"job.{name}") for name in ("calls", "refusal", "hung"))
+        page(at, f"#!/usr/bin/env bash\necho >> {self.calls}\nif [ -p {self.hung} ]; then read -r < {self.hung}; fi\n"
+                 f"if [ -f {self.refusal} ]; then cat {self.refusal} >&2; exit 1; fi\n"
                  f'exec {BIN / "job"} "$@"\n').chmod(0o755)
 
     def refuses(self, why: str | None) -> None:
         self.refusal.write_text(why) if why else self.refusal.unlink()
+
+    def hangs(self, on: bool) -> None:
+        """Whether a run waits before it does anything else, one under way going on once this says no."""
+        if on:
+            return os.mkfifo(self.hung)
+        with contextlib.suppress(OSError):  # none is under way
+            os.close(os.open(self.hung, os.O_WRONLY | os.O_NONBLOCK))
+        self.hung.unlink()
 
     def asked(self) -> int:
         """How often it ran since this was last asked."""

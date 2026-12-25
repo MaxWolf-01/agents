@@ -326,5 +326,6 @@ def test_the_address_a_command_of_the_session_prints_finds_it(tmp_path: Path) ->
     session, printed = run("address").stdout.splitlines()
     address = json.loads(printed)
     assert (session, address["pid"], address["session"], address["pane"]) == (SESSION, os.getpid(), SESSION, "%7")
+    assert address["started"] == base_harness.began(os.getpid())
     sent = run("send", "Job build ended.", "--to", printed, "--deadline", "0")
     assert (sent.returncode, sent.stderr) == (NO_WAY, f"no tmux pane holds the session's process {os.getpid()}\n")

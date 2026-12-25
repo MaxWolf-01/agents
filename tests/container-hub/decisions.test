@@ -152,7 +152,14 @@ try:
     check("with `job running` failing, a running session's unit says why its jobs could not be read, those last read standing",
           (known, "job: running: sed and perl have to be on PATH"), ([what for what, *_ in waits(NOVICE)], w.view(NOVICE)["jobs_unread"]))
     asked.refuses(None)
+    asked.hangs(True)
+    w.hub.JOBS_WAIT, allowed = 0.2, w.hub.JOBS_WAIT
     w.clock.tick(w.hub.RETRY_FIRST)
+    check("...as with one that gives no answer", (known, "`job running` gave no answer within 0.2 s"),
+          ([what for what, *_ in waits(NOVICE)], w.view(NOVICE)["jobs_unread"]))
+    asked.hangs(False)
+    w.hub.JOBS_WAIT = allowed
+    w.clock.tick(w.hub.RETRY_LAST)
     check("...until its retry reads them", ([*known, "late-build"], None),
           ([what for what, *_ in waits(NOVICE)], w.view(NOVICE)["jobs_unread"]))
     w.hub.HERE = here

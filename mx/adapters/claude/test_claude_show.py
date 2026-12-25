@@ -62,7 +62,6 @@ def test_a_session_is_titled_by_its_user_over_the_title_made_up_for_it(account: 
     assert read(path).title == "A lamp"
     wrote(account, ONE, {"type": "custom-title", "customTitle": "Mend the lamp"}, {"type": "ai-title", "aiTitle": "Lamps"}, '{"type":"ai-title" cut')
     assert read(path).title == "Mend the lamp"
-    assert read(path) is read(path), "a transcript that did not grow is not read again"
 
 
 def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> None:

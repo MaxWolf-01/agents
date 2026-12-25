@@ -20,7 +20,8 @@ class Held(NamedTuple):
 
 def session_jobs(jobs: list[dict], processes: Collection[Held]) -> dict[str, list[dict]]:
     """The jobs of each session the processes hold, in the order given, each with `tells`: whether the session is told of its end.
-    One started by an agent spawned for a session is that session's, and tells the agent alone."""
+    One started by an agent spawned for a session is that session's, and tells the agent alone:
+    after a clear, only while a job the session itself started before it still runs, since nothing else ties the two ids."""
     by_pid = {held.pid: held for held in processes}
     live = {held.session for held in processes}
     now = {job["session"]: held.session for job in jobs if job["session"] and (held := starter(job, by_pid))}

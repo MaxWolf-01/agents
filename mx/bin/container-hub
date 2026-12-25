@@ -699,7 +699,7 @@ class Behind:
     by every reader that asked for it. An ask that fails leaves the answer before it standing, and is asked again once
     its stamp changes or its retry comes (RETRY_FIRST); a stamp of None is asked again at every get, in turn. One ask
     per key runs at a time, and of the gets that come while it runs, the last is asked next; an answer that comes in
-    after a later ask's is dropped. A key's asks starting to fail, and their end, are heard as a changed answer is. Every table changes under `lock`."""
+    after a later ask's is dropped. Why a key's asks fail, and the end of it, is heard as a changed answer is. Every table changes under `lock`."""
 
     def __init__(self):
         self.lock = threading.Condition()
@@ -798,7 +798,7 @@ class Behind:
                 same = held is not None and held[1] == got  # the same answer, as the readers that kept it have it
                 self.answers[key] = stamp, held[1] if same else got
                 changed = tell and not same
-            if changed or (before is None) != (failure is None):
+            if changed or (before and before[3]) != (None if failure is None else str(failure)):
                 self.tell(key)
         if failure is not None and not again:
             print(f"{' '.join(map(str, key))}: {failure}", file=sys.stderr, flush=True)

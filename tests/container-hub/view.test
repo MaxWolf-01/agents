@@ -3046,9 +3046,11 @@ def jump_and_close_panes(w: World) -> None:
     v.keyboard.press("Control+Alt+x")
     settles("a session that went to work between the two presses is not closed by the second: the hub says what now runs, "
             "and the press after closes it anyway", (1, at_work, before), lambda: (w.posted("close-panes"), acts()[1], all_panes()))
+    fakes.job(w.home, "bench", ANSWERING, tty=False, command="make bench")
     v.keyboard.press("Control+Alt+x")
     settles("...and confirmed by it, every pane the session runs in is closed, and no other",
             sorted(set(before) - {p.id, second}), all_panes)
+    settles("...the unit naming the job of its own that runs on", True, lambda: "; job bench still runs in its own tmux session" in p.how())
     settles("...after which its unit is an ended one, with nothing over its box", ("ended", None),
             lambda: (v.evaluate(f"wc.state.units.find(u => u.unit === {json.dumps(ANSWERING)}).state"), acts()))
 
