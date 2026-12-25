@@ -100,6 +100,8 @@ UNRECORDED = (
     f"answer on its ticket (`tracker rule`), then {END}."
 )
 UNCHECKED = f"Fix the record, then {END}, as you would have without this error."
+# Why a record `check_written` refuses is sent back, for the log.
+UNFIT = "reference in words, retired form, ticket question not open or link to nothing or a secret"
 UNNARRATED = ("{notes} has no record, so the user cannot read this turn yet. Run `session-page narrate`, answer in the notes what it "
               f"asks, and {END}.")
 
@@ -146,7 +148,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
         try:
             check_written(session, {path.resolve() for path in stamped}, turn)
         except RecordError as e:
-            said["reference in words, retired form, ticket question not open or link to nothing or a secret"] = f"{e}\n{UNCHECKED}"
+            said[UNFIT] = f"{e}\n{UNCHECKED}"
     if not again and (left := unnarrated(session)):
         said["notes with no record"] = UNNARRATED.format(notes=left)
     if said:
@@ -290,13 +292,19 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
             decision.chat[0].parent.mkdir(parents=True, exist_ok=True)
             decision.chat[0].write_text(decision.chat[1])
         note_account(directory)
+        unit = hub_unit(event.session) if on_the_hub() else ""
+        came: dict[str, list[str]] = {}
+
+        def serve_links(rendered: str) -> None:
+            """Before the page is written: a hub tab reloads it then, and draws a link the hub refuses as one to copy."""
+            if unit:
+                came.update(file_links(event.session, event.cwd, rendered))
+
         with locked(directory):  # a render for an answer that just came in (answer_hook.py) never lands over this one
             session = read_session(directory, event.transcript)
-            write_page(session, datetime.now())
+            write_page(session, datetime.now(), before=serve_links)
         if len(session.turns) + len(session.chats) == 1 and not (directory / EARLIER).exists():
             looks(directory, event.transcript)
-        unit = hub_unit(event.session) if on_the_hub() else ""
-        came = file_links(event.session, event.cwd, (directory / PAGE).read_text()) if unit else {}
         opened = ("not opened: the hub shows it" if unit
                   else opens(str(directory / PAGE)) if first else "not reopened: no hub answers")
         session_log.log(event.session, opened=opened, page=str(directory / PAGE), **came)

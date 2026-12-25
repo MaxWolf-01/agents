@@ -65,7 +65,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     """What to tell the agent after the write the hook JSON describes, over the session directory."""
     from session_dir import SESSIONS, agent_repo_of, left_alone
     from session_page import RecordError, check_written, read_session, written_this_turn
-    from stop_hook import END
+    from stop_hook import END, UNFIT
 
     event = read(hook)
     [call] = event.calls
@@ -88,7 +88,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     try:
         check_written(session, {written}, turn)
     except RecordError as e:
-        return Decision("send back", "reference in words, retired form, ticket question not open or link to nothing or a secret",
+        return Decision("send back", UNFIT,
                         f"{e}\nFix the record and carry on with the turn; then {END}, as you would have without this error.")
     return Decision("allow", "records parse")
 

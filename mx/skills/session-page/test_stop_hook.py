@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
-"""The Stop hook's properties. Run: uv run test_stop_hook.py
+"""The Stop hook's properties. Run: uv run test_stop_hook.py (`-m full_path` for the one that starts the real hub)
 
 The seam is the hook at its input: the hook's JSON and the session directory in, its decision out, with `end_turn`
 applying that decision. The oracle is
@@ -399,11 +399,22 @@ HUB_URL = "https://pc.example.ts.net:8377"
 @pytest.fixture
 def hub(sockets: Path) -> Iterator[Callable[..., None]]:
     """Start a stand-in of the container hub on the socket the hook asks, which answers its health
-    check with the status given and, where one is given, its address."""
+    check with the status given and, where one is given, its address. It serves no file, notes in `asked` each write it
+    is sent, and refuses to file a path that ends in `refuses`."""
     servers: list[SocketServer] = []
 
-    def start(status: int, url: str | None = HUB_URL) -> None:
+    def start(status: int, url: str | None = HUB_URL, asked: list[tuple[str, dict]] | None = None, refuses: str = "\0") -> None:
         class Answer(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                (asked if asked is not None else []).append((self.path, sent))
+                refused = sent.get("target", "").endswith(refuses)
+                body = json.dumps({"copies": sent["targets"]} if "targets" in sent else {"error": "no"} if refused else {"id": "m1"}).encode()
+                self.send_response(404 if refused else 200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def do_GET(self) -> None:
                 body = json.dumps({"saves": True, **({"url": url} if url else {})}).encode()
                 self.send_response(status if self.path == "/.health" else 404)
@@ -448,6 +459,36 @@ def test_the_hooks_line_links_the_sessions_unit_where_a_hub_answers_and_the_page
     link = f"{HUB_URL}/u/{worked_example.name}" if unit else (worked_example / PAGE).as_uri()
     run(payload(worked_example, transcript))
     assert link_line(shown(capsys)) == f"session page · waiting on you · {link}"
+
+
+def test_the_files_a_page_links_are_filed_before_it_is_written_one_refused_and_a_secret_left_out(
+    worked_example: Path, transcript: Path, run: Callable[[dict], None], hub: Callable[..., None], attended: Path, tmp_path: Path,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """A hub tab reloads the page as it is written, so by then its links open."""
+    files = [tmp_path / name for name in ("a.ts", "b.ts", "c.ts", ".env")]
+    for file in files:
+        file.touch()
+    newest = worked_example / "turns" / "04.md"
+    newest.write_text(newest.read_text().replace("## Details\n\n", "## Details\n\n" + ", ".join(f"`{file}`" for file in files) + "\n\n", 1))
+    written: list[bool] = []
+
+    class Asked(list):
+        def append(self, item: tuple[str, dict]) -> None:
+            written.append((worked_example / PAGE).exists())
+            super().append(item)
+
+    asked = Asked()
+    hub(200, asked=asked, refuses="b.ts")
+    run(payload(worked_example, transcript))
+    assert shown(capsys)
+    a, b, c, secret = (file.as_uri() for file in files)
+    opens = [sent for path, sent in asked if path == "/api/open"]
+    assert {a, b, c} <= {sent["target"] for sent in opens} and all(sent["session"] == worked_example.name and sent["aside"] for sent in opens)
+    assert secret not in json.dumps(asked)
+    assert written and not any(written), "the page was written before its links were filed"
+    [line] = logged(attended, "filed")
+    assert line["not_filed"] == [str(files[1])] and {str(files[0]), str(files[2])} <= set(line["filed"])
 
 
 @pytest.fixture
@@ -1518,4 +1559,4 @@ def test_a_predecessor_with_no_transcript_is_said_and_links_forward_at_its_next_
 
 
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", "-m", "not full_path", *sys.argv[1:]]))

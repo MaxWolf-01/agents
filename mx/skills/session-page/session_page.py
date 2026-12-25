@@ -282,12 +282,15 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
     return page(read_session(directory, transcript), now or datetime.now())
 
 
-def write_page(session: "Session", now: datetime) -> None:
+def write_page(session: "Session", now: datetime, before: Callable[[str], object] = lambda rendered: None) -> None:
     """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
-    directory, the page last, so a page the hub reloads as it is written finds the log rendered with it."""
+    directory, the page last, so a page the hub reloads as it is written finds the log rendered with it, and whatever
+    `before` did with the rendered page."""
+    rendered = page(session, now)
+    before(rendered)
     keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
     (session.directory / LOG).write_text(log_script(session))
-    (session.directory / PAGE).write_text(page(session, now))
+    (session.directory / PAGE).write_text(rendered)
 
 
 def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
@@ -902,10 +905,11 @@ def check_secrets(session: "Session", turn: "Turn") -> None:
     """No link of the turn's record, or of its notes where `turn` is read from them, opens a file that holds a secret,
     which the Stop hook keeps from the container hub."""
     text = turn.path.read_text()
+    front = FRONTMATTER.match(text)  # the user's own words, which the page links nothing in
     listed = [link.path for item in (turn, *turn.questions, *turn.todos) for link in getattr(item, "links", ())]
     blind = [q.blind for q in turn.questions if isinstance(q, Question) and q.blind]
     with rendering(session):
-        linked = linked_files(block(text) + "".join(f'<a href="{esc(href(path))}">' for path in [*listed, *blind]))
+        linked = linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in [*listed, *blind]))
     for file in filter(holds_secret, linked):
         n = next((n for n, line in enumerate(text.split("\n"), start=1) if file.name in line), None)
         raise RecordError(turn.path, n, f"{file} holds a secret by its place, so the container hub is not given it and a link to it "

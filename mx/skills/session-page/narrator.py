@@ -17,7 +17,7 @@ import os
 import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -348,7 +348,8 @@ def check_notes(session: Session, notes: Path) -> None:
     settle([*(t for t in session.turns if t.number < turn.number), turn])
     check_ticket_questions(session.root, turn)
     check_links(session.root, session.directory, turn)
-    check_secrets(session, turn)
+    leaned = (Link("", path, "") for card in cards.values() for path in artefacts_of(card.text, session))
+    check_secrets(session, replace(turn, links=(*turn.links, *leaned)))
 
 
 def turn_from(notes: Path, root: Path) -> Turn:

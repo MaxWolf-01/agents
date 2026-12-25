@@ -2119,7 +2119,7 @@ def open_page(body: dict, origins: tuple[str, ...], from_page: bool) -> tuple[in
                       "ticket": None if page.kind == "session" else ticket,
                       "kind": page.kind, "title": body.get("title") or title_of(page), "first": now}
             data["members"].append(member)
-        if aside:  # minimized, so the desk's ctrl+alt+shift+w brings back what the phone looked at last
+        if aside:  # minimized; the desk's ctrl+alt+shift+w brings back what the phone looked at last, by closed_at
             member.update(closed=True, at=now, by=by, **({"closed_at": now} if from_page else {"agent": True}))
             save(data)
             if page.path and not from_page:

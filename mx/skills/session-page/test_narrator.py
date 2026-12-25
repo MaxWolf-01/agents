@@ -427,6 +427,8 @@ REFUSED = {
     "a file that does not exist": (lambda n: (n.parent.parent / "show" / "banks.html").unlink(), "does not exist"),
     "a link to a file that holds a secret": (
         lambda n: ((n.parent.parent / "show" / ".env").touch(), n.write_text(NOTES.replace("show/banks.html", "show/.env"))), "holds a secret"),
+    "a question leaning on a file that holds a secret": (
+        lambda n: ((n.parent.parent / "show" / ".env").touch(), n.write_text(NOTES.replace("  - Kind: permission\n", "  - Kind: permission\n  - show/.env: the keys\n"))), "holds a secret"),
     "a question its ticket does not ask": (lambda n: n.write_text(NOTES.replace("banks D5", "banks D6")), "asks no question D6"),
     "a field the record sets itself": (lambda n: n.write_text(NOTES.replace("answered:", "date: 2026-09-23\nanswered:")), "'date'"),
 }
