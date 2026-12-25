@@ -812,6 +812,25 @@ def the_homepages_numbers(w: World) -> None:
           ("delta" in [n for n, _ in w.projects()], w.homepage("h.querySelector('details.numbers').open")))
 
 
+@scenario
+def a_look_stays_with_its_report(w: World) -> None:
+    """On the homepage's reports, whose "seen" buttons read alike, the key that marks one never marks another after the redraw."""
+    v, looks = w.view, w.home / "logs/looks.jsonl"
+    for job in ("backups", "retro", "review"):
+        page = fakes.page(w.home / f"Documents/dashboards/{job}.html", f"<title>{job}</title>")
+        run = {"ts": datetime.now().astimezone().isoformat(timespec="seconds"), "unit": job, "outcome": "ok", "page": str(page)}
+        fakes.page(w.home / f"logs/runs/{job}.jsonl", json.dumps(run) + "\n")
+    v.reload()
+    v.locator("#home .plist button", has_text="reports").click()
+    v.locator("#home .reports .seen").last.focus()
+    v.evaluate("document.querySelector('#home .reports').id = 'drawn-before'")
+    v.keyboard.press("Enter")
+    until(lambda: v.locator("#drawn-before").count() == 0, "the reports redrawn")
+    check("the key that marks a report seen leaves no other report's button under the keyboard", (["review"], True),
+          ([json.loads(line)["unit"] for line in looks.read_text().splitlines()],
+           v.evaluate("!document.activeElement.matches('.seen') || document.activeElement === [...document.querySelectorAll('.seen')].at(-1)")))
+
+
 def hours(noon: datetime, read: list[str], ratio: float = 12.0, ticket: Path | None = None) -> dict:
     """What the command that counts the agent hours prints, `noon` a time in the one week anything was done in."""
     figure = lambda key, label, chart=False, band=None: {"key": key, "head": key, "label": label, "says": label, "chart": chart, "band": band}

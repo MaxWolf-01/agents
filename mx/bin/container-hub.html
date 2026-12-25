@@ -3173,7 +3173,7 @@ function reportStrip(h, r) {
 function reportRow(h, r) {
   const fresh = r.fresh;
   const justNow = r.looked != null && now() - r.looked < 120;
-  const seen = h("button", { className: "seen", title: "you looked at it now: the next change marks it again",
+  const seen = h("button", { className: "seen", dataset: { job: r.job }, title: "you looked at it now: the next change marks it again",
     onclick: async () => {
       const answer = await post(home, "/api/look", { job: r.job });
       if (answer.ok) { ({ reports, days: reportDays } = answer); reportsRead = Date.now(); render(); }
