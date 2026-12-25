@@ -21,7 +21,7 @@ A thing is understood in front of a render: the reader sees what it is and what 
 | A demo, or a script a show runs | [`DEMOS.md`](DEMOS.md) |
 | A chart | `dataviz`, painted as `house-style/PARTS.md`'s Chart part says |
 
-The three sections below bind every one of them.
+The four sections below bind every one of them.
 
 ## Register
 
@@ -39,6 +39,18 @@ Run the test on the finished render, over every word a reader meets there, on wh
 The facts the reader came for are the page and no narration of it: an explanation's text, a name, a number, a source.
 
 `cold-read <page>` has a reader who did not make the page run the test on its render.
+
+## On the page, on Ctrl, behind `?`
+
+A page is laid out for the days it is used, by someone who knows it; what they need to learn it or to look it up waits behind a key:
+
+- **On the page**: its subject and what the reader does with it. What each thing is, its place, its shape and its icon say.
+- **On a held Ctrl**: the key of each control, at the control.
+- **Behind `?`**, and the button for it beside the scheme toggle: what the page is, in two or three sentences, and every key; then, folded, why it is as it is, where its data comes from and when, and links to what explains more (a page, a tutorial, the docs).
+
+What the strike test struck and somebody may still look for goes behind `?`; the rest of it stays struck.
+[`house-style/keys.js`](house-style/keys.js) gives a page the last two.
+A figure that stands alone, with nothing to press, has neither.
 
 ## Produce and present
 
