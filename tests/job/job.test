@@ -25,10 +25,18 @@ mkdir -p "$TMUX_TMPDIR"
 # A session of its own keeps the server up: tmux ends one whose last session closes, and a job started as it ends fails.
 tmux new-session -d -s keeps-server
 keeps_server=$(tmux display-message -p "#{pid}")
+# end_sessions <pattern> <but not>: kills the tmux sessions named so.
+end_sessions() {
+    local s
+    for s in $(tmux list-sessions -F '#S' 2>/dev/null | grep "$1" | grep -v "$2"); do tmux kill-session -t "=$s" 2>/dev/null; done
+}
 cleanup() {
-    for s in $(tmux list-sessions -F '#S' 2>/dev/null | grep '^job-jt-' || true); do
-        tmux kill-session -t "=$s" 2>/dev/null
-    done
+    # The jobs go before the panes that stand for their agents: a message being typed is typed to its end, which takes
+    # a pane that is still there. `ending` is their runners and their messages' senders.
+    local pid ending=$(pgrep -f '(session-message send Job|job __exec) jt-')
+    end_sessions '^job-jt-' '^job-jt-pane-'
+    for pid in $ending; do timeout 10 tail --pid="$pid" -f /dev/null; done
+    end_sessions '^job-jt-pane-' '^$'
     # SIGKILLing a runner (the `gone` case below) orphans the inhibitor its
     # nosleep took, and an orphan outlives the session that made it.
     pkill -f 'systemd-inhibit.*--why=job jt-' 2>/dev/null
