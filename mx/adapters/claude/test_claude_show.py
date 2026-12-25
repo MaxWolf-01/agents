@@ -210,6 +210,7 @@ def test_a_session_is_picked_up_where_it_ran_on_its_account(account: Path) -> No
     assert front_end.restore_line(ONE, account, str(there)) == f"cd '{there}' && env -u CLAUDE_CONFIG_DIR claude --resume {ONE}"
 
 
+@pytest.mark.starts_process
 def test_a_session_released_since_it_was_listed_is_not_restored(account: Path) -> None:
     path = wrote(account, ONE, "{}")
     (account / "sessions").mkdir()

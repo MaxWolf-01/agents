@@ -1,3 +1,15 @@
+## 1.1.2
+
+- Gemini reviews write their report on pc
+- A Gemini run without a connection ends
+- The retro's tests lens collects surviving mutants and hunts for broken properties
+- A contained run drops the caller's tmux paths
+- The suite runs in a minute
+- The end hook budget test holds under load
+- Retro reads spaced paths and names each repo once
+- An mq check cannot hang on its own queue
+- Dispatch touches no tmux session but its own
+
 ## 1.1.1
 
 - The bare Antigravity check asks for facts, not for its instructions

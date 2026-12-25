@@ -133,6 +133,7 @@ def test_calls_nobody_reads_live_are_left_alone(why: str, registry: Path, run: C
     assert why != "no directory" or not directory.exists()
 
 
+@pytest.mark.starts_process
 def test_the_hook_as_claude_code_runs_it_starts_the_file_on_a_prompt(directory: Path) -> None:
     """The script itself, in a process of its own with the event's JSON on stdin, as the plugin's
     hooks.json has Claude Code run it on each of the four events."""

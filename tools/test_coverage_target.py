@@ -5,9 +5,12 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
+@pytest.mark.starts_process
 def test_coverage_of_the_named_test_files_reports_short_of_the_threshold_and_passes() -> None:
     done = subprocess.run(["make", "coverage", "TESTS=mx/skills/mq/test_mq.py"], cwd=ROOT,
                           capture_output=True, text=True, timeout=300)

@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_RUNS = ("Makefile", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py")
 PLUGIN = "mx/.claude-plugin/plugin.json"
@@ -14,6 +16,7 @@ ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COM
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
+@pytest.mark.starts_process
 def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_and_the_changelog_alone(tmp_path: Path) -> None:
     """2026-11-29: a release run in the master checkout while another session's merge was in progress there failed to
     commit and left its changelog section staged, which that merge's commit swept in. Here the checkout holds an

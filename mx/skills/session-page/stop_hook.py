@@ -6,7 +6,7 @@
 """Stop hook: what the end of a turn does to the session page.
 
 It reads the Stop hook JSON on stdin; `decide` answers with a Verb over the session's own
-directory, and `main` applies it. A session's first turn that ends on a reply creates its
+directory, and `end_turn` applies it. A session's first turn that ends on a reply creates its
 directory, holding that reply as a chat turn, so every session someone sits at has a page from then
 on. The turn's record is written by then, by the narrator (narrator.py) or the agent. A turn that
 ends, rather than being sent back, empties the live file its calls showed in while it ran (`live_hook.no_turn`).
@@ -39,6 +39,7 @@ import shutil
 import socket
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -67,7 +68,7 @@ class Decision:
     reason: str = ""  # what the agent reads, where it is sent back; empty otherwise
     chat: tuple[Path, str] | None = None  # the chat turn's record a render writes first, as its path and text
     headline: str = ""  # the record's headline, the first line a render's turn that wrote a record shows
-    shown: str = ""  # the line under the headline, up to the link `main` adds
+    shown: str = ""  # the line under the headline, up to the link `end_turn` adds
     waiting: tuple[str, ...] = ()  # the lines under it, one per open question or to-do
 
 
@@ -112,7 +113,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
       not recorded; a turn the hook already continued is sent back for none of it, so it renders.
     - Otherwise the page renders. Where this turn wrote no record and ended on a reply, the reply
       is written first as a chat turn (`session_page.CHAT`), which takes no
-      number of the agent's records; `main` creates the session's directory for it where there is
+      number of the agent's records; `end_turn` creates the session's directory for it where there is
       none yet. Where this turn wrote a record, the render comes with the lines the user sees in place
       of a chat message (`headline`, `shown`, short of its link, and `waiting`).
     """
@@ -243,8 +244,9 @@ def look_back(directory: Path, transcript: Path) -> subprocess.Popen:
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def main() -> None:
-    hook = json.load(sys.stdin)
+def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Path], object]) -> None:
+    """Decide on the turn the hook JSON describes and apply it: `opens` puts a page in front of the user and says what
+    came of that, `looks` starts the look for earlier sessions."""
     event = read(hook)
     if not left_alone():
         carry_earlier_records(event.cwd, event.session)
@@ -262,10 +264,10 @@ def main() -> None:
             session = read_session(directory, event.transcript)
             write_page(session, datetime.now())
         if len(session.turns) + len(session.chats) == 1 and not (directory / EARLIER).exists():
-            look_back(directory, event.transcript)
+            looks(directory, event.transcript)
         unit = hub_unit(event.session) if on_the_hub() else ""
         opened = ("not opened: the hub shows it" if unit
-                  else open_in_browser(str(directory / PAGE)) if first else "not reopened: no hub answers")
+                  else opens(str(directory / PAGE)) if first else "not reopened: no hub answers")
         session_log.log(event.session, opened=opened, page=str(directory / PAGE))
         if decision.shown:
             line = f"{decision.shown} · {unit or (directory / PAGE).as_uri()}"
@@ -275,6 +277,10 @@ def main() -> None:
     # the turn is over, and the page just rendered holds its calls where it holds the turn
     if decision.verb != "send back" and directory is not None and directory.is_dir():
         no_turn(directory)
+
+
+def main() -> None:
+    end_turn(json.load(sys.stdin), open_in_browser, look_back)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 TOKENS = Path("mx/skills/show/house-style/tokens.css")
 PAIR = re.compile(r"light-dark\(((?:[^()]|\([^()]*\))*)\)")
@@ -19,6 +21,7 @@ def pairs(css: str) -> set[str]:
     return {re.sub(r"\b0\.", ".", re.sub(r"\s+", "", pair)).lower() for pair in PAIR.findall(css) if "," in pair}
 
 
+@pytest.mark.starts_process
 def test_only_tokens_css_declares_the_house_tokens() -> None:
     house = pairs((ROOT / TOKENS).read_text())
     tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True,

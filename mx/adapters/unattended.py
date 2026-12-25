@@ -1,20 +1,16 @@
-"""`model-runs`' way to the adapters: start an unattended run, or read what one printed.
+"""`model-runs`' way to start an unattended run.
 
 Usage: unattended.py start <scratch> <site> --<need>[=<value>]...
-       unattended.py read <model> <output>
        unattended.py bare
 
 start   becomes the process that runs the model, held to the needs (`model-runs --help` lists them); <scratch>/started
         is there once nothing is left to refuse. A refusal says why on stderr: 127 for a base harness that is not on
-        PATH, else 1. <scratch>/events is there beside it where what the run prints needs no `read`.
-read    rewrites <output> as the events `model-runs` reads and prints {"exit", "says", "logged"} (base_harness.Reading).
+        PATH, else 1.
 bare    prints, one per line, the flags that make a command line of the default base harness bare.
 
 Only the standard library, on the python3 of whatever host a run starts on.
 """
 
-import dataclasses
-import json
 import os
 import shutil
 import signal
@@ -36,8 +32,6 @@ def start(scratch: str, site: str, *needs: str) -> None:
         print(f"model-runs: {launch.argv[0]} is not on PATH, so no run was started", file=sys.stderr)
         sys.exit(127)
     program = os.path.abspath(program)
-    if launch.events:
-        (Path(scratch) / "events").touch()
     (Path(scratch) / "started").touch()
     if launch.message:
         stdin = tempfile.TemporaryFile()
@@ -53,15 +47,11 @@ def start(scratch: str, site: str, *needs: str) -> None:
     os.execve(program, launch.argv, {name: value for name, value in env.items() if value is not None})
 
 
-def read(model: str, output: str) -> None:
-    print(json.dumps(dataclasses.asdict(base_harness.read_run(model, Path(output)))))
-
-
 def bare() -> None:
     print("\n".join(base_harness.bare_flags()))
 
 
 if __name__ == "__main__":
     command, *given = sys.argv[1:] or ["--help"]
-    commands = {"start": start, "read": read, "bare": bare}
+    commands = {"start": start, "bare": bare}
     commands[command](*given) if command in commands else print(__doc__)

@@ -20,7 +20,9 @@ Examples:
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 import tyro
@@ -87,15 +89,16 @@ def ask(model: str, effort: str, system: str, prompt: str, model_runs: Path = MO
     return proc.stdout.strip()
 
 
-def summarize(diff: str, model: str, effort: str) -> str:
-    """The paragraph for a diff, asked for once more when the first runs past the cap."""
+def summarize(diff: str, answer: Callable[[str, str], str]) -> str:
+    """The paragraph for a diff, asked for once more when the first runs past the cap. `answer` is a model's, to a system
+    prompt and a prompt."""
     if not diff.strip():
         raise Failure("no diff on stdin")
     system = INSTRUCTION + artifact_rules(CATALOGUE.read_text())
-    paragraph = ask(model, effort, system, diff)
+    paragraph = answer(system, diff)
     words = len(paragraph.split())
     if words > CAP:
-        paragraph = ask(model, effort, system, f"{diff}\n\n---\nYour previous paragraph ran {words} words; write at most {STATED}. Write it again within the cap.")
+        paragraph = answer(system, f"{diff}\n\n---\nYour previous paragraph ran {words} words; write at most {STATED}. Write it again within the cap.")
         words = len(paragraph.split())
     if words > CAP:
         raise Failure(f"the paragraph ran {words} words after a retry, over the cap of {CAP}:\n{paragraph}")
@@ -105,7 +108,7 @@ def summarize(diff: str, model: str, effort: str) -> str:
 def main() -> None:
     args = tyro.cli(Args, prog="change-summary", description=__doc__)
     try:
-        print(summarize(sys.stdin.buffer.read().decode(errors="replace"), args.model, args.effort))
+        print(summarize(sys.stdin.buffer.read().decode(errors="replace"), partial(ask, args.model, args.effort)))
     except Failure as e:
         sys.exit(f"change-summary: {e}")
 

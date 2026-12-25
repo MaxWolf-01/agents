@@ -5,9 +5,12 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parent / "changelog_section.py"
 
 
+@pytest.mark.starts_process
 def test_merges_bring_their_first_paragraph_and_everything_else_its_subject(tmp_path: Path) -> None:
     git(tmp_path, "init", "-q", "-b", "master")
     since = commit(tmp_path, "mx/a", "mx v1.0.0")
@@ -29,6 +32,7 @@ def test_merges_bring_their_first_paragraph_and_everything_else_its_subject(tmp_
     )
 
 
+@pytest.mark.starts_process
 def test_a_release_with_nothing_under_mx_refuses(tmp_path: Path) -> None:
     git(tmp_path, "init", "-q", "-b", "master")
     since = commit(tmp_path, "mx/a", "mx v1.0.0")

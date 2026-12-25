@@ -108,10 +108,18 @@ def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     return Pane()
 
 
+@pytest.fixture(scope="module")
+def process() -> Iterator[subprocess.Popen]:
+    """A process in the pane %7."""
+    started = subprocess.Popen(["sleep", "infinity"], env=os.environ | {"TMUX_PANE": "%7"})
+    yield started
+    started.kill()
+    started.wait()
+
+
 @pytest.fixture
-def session(pane: Pane) -> Iterator[Callable[[str], None]]:
+def session(pane: Pane, process: subprocess.Popen) -> Callable[[str], None]:
     """Puts the state it is given in the registry of the pane's session, idle until then."""
-    process = subprocess.Popen(["sleep", "60"], env=os.environ | {"TMUX_PANE": "%7"})
     [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
     registry.mkdir(parents=True)
 
@@ -119,9 +127,7 @@ def session(pane: Pane) -> Iterator[Callable[[str], None]]:
         (registry / f"{process.pid}.json").write_text(json.dumps(
             {"session": "s", "began": base_harness.began(process.pid), "state": state, "interactive": True, "changed": 1, "updated": 1}))
     does("idle")
-    yield does
-    process.kill()
-    process.wait()
+    return does
 
 
 @pytest.fixture
@@ -129,6 +135,7 @@ def terminal(pane: Pane, session: Callable[[str], None]) -> base_harness.Termina
     return base_harness.terminal(base_harness.state(), pane)
 
 
+@pytest.mark.starts_process
 def test_the_words_go_as_one_message_whatever_agy_draws_around_its_input_box(pane: Pane, terminal: base_harness.Terminal) -> None:
     assert terminal.paste("%7", "go on, but\nleave the tests") == ""
     pane.tasks = pane.copy_mode = True
@@ -136,6 +143,7 @@ def test_the_words_go_as_one_message_whatever_agy_draws_around_its_input_box(pan
     assert pane.sent == ["go on, but\n  leave the tests", "and lint"]
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("theme, hint", [*zip(THEMES, HINTS, strict=True)])
 def test_agys_own_hint_is_no_draft(pane: Pane, terminal: base_harness.Terminal, theme: str, hint: str) -> None:
     pane.hint, pane.theme = hint, theme
@@ -144,6 +152,7 @@ def test_agys_own_hint_is_no_draft(pane: Pane, terminal: base_harness.Terminal, 
     assert pane.sent == ["go on"]
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("draft, held", [
     ({"box": HINTS[0]}, f"> {HINTS[0]}"), ({"box": "/clear"}, "> /clear"), ({"box": "half typed", "selected": True}, "> half typed"),
     ({"attached": 1}, "  ▸ 📎 1 media attached (file, 75 B, image/png)  (ctrl+o to expand)")])
@@ -154,6 +163,7 @@ def test_a_draft_that_looks_like_the_hint_is_not_typed_over(pane: Pane, terminal
     assert (pane.sent, pane.box) == ([], draft.get("box", ""))
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("in_the_way, said", [
     ({"box": "half typed"}, "holds a draft"), ({"box": "\n  two"}, "holds a draft"), ({"attached": 1}, "holds a draft"),
     ({"dialog": True}, "a dialog is open")])
@@ -165,6 +175,7 @@ def test_nothing_is_typed_over_a_draft_or_into_a_dialog(pane: Pane, terminal: ba
     assert not terminal.empty("%7") and not terminal.holds_nothing("%7")
 
 
+@pytest.mark.starts_process
 def test_a_dialog_that_opens_under_the_words_gets_no_enter(pane: Pane, terminal: base_harness.Terminal) -> None:
     pane.opens_at = "paste-buffer"
     assert isinstance(terminal.paste("%7", "go on"), base_harness.NotTaken)
@@ -172,6 +183,7 @@ def test_a_dialog_that_opens_under_the_words_gets_no_enter(pane: Pane, terminal:
     assert pane.ran == 0
 
 
+@pytest.mark.starts_process
 def test_an_enter_a_running_turns_dialog_took_is_no_message_sent(pane: Pane, terminal: base_harness.Terminal, session: Callable[[str], None]) -> None:
     pane.opens_at = "send-keys"
     assert terminal.paste("%7", "/model") == ""
@@ -180,6 +192,7 @@ def test_an_enter_a_running_turns_dialog_took_is_no_message_sent(pane: Pane, ter
     assert "a dialog opened as Enter was pressed" in terminal.paste("%7", "go on")
 
 
+@pytest.mark.starts_process
 def test_an_enter_agy_loses_goes_once_more_while_the_session_is_idle(pane: Pane, terminal: base_harness.Terminal, session: Callable[[str], None]) -> None:
     pane.loses = 1
     assert terminal.paste("%7", "go on") == ""
@@ -193,17 +206,20 @@ def test_an_enter_agy_loses_goes_once_more_while_the_session_is_idle(pane: Pane,
     assert "after Enter was pressed 1 time(s)" in terminal.paste("%7", "more")
 
 
+@pytest.mark.starts_process
 def test_a_last_word_agy_would_complete_is_sent_as_it_is(pane: Pane, terminal: base_harness.Terminal) -> None:
     assert terminal.paste("%7", "ask @max") == ""
     assert pane.sent == ["ask @max "]
 
 
+@pytest.mark.starts_process
 def test_an_image_pasted_alone_is_sent_as_the_file_it_became(pane: Pane, terminal: base_harness.Terminal) -> None:
     assert terminal.paste("%7", "/drops/a.png") == ""
     assert pane.sent == ["1 attached"]
     assert terminal.quoted("feh /drops/a.png") == "feh /drops/a.png"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("refuses, waits", [("paste-buffer", ""), ("send-keys", "go on")])
 def test_a_tmux_that_refuses_is_said(pane: Pane, terminal: base_harness.Terminal, refuses: str, waits: str) -> None:
     pane.refuses = refuses
@@ -213,6 +229,7 @@ def test_a_tmux_that_refuses_is_said(pane: Pane, terminal: base_harness.Terminal
     assert terminal.paste("%7", "again") == "tmux send-keys into %7: no send-keys"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("state, idle", [("idle", True), ("background", True), ("busy", False), ("waiting", False)])
 def test_a_pane_is_idle_where_its_session_is(terminal: base_harness.Terminal, session: Callable[[str], None], state: str, idle: bool) -> None:
     session(state)

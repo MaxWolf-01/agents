@@ -5,6 +5,7 @@ The payloads are in the shape Claude Code 2.1.354 and agy 1.6.2 document them. C
 where a check is about one.
 """
 
+import importlib.util
 import itertools
 import json
 import os
@@ -12,15 +13,18 @@ import re
 import subprocess
 import time
 from collections.abc import Callable
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest
 
 import base_harness
-import forked
 
 MX = Path(__file__).resolve().parents[1]
 STATUS_LINE = MX / "adapters" / "status-line"
+loader = SourceFileLoader("status_line", str(STATUS_LINE))
+status_line = importlib.util.module_from_spec(importlib.util.spec_from_loader("status_line", loader))
+loader.exec_module(status_line)
 SESSION = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f"
 HOUR, DAY = 3600, 86400
 GREEN, YELLOW, RED = "\033[32m", "\033[33m", "\033[31m"
@@ -32,12 +36,14 @@ def home(own_home: Path) -> Path:
     return own_home
 
 
-def line(payload: dict) -> str:
-    return forked.run([STATUS_LINE], input=json.dumps(payload), check=True).stdout
+def line(payload: dict, repo: str = "") -> str:
+    """The rows drawn of the payload, `repo` said of the repo it is in."""
+    _, status = base_harness.read_status(payload)
+    return f"{status_line.who(status, repo)}\n{status_line.use(status, time.time())}"
 
 
-def rows(payload: dict) -> list[str]:
-    return re.sub(r"\033\[[\d;]*m", "", line(payload)).splitlines()
+def rows(payload: dict, repo: str = "") -> list[str]:
+    return re.sub(r"\033\[[\d;]*m", "", line(payload, repo)).splitlines()
 
 
 def claude(home: Path, used: float = 42.5, week: tuple[float, float] | None = None, **fields: object) -> dict:
@@ -59,11 +65,6 @@ def bucket(left: float, resets_in: float) -> dict:
     return {"remaining_fraction": left, "reset_time": at, "reset_in_seconds": int(resets_in)}
 
 
-def test_it_draws_the_same_started_by_its_path_as_a_base_harness_starts_it(home: Path) -> None:
-    payload = claude(home)
-    assert subprocess.run([STATUS_LINE], input=json.dumps(payload), capture_output=True, text=True, check=True).stdout == line(payload) != ""
-
-
 def test_claude_codes_line_names_the_session_and_draws_its_context_and_its_week(home: Path) -> None:
     who, use = rows(claude(home, week=(30, 2 * DAY + HOUR)))
     assert re.fullmatch(rf"{SESSION} │ \[[^\]]+\] \S+ in lamp with Opus 5\.6 \(high\)", who)
@@ -77,10 +78,14 @@ def test_agys_line_is_the_same_with_its_mode_and_the_limits_of_each_group_of_mod
     assert use == "plan │ ctx ━───── 84k   gemini 5h ╸───── ↻2h   week ━━━─── ↻3d   claude week ────── ↻6d"
 
 
-def test_a_line_before_the_first_prompt_names_no_session_and_keeps_none(home: Path) -> None:
-    who, use = rows(agy(home, conversation_id="", model=None, context_window=None))
+@pytest.mark.starts_process
+def test_a_line_before_the_first_prompt_names_no_session_and_keeps_none(home: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
+    payload = agy(home, conversation_id="", model=None, context_window=None)
+    who, use = rows(payload)
     assert who.startswith("[") and who.endswith(" in lamp")
     assert use == "ctx ────── 0"
+    done = in_process(status_line.main, stdin=json.dumps(payload))
+    assert done.returncode == 0 and len(done.stdout.splitlines()) == 2
     assert not (home / "state").exists()
 
 
@@ -105,6 +110,11 @@ def test_agys_effort_is_named_where_the_models_name_leaves_it_out(home: Path) ->
     assert rows(agy(home, model={"display_name": "Gemini 4 Neon", "effort": "high"}))[0].endswith("with Gemini 4 Neon (high)")
 
 
+def test_a_limit_used_up_that_names_no_reset_is_red(home: Path) -> None:
+    payload = agy(home, context_window=None, quota={"gemini-5h": {"remaining_fraction": 0, "reset_time": "1970-01-01T00:00:00Z"}})
+    assert f"{RED}━" in line(payload).splitlines()[1]
+
+
 def test_a_window_nothing_was_used_in_yet_has_no_reset(home: Path) -> None:
     """agy gives such a window the epoch's start."""
     assert rows(agy(home, quota={"gemini-5h": {"remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"}}))[1].endswith("gemini 5h ──────")
@@ -115,31 +125,36 @@ def test_a_limit_agy_counts_in_requests_or_has_turned_off_is_left_out(home: Path
     assert rows(agy(home, quota=quota))[1] == "ctx ━───── 84k"
 
 
-def git(where: Path, *args: str) -> None:
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=where, check=True, capture_output=True)
+# Each is what `git status --porcelain=v2 --branch` says of a repo, and how the line says it.
+STANDS = {
+    "ahead, behind and changed": (
+        ["# branch.oid 1f0c", "# branch.head main", "# branch.upstream origin/main", "# branch.ab +2 -1",
+         "1 M. N... 100644 100644 100644 1f 2f base", "1 .M N... 100644 100644 100644 1f 2f wick", "1 .D N... 100644 100644 000000 1f 1f glass", "? oil"],
+        "main ↑2↓1 +1 ~2 ?1"),
+    "both staged and modified since, renamed and in conflict": (
+        ["# branch.head main", "1 AM N... 0 100644 100644 0 2f new", "2 R. N... 100644 100644 100644 1f 1f R100 to\tfrom", "u UU N... 100644 100644 100644 100644 1f 2f 3f both"],
+        "main +2 ~1"),
+    "as its upstream has it": (["# branch.head main", "# branch.upstream origin/main", "# branch.ab +0 -0"], "main"),
+    "with no branch checked out": (["# branch.oid 1f0c", "# branch.head (detached)", "? oil"], ""),
+    "no repo": ([], ""),
+}
 
 
-@pytest.mark.parametrize("payload", [claude, agy])
-def test_the_line_says_how_the_repo_stands(home: Path, payload: Callable[[Path], dict]) -> None:
-    lamp, upstream = home / "lamp", home / "upstream"
-    git(home, "init", "-qb", "main", str(upstream))
-    for name in ("base", "wick", "glass"):
-        (upstream / name).write_text(name * 20)
-    git(upstream, "add", ".")
-    git(upstream, "commit", "-qm", "a lamp")
-    git(home, "clone", "-q", str(upstream), str(lamp))
-    git(upstream, "commit", "-qm", "theirs", "--allow-empty")
-    git(lamp, "fetch", "-q")
-    for one in ("ours", "ours too"):
-        git(lamp, "commit", "-qm", one, "--allow-empty")
-    (lamp / "base").write_text("staged")
-    git(lamp, "add", "base")
-    (lamp / "wick").write_text("modified")
-    (lamp / "glass").unlink()
-    (lamp / "oil").write_text("untracked")
-    assert rows(payload(home))[0].endswith(" │ main ↑2↓1 +1 ~2 ?1")
-    git(lamp, "checkout", "-q", "--detach")
-    assert "│" not in rows(payload(home))[0].partition("lamp")[2]
+@pytest.mark.parametrize("said, stands", STANDS.values(), ids=STANDS)
+def test_the_line_says_how_the_repo_stands(home: Path, said: list[str], stands: str) -> None:
+    assert status_line.standing(said) == stands
+    assert rows(claude(home), stands)[0].endswith(f"(high) │ {stands}" if stands else "(high)")
+
+
+@pytest.mark.starts_process
+def test_the_line_as_a_base_harness_runs_it(home: Path) -> None:
+    """The script itself, in a repo of its own, on what it is handed on stdin."""
+    subprocess.run(["git", "init", "-qb", "main", str(home / "lamp")], check=True)
+    (home / "lamp" / "oil").write_text("untracked")
+    done = subprocess.run([STATUS_LINE], input=json.dumps(claude(home)), capture_output=True, text=True, check=True)
+    who, use = re.sub(r"\033\[[\d;]*m", "", done.stdout).splitlines()
+    assert who.endswith(" in lamp with Opus 5.6 (high) │ main ?1") and use.startswith("ctx ")
+    assert json.loads((base_harness.statuses() / f"{SESSION}.json").read_text())["at"] == pytest.approx(time.time(), abs=60)
 
 
 @pytest.mark.parametrize("last, said", [("09:00:40.100", "<1m"), ("09:12:00.000", "12m"), ("11:05:59.000", "2h5m")])
@@ -166,7 +181,7 @@ def test_agys_session_is_timed_from_its_own_log(home: Path) -> None:
 def test_both_base_harnesses_sessions_are_kept_in_one_shape_and_reported_with_the_session(home: Path) -> None:
     (home / ".claude" / "sessions").mkdir(parents=True)
     resets = int(time.time()) + DAY
-    line(claude(home, rate_limits={"seven_day": {"used_percentage": 30, "resets_at": resets}}))
+    kept_at(time.time(), claude(home, rate_limits={"seven_day": {"used_percentage": 30, "resets_at": resets}}))
     (home / ".claude" / "sessions" / "1.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SESSION}))
     [live] = base_harness.live_sessions()
     ours = live.status
@@ -177,7 +192,7 @@ def test_both_base_harnesses_sessions_are_kept_in_one_shape_and_reported_with_th
     assert ours == {"harness": "claude", "session": SESSION, "home": str(home / ".claude"), "account": "personal", "model": "Opus 5.6",
                     "effort": "high", "context": {"used": 42.5, "tokens": 85_000},
                     "limits": [{"id": "seven_day", "window": "week", "seconds": 7 * DAY, "used": 30, "resets_at": resets, "models": ""}]}
-    line(agy(home, quota={"gemini-5h": {"remaining_fraction": 0.92, "reset_time": "2026-12-22T12:00:00Z"}}))
+    kept_at(time.time(), agy(home, quota={"gemini-5h": {"remaining_fraction": 0.92, "reset_time": "2026-12-22T12:00:00Z"}}))
     theirs = live.status
     assert theirs.keys() == shape
     assert (theirs["harness"], theirs["home"], theirs["account"], theirs["context"]) == (
@@ -187,7 +202,7 @@ def test_both_base_harnesses_sessions_are_kept_in_one_shape_and_reported_with_th
 
 def test_a_session_on_another_accounts_token_is_kept_under_that_account(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLAUDE_ACCOUNT", "work")
-    line(claude(home))
+    kept_at(100, claude(home))
     assert json.loads((base_harness.statuses() / f"{SESSION}.json").read_text())["account"] == "work"
 
 
@@ -294,10 +309,11 @@ def test_a_new_session_clears_what_was_kept_of_sessions_a_week_gone(home: Path) 
     for name, days in (("gone.json", 8), ("recent.json", 6)):
         (kept / name).write_text("{}")
         os.utime(kept / name, (time.time() - days * DAY,) * 2)
-    line(claude(home))
+    kept_at(time.time(), claude(home))
     assert sorted(p.name for p in kept.iterdir()) == [f"{SESSION}.json", "recent.json"]
 
 
-def test_the_line_is_drawn_where_nothing_can_be_kept(home: Path) -> None:
+@pytest.mark.starts_process
+def test_the_line_is_drawn_where_nothing_can_be_kept(home: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
     (home / "state").write_text("a file where the directory would go")
-    assert len(rows(claude(home))) == 2
+    assert len(in_process(status_line.main, stdin=json.dumps(claude(home))).stdout.splitlines()) == 2

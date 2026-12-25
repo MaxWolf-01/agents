@@ -49,11 +49,13 @@ def started(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> C
     return start
 
 
+@pytest.mark.starts_process
 def test_an_attended_session_in_a_project_with_an_agent_repo_starts_with_the_rules_whole(tmp_path: Path, started) -> None:
     (tmp_path / "agent" / "tickets").mkdir(parents=True)
     assert started(tmp_path, NEW) == start_hook.RULES.read_text()
 
 
+@pytest.mark.starts_process
 def test_the_hook_as_claude_code_runs_it_gives_the_rules(tmp_path: Path) -> None:
     """The script itself, in a process of its own with the SessionStart JSON on stdin, as the
     plugin's hooks.json has Claude Code run it; its home is the check's, so its log is too."""
@@ -65,6 +67,7 @@ def test_the_hook_as_claude_code_runs_it_gives_the_rules(tmp_path: Path) -> None
     assert json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] == start_hook.RULES.read_text()
 
 
+@pytest.mark.starts_process
 def test_outside_any_agent_repo_only_a_session_with_a_page_gets_the_rules(
     tmp_path_factory: pytest.TempPathFactory, worked_example: Path, started,
 ) -> None:

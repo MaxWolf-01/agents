@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from history import InMemory
+
 MUTATE = Path(__file__).parent / "mutate"
 PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_m.py"]
 
@@ -25,17 +27,19 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
 
 
+def committed(at: Path, files: dict[str, str]) -> Path:
+    repo = InMemory()
+    repo.tips["refs/heads/main"] = repo.commit("add", files=files)
+    return repo.write(at)
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "repo"
-    git(tmp_path, "init", "-q", str(repo))
+    """Nothing is checked out in it: a run mutates HEAD, whatever the tree it is called from holds."""
     # A line after the one the patches mutate: git apply pins a hunk with no context below it to
     # the end of the file unless it is told otherwise.
-    (repo / "m.py").write_text("def add(a, b):\n    return a + b\n\nNAME = 'm'\n")
-    (repo / "test_m.py").write_text("from m import add\n\ndef test_add():\n    assert add(2, 3) == 5\n")
-    git(repo, "add", ".")
-    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "add")
-    return repo
+    return committed(tmp_path / "repo", {"m.py": "def add(a, b):\n    return a + b\n\nNAME = 'm'\n",
+                                         "test_m.py": "from m import add\n\ndef test_add():\n    assert add(2, 3) == 5\n"})
 
 
 def patch(repo: Path, name: str, old: str, new: str) -> Path:
@@ -55,13 +59,17 @@ def verdicts(done: subprocess.CompletedProcess) -> dict[str, str]:
                                         if not line.startswith("baseline:"))}
 
 
+@pytest.mark.starts_process
 def test_each_patch_reads_killed_naming_its_failed_test_survived_or_not_applied_in_the_order_given(repo):
-    """Run from a worktree of the tip on no branch, as a review's checkout is."""
+    """Run from a worktree of the tip on no branch, as a review's checkout is, which holds an edit
+    not yet committed: it stays, and is not what is mutated."""
     minus = patch(repo, "minus", "return a + b", "return a - b")
     swapped = patch(repo, "swapped", "return a + b", "return b + a")
     stale = patch(repo, "stale", "return a * b", "return a / b")
     checkout = repo.parent / "checkout"
     git(repo, "worktree", "add", "-q", "--detach", str(checkout), "HEAD")
+    edited = "def add(a, b):\n    return a * b  # an edit not yet committed\n"
+    (checkout / "m.py").write_text(edited)
 
     done = mutate(checkout, minus, swapped, stale, "--", *PYTEST)
 
@@ -72,18 +80,19 @@ def test_each_patch_reads_killed_naming_its_failed_test_survived_or_not_applied_
     assert found["stale"].startswith("does not apply"), done.stdout
     assert done.returncode == 1, "a patch that did not apply is no clean run"
     assert "assert -1 == 5" in Path(f"{minus}.log").read_text()
+    assert (checkout / "m.py").read_text() == edited
+    assert git(checkout, "status", "--porcelain") == " M m.py\n"
 
 
+@pytest.mark.starts_process
 def test_a_baseline_that_fails_says_no_failure_under_a_patch_is_evidence(repo):
-    (repo / "test_m.py").write_text("def test_add():\n    assert False\n")
-    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "break")
-
-    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--", *PYTEST)
+    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--", "false")
 
     assert done.stdout.startswith("baseline: HEAD unmutated failed"), done.stdout
     assert done.returncode == 1
 
 
+@pytest.mark.starts_process
 def test_two_calls_with_their_patches_in_one_directory_keep_a_baseline_each(repo):
     """Two calls whose patches share a directory each write a baseline log of their own."""
     one, more, two = (patch(repo, n, "return a + b", "return b + a") for n in ("one", "more", "two"))
@@ -96,6 +105,7 @@ def test_two_calls_with_their_patches_in_one_directory_keep_a_baseline_each(repo
     assert Path(f"{two}.baseline.log").read_text() == "the second call\n"
 
 
+@pytest.mark.starts_process
 def test_the_runs_go_at_once(repo, tmp_path):
     """Each run waits until all three, the baseline and two patches, have started; run one after
     another, the first never sees the others and times out."""
@@ -110,6 +120,7 @@ def test_the_runs_go_at_once(repo, tmp_path):
     assert verdicts(done) == {"one": "survived", "two": "survived"}
 
 
+@pytest.mark.starts_process
 def test_a_run_past_its_timeout_reads_as_timed_out(repo):
     done = mutate(repo, "--timeout", "1", patch(repo, "minus", "return a + b", "return a - b"),
                   "--", "sleep", "30")
@@ -117,44 +128,33 @@ def test_a_run_past_its_timeout_reads_as_timed_out(repo):
     assert verdicts(done) == {"minus": "timed out after 1s"}
 
 
-def test_a_run_killed_before_its_timeout_reads_as_killed_not_timed_out(repo):
-    """An OOM kill is a SIGKILL, the signal timeout's own --kill-after sends."""
-    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"),
-                  "--", "bash", "-c", "git diff --quiet || kill -9 $$")
-
-    assert verdicts(done)["minus"].startswith("killed: died of SIGKILL after "), done.stdout
-
-
-def test_the_tree_it_runs_from_keeps_its_uncommitted_edits_and_they_are_not_what_is_mutated(repo):
-    edited = "def add(a, b):\n    return a + b  # an edit not yet committed\n"
-    (repo / "m.py").write_text(edited)
-
-    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--", *PYTEST)
-
-    assert verdicts(done)["minus"].startswith("killed:"), done.stdout
-    assert (repo / "m.py").read_text() == edited
-    assert git(repo, "status", "--porcelain") == " M m.py\n"
+# What a test command prints when it fails, and the verdict that names the failure.
+FAILURES = {
+    "pytest": ("FAILED tests/test_parse.py::test_empty - assert 0 == 1",) * 2,
+    "go": ("--- FAIL: TestEmpty (0.00s)",) * 2,
+    "cargo": ("test parse::empty ... FAILED",) * 2,
+    "tap": ("not ok 1 - empty input",) * 2,
+    "node": ("✖ empty input (1.2ms)",) * 2,
+    "make, in no runner's words, by its last line": ("make: *** [Makefile:3: test] Error 1\n", "done"),
+}
 
 
-@pytest.mark.parametrize("failed", [
-    "FAILED tests/test_parse.py::test_empty - assert 0 == 1",  # pytest
-    "--- FAIL: TestEmpty (0.00s)",  # go test
-    "test parse::empty ... FAILED",  # cargo test
-    "not ok 1 - empty input",  # TAP
-    "✖ empty input (1.2ms)",  # node --test
-])
-def test_a_killed_patch_names_the_failed_test_in_each_runners_words(repo, failed):
-    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--",
-                  "bash", "-c", f"git diff --quiet || {{ echo ok; echo {failed!r}; echo done; exit 1; }}")
+@pytest.mark.starts_process
+def test_a_killed_patch_names_the_failed_test_in_each_runners_words(repo):
+    """One call, each patch having the command print one runner's failure. The last kills the command,
+    as an OOM kill does: a SIGKILL, the signal timeout's own --kill-after sends."""
+    patches = []
+    for n, (printed, _) in enumerate(FAILURES.values()):
+        (repo.parent / f"{n}.log.txt").write_text(f"ok\n{printed}\ndone\n\n")
+        patches.append(patch(repo, str(n), "return a + b", f"exit {n}"))
+    patches.append(patch(repo, "oom", "return a + b", "kill"))
+    command = (f"grep -q 'a + b' m.py && exit 0; grep -q kill m.py && kill -9 $$; "
+               f"cat {repo.parent}/$(sed -n 's/^    exit //p' m.py).log.txt; exit 1")
 
-    assert verdicts(done) == {"minus": f"killed: {failed}"}
+    found = verdicts(mutate(repo, *patches, "--", "bash", "-c", command))
 
-
-def test_a_killed_patch_whose_log_is_in_no_runners_words_reads_as_its_last_line(repo):
-    done = mutate(repo, patch(repo, "minus", "return a + b", "return a - b"), "--", "bash", "-c",
-                  "git diff --quiet || { echo ok; echo 'make: *** [Makefile:3: test] Error 1'; echo; exit 1; }")
-
-    assert verdicts(done) == {"minus": "killed: make: *** [Makefile:3: test] Error 1"}
+    assert found.pop("oom").startswith("killed: died of SIGKILL after ")
+    assert list(found.values()) == [f"killed: {named}" for _, named in FAILURES.values()]
 
 
 def alive(pid: int) -> bool:
@@ -165,6 +165,7 @@ def alive(pid: int) -> bool:
         return False
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("how", "sig", "deaf"), [
     ("a TERM to its process group, as a tool call's timeout sends", signal.SIGTERM, False),
     ("that TERM, to a mutate started with TERM ignored", signal.SIGTERM, True),
@@ -200,20 +201,11 @@ def test_a_mutate_stopped_mid_run_leaves_none_of_its_runs_going(repo, tmp_path, 
                 os.kill(pid, signal.SIGKILL)
 
 
-@pytest.fixture
-def web(tmp_path: Path) -> Path:
-    """A node repo whose test requires `dep`, the one package of its node_modules, untracked as
-    an install is; and `m.js`, the code a patch from `node_patch` mutates."""
-    repo = tmp_path / "web"
-    git(tmp_path, "init", "-q", str(repo))
-    (repo / "m.js").write_text("module.exports = (a, b) => a + b;\n")
-    (repo / "m.test.js").write_text("const test = require('node:test');\nconst assert = require('node:assert');\n"
-                                    "const add = require('./m');\nconst two = require('dep');\n"
-                                    "test('add', () => assert.strictEqual(add(two, 3), 5));\n")
-    git(repo, "add", ".")
-    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "add")
-    (repo / "node_modules").mkdir()
-    return repo
+# A node repo whose test requires `dep`.
+WEB = {"m.js": "module.exports = (a, b) => a + b;\n",
+       "m.test.js": "const test = require('node:test');\nconst assert = require('node:assert');\n"
+                    "const add = require('./m');\nconst two = require('dep');\n"
+                    "test('add', () => assert.strictEqual(add(two, 3), 5));\n"}
 
 
 def node_patch(repo: Path, path: str, old: str, new: str) -> Path:
@@ -222,12 +214,14 @@ def node_patch(repo: Path, path: str, old: str, new: str) -> Path:
     return patch
 
 
-def test_every_run_reaches_the_installs_of_the_tree_it_runs_from_by_link_and_leaves_them_there(web):
+@pytest.mark.starts_process
+def test_every_run_reaches_the_installs_of_the_tree_it_runs_from_by_link_and_leaves_them_there(tmp_path):
     """A suite that needs its installed dependencies once failed in every copy, which held none.
     A copy links them rather than installing them again, and links no virtualenv: a linked one
     would import the tree's own code instead of the copy's."""
+    web = committed(tmp_path / "web", WEB)
     dep = web / "node_modules" / "dep" / "index.js"
-    dep.parent.mkdir()
+    dep.parent.mkdir(parents=True)
     dep.write_text("module.exports = 2;\n")
     (web / ".venv").mkdir()
     mutation = node_patch(web, "m.js", "module.exports = (a, b) => a + b;", "module.exports = (a, b) => a - b;")
@@ -239,13 +233,14 @@ def test_every_run_reaches_the_installs_of_the_tree_it_runs_from_by_link_and_lea
     assert dep.read_text() == "module.exports = 2;\n"
 
 
-def test_a_mutation_of_a_workspace_package_never_reads_as_survived(web):
+@pytest.mark.starts_process
+def test_a_mutation_of_a_workspace_package_never_reads_as_survived(tmp_path):
     """A workspace's node_modules links to the repo's own packages, which a copy that linked it
     would import from the tree it was copied from, unmutated."""
+    web = committed(tmp_path / "web", {**WEB, "dep/index.js": "module.exports = 2;\n"})
     (web / "dep").mkdir()
     (web / "dep" / "index.js").write_text("module.exports = 2;\n")
-    git(web, "add", ".")
-    git(web, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "workspace")
+    (web / "node_modules").mkdir()
     (web / "node_modules" / "dep").symlink_to("../dep")
     three = node_patch(web, "dep/index.js", "module.exports = 2;", "module.exports = 3;")
 

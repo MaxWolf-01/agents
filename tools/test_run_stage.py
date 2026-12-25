@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 STAGE = ROOT / "tools" / "run_stage"
 REPORTER = ROOT / "tools" / "node_test_reporter.mjs"
@@ -31,6 +33,7 @@ def test_needs_the_fixture(broken):
 '''
 
 
+@pytest.mark.starts_process
 def test_a_failing_pytest_stage_ends_with_one_error_line_per_failure_carrying_its_whole_reason(tmp_path: Path) -> None:
     (tmp_path / "test_scratch.py").write_text(FAILING)
 
@@ -45,6 +48,7 @@ def test_a_failing_pytest_stage_ends_with_one_error_line_per_failure_carrying_it
     assert "on two lines" in (tmp_path / "log").read_text(), "the whole output stays in the log"
 
 
+@pytest.mark.starts_process
 def test_a_passing_stage_prints_one_line_with_its_counts(tmp_path: Path) -> None:
     (tmp_path / "test_scratch.py").write_text("def test_passes():\n    pass\n")
 
@@ -54,6 +58,7 @@ def test_a_passing_stage_prints_one_line_with_its_counts(tmp_path: Path) -> None
     assert run.stdout.startswith("pytest: 1 passed in ")
 
 
+@pytest.mark.starts_process
 def test_a_failure_that_names_no_test_ends_with_an_error_line_and_reads_only_its_own_output(tmp_path: Path) -> None:
     (tmp_path / "log").write_text("an earlier stage's output\nERROR earlier - stale\n")
 
@@ -66,6 +71,7 @@ def test_a_failure_that_names_no_test_ends_with_an_error_line_and_reads_only_its
     ]
 
 
+@pytest.mark.starts_process
 def test_stages_running_at_once_each_keep_their_output_whole_in_the_log_they_share(tmp_path: Path) -> None:
     """Each stage waits for the other to have started, so neither could end before the other began."""
     for name in ("one", "two"):
@@ -84,12 +90,14 @@ def test_stages_running_at_once_each_keep_their_output_whole_in_the_log_they_sha
         assert lines[1:] == [f"ERROR {name} - broke"]
 
 
+@pytest.mark.starts_process
 def test_an_exit_status_named_passing_passes(tmp_path: Path) -> None:
     run = stage(tmp_path, "pytest", "/^ERROR /p", "sh", "-c", "echo no tests ran; exit 5", flags=("--passing", "5"))
 
     assert (run.returncode, run.stdout) == (0, "pytest: no tests ran\n")
 
 
+@pytest.mark.starts_process
 def test_a_failing_typecheck_names_each_error_by_file_and_position(tmp_path: Path) -> None:
     tsc = "echo \"src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.\"; exit 2"
 
@@ -98,6 +106,7 @@ def test_a_failing_typecheck_names_each_error_by_file_and_position(tmp_path: Pat
     assert run.stdout.splitlines()[1:] == ["ERROR src/a.ts(3,5) - TS2322: Type 'string' is not assignable to type 'number'."]
 
 
+@pytest.mark.starts_process
 def test_a_failing_node_stage_names_each_failure_where_it_happened(tmp_path: Path) -> None:
     (tmp_path / "scratch.test.mjs").write_text(
         'import { test, describe, it, before } from "node:test";\nimport assert from "node:assert/strict";\n'
@@ -121,6 +130,7 @@ def test_a_failing_node_stage_names_each_failure_where_it_happened(tmp_path: Pat
     assert log.splitlines()[-1].startswith("4 failed, 1 passed in ")
 
 
+@pytest.mark.starts_process
 def test_a_failing_bun_stage_names_each_failure_with_its_reason(tmp_path: Path) -> None:
     (tmp_path / "scratch.test.ts").write_text(
         'import { describe, expect, test } from "bun:test";\n'

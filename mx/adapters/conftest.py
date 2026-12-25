@@ -1,6 +1,6 @@
 """What the adapters' checks share: a home of the check's own, in no session."""
 
-import subprocess
+import os
 from pathlib import Path
 
 import pytest
@@ -13,8 +13,9 @@ OF_A_SESSION = {name for adapter in base_harness.ADAPTERS.values() for name in g
 @pytest.fixture(scope="session")
 def uv_directories() -> dict[str, str]:
     """uv keeps its cache and its Pythons under HOME, and would fetch both anew for one that moved."""
-    return {variable: subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip()
-            for variable, what in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python"))}
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache", "uv")
+    pythons = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share", "uv", "python")
+    return {name: os.environ.get(name) or str(default) for name, default in (("UV_CACHE_DIR", cache), ("UV_PYTHON_INSTALL_DIR", pythons))}
 
 
 @pytest.fixture

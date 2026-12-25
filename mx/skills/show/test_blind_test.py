@@ -43,6 +43,7 @@ def render(tmp_path: Path, data: object, **env: str) -> subprocess.CompletedProc
     return subprocess.run([str(SCRIPT), str(pairs)], env=unnamed | env, capture_output=True, text=True, timeout=120)
 
 
+@pytest.mark.starts_process
 def test_a_pairs_file_renders_beside_itself_under_its_own_name(tmp_path: Path) -> None:
     (tmp_path / "index.html").write_text("the ticket's own page")
     done = render(tmp_path, PAIRS)
@@ -52,11 +53,13 @@ def test_a_pairs_file_renders_beside_itself_under_its_own_name(tmp_path: Path) -
     assert (tmp_path / "index.html").read_text() == "the ticket's own page"
 
 
+@pytest.mark.starts_process
 def test_the_page_names_the_session_with_the_command_that_resumes_it(tmp_path: Path) -> None:
     render(tmp_path, PAIRS, CLAUDE_CODE_SESSION_ID="0123456789abcdef")
     assert 'data-copy="claude --resume 0123456789abcdef" title="copy the resume command">01234567<' in (tmp_path / "blind-q4.html").read_text()
 
 
+@pytest.mark.starts_process
 def test_markdown_samples_are_rendered_and_html_typed_in_them_is_text(tmp_path: Path) -> None:
     assert render(tmp_path, PAIRS | {"markdown": True, "pairs": [{"a": "## Heading\n\n<b>typed</b>", "b": "plain"}]}).returncode == 0
     page = (tmp_path / "blind-q4.html").read_text()
@@ -77,6 +80,7 @@ MALFORMED = {
 }
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("bad, problems", MALFORMED.values(), ids=MALFORMED)
 def test_a_malformed_pairs_file_is_refused_with_every_problem(tmp_path: Path, bad: object, problems: list[str]) -> None:
     done = render(tmp_path, bad)
@@ -127,6 +131,7 @@ def probe(tmp_path: Path, data: dict, scenario: str) -> object:
     return json.loads(done.stdout)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_page_hides_the_sides_until_the_reveal_and_names_each_rows_pick(tmp_path: Path) -> None:
     """Rows r1 and r2 picked b, r3 picked a, and the fourth, which has no ref, picked and then
@@ -139,6 +144,7 @@ def test_the_page_hides_the_sides_until_the_reveal_and_names_each_rows_pick(tmp_
 
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_markdown_samples_are_rendered_where_the_file_says_so_and_their_html_is_not(tmp_path: Path) -> None:
     sample = PAIRS | {"pairs": [{"a": "## Heading\n\n<h2>typed</h2>", "b": "plain"}]}
@@ -146,6 +152,7 @@ def test_markdown_samples_are_rendered_where_the_file_says_so_and_their_html_is_
     assert probe(tmp_path, sample | {"markdown": True}, "headings") == ["Heading"]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_sides_are_shuffled_per_row(tmp_path: Path) -> None:
     """A column that always held the same side would give the side away. Over 40 rows both sides
