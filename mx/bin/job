@@ -964,6 +964,8 @@ cmd_running() {
             *)         die "running: unexpected argument '$1'" ;;
         esac
     done
+    # A caller with a PATH of its own, as a service has, is not told that nothing runs.
+    type -P sed perl >/dev/null || die "running: sed and perl have to be on PATH"
     shopt -s nullglob
     for d in "$state_root"/*/; do
         d=${d%/}

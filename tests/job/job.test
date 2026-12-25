@@ -969,6 +969,10 @@ for name in jt-r-run jt-r-call jt-r-spawned jt-r-other; do "$job" stop "$name" >
 kill -TERM "$window"
 wait "$window"
 check "jobs that ended are none" "[]" "$("$job" running --json --session s-mine)"
+mkdir "$scratch/bare"
+for tool in bash coreutils dirname basename perl; do at=$(type -P "$tool") && ln -s "$(readlink -f "$at")" "$scratch/bare/$tool"; done
+check "a PATH without what it reads the metas with is refused, not taken for no jobs" "64 job: running: sed and perl have to be on PATH" \
+    "$(said=$(PATH=$scratch/bare "$job" running 2>&1); echo "$? $said")"
 "$job" running --session >/dev/null 2>&1
 check "a session left out is refused" 64 $?
 
