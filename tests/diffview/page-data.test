@@ -165,7 +165,7 @@ git -C "$binrepo" add readme.txt
 git -C "$binrepo" -c user.name=t -c user.email=t@t commit -q -m "make it executable"
 "$diffview" "$binrepo@HEAD~1..HEAD" -o "$work/mode.html" --no-auto-summary >/dev/null
 check "a mode-only change reaches the page" readme.txt "$(paths "$work/mode.html")"
-check "carrying no copy of the file" None "$(field "$work/mode.html" readme.txt "f.get('content')")"
+check "with no text of it to open a gap from" False "$(field "$work/mode.html" readme.txt "'length' in f")"
 
 printf '\x89PNG\r\n\x1a\n\x00\x01' > "$work/before.png"
 printf '\x89PNG\r\n\x1a\n\x00\x02\x03' > "$work/after.png"
@@ -280,6 +280,76 @@ git -C "$latinrepo" -c user.name=t -c user.email=t@t commit -q -m "$(printf 'cr\
 check "a Latin-1 text file renders" 0 $?
 check "its bytes that are no UTF-8 show as U+FFFD (here as ?)" 'caf? cr?me' \
     "$(field "$work/latin.html" menu.txt "[ln[3] for h in f['hunks'] for ln in h['lines'] if ln[0] == 1][0].replace(chr(0xfffd), '?')")"
+
+# --- the texts a gap or a commit opens: each on the page once, and what git gives for its blob
+
+textrepo="$work/textrepo"
+edit() { git -C "$textrepo" add -A; git -C "$textrepo" -c user.name=t -c user.email=t@t commit -q -m "$1"; }
+git init -q -b main "$textrepo"
+git -C "$textrepo" config core.autocrlf false
+seq 1 60 | sed 's/$/\r/' > "$textrepo/crlf.txt"
+{ printf 'form\ffeed\nline\xe2\x80\xa8separator\nlone\rreturn\nna\xefve\n'; seq 1 60; printf 'no newline at the end'; } > "$textrepo/odd.txt"
+seq 1 60 > "$textrepo/moved.txt"
+seq 1 61 > "$textrepo/gone.txt"
+printf 'left alone\r\nby the diff' > "$textrepo/still.txt"
+printf '\0binary' > "$textrepo/data.bin"
+edit base
+sed -i 's/^30\r$/thirty\r/' "$textrepo/crlf.txt"
+sed -i 's/^30$/thirty/' "$textrepo/odd.txt"
+edit "two edits"
+git -C "$textrepo" mv moved.txt renamed.txt
+sed -i '/^40$/d; 1i first' "$textrepo/renamed.txt"
+printf '\0changed' > "$textrepo/data.bin"
+rm "$textrepo/gone.txt"
+seq 1 5 > "$textrepo/fresh.txt"
+edit "rename, delete, add"
+sed -i 's/^50\r$/fifty\r/' "$textrepo/crlf.txt"
+edit "one more"
+echo '{"notes": [{"id": 1, "path": "still.txt", "line": 1, "text": "left alone"}]}' > "$work/still.json"
+
+# every text a page can open, against git's blob: the new side of each file, and each version its history ends at
+texts() { python3 - "$1" "$2" <<'PY'
+import base64, json, subprocess, sys, zlib
+page, repo = sys.argv[1:]
+text = open(page, newline="").read()
+data, _ = json.JSONDecoder().raw_decode(text, text.index("const DATA = ") + len("const DATA = "))
+packed = json.loads(zlib.decompress(base64.b64decode(data["packed"])))
+
+def blob(name):
+    raw = subprocess.run(["git", "-C", repo, "cat-file", "blob", name], capture_output=True, check=True).stdout.decode(errors="replace")
+    return raw.removesuffix("\n").split("\n")
+
+def after(old, hunks):  # old with each hunk's old lines, found where the hunk says they are, replaced by its new ones
+    out = list(old)
+    for h in reversed(hunks):
+        was, now = ([line[3] for line in h["lines"] if line[0] != drop] for drop in (1, 2))
+        at = h["os"] - 1 if was else h["os"]
+        assert out[at:at + len(was)] == was, (h["os"], out[at:at + len(was)], was)
+        out[at:at + len(was)] = now
+    return out
+
+opened = []
+for s in data["sources"]:
+    for f in s["files"]:
+        if "length" in f:
+            new = packed["texts"][f["text"]] if "text" in f else after(packed["texts"][f["old"]], f["hunks"])
+            assert new == blob("HEAD:" + f["path"]) and f["length"] == len(new), f["path"]
+            opened.append(f["path"])
+versions = dict(packed["texts"])
+for commit in packed["commits"][0]:
+    for f in commit:
+        old, new = f["blobs"]
+        if new and (old is None or old in versions):
+            versions[new] = after(versions[old] if old else [], f["hunks"])
+            assert versions[new] == blob(new), new
+assert len({json.dumps(t) for t in packed["texts"].values()}) == len(packed["texts"]), "a text is on the page twice"
+print(*sorted(opened), len(packed["texts"]))
+PY
+}
+"$diffview" "$textrepo@HEAD~3..HEAD" -o "$work/texts.html" --no-auto-summary --notes "$work/still.json" >/dev/null
+check "every text the page opens is git's blob, carriage returns, form feeds and a missing last newline included, and each is there once" \
+    "crlf.txt odd.txt renamed.txt still.txt 5" "$(texts "$work/texts.html" "$textrepo")"
+check "the texts are nowhere else on the page" 0 "$(grep -c 'separator' "$work/texts.html")"
 
 # --- worktree range: trailing '..' includes uncommitted changes
 

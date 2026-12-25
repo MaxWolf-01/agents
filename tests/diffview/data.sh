@@ -2,10 +2,10 @@
 
 # a Python expression over a page's data: data is all of it, f the file at path (None for an empty path),
 # baked(side) the sha256 of that image version as baked, "none" when the card has no such version,
-# "unbaked SIZE" when it was left out
+# "unbaked SIZE" when it was left out; packed() what the page unpacks when a gap or a commit is opened
 field() {
     python3 - "$@" <<'EOF'
-import base64, hashlib, json, sys
+import base64, hashlib, json, sys, zlib
 page, path, expr = sys.argv[1:]
 text = open(page).read()
 data, _ = json.JSONDecoder().raw_decode(text, text.index("const DATA = ") + len("const DATA = "))
@@ -13,6 +13,8 @@ f = next((f for s in data["sources"] for f in s["files"] if f["path"] == path), 
 def baked(side):
     v = (f.get("image") or {}).get(side)
     return "none" if v is None else hashlib.sha256(base64.b64decode(v["src"].split(",", 1)[1])).hexdigest() if "src" in v else f"unbaked {v['size']}"
+def packed():
+    return json.loads(zlib.decompress(base64.b64decode(data["packed"])))
 print(eval(expr))
 EOF
 }

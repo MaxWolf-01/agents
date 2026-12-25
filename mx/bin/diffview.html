@@ -428,6 +428,21 @@ button.fold:hover, .has-body:hover .fold { color: var(--accent); }
 "use strict";
 const DATA = "__DATA__";
 
+/* ================= what stays packed until it is read =================
+   DATA.packed holds the texts files start from, by key, and the commits' diffs. TEXTS is the texts, null until a gap or a
+   commit is first opened: withTexts(fn) runs fn at once from then on, and once they are unpacked before. */
+let TEXTS = null, unpacking = null;
+function unpacked() {
+  return unpacking ??= (async () => {
+    const bytes = Uint8Array.from(atob(DATA.packed), c => c.charCodeAt(0));
+    delete DATA.packed;
+    const { texts, commits } = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"))).json();
+    commits.forEach((cs, si) => cs.forEach((fs, ci) => fs.forEach((f, fi) => Object.assign(DATA.sources[si].commits[ci].files[fi], f))));
+    TEXTS = texts;
+  })();
+}
+const withTexts = fn => TEXTS ? fn() : unpacked().then(fn);
+
 /* ================= state ================= */
 const changed = f => f.status !== "untouched";   // an untouched file is on the page because a note put it there
 /* Everything that lists files follows one order, the tree's read top to bottom: the cards, j/J/Ctrl+d,
@@ -924,6 +939,7 @@ if (window.hljs) hljs.registerLanguage("just", hljs => {
   };
 });
 function hlHtml(text, lang) {
+  text = text.replace(/\r$/, "").replace(/\r/g, " ");   // innerHTML would turn a carriage return into a line break
   if (text === "") return "";
   if (window.hljs && lang && hljs.getLanguage(lang)) {
     try { return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value; } catch (e) {}
@@ -1059,7 +1075,7 @@ function renderDiff(file) {
    from the hunk below, ⇕ opens all of it into the hunk below (or above, after the last). */
 function gapRow(file, hi, gap, cols, where) {
   const td = h("td", { colspan: cols }, `⋯ ${gap} unchanged lines`);
-  if (file.content) {
+  if (file.length != null) {
     const btn = (label, key, of, fn) => h("button", { "aria-keyshortcuts": key, "data-for": `hunk:${file.key}:${of}`,
                                                        onclick: e => { e.stopPropagation(); fn(); } }, label);
     const step = `${EXPAND_STEP}`;
@@ -1073,10 +1089,14 @@ function gapRow(file, hi, gap, cols, where) {
 }
 
 /* ================= context expansion =================
-   The page carries the whole new side of every modified file, so any gap between hunks can
-   open from it. Opening a gap moves lines into the hunk's own list: comments, line mode and
+   The page carries the old side of every modified file, which its hunks turn into the new one, so
+   any gap between hunks can open from it. Opening a gap moves lines into the hunk's own list: comments, line mode and
    the export then see them like any other context line, and hunk indices never shift. */
 const EXPAND_STEP = 20;
+/* the new side of a file whose length is known, as lines */
+function contentOf(f) {
+  return f.content ??= f.text != null ? TEXTS[f.text] : applyHunks(TEXTS[f.old], f.hunks);
+}
 function hunkEnd(hk) {   // the old and new line numbers just past the hunk
   let on = hk.os, nn = hk.ns;
   for (const ln of hk.lines) { if (ln[1] != null) on++; if (ln[2] != null) nn++; }
@@ -1086,25 +1106,27 @@ function gapAbove(f, hi) {   // unchanged lines between the previous hunk (or th
   const from = hi > 0 ? hunkEnd(f.hunks[hi - 1])[1] : 1;
   return f.hunks[hi].ns - from;
 }
-function gapBelow(f, hi) {   // to the next hunk, or to the end of the file, which only the baked content knows
-  const to = hi + 1 < f.hunks.length ? f.hunks[hi + 1].ns : f.content ? f.content.length + 1 : 0;
+function gapBelow(f, hi) {   // to the next hunk, or to the end of the file
+  const to = hi + 1 < f.hunks.length ? f.hunks[hi + 1].ns : f.length != null ? f.length + 1 : 0;
   return Math.max(0, to - hunkEnd(f.hunks[hi])[1]);
 }
 function expandAbove(f, hi, n) {
-  n = Math.min(n, f.content ? gapAbove(f, hi) : 0);
+  n = Math.min(n, f.length != null ? gapAbove(f, hi) : 0);
   if (n <= 0) return 0;
+  const content = contentOf(f);
   const hk = f.hunks[hi], off = hk.ns - hk.os;
   const rows = [];
-  for (let no = hk.ns - n; no < hk.ns; no++) rows.push([0, changed(f) ? no - off : null, no, f.content[no - 1]]);
+  for (let no = hk.ns - n; no < hk.ns; no++) rows.push([0, changed(f) ? no - off : null, no, content[no - 1]]);
   hk.lines.unshift(...rows);
   hk.ns -= n; hk.os -= n;
   return n;
 }
 function expandBelow(f, hi, n) {
-  n = Math.min(n, f.content ? gapBelow(f, hi) : 0);
+  n = Math.min(n, f.length != null ? gapBelow(f, hi) : 0);
   if (n <= 0) return 0;
+  const content = contentOf(f);
   const hk = f.hunks[hi], [on, nn] = hunkEnd(hk);
-  for (let i = 0; i < n; i++) hk.lines.push([0, changed(f) ? on + i : null, nn + i, f.content[nn + i - 1]]);
+  for (let i = 0; i < n; i++) hk.lines.push([0, changed(f) ? on + i : null, nn + i, content[nn + i - 1]]);
   return n;
 }
 /* F keeps the hunks it replaced, and the per-hunk record keeps riding along under `all`, so F
@@ -1124,7 +1146,7 @@ function closeWholeFile(f) {
 function applyStoredExpand() {   // onto the view as it is built; the files of every other view have keys of their own
   for (const [key, e] of S.expand) {
     const x = ALL.find(x => x.f.key === key);
-    if (!x || !x.f.content) continue;
+    if (!x || x.f.length == null) continue;
     for (const [hi, [a, b]] of Object.entries(e.h || {})) {
       if (!x.f.hunks[+hi]) continue;   // the diff moved under the review; extra context elsewhere costs nothing
       expandAbove(x.f, +hi, a);
@@ -1151,7 +1173,8 @@ function toastNoContent(f) {
 /* anchorHi names the hunk that must stay put on screen: the one being widened upward, or the
    one below a gap that is being filled from above */
 function expandHunk(f, hi, dir, n, anchorHi = dir < 0 ? hi : null) {
-  if (!f.content) { toastNoContent(f); return; }
+  if (f.length == null) { toastNoContent(f); return; }
+  if (!TEXTS) return unpacked().then(() => expandHunk(f, hi, dir, n, anchorHi));
   const card = CARDS.get(f.key);
   openCard(card);
   ensureRendered(f.key);
@@ -1163,7 +1186,8 @@ function expandHunk(f, hi, dir, n, anchorHi = dir < 0 ? hi : null) {
   restoreAnchor(f.key, anchorHi, anchor);
 }
 function toggleWholeFile(f) {
-  if (!f.content) { toastNoContent(f); return; }
+  if (f.length == null) { toastNoContent(f); return; }
+  if (!TEXTS) return unpacked().then(() => toggleWholeFile(f));
   f.before ? closeWholeFile(f) : openWholeFile(f);
   saveExpand(f.key);
   const card = CARDS.get(f.key);
@@ -1727,7 +1751,7 @@ function commentEl(a, orphan) {
     h("div", "ctext", c.text),
     h("div", "cbtns",
       elsewhere ? h("button", { cls: "btn", ...(sel ? {} : { disabled: "", title: "those commits are no longer in the history" }),
-                                onclick: () => sel && setLens(sel) && gotoAnn(threads(c.fileKey).find(t => t.kind === "comment" && t.obj.id === c.id)) }, "show those commits") : null,
+                                onclick: () => sel && setLens(sel, () => gotoAnn(threads(c.fileKey).find(t => t.kind === "comment" && t.obj.id === c.id))) }, "show those commits") : null,
       SERVED ? h("button", { cls: "btn", ...onAnn("c" + c.id, "r"), onclick: () => toggleResolved(c) }, isResolved(c.id) ? "unresolve" : "resolve") : null,
       SERVED ? (orphan || elsewhere ? h("button", { cls: "btn", ...onAnn("c" + c.id, "D"), onclick: () => deleteComment(c) }, "delete")
                                     : h("button", { cls: "btn", ...onAnn("c" + c.id, "e"), onclick: () => openCommentEditor(c, c) }, "edit")) : null));
@@ -2052,15 +2076,16 @@ function renderJump() {
     if (e.key !== "Enter") return;
     const q = input.value.trim().toLowerCase().replace(/^#/, "");
     const find = () => annList({ withFolded: true, withHidden: true }).find(a => annKey(a.kind, a.obj.id) === q);
-    let target = find();
-    if (!target) {   // in another view: the full diff, or the selection of commits it was written on
-      const obj = /^c\d+$/.test(q) ? findComment(+q.slice(1)) : /^a\d+$/.test(q) ? findNote(+q.slice(1)) : null;
-      const lens = obj && lensOf(obj.fileKey), sel = !obj ? null : lens ? runSelection(lens) : new Set();
-      if (sel && setLens(sel)) target = find();
-    }
-    if (!target) { toast(`no ${q || "annotation"} on this page`); return; }
-    closeJump();
-    gotoAnn(target);
+    const go = () => {
+      const target = find();
+      if (!target) { toast(`no ${q || "annotation"} on this page`); return; }
+      closeJump();
+      gotoAnn(target);
+    };
+    // it may be in another view: the full diff, or the selection of commits it was written on
+    const obj = find() ? null : /^c\d+$/.test(q) ? findComment(+q.slice(1)) : /^a\d+$/.test(q) ? findNote(+q.slice(1)) : null;
+    const lens = obj && lensOf(obj.fileKey), sel = !obj ? null : lens ? runSelection(lens) : new Set();
+    sel ? setLens(sel, go) : go();
   });
   const box = document.getElementById("jump");
   box.append(h("div", "card", h("div", "eyebrow", "jump to a note or comment"), input));
@@ -2547,14 +2572,17 @@ function stepLens(dir) {
   histAnchor = HIST_IDS[i];
   setLens(new Set([HIST_IDS[i]]));
 }
-function setLens(sel) {
+/* shows the lens on these commits, the full diff for none, and then runs `then`; not while a comment is being typed */
+function setLens(sel, then = () => {}) {
   const typing = document.querySelector(".cbox[data-editing] textarea");
-  if (typing && typing.value.trim()) { toast("finish or cancel the comment you are writing first"); typing.focus(); return false; }
-  useLens(sel);
-  history.replaceState(null, "", sel.size ? "#lens=" + [...sel].join(",") : location.pathname + location.search);
-  rerenderApp();
-  drawHistory();
-  return true;
+  if (typing && typing.value.trim()) { toast("finish or cancel the comment you are writing first"); typing.focus(); return; }
+  withTexts(() => {
+    useLens(sel);
+    history.replaceState(null, "", sel.size ? "#lens=" + [...sel].join(",") : location.pathname + location.search);
+    rerenderApp();
+    drawHistory();
+    then();
+  });
 }
 function useLens(sel) {
   LENS = sel;
@@ -2601,7 +2629,7 @@ function runSource(s, si, i, j) {
   const files = i === j ? structuredClone(cs[0].files) : composeRun(s, i, j);
   if (i === j) for (const f of files) {
     const lines = version(newKey(cs[0], f));   // what the context around a hunk opens from
-    if ((f.status === "modified" || f.status === "renamed") && f.hunks.length && Array.isArray(lines)) f.content = lines;
+    if ((f.status === "modified" || f.status === "renamed") && f.hunks.length && Array.isArray(lines)) { f.content = lines; f.length = lines.length; }
   }
   return { label: s.label, kind: "lens", detail: i === j ? cs[0].subject : `${cs.length} commits`, lensId: (DATA.sources.length > 1 ? si + "." : "") + name,
            srcIndex: si, name, root: s.root, run: cs, files, commits: null };
@@ -2609,7 +2637,7 @@ function runSource(s, si, i, j) {
 /* A file version goes by its blob id; the working tree's side of a file, which has none, by commit and path */
 const newKey = (c, f) => f.status === "deleted" ? null : f.blobs[1] || `${c.short}:${f.path}`;
 /* version(key): a file version as lines; false where the page has no text of it (binary, or over the size
-   limit). The page carries the versions no commit in the list produces, and derives each of the others by
+   limit). TEXTS holds the versions no commit in the list produces, and derives each of the others by
    applying the diff of the first commit that produced it to the version that commit started from */
 function versions(s) {
   if (s.version) return s.version;
@@ -2621,7 +2649,7 @@ function versions(s) {
   const version = key => {
     if (memo.has(key)) return memo.get(key);
     let v = false;
-    if (key in s.historyBlobs) v = s.historyBlobs[key];
+    if (key in TEXTS) v = TEXTS[key];
     else if (producer.has(key)) {
       const f = producer.get(key), old = f.status === "added" ? [] : version(f.blobs[0]);
       v = !f.binary && Array.isArray(old) && applyHunks(old, f.hunks);
@@ -2708,7 +2736,7 @@ function composeRun(s, i, j) {
       f.hunks = diffHunks(old || [], now || [], DATA.context ?? 3);
       if (!f.hunks.length && status === "modified") continue;   // these commits undo each other here
       for (const hk of f.hunks) for (const ln of hk.lines) { if (ln[0] === 1) f.adds++; if (ln[0] === 2) f.dels++; }
-      if (status !== "added" && status !== "deleted") f.content = now;
+      if (status !== "added" && status !== "deleted") { f.content = now; f.length = now.length; }
     }
     files.push(f);
   }
@@ -2810,8 +2838,8 @@ function renderHistory() {
             if (e.ctrlKey || e.metaKey || e.shiftKey) return;   // a modified click selects, as on the commit
             e.stopPropagation();
             histAnchor = id;
-            if (!LENS.has(id) && !setLens(new Set([id]))) return;
-            gotoLensFile(si, c.short, f.path);
+            const go = () => gotoLensFile(si, c.short, f.path);
+            LENS.has(id) ? go() : setLens(new Set([id]), go);
           });
           return line;
         })));
@@ -3277,7 +3305,7 @@ function mdInline(s, breaks = false) {
     .replace(/(^|\s)\*([^*\n]+)\*(?=[\s.,;:)]|$)/g, "$1<i>$2</i>")
     .replace(/\n{2,}/g, "</p><p>").replace(/\n/g, breaks ? "<br>" : " ") + "</p>";
 }
-const READY = loadState();
+const READY = loadState().then(() => { if (S.expand.size || lensFromHash().size) return unpacked(); });   // what a reload comes back to
 READY.then(() => {
   applyStoredExpand();
   const lens = lensFromHash();   // a reload, --watch's included, comes back to the same lens

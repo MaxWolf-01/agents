@@ -2078,6 +2078,33 @@ def a_review_page(w: World) -> None:
     check("no toast from the resize", "", page.locator("#toast").inner_text())
 
 
+@scenario
+def rendered_before(w: World) -> None:
+    """A page rendered before its texts were packed (its data, as such a render carried it, is before-packed.json) opens
+    on the template of today with its comments where they were, its gaps and its commits."""
+    data = json.loads((Path(__file__).parent / "before-packed.json").read_text())
+    out, browser = w.pages / "before.html", w.browser
+    out.write_text('<!doctype html>\n<!-- Template for bin/diffview: -->\n<meta name="diffview-code" content="0123456789abcdef">\n'
+                   f'<div id="toast"></div>\n<script></script>\n<script>\n"use strict";\nconst DATA = {json.dumps(data)};\n</script>\n')
+    page = browser.new_page(viewport={"width": 1280, "height": 1600})
+    page.goto(f"{w.served()}/{out.name}")
+    page.wait_for_selector("tbody.hunk")
+    where = lambda n: page.locator(f'tr:has(+ tr.crow [data-ann="c{n}"])').first.locator("td").all_inner_texts()
+    check("a comment on a line is under its line, the agent's answer under it", (True, "a2"),
+          ("line 20 changed" in where(1), page.locator("tr.crow:has([data-ann=c1]) + tr.arow [data-ann]").get_attribute("data-ann")))
+    check("one on a hunk under the hunk's header", True, where(2)[0].startswith("@@ −37 +37"))
+    texts = lambda path: page.locator(f'.fcard[data-key="0:{path}"] td.no[data-side="new"] + td.code').all_inner_texts()
+    for path, line in (("a.txt", "line {}"), ("crlf.txt", "crlf {}")):   # a CRLF file's diff came without its carriage returns
+        page.locator(f'.tree-file[data-key="0:{path}"]').click()
+        page.keyboard.press("F")
+        eventually(lambda: len(texts(path)) == 60)
+        check(f"F opens all of {path}", [line.format(n) for n in (1, 29, 60)], [texts(path)[n - 1] for n in (1, 29, 60)])
+    page.locator('.cbox[data-ann="c3"] .btn', has_text="show those commits").click()
+    page.wait_for_selector("tr.crow [data-ann=c3]")
+    check("and one on a commit shows on that commit, under its line", True, "line 20 changed" in where(3))
+    page.close()
+
+
 def main() -> None:
     names = named(sys.argv[1:], __doc__)
     try:

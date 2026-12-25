@@ -54,6 +54,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -157,17 +158,17 @@ def build(args: Args, out: Path, summary: str, awaiting: bool = False) -> dict:
     attach_untouched(sources, notes, args.context)
     for s in sources:
         for f in s["files"]:
-            if f["status"] in ("modified", "renamed") and f["hunks"]:   # what a gap between hunks opens from; a card without one shows no gap
-                f["content"] = file_lines(s, f["path"])
             if image := image_versions(s, f):
                 f["image"] = image
         s.pop("_sides", None)
+    texts = {key: text for s in sources for key, text in s.pop("_texts").items()}
 
     session, resume = session_of_page()
     data = {
         "title": title,
         "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
         "sources": sources,
+        "packed": packed(sources, texts),
         "size": size,
         "context": args.context,
         "imageLimit": MAX_IMAGE_BYTES,
@@ -265,9 +266,43 @@ def rendered_anew(text: str, template: str, version: str) -> bytes | None:
         return None
     try:
         data, start, _ = page_data(text)
+        if "packed" not in data:
+            pack_anew(data)
         return render_page(template, data, carried_hljs(text, template, start) or fetch_hljs(page_langs(data))).encode()
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def pack_anew(data: dict) -> None:
+    """Packs the data of a page rendered before `packed`: it carried the new side of each file whole, as "content", and the
+    versions its history starts from as each source's "historyBlobs"."""
+    texts: dict[str, list[str]] = {}
+    for s in data["sources"]:
+        texts |= {blob: text for blob, text in (s.pop("historyBlobs", None) or {}).items() if text}
+    keys = {tuple(text): key for key, text in texts.items()}
+    for s in data["sources"]:
+        for f in s["files"]:
+            if (now := f.pop("content", None)) is None:
+                continue
+            was = None if f["status"] == "untouched" else unapplied(now, f["hunks"])
+            text = now if was is None else was
+            key = keys.setdefault(tuple(text), f"{len(keys)}:{f['path']}")
+            texts[key] = text
+            f["text" if was is None else "old"], f["length"] = key, len(now)
+    data["packed"] = packed(data["sources"], texts)
+
+
+def unapplied(now: list[str], hunks: list[dict]) -> list[str] | None:
+    """The version a file's hunks start from, given the one they end at; None where they do not end at it."""
+    was, at = [], 0
+    for hk in hunks:
+        new = [ln[3] for ln in hk["lines"] if ln[0] != 2]
+        start = hk["ns"] - 1 if new else hk["ns"]   # git numbers a hunk with no new lines by the line it follows
+        if now[start:start + len(new)] != new:
+            return None
+        was += now[at:start] + [ln[3] for ln in hk["lines"] if ln[0] != 1]
+        at = start + len(new)
+    return was + now[at:]
 
 
 def carried_hljs(text: str, template: str, data_start: int) -> str | None:
@@ -289,6 +324,14 @@ def replace_page(out: Path, page: str) -> None:
 def embedded(data: dict) -> str:
     """The page data as JSON a <script> holds: no "</" to close it, no "<!--" to change how it parses."""
     return json.dumps(data, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\u0021--")
+
+
+def packed(sources: list[dict], texts: dict[str, list[str]]) -> str:
+    """What the page reads only once a gap or a commit is opened, compressed (zlib, base64): the texts its files start
+    from, by key, and each commit's diff, taken out of the commit's files, which keep what the history lists."""
+    commits = [[[{k: f.pop(k) for k in ("blobs", "hunks") if k in f} for f in c["files"]] for c in s["commits"] or []] for s in sources]
+    raw = json.dumps({"texts": texts, "commits": commits}, ensure_ascii=False, separators=(",", ":")).encode(errors="replace")
+    return base64.b64encode(zlib.compress(raw, 9)).decode()
 
 
 def page_data(text: str) -> tuple[dict, int, int]:
@@ -1063,8 +1106,15 @@ def collect_source(spec: str, context: int) -> dict:
         old, new = (str(Path(p).expanduser()) for p in spec.split("=", 1))
         patch = run_git(["diff", "--no-color", "--no-ext-diff", f"-U{context}", "--no-index", "--", old, new], ok_codes=(0, 1))
         files = parse_patch(patch, strip_roots=(old, new))
+        sides = {"old": (old, None), "new": (new, None)}
+        texts = {}
+        for f in opening(files):
+            path = f["oldPath"] or f["path"]
+            if (text := file_lines({"_sides": sides}, path, "old")) is not None:
+                texts[f"{old}:{path}"] = text
+                opens_from(f, f"{old}:{path}", text)
         return {"label": Path(new).name, "kind": "paths", "detail": f"{old} → {new}", "root": str(Path(new).resolve()),
-                "spec": f"{Path(old).resolve()}={Path(new).resolve()}", "files": files, "commits": None, "_patch": patch, "_sides": {"old": (old, None), "new": (new, None)}}
+                "spec": f"{Path(old).resolve()}={Path(new).resolve()}", "files": files, "commits": None, "_patch": patch, "_sides": sides, "_texts": texts}
 
     if "@" in spec:
         repo, range_ = spec.rsplit("@", 1)
@@ -1074,12 +1124,14 @@ def collect_source(spec: str, context: int) -> dict:
     if ".." not in range_:
         sys.exit(f"diffview: bad spec {spec!r}; need REPO@A..B, A..B, or OLD=NEW (see --help)")
 
-    patch = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", "-M", f"-U{context}", *rev_args(repo, range_)])
+    raw = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", "--raw", "-p", "--no-abbrev", "-M", f"-U{context}", *rev_args(repo, range_)])
+    patch = "".join(raw.partition("diff --git ")[1:])
     base = diff_base(repo, range_)
     root = git_root(repo)   # the diff's paths are the repo's, whichever directory the spec named
     if is_worktree(range_):
         untracked = untracked_patch(repo, context)
         patch += untracked
+        raw += untracked
         commits = collect_commits(repo, f"{base}..HEAD", context)
         pending = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", "--raw", "-p", "--no-abbrev", "-M", f"-U{context}", "HEAD"]) + untracked
         if files := with_blobs(pending):
@@ -1090,13 +1142,28 @@ def collect_source(spec: str, context: int) -> dict:
         commits = collect_commits(repo, range_, context)
         detail = abbreviated(repo, range_)
         rev = re.split(r"\.{2,3}", range_)[-1] or "HEAD"
-    files = parse_patch(patch)
+    files = with_blobs(raw)
+    texts = blob_texts(root, {f["blobs"][0] for f in opening(files)} | history_starts(commits))
+    for f in files:
+        blob = f.pop("blobs")[0]
+        if blob in texts and opening([f]):
+            opens_from(f, blob, texts[blob])
     # the range pinned to the commits it showed, so the spec still names this diff once a branch moves
     short = lambda r: run_git(["-C", repo, "rev-parse", "--short", r]).strip()
     spec = f"{root}@{short(base)}..{short(rev) if rev else ''}"
     return {"label": Path(repo).name, "kind": "git", "detail": detail, "root": root, "spec": spec, "files": files, "commits": commits,
-            "historyBlobs": history_blobs(root, commits),
-            "_patch": patch, "_sides": {"old": (root, base), "new": (root, rev)}}
+            "_patch": patch, "_sides": {"old": (root, base), "new": (root, rev)}, "_texts": texts}
+
+
+def opening(files: list[dict]) -> list[dict]:
+    """The files with a gap to open around their hunks: the diff of one added or deleted already holds it whole."""
+    return [f for f in files if f["status"] in ("modified", "renamed") and f["hunks"]]
+
+
+def opens_from(f: dict, key: str, old: list[str]) -> None:
+    """Names the text the page opens a file's gaps from, its old side, which its hunks turn into the new one, and how many
+    lines that one has."""
+    f["old"], f["length"] = key, len(old) + f["adds"] - f["dels"]
 
 
 MAX_BAKED_BYTES = 1_000_000   # a lockfile or generated blob in the diff must not turn the page into a copy of it
@@ -1107,17 +1174,17 @@ IMAGE_TYPES = {
 }
 
 
-def file_bytes(source: dict, path: str, side: str = "new") -> bytes | None:
+def file_bytes(source: dict, path: str, side: str = "new", as_stored: bool = False) -> bytes | None:
     """One side of a file in this source, whole; None when the source has no such file.
 
     The new side is the range's right-hand rev, or the disk for a worktree or OLD=NEW compare.
-    The old side is the rev the diff starts from, or the OLD path.
+    The old side is the rev the diff starts from, or the OLD path. A rev gives what a checkout would write, through its
+    filters (a Git LFS smudge, eol conversion), and as_stored the blob, which is what a diff shows.
     """
     where, rev = source["_sides"][side]
     root = Path(where).resolve()
     if rev is not None:
-        # through the filters a checkout runs (a Git LFS smudge, eol conversion), so a rev gives what a disk read would
-        proc = subprocess.run(["git", "-C", str(root), "cat-file", "--filters", f"{rev}:{path}"], capture_output=True)
+        proc = subprocess.run(["git", "-C", str(root), "cat-file", "blob" if as_stored else "--filters", f"{rev}:{path}"], capture_output=True)
         return proc.stdout if proc.returncode == 0 else None
     if root.is_file():   # file=file compare: each side holds exactly one file
         target = root if side == "old" or path == root.name else None
@@ -1131,17 +1198,16 @@ def file_bytes(source: dict, path: str, side: str = "new") -> bytes | None:
         return None
 
 
-def file_lines(source: dict, path: str) -> list[str] | None:
-    """The new side of a file in this source, as lines; None when the source has no such file, or it is too big to bake.
+def file_lines(source: dict, path: str, side: str = "new") -> list[str] | None:
+    """One side of a file in this source, as lines; None when the source has no such file, or it is too big to bake."""
+    raw = file_bytes(source, path, side, as_stored=True)
+    return None if raw is None or len(raw) > MAX_BAKED_BYTES else as_lines(raw)
 
-    Unchanged regions are identical on both sides, so the new side is enough for the page
-    to open any gap between hunks, and the old line numbers follow from the offset.
-    """
-    raw = file_bytes(source, path)
-    if raw is None or len(raw) > MAX_BAKED_BYTES:
-        return None
-    lines = raw.decode(errors="replace").split("\n")   # git counts \n only; splitlines() would also break on \f, \v, U+2028…
-    return lines[:-1] if lines and lines[-1] == "" else lines
+
+def as_lines(raw: bytes) -> list[str]:
+    """A text's lines as git counts them, by \n alone: splitlines() would also break on \r, \f, U+2028…"""
+    lines = raw.decode(errors="replace").split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
 
 
 def image_type(path: str) -> str | None:
@@ -1202,7 +1268,10 @@ def attach_untouched(sources: list[dict], notes: list[dict], context: int) -> No
                 hunks = [{"os": a, "ns": a, "header": "", "lines": [[0, None, no, lines[no - 1]] for no in range(a, b + 1)]}
                          for a, b in windows]
             f = {"path": path, "oldPath": None, "status": "untouched", "adds": 0, "dels": 0, "binary": lines is None,
-                 "lang": None, "hunks": hunks, "content": lines}
+                 "lang": None, "hunks": hunks}
+            if lines is not None:
+                f["text"], f["length"] = f"{s['spec']}:{path}", len(lines)
+                s["_texts"][f["text"]] = lines
             f["lang"] = guess_lang(f)
             s["files"].append(f)
             break
@@ -1313,7 +1382,7 @@ def with_blobs(patch: str) -> list[dict]:
     None for a side git has no blob for (a file added or deleted, or the working tree's side)."""
     files = parse_patch(patch)
     blobs = {}
-    for line in patch.splitlines():
+    for line in patch.split("\n"):
         if line.startswith("diff --git "):
             break
         if m := RAW_RE.match(line):
@@ -1329,37 +1398,49 @@ def commit_record(short: str, author: str, date: str, subject: str, body: str, f
             "adds": sum(f["adds"] for f in files), "dels": sum(f["dels"] for f in files), "files": files}
 
 
-def history_blobs(root: str, commits: list[dict]) -> dict:
+def history_starts(commits: list[dict]) -> set[str]:
     """The file versions, by blob id, that the page cannot derive from the commits' own diffs.
 
     A commit's diff turns the version it starts from into the version it ends at, so the page
     derives every version a commit in the list ends at. What it cannot derive is a version a commit
     starts from that no earlier commit in the list ended at: the files as they were before the range,
-    and whatever a commit left out of the list brought in, such as a merge. Those are baked here.
-
-    Each value is the file's lines, split as the diffs split them, or false where the page carries no
-    text of it because it is binary or over the size limit.
+    and whatever a commit left out of the list brought in, such as a merge.
     """
     known: set[str] = set()
-    blobs: dict[str, list[str] | bool] = {}
-    for c in commits:
-        for f in c["files"]:
-            old, new = f["blobs"]
-            if old and old not in known:
-                raw = subprocess.run(["git", "-C", root, "cat-file", "blob", old], capture_output=True).stdout
-                blobs[old] = False if b"\0" in raw or len(raw) > MAX_BAKED_BYTES else raw.decode(errors="replace").splitlines()
-                known.add(old)
-            if new:
-                known.add(new)
-    return blobs
+    starts: set[str] = set()
+    for old, new in (f["blobs"] for c in commits for f in c["files"]):
+        if old and old not in known:
+            starts.add(old)
+        known |= {old, new}
+    return starts
+
+
+def blob_texts(root: str, blobs: set[str | None]) -> dict[str, list[str]]:
+    """The lines of each blob, leaving out what the page carries no text of: a binary, one over the size limit, and the
+    commit a submodule stands at, which is no blob."""
+    texts = {}
+    facts = [line.split() for line in cat_file(root, "--batch-check", sorted(filter(None, blobs))).decode().splitlines()]
+    small = [blob for blob, kind, *size in facts if kind == "blob" and int(size[0]) <= MAX_BAKED_BYTES]
+    said, at = cat_file(root, "--batch", small), 0
+    for blob in small:   # each as "<id> blob <size>", its bytes, and a newline
+        head = said.index(b"\n", at)
+        size = int(said[at:head].rsplit(b" ", 1)[1])
+        raw, at = said[head + 1:head + 1 + size], head + size + 2
+        if b"\0" not in raw:
+            texts[blob] = as_lines(raw)
+    return texts
+
+
+def cat_file(root: str, how: str, blobs: list[str]) -> bytes:
+    return subprocess.run(["git", "-C", root, "cat-file", how], input="".join(b + "\n" for b in blobs).encode(),
+                          capture_output=True, check=False).stdout
 
 
 def run_git(git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> str:
-    # a diff prints file content as git stores it, which need not be UTF-8
-    proc = subprocess.run(["git", *git_args], capture_output=True, text=True, errors="replace")
+    proc = subprocess.run(["git", *git_args], capture_output=True)
     if proc.returncode not in ok_codes:
-        sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{proc.stderr.strip()}")
-    return proc.stdout
+        sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{proc.stderr.decode(errors='replace').strip()}")
+    return proc.stdout.decode(errors="replace")   # file content as git stores it: it need not be UTF-8, and keeps its \r
 
 
 # ---------------------------------------------------------------- patch parsing
@@ -1370,7 +1451,7 @@ HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)")
 def parse_patch(text: str, strip_roots: tuple[str, ...] = ()) -> list[dict]:
     """Parse `git diff` output into file dicts with hunks and numbered lines."""
     files: list[dict] = []
-    lines = text.splitlines()
+    lines = text.split("\n")
     i = 0
     cur: dict | None = None
 
