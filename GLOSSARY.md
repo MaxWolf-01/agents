@@ -207,6 +207,11 @@ A check that drives the real thing end to end (a browser on the page, tmux, a pa
 _Avoid_: integration test, e2e test, slow test
 _In code_: `make test-full-path`, `@pytest.mark.full_path`
 
+**Need**:
+What a ticket, a test or a command requires of the machine it runs on: hardware, a tool, a login, an amount of memory.
+_Avoid_: requirement, dependency, capability (what a machine offers)
+_In code_: `--needs`, `@pytest.mark.needs`
+
 ### Showing
 
 **Show**:

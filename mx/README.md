@@ -60,6 +60,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).
 - `mq`: the merge queue, which lands a merge or a release on a branch, built and checked outside every checkout, one at a time per branch.
+- `run-checks`: run a command on a commit on a machine that has what it needs, a GPU say, and get its status and output here.
 - `session-page`: the session page of the session that runs it, and the narrator that writes a turn of it.
 - `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `critic-report`: whether the user rejects fewer of the design questions a critic read first.
