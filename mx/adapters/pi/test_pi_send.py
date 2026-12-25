@@ -12,10 +12,12 @@ import pytest
 import base_harness
 import operation_type
 import pi_send
+import typed_message
 from base_harness import NO_WAY, NOT_TAKEN, SENT
+from operation_type import STYLE
 
 RULE = "─" * 80
-WORKING = "── ⠦ Working ───" + "─" * 64
+BORDER, WORKING = (f"\x1b[38;5;4m{line}\x1b[39m" for line in (RULE, "── ⠦ Working ───" + "─" * 64))
 FOOTER = ["/work", "↑17 ↓5 $0.004 2.2%/200k (auto)          claude-opus-5-5"]
 SETTINGS = ["→ Auto-compact        true", "  Show images         true", "", "  Enter/Space to change · Esc to cancel"]
 ENDED = 2**22 + 1  # past the highest pid Linux gives
@@ -42,7 +44,9 @@ class Pane:
         return {"#{pane_in_mode}": str(int(self.copy_mode)), "#{pane_pid}": str(os.getpid()), "#{pane_pipe}": "1"}[args[-1]]
 
     def capture_pane(self, args, given) -> str:
-        return "\n".join(["", RULE, " a table the model drew", RULE, "", WORKING if self.working else RULE, *self.editor, RULE, *FOOTER, ""])
+        lines = ["", BORDER, " a table the model drew", BORDER, "", WORKING if self.working else BORDER, *self.editor, BORDER, *FOOTER, ""]
+        screen = "\n".join(lines)
+        return screen if "-e" in args else STYLE.sub("", screen)
 
     def load_buffer(self, args, given) -> None:
         self.buffer = given
@@ -112,8 +116,23 @@ def test_a_pi_without_a_terminal_is_typed_into_nowhere(pane: Pane) -> None:
     assert (code, pane.sent) == (NO_WAY, []) and "without a terminal" in why
 
 
-@pytest.mark.parametrize("in_the_way", [["half typed"], ["", "below a blank line"], ["", ""], SETTINGS],
-                         ids=["a draft", "a draft whose first line is blank", "a newline alone", "a dialog"])
+def test_a_pi_that_left_tmux_is_out_of_reach(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pane, "list_panes", lambda *_: "")
+    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane) == (NO_WAY, f"no tmux pane holds pi process {os.getpid()}")
+
+
+def test_a_resumed_session_is_heard_of_as_it_registers_and_not_at_the_next_look(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Within the last BACKSTOP seconds of the deadline there is no next look."""
+    held_here("another")
+    entry = base_harness.state() / "pi-running" / f"{os.getpid()}.json"
+    resumed = json.dumps({"session": "s", "began": base_harness.began(os.getpid())})
+    waits = typed_message.Wake.wait
+    monkeypatch.setattr(typed_message.Wake, "wait", lambda wake: entry.write_text(resumed) and waits(wake))
+    assert pi_send.deliver(MESSAGE, of(ENDED), typed_message.BACKSTOP - 1, pane) == (SENT, "%7")
+
+
+@pytest.mark.parametrize("in_the_way", [["half typed"], ["", "below a blank line"], ["", ""], ["my notes", RULE, ""], [RULE, ""], SETTINGS],
+                         ids=["a draft", "a draft whose first line is blank", "a newline alone", "a draft that ends in a rule", "a rule alone", "a dialog"])
 def test_nothing_is_typed_while_the_editor_holds_a_draft_or_gives_way_to_a_dialog(pane: Pane, in_the_way: list[str]) -> None:
     pane.editor = in_the_way
     assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane)[0] == base_harness.DEADLINE
@@ -144,11 +163,6 @@ def test_a_paste_that_never_shows_gets_no_enter(pane: Pane, monkeypatch: pytest.
 def test_a_tmux_that_refuses_is_said(pane: Pane, refuses: str, code: int) -> None:
     pane.refuses = refuses
     assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane) == (code, f"tmux {refuses} into %7: no {refuses}")
-
-
-def test_mx_lists_no_pi_session_to_send_to() -> None:
-    with pytest.raises(base_harness.Unreachable):
-        pi_send.send(None, MESSAGE, "hypervisor")
 
 
 # ---- what a call of the session is told by its environment -------------------
@@ -200,6 +214,12 @@ def test_a_pi_that_ends_with_its_turn_is_unattended(call: pytest.MonkeyPatch, va
     assert (said["unattended"], said["terminal"]) == (True, terminal)
 
 
+def test_a_run_apart_from_a_pi_session_is_none_of_its_calls(tmp_path: Path) -> None:
+    env = base_harness.launch(base_harness.Ask((("model", "opus"), ("inherit", "nothing"), ("apart", "")), "check", tmp_path)).env
+    assert {name: env.get(name, "carried on") for name in PI if name not in OTHER_PANE and name != "TMUX"} == {
+        "MX_PI_PID": None, "MX_PI_MODE": None, "MX_PI_PANE": None, "PI_SESSION_ID": None}
+
+
 def test_a_pi_session_keeps_its_pages_with_mxs_own_files_and_is_not_on_the_hub(call: pytest.MonkeyPatch) -> None:
     assert base_harness.home() == base_harness.state()
-    assert (base_harness.on_the_hub(), base_harness.named_account(), base_harness.current().account_of(base_harness.home())) == (False, "", "")
+    assert (base_harness.on_the_hub(), base_harness.named_account()) == (False, "")

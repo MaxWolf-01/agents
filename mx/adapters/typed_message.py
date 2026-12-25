@@ -5,7 +5,7 @@ import os
 import select
 import signal
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,11 +28,13 @@ CLOSING = 10.0  # seconds a session that closes has to end its process, once its
 STOPS = {signal.SIGTERM, signal.SIGHUP}
 
 
-def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: float) -> tuple[int, str]:
+def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: float,
+          entries: Iterable[Path] = ()) -> tuple[int, str]:
     """Type the message into the pane `find` says the session is in, and say how that went, as `deliver` does. Nothing is
     typed while the input box holds anything, a draft or a dialog. For that to clear, and for a closed session to be
-    resumed, it waits, `deadline` seconds in all."""
-    with Wake(terminal.tmux, deadline) as wake:
+    resumed, it waits, `deadline` seconds in all. `entries` are directories beside the registries whose changes may say
+    where the session is."""
+    with Wake(terminal.tmux, deadline, entries) as wake:
         while True:
             at = find()
             if not at.pane and not at.closed:
@@ -74,10 +76,10 @@ IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x2, 0x8, 0x80, 0
 
 class Wake:
     """What ends a wait for a clear input box, or for a closed session: output in the session's pane, which tmux copies
-    to a FIFO here (`pipe-pane`), the end of that pane, and a change in a registry directory, which the kernel tells of (inotify(7))."""
+    to a FIFO here (`pipe-pane`), the end of that pane, and a change in a directory of sessions' entries, which the kernel tells of (inotify(7))."""
 
-    def __init__(self, tmux: Tmux, deadline: float) -> None:
-        self.tmux, self.ends = tmux, time.monotonic() + deadline
+    def __init__(self, tmux: Tmux, deadline: float, entries: Iterable[Path] = ()) -> None:
+        self.tmux, self.ends, self.directories = tmux, time.monotonic() + deadline, (*registries(), *entries)
 
     def __enter__(self):
         import ctypes
@@ -88,7 +90,7 @@ class Wake:
         self.output = os.open(self.fifo, os.O_RDONLY | os.O_NONBLOCK)
         libc = ctypes.CDLL(None, use_errno=True)
         self.changes = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
-        for directory in registries():
+        for directory in self.directories:
             libc.inotify_add_watch(self.changes, os.fsencode(directory), IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE)
         self.piped = ""
         return self

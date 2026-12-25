@@ -16,8 +16,8 @@ def owns(hook: dict) -> bool:
 
 def present() -> bool:
     """A tmux server that a call started hands the call's variables to every pane, whose own pane then differs from pi's."""
-    own_pane = os.environ.get("TMUX_PANE") and f"{os.environ.get('TMUX', '')} {os.environ['TMUX_PANE']}"
-    return bool(os.environ.get("MX_PI_PID")) and own_pane in ("", None, os.environ.get("MX_PI_PANE"))
+    pane = os.environ.get("TMUX_PANE")
+    return bool(os.environ.get("MX_PI_PID")) and (not pane or f"{os.environ.get('TMUX', '')} {pane}" == os.environ.get("MX_PI_PANE"))
 
 
 def is_it(pid: int, argv: list[str]) -> bool:
