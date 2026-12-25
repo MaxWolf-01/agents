@@ -7,12 +7,10 @@ import { type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
 import { EFFORTS, FAMILIES, KINDS, MODELS } from "./place.ts";
+import { WORK_RESULT } from "./transcript.ts";
 
 /** A tool's answer: the text it printed, or `(nothing)`. */
 export const answer = (text: string) => ({ content: [{ type: "text" as const, text: text.trimEnd() || "(nothing)" }], details: undefined });
-
-/** The details that have pi-optchat log a tool's result as `work` in memory, not as its echo (pi-optchat's `WORK_RESULT`). */
-const WORK_RESULT = { optchat: "work" };
 
 /** The inbox tool: the plain messages that wait in `inbox`, listed without their text, or read and so out of it. */
 export function inboxTool(inbox: Inbox): ToolDefinition {
