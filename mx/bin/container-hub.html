@@ -3059,8 +3059,8 @@ function projectsOf(units) {
   }).sort((a, b) => b.live.length - a.live.length || b.latest - a.latest);
 }
 
-// Redrawn on every render, and put in only when something on it changed, so a button the keyboard is on mostly keeps
-// it. A time the ticker moves on is no change.
+// Redrawn on every render, and put in only when something on it changed; the button the keyboard is on keeps it, as long
+// as the new page has one that reads the same. A time the ticker moves on is no change.
 let homeDrawn = "";
 const homeSig = (n) => n.outerHTML.replace(/(data-at="[^"]*">)[^<]*/g, "$1");
 function drawHome() {
@@ -3075,7 +3075,9 @@ function drawHome() {
     "No session to show yet. ", h("button", { className: "start", textContent: "start a session", onclick: () => openStarter() })));
   if (homeSig(page) === homeDrawn) return;
   homeDrawn = homeSig(page);
+  const on = $("home").contains(document.activeElement) ? homeSig(document.activeElement) : null;
   $("home").replaceChildren(page);
+  if (on) [...page.querySelectorAll("button, a")].find((e) => homeSig(e) === on)?.focus({ preventScroll: true });
 }
 
 // The queue picked: in the right pane, an element of its own the queue draws, which the home's own redraw

@@ -876,8 +876,11 @@ def agent_hours(w: World) -> None:
         settles("ctrl+alt+y goes to the homepage and its table, the last 7 days on top and then the newest week",
                 (True, ["last 7 days", "12.0", "6.0", "0.0", "0.2"], monday(datetime.now()), 10),
                 lambda: (w.at_home(), *((r[1][:5], r[2][0], len(r)) if len(r := shown()) > 2 else ())))
+        v.evaluate("document.querySelector('#home .agent-hours').id = 'drawn-before'")
+        w.registered(ORCHESTRATOR, time.time(), "busy")
+        until(lambda: v.locator("#drawn-before").count() == 0, "the homepage redrawn")
         v.keyboard.press("Enter")
-        settles("...and enter copies both tables as text", True,
+        settles("...and enter copies both tables as text, the homepage redrawn since or not", True,
                 lambda: v.evaluate("navigator.clipboard.readText()") == "\n".join(["\t".join(r) for r in shown()] + [
                     "", "ticket\trepo\thours\t", "Ship the lamp\tproj\t0.8\tlanded"]))
         check("...the tickets under the weeks in it too", 1, len(worked()))
