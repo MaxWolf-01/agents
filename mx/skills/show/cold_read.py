@@ -8,7 +8,14 @@ that do not show what they do.
 
 Renders PAGE at rest at 1400px, lists every word a reader sees there with the kind of element it sits in, and hands
 both, the render and the list, to the reader. Its test is the strike test of the skill this script belongs to
-(SKILL.md). The words are those on screen as the page opens: what a click or a hover brings up is not among them.
+(SKILL.md).
+
+It then clicks the page's controls, each on a fresh copy of the page that reaches no network, and lists the words each
+click brings up: two controls of each alike group, ten screens at most, one click deep, and forty entries of each. What
+a hover, a typed word or a second click brings up is not read.
+
+A page still loading after 8 s is read as it stands without what it loads from the network. A reader that gives no
+answer is asked once more, with the words alone.
 
 Each run reads the page anew. It leaves one `<meta name="cold-read">` line in PAGE, which holds for the page's content
 as it stands: `read`, or `unread: <why>` where the page did not render or the reader gave no answer. Any later change to
@@ -19,8 +26,12 @@ stranger unable to say what it does.
 
 JSON schema (--json):
 
-    {"page": str, "unread": str, "words": [{"kind": str, "text": str, "times": int}],
-     "findings": [{"verdict": "strike"|"show", "kind": str, "text": str, "why": str, "instead": str}]}
+    {"page": str, "unread": str,
+     "screens": [{"after": str, "words": [{"kind": str, "text": str, "times": int}], "more": int}],
+     "findings": [{"verdict": "strike"|"show", "after": str, "kind": str, "text": str, "why": str, "instead": str}]}
+
+`after` is the control whose click brings the words up, empty for the page as it opens; `more` counts its entries that
+nobody read. `instead` of a `strike` is what stays of the entry, empty where all of it goes.
 
 With --words, `findings` is empty and PAGE is left as it is.
 
@@ -41,9 +52,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -53,14 +65,18 @@ import render_lint
 from cold_stamp import marked
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Playwright
+    from playwright.sync_api import Page, Playwright
 
 HERE = Path(__file__).resolve().parent
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
 MODEL, EFFORT = "claude-opus-5-6", "medium"
 TIMEOUT_S = 240
+LOADING_S = 8  # how long the page may load before the network is cut
 SHOT, SHOTS = 1400, 8  # a picture's height in pixels, and how many of them the reader gets
+SCALE = 0.6  # of a picture: the reader has the words beside it, and a slow line has to carry every picture
 LISTED = 500  # entries the reader gets
+ALIKE, OPENED = 2, 10  # controls of one kind that are clicked, and the screens clicks bring up that the reader gets
+EACH = 40  # entries of one such screen
 
 # Every word on the page a reader sees, in document order, gathered by the nearest box it is laid out in, so a sentence
 # with a link in it is one entry; and every field and tick, which may carry none.
@@ -104,16 +120,34 @@ WORDS = r"""
     if (svg) add(svg, 'figure label', n.nodeValue)
     else add(holder(el), kindOf(el), n.nodeValue)
   }
-  return [...units.values()].map((u) => ({ kind: u.kind, text: clean(u.text).slice(0, 400) }))
+  return [...units.values()].map((u) => ({ ...u, text: clean(u.text).slice(0, 400) }))
 }
 """
 
+# The controls a click may open something with, as places in the page's own list of them, the first of each alike group
+# before the second of any, so a cut falls on the repeats.
+CONTROLS = "summary, button, [role=button], [role=tab], [aria-expanded=false]"
+IN_TURN = r"""
+([css, alike]) => {
+  const like = (el) => el ? `${el.tagName}.${el.className?.baseVal ?? el.className}` : ''
+  const met = new Map(), found = []
+  document.querySelectorAll(css).forEach((el, at) => {
+    if (el.disabled || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return
+    const group = `${like(el.parentElement)} ${like(el)}`, nth = met.get(group) || 0
+    met.set(group, nth + 1)
+    if (nth < alike) found.push({ at, nth, text: (el.innerText.trim() || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').slice(0, 80) })
+  })
+  return found.sort((a, b) => a.nth - b.nth || a.at - b.at)
+}
+"""
+
+TEXT = {"type": "string"}
 ANSWER = {
-    "type": "object", "required": ["findings"], "additionalProperties": False,
-    "properties": {"findings": {"type": "array", "items": {
-        "type": "object", "required": ["entry", "verdict", "why", "instead"], "additionalProperties": False,
-        "properties": {"entry": {"type": "integer"}, "verdict": {"enum": ["strike", "show"]},
-                       "why": {"type": "string"}, "instead": {"type": "string"}}}}},
+    "type": "object", "required": ["entries"], "additionalProperties": False,
+    "properties": {"entries": {"type": "array", "items": {
+        "type": "object", "required": ["entry", "least", "does", "verdict", "why", "instead"], "additionalProperties": False,
+        "properties": {"entry": {"type": "integer"}, "least": TEXT, "does": TEXT,
+                       "verdict": {"enum": ["pass", "strike", "show"]}, "why": TEXT, "instead": TEXT}}}},
 }
 
 
@@ -143,23 +177,56 @@ def chromium(page: Path, shots: Path) -> list[dict]:  # pragma: no cover: drives
 
 
 def rendered(pw: Playwright, page: Path, shots: Path) -> list[dict]:  # pragma: no cover: as chromium
-    from playwright.sync_api import TimeoutError
+    from playwright.sync_api import Error, TimeoutError
 
     look = render_lint.Args(files=[page])
     browser = pw.chromium.launch(executable_path=render_lint.browser_path(),
                                  args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
-    tab = browser.new_page(viewport={"width": look.width, "height": 900})
-    tab.clock.install()
-    [(width, restless)] = render_lint.at_widths(tab, page, look, TimeoutError)
-    if restless:
+    context = browser.new_context(viewport={"width": look.width, "height": 900}, device_scale_factor=SCALE)
+    context.add_init_script("try { localStorage.clear() } catch {}")
+
+    def fresh() -> Page:
+        for patience in (LOADING_S, look.patience):
+            tab = context.new_page()
+            tab.clock.install()
+            [(_, restless)] = render_lint.at_widths(tab, page, replace(look, patience=patience), TimeoutError)
+            if not restless:
+                return tab
+            tab.close()
+            if "loading" in restless and patience == LOADING_S:
+                print(f"{restless}: read without what it loads from the network", file=sys.stderr)
+                context.set_offline(True)
         raise Unread(f"the page was {restless}")
+
+    tab = fresh()
     tall = tab.viewport_size["height"]
     for n, top in enumerate(range(0, tall, SHOT)[:SHOTS]):
-        tab.screenshot(path=str(shots / f"{n + 1}.png"), full_page=True,
-                       clip={"x": 0, "y": top, "width": width, "height": min(SHOT, tall - top)})
-    words = tab.evaluate(WORDS)
+        tab.screenshot(path=str(shots / f"{n + 1}.jpg"), type="jpeg", quality=60, full_page=True,
+                       clip={"x": 0, "y": top, "width": look.width, "height": min(SHOT, tall - top)})
+    screens = [{"after": "", "words": tab.evaluate(WORDS)}]
+    seen = {key(w) for w in screens[0]["words"]}
+    controls = tab.evaluate(IN_TURN, [CONTROLS, ALIKE])
+    tab.close()
+    context.set_offline(True)
+    for control in controls:
+        if len(screens) > OPENED:
+            break
+        tab = fresh()
+        # Without the network the page may stand otherwise than it did, so a click is held against the page it was made on.
+        before, here = {key(w) for w in tab.evaluate(WORDS)}, tab.url.partition("#")[0]
+        try:
+            tab.locator(CONTROLS).nth(control["at"]).click(timeout=1000)
+            render_lint.at_rest(tab, set(), look, look.patience, time.monotonic)
+            stayed = tab.url.partition("#")[0] == here
+            new = [w for w in tab.evaluate(WORDS) if stayed and key(w) not in seen | before]
+        except Error:  # something else covers it
+            new = []
+        tab.close()
+        if new:
+            seen |= {key(w) for w in new}
+            screens.append({"after": control["text"], "words": new})
     browser.close()
-    return words
+    return screens
 
 
 def reader(prompt: str, shots: Path, run: Callable = subprocess.run) -> list[dict]:
@@ -170,7 +237,7 @@ def reader(prompt: str, shots: Path, run: Callable = subprocess.run) -> list[dic
          "--schema", json.dumps(ANSWER), "--json"],
         input=prompt, capture_output=True, text=True, cwd=shots)
     try:
-        return json.loads(done.stdout)["structured_output"]["findings"]
+        return json.loads(done.stdout)["structured_output"]["entries"]
     except (ValueError, KeyError, TypeError):
         said = (done.stderr.strip() or done.stdout.strip() or f"exit {done.returncode}").splitlines()[-1]
         raise Unread(f"the reader gave no answer: {said[:200]}") from None
@@ -185,15 +252,15 @@ def instructions() -> str:
 def main(args: Args, browse: Callable[[Path, Path], list[dict]] = chromium,
          read: Callable[[str, Path], list[dict]] = reader) -> int:
     html = args.page.read_text()
-    words: list[dict] = []
+    screens: list[dict] = []
     findings: list[dict] = []
     unread = ""
     with tempfile.TemporaryDirectory(prefix="cold-read-") as scratch:
         shots = Path(scratch)
         try:
-            words = counted(browse(args.page, shots))
+            screens = [listed(s["after"], s["words"], EACH if at else LISTED) for at, s in enumerate(browse(args.page, shots))]
             if not args.words:
-                findings = named(read(asked(words, shots), shots), words[:LISTED])
+                findings = named(answered(screens, shots, read), screens)
         except Unread as e:
             unread = str(e)
     if args.page.read_text() != html:
@@ -201,21 +268,45 @@ def main(args: Args, browse: Callable[[Path, Path], list[dict]] = chromium,
     elif not args.words:
         args.page.write_text(marked(html, f"unread: {unread}" if unread else "read"))
     if args.json:
-        print(json.dumps({"page": str(args.page), "unread": unread, "words": words, "findings": findings}, indent=1))
+        print(json.dumps({"page": str(args.page), "unread": unread, "screens": screens, "findings": findings}, indent=1))
     else:
-        for w in words if args.words else []:
-            print(f"{w['kind']:12} {w['text']!r}{times(w)}")
+        for s in screens if args.words else []:
+            if s["after"]:
+                print(f"\n{opened(s)}")
+            for w in s["words"]:
+                print(f"{w['kind']:12} {w['text']!r}{times(w)}")
         for f in findings:
-            print(f"{f['verdict']:6} {f['kind']} {f['text']!r}: {f['why']}{' Instead: ' + f['instead'] if f['instead'] else ''}")
-        print(f"unread: {unread}" if unread else f"{len(words)} entries" if args.words else
-              ", ".join(filter(None, [f"{len(words)} entries", unlisted(words), tally(findings)])), file=sys.stderr)
+            print(f"{f['verdict']:6} {f['kind']} {f['text']!r}{' after ' + repr(f['after']) if f['after'] else ''}: {f['why']}"
+                  f"{' Instead: ' + f['instead'] if f['instead'] else ''}")
+        print(f"unread: {unread}" if unread else ", ".join(filter(None, [size(screens), "" if args.words else tally(findings)])), file=sys.stderr)
     return 2 if unread else 1 if findings else 0
 
 
-def named(found: list[dict], listed: list[dict]) -> list[dict]:
-    """Each finding with the entry it names by number; one naming none is dropped."""
-    return [{"verdict": f["verdict"], "kind": listed[f["entry"] - 1]["kind"], "text": listed[f["entry"] - 1]["text"],
-             "why": f["why"], "instead": f["instead"]} for f in found if 1 <= f["entry"] <= len(listed)]
+def answered(screens: list[dict], shots: Path, read: Callable[[str, Path], list[dict]]) -> list[dict]:
+    """What the reader says of the page: with its pictures, or, where that brings no answer, of the words alone, which a slow line carries."""
+    pictures = sorted(shots.glob("*.jpg"), key=lambda p: int(p.stem))
+    try:
+        return read(asked(screens, pictures), shots)
+    except Unread:
+        for picture in pictures:
+            picture.unlink()
+        return read(asked(screens, []), shots)
+
+
+def named(answers: list[dict], screens: list[dict]) -> list[dict]:
+    """Each answer that is a finding, with the entry it names by number; one naming none is dropped."""
+    entries = [(s["after"], w) for s in screens for w in s["words"]]
+    return [{"verdict": a["verdict"], "after": entries[a["entry"] - 1][0], "kind": entries[a["entry"] - 1][1]["kind"], "text": entries[a["entry"] - 1][1]["text"],
+             "why": a["why"], "instead": a["least"] if a["verdict"] == "strike" else a["instead"]}
+            for a in answers if a["verdict"] != "pass" and 1 <= a["entry"] <= len(entries)]
+
+
+def listed(after: str, words: list[dict], most: int) -> dict:
+    """A screen with each of its entries once, where it first stands, the first `most` of them."""
+    seen: dict[tuple, dict] = {}
+    for w in words:
+        seen.setdefault(key(w), {**w, "times": 0})["times"] += 1
+    return {"after": after, "words": list(seen.values())[:most], "more": max(0, len(seen) - most)}
 
 
 def tally(findings: list[dict]) -> str:
@@ -223,28 +314,35 @@ def tally(findings: list[dict]) -> str:
     return f"{strikes} to strike, {len(findings) - strikes} to show"
 
 
-def unlisted(words: list[dict]) -> str:
-    """Said of the entries past those a reader gets; empty where there are none."""
-    return f"{len(words) - LISTED} more entries further down are not listed" if len(words) > LISTED else ""
+def size(screens: list[dict]) -> str:
+    """How much was read, and how much was not."""
+    more = sum(s["more"] for s in screens)
+    clicks = f", {len(screens) - 1} of its screens behind a click" if len(screens) > 1 else ""
+    return f"{sum(len(s['words']) for s in screens)} entries{clicks}{f', {more} more not listed' if more else ''}"
 
 
-def counted(words: list[dict]) -> list[dict]:
-    """Each entry once, where it first stands, with how often it does."""
-    seen: dict[tuple, dict] = {}
-    for w in words:
-        seen.setdefault((w["kind"], w["text"]), {**w, "times": 0})["times"] += 1
-    return list(seen.values())
+def opened(screen: dict) -> str:
+    return f"A click on {screen['after']!r} brings up:"
+
+
+def key(entry: dict) -> tuple[str, str]:
+    return entry["kind"], entry["text"]
 
 
 def times(word: dict) -> str:
     return f" ×{word['times']}" if word["times"] > 1 else ""
 
 
-def asked(words: list[dict], shots: Path) -> str:
-    """The reader's prompt: where the pictures are, and the words, numbered."""
-    pictures = sorted(shots.glob("*.png"), key=lambda p: int(p.stem))
-    lines = [f"{n}. [{w['kind']}] {w['text'] or '(no words)'}{times(w)}" for n, w in enumerate(words[:LISTED], 1)]
-    return "\n".join(["The page, top to bottom:", *map(str, pictures), "", "Its words:", *lines, unlisted(words)])
+def asked(screens: list[dict], pictures: list[Path]) -> str:
+    """The reader's prompt: the pictures, and each screen's words, numbered through."""
+    lines, n = ["The page as it opens, top to bottom:", *map(str, pictures), ""], 0
+    for s in screens:
+        lines += ["", opened(s)] if s["after"] else []
+        for w in s["words"]:
+            n += 1
+            lines.append(f"{n}. [{w['kind']}] {w['text'] or '(no words)'}{times(w)}")
+        lines += [f"{s['more']} more entries are not listed"] if s["more"] else []
+    return "\n".join(lines)
 
 
 def cli() -> None:
