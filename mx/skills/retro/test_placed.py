@@ -1,5 +1,6 @@
 """Checks for a retro whose stages run on a worker host (`retro_run.py --place`). What it decides is
 test_retro_decisions.py's; the two waits enter at `placed.free_host` and `placed.wait`, given what answers and the clock.
+What a run makes of what `placed` answers enters at `retro_run`'s own functions, `placed` standing in.
 
 The full-path checks go through the command: a scratch home with the project in it, and a worker host that is a second
 home on this machine, reached by a stand-in `ssh` that runs what it is handed there, `rsync`'s own remote side included.
@@ -148,11 +149,6 @@ def test_a_stopped_run_says_whether_its_stages_go_on(a_run: Path) -> None:
     assert "TERM during synthesize, which ended with it" in retro_run.stopped_line(a_run, signal.SIGTERM, "synthesize")
 
 
-def test_a_run_of_its_stages_alone_says_where_the_report_is(a_run: Path, log: retro_run.Log) -> None:
-    retro_run.land(Path("/no/agent/repo"), a_run, None, retro_decisions.WORKFLOW, log, stages_only=True)
-    assert log.path.read_text().endswith(f"stages done; the report is {a_run / 'report.md'}\n")
-
-
 def test_stages_a_full_host_gave_back_are_sent_to_the_next_free_one(a_run: Path, log: retro_run.Log, monkeypatch: pytest.MonkeyPatch) -> None:
     """The log takes in what they logged there."""
     line, last_tries, ends = f"2026-10-12T03:00:00Z {a_run.name} read-fresh done", [], iter(["full", "0"])
@@ -203,11 +199,11 @@ def test_the_stages_are_sent_with_the_repos_they_read_and_max_s_uncommitted_comm
     for comments in ([], [agent / retro_run.COMMENTS_PATH]):
         for path in comments:
             path.write_text("{}")
-        retro_run.send_stages("agent@box", a_run, a_run.parent.parent, agent, within, terms, "", "", 500, log)
+        retro_run.send_stages("agent@box", a_run, a_run.parent.parent, agent, within, terms, "claude-sonnet-5-5", "medium", 500, log)
         host, run, name, repos, files, command, at_most, _ = sent.pop()
         assert (host, run, name, at_most) == ("agent@box", a_run, "agents", 500)
         assert (repos, files) == ([agent], [seed, *comments])
-        assert command[0].endswith("retro_run.py") and "--stages-only" in command
+        assert command == ["skills/retro/retro_run.py", str(tmp_path), "--resume", str(a_run), "--stages-only", "--model", "claude-sonnet-5-5", "--effort", "medium"]
 
 
 @pytest.fixture

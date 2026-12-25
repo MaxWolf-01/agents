@@ -217,9 +217,13 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
     monkeypatch.delenv("STUB_FAILS_AT")
     (stub / "order").unlink()
 
-    def resume() -> Path:
-        return retro_run.run_retro(repo, tmp_path / "data", [], resume=run, model="claude-sonnet-5-5", effort="medium")
+    def resume(stages_only: bool = False) -> Path:
+        return retro_run.run_retro(repo, tmp_path / "data", [], resume=run, model="claude-sonnet-5-5", effort="medium", stages_only=stages_only)
 
+    head = git(repo / "agent", "rev-parse", "HEAD")
+    assert resume(stages_only=True) == run
+    assert last_logged(tmp_path) == f"stages done; the report is {run / 'report.md'}"
+    assert git(repo / "agent", "rev-parse", "HEAD") == head, "a run of its stages alone commits nothing"
     assert resume() == run
     assert ran(stub) == ["follow up", "go deep", "lens pass", "synthesize"], "the stage that wrote what it owes ran once"
     message = git(repo / "agent", "log", "-1", "--format=%B")

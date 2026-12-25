@@ -182,9 +182,12 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
     where = "the check whether it is due"
     try:
         retro_collect.refuse_unless_git(repos)
-        due, held = due_or_held(run, unasked, None if resume else place, None if resume or not after_merges else lambda: gate(
-            after_merges, retro_collect.merges(code_of(kind, repos), terms.since, trunks), terms.since, terms.until,
-            started(log.path.read_text() if log.path.is_file() else ""), retro_collect.latest_commit(repos, terms.since)))
+
+        def gated() -> tuple[str, str]:
+            return gate(after_merges, retro_collect.merges(code_of(kind, repos), terms.since, trunks), terms.since, terms.until,
+                        started(log.path.read_text() if log.path.is_file() else ""), retro_collect.latest_commit(repos, terms.since))
+
+        due, held = due_or_held(run, unasked, None if resume else place, gated if after_merges and not resume else None)
         if held:
             log(f"skipped: {held}")
             sys.exit(SKIPPED)
@@ -206,6 +209,9 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
                 log(f"failed: {stage.name} {failed}; its output is {run / stage.name}.log")
                 sys.exit(1)
             log(f"{stage.name} done")
+        if stages_only:
+            log(f"stages done; the report is {run / 'report.md'}")
+            return run
     except Stopped as stop:
         log(stopped_line(run, stop.signal, where))
         sys.exit(128 + stop.signal)
@@ -219,7 +225,7 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
         raise
     for s in STOP:  # the commit takes a moment, and one cut short leaves the agent repo half-changed
         signal.signal(s, signal.SIG_IGN)
-    land(agent, run, terms, kind, log, stages_only)
+    land(agent, run, terms, kind, log)
     return run
 
 
@@ -269,12 +275,9 @@ def send_stages(host: str, run: Path, home: Path, agent: Path, within: Reach, te
                 [*terms.seed, *([comments] if comments.is_file() else [])], stages_command(terms.repo, run, model, effort), at_most, log)
 
 
-def land(agent: Path, run: Path, terms: Terms, kind: Kind, log: Log, stages_only: bool = False) -> None:
+def land(agent: Path, run: Path, terms: Terms, kind: Kind, log: Log) -> None:
     """Commit the report of a run whose stages are done, and tell the hypervisor of the tickets it
-    filed; exits when it did not commit, or could tell nobody. A run of its `stages_only` leaves both to a resume."""
-    if stages_only:
-        log(f"stages done; the report is {run / 'report.md'}")
-        return
+    filed; exits when it did not commit, or could tell nobody."""
     try:
         refused = commit_report(agent, run, terms, kind)
     except Exception as e:

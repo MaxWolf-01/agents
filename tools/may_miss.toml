@@ -1,11 +1,10 @@
 # The files that may miss lines and branches in `make coverage`, each with how many and the full-path checks that hold them (tools/may_miss.py).
+# The decisions of the hub and of `hosts` are still coming under tests by calls.
 
-# Its decisions are coming under tests by calls.
 ["mx/bin/container-hub"]
 misses = 2017
 held_by = ["tests/container-hub/*.test"]
 
-# Its decisions are coming under tests by calls.
 ["mx/bin/hosts"]
 misses = 160
 held_by = ["tests/hosts/*.test"]

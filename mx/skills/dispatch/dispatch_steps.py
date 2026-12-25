@@ -1475,12 +1475,13 @@ def peek(args: list[str], caller: Caller) -> Steps[int]:
     return 0
 
 
-COMMANDS: dict[str, Callable[[list[str], Caller], Steps[int]]] = {
+# None from a command that became another: its process is gone.
+COMMANDS: dict[str, Callable[[list[str], Caller], Steps[int | None]]] = {
     "claim": claim, "push": push, "prompt": prompt, "ctl": ctl, "wait": wait, "fetch": fetch, "review": review,
     "accept": accept, "ps": ps, "attach": attach, "peek": peek}
 
 
-def dispatched(command: str, args: list[str], caller: Caller) -> Steps[int]:
+def dispatched(command: str, args: list[str], caller: Caller) -> Steps[int | None]:
     if command not in COMMANDS:
         raise Died(f"unknown command: {command}")
     if command in ("claim", "prompt", "wait", "fetch", "review", "accept") and not args:

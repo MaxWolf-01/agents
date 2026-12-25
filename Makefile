@@ -163,13 +163,14 @@ test-affected: packages
 # The fast suite's line and branch coverage of mx's Python, against .coveragerc. The scripts the tests start run in
 # environments `uv run --script` builds, which hold no coverage, so PYTHONPATH carries tools/coverage/sitecustomize.py
 # and a directory holding coverage alone into them. It fails where a file misses more than tools/may_miss.toml lets it.
+# The seed gives every property the same examples each run: drawn anew, they reach a line in one run and miss it in the next.
 # TESTS on the command line names the test files to run instead, and the report is then held to nothing, since a part of
 # the suite runs a part of the code.
 coverage: packages
 	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_COVERAGE) python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
 	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_COVERAGE) pytest -p no:cacheprovider -n $(JOBS) --dist worksteal \
-	  -q -m 'not full_path' --cov --cov-report=term --cov-report=json:$$only/coverage.json $(or $(NAMED),mx/ tests/ && tools/may_miss.py measured $$only/coverage.json)
+	  -q -m 'not full_path' --hypothesis-seed=0 --cov --cov-report=term --cov-report=json:$$only/coverage.json $(or $(NAMED),mx/ tests/ && tools/may_miss.py measured $$only/coverage.json)
 
 # Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/cli/; the rest go to pytest.
 # A named file's full-path checks may all be marked user_systemd, which leaves the first stage none.

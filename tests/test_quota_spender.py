@@ -465,7 +465,7 @@ def test_the_controller_wakes_for_whichever_account_is_due_first(outside, contro
 
 def test_a_pause_ends_the_controllers_wait(controller, in_process):
     controller.step()
-    controller.selector.select()  # its own write of the state
+    assert controller.selector.select(5), "its own write of the state"
     controller.notify.drain()
     in_process(qs.main, "pause", "spawn")
     assert controller.selector.select(0), "the pause woke it"
@@ -476,14 +476,15 @@ def test_a_pause_ends_the_controllers_wait(controller, in_process):
 def test_a_state_that_stands_is_not_written_again(controller):
     controller.step()
     controller.step()  # the first has told alpha's drain, which the state then says
+    assert controller.selector.select(5), "what the two wrote"
     controller.notify.drain()
     controller.step()
     assert controller.selector.select(0) == [], "so nobody who watches it wakes"
 
 
-def test_the_help_says_what_each_command_does(in_process):
-    said = " ".join(in_process(qs.main, "--help").stdout.split())
-    assert "Undo a pause: each drain opens again by its line" in said
+def test_the_help_lists_every_command(in_process):
+    said = in_process(qs.main, "--help").stdout
+    assert [name for name in qs.COMMANDS if f"• {name} " not in said] == []
 
 
 def test_a_controller_told_to_stop_says_every_drain_is_off(outside, tmp_path, monkeypatch, in_process):
@@ -511,13 +512,13 @@ def test_a_controller_told_to_stop_says_every_drain_is_off(outside, tmp_path, mo
 
 def test_watch_prints_each_change_of_the_state_once(outside, tmp_path, monkeypatch, in_process):
     """What changes between its read and its wait is read next, and a pause written again as it was is no change."""
-    pause = tmp_path / "pause"
+    pause, state = tmp_path / "pause", {"mode": "spending"}
 
     def killed():
         raise SystemExit
 
     then = iter([lambda: pause.write_text("spawn\n"), lambda: pause.write_text("spawn\n"), lambda: pause.unlink(),
-                 lambda: pause.write_text("run\n"), killed])
+                 lambda: qs.write_atomic(tmp_path / "state.json", json.dumps(state)), lambda: pause.touch(), killed])
     read = qs.read_state
 
     def read_then():
@@ -527,7 +528,8 @@ def test_watch_prints_each_change_of_the_state_once(outside, tmp_path, monkeypat
 
     monkeypatch.setattr(qs, "read_state", read_then)
     printed = in_process(qs.main, "watch").stdout.splitlines()
-    assert [json.loads(line)["pause"] for line in printed] == [None, "spawn", None]
+    assert [json.loads(line).get("pause") for line in printed[:3]] == [None, "spawn", None]
+    assert [json.loads(line) for line in printed[3:]] == [state]
 
 
 def test_a_wait_on_names_sleeps_through_any_other(tmp_path, monkeypatch):

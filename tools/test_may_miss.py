@@ -78,6 +78,11 @@ def test_the_check_reads_the_list_here_and_where_the_branch_left_its_base(tmp_pa
     assert checked() == (0, ["nothing compared, since trunk was without the list where this branch left it"])
     git("branch", "-f", "trunk", "work")
     assert checked() == (0, [])
+    git("checkout", "-q", "trunk")
+    listed(9)
+    commit()
+    git("checkout", "-q", "work")
+    assert checked() == (0, []), "a number master lowered since is none this branch raised"
     listed(11)
     assert checked() == (1, [f"{HUB}: may miss 11, up from 10", "the list's sum: 11, up from 10"]), "not committed yet"
     listed(10, held_by="")
@@ -85,6 +90,30 @@ def test_the_check_reads_the_list_here_and_where_the_branch_left_its_base(tmp_pa
     listed(10, held_by="tests/gone.test")
     assert checked() == (1, [f"{HUB}: held_by names tests/gone.test, which is no file"])
     listed(10)
-    assert may_miss.scripts(tmp_path, ["mx"]) == [HUB]
     (tmp_path / HUB).unlink()
     assert checked() == (1, [f"{HUB}: no such file"])
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_is_held_to_the_list_and_to_every_script(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    for name, text in {
+        ".coveragerc": "[run]\nsource =\n    mx\n    bin\n[report]\nomit =\n    # a note\n    mx/bin/tre\n",
+        may_miss.LIST: f'["{HUB}"]\nmisses = 10\nheld_by = ["x"]\n',
+        HUB: "#!/usr/bin/env -S uv run --script\n", "bin/new": "#!/usr/bin/env python3\n", "mx/bin/tre": "#!/usr/bin/env python3\n", "mx/bin/job": "#!/bin/sh\n",
+    }.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+
+    def held(**misses: int) -> tuple[int, str]:
+        files = {name: {"summary": {"missing_lines": n, "num_partial_branches": 0}} for name, n in misses.items()}
+        return may_miss.held(tmp_path, {"files": files}), capsys.readouterr().out
+
+    code, said = held(**{HUB: 10, "bin/new": 0})
+    assert code == 0 and "1 files miss no more than the 10" in said
+    code, said = held(**{HUB: 9, "bin/new": 0})
+    assert code == 0 and "write 9 in" in said, "a number that could be lower fails nothing"
+    assert held(**{HUB: 11, "bin/new": 0}) == (1, f"{HUB}: misses 11 lines and branches, and may miss 10\n")
+    assert held(**{HUB: 10}) == (1, "bin/new: no fast test runs it, so nothing measured it\n")
+    assert held(**{"bin/new": 0}) == (1, f"{HUB}: no fast test runs it, so nothing measured it\n")

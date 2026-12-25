@@ -45,17 +45,7 @@ def measured(report: tyro.conf.Positional[Path]) -> int:
 
     A number that could be lower is said, and fails nothing.
     """
-    may, misses = numbers((ROOT / LIST).read_text()), missed(json.loads(report.read_text()))
-    config = configparser.ConfigParser()
-    config.read(ROOT / ".coveragerc")
-    source, omit = (config[section][key].split() for section, key in (("run", "source"), ("report", "omit")))
-    unseen = unmeasured(scripts(ROOT, source), misses, omit)
-    wrong = [*over(may, misses), *(f"{file}: no fast test runs it, so nothing measured it" for file in sorted({*unseen, *may} - {*misses}))]
-    for line in [*wrong, *lower(may, misses)]:
-        print(line)
-    if not wrong:
-        print(f"{len(may)} files miss no more than the {sum(may.values())} lines and branches they may ({LIST}), and every other file misses none")
-    return 1 if wrong else 0
+    return held(ROOT, json.loads(report.read_text()))
 
 
 # ---- the rule --------------------------------------------------------------------
@@ -107,6 +97,20 @@ def checked(repo: Path, branch: str) -> int:
         print(f"{LIST}: {line}")
     if wrong:
         print("run the lines a change adds in a fast test (/mx:testing, Coverage); a file that is split up hands its number on, and its own falls by as much")
+    return 1 if wrong else 0
+
+
+def held(repo: Path, report: dict) -> int:
+    may, misses = numbers((repo / LIST).read_text()), missed(report)
+    config = configparser.ConfigParser()
+    config.read(repo / ".coveragerc")
+    source, omit = (config[section][key].split() for section, key in (("run", "source"), ("report", "omit")))
+    unseen = unmeasured(scripts(repo, source), misses, omit)
+    wrong = [*over(may, misses), *(f"{file}: no fast test runs it, so nothing measured it" for file in sorted({*unseen, *may} - {*misses}))]
+    for line in [*wrong, *lower(may, misses)]:
+        print(line)
+    if not wrong:
+        print(f"{len(may)} files miss no more than the {sum(may.values())} lines and branches they may ({LIST}), and every other file misses none")
     return 1 if wrong else 0
 
 
