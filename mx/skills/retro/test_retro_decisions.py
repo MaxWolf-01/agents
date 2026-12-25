@@ -361,7 +361,7 @@ def test_a_path_outside_the_home_cannot_go_to_another_host() -> None:
 
 
 def ended(status: str, *printed: str) -> decide.Ended:
-    return decide.Ended.of("\n".join(["host-slots: slot 6 of 8 taken", *printed, status]) + "\n")
+    return decide.Ended("\n".join(["host-slots: slot 6 of 8 taken", *printed]).strip(), status)
 
 
 def test_a_run_says_what_it_sends_largest_first_and_is_refused_past_its_bound() -> None:
@@ -396,14 +396,13 @@ def test_stages_that_ended_elsewhere_unfinished_fail_the_run_unless_the_host_was
     assert there.failed("agent@pc", []) == "", "every file it owes is there, whatever the status"
 
 
-def test_an_answer_with_nothing_printed_still_carries_its_status() -> None:
-    assert decide.Ended.of("gone\n") == decide.Ended("", "gone")
-    assert decide.Ended.of("\n\n").failed("agent@pc", WORKFLOW.stages) == "the stages on agent@pc were cut off: they printed nothing"
+def test_stages_cut_off_before_they_printed_anything_say_so() -> None:
+    assert decide.Ended("", "").failed("agent@pc", WORKFLOW.stages) == "the stages on agent@pc were cut off: they printed nothing"
 
 
 def test_a_silent_hosts_run_is_kept_for_the_next_check_which_gives_it_up() -> None:
-    assert "the next run with --place looks for its stages there" in decide.given_up("agent@pc", ".cache/retro/x", last_try=False)
-    assert "the run is given up, and ~/.cache/retro/x stays there" in decide.given_up("agent@pc", ".cache/retro/x", last_try=True)
+    assert "the next run with --place looks for its stages there" in decide.given_up("agent@pc", ".cache/mx-runs/x", last_try=False)
+    assert "the run is given up, and ~/.cache/mx-runs/x stays there" in decide.given_up("agent@pc", ".cache/mx-runs/x", last_try=True)
 
 
 # ── the commit ───────────────────────────────────────────────────────────────

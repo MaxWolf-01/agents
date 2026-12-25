@@ -98,7 +98,7 @@ from pathlib import Path
 import tyro
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent / "run-checks")]
 import placed  # noqa: E402
 import prompting  # noqa: E402
 import report_page  # noqa: E402

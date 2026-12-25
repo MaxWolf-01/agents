@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 
+import on_host
 import prompting
 import report_page
 import retro_collect
@@ -37,9 +38,8 @@ TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks t
 PROBE = HERE / "probe.py"
 REPLAY = HERE / "replay.py"
 READ_MESSAGES = HERE / "read_messages.py"
-GIVE_UP = 3600  # seconds without a free host, or without an answer from one, on a clock that stands still while this host sleeps
+GIVE_UP = 3600  # seconds without a free host, on a clock that stands still while this host sleeps
 SEND_AT_MOST = 100  # MB: a quarter of an hour on a phone hotspot at 100 KB/s
-CONNECTED = 60  # seconds past which a try had reached the host: one that cannot ends at ssh's connect timeout
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
 # path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;
 # `log -p` and `show` read the same history from the repo's objects alone.
@@ -351,16 +351,8 @@ def isolated_host(account: str, targets: str, status: int, listing: str) -> str:
     return next((host for host, kept in (line.split("\t") for line in listing.splitlines()) if kept == "isolated"), "")
 
 
-def last_answer(answered: float, began: float, now: float) -> float | None:
-    """When a host last answered, after a try that `began` then and failed `now`; None once it has been silent for GIVE_UP.
-    A connection that held a while and then dropped was an answer."""
-    if now - began > CONNECTED:
-        return now
-    return None if now - answered > GIVE_UP else answered
-
-
 def given_up(host: str, tree: str, last_try: bool) -> str:
-    return (f"{host} has not answered for {GIVE_UP // 60} minutes, or its home is locked; "
+    return (f"{host} has not answered for {on_host.GIVE_UP // 60} minutes, or its home is locked; "
             + (f"the run is given up, and ~/{tree} stays there" if last_try else "the next run with --place looks for its stages there"))
 
 
@@ -403,19 +395,12 @@ class Ended:
     """How a run's stages ended on another host."""
     printed: str
     status: str
-    """Their exit status; `full` where the host had no slot for them after all, `gone` where it no longer holds
-    their tree, and empty where they were cut off."""
-
-    @classmethod
-    def of(cls, answer: str) -> Ended:
-        """From what the wait there printed: what they printed, then their status on a line of its own."""
-        printed, _, status = answer.removesuffix("\n").rpartition("\n")
-        return cls(printed.strip(), status)
+    """As `on_host.wait` gives it."""
 
     @property
     def ran(self) -> bool:
         """Whether the host holds something of theirs."""
-        return self.status not in ("gone", "full")
+        return self.status not in (on_host.GONE, on_host.FULL)
 
     def logged(self, run: str) -> list[str]:
         """The lines `run` logged there, less the one saying it was resumed."""
@@ -423,9 +408,9 @@ class Ended:
 
     def failed(self, host: str, lacking: Sequence[Stage]) -> str:
         """Why the run cannot go on with the stages it is still `lacking`, or nothing: a full host is tried again."""
-        if not lacking or self.status == "full":
+        if not lacking or self.status == on_host.FULL:
             return ""
-        how = {"gone": "left nothing there", "": "were cut off"}.get(self.status, f"exited {self.status}")
+        how = {on_host.GONE: "left nothing there", "": "were cut off"}.get(self.status, f"exited {self.status}")
         return f"the stages on {host} {how}: {self.printed.rpartition(chr(10))[2] or 'they printed nothing'}"
 
 

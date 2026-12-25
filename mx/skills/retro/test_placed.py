@@ -1,11 +1,11 @@
 """Checks for a retro whose stages run on a worker host (`retro_run.py --place`). What it decides is
-test_retro_decisions.py's; the two waits enter at `placed.free_host` and `placed.wait`, given what answers and the clock.
+test_retro_decisions.py's; the wait for a host enters at `placed.free_host`, given what answers and the clock.
 What a run makes of what `placed` answers enters at `retro_run`'s own functions, `placed` standing in.
 
 The full-path checks go through the command: a scratch home with the project in it, and a worker host that is a second
 home on this machine, reached by a stand-in `ssh` that runs what it is handed there, `rsync`'s own remote side included.
 `hosts` and `host-slots` are stand-ins too. Their oracles are git's record of the agent repo, what the stub `claude`
-recorded of where it ran and what it found there, the run log, and the bytes `rsync` handed to `ssh`."""
+recorded of where it ran and what it found there, the run log, and the bytes `rsync` and `git push` handed to `ssh`."""
 
 import fcntl
 import itertools
@@ -17,12 +17,12 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
+import on_host
 import placed
 import retro_decisions
 import retro_run
@@ -45,7 +45,8 @@ cd "$WORKER" && export HOME=$WORKER
 case $* in *"rsync --server"*)
     echo >> "$STUB_LOG/copies"
     [ "$(wc -l < "$STUB_LOG/copies")" = "$FAILING_COPY" ] && { echo "rsync: [Receiver] mkstemp failed: No space left on device (28)" >&2; exit 11; }
-    sh -c "$*" < <(exec python3 -c "$COPY" "$STUB_LOG/sent"); exit ;; esac
+    sh -c "$*" < <(exec python3 -c "$COPY" "$STUB_LOG/sent"); exit ;;
+*git-receive-pack*) sh -c "$*" < <(exec python3 -c "$COPY" "$STUB_LOG/sent"); exit ;; esac
 sh -c "$*"  # no exec: what runs on a host outlives the ssh that started it
 """
 HOSTS = r"""#!/usr/bin/env bash
@@ -80,31 +81,6 @@ def test_a_run_waits_an_hour_for_a_free_host_and_says_so(capsys: pytest.CaptureF
     answers = itertools.repeat(laptop_alone)
     assert placed.free_host("personal", hosts, sleep, lambda: now[0]) == ""
     assert 3600 <= now[0] - 120 <= 3720
-
-
-def test_a_wait_outlasts_a_connection_that_drops_after_hours_and_ends_after_an_hour_of_silence() -> None:
-    now, tries = [0.0], []
-
-    def sleep(seconds: float) -> None:
-        now[0] += seconds
-
-    def ask(*seconds: float, then: str | None) -> Callable[[], str | None]:
-        """Each connection holds so many seconds and drops; after those, every try has `then` for an answer."""
-        held = iter(seconds)
-
-        def one() -> str | None:
-            tries.append(now[0])
-            if (took := next(held, None)) is None:
-                return then
-            now[0] += took
-            return None
-        return one
-
-    assert placed.wait(ask(7200, 5, 7200, then="done\n0\n"), sleep, lambda: now[0]) == "done\n0\n"
-    assert len(tries) == 4
-    started = now[0]
-    assert placed.wait(ask(7200, then=None), sleep, lambda: now[0]) is None
-    assert 3600 <= now[0] - started - 7200 <= 3720, "counted from when the connection dropped"
 
 
 @pytest.fixture
@@ -307,7 +283,7 @@ def test_a_placed_runs_stages_get_what_they_read_and_no_more_and_its_report_is_c
     assert list((run / "sessions").glob("*.md")), "the digests were collected here"
     log = (run.parents[1] / "runs.log").read_text()
     assert [log.count(line) for line in ("synthesize done", " started: ", "committed ")] == [1, 1, 1]
-    assert list((worker / ".cache/retro").iterdir()) == [], "nothing of the run stays on the host"
+    assert list((worker / ".cache/mx-runs").iterdir()) == [], "nothing of the run stays on the host"
 
 
 @pytest.mark.starts_process
@@ -363,7 +339,7 @@ def test_a_run_its_host_lost_fails_saying_so_and_holds_up_no_later_run(worker: P
     """A worker host rebooted, or its cache was cleared."""
     run = left(mine)
     if there != "nothing":
-        (worker / f".cache/retro/{TREE}{run}").mkdir(parents=True)
+        (worker / f".cache/mx-runs/{TREE}{run}").mkdir(parents=True)
     assert ran(mine, "--place", "personal").returncode == 1
     assert last_logged(mine.parent).startswith("failed: the stages on agent@box " + ("left nothing there" if there == "nothing" else "were cut off"))
     assert placed.still_out(mine.parent / "data/agents") is None
@@ -375,7 +351,7 @@ def test_a_run_on_a_silent_host_is_kept_for_the_next_check_which_gives_it_up(
         stub: Path, mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run = left(mine)
     (stub / "down").touch()
-    monkeypatch.setattr(retro_decisions, "GIVE_UP", 0)
+    monkeypatch.setattr(on_host, "GIVE_UP", 0)
     with pytest.raises(SystemExit):
         retro_run.run_retro(mine, mine.parent / "data", [], place="personal", resume=run)
     assert "the next run with --place looks for its stages there" in last_logged(mine.parent)
@@ -435,7 +411,7 @@ def test_a_send_that_fails_leaves_nothing_on_the_host(stub: Path, worker: Path, 
         placed.send("agent@box", run, "agents", [Path("/srv/elsewhere")], [], ["skills/retro/retro_run.py"], 100, print)
     with pytest.raises(SystemExit, match=r"could not measure the run directory for agent@box: .*gone\.md.* No such file"):
         placed.send("agent@box", run, "agents", [mine], [mine.parent / "gone.md"], ["skills/retro/retro_run.py"], 100, print)
-    assert list((worker / ".cache/retro").iterdir()) == []
+    assert list((worker / ".cache/mx-runs").iterdir()) == []
     assert placed.still_out(mine.parent / "data/agents") is None
 
 
@@ -466,7 +442,7 @@ def sent(stub: Path, worker: Path, *repos: Path) -> tuple[int, Path]:
     placed.send("agent@box", run, "agents", repos, [], ["true"], 100, print)
     got = worker / "got"
     shutil.rmtree(got, ignore_errors=True)
-    shutil.copytree(worker / f".cache/retro/{TREE}{home}", got, symlinks=True)
+    shutil.copytree(worker / f".cache/mx-runs/{TREE}{home}", got, symlinks=True)
     placed.bring_back(run)
     return (stub / "sent").stat().st_size, got
 
@@ -497,7 +473,7 @@ def test_a_run_sends_what_its_host_lacks_of_each_repo(
     assert 20_000 < second < NOISE / 20, "the second run's own commits alone, and no mx"
     assert "to send to agent@box: 0.0 MB (" in capsys.readouterr().out.splitlines()[-1]
     assert [refs(got / "agents"), refs(got / "agents/agent")] == [refs(repo) for repo in repos]
-    assert (worker / ".cache/retro-kept").stat().st_mode & 0o777 == 0o700
+    assert (worker / ".cache/mx-kept").stat().st_mode & 0o777 == 0o700
 
 
 @pytest.mark.starts_process
@@ -510,7 +486,7 @@ def test_the_stages_get_the_repo_as_it_is_here_whatever_the_kept_copy_holds(
         commit(mine, {f"file{n}": noise(n)[:200_000]}, f"commit {n}")
     git(mine, "branch", "side")
     sent(stub, worker, mine)
-    dropped, kept = git(mine, "rev-parse", "HEAD").strip(), next((worker / ".cache/retro-kept").glob("*agents.git"))
+    dropped, kept = git(mine, "rev-parse", "HEAD").strip(), next((worker / ".cache/mx-kept").glob("*agents.git"))
     if since.startswith("history rewritten"):
         git(mine, "branch", "-D", "side")
         git(mine, "reset", "-q", "--hard", "HEAD~1")
@@ -554,7 +530,7 @@ def test_the_stages_get_the_repo_as_it_is_here_whatever_the_kept_copy_holds(
 @pytest.mark.full_path
 def test_a_kept_copy_goes_with_the_first_run_after_sixty_days_without_its_repo(stub: Path, worker: Path, mine: Path, small_mx: None) -> None:
     sent(stub, worker, mine, mine / "agent")
-    kept = worker / ".cache/retro-kept"
+    kept = worker / ".cache/mx-kept"
     for copy in (copies := list(kept.glob("*.git"))):
         os.utime(copy, (copy.stat().st_mtime - 62 * 86400,) * 2)
     sent(stub, worker, mine)
@@ -569,7 +545,7 @@ def test_a_run_with_more_to_send_than_its_bound_sends_nothing_and_a_resume_with_
     assert refused.returncode == 1 and "more than the 0 MB --send-at-most allows" in last_logged(mine.parent)
     assert " to send to agent@box: " in (mine.parent / "data/agents/runs.log").read_text()
     assert (stub / "sent").stat().st_size < 50_000, "the names rsync compared"
-    assert list((worker / ".cache/retro").iterdir()) == []
+    assert list((worker / ".cache/mx-runs").iterdir()) == []
     done = ran(mine, "--place", "personal", "--resume", str(run_of(mine)), "--send-at-most", "100")
     assert done.returncode == 0, done.stderr
 
@@ -595,13 +571,13 @@ def test_a_run_stopped_while_its_host_rebuilds_the_repos_leaves_nothing_there(st
     run.send_signal(signal.SIGTERM)
     assert run.wait(30) == 128 + signal.SIGTERM
     assert (stub / "ended").exists(), "the tree goes once nothing writes there"
-    assert list((worker / ".cache/retro").iterdir()) == []
+    assert list((worker / ".cache/mx-runs").iterdir()) == []
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_step_that_fails_on_the_host_is_logged_by_its_name_and_reason(worker: Path, mine: Path) -> None:
-    (worker / ".cache/retro-kept/lock").mkdir(parents=True)
+    (worker / ".cache/mx-kept/lock").mkdir(parents=True)
     assert ran(mine, "--place", "personal", "--since", SINCE.isoformat()).returncode == 1
     logged = last_logged(mine.parent)
     assert "could not take what its copies hold on agent@box: " in logged and logged.endswith("Is a directory")
@@ -609,7 +585,7 @@ def test_a_step_that_fails_on_the_host_is_logged_by_its_name_and_reason(worker: 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize(("nth", "step"), [(3, "send the repos to"), (6, "bring back the run directory from")])
+@pytest.mark.parametrize(("nth", "step"), [(3, "send mx to"), (5, "bring back the run directory from")])
 def test_a_copy_that_fails_is_logged_by_its_name_and_what_rsync_said(
         stub: Path, mine: Path, monkeypatch: pytest.MonkeyPatch, nth: int, step: str) -> None:
     (stub / "slots").write_text("held\n")
