@@ -353,8 +353,8 @@ def test_an_interactive_session_spawns_a_subagent_and_hears_once_when_it_ends(tm
                 env={"SPAWN_STATE_DIR": str(state), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"),
                      "PATH": f"{logged_in(tmp_path)}:{os.environ['PATH']}"})
     try:
-        s.turn("Run exactly this Bash command and no other: `spawn heard 'Your report holds the word fig.' --model "
-               "sonnet --effort low`. Then reply with one word, and stop.")
+        s.turn("Run exactly this Bash command and no other: `spawn heard 'Your report holds the word fig.' --kind make "
+               "--model sonnet --effort low`. Then reply with one word, and stop.")
         at = s.until(lambda: notice_in(s.lines(), "heard"), 400, "the subagent's end notice", "heard")
         returned = next(n for n, line in enumerate(s.lines()) if '"tool_result"' in line and "spawned heard" in line)
         assert returned < at, "spawn returned, with its report's path, before its subagent ended"

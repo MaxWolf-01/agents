@@ -759,9 +759,6 @@ def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path
     assert again.with_suffix(".log").read_text() == "stub: built warm-preset at low\n"
     assert (again.parent / "said").read_text().splitlines() == ["understand unsaid", *["understand comments"] * 3]
 
-    unsaid = forked.run([str(staged), "ctl", "resume", "warm-preset", "sonnet", "--because", "first"], cwd=toy, env=environment(toy))
-    assert unsaid.returncode == 1 and "a resume says why with --because: findings" in unsaid.stderr
-
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
@@ -1257,6 +1254,7 @@ def test_a_worker_that_hands_off_is_finished_for_the_round_and_said_so(
     done = run_worker(runner, claude=claude, cwd=worktree, harness=harness)
     assert done.returncode == 0, done.stderr
     assert (runner / "run-1.status").read_text().startswith(says), (runner / "run-1.status").read_text()
+    assert logged_runs(tmp_path)[0]["because"] == ("handoff" if taken_over else "first")
 
 
 @pytest.mark.starts_process
@@ -3413,6 +3411,24 @@ def test_each_help_states_the_interface_within_its_budget(script: str, budget: i
     assert said.returncode == 0, said.stderr
     words = subprocess.run(["wc", "-w"], input=said.stdout, capture_output=True, text=True, check=True)
     assert int(words.stdout) <= budget, f"{script} --help is {words.stdout.strip()} words"
+
+
+WHY = "a resume says why with --because: findings, comments, checks, unblocked, handoff or cut-off"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+@pytest.mark.parametrize(("options", "says"), [
+    ([], WHY),
+    (["--because", "first"], WHY),
+    (["--because", "findings", "--because", "first"], WHY),
+    (["--because", "coments"], "--because takes first, findings, comments, checks, unblocked, handoff or cut-off"),
+    (["--because", "findings", "--kind", "chore"], "--kind takes understand, make, check or pass-on"),
+    (["--because", "findings", "--repo", "a", "b", "c", "d"], "a resume keeps the listed repos its spawn recorded; --repo is a spawn's"),
+])
+def test_a_resume_with_an_option_dispatch_ctl_refuses_is_refused_before_a_project_is_read(tmp_path: Path, options: list[str], says: str) -> None:
+    refused = subprocess.run([DISPATCH, "ctl", "resume", "warm-preset", "sonnet", *options], cwd=tmp_path, capture_output=True, text=True)
+    assert (refused.returncode, refused.stderr) == (1, f"dispatch: {says}\n")
 
 
 # `dispatch.act`, which performs each step a command yields.

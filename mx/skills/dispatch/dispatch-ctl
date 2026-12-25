@@ -37,7 +37,8 @@
 #                 worktrees and bare-repo branches, forgets the run. Exit 1,
 #                 nothing touched: a repo no spawn cut or an uncommitted
 #                 change in the worktree; --force deletes them.
-# init, bare      `dispatch`'s staging.
+# init, bare, resume-options
+#                 `dispatch`'s own.
 # A host needs git, tmux and jq; spawn also uv and the model's base harness
 # (`adapters/runs-on`), logged in; exit 1 says what it lacks.
 #
@@ -505,10 +506,16 @@ stop() {
     die "$name has not written its status line 30s after TERM; \`tmux attach -t '=$name:'\` shows what it is doing"
 }
 
-resume() {
-    take_options "$@"; set -- "${positional[@]}"
-    load; names "$1"
+# `dispatch ctl` asks for this alone before it claims the ticket again.
+resume_options() {
+    take_options "$@"
     [ -n "$because" ] && [ "$because" != first ] || die "a resume says why with --because: findings, comments, checks, unblocked, handoff or cut-off"
+    [ ${#repos_given[@]} -eq 0 ] || die "a resume keeps the listed repos its spawn recorded; --repo is a spawn's"
+}
+
+resume() {
+    resume_options "$@"; set -- "${positional[@]}"
+    load; names "$1"
     current_run "$name"
     [ -n "$run_id" ] || die "no run of $name to resume; spawn it"
     case $(run_state "$run_id" "$run_runner") in
@@ -525,7 +532,6 @@ resume() {
         die "$name ran on $run_harness, whose conversation $2 cannot resume; resume it on a model $run_harness runs, or spawn afresh"
     # Empty for a round started before the manifest recorded efforts: it ran at a spawn's default.
     effort=${effort:-$run_effort} kind=${kind:-$run_kind}
-    [ ${#repos_given[@]} -eq 0 ] || die "a resume keeps the listed repos its spawn recorded; --repo is a spawn's"
     resuming=1
     spawn "$1" "$2" "$session"
 }
@@ -662,6 +668,7 @@ case $cmd in
     wait)       shift; wait_ "$@" ;;
     stop)       shift; stop "$@" ;;
     resume)     shift; resume "$@" ;;
+    resume-options) shift; resume_options "$@" ;;
     probe)      probe ;;
     log)        shift; log "$@" ;;
     cleanup)    shift; cleanup "$@" ;;
