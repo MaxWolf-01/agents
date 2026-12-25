@@ -32,7 +32,7 @@ const userText = (m: Request["messages"][number]) => (m.role === "user" ? textOf
 const calls = (messages: Request["messages"]) => messages.filter((m) => m.role === "assistant" && Array.isArray(m.content) && m.content.some((b) => b.type === "tool_use")).length;
 const last = (request: Request) => request.messages.at(-1)!;
 
-/** A pi in a home `install pi` set up, whose model makes the calls of `planned` one after another on the prompt `go`. */
+/** A pi in a home `install pi` set up, whose model makes the calls of `planned` one after another on the prompt `go`, each with `timeout`. */
 class Pi {
   requests: Request[] = [];
   pane = "";
@@ -44,7 +44,7 @@ class Pi {
     [this.home, this.work] = [path.join(dir, name, "home"), path.join(dir, name, "work")];
   }
 
-  static async of(name: string, planned: string[]): Promise<Pi> {
+  static async of(name: string, planned: string[], timeout?: number): Promise<Pi> {
     const pi = new Pi(name);
     const github = path.join(pi.home, "repos/github/MaxWolf-01");
     for (const made of [github, pi.work]) mkdirSync(made, { recursive: true });
@@ -53,7 +53,7 @@ class Pi {
     const anthropic = await standInAnthropic((request) => {
       if (ENDED.test(userText(last(request)))) return { text: "noted" };
       const made = calls(request.messages.slice(request.messages.findLastIndex((m) => userText(m).trim() === "go")));
-      return made < planned.length ? { tool: "bash", input: { command: planned[made]! } } : { text: "done" };
+      return made < planned.length ? { tool: "bash", input: { command: planned[made]!, timeout } } : { text: "done" };
     });
     closing.push(anthropic.close);
     pi.requests = anthropic.requests;
@@ -80,6 +80,14 @@ class Pi {
 
   screen = () => tmux("capture-pane", "-p", "-t", this.pane);
 
+  shown(): string {
+    try {
+      return this.screen();
+    } catch {
+      return "(it is closed)";
+    }
+  }
+
   /** The text between the last two rules on the screen, undefined while none are drawn. */
   editor(): string | undefined {
     const lines = this.screen().trimEnd().split("\n");
@@ -89,7 +97,7 @@ class Pi {
 
   async until(what: string, check: () => boolean, within: number) {
     for (const end = Date.now() + within; !check(); await sleep(100)) {
-      if (Date.now() > end) throw new Error(`${this.name}: ${what} not within ${within} ms; the pane reads:\n${this.screen()}`);
+      if (Date.now() > end) throw new Error(`${this.name}: ${what} not within ${within} ms; the pane reads:\n${this.shown()}`);
     }
   }
 
@@ -159,15 +167,28 @@ test.concurrent("a call that ends in its window returns its output and exit code
 }, 120_000);
 
 test.concurrent("a pi started from a Claude Code session is the one its calls name, and a pane of a tmux server they start names none", async () => {
-  const asks = `tmux -L own-$PPID new-session -d "PATH=$PATH session-message address > pane; echo exit \\$? >> pane; touch asked"`;
-  const pi = await Pi.of("named", [`${asks}; until [ -e asked ]; do sleep 0.2; done; session-message address; cat pane`]);
+  const asks = `tmux -L own-$PPID new-session -d "PATH=$PATH session-message address > pane 2> why; echo exit \\$? >> pane; touch asked"`;
+  const pi = await Pi.of("named", [`${asks}; until [ -e asked ]; do sleep 0.2; done; session-message address; echo in the pane:; cat pane why`]);
   await pi.start([], { CLAUDE_CODE_SESSION_ID: "s-outer", CLAUDE_PID: String(process.pid) });
   await pi.type("go");
   await pi.until("the call's result", () => pi.requests.length > 1, 20_000);
   const running = readdirSync(path.join(pi.home, ".local/state/mx/pi-running"));
   const said = textOf(last(pi.requests[1]!)).replaceAll("\\n", "\n").replaceAll('\\"', '"');
   expect(said).toContain(`{"base": "pi", "unattended": false, "pid": ${parseInt(running[0]!)},`);
-  expect(said).toMatch(/\}\nexit 0\b/);
+  expect(said).toContain("in the pane:\nexit 0");
+}, 120_000);
+
+test.concurrent("Escape and a call's timeout end the command it runs", async () => {
+  const runs = "touch began; trap 'touch ended' EXIT; while :; do sleep 0.1; done";
+  for (const [name, timeout, said] of [["escaped", undefined, "Command aborted"], ["timed-out", 3, "Command timed out after 3 seconds"]] as const) {
+    const pi = await Pi.of(name, [runs], timeout);
+    await pi.start();
+    await pi.type("go");
+    await pi.until("the command", () => existsSync(path.join(pi.work, "began")), 20_000);
+    if (!timeout) tmux("send-keys", "-t", pi.pane, "Escape");
+    await pi.until("the call's end", () => pi.screen().includes(said), 10_000);
+    await pi.until("the command's end", () => existsSync(path.join(pi.work, "ended")), 10_000);
+  }
 }, 120_000);
 
 test.concurrent("a job's end reaches the session mid-turn, before the turn's answer", async () => {
@@ -223,12 +244,9 @@ test.concurrent("a job that ended while its session was closed reaches it once i
   const [entry] = readdirSync(running);
   const { session } = JSON.parse(readFileSync(path.join(running, entry!), "utf8"));
   tmux("kill-session", "-t", "=resumed0");
-  const within = async (what: string, check: () => boolean) => {
-    for (const by = Date.now() + 10_000; !check(); await sleep(100)) if (Date.now() > by) throw new Error(`resumed: ${what} not within 10 s`);
-  };
-  await within("the end of the closed pi", () => !existsSync(`/proc/${parseInt(entry!)}`));
+  await pi.until("the end of the closed pi", () => !existsSync(`/proc/${parseInt(entry!)}`), 10_000);
   writeFileSync(path.join(pi.work, "end"), "");
-  await within("the job's end", () => pi.ended(job));
+  await pi.until("the job's end", () => pi.ended(job), 10_000);
   await pi.start(["--session", session]);
   expect((await pi.hears(job)).messages.some((m) => userText(m).trim() === "go")).toBe(true);
   expect(readdirSync(running)).not.toContain(entry);
