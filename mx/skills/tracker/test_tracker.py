@@ -2055,9 +2055,9 @@ def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_trunk_and_check(
     root = project.on_disk()
     assert run(root, "repos") == Run(0, "", "")
     (root / "agent" / "repos.toml").write_text(
-        project.repos_toml.replace('integration = "development"\n', 'integration = "development"\ncheck = "make -C api test"\nretro = false\n'))
+        project.repos_toml.replace('integration = "development"\n', 'integration = "development"\nsetup = "just install"\ncheck = "make -C api test"\nretro = false\n'))
     said = run(root, "repos")
-    assert said == Run(0, f"Backend\t{root / 'Backend'}\tdevelopment\tmake -C api test\nquartz\t{tmp_path / 'quartz'}\tmain\t\n", ""), \
+    assert said == Run(0, f"Backend\t{root / 'Backend'}\tdevelopment\tmake -C api test\tjust install\nquartz\t{tmp_path / 'quartz'}\tmain\t\t\n", ""), \
         "a relative path is read from the project root, and origin/HEAD fills in the branch the file leaves out"
     assert run(root / "agent" / "tickets", "repos") == said, "read from anywhere in the project"
 
@@ -2083,6 +2083,7 @@ def test_a_listed_repo_at_a_home_relative_path_is_found_there() -> None:
     ("[Backend]\npath = 'Backend'\ncheck = ['make', 'test']\n", "check is no command line"),
     ("[Backend]\npath = 'Backend'\ncheck = \"make\\ttest\"\n", "check is no command line"),
     ("[Backend]\npath = 'Backend'\ncheck = ''\n", "check is no command line"),
+    ("[Backend]\npath = 'Backend'\nsetup = \"just\\tinstall\"\n", "setup is no command line"),
     ("[Backend]\npath = 'nowhere'\nintegration = 'main'\n", "is no git repo's root"),
     ("[Backend]\npath = 'Backend'\nintegration = 'release'\n", "integration release is no branch of"),
     ("[Backend]\npath = 'Backend'\n", "has no origin/HEAD to read it from"),
