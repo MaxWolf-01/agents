@@ -12,8 +12,9 @@ a placed run sent, which stay between runs.
 A run only ever reads a copy, through a `git fetch` that checks every object, so one that is damaged or outdated costs a
 bigger send and changes nothing the stages get.
 A kept copy is replaced whole by each run that sends its repo, with what the repo's branches and tags reach by then and
-at most what the host's copies had in common with it, and goes once no run has sent its repo for KEPT_DAYS.
-The directory is open to the worker's user alone, so to every worker and every stage that runs there as that user.
+at most what the host's copies had in common with it, and goes with the first run to that host after KEPT_DAYS in which none sent its repo.
+A repo that is shallow here is sent whole every time.
+`~/.cache/retro-kept/` is open to the worker's user alone, so to every worker and every stage that runs there as that user.
 
 The stages run detached and hold a lock on the tree for as long as they run. This host waits on that lock, and may
 sleep, lose the network or shut down meanwhile: the run directory's `placed.json` says where its stages are, and the
@@ -34,6 +35,7 @@ from pathlib import Path
 from typing import IO
 
 import retro_decisions as decide
+from retro_collect import git
 
 MX = Path(__file__).resolve().parents[2]
 RECORD = "placed.json"  # in the run directory, while its stages are on another host
@@ -70,10 +72,13 @@ LIST = fr"""cd && shopt -s dotglob && for copy in {KEPT}/*.git repos/dispatch/*.
     echo
 done"""
 NO_UPKEEP = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false"
+# First in a script that writes in the tree, so that REMOVE can end it.
+WRITES = f"""{NO_UPKEEP}
+cd ~/{TREES}/"$1" && exec 7> writing && flock 7 && echo $$ > writing || exit"""
 # Reads lines of a repo's number, a copy and the objects to take from it; prints lines of a number and an object the
 # host then holds, with everything it reaches: git refuses a ref whose history is cut off in a shallow copy.
-FILL = fr"""{NO_UPKEEP}
-cd ~/{TREES}/"$1" && exec 8> ~/{KEPT}/lock && flock -s 8 || exit
+FILL = fr"""{WRITES}
+exec 8> ~/{KEPT}/lock && flock -s 8 || exit
 while IFS=$'\t' read -r repo copy objects; do
     git init --quiet --bare "repos/$repo/copy.git" || exit
     refspecs=(); for object in $objects; do refspecs+=("$object:refs/held/$object"); done
@@ -82,9 +87,8 @@ while IFS=$'\t' read -r repo copy objects; do
     git --git-dir="repos/$repo/copy.git" for-each-ref --format="$repo %(objectname)" refs/held
 done"""
 # Each repo from what `pack` wrote and what FILL took. The clone fails where an object is missing, before the copy is kept.
-LAND = fr"""{NO_UPKEEP}
+LAND = fr"""{WRITES}
 set -e
-cd ~/{TREES}/"$1"
 exec 8> ~/{KEPT}/lock
 for repo in repos/*/; do
     copy=${{repo}}copy.git path=$(< "${{repo}}path") head=$(< "${{repo}}head")
@@ -113,7 +117,10 @@ flock 8
 rm -rf ~/{KEPT}/mx
 cp -a mx ~/{KEPT}/mx
 find ~/{KEPT} -mindepth 1 -maxdepth 1 -name '*.git' -mtime +{KEPT_DAYS} -exec rm -rf -- {{}} +"""
-REMOVE = f'rm -rf -- ~/{TREES}/"$1"'
+# A script outlives the ssh that started it, and the git command it was in outlives the script.
+REMOVE = f"""cd ~/{TREES}/"$1" 2> /dev/null || exit 0
+exec 7>> writing; flock -n 7 || {{ kill "$(< writing)"; flock 7; }}
+rm -rf -- ~/{TREES}/"$1\""""
 START = f'cd ~/{TREES}/"$1" && shift && exec 9> lock && flock -n 9 && (setsid bash "$PWD/stages" "$@" > out 2>&1 < /dev/null &)'
 # What the stages printed, then their exit status on a line of its own: empty where they ended without one.
 # Fails, as a host that does not answer, while the home is locked: the tree is still in it.
@@ -156,7 +163,7 @@ def free_host(account: str, ask: Callable[..., tuple[int, str]] = hosts, sleep: 
 
 
 def send(host: str, run: Path, name: str, repos: Sequence[Path], files: Sequence[Path], command: Sequence[str],
-         at_most: int = decide.SEND_AT_MOST, say: Callable[[str], None] = print) -> None:
+         at_most: int, say: Callable[[str], None]) -> None:
     """Put the tree of `run`, a run of the repo `name`, on `host` and start its stages: `command`, whose first word is a
     path in mx, on clones of `repos` and copies of `files`. `say` is told how much is sent, before it is; more than
     `at_most` MB exits instead. Where that fails or is stopped, nothing of the run stays on the host."""
@@ -167,37 +174,50 @@ def send(host: str, run: Path, name: str, repos: Sequence[Path], files: Sequence
     the_run = ["--relative", "--no-implied-dirs", *map(str, (run, *files)), f"{there}/"]
     # by checksum: every install of the plugin gives its files new times
     this_mx = ["--exclude=__pycache__", "--checksum", f"--copy-dest=../../../../{KEPT}/mx", f"{MX}/", f"{there}/mx/"]
-    on(host, CLEAR, name, tree)
+    on(host, "make the tree", CLEAR, name, tree)
     try:
         with tempfile.TemporaryDirectory(dir=run.parent) as scratch:
             (Path(scratch) / "stages").write_text(STAGES)
-            sizes = pack(host, tree, sorted(repos), Path(scratch) / "repos")  # a repo before the one inside it
+            repos = sorted(repos)  # a repo before the one inside it
+            sizes = pack(repos, take_from_copies(host, tree, repos), Path(scratch) / "repos")
             sizes |= {"the run directory": to_copy(*the_run), "mx": to_copy(*this_mx)}
             say(decide.sending(host, sizes))
-            if refused := decide.too_much(sizes, at_most):
+            if refused := decide.too_much(sizes, at_most, run):
                 sys.exit(refused)
             copy(f"{scratch}/", f"{there}/")
         copy(*this_mx)
-        on(host, LAND, tree)
+        on(host, "rebuild the repos", LAND, tree)
         copy(*the_run)
         (run / RECORD).write_text(json.dumps({"host": host, "tree": tree}) + "\n")
-        on(host, START, tree, str(home), f"mx/{command[0]}", *command[1:])
+        on(host, "start the stages", START, tree, str(home), f"mx/{command[0]}", *command[1:])
     except BaseException:
         (run / RECORD).unlink(missing_ok=True)
-        on(host, REMOVE, tree, check=False)
+        on(host, "remove the tree", REMOVE, tree, check=False)
         raise
 
 
-def pack(host: str, tree: str, repos: Sequence[Path], into: Path) -> dict[str, int]:
-    """Write what LAND makes each repo from, a directory each under `into`: its branches, tags and HEAD, and the objects
-    of theirs `host` lacks. The bytes of each."""
-    copies = [line.split("\t") for line in on(host, LIST).splitlines()]
-    known = {repo: known_here(repo, {object for _, objects in copies for object in objects.split()}) for repo in repos}
-    wanted = "".join(f"{number:03}\t{copy}\t{' '.join(common)}\n" for number, repo in enumerate(repos) for copy, objects in copies
-                     if (common := [object for object in objects.split() if object in known[repo]]))
-    held = [line.split() for line in on(host, FILL, tree, given=wanted).splitlines()]
-    sizes = {}
+def take_from_copies(host: str, tree: str, repos: Sequence[Path]) -> list[list[str]]:
+    """Start each of `repos` in the tree on `host` with what the copies there have in common with it; for each, the
+    objects it then holds with everything they reach."""
+    copies = [line.split("\t") for line in on(host, "list its copies", LIST).splitlines()]
+    wanted = []
     for number, repo in enumerate(repos):
+        known = known_here(repo, {held for _, listed in copies for held in listed.split()})
+        for copy, listed in copies:
+            if common := [held for held in listed.split() if held in known]:
+                wanted.append(f"{number:03}\t{copy}\t{' '.join(common)}\n")
+    held_by = [[] for _ in repos]
+    for line in on(host, "take what its copies hold", FILL, tree, given="".join(wanted)).splitlines():
+        number, held = line.split()
+        held_by[int(number)].append(held)
+    return held_by
+
+
+def pack(repos: Sequence[Path], held_by: Sequence[Sequence[str]], into: Path) -> dict[str, int]:
+    """Write what LAND makes each repo from, a directory each under `into`: its branches, tags and HEAD, and the objects
+    of theirs that those the host holds of it do not reach. The bytes of each."""
+    sizes = {}
+    for number, (repo, held) in enumerate(zip(repos, held_by)):
         parts = into / f"{number:03}"
         parts.mkdir(parents=True)
         refs = [line.split() for line in git(repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags").splitlines()]
@@ -211,10 +231,9 @@ def pack(host: str, tree: str, repos: Sequence[Path], into: Path) -> dict[str, i
         if shallow.is_file():
             shutil.copy(shallow, parts)
         tips = [*(tip for _, tip in refs), *([] if head.startswith("refs/") else [head])]
-        haves = [f"^{object}" for of, object in held if int(of) == number]
         with (parts / "pack").open("wb") as out:
             subprocess.run(["git", "-C", str(repo), "pack-objects", "--quiet", "--revs", "--thin", "--delta-base-offset", "--stdout"],
-                           input="".join(f"{line}\n" for line in (*tips, *haves)).encode(), stdout=out, check=True)
+                           input="".join(f"{line}\n" for line in (*tips, *(f"^{have}" for have in held))).encode(), stdout=out, check=True)
         sizes[str(repo)] = sum(part.stat().st_size for part in parts.iterdir())
     return sizes
 
@@ -223,10 +242,6 @@ def known_here(repo: Path, objects: Iterable[str]) -> set[str]:
     """Those of `objects` that `repo` holds."""
     found = git(repo, "cat-file", "--batch-check=%(objectname) %(objecttype)", given="".join(f"{o}\n" for o in objects))
     return {line.split()[0] for line in found.splitlines() if not line.endswith(" missing")}
-
-
-def git(repo: Path, *args: str, given: str = "") -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], input=given, stdout=subprocess.PIPE, text=True, check=True).stdout
 
 
 def bring_back(run: Path, last_try: bool = False) -> decide.Ended:
@@ -249,7 +264,7 @@ def bring_back(run: Path, last_try: bool = False) -> decide.Ended:
         (run / RECORD).unlink()
     if ended.ran:
         subprocess.run(["bash", str(MX / "skills/model-runs/model-runs"), "pull", host])
-    on(host, REMOVE, tree, check=False)
+    on(host, "remove the tree", REMOVE, tree, check=False)
     return ended
 
 
@@ -282,13 +297,17 @@ def remote(script: str, *args: str) -> str:
     return shlex.join(["bash", "-c", script, "retro", *args])
 
 
-def on(host: str, script: str, *args: str, check: bool = True, given: str = "") -> str:
-    """What `script` prints on `host`, `given` being its input."""
-    return subprocess.run([*SSH, host, remote(script, *args)], check=check, input=given, stdout=subprocess.PIPE, text=True).stdout
+def on(host: str, step: str, script: str, *args: str, check: bool = True, given: str = "") -> str:
+    """What `script` prints on `host`, `given` being its input. Exits where it fails, naming the `step` it is."""
+    done = subprocess.run([*SSH, host, remote(script, *args)], input=given, capture_output=True, text=True)
+    if check and done.returncode:
+        sys.exit(f"could not {step} on {host}: {done.stderr.strip() or f'exited {done.returncode}'}")
+    sys.stderr.write(done.stderr)
+    return done.stdout
 
 
 def copy(*args: str) -> str:
-    return subprocess.run(["rsync", "--archive", "--compress", f"--rsh={' '.join(SSH)}", *args], check=True, stdout=subprocess.PIPE, text=True).stdout
+    return subprocess.run(["rsync", "--archive", "--compress", f"--rsh={' '.join(SSH)}", *args], check=True, capture_output=True, text=True).stdout
 
 
 def to_copy(*args: str) -> int:

@@ -567,7 +567,7 @@ class Args:
     place: str | None = None
     """Run the stages on a worker host that `hosts place` names for this account, with collect and the commit here. The host holds the digests, and a clone of each repo the stages read, for as long as they run, and keeps a copy of each repo for the next run (`placed.py`). This host may sleep or shut down meanwhile: the next run given --place brings back the stages an earlier one left there and commits their report, and starts none of its own."""
     send_at_most: int = SEND_AT_MOST
-    """The most a run given --place sends to its host, in MB before compression. The log says how much there is to send, which is what the host does not hold yet: one with more ends there, nothing sent, and --resume with a higher number goes on with it."""
+    """The most a run given --place sends to its host, in MB before compression. The log says how much there is to send, which is what the host does not hold yet: one with more ends there, nothing sent, and --resume with the same --place and a higher number goes on with it."""
     stages_only: bool = False
     """End once the stages are done: the report stays in the run directory, uncommitted, for a later --resume to commit."""
     effort: str = ""

@@ -364,7 +364,7 @@ def outside(home: Path, paths: Iterable[Path]) -> str:
 
 def transferred(stats: str) -> int:
     """The bytes of the files `rsync --stats` says it sends."""
-    return int(re.search(r"^Total transferred file size: ([\d,.]+) bytes", stats, flags=re.M)[1].replace(",", "").replace(".", ""))
+    return int(re.search(r"^Total transferred file size: (\d+) bytes", stats, flags=re.M)[1])
 
 
 def megabytes(size: int) -> str:
@@ -377,10 +377,12 @@ def sending(host: str, sizes: Mapping[str, int]) -> str:
     return f"to send to {host}: {megabytes(sum(sizes.values()))} ({parts})"
 
 
-def too_much(sizes: Mapping[str, int], at_most: int) -> str:
-    """Why a run with `sizes` to send does not start, or nothing."""
-    total = sum(sizes.values())
-    return f"{megabytes(total)} to send is more than the {at_most} MB --send-at-most allows, so nothing was sent" if total > at_most * 1e6 else ""
+def too_much(sizes: Mapping[str, int], at_most: int, run: Path) -> str:
+    """Why `run`, with `sizes` to send, does not start, or nothing."""
+    if (total := sum(sizes.values())) <= at_most * 1e6:
+        return ""
+    return (f"{megabytes(total)} to send is more than the {at_most} MB --send-at-most allows, so nothing was sent; "
+            f"with the same --place, --resume {run} --send-at-most {int(total / 1e6) + 1} goes on")
 
 
 @dataclass(frozen=True)
