@@ -37,7 +37,7 @@ there.
 The commit's body is the why of each change synthesis made, its `changes.md`. The commit holds the report, its page, `report.html` beside it, which `report_page.py` builds from it,
 and the comments max saved on the page, `report.html.state.json`, alone, and leaves whatever else is
 staged in the agent repo staged. It is not made, and the report stays in the run directory, when the
-agent repo is mid-merge, mid-rebase, mid-cherry-pick or mid-revert, when the report or its page has
+agent repo is in the middle of a git operation, when the report or its page has
 changes of its own there, or when the report was committed to while the run ran. Nothing is pushed.
 
 Just before it, the run files a ticket, `open`, with `tracker new` in the agent repo, for each entry
@@ -98,9 +98,10 @@ import report_page  # noqa: E402
 import retro_collect  # noqa: E402
 import qualified  # noqa: E402  what a qualified tag on the report's page names, which the page links
 from base_harness import recording_homes  # noqa: E402
+from in_step import underway_in  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
-    BACKSTOP, CAPS, FIRST_WEEKS, IN_PROGRESS, REPO, REPORT_PATH, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
+    BACKSTOP, CAPS, FIRST_WEEKS, REPO, REPORT_PATH, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
     batches, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, launch, period_start, prompt_values,
     reach, render, resumed, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted, went_wrong)
 
@@ -386,8 +387,7 @@ def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
     """Copy the run's report into the report's directory, build its page there, and commit those with
     the page's comments alone. Why nothing was committed, or nothing."""
     paths = [REPORT_PATH, PAGE_PATH]
-    gitdir = Path(git(agent, "rev-parse", "--absolute-git-dir").strip())
-    if refused := (uncommittable(agent, terms.base, [m for m in IN_PROGRESS if (gitdir / m).exists()], blob(agent, REPORT_PATH),
+    if refused := (uncommittable(agent, terms.base, underway_in(agent), blob(agent, REPORT_PATH),
                                  git(agent, "status", "--porcelain", "--", *paths))
                    or file_take_ups(agent, run, terms.until)):
         return refused

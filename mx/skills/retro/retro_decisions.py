@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -39,8 +39,6 @@ PROBE = HERE / "probe.py"
 # `log -p` and `show` read the same history from the repo's objects alone.
 GIT_READS = ("log", "show", "blame", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree",
              "cat-file", "shortlog")
-IN_PROGRESS = {"MERGE_HEAD": "merge", "rebase-merge": "rebase", "rebase-apply": "rebase",
-               "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert"}  # marker in the git dir: operation
 
 Read = Callable[[str], str | None]
 """The text of a file in the run directory by its path there, None where there is none."""
@@ -311,12 +309,12 @@ def render(template: str, values: dict[str, str]) -> str:
 # ── the commit ───────────────────────────────────────────────────────────────
 
 
-def uncommittable(agent: Path, base: str | None, markers: Collection[str], head: str | None, status: str) -> str:
-    """Why the report cannot be committed in `agent`, or nothing: the operation one of IN_PROGRESS's
-    `markers` in its git dir names, a report whose object id `head` is no longer the run's `base`, or
-    changes of its own that `git status --porcelain` names among the report's files."""
-    if busy := [op for marker, op in IN_PROGRESS.items() if marker in markers]:
-        return f"{agent} is mid-{busy[0]}"
+def uncommittable(agent: Path, base: str | None, underway: str | None, head: str | None, status: str) -> str:
+    """Why the report cannot be committed in `agent`, or nothing: the operation `underway` there, a
+    report whose object id `head` is no longer the run's `base`, or changes of its own that `git
+    status --porcelain` names among the report's files."""
+    if underway:
+        return f"{agent} is in the middle of {underway}"
     if head != base:
         return f"{agent}/{REPORT_PATH} was committed to while the run ran"
     if changed := status.strip():

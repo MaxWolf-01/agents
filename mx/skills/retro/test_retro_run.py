@@ -525,7 +525,7 @@ def test_mid_rebase_or_merge_nothing_is_committed_and_the_run_log_says_why(tmp_p
             land(tmp_path, repo)
         assert failed.value.code == 1 and git(agent, "rev-parse", "HEAD") == head and not (agent / "retro/report.md").exists()
         assert last_logged(tmp_path) == (
-            f"not committed: {agent} is mid-{operation}; the report stays in {tmp_path / 'data/agents/runs' / dirname(FIRST + WEEK)}")
+            f"not committed: {agent} is in the middle of a {operation}; the report stays in {tmp_path / 'data/agents/runs' / dirname(FIRST + WEEK)}")
         git(agent, operation, "--abort")
 
 
