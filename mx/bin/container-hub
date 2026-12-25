@@ -6274,7 +6274,7 @@ def watch_step(longest: float | None = None) -> bool:
     due = WATCH.due() if listening else None
     if listening and due is None and time.monotonic() >= WATCH.checked + BACKSTOP:
         WATCH.whole = WATCH.checking = True
-    if WATCH.wait(longest if due is None else min(longest, max(0.0, due - time.monotonic()))):
+    if OWN_CODE in WATCH.dirty or WATCH.wait(longest if due is None else min(longest, max(0.0, due - time.monotonic()))):
         time.sleep(SETTLE)  # the writes that come with the one heard wait in the kernel's queue: one wake for them all
     with reading:
         WATCH.drain()
@@ -6433,7 +6433,8 @@ class Watch:
         self.fresh.clear()
         while grown := {u for r in self.dirty for u in self.users.get(r, ())} - self.dirty:
             self.dirty |= grown
-        whole, dirty, self.whole, self.dirty = self.whole, self.dirty, False, set()
+        whole, dirty = self.whole, self.dirty - {OWN_CODE}
+        self.whole, self.dirty = False, self.dirty & {OWN_CODE}  # which is watch_step's to take
         self.reads += bool(whole or dirty)
         return None if whole else dirty
 
