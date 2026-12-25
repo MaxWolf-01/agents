@@ -10,12 +10,13 @@ by. Outside a session it prints nothing.
 
 `send` gives the session at an address a message. It runs in the environment `address` ran in, since a base harness can
 tell the way in to its own commands alone. A message is no draft of the user's: it never joins what they have typed,
-and waits, --deadline at most, where that is in its way.
+and waits, --deadline at most, where that is in its way. A session that was closed is waited for as long: resumed in
+a tmux pane, it takes the message there. One that ran unattended ends with its turn, and is not waited for.
 
 Exit codes of `send`:
 
     0  the session took it; stdout names where
-    3  there is no way to the session; stderr says why
+    3  there is no way to the session, or it was closed and --deadline passed before it was back; stderr says why
     5  --deadline passed while something was in the way
     6  typed, but not taken: it waits in the session's input box
 
@@ -41,10 +42,20 @@ def address() -> int:
 
 
 def send(text: str, to: str, deadline: float) -> int:
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so a wait stopped by TERM undoes what it set up
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(stop, stopped)
     code, said = base_harness.deliver(text, to, deadline)
     print(said, file=sys.stderr if code else sys.stdout)
     return code
+
+
+def stopped(signum: int, _) -> None:
+    """Exits by an exception, so that a wait undoes what it set up. tmux closing a session and a kill can both stop
+    this, and the second is not to cut that short."""
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(stop, signal.SIG_IGN)
+    print("stopped before the session took it", file=sys.stderr)
+    sys.exit(128 + signum)
 
 
 def command():
@@ -65,7 +76,7 @@ def command():
         to: str
         """The address, as `address` printed it."""
         deadline: float = 3600.0
-        """Seconds to wait while something is in the message's way."""
+        """Seconds to wait while something is in the message's way, or the session is closed."""
 
         def run(self) -> int:
             return send(self.text, self.to, self.deadline)

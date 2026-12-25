@@ -5,6 +5,8 @@ commands; `mx/hooks/test_job_messages.py` types into the real one. Run: make tes
 import json
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -13,10 +15,12 @@ import base_harness
 import claude_send
 import claude_type
 import operation_type
+import typed_message
 from base_harness import DEADLINE, NO_WAY, NOT_TAKEN, SENT
 
 SESSION = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f"
 RULE = "─" * 40
+CLOSED = {"pid": 2**22 + 1, "started": "1"}  # past the highest pid Linux gives
 FOOTER = "  b8a010af │ max in scratch with Opus 5.5 (high)\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
 
 
@@ -32,6 +36,7 @@ class Pane:
         self.reading = 0  # screens an image is still being read for
         self.buffer, self.pid = "", os.getpid()
         self.typed: list[str] = []  # what the user makes of the box next, each once the one before was looked at
+        self.dies = False  # once its output is listened to
         self.fifo, self.piped = "", False
 
     def __call__(self, command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
@@ -54,6 +59,9 @@ class Pane:
             self.box = self.typed.pop(0)
             with open(self.fifo, "w") as output:  # the pane's output, as tmux copies it to who listens
                 output.write("drawn")
+        if self.piped and self.dies:
+            open(self.fifo, "w").close()  # tmux ends the command it copies the output to
+            self.pid = 1
         reading, self.reading = self.reading, max(self.reading - 1, 0)
         return f"❯ /model\n\n{RULE}\n❯ {held}\n{RULE}\n{claude_type.PASTING if reading else FOOTER}"
 
@@ -88,7 +96,7 @@ class Pane:
 def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
     monkeypatch.setattr(claude_type, "SETTLED", 0.06)
-    monkeypatch.setattr(claude_send, "COALESCE", 0)
+    monkeypatch.setattr(typed_message, "COALESCE", 0)
     monkeypatch.setattr(operation_type, "LOCK", own_home / "lock")
     register(own_home)
     return Pane()
@@ -143,7 +151,7 @@ def test_a_message_goes_once_the_registry_says_a_dialog_is_closed_where_another_
         register(tmp_path, status="idle")  # the last thing asked before the wait
         return "1"
     pane.display_message = piped_already
-    assert send(pane, deadline=claude_send.BACKSTOP - 2) == (SENT, "%7")  # so the registry woke it
+    assert send(pane, deadline=typed_message.BACKSTOP - 2) == (SENT, "%7")  # so the registry woke it
     assert not pane.fifo, "the pipe is another's"
 
 
@@ -153,15 +161,85 @@ def test_a_session_is_found_by_its_process_then_by_its_id(pane: Pane, tmp_path: 
     assert send(pane, pane="") == (SENT, "%7")
     register(tmp_path)
     assert send(pane, started="1", session="gone")[0] == NO_WAY, "another process, given the pid of the session's"
-    assert send(pane, pid=2**22 + 1, started="1", pane="") == (SENT, "%7")
-    assert send(pane, pid=2**22 + 1, started="1", session="gone") == (
-        NO_WAY, f"process {2**22 + 1} has ended, and no tmux pane holds session gone")
+    assert send(pane, **CLOSED, pane="") == (SENT, "%7")
+    assert send(pane, **CLOSED, session="gone") == (
+        NO_WAY, f"process {2**22 + 1} has ended, and no tmux pane holds session gone; waited 0s for it to come back")
     pane.pid = 1
     assert send(pane) == (NO_WAY, f"no tmux pane holds the session's process {os.getpid()}")
-    assert send(pane, pid=2**22 + 1, started="1")[0] == NO_WAY
+    assert send(pane, **CLOSED)[0] == NO_WAY
     assert not base_harness.holds("%7", 2**22 + 1, pane)
     pane.refuses = "display-message"
     assert send(pane)[0] == NO_WAY
+
+
+def test_a_message_goes_into_the_pane_a_closed_session_is_resumed_in(pane: Pane, tmp_path: Path) -> None:
+    register(tmp_path, sessionId="another")
+    resumed = threading.Timer(0.1, register, [tmp_path])
+    resumed.start()
+    assert send(pane, deadline=typed_message.BACKSTOP - 2, **CLOSED, pane="%3") == (SENT, "%7")  # so the registry woke it
+    resumed.join()
+    assert pane.sent == ["Job build ended."]
+
+
+def test_a_registry_made_after_the_wait_began_is_seen(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kernel tells of no directory that was not there to be watched."""
+    monkeypatch.setattr(typed_message, "BACKSTOP", 0.05)
+    (tmp_path / ".claude").rename(tmp_path / "none")
+    resumed = threading.Timer(0.2, register, [tmp_path])
+    resumed.start()
+    assert send(pane, deadline=20, **CLOSED, pane="") == (SENT, "%7")
+    resumed.join()
+
+
+def test_a_pane_that_dies_over_a_draft_ends_the_wait_for_its_box(pane: Pane) -> None:
+    """No registry entry need change with it: a killed process leaves its own."""
+    pane.box, pane.dies = "half typed", True
+    to = {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": SESSION, "pane": "%7"}
+    code, said = claude_send.deliver("Job build ended.", to, typed_message.BACKSTOP - 2, pane, returns=False)
+    assert code == NO_WAY and "no tmux pane holds" in said
+
+
+def test_a_session_that_is_starting_takes_no_message_yet(pane: Pane, tmp_path: Path) -> None:
+    """Claude Code lost the Enter of a prompt pasted into it then (2.1.316)."""
+    register(tmp_path, status=None)
+    assert send(pane, **CLOSED)[0] == DEADLINE and not pane.box
+
+
+def test_only_a_session_known_to_have_closed_is_waited_for(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+
+    def waited(**address: object) -> bool:
+        code, why = send(pane, **address)
+        assert code == NO_WAY
+        return "come back" in why
+
+    register(tmp_path, sessionId="another")
+    assert waited(**CLOSED)
+    assert not waited(**CLOSED, session=""), "there is nothing to know it by"
+    assert not waited(pid=0, started=None), "its process was never known, so it may run"
+    pane.pid = 1
+    assert not waited(), "it runs, in no pane"
+    monkeypatch.setattr(claude_send, "ends", lambda pid, by: pid == os.getpid() and by <= time.monotonic())
+    assert waited(), "its pane closed, and its process was on its way out"
+
+
+@pytest.mark.parametrize("env, waited", [({}, True), ({"CLAUDE_CODE_SESSION_ATTENDED": "1"}, True),
+                                         ({"CLAUDE_CODE_SESSION_ATTENDED": "0"}, False), ({"MX_SPAWNED": "1"}, False)],
+                         ids=["no word", "attended", "claude -p", "spawned by mx"])
+def test_a_closed_session_that_ran_unattended_is_not_waited_for(own_home: Path, monkeypatch: pytest.MonkeyPatch, env: dict, waited: bool) -> None:
+    for name, value in ({"CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_PID": str(CLOSED["pid"])} | env).items():
+        monkeypatch.setenv(name, value)
+    code, why = base_harness.deliver("Job build ended.", base_harness.address(), 0)
+    assert (code, "come back" in why) == (NO_WAY, waited)
+
+
+def test_an_unattended_session_still_open_takes_a_message(pane: Pane) -> None:
+    to = {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": SESSION, "pane": "%7"}
+    assert claude_send.deliver("Job build ended.", to, 0, pane, returns=False) == (SENT, "%7")
+
+
+def test_a_session_resumed_without_a_terminal_is_waited_for_still(pane: Pane, tmp_path: Path) -> None:
+    register(tmp_path, entrypoint="sdk-cli")
+    assert send(pane, **CLOSED) == (NO_WAY, "the session in tmux pane %7 runs without a terminal to type into; waited 0s for it to come back")
 
 
 def test_a_session_nested_in_anothers_pane_takes_nothing_there(pane: Pane, tmp_path: Path) -> None:
@@ -243,7 +321,7 @@ def test_the_address_a_command_of_the_session_prints_finds_it(tmp_path: Path) ->
     (tmp_path / "tmux").chmod(0o755)
     message = Path(__file__).resolve().parents[2] / "bin" / "session-message"
     env = os.environ | {"CLAUDE_CONFIG_DIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_PID": str(os.getpid()), "TMUX_PANE": "%7",
-                        "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+                        "PATH": f"{tmp_path}:{os.environ['PATH']}", "CLAUDE_CODE_SESSION_ATTENDED": "1", "MX_SPAWNED": ""}
     run = lambda *args: subprocess.run([message, *args], capture_output=True, text=True, env=env)
     session, printed = run("address").stdout.splitlines()
     address = json.loads(printed)

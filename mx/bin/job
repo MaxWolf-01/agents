@@ -128,7 +128,10 @@
 # shortened (or `run`'s --as text) and its exit or its age, and never holds
 # anything of its log. One that does not reach the agent, the end's within $JOB_MESSAGE_WAIT seconds
 # (default a day) and a reminder's before the next one is due, is kept in the
-# job's directory, and `job log` shows it with why. Where `session-message` is
+# job's directory, and `job log` shows it with why: a session closed and
+# resumed within that time still gets it, while one that ran unattended is not
+# waited for once it has ended. A reminder still waiting as the job
+# ends goes with it. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
 # sent, and `job log` says so.
 #
@@ -426,7 +429,12 @@ started_by() {
 retire() {
     [ "$(job_state "$status" "$meta")" = running ] &&
         die "job '$name' is running (pid $(metaval pid "$meta"), since $(metaval started "$meta")); \`job wait $name\` for it, or \`job stop $name\`"
-    own_session && own_tmux kill-session -t "$session_id" 2>/dev/null
+    # The runner may have a message on its way, which it keeps with its run as it ends: the files move after that.
+    if own_session && own_tmux kill-session -t "$session_id" 2>/dev/null; then
+        local ends event detail
+        ends_in 5
+        until_event pid "$(metaval pid "$meta")" ends "$ends"
+    fi
     rm -f "$dir/env" "$dir/argv" "$dir/agent"
     rmdir "$dir/claim" 2>/dev/null
     # A run that never wrote meta (a failed start) left nothing to keep, and

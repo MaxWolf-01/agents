@@ -109,6 +109,7 @@ class Terminal(Protocol):
     """What types into the tmux panes of a base harness's sessions. Each `str` it answers is why it failed, empty where
     it did not."""
 
+    tmux: Tmux
     typing: AbstractContextManager  # held while one thing is typed; taken around a look at the screen and what is typed on its word
 
     def paste(self, pane: str, text: str) -> str:
