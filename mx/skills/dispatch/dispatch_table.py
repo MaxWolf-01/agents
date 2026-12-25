@@ -10,11 +10,9 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping, Sequence
 
+from landing import Died
+
 SSH_LOST = 255  # ssh's own exit, a lost connection
-
-
-class Unnamed(Exception):
-    """A name that is no one worker's, with what to say of it."""
 
 
 def host_row(host: str, state: str, detail: str) -> str:
@@ -47,17 +45,17 @@ def worker_named(asked: str, cmd: str, rows: Sequence[str], missing: Sequence[st
     hits = [cells for cells in map(cells_of, rows) if cells[2] != "-"
             and asked in (cells[2], cells[6], f"{cells[0]}/{cells[2]}", f"{cells[0]}/{cells[6]}")]
     if not hits:
-        raise Unnamed(f"no worker called `{asked}` on the hosts that answered; {' '.join(missing)} did not" if missing
+        raise Died(f"no worker called `{asked}` on the hosts that answered; {' '.join(missing)} did not" if missing
                       else f"no worker called `{asked}`; `dispatch ps` lists them")
     if len(hits) > 1:
         # Each as host/slug, or host/session where one host holds the slug twice.
         held = [f"{one[0]}/{one[2]}" for one in hits]
         forms = [slug if held.count(slug) == 1 else f"{one[0]}/{one[6]}" for one, slug in zip(hits, held)]
-        raise Unnamed("\n".join([f"`{asked}` is {len(hits)} workers; name the one you mean:",
+        raise Died("\n".join([f"`{asked}` is {len(hits)} workers; name the one you mean:",
                                  *(f"  {one[0]}  {one[1]}  dispatch {cmd} {form}" for one, form in zip(hits, forms))]))
     host, _, ticket, state, _, _, _, pane, _ = hits[0]
     if pane != "y":
-        raise Unnamed(f"{ticket} on {host} is {state} and its tmux session is gone; `dispatch ps` has what is left of it")
+        raise Died(f"{ticket} on {host} is {state} and its tmux session is gone; `dispatch ps` has what is left of it")
     return hits[0]
 
 

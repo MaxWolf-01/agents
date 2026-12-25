@@ -2,7 +2,7 @@
 page shows, decided over the tickets as `tracker data` gives them and the repos' history
 (`history.Repo`), each repo by the name a range calls it. The decisions run no command: each takes
 what it reads as an argument, and `Gh`, at the end, reads it off GitHub for `dispatch`. A refused
-decision raises `Refused`, said as `dispatch` says it.
+decision raises `Died`.
 """
 
 from __future__ import annotations
@@ -18,6 +18,14 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from history import Repo, beyond, first_parents, merge_base, reached
+
+
+class Died(Exception):
+    """A command stopping, with what it says on stderr; nothing where the line above said it."""
+
+    def __init__(self, said: str = "") -> None:
+        super().__init__(said)
+        self.said = said
 
 
 class Base(Protocol):
@@ -201,13 +209,9 @@ def page_specs(slug: str, ticket: dict, written: Sequence[str], tops: dict[str, 
         if repo == "agent":
             continue
         if repo not in tops:
-            raise Refused(f"{slug}'s range {one} names no repo `tracker repos` lists")
+            raise Died(f"{slug}'s range {one} names no repo `tracker repos` lists")
         specs.append({"repo": repo, "spec": f"{tops[repo]}@{span}"})
     return specs
-
-
-class Refused(Exception):
-    """What the decision cannot be made over, said as `dispatch` says it."""
 
 
 def covers(sources: Sequence[str], specs: Sequence[dict], histories: Mapping[str, Repo]) -> bool:
@@ -266,7 +270,7 @@ def merges_of(slug: str, ticket: dict, listed: Sequence[str], bases: Mapping[str
     repos = ["code"]
     for name in ticket["repos"]:
         if name not in listed:
-            raise Refused(f"{slug}'s repos: names {name}, which `tracker repos` does not list; nothing is merged")
+            raise Died(f"{slug}'s repos: names {name}, which `tracker repos` does not list; nothing is merged")
         if not ((url := histories[name].origin_url()) and github_of(url) in pulled):
             repos.append(name)
     merges = []
@@ -276,9 +280,9 @@ def merges_of(slug: str, ticket: dict, listed: Sequence[str], bases: Mapping[str
         if not tip or landed(name, tip, bases[name].onto, histories[name]):
             continue
         if ticket["status"] != "review":
-            raise Refused(f"{slug} is {ticket['status']}, not in review, so nothing is merged")
+            raise Died(f"{slug} is {ticket['status']}, not in review, so nothing is merged")
         if f"refs/heads/{bases[name].into}" not in heads:
-            raise Refused(f"{name} has no branch {bases[name].into} of its own, which ticket/{slug} merges into, origin's being merged into on GitHub; nothing is merged")
+            raise Died(f"{name} has no branch {bases[name].into} of its own, which ticket/{slug} merges into, origin's being merged into on GitHub; nothing is merged")
         merges.append(name)
     return merges
 

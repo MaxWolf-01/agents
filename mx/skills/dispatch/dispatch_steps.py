@@ -6,19 +6,19 @@ among them, and reads what it asked for. A command answers with its exit status,
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
 import shlex
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypeVar
 
 import landing
-from dispatch_table import SSH_LOST, Unnamed, answered, host_row, last_lines, size, table, worker_named
+from dispatch_table import SSH_LOST, answered, host_row, last_lines, size, table, worker_named
 from history import Repo as History, commit_of, reached
+from landing import Died
 
 T = TypeVar("T")
 # Every host's scratch dirs, relative to its home, as ssh and scp resolve it.
@@ -31,14 +31,6 @@ SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAl
 FULL = 3  # dispatch-ctl's exit for a machine with every slot held
 LOCKED, UNSTAGED = 3, 4  # `host_gap`'s exits
 SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all full
-
-
-class Died(Exception):
-    """A command stopping, with what it says on stderr; nothing where the line above said it."""
-
-    def __init__(self, said: str = "") -> None:
-        super().__init__(said)
-        self.said = said
 
 
 # ---- the steps -------------------------------------------------------------
@@ -1168,8 +1160,7 @@ def landed_round(here: Here, read: dict, slug: str, landing_args: list[str], cmd
     if unmerged:
         # No --merge, which an unmerged branch would refuse.
         before, written = yield from round_read("land", slug, "--dry-run")
-        with refusals():
-            shown = landing.page_specs(slug, one_ticket(before, slug), written, tops_of((yield from listed.all())))
+        shown = landing.page_specs(slug, one_ticket(before, slug), written, tops_of((yield from listed.all())))
         asked = not (yield from land_on_github(here, read, slug, unmerged, listed))
     after, written = yield from round_read(*landing_args)
     # A round with no commit on any branch has nothing to render.
@@ -1197,15 +1188,6 @@ def round_read(*args: str) -> Steps[tuple[dict, list[str]]]:
     return read, [one["range"] for one in read.get("round", []) if one.get("range")]
 
 
-@contextlib.contextmanager
-def refusals() -> Iterator[None]:
-    """A landing decision refused is said, and stops the command."""
-    try:
-        yield
-    except landing.Refused as refused:
-        raise Died(str(refused))
-
-
 def render_page(here: Here, slug: str, ticket: dict, written: list[str], shown: list[dict], cmd: str, listed: Listed) -> Steps[bool]:
     """Renders and serves agent/diffviews/<slug>.html over the ticket's ranges, unless
     `landing.page_of` keeps the page already there; True where it is kept."""
@@ -1216,8 +1198,7 @@ def render_page(here: Here, slug: str, ticket: dict, written: list[str], shown: 
         said = yield Run(("diffview", "--sources-of", str(page)), "kept")
         sources = said.out.split() if said.code == 0 else []
     repos = yield from listed.all()
-    with refusals():
-        plan = landing.page_of(slug, ticket, written, shown, sources, tops_of(repos), list(listed.loaded()), histories_of(repos))
+    plan = landing.page_of(slug, ticket, written, shown, sources, tops_of(repos), list(listed.loaded()), histories_of(repos))
     if plan["render"] == "none":
         yield Say(f"no round of {slug} carries code, so it gets no review page; its artefacts are on the board")
         return False
@@ -1241,8 +1222,7 @@ def merge_ticket(here: Here, read: dict, slug: str, verify: str, listed: Listed)
     if ticket["repos"]:
         yield from listed.repos()
     repos = yield from listed.all()
-    with refusals():
-        merging = landing.merges_of(slug, ticket, list(listed.loaded()), repos, histories_of(repos))
+    merging = landing.merges_of(slug, ticket, list(listed.loaded()), repos, histories_of(repos))
     for at, name in enumerate(merging):
         repo = repos[name]
         check = verify if name == "code" else repo.check
@@ -1464,10 +1444,7 @@ def resolve(args: list[str], cmd: str, caller: Caller) -> Steps[tuple[str, str]]
     """The host and session of the one worker the command names."""
     if not args:
         raise Died(f"{cmd} takes a worker: a ticket's slug, as `dispatch ps` lists them")
-    try:
-        host, base, ticket, state, _, _, session, _, _ = worker_named(args[0], cmd, *(yield from gather(caller)))
-    except Unnamed as unnamed:
-        raise Died(str(unnamed))
+    host, base, ticket, state, _, _, session, _, _ = worker_named(args[0], cmd, *(yield from gather(caller)))
     yield Say(f"{host}  {base}  {ticket}  {state}  {session}", "")
     return host, session
 
