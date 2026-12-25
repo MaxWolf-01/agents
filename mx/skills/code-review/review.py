@@ -602,8 +602,6 @@ def main(argv: list[str]) -> None:
         return
     review, context = pinned(parse(argv))
     (review.dir / "prompts").mkdir(parents=True, exist_ok=True)
-    if review.ticket:
-        Path(review.spec).write_text(context, errors="surrogateescape")
     # One review of a range at a time. This script holds the range's lock on a
     # descriptor every process it starts inherits, down to the test runs of the
     # Tests reviewer. The kernel releases the lock when the last of them exits,
@@ -614,6 +612,8 @@ def main(argv: list[str]) -> None:
             raise Refused(f"a review of {review.range} is running: its processes hold {lock.name} (fuser -v {lock.name} names them)")
         os.set_inheritable(lock.fileno(), True)
         clear_left_checkouts(review)
+        if review.ticket:
+            Path(review.spec).write_text(context, errors="surrogateescape")
         write_prompts(review)
         # After the prompts, so a template this run cannot render costs nothing:
         # the checkout outlives only a run that started.

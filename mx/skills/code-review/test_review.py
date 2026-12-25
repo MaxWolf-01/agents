@@ -588,16 +588,19 @@ def test_a_killed_review_does_not_block_the_next_one(repo):
 
 @pytest.mark.starts_process
 def test_a_second_review_of_a_running_range_is_refused_and_touches_nothing(repo):
-    with running(repo, "--reviewers", "tests") as first:
-        prompts = review_dir(repo) / "prompts"
-        before = {path.name: path.stat().st_mtime_ns for path in prompts.iterdir()}
+    """The ticket it is asked against was edited since the first one began."""
+    tickets = ticketed(repo)
+    with running(repo, "--reviewers", "tests", "--spec", "lamp-presets") as first:
+        given = [review_dir(repo) / "ticket.md", *(review_dir(repo) / "prompts").iterdir()]
+        before = {path: path.stat().st_mtime_ns for path in given}
+        (tickets / "lamp-presets.md").write_text((tickets / "lamp-presets.md").read_text() + "\nAnd its name.\n")
 
-        second = run(repo, "--reviewers", "tests")
+        second = run(repo, "--reviewers", "tests", "--spec", "lamp-presets")
 
         assert second.returncode == 1
         assert "is running" in second.stderr
         assert (review_dir(repo) / "checkout").exists()
-        assert {path.name: path.stat().st_mtime_ns for path in prompts.iterdir()} == before
+        assert {path: path.stat().st_mtime_ns for path in given} == before
         assert first.poll() is None
 
 
