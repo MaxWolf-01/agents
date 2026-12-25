@@ -33,7 +33,9 @@ The lens pass runs a repo's tests against probes it writes there, through `probe
 The first, read-fresh, may read nothing outside it either, and runs before the earlier reports are
 copied into it, under `previous/`. A repo retro's stages read sessions as the digests in the run
 directory alone: they may not read the session pages in its agent repos, and run no git command
-there.
+there. A stage hands its reading to readers, each a model run it starts with `spawn` and waits on
+with `job wait`, held to what the stage itself may do. Their runs and jobs are kept in the run directory,
+under `readers/` and `jobs/`, and they end with their stage.
 
 The commit's body is the why of each change synthesis made, its `changes.md`. The commit holds the report, its page, `report.html` beside it, which `report_page.py` builds from it,
 and the comments max saved on the page, `report.html.state.json`, alone, and leaves whatever else is
@@ -52,7 +54,7 @@ log's last line says why.
 A run that ends without its commit, there, in collect or at a stage that failed, left out a file
 it owes or wrote take-ups its report disagrees with, exits 1, and its last line in the log says why. A run stopped by TERM, INT or HUP ends the
 stage it is in, and whatever that stage started, before it exits, but for stages on another host, which go on there; one stopped during the commit lets the
-commit finish. On Linux, a run killed outright takes a stage it runs here down with it.
+commit finish. On Linux, a run killed outright takes a stage it runs here down with it, its readers included.
 
 A new run given --after-merges N first checks whether it is due: when the trunks of the repos whose
 code its lens pass reads took N merges since the period's start, or {backstop} days have passed
@@ -87,7 +89,10 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+import tempfile
+import time
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -105,8 +110,8 @@ from in_step import underway_in  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
     BACKSTOP, CAPS, FIRST_WEEKS, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
-    batches, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, kept_repos, launch, period_start, picked_up, prompt_values,
-    reach, render, resumed, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted, went_wrong)
+    batches, code_of, commit_message, delegation, dirname, earlier_reports, environment, failure, filing, gate, held, kept_repos, launch, period_start, picked_up, prompt_values,
+    reach, resumed, stage_prompt, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted, went_wrong)
 
 SKIPPED = 3  # the exit status of an --after-merges run that was not due, or was held
 UNTOLD = 4  # the exit status of a run that committed and filed take-ups the hypervisor could not be told of
@@ -349,23 +354,54 @@ def read_list(path: Path) -> list[str]:
 
 
 def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) -> str:
-    """One stage's model run, from its prompt filled in with `values`; what went wrong, or nothing."""
-    prompt = render((HERE / "stages" / f"{stage.name}.md").read_text(), values)
+    """One stage's model run, from its prompt filled in with `values`; what went wrong, or nothing. Its readers end with it."""
+    prompt = stage_prompt(stage, *((HERE / "stages" / f"{name}.md").read_text() for name in (stage.name, "readers")), values)
     (run / "prompts").mkdir(exist_ok=True)
     (run / "prompts" / f"{stage.name}.md").write_text(prompt)
-    with (run / f"{stage.name}.log").open("w") as out:
+    limits = held(stage, run, within)
+    with (run / f"{stage.name}.log").open("w") as out, tmux_server() as socket:
+        env = {**os.environ, **environment(limits, run, socket, os.environ["PATH"])}
         # A session of its own, so a signal meant for the run (a closed terminal's HUP, a Ctrl-C) reaches
         # the stage only through `end`, which `model-runs` turns into the model run's end.
-        process = subprocess.Popen(launch(stage, run, within), cwd=run, stdin=subprocess.PIPE, stdout=out,
+        process = subprocess.Popen(launch(stage, limits), cwd=run, stdin=subprocess.PIPE, stdout=out,
                                    stderr=subprocess.STDOUT, text=True, start_new_session=True,
-                                   preexec_fn=dies_with(os.getpid()),
-                                   env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+                                   preexec_fn=dies_with(os.getpid()), env=env)
         try:
             process.communicate(prompt)
         except Stopped:
             end(process)
             raise
+        finally:
+            end_readers(run, env)
     return went_wrong(stage, process.returncode, reads(run))
+
+
+@contextmanager
+def tmux_server() -> Iterator[Path]:
+    """A tmux server's socket, for the jobs of one stage's readers. It is the run's own child, so it and every job on it
+    end with the run, one killed outright included, and the jobs see the run's own file system where that is not the host's
+    (a server already running on the host would start them in its own)."""
+    with tempfile.TemporaryDirectory(prefix="retro-") as scratch:  # a socket's path is at most 107 bytes, which a run directory's can pass
+        socket, settings = Path(scratch) / "tmux", Path(scratch) / "tmux.conf"
+        # `job` types a line of bash into a new pane, and a zsh without its files asks a question there first.
+        settings.write_text(f"set -g default-shell {shutil.which('bash')}\n")
+        server = subprocess.Popen(["tmux", "-D", "-S", str(socket), "-f", str(settings)], stdin=subprocess.DEVNULL,
+                                  start_new_session=True, preexec_fn=dies_with(os.getpid()))
+        try:
+            while not socket.exists():  # tmux tells nobody when it listens
+                if server.poll() is not None:
+                    raise RuntimeError(f"tmux exited {server.returncode} before a reader could run on it")
+                time.sleep(0.01)
+            yield socket
+        finally:
+            end(server)
+
+
+def end_readers(run: Path, env: dict[str, str]) -> None:
+    """Stop the readers still running, each of which writes its line in the model run log as it ends."""
+    for job in sorted((run / "jobs").glob("*")):
+        if not (job / "status").exists():
+            subprocess.run(["job", "stop", job.name], env=env, capture_output=True)
 
 
 class Stopped(Exception):
@@ -399,7 +435,7 @@ def dies_with(parent: int) -> Callable[[], None]:
 
 
 def end(process: subprocess.Popen, grace: float = 60) -> None:
-    """TERM a stage's process and wait for it, KILL once `grace` seconds have passed."""
+    """TERM a process of the run's and wait for it, KILL once `grace` seconds have passed."""
     process.terminate()
     try:
         process.wait(grace)

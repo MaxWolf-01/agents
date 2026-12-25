@@ -8,6 +8,7 @@ Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[link
 import fnmatch
 import json
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -153,16 +154,19 @@ def test_a_resume_of_a_run_it_cannot_continue_is_refused_naming_it(change: dict,
 # ── what a stage may touch ───────────────────────────────────────────────────
 
 
-def asked(stage: decide.Stage, within: Reach, need: str) -> list[str]:
-    """The values of one need on a stage's command line."""
-    return [arg.split("=", 1)[1] for arg in decide.launch(stage, RUN, within) if arg.startswith(f"--{need}=")]
+def asked(stage: decide.Stage, within: Reach, need: str, reader: bool = False) -> list[str]:
+    """The values of one need of a stage's model run, or of one of its readers'."""
+    held = decide.held(stage, RUN, within)
+    if reader:
+        held = json.loads(decide.environment(held, RUN, Path("/tmp/s"), "/bin")["SPAWN_NEEDS"])
+    return [arg.split("=", 1)[1] for arg in (held if reader else decide.launch(stage, held)) if arg.startswith(f"--{need}=")]
 
 
-def refused(command: str, stage: decide.Stage, within: Reach) -> bool:
-    """Whether a stage's command is refused, as `model-runs` holds it: `*` matches any text, a refusal
+def refused(command: str, stage: decide.Stage, within: Reach, reader: bool = False) -> bool:
+    """Whether a stage's command is refused, or its reader's, as `model-runs` holds it: `*` matches any text, a refusal
     wins over a listed command, and a command nobody listed is refused, with nobody to ask."""
     def matches(need: str) -> bool:
-        return any(fnmatch.fnmatchcase(command, pattern) for pattern in asked(stage, within, need))
+        return any(fnmatch.fnmatchcase(command, pattern) for pattern in asked(stage, within, need, reader))
     return matches("refuse") or not matches("command")
 
 
@@ -174,7 +178,7 @@ STAGES = [pytest.param(kind, stage, id=f"{kind.name}: {stage.name}") for kind in
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
-def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_reads(kind: decide.Kind, stage: decide.Stage) -> None:
+def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_reads_and_its_readers(kind: decide.Kind, stage: decide.Stage) -> None:
     within = KINDS[kind]
     assert asked(stage, within, "writes") == [str(RUN)]
     for d in within.git:
@@ -182,8 +186,34 @@ def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_
             assert refused(f"git -C {d} {command}", stage, within), command
         assert refused(f"git -C {d} log -p -- a", stage, within) == stage.fresh
     assert refused(f"rm -rf {RUN}", stage, within) and refused("git -C /elsewhere log", stage, within)
-    line = decide.launch(stage, RUN, within)
-    assert line[line.index("--inherit") + 1] == "nothing"
+    assert not refused("spawn batch-01 'Read it.' --model opus --effort medium", stage, within)
+    assert not refused("job wait batch-01 --deadline 100", stage, within)
+    for command in ("job run x -- rm -rf /data", "job wait batch-01 --log /etc/passwd", "job wait --status /etc/passwd"):
+        assert refused(command, stage, within), command
+    line = decide.launch(stage, decide.held(stage, RUN, within))
+    assert line[line.index("--inherit") + 1] == "nothing" and "--subagents" not in line
+
+
+@pytest.mark.parametrize(("kind", "stage"), STAGES)
+def test_a_reader_may_do_what_its_stage_may_but_start_readers(kind: decide.Kind, stage: decide.Stage) -> None:
+    within = KINDS[kind]
+    for need in ("reads", "writes", "hides", "command-timeout"):
+        assert asked(stage, within, need, reader=True) == asked(stage, within, need)
+    commands = asked(stage, within, "command", reader=True)
+    assert set(asked(stage, within, "command")) - set(commands) == {"spawn *", "job wait *"}
+    assert bool(commands) != stage.fresh, "one of read-fresh's runs no command at all"
+    for d in within.git:
+        assert refused(f"git -C {d} log --output=/x", stage, within, reader=True)
+
+
+@pytest.mark.parametrize(("kind", "stage"), STAGES)
+def test_a_stages_prompt_says_how_its_readers_start_and_on_what(kind: decide.Kind, stage: decide.Stage) -> None:
+    template, readers = ((decide.HERE / "stages" / f"{name}.md").read_text() for name in (stage.name, "readers"))
+    prompt = decide.stage_prompt(replace(stage, model="opus", effort="low"), template, readers,
+                                 decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS]))
+    assert "spawn <reader> '<task>' --model opus --effort " in prompt and f"{RUN}/prompts/{stage.name}.md" in prompt
+    assert "subagent" not in prompt.lower() and "{{" not in prompt
+    assert ("medium effort" if stage.fresh else "at low effort") in prompt
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
@@ -243,8 +273,8 @@ def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
     own, named = (decide.stages_to_run(WORKFLOW, False, {}.get, *given) for given in (("", ""), ("claude-sonnet-5-5", "medium")))
     assert [(s.model, s.effort) for s in own] == [(s.model, s.effort) for s in WORKFLOW.stages]
     assert {(s.model, s.effort) for s in named} == {("claude-sonnet-5-5", "medium")}
-    line = decide.launch(named[1], RUN, KINDS[WORKFLOW])
-    assert [line[line.index(flag) + 1] for flag in ("--model", "--subagents", "--effort")] == ["claude-sonnet-5-5", "claude-sonnet-5-5", "medium"]
+    line = decide.launch(named[1], [])
+    assert [line[line.index(flag) + 1] for flag in ("--model", "--effort")] == ["claude-sonnet-5-5", "medium"]
 
 
 WRITTEN = {"batches.json": '[{"name": "batch-01"}, {"name": "sample-01"}]',

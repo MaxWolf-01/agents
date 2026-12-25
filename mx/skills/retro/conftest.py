@@ -26,6 +26,9 @@ def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("STUB_LOG", str(log))
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
+    # a tmux server that hosts nothing, since no stage starts a reader but in the full-path checks, which take this away
+    (log / "bin" / "tmux").write_text('#!/usr/bin/env bash\ntouch "$3"; exec sleep 300\n')
+    (log / "bin" / "tmux").chmod(0o755)
     # the hypervisor a run tells of its take-ups: this records what it was told, and no real one is reached
     (log / "bin" / "hv").write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$@" > "$STUB_LOG/hv.argv"\n')
     (log / "bin" / "hv").chmod(0o755)

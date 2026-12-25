@@ -97,12 +97,22 @@ SLOW_SUITE = ("## Findings\n\n### F1 The suite is slow\n\n- **State**: {state}\n
 STUB = r"""#!/usr/bin/env bash
 [ "$1" = auto-mode ] && { echo '{"allow": []}'; exit 0; }
 prompt=$(cat)
+if [[ $prompt = hang:* ]]; then sleep 300 & echo "$$ $!" > "$STUB_LOG/reader.tmp" && mv "$STUB_LOG/reader.tmp" "$STUB_LOG/reader.pids"; wait; fi
+if [[ $prompt = look:* ]]; then ls -A "$HOME" > "$STUB_LOG/reader-saw"; ls "$HOME/agents/mx" >> "$STUB_LOG/reader-saw"; pwd >> "$STUB_LOG/reader-saw"
+    echo looked > "$(sed -n 's/^Your report goes to \(.*\)\.$/\1/p' <<< "$prompt")"; echo '{"type": "result", "subtype": "success"}'; exit; fi
 stage=$(head -1 <<< "$prompt" | sed 's/.*: //')
 printf '%s\n' "$@" > "$STUB_LOG/$stage.argv"
 env > "$STUB_LOG/$stage.env"
 echo "$stage" >> "$STUB_LOG/order"
 find . -path ./prompts -prune -o -type f -print | sort > "$STUB_LOG/$stage.seen"
 if [ -n "${STUB_HANG:-}" ]; then trap "sleep 1; exit 143" TERM; sleep 300 & echo "$$ $!" > "$STUB_LOG/$stage.pids.tmp" && mv "$STUB_LOG/$stage.pids.tmp" "$STUB_LOG/$stage.pids"; wait; fi
+if [ "$stage" = "read fresh" ] && [ "${STUB_READER:-}" = looks ]; then
+    spawn looks "look: read" --model opus --effort low && job wait looks --deadline 60 || exit
+elif [ "$stage" = "read fresh" ] && [ -n "${STUB_READER:-}" ]; then
+    spawn left "hang: read" --model opus --effort low || exit
+    until [ -e "$STUB_LOG/reader.pids" ]; do sleep 0.05; done
+    [ "$STUB_READER" = left ] || job wait left
+fi
 [ "$stage" = "${STUB_FAILS_AT:-}" ] && { echo "API Error: overloaded"; exit 1; }
 case $stage in
     "read fresh") mkdir -p notes && echo "notes" > notes/git.md && for b in $(jq -r '.[].name' batches.json); do echo notes > "notes/$b.md"; done ;;

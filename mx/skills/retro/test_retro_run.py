@@ -123,14 +123,16 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     assert re.findall(r"^- ([\d.]+) \w{10} \(.*\): (.*)$", (run / "versions.md").read_text(), re.M) == [("1.0.0", "mx v1.0.0")]
     assert (run / "permissions/claude/auto-mode.json").is_file()
     fresh = (stub / "read fresh.argv").read_text().splitlines()
-    assert "--restricted" in fresh and "--add-dir" not in fresh and "Bash" not in fresh[fresh.index("--tools") + 1]
+    assert "--restricted" in fresh and "--add-dir" not in fresh
+    assert [a for a in fresh if a.startswith("Bash(")] == [
+        "Bash(job wait *--log*)", "Bash(job wait *--status*)", "Bash(spawn *)", "Bash(job wait *)"]
     args, denied, allowed = rules(stub, "lens pass")
     assert args[args.index("--permission-mode") + 1] == "manual" and args[args.index("--permission-prompts") + 1] == "none"
     assert f"Bash({retro_run.HERE / 'probe.py'} {run})" in allowed and f"Bash(git -C {agent} * --output*)" in denied
     assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{run}/**)"]
     env = (stub / "lens pass.env").read_text().splitlines()
-    assert {f"CLAUDE_CODE_SUBAGENT_MODEL={WORKFLOW.stages[3].model}", "BASH_DEFAULT_TIMEOUT_MS=14400000",
-            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0", "GIT_OPTIONAL_LOCKS=0"} <= set(env)
+    assert {"BASH_DEFAULT_TIMEOUT_MS=14400000", "GIT_OPTIONAL_LOCKS=0", f"JOB_STATE_DIR={run}/jobs"} <= set(env)
+    assert "Agent" not in args[args.index("--tools") + 1].split(",") and not any("SUBAGENT_MODEL" in line for line in env)
 
 
 @pytest.mark.starts_process
@@ -262,6 +264,38 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
     if sig == signal.SIGTERM:
         assert run.returncode == 128 + signal.SIGTERM
         assert last_logged(tmp_path).startswith("stopped: SIGTERM during read-fresh, which ended with it")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc, and the parent-death signal is Linux's")
+@pytest.mark.parametrize("how", ["left", signal.SIGTERM, signal.SIGKILL], ids=["left by its stage", "stopped", "killed"])
+def test_a_reader_ends_with_its_stage_however_that_ends(
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, how: str | signal.Signals,
+        awaited: Callable[..., None]) -> None:
+    """A real `spawn`, `job` and tmux, and the stub `claude` for the stage and for its reader."""
+    (stub / "bin/tmux").unlink()
+    monkeypatch.setenv("STUB_READER", "left" if how == "left" else "waited on")
+    monkeypatch.setenv("STUB_FAILS_AT", "follow up")
+    pids = stub / "reader.pids"
+    run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
+                            "--data", str(tmp_path / "data"), "--homes", str(tmp_path / ".claude")],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert eventually(pids.exists), "the reader started its model run"
+        if how != "left":
+            run.send_signal(how)
+        run.wait(60)
+        reader = [int(p) for p in pids.read_text().split()]
+        if how != signal.SIGKILL:
+            assert not any(map(alive, reader)), "the reader ended before the run went on"
+            assert [json.loads(line)["exit"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()
+                    if json.loads(line)["site"] == "spawn"] == ["stopped"], "with its line in the model run log"
+        assert eventually(lambda: not any(map(alive, reader))), "the reader ended with the run"
+        awaited("tmux -D", within=10)
+    finally:
+        run.kill()
+        awaited(kill=True)
 
 
 @pytest.mark.starts_process
