@@ -9,20 +9,21 @@ const AGENTS = `${import.meta.dirname}/../..`;
 
 test("a repo naming this one at a commit has the library after bun install, for a script with no extension to run and to be type-checked against", () => {
   const repo = mkdtempSync(`${tmpdir()}/dependent-`);
-  const run = (command: string, ...args: string[]) => execFileSync(command, args, { cwd: repo, encoding: "utf8", env: { ...process.env, BUN_INSTALL_CACHE_DIR: `${repo}/.cache` } });
+  const run = (command: string, ...args: string[]) => execFileSync(command, args, { cwd: repo, encoding: "utf8" });
+  const manifest = (dependencies: Record<string, string>) => writeFileSync(`${repo}/package.json`, JSON.stringify({ dependencies, devDependencies }));
   try {
+    manifest({});
+    run(process.execPath, "install", "--prefer-offline");
     const commit = execFileSync("git", ["-C", AGENTS, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    writeFileSync(`${repo}/package.json`, JSON.stringify({
-      dependencies: { "@maxwolf-01/agents": `git+file://${execFileSync("git", ["-C", AGENTS, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()}#${commit}` },
-      devDependencies,
-    }));
+    manifest({ "@maxwolf-01/agents": `git+file://${execFileSync("git", ["-C", AGENTS, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()}#${commit}` });
     writeFileSync(`${repo}/tsconfig.json`, JSON.stringify({ extends: "@maxwolf-01/agents/tsconfig.json", include: ["bin"] }));
     mkdirSync(`${repo}/bin`);
     writeFileSync(`${repo}/bin/greet`, `#!/usr/bin/env bun
 import { cli, pos, str } from "@maxwolf-01/agents/cli";
 await cli({ name: "greet", help: "Greet someone.", args: { who: pos(str("whom.")) }, run: ({ who }, io) => io.print(\`hello \${who}\`) });
 `);
-    run(process.execPath, "install");
+    // A cache of its own: bun keeps a clone of every repo and a checkout of every commit it installs.
+    execFileSync(process.execPath, ["install"], { cwd: repo, env: { ...process.env, BUN_INSTALL_CACHE_DIR: `${repo}/.cache` } });
     expect(run(process.execPath, "bin/greet", "max")).toBe("hello max\n");
     run(process.execPath, "node_modules/@maxwolf-01/agents/tools/typecheck_scripts");
     writeFileSync(`${repo}/bin/greet`, '#!/usr/bin/env bun\nimport { int } from "@maxwolf-01/agents/cli";\nint(3);\n');

@@ -22,7 +22,6 @@ Examples:
 
 import json
 import os
-import re
 import shutil
 import signal
 import socket
@@ -47,7 +46,9 @@ READY = """(sid) => {
 
 
 def nix(*args: str) -> str:
-    return subprocess.run(["nix", *args], capture_output=True, text=True, check=True).stdout.strip()
+    """What nix prints, from what this host already holds; only where that fails, with the network."""
+    held = subprocess.run(["nix", "--offline", *args, "--max-jobs", "0"], capture_output=True, text=True)
+    return (held if held.returncode == 0 else subprocess.run(["nix", *args], stdout=subprocess.PIPE, text=True, check=True)).stdout.strip()
 
 
 def established(port: int) -> int:
@@ -63,7 +64,7 @@ def established(port: int) -> int:
 class Hosts:
     """pc's hub on a port, relaying laptop's at its socket, each on a scratch HOME of its own."""
 
-    def __init__(self, scratch: Path, trellis: Path, keepalive: dict[str, float] | None = None,
+    def __init__(self, scratch: Path, keepalive: dict[str, float] | None = None,
                  bins: dict[str, Path] | None = None):
         self.scratch, self.port = scratch, free_port()
         self.origin = f"http://127.0.0.1:{self.port}"
@@ -71,8 +72,7 @@ class Hosts:
         self.homes = {h: scratch / h for h in ("pc", "laptop")}
         for home in self.homes.values():
             (home / ".claude/sessions").mkdir(parents=True)
-            (home / ".cache/container-hub").mkdir(parents=True)
-            (home / ".cache/container-hub" / trellis.name).symlink_to(trellis)
+            fakes.with_trellis(home)
         self.args = {
             "laptop": ["--socket", str(scratch / "lap.sock"), "--url", "http://laptop.invalid", "--host", "laptop"],
             "pc": ["--socket", str(scratch / "pc.sock"), "--port", str(self.port), "--host", "pc"],
@@ -146,9 +146,9 @@ def opened(context, origin: str, sid: str):
     return tab
 
 
-def many_tabs(browser, scratch: Path, trellis: Path, name: str) -> None:
+def many_tabs(browser, scratch: Path, name: str) -> None:
     """hub-tabs-share-one-set-of-streams, P1 to P3."""
-    hosts = Hosts(scratch / name, trellis)
+    hosts = Hosts(scratch / name)
     context = browser.new_context()
     try:
         sid = hosts.session("pc", 1)
@@ -292,13 +292,13 @@ def older_hub(scratch: Path) -> Path:
     return older
 
 
-def stalled(browser, scratch: Path, trellis: Path, name: str, shared: bool = True) -> None:
+def stalled(browser, scratch: Path, name: str, shared: bool = True) -> None:
     """hub-tabs-share-one-set-of-streams: a stream that stalls with its connection open is opened anew, and so is one
     then stuck connecting, and every tab following it reads what it missed, with no reload; and a stream the hub
     refused, opened anew on a reload before its clock ran out, is the only one of it. pc's hub sends a quiet stream a
     keepalive every three seconds; the laptop's is an older hub's, whose comment keepalive no page hears. Without
     `shared`, the browser has no shared worker, and each tab a worker of its own."""
-    hosts = Hosts(scratch / name, trellis, keepalive={"pc": 3}, bins={"laptop": older_hub(scratch / name)})
+    hosts = Hosts(scratch / name, keepalive={"pc": 3}, bins={"laptop": older_hub(scratch / name)})
     proxy = Proxy(hosts.port)
     context = browser.new_context()
     if not shared:
@@ -344,10 +344,10 @@ def stalled(browser, scratch: Path, trellis: Path, name: str, shared: bool = Tru
         hosts.close()
 
 
-def offline(browser, scratch: Path, trellis: Path) -> None:
+def offline(browser, scratch: Path) -> None:
     """With nothing but loopback, and every request that leaves the laptop taken and never answered, as on a network
     that drops them: the hubs start and a tab loads, shows a session's page and follows it."""
-    hosts = Hosts(scratch / "offline", trellis)
+    hosts = Hosts(scratch / "offline")
     nowhere = socket.create_server(("127.0.0.1", 0))  # a proxy that takes every connection into its backlog, and says nothing
     context = browser.new_context(proxy={"server": f"http://127.0.0.1:{nowhere.getsockname()[1]}", "bypass": "127.0.0.1"})
     try:
@@ -371,40 +371,39 @@ def main() -> None:
         needs("nix", "unshare")
         browsers, version = nix("build", "--no-link", "--print-out-paths", "nixpkgs#playwright-driver.browsers"), \
             nix("eval", "--raw", "nixpkgs#playwright-driver.version")
-        os.execvpe("uv", ["uv", "run", "--quiet", "--no-project", "--with", f"playwright=={version}", "python", __file__],
-                   {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": browsers})
+        python = ["uv", "run", "--quiet", "--no-project", "--with", f"playwright=={version}", "python"]
+        if subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "1"}, capture_output=True).returncode:
+            subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "0"}, check=True)
+        os.execvpe("uv", [*python, __file__], {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": browsers})
     from playwright.sync_api import sync_playwright
 
     if os.environ.get("HUB_TABS_OFFLINE"):
-        scratch, trellis = Path(sys.argv[1]), Path(sys.argv[2])
+        scratch = Path(sys.argv[1])
         with sync_playwright() as pw:
             browser = pw.firefox.launch()
             try:
-                offline(browser, scratch, trellis)
+                offline(browser, scratch)
             finally:
                 browser.close()
         finish()
 
     scratch = Path(tempfile.mkdtemp(prefix="hub-tabs."))
-    # trellis, which a hub fetches on its first use into its HOME's cache: fetched once, online, by the first hub
-    trellis = scratch / f"trellis-{re.search(r'TRELLIS_VERSION = "(.+)"', (BIN / 'container-hub').read_text())[1]}"
-    trellis.mkdir()
     try:
         with sync_playwright() as pw:
             for name, kind in (("firefox", pw.firefox), ("chromium", pw.chromium)):
                 browser = kind.launch()
                 try:
-                    many_tabs(browser, scratch, trellis, name)
-                    stalled(browser, scratch, trellis, f"{name}-stall")
+                    many_tabs(browser, scratch, name)
+                    stalled(browser, scratch, f"{name}-stall")
                     if name == "firefox":
-                        stalled(browser, scratch, trellis, "firefox-own-worker", shared=False)
+                        stalled(browser, scratch, "firefox-own-worker", shared=False)
                 finally:
                     browser.close()
         sys.stdout.flush()  # before what the run in the namespace prints
         # loopback alone: a namespace of its own, whose root brings lo up, and in it this user again
         uid, gid = os.getuid(), os.getgid()
         run = subprocess.run(["unshare", "-rn", "sh", "-c", 'ip link set lo up && u=$0 g=$1 && shift && exec unshare --user --map-user="$u" --map-group="$g" "$@"',
-                              str(uid), str(gid), sys.executable, __file__, str(scratch), str(trellis)],
+                              str(uid), str(gid), sys.executable, __file__, str(scratch)],
                              env={**os.environ, "HUB_TABS_OFFLINE": "1", "UV_OFFLINE": "1"})
         if run.returncode not in (0, 1):
             fail("offline: the run in a network namespace of its own", f"exited {run.returncode}")

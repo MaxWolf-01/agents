@@ -1631,7 +1631,7 @@ def hljs_file(name: str) -> str | None:
         print(f"diffview: warning: {HLJS_BASE + name} does not match its pinned sha256, so it is not used", file=sys.stderr)
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")  # its own, as two renders may fetch at once
     tmp.write_bytes(body)
     os.replace(tmp, path)
     return body.decode()
