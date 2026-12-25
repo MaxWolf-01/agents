@@ -1,7 +1,8 @@
 # Suspends a throwaway NixOS VM through a job's end, a wait's deadline and a call's window: each is told within a
-# second or so of the resume. suspend.test runs its driver.
+# second or so of the resume. suspend.test runs its driver, with the script under test in $JOB: named in here, it would
+# make a new driver to build of every change to it.
 #
-# The VM gets the working tree's mx/bin/job, and the nixpkgs of this host's flake registry.
+# The nixpkgs is that of this host's flake registry.
 let
   pkgs = (builtins.getFlake "nixpkgs").legacyPackages.x86_64-linux;
   script = pkgs.writeText "suspends" ''
@@ -45,10 +46,12 @@ pkgs.testers.runNixOSTest {
     environment.systemPackages = with pkgs; [ tmux perl procps util-linux ];
   };
   testScript = ''
+    import os
     import time
 
     machine.wait_for_unit("multi-user.target")
-    machine.succeed("install -Dm755 ${../../mx/bin/job} /root/bin/job")
+    machine.copy_from_host_via_shell(os.environ["JOB"], "/root/bin/job")
+    machine.succeed("chmod +x /root/bin/job")
     machine.succeed("systemd-run --unit=suspends --setenv=HOME=/root --setenv=PATH=/root/bin:$PATH bash ${script}")
     while "suspended" not in machine.send_monitor_command("info status"):
         time.sleep(0.1)

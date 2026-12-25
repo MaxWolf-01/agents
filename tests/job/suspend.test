@@ -12,8 +12,11 @@ needs nix
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-driver=$(nix build --impure --no-link --print-out-paths -f "$repo/tests/job/suspend-vm.nix" driver 2>"$scratch/log") &&
-    (cd "$scratch" && timeout 200 "$driver/bin/nixos-test-driver" >"$scratch/log" 2>&1)
+build=(build --impure --no-link --print-out-paths -f "$repo/tests/job/suspend-vm.nix" driver)
+# From what this host already holds; only where that fails, with the network, and then on the nixpkgs it holds, if any,
+# however old: a newer one would fetch the whole VM anew.
+driver=$(nix --offline "${build[@]}" --max-jobs 0 2>/dev/null || nix --tarball-ttl 4294967295 "${build[@]}" 2>"$scratch/log") &&
+    (cd "$scratch" && JOB="$repo/mx/bin/job" timeout 200 "$driver/bin/nixos-test-driver" >"$scratch/log" 2>&1)
 check "waits and a call say within a second of the resume what a suspend ran over" 0 $?
 [ "$failures" = 0 ] || tail -40 "$scratch/log"
 finish
