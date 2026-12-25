@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+import browsing
+
 SHOW = Path(__file__).resolve().parent
 SCRIPT = SHOW / "blind_test.py"
 
@@ -125,8 +127,7 @@ def probe(tmp_path: Path, data: dict, scenario: str) -> object:
         if not shutil.which(tool):
             pytest.skip(f"no {tool} to drive the page with")
     assert render(tmp_path, data).returncode == 0
-    done = subprocess.run(["uv", "run", "--quiet", "--with", "playwright", "python", "-", (tmp_path / "blind-q4.html").as_uri(), scenario],
-                          input=PROBE, capture_output=True, text=True, timeout=180, env=os.environ | {"PYTHONPATH": str(SHOW)})
+    done = browsing.run(["probe", (tmp_path / "blind-q4.html").as_uri(), scenario], code=PROBE, env=os.environ | {"PYTHONPATH": str(SHOW)})
     assert done.returncode == 0, done.stderr[-2000:]
     return json.loads(done.stdout)
 

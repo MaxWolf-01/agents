@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+import browsing
 import report_page
 from history import InMemory
 from report_page import Version
@@ -560,8 +561,7 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     (agent / "retro/report.md").write_text(SECOND.replace(
         "- **Code lens**: architecture\n", "- **Code lens**: architecture\n- **Artefacts**: `show/hub/before-after.svg`\n", 1))
     report_page.render(agent / "retro/report.md", agent / "retro/report.html")
-    done = subprocess.run(["uv", "run", "--quiet", "--with", "playwright", "python", "-", str(agent), "retro/report.html"],
-                          input=PROBE, capture_output=True, text=True, timeout=180, env=os.environ)
+    done = browsing.run(["probe", agent, "retro/report.html"], code=PROBE)
     assert done.returncode == 0, done.stderr[-2000:]
     seen = json.loads(done.stdout)
     assert seen["pos"].startswith("F1 · dispatch")

@@ -65,12 +65,14 @@ other() { case $1 in A) echo B ;; B) echo A ;; none) echo none ;; esac; }
 
 # Every session on both servers: its name and ids, its pane's process, whether the pane is piped, and its options.
 sessions() {
-    local server id
+    local server id options
     for server in A B; do
         on "$server" list-panes -a -F "$server #{session_name} #{session_id} #{pane_id} #{pane_pid} pipe=#{pane_pipe}"
+        options=()
         for id in $(on "$server" list-sessions -F '#{session_id}'); do
-            on "$server" show-options -t "$id" | sed "s/^/$server $id /"
+            options+=(\; display-message -p "$server $id" \; show-options -t "$id")
         done
+        [ ${#options[@]} = 0 ] || on "$server" "${options[@]:1}"
     done
 }
 # bystander <A|B> <job>: a session of that job's name there, its pane piped, so that a pipe opened or closed on it shows.

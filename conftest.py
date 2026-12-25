@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+import browsing
+
 STARTED: list[str] = []
 """Each process this one started, with the lines of the repo that led to it. An audit hook fills it, so a process that
 ends within the test is in it too. One that a started process or a multiprocessing pool starts is not. One started
@@ -116,21 +118,47 @@ def no_process_left_behind() -> Iterator[set[int]]:
 
 @contextmanager
 def leak_check() -> Iterator[set[int]]:
-    """Kills what was started within and is still running, and fails naming it, unless the test failed of itself."""
-    before = set(ours())
+    """Kills what was started within and is still running, and fails naming it, unless the test failed of itself.
+    The process table is read only where something was started: it takes longer than most tests."""
+    global SCANNED
+    at, before = SCANNED
+    if not started_none_since(at):
+        before = set(ours())
+    at = len(STARTED)
+    SCANNED = at, before
+    browsing.LEFT.clear()
     try:
         yield before
     except BaseException:
         end_leftovers(before)
         raise
-    if left := end_leftovers(before):
+    if started_none_since(at):
+        return
+    if left := browsing.LEFT | end_leftovers(before):
         pytest.fail("left running, now killed:\n" + "\n".join(f"  {pid}  {cmd[:400]}" for pid, cmd in left.items()),
                     pytrace=False)
 
 
+SCANNED: tuple[int, set[int]] = (0, set())
+"""How many starts STARTED held when the process table was last read, and what of ours was running then."""
+
+
+def started_none_since(at: int) -> bool:
+    """Whether STARTED has gained nothing, and this process has no child, as it has where multiprocessing started one,
+    which STARTED does not hear of; browsing's servers aside."""
+    children = set()
+    for thread in os.listdir("/proc/self/task"):
+        try:
+            with open(f"/proc/self/task/{thread}/children", "rb") as file:
+                children.update(map(int, file.read().split()))
+        except FileNotFoundError:
+            return False  # a thread that ended just now, whose children are another's
+    return len(STARTED) == at and children <= {process.pid for process in browsing.SERVED.values()}
+
+
 def end_leftovers(before: set[int]) -> dict[int, str]:
     left = {pid: cmd for pid, cmd in ours().items() if pid not in before}
-    going = [pid for pid in left if dying(pid)]
+    going = [pid for pid in left if browsing.dying(pid)]
     gone = set(going) - set(still_running(going, within=10))
     left = {pid: cmd for pid, cmd in left.items() if pid not in gone}
     for pid in left:
@@ -181,22 +209,6 @@ def still_running(pids: list[int], within: float) -> list[int]:
             os.close(fd)
 
 
-PF_EXITING = 0x4
-SIGKILL_BIT = 1 << (signal.SIGKILL - 1)
-
-
-def dying(pid: int) -> bool:
-    """Whether pid is on its way out: exiting already (proc(5): stat's flags), or with a SIGKILL pending, which takes
-    it down the next time it is scheduled."""
-    try:
-        flags = int(Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()[6])
-        pending = [int(line.split()[1], 16) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
-                   if line.startswith(("SigPnd:", "ShdPnd:"))]
-    except (FileNotFoundError, ProcessLookupError):
-        return True
-    return bool(flags & PF_EXITING) or any(mask & SIGKILL_BIT for mask in pending)
-
-
 # Set in this process's environment before any fixture runs, so every process a test starts carries it, and keeps
 # it once its parent is gone, unless it was started with an environment of its own.
 MARK = "MX_LEAK_CHECK"
@@ -218,6 +230,8 @@ def ours() -> dict[int, str]:
     while True:
         tree, marked, unsettled = processes()
         found = under(tree, [os.getpid(), *marked])
+        for pid in under(tree, [process.pid for process in browsing.SERVED.values()]):
+            found.pop(pid, None)  # it serves every later test, and ends what a script left there itself
         found.pop(os.getpid(), None)
         if (found == last and not unsettled) or time.monotonic() > deadline:
             return found
@@ -231,18 +245,20 @@ def processes() -> tuple[dict[int, list[int]], list[int], bool]:
     mark = f"\0{MARK}={TOKEN}\0".encode()
     tree: dict[int, list[int]] = {}
     marked, unsettled = [], False
-    for proc in Path("/proc").glob("[0-9]*"):
+    for pid in filter(str.isdecimal, os.listdir("/proc")):
         try:
-            # The command name sits in parentheses and may hold any byte; the fields follow it.
-            state, ppid = (proc / "stat").read_bytes().rsplit(b")", 1)[1].split()[:2]
+            with open(f"/proc/{pid}/stat", "rb") as file:
+                # The command name sits in parentheses and may hold any byte; the fields follow it.
+                state, ppid = file.read().rsplit(b")", 1)[1].split(None, 2)[:2]
             if state == b"Z":
                 continue
-            environ = b"\0" + (proc / "environ").read_bytes()
+            with open(f"/proc/{pid}/environ", "rb") as file:
+                environ = b"\0" + file.read()
         except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue
-        tree.setdefault(int(ppid), []).append(int(proc.name))
+        tree.setdefault(int(ppid), []).append(int(pid))
         if mark in environ:
-            marked.append(int(proc.name))
+            marked.append(int(pid))
         elif environ == b"\0" and int(ppid) not in (0, 2):  # 0 and 2 start the kernel's own threads, which have none
             unsettled = True
     return tree, marked, unsettled

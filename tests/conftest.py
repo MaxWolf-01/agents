@@ -1,5 +1,7 @@
-"""Collects each `*.test` file under tests/ as one full-path check. A file is a script of its own, bash or Python, that
-also runs directly; check.sh and check.py hold what they share.
+"""Collects each `*.test` file under tests/ as one full-path check, and one with scenarios as a check for each of them.
+A file is a script of its own, bash or Python, that also runs directly; check.sh and check.py hold what they share.
+A scenario is a function under `@scenario`, takes no state from another, and is run by its name, with - for _, as the
+file's argument. Where the file drives a browser through Playwright, its scenarios share the one browsing holds.
 
 It exits 0 when every check passed, and 77 to skip, after a line `skip: <why>`; one that skips some of its cases prints
 `skip <what>: <why>` for each and passes, and each becomes a warning.
@@ -9,6 +11,7 @@ short enough for a unix socket. One that drives what refuses to run in a namespa
 """
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,8 +20,11 @@ from pathlib import Path
 
 import pytest
 
+import browsing
+
 SKIPPED = 77
 SECONDS = 1800
+SCENARIO = re.compile(r"^@scenario\ndef (\w+)", re.M)
 KILL_AFTER = 10
 # With the user bus in reach, tmux asks systemd to move a pane's process by its number in the namespace, which systemd reads
 # as one of the host's; so the runtime directory is empty here too, for a run the Makefile did not start.
@@ -35,26 +41,29 @@ def pytest_collect_file(file_path: Path, parent: pytest.Collector) -> pytest.Col
 class ScriptFile(pytest.File):
     def collect(self) -> Iterator[pytest.Item]:
         text = self.path.read_text()
-        item = Script.from_parent(self, name=self.path.stem, dependencies="\n# /// script" in text,
-                                  outside=any(line.startswith("# runs outside the namespace: ") for line in text.split("\n", 5)[:5]))
-        item.add_marker("full_path")
-        if item.outside:
-            item.add_marker("user_systemd")
-        yield item
+        outside = any(line.startswith("# runs outside the namespace: ") for line in text.split("\n", 5)[:5])
+        for scenario in [name.replace("_", "-") for name in SCENARIO.findall(text)] or [None]:
+            item = Script.from_parent(self, name=scenario or self.path.stem, scenario=scenario, outside=outside,
+                                      dependencies="\n# /// script" in text, browses=scenario is not None and "\"playwright\"" in text)
+            item.add_marker("full_path")
+            if outside:
+                item.add_marker("user_systemd")
+            yield item
 
 
 class Script(pytest.Item):
-    def __init__(self, *, dependencies: bool, outside: bool, **kwargs) -> None:
+    def __init__(self, *, scenario: str | None, dependencies: bool, outside: bool, browses: bool, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.dependencies, self.outside = dependencies, outside
+        self.command = [str(self.path), *([scenario] if scenario else [])]
+        self.dependencies, self.outside, self.browses = dependencies, outside, browses
 
     def runtest(self) -> None:
-        if self.dependencies:  # before the clock starts, so a cold cache does not read as a hang
+        if self.dependencies and not self.browses:  # before the clock starts, so a cold cache does not read as a hang
             subprocess.run(["uv", "sync", "--quiet", "--script", str(self.path)], check=True)
         scratch = tempfile.mkdtemp(prefix="t.", dir="/tmp")
         try:
-            ran = subprocess.run(
-                [*([] if self.outside else CONTAINED), "env", f"TMPDIR={scratch}", "timeout", "-k", str(KILL_AFTER), str(SECONDS), str(self.path)],
+            ran = self.browsed(scratch) if self.browses else subprocess.run(
+                [*([] if self.outside else CONTAINED), "env", f"TMPDIR={scratch}", "timeout", "-k", str(KILL_AFTER), str(SECONDS), *self.command],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
@@ -70,6 +79,14 @@ class Script(pytest.Item):
         if ran.returncode:
             wrong = [line.removeprefix("FAIL ") for line in lines if line.startswith("FAIL ")]
             pytest.fail("; ".join(wrong) or f"exited {ran.returncode}: {lines[-1] if lines else 'no output'}", pytrace=False)
+
+    def browsed(self, scratch: str) -> subprocess.CompletedProcess[str]:
+        try:
+            ran = browsing.run(self.command, env=os.environ | {"TMPDIR": scratch, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null"},
+                               timeout=SECONDS, within=CONTAINED)
+        except subprocess.TimeoutExpired as late:
+            ran = subprocess.CompletedProcess(self.command, 124, late.stdout, late.stderr)
+        return subprocess.CompletedProcess(self.command, ran.returncode, ran.stdout + ran.stderr)
 
     def reportinfo(self) -> tuple[Path, int, str]:
         return self.path, 0, self.name
