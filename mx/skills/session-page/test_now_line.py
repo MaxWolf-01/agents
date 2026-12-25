@@ -1,6 +1,6 @@
 """The now line: what a small model is asked, and where its answer goes. The seam is `now_line.main` as the live hook
 starts it, on a session's directory, with the model stood in for; the oracle is the live file, as the page reads it.
-Run: pytest test_now_line.py"""
+Run: pytest test_now_line.py (`-m full_path` for the one that starts it as the hook does)"""
 
 import json
 import os
@@ -54,6 +54,7 @@ def test_the_model_reads_what_was_said_and_the_newest_steps_and_what_the_agent_s
     assert live["now"]["line"] == "Making a failed upload try again" and len(live["steps"]) == 101
     assert before <= datetime.fromisoformat(live["now"]["asked"]) <= ask.at, "the page counts a line's age from here"
     prompt, how = ask.asked
+    assert how["site"] == "now-line", "the site the run log counts its cost under"
     assert all(words in prompt for words in ("The upload that gets lost", "They said:\nfix the upload", "background job reported:\nand say so in the log", "ran: step 99"))
     assert "ran: step 20\n" not in prompt and "ran: step 21\n" in prompt, "the newest eighty"
     assert prompt.index("ran: step 98") < prompt.index("said: ") < prompt.index("Now I fix the retry.\n") < prompt.index("ran: step 99")
@@ -92,6 +93,13 @@ def test_a_call_that_gave_no_line_leaves_the_turn_as_it_was_and_says_why_in_the_
     assert entry["verb"] == "now-line" and entry["why"]
 
 
+@pytest.mark.parametrize("site", model_call.MODELS)
+def test_a_now_lines_call_alone_leaves_no_session(site: str) -> None:
+    assert ("--unsaved" in model_call.command_of("the system", site, "low", 45)) == (site == "now-line")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_the_hook_starts_it_in_a_process_of_its_own_and_its_call_is_logged_by_site_and_leaves_no_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -121,4 +129,4 @@ def test_with_no_turn_under_way_no_model_is_asked(tmp_path: Path, ask: Callable[
 
 
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", "-m", "not full_path"]))

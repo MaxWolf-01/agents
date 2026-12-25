@@ -24,10 +24,7 @@ def answer(system: str, prompt: str, *, site: str, effort: str, timeout_s: int) 
     FAILED, with the reason, where it gave no whole answer."""
     try:
         done = subprocess.run(
-            [str(MODEL_RUNS), "run", "--site", site, "--timeout", str(timeout_s), "--model", MODELS[site], "--effort", effort,
-             "--system-prompt", system, "--bare", "--short-cache",  # the cheaper cache to write: no site sends one prompt twice
-             *["--unsaved"] * (site in UNSAVED)],
-            input=prompt, capture_output=True, text=True, timeout=timeout_s + GRACE_S,
+            command_of(system, site, effort, timeout_s), input=prompt, capture_output=True, text=True, timeout=timeout_s + GRACE_S,
         )
     except subprocess.TimeoutExpired:  # whose own words hold the whole system prompt
         raise RuntimeError(f"the {site}'s model was not ended within {timeout_s + GRACE_S}s") from None
@@ -35,3 +32,9 @@ def answer(system: str, prompt: str, *, site: str, effort: str, timeout_s: int) 
         ended = f"ran past {timeout_s}s" if done.returncode == 124 else f"exited {done.returncode}"
         raise RuntimeError(f"the {site}'s model {ended}: {(done.stderr.strip() or done.stdout.strip())[:300]}")
     return done.stdout
+
+
+def command_of(system: str, site: str, effort: str, timeout_s: int) -> list[str]:
+    return [str(MODEL_RUNS), "run", "--site", site, "--timeout", str(timeout_s), "--model", MODELS[site], "--effort", effort,
+            "--system-prompt", system, "--bare", "--short-cache",  # the cheaper cache to write: no site sends one prompt twice
+            *["--unsaved"] * (site in UNSAVED)]
