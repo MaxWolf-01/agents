@@ -564,27 +564,24 @@ def test_a_run_that_fails_before_its_stages_says_why_as_its_last_line(tmp_path: 
 
 
 @pytest.mark.starts_process
-def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_last_line(tmp_path: Path, stub: Path, repo: Path) -> None:
+@pytest.mark.parametrize("broken, says", [("collect", "collect: NotADirectoryError: "),
+                                          ("tmux", "read-fresh: RuntimeError: tmux exited 1 before a reader could run on it")])
+def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_last_line(
+        tmp_path: Path, stub: Path, repo: Path, broken: str, says: str) -> None:
     """And it leaves its caller's signal handlers as it found them: a run in-process once left TERM
     ignored, and every process started after it unstoppable."""
-    (tmp_path / "data/agents").mkdir(parents=True)
-    (tmp_path / "data/agents/runs").write_text("a file where the runs' directory goes")
+    if broken == "tmux":
+        (stub / "bin/tmux").write_text("#!/usr/bin/env bash\nexit 1\n")
+    else:
+        (tmp_path / "data/agents").mkdir(parents=True)
+        (tmp_path / "data/agents/runs").write_text("a file where the runs' directory goes")
     found = {s: signal.getsignal(s) for s in retro_run.STOP}
 
-    with pytest.raises(OSError):
+    with pytest.raises((OSError, RuntimeError)):
         retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST)
 
-    assert last_logged(tmp_path).startswith("failed: collect: NotADirectoryError: ")
+    assert last_logged(tmp_path).startswith(f"failed: {says}") and ran(stub) == []
     assert {s: signal.getsignal(s) for s in retro_run.STOP} == found
-
-
-@pytest.mark.starts_process
-@pytest.mark.full_path
-def test_a_run_whose_tmux_cannot_start_says_so_as_its_last_line_and_starts_no_stage(tmp_path: Path, stub: Path, repo: Path) -> None:
-    (stub / "bin/tmux").write_text("#!/usr/bin/env bash\nexit 1\n")
-    with pytest.raises(RuntimeError):
-        retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST)
-    assert "tmux exited 1 before a reader could run on it" in last_logged(tmp_path) and ran(stub) == []
 
 
 @pytest.mark.starts_process

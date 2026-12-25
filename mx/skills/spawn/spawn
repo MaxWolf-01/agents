@@ -101,6 +101,9 @@ def main(args: Args) -> int:
         return refuse(f"bad name '{args.name}': letters, digits, dot, dash and underscore only")
     if args.fork and args.continue_:
         return refuse("--fork starts from the caller's conversation and --continue from NAME's: give one")
+    held = json.loads(os.environ.get("SPAWN_NEEDS") or "null")
+    if held is not None and (args.agent or args.fork or args.continue_ or args.cwd != Path(".")):
+        return refuse("SPAWN_NEEDS holds the subagent, which starts afresh in the caller's directory: --cwd, --agent, --fork and --continue are not taken")
     caller = session_id()
     if args.fork and not to_fork(args.model):
         return refuse(f"--fork needs the caller's session on the base harness {args.model} runs on, and this shell is in none")
@@ -109,9 +112,6 @@ def main(args: Args) -> int:
     if args.continue_ and not (before and (before / "session").is_file()):
         return refuse(f"no run of {args.name} to continue under {runs}")
 
-    held = json.loads(os.environ.get("SPAWN_NEEDS") or "null")
-    if held is not None and (args.agent or args.fork or args.continue_ or args.cwd != Path(".")):
-        return refuse("SPAWN_NEEDS holds the subagent, which starts afresh in the caller's directory: --cwd, --agent, --fork and --continue are not taken")
     run = runs / str(int(before.name) + 1 if before else 1)
     run.mkdir(parents=True)
     report = run / "report.md"

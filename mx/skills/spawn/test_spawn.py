@@ -242,13 +242,10 @@ def test_a_held_subagent_gets_its_callers_limits_and_its_own_run_to_write_in_and
 @pytest.mark.parametrize("named", [{"cwd": Path("/")}, {"agent": "mx:reader"}, {"fork": True}, {"continue_": True}])
 def test_a_held_caller_cannot_start_its_subagent_elsewhere_or_as_another_agent_or_in_another_conversation(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, tmp_path: Path, named: dict) -> None:
-    (tmp_path / "reader/1").mkdir(parents=True)
-    (tmp_path / "reader/1/session").write_text("a session of max's\n")
     monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("SPAWN_NEEDS", "[]")
-    monkeypatch.setattr(script, "to_fork", lambda model: CALLER)
     assert script.main(script.Args("reader", "x", "opus", "low", **named)) == 1
-    assert "SPAWN_NEEDS holds the subagent" in capsys.readouterr().err and len(list((tmp_path / "reader").iterdir())) == 1
+    assert "SPAWN_NEEDS holds the subagent" in capsys.readouterr().err and not any(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("held", [None, ["--reads=/data", "--writes=/data/notes"]])
