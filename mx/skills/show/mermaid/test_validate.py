@@ -2,7 +2,6 @@
 check, since its first run installs Pele from npm."""
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -22,9 +21,8 @@ def validate(tmp_path: Path, source: str, *out: Path) -> subprocess.CompletedPro
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("npm")
 def test_a_diagram_pele_draws_passes_and_one_it_cannot_parse_fails_at_its_line_and_column(tmp_path: Path) -> None:
-    if not shutil.which("npm"):
-        pytest.skip("no npm to install Pele with")
     svg = tmp_path / "diagram.svg"
     drawn = validate(tmp_path, "flowchart LR\n  A[Draft] --> B[Done]\n", svg)
     assert drawn.returncode == 0, drawn.stdout + drawn.stderr

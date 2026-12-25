@@ -6,7 +6,6 @@ version. Run: make test-full-path TESTS=mx/skills/show/test_keys.py.
 
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -140,8 +139,6 @@ print(json.dumps(seen))
 @pytest.fixture(scope="module")
 def playwright() -> tuple[list[str], dict[str, str]]:
     """The command that runs a script with nix's Playwright, and its environment."""
-    if not shutil.which("nix"):
-        pytest.skip("no nix, which builds the browsers")
     browsers = nix("build", "--no-link", "--print-out-paths", "nixpkgs#playwright-driver.browsers")
     version = nix("eval", "--raw", "nixpkgs#playwright-driver.version")
     command = ["uv", "run", "--quiet", "--no-project", "--with", f"playwright=={version}", "python", "-"]
@@ -158,6 +155,7 @@ def nix(*args: str) -> str:
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("browser", ["chromium", "firefox"])
+@pytest.mark.needs("nix")
 def test_the_keys_shown_the_keys_that_act_and_the_keys_listed_are_the_pages_one_list(browser, playwright, tmp_path):
     command, env = playwright
     page = tmp_path / "page.html"

@@ -25,7 +25,8 @@ The suite runs on every change, and the three jobs live in it. A test in it that
 That a command's parts are joined, so that it runs by its path, hands the decision what it read and does what the decision says, is one full-path check per command.
 
 A test whose machine may lack something says what by a mark, `@pytest.mark.needs("gpu")`, in the words `hosts place` takes. A skip inside the test keeps it from ever reaching a machine that has it.
-`run-checks <command>` runs a command on a commit on a machine that offers what `--needs` names, sends each marked test that machine lacks something for to one that has it, and fails naming a test no machine takes (`run-checks --help`). That is how a check this host cannot run gets run.
+`run-checks <command>` runs a command on a commit on a machine that offers what `--needs` names.
+Where that machine lacks what a marked test needs, it sends the test to one that has it, and it fails naming any test no machine takes (`run-checks --help`). That is how a check this host cannot run gets run.
 
 In either, a test waits on an event (the ready line on a process's output, a socket accepting, a process exit, a signal, a selector in the page) or on a stand-in clock run forward (the page's, a seam the code takes).
 A deadline only bounds the wait, and its failure says what was waited for.

@@ -631,14 +631,12 @@ print(json.dumps(seen))
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("uv", "chromium")
 def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_and_reaches_everything_by_key(
         agent: Path) -> None:
     """Acceptance criteria 2 and 4: j opens the first entry, its area beside its id, its timeline in its
     sheet; the candidate's image shows in its; m opens a comment that the hub saves; Ctrl held shows
     the keys and letting go hides them; ? opens the card, the rulings the run read in it."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to drive the page with")
     (agent / "show/hub").mkdir(parents=True)
     (agent / "show/hub/before-after.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
     (agent / "retro/report.md").write_text(SECOND.replace(

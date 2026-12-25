@@ -129,7 +129,7 @@ class Place:
 
     def run(self) -> NoReturn:
         for need in self.needs:
-            if not re.fullmatch(r"[a-z0-9_-]+|mem=[0-9]+G", need):
+            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*|mem=[0-9]+G", need):
                 die("--needs takes a capability: a word, or mem=<N>G")
         entries = worker_entries()
         readings = [reading(e, a) for e, a in zip(entries, probe_all(entries, self.needs))]

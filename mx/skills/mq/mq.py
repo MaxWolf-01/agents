@@ -76,6 +76,9 @@ TAIL = 30
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 RUN_CHECKS = str(Path(__file__).resolve().parents[2] / "bin" / "run-checks")
 GAVE_NONE = "gave no result"  # a check that exited 125, as run-checks does where no machine ran it
+OVERDUE = 124
+FINDS_WITHIN = 2 * 3600
+"""Seconds beyond the deadline run-checks has: an hour for a machine to be free and one for it to answer."""
 GRACE = 30
 """Seconds a stopped check or build has to end before it is killed. An mq it runs in another repo gets a part of them for its own check, and ends only once `move_branch.move` is done: killed before that, it leaves that repo's checkouts behind their branch."""
 RUNS_FOR = "MX_MQ_RUNS_FOR"
@@ -125,7 +128,7 @@ class Commit:
     """Shell command that installs the project's environment in the scratch worktree, run before each check. Default: `make install` where the Makefile there has an install target, inside `nix develop -c` where a flake.nix sits beside it, else nothing."""
 
     deadline: int = 3600
-    """Seconds the build, the setup and the check may each run before it is stopped."""
+    """Seconds the build, the setup and the check may each run before it is stopped. The time a machine takes to be free counts for none of them."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -284,7 +287,7 @@ def land(target: str, what: str, candidate: Candidate, check: str, setup: str, d
                 else:
                     installs = setup or default_setup(tree)
                     if away:
-                        command = shlex.join([*away, "--commit", new, "sh", "-c", f"{installs} && {command}" if installs else command])
+                        command = shlex.join([*away, "--commit", new, "timeout", "--kill-after=30", str(deadline), "sh", "-c", f"{installs} && {command}" if installs else command])
                         installs = ""
                     for doing, step, log in (("setting up", installs, scratch / "setup.log"), ("checking", command, scratch / "check.log")):
                         if not step:
@@ -292,7 +295,7 @@ def land(target: str, what: str, candidate: Candidate, check: str, setup: str, d
                         note(check=step, log=str(log))
                         say(f"{doing} {new} with `{step}`, its output in {log}")
                         before = tracked(tree, scratch) if doing == "setting up" else ""
-                        failed = failure(step, tree, log, deadline)
+                        failed = failure(step, tree, log, deadline + FINDS_WITHIN, held_to=deadline) if away else failure(step, tree, log, deadline)  # `timeout` keeps the deadline there
                         if before and not failed and (changed := must("diff", "--name-only", "--no-renames", "-z", before, tracked(tree, scratch)).split("\0")[:-1]):
                             failed = f"changed tracked files, which would land without the change: {', '.join(changed)}"
                         if failed:
@@ -451,8 +454,8 @@ def running_for() -> list[str]:
     return list(filter(None, os.environ.get(RUNS_FOR, "").split("\n")))
 
 
-def failure(command: str, tree: Path, log: Path, deadline: int) -> str:
-    """How the command failed, empty where it exits 0. It runs in a process group of its own, which goes with this process when it is stopped."""
+def failure(command: str, tree: Path, log: Path, deadline: int, held_to: int = 0) -> str:
+    """How the command failed, empty where it exits 0. `held_to` is the deadline a `timeout` inside it keeps, where one does. It runs in a process group of its own, which goes with this process when it is stopped."""
     with open(log, "wb") as out:
         # Held back until the `try` that ends the command, since a signal before it would leave the command running.
         unheld = signal.pthread_sigmask(signal.SIG_BLOCK, move_branch.ENDINGS)
@@ -461,7 +464,10 @@ def failure(command: str, tree: Path, log: Path, deadline: int) -> str:
         try:
             signal.pthread_sigmask(signal.SIG_SETMASK, unheld)
             if ended(process.pid, deadline):
-                return {0: "", 125: GAVE_NONE}.get(process.wait(), "failed")
+                status = process.wait()
+                if held_to and status in (OVERDUE, 128 + signal.SIGKILL):
+                    return f"was still running after {held_to} s and was killed"
+                return {0: "", 125: GAVE_NONE}.get(status, "failed")
             end(process)
             return f"was still running after {deadline} s and was killed"
         except BaseException:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 NO_RESULT = 125  # `run-checks`' exit where no run gave the command's own, as `env` and `timeout` exit for a failure of theirs
 
@@ -43,7 +43,7 @@ class Run:
 @dataclass(frozen=True)
 class Next:
     needs: tuple[str, ...]
-    only: tuple[Needing, ...] = field(default=())
+    only: tuple[Needing, ...] = ()
 
 
 def reported(report: str, only: Sequence[Needing]) -> dict:
@@ -58,13 +58,15 @@ def reported(report: str, only: Sequence[Needing]) -> dict:
 
 def next_run(needs: Sequence[str], runs: Sequence[Run]) -> Next | None:
     """The run that is still to come: the first, for the command on a machine that offers `needs`, then one for the tests
-    left, on a machine that offers what the first of them needs. Each test is a run's first once, so they end."""
+    left, on a machine that offers what the first of them needs. Each test is a run's first once, so they end; where no
+    machine took a run, none is asked for what its first test needed again."""
     if not runs:
         return Next(tuple(sorted(set(needs))))
     if not runs[0].host:
         return None
-    settled = {name for run in runs for name in (*run.ran, *(test.id for test in run.only[:1]))}
-    left = tuple(test for test in runs[0].left if test.id not in settled)
+    settled = {name for run in runs for name in (*run.ran, *(name for name, _ in run.skipped), *(test.id for test in run.only[:1]))}
+    refused = [set(run.only[0].needs) for run in runs if not run.host]
+    left = tuple(test for test in runs[0].left if test.id not in settled and not any(needs <= set(test.needs) for needs in refused))
     return Next(tuple(sorted({*needs, *left[0].needs})), left) if left else None
 
 
@@ -83,7 +85,7 @@ def held_to(needs: Sequence[str]) -> int:
 
 def unrun(runs: Sequence[Run]) -> list[Needing]:
     """The tests no machine ran, though the command asked for them."""
-    ran = {name for run in runs for name in run.ran}
+    ran = {name for run in runs for name in (*run.ran, *(name for name, _ in run.skipped))}
     return [test for test in (runs[0].left if runs else ()) if test.id not in ran]
 
 

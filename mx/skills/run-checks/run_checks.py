@@ -193,8 +193,8 @@ def run_of(kept: dict) -> Run:
 def carried_out(asked: Asked, top: Path) -> list[Run]:
     """Every run of the call, those an earlier one of the same started included."""
     home = STATE / asked.key
-    home.mkdir(parents=True, exist_ok=True)
     forget_old_logs()
+    home.mkdir(parents=True, exist_ok=True)
     with open(home / "lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -210,17 +210,19 @@ def carried_out(asked: Asked, top: Path) -> list[Run]:
                     continue
                 follow(asked, top, state)
         except Stopped as stopped:
-            if state.out:
-                on_host.remove(state.out["host"], state.out["tree"])
-            state.path.unlink(missing_ok=True)
-            say("stopped, and the run with it")  # last: whoever stopped this may have closed stderr
+            ended = not state.out or on_host.remove(state.out["host"], state.out["tree"])
+            if ended:
+                state.path.unlink(missing_ok=True)
+            # Last: whoever stopped this may have closed stderr.
+            say("stopped, and the run with it" if ended else
+                f"stopped, but {state.out['host']} does not answer and the run goes on there; the same call again goes on with it, and can end it")
             sys.exit(128 + stopped.args[0])
         state.path.unlink(missing_ok=True)
         return state.runs
 
 
 def forget_old_logs() -> None:
-    for old in STATE.iterdir():
+    for old in STATE.glob("*"):
         if time.time() - old.stat().st_mtime > LOG_DAYS * 86400 and not (old / "state.json").exists():
             shutil.rmtree(old, ignore_errors=True)
 

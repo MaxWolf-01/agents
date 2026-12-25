@@ -404,6 +404,15 @@ def test_a_commits_check_runs_through_run_checks_on_the_commit_that_lands_and_a_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_a_commits_check_past_its_deadline_is_stopped_where_it_runs(repo: Path, tmp_path: Path) -> None:
+    run = queue(repo, "commit", "--into", "master", "--build", "git commit -q --allow-empty -m release", "--deadline", "1",
+                "--check", "echo stuck here; sleep 300")
+    assert run.returncode == 4 and "was still running after 1 s and was killed" in run.stderr and "stuck here" in run.stderr
+    assert not list((tmp_path / "home/.cache/mx-runs").iterdir())
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_commit_no_machine_can_check_is_refused_and_not_red(repo: Path) -> None:
     before = git(repo, "rev-parse", "master")
     run = queue(repo, "commit", "--into", "master", "--build", "git commit -q --allow-empty -m release", "--needs", "camera", "--check", "true")

@@ -218,6 +218,26 @@ def test_a_call_that_is_stopped_ends_its_run_there(repo: Path, held) -> None:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_a_call_stopped_while_its_machine_is_out_of_reach_keeps_hold_of_the_run(repo: Path, held) -> None:
+    call, go = held()
+    ssh = repo.parent / "bin/ssh"
+    works = ssh.read_text()
+    ssh.write_text("#!/bin/sh\nexit 255\n")
+    os.killpg(int((repo.parent / "machines/follows").read_text().split()[-1]), signal.SIGKILL)
+    for line in call.stderr:
+        if "no connection" in line:
+            break
+    os.killpg(call.pid, signal.SIGINT)
+    _, err = call.communicate(timeout=60)
+    assert "the run goes on there" in err
+    ssh.write_text(works)
+    call, _ = held()
+    go.write_text("the end\n")
+    assert call.wait(60) == 3 and (repo.parent / "runs").read_text() == "run\n"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_where_no_list_names_machines_the_command_runs_on_this_one(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MACHINES_FILE", str(tmp_path / "none.json"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))

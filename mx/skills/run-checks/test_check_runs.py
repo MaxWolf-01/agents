@@ -19,6 +19,9 @@ def test_the_tests_a_machine_left_run_where_the_first_of_them_can_until_each_had
     assert next_run([], [first, took_two, Run("", only=(SHELL,))]) is None
     assert next_run([], [first, Run("agent@xmg19", only=(FORWARD, VM), left=(FORWARD,), ran=(VM.id,))]) == Next(("claude-shell",), (SHELL,)), \
         "one its own machine left again is not sent round for good"
+    pair = Needing("t.py::both", ("gpu", "kvm"))
+    assert next_run([], [Run("agent@pc", left=(FORWARD, pair, VM)), Run("", only=(FORWARD, pair, VM))]) == Next(("kvm",), (VM,)), \
+        "a need no machine met is waited for once"
 
 
 @pytest.mark.parametrize(("runs", "exits"), [
@@ -28,6 +31,7 @@ def test_the_tests_a_machine_left_run_where_the_first_of_them_can_until_each_had
     pytest.param([Run("a@b", left=(VM,)), Run("c@d", only=(VM,), ran=(VM.id,))], 0, id="a test left ran elsewhere"),
     pytest.param([Run("a@b", left=(VM,)), Run("", only=(VM,))], 1, id="a test left found no machine"),
     pytest.param([Run("a@b", left=(VM,)), Run("c@d", only=(VM,))], 1, id="a test left never ran, though its run passed"),
+    pytest.param([Run("a@b", left=(VM,)), Run("c@d", only=(VM,), skipped=((VM.id, "no sign-in"),))], 0, id="a test left skipped itself elsewhere"),
     pytest.param([Run("")], NO_RESULT, id="no machine for the command"),
 ])
 def test_a_call_exits_as_the_command_did_and_fails_where_a_test_ran_nowhere(runs: list[Run], exits: int) -> None:

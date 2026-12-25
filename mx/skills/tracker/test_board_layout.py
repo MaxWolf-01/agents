@@ -54,7 +54,6 @@ copies skips, since the graph it is there to check never draws.
 import json
 import os
 import re
-import shutil
 import subprocess
 from collections.abc import Callable
 from datetime import datetime
@@ -157,10 +156,8 @@ def named(found: dict[int, list[dict]]) -> str:
 @pytest.mark.full_path
 @pytest.mark.parametrize("view", VIEWS)
 @pytest.mark.parametrize("width", WIDTHS)
+@pytest.mark.needs("uv", "chromium")
 def test_nothing_on_the_board_overlaps_or_escapes_its_box_at_any_width_in_either_scheme(transcribed: Demo, tmp_path: Path, path_with: Callable[..., Path], width: int, view: str) -> None:
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     Briefing(SAID, WRITTEN, "abc-123", WRITTEN, WRITTEN, 2).write(cache_path(out))
     render(transcribed.root, transcribed.repo, out)
@@ -183,13 +180,11 @@ DEFECTS = {
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("width", WIDTHS)
+@pytest.mark.needs("uv", "chromium")
 def test_defects_put_back_into_the_board_are_reported_at_every_band_width(transcribed: Demo, tmp_path: Path, path_with: Callable[..., Path], width: int) -> None:
     """A width where a defect goes unreported is a width the Property is not checked at, whatever
     the clean run above says. The oracle is each defect itself, named by the element it was measured
     on: any other finding, an unmeasurable page among them, leaves the width unchecked."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)
     assert band_edges(out.read_text()) == WIDTHS, "the rendered board cuts bands its stylesheet does not"
@@ -234,6 +229,7 @@ def probe(page: Path, width: int, env: dict[str, str]) -> dict:
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize(("width", "offline"), [(1500, False), (1100, False), (920, False), (1500, True)])
+@pytest.mark.needs("uv", "chromium")
 def test_every_mark_shows_its_words_on_hover_inside_the_viewport(transcribed: Demo, tmp_path: Path, width: int, offline: bool, path_with: Callable[..., Path]) -> None:
     """The rendered half of the spec's "Every mark explains itself on hover", and of "a copy button
     shows what it copies": that the words the markup carries (test_board.py) reach the reader. A
@@ -246,9 +242,6 @@ def test_every_mark_shows_its_words_on_hover_inside_the_viewport(transcribed: De
     Three of those, the scheme, the anchor and the graph, are what the layout check above assumes
     of its eight pages; the fourth, that ?graph opened the overlay on a graph rather than on the
     placeholder, belongs to the graph probe below."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)  # no briefing: the board's own count
     seen = probe(out, width, cut_off(offline, tmp_path))
@@ -329,6 +322,7 @@ def graph_probe(page: Path, env: dict[str, str]) -> dict:
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("offline", [False, True])
+@pytest.mark.needs("uv", "chromium")
 def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window(transcribed: Demo, tmp_path: Path, offline: bool, path_with: Callable[..., Path]) -> None:
     """The ticket's acceptance criteria, which are all about what a browser does: the whole
     tracker's graph readable at full size in the overlay, a node clicked in the overlay and in the
@@ -338,9 +332,6 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
     one the preview's column shrinks it below. The window of its own is a page of its own, so its
     layout is handed to render-lint here rather than through the matrix above, which only reaches
     pages on disk."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     Briefing(SAID, WRITTEN, "abc-123", WRITTEN, WRITTEN, 2).write(cache_path(out))
     render(transcribed.root, transcribed.repo, out)
@@ -440,13 +431,11 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("uv", "chromium")
 def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine_did_not_load(transcribed: Demo, tmp_path: Path) -> None:
     """The ticket's acceptance criterion: a file whose bytes differ from its pinned hash is refused,
     the graph does not draw, the board says so the way it says the engine did not load, and the rest
     of the board works."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)
     done = browsing.run([HERE / "board_probe_tampered.py", out, "/pele.global.js", tmp_path / "changed"])
@@ -463,12 +452,10 @@ def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("uv", "chromium")
 def test_an_open_tab_says_the_board_is_stale_while_the_watchers_passes_fail(transcribed: Demo, tmp_path: Path) -> None:
     """`board-watcher-restarts-on-new-code#P3`: the note shows in a tab already open, without
     reloading it, and goes when the stamp file drops the mark."""
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)
     drawn = Path(f"{out}.stamp.js").read_text()

@@ -123,9 +123,6 @@ with sync_playwright() as pw:
 
 
 def probe(tmp_path: Path, data: dict, scenario: str) -> object:
-    for tool in ("uv", "chromium"):
-        if not shutil.which(tool):
-            pytest.skip(f"no {tool} to drive the page with")
     assert render(tmp_path, data).returncode == 0
     done = browsing.run(["probe", (tmp_path / "blind-q4.html").as_uri(), scenario], code=PROBE, env=os.environ | {"PYTHONPATH": str(SHOW)})
     assert done.returncode == 0, done.stderr[-2000:]
@@ -134,6 +131,7 @@ def probe(tmp_path: Path, data: dict, scenario: str) -> object:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("uv", "chromium")
 def test_the_page_hides_the_sides_until_the_reveal_and_names_each_rows_pick(tmp_path: Path) -> None:
     """Rows r1 and r2 picked b, r3 picked a, and the fourth, which has no ref, picked and then
     unpicked, so it is named by its row number."""
@@ -147,6 +145,7 @@ def test_the_page_hides_the_sides_until_the_reveal_and_names_each_rows_pick(tmp_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("uv", "chromium")
 def test_markdown_samples_are_rendered_where_the_file_says_so_and_their_html_is_not(tmp_path: Path) -> None:
     sample = PAIRS | {"pairs": [{"a": "## Heading\n\n<h2>typed</h2>", "b": "plain"}]}
     assert probe(tmp_path, sample, "headings") == []
@@ -155,6 +154,7 @@ def test_markdown_samples_are_rendered_where_the_file_says_so_and_their_html_is_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.needs("uv", "chromium")
 def test_the_sides_are_shuffled_per_row(tmp_path: Path) -> None:
     """A column that always held the same side would give the side away. Over 40 rows both sides
     lead some row, unless the shuffle is broken or a 2^-39 chance comes up."""

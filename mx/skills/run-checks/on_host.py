@@ -124,10 +124,10 @@ tail -c +"$2" out"""
 STATUS = f'[ -d "$HOME" ] || exit 1; cd ~/{RUNS}/"$1" 2> /dev/null || {{ echo {GONE}; exit 0; }}; flock -s lock true; cat status 2> /dev/null || echo'
 # A script outlives the ssh that started it, and the git command it was in outlives the script. `stop`, where the run wrote
 # one, ends what its process group does not hold.
-REMOVE = f"""cd ~/{RUNS}/"$1" 2> /dev/null || exit 0
+REMOVE = f"""[ -d "$HOME" ] || exit 1; cd ~/{RUNS}/"$1" 2> /dev/null || {{ echo removed; exit 0; }}
 exec 7>> writing; flock -n 7 || {{ kill "$(< writing)"; flock 7; }}
 exec 9>> lock; flock -n 9 || {{ kill -TERM -- "-$(< pid)"; [ ! -e stop ] || bash stop; flock -w 10 9 || kill -KILL -- "-$(< pid)"; }}
-rm -rf -- ~/{RUNS}/"$1\""""
+rm -rf -- ~/{RUNS}/"$1" && echo removed"""
 
 
 @dataclass(frozen=True)
@@ -284,9 +284,9 @@ def answer_of(ask: Callable[[], str | None], sleep: Callable[[float], None] = ti
     return answer
 
 
-def remove(host: str, tree: str) -> None:
-    """End what still runs in the tree, and remove it."""
-    on(host, "remove the tree", REMOVE, tree, check=False)
+def remove(host: str, tree: str) -> bool:
+    """End what still runs in the tree, and remove it; whether the host answered that both are done."""
+    return "removed" in on(host, "remove the tree", REMOVE, tree, check=False)
 
 
 # ---- a host -----------------------------------------------------------------
