@@ -40,8 +40,8 @@
 #           --inherit nothing with one --writes and at least one --command, or
 #           --inherit project or user with --permissions skip; and none of
 #           --reads, --hides, --refuse, --web, --schema, --prompt, --session, --fork,
-#           --unsaved, --append-system-prompt, --plugin or the two on
-#           subagents holds there.
+#           --unsaved, --append-system-prompt, --plugin or --no-subagents
+#           holds there.
 #   What a run needs:
 #     --model <m>, --effort <e>
 #     --system-prompt <text>   in place of the base harness's own
@@ -79,7 +79,7 @@
 #     --hides <dir>     a directory in those it may not read
 #     --refuse <pattern>   a command refused although a --command lists it
 #     --web             it may search the web and fetch pages
-#     --subagents <model>, --no-subagents   the model its subagents run on, or none
+#     --no-subagents    it starts no subagent
 #     --short-cache     the calls come close together, so the prompt cache need not outlive a few minutes
 #     --apart           a session of its own, though the caller runs in one:
 #                       the variables that name the caller's are kept from it

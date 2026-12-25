@@ -194,7 +194,7 @@ def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_
     for command in ("job run x -- rm -rf /data", "job wait batch-01 --log /etc/passwd", "job wait --status /etc/passwd"):
         assert refused(command, stage, within), command
     line = decide.launch(stage, decide.held(stage, RUN, within), PLACE)
-    assert line[line.index("--inherit") + 1] == "nothing" and "--subagents" not in line
+    assert line[line.index("--inherit") + 1] == "nothing"
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)

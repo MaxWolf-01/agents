@@ -497,7 +497,6 @@ def test_a_run_held_to_commands_has_the_tools_it_asked_for_and_no_other(tmp_path
     assert held["--tools"] == {"Read", "Grep", "Glob", "Bash"}
     assert held["--disallowedTools"] == {"Bash(date -s *)"}
     assert held["--permission-mode"] == {"manual"}, "a mode the settings it inherits name would let more through"
-    assert listed(tmp_path, "--command", "date", "--subagents", "haiku")["--tools"] == held["--tools"] | {"Agent"}
 
 
 @pytest.mark.starts_process
@@ -612,7 +611,7 @@ def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("asked, reads_it", [((), False), (("--subagents", "haiku"), False), (("--web",), True)])
+@pytest.mark.parametrize("asked, reads_it", [((), False), (("--web",), True)])
 def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the_web(tmp_path: Path, asked: tuple, reads_it: bool) -> None:
     """On docs.python.org, one of the sites Claude Code fetches without asking. The word to find is the page's, not the prompt's."""
     if shutil.which("claude") is None:
