@@ -772,6 +772,8 @@ def lock_of(run: str) -> Path:
 
 def launch(run: str, job: Job, budget: str, aside: list[str]) -> None:
     fd = os.open(lock_of(run), os.O_RDWR | os.O_CREAT, 0o600)
+    # The runner inherits the mask and takes a stop once it can: one that reached it as it starts would kill it.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         runner = subprocess.Popen([sys.executable, __file__, "_item", run, budget, json.dumps(asdict(job)), str(fd)],
@@ -780,6 +782,7 @@ def launch(run: str, job: Job, budget: str, aside: list[str]) -> None:
                                   env={**os.environ, "DRAIN_ASIDE": json.dumps(aside)})
         os.pwrite(fd, str(runner.pid).encode(), 0)
     finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         os.close(fd)
 
 
@@ -788,15 +791,19 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
     stop, wake = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
     signal.set_wakeup_fd(wake)
     signal.signal(signal.SIGTERM, lambda *_: None)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     out, err = lock_of(run + ".out"), lock_of(run + ".err")
     code, ended = None, ""
     try:
         with out.open("wb") as o, err.open("wb") as e:
-            child = subprocess.Popen([*job["command"], "--one", "--budget", budget], stdin=subprocess.DEVNULL, stdout=o,
-                                     stderr=e, cwd=Path.home(), pass_fds=[fd], start_new_session=True)
-        os.pwrite(fd, f"{os.getpid()} {child.pid}".encode(), 0)  # over the same pid, whichever of the two writes it first
-        code, ended = attend(child, stop, job["minutes"] * 60)
+            if select.select([stop], [], [], 0)[0]:
+                ended = "stopped"
+            else:
+                child = subprocess.Popen([*job["command"], "--one", "--budget", budget], stdin=subprocess.DEVNULL, stdout=o,
+                                         stderr=e, cwd=Path.home(), pass_fds=[fd], start_new_session=True)
+                os.pwrite(fd, f"{os.getpid()} {child.pid}".encode(), 0)  # over the same pid, whichever of the two writes it first
+                code, ended = attend(child, stop, job["minutes"] * 60)
     except OSError as e:
         err.write_text(str(e))
     said = parsed(out)
@@ -1308,6 +1315,9 @@ def end(run: str) -> None:
                     os.kill(runner, signal.SIGTERM)
                 else:
                     for leader in command:
+                        if alive(leader):
+                            os.killpg(leader, signal.SIGTERM)
+                            select.select([os.pidfd_open(leader)], [], [], GRACE)
                         os.killpg(leader, signal.SIGKILL)
 
 

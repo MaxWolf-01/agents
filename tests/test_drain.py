@@ -10,6 +10,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -185,6 +186,20 @@ def test_a_pause_starts_nothing_more_and_a_stop_ends_what_runs_until_it_is_resum
         desk.drain("resume")
     state = desk.until(lambda s: running(0)(s) and s["jobs"]["stand-in"]["done"] == 8, "eight items done")
     assert desk.paid() == Counter("12345678") and state["aside"] == []
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_stop_that_reaches_a_runner_as_it_starts_is_in_the_log(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DRAIN_DIR", str(desk.home / "state"))
+    monkeypatch.setattr(drain, "DIR", desk.home / "state")
+    monkeypatch.setattr(drain, "LOG", desk.home / "state/log.jsonl")
+    (drain.DIR / "runs").mkdir(parents=True)
+    put("start", run="a", budget=BUDGET, job="stand-in", entry=None)
+    drain.launch("a", drain.Job("stand-in", (sys.executable, f"{desk.home}/job.py", str(desk.home)), (BUDGET,)), BUDGET, [])
+    drain.end("a")
+    drain.released("a")
+    assert [e["outcome"] for e in desk.log() if e["type"] == "end"] == ["stopped"] and desk.paid() == Counter()
 
 
 @pytest.mark.full_path
@@ -847,6 +862,54 @@ def test_a_stop_ends_the_command_of_a_runner_that_was_killed_and_passes_over_wha
     desktop.own.monkeypatch.setattr(os, "pidfd_open", unknown)
     desktop.own.says("stop")
     assert killed == [(6, signal.SIGKILL)]
+
+
+def test_a_stop_lets_the_command_of_a_runner_that_was_killed_end_by_itself_first(desktop: Desktop) -> None:
+    drain.Log()
+    (drain.DIR / "runs").mkdir()
+    put("start", run="left", budget=BUDGET, job="stand-in", entry=None)
+    held = (drain.DIR / "runs/left").open("w")
+    held.write("5 6")
+    held.flush()
+    fcntl.flock(held, fcntl.LOCK_EX)
+    sent, (over, end) = [], os.pipe()
+
+    def pidfd(pid: int) -> int:
+        if pid == 5:
+            raise ProcessLookupError
+        return os.dup(over)
+
+    def killpg(pid: int, sig: int) -> None:
+        if not sent:
+            os.close(end)
+            held.close()
+        sent.append((pid, sig))
+
+    desktop.own.monkeypatch.setattr(os, "killpg", killpg)
+    desktop.own.monkeypatch.setattr(os, "pidfd_open", pidfd)
+    desktop.own.says("stop")
+    os.close(over)
+    assert sent == [(6, signal.SIGTERM), (6, signal.SIGKILL)]
+
+
+def test_an_item_stopped_before_its_command_started_never_starts_it(desktop: Desktop) -> None:
+    drain.Log()
+    (drain.DIR / "runs").mkdir()
+    put("start", run="a", budget=BUDGET, job="stand-in", entry=None)
+    job = {"command": ["job"], "budgets": [BUDGET], "minutes": 60}
+    was = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    # A runner starts with SIGTERM held back, so one sent while it starts is there when it looks.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+    try:
+        with (drain.DIR / "runs/a").open("w") as lock:
+            desktop.own.says("_item", "a", BUDGET, json.dumps(job), str(lock.fileno()))
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        signal.set_wakeup_fd(-1)
+        for sig, handler in was.items():
+            signal.signal(sig, handler)
+    assert [e["outcome"] for e in desktop.log("end")] == ["stopped"] and desktop.paid == []
 
 
 def test_a_job_that_cannot_count_what_is_left_is_broken_and_its_budget_not_dry(desktop: Desktop) -> None:
