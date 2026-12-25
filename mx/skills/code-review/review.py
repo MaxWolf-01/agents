@@ -68,6 +68,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -347,17 +348,11 @@ def launch(review: Review, name: str) -> tuple[Path, list[str]]:
         "--writes", str(review.dir), *allowed(after)]
 
 
-def quoted(word: object) -> str:
-    """A word as bash's `printf %q` writes it, for the words a launch line holds."""
-    return re.sub(r"""[\s'"\\|&;()<>{}!*?\[\]^$`,]|^[#~]""", r"\\\g<0>", str(word)) or "''"
-
-
 def shown(review: Review, name: str) -> str:
     """The launch as a line for a shell, redirections and working directory included, so the transcript holds the
     command that produced a report, or the one that produced nothing, down to its empty argument."""
     cwd, command = launch(review, name)
-    return (f"+ (cd {quoted(cwd)} && {' '.join(map(quoted, command))} "
-            f"< {quoted(review.prompt(name))} > {quoted(review.log(name))})")
+    return f"+ (cd {shlex.quote(str(cwd))} && {shlex.join(command)} < {shlex.quote(str(review.prompt(name)))} > {shlex.quote(str(review.log(name)))})"
 
 
 def opening(review: Review) -> str:

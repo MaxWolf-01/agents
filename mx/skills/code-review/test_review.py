@@ -325,15 +325,6 @@ def test_a_launch_is_shown_as_a_line_a_shell_reads_back() -> None:
     assert shlex.split(shown[len("+ ("):-1]) == ["cd", str(cwd), "&&", *launched, "<", str(one.prompt("read")), ">", str(one.log("read"))]
 
 
-@pytest.mark.parametrize(("word", "written"), [
-    ("git log *", r"git\ log\ \*"), ("", "''"), ("/a/b~c", "/a/b~c"), ("~x", r"\~x"), ("#x", r"\#x"), ("a#b", "a#b"),
-    ("a,b", r"a\,b"), ("a^b", r"a\^b"), ("a@b:c%d+e", "a@b:c%d+e"), ("é ü", r"é\ ü"),
-])
-def test_a_word_is_quoted_as_bashs_printf_q_quotes_it(word, written) -> None:
-    """What bash 5.3 printed for each."""
-    assert review.quoted(word) == written
-
-
 def test_the_round_opens_by_naming_the_range_each_reviewers_model_and_where_the_reports_land() -> None:
     assert review.opening(a_review()) == \
         "bbbbbbb..eeeeeee, read on opus at high effort, tests on opus at medium effort, reports in /state/bbbbbbb..eeeeeee"
