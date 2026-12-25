@@ -4934,9 +4934,9 @@ def trellis(name: str) -> Path | None:
             raise OSError(f"curl {TRELLIS_URL}{name}: {run.stderr.decode(errors='replace').strip()}")
         if hashlib.sha256(body).hexdigest() != TRELLIS[name]:
             raise OSError(f"{TRELLIS_URL}{name} does not match the pinned sha256")
-        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:  # its own, as two hubs may fetch at once
-            tmp.write(body)
-        os.replace(tmp.name, path)
+        tmp = path.with_name(f"{name}.{os.getpid()}.{threading.get_ident()}.tmp")  # its own, as two hubs may fetch at once
+        tmp.write_bytes(body)
+        os.replace(tmp, path)
     return path
 
 

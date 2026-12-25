@@ -13,7 +13,7 @@ test("a repo naming this one at a commit has the library after bun install, for 
   const manifest = (dependencies: Record<string, string>) => writeFileSync(`${repo}/package.json`, JSON.stringify({ dependencies, devDependencies }));
   try {
     manifest({});
-    if (spawnSync(process.execPath, ["install", "--offline"], { cwd: repo }).status !== 0) run(process.execPath, "install");
+    run(process.execPath, "install", "--prefer-offline");
     const commit = execFileSync("git", ["-C", AGENTS, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     manifest({ "@maxwolf-01/agents": `git+file://${execFileSync("git", ["-C", AGENTS, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()}#${commit}` });
     writeFileSync(`${repo}/tsconfig.json`, JSON.stringify({ extends: "@maxwolf-01/agents/tsconfig.json", include: ["bin"] }));
