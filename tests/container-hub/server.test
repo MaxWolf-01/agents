@@ -5,7 +5,7 @@
 # ///
 """Drive mx/bin/container-hub where it reaches past its module's decisions: the tmux panes it types into, goes to and
 closes, the hand-off it types there, a page on another origin it asks whether it may frame, and what only its
-server does. Run it directly; no framework. What the hub decides from files on disk is the Python tests' beside it.
+server does. Run it directly, whole or by a scenario's name; no framework. What the hub decides from files on disk is the Python tests' beside it.
 
 One world (fakes.World) holds it all: a scratch HOME with the repos alpha and gamma, each holding an agent repo whose
 tickets were committed by sessions (a `Session:` trailer), and a few pages already open in their sessions' units. The
@@ -46,7 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
-from check import BIN, check, finish, free_port, needs, settles, skipped  # noqa: E402
+from check import BIN, check, finish, free_port, named, needs, run_scenario, scenario, settles, skipped  # noqa: E402
 from fakes import GZIP, READER, page, served, ticket  # noqa: E402
 
 needs("tmux")
@@ -95,6 +95,7 @@ report = page(alpha / "agent/show/drop-zone/report.md", "## Comments\n")
 skipped_open = opened(report, WORKER)
 secret = page(HOME / ".ssh" / "id_ed25519", "not a page")
 loose = opened(page(HOME / "notes" / "unclaimed.html"))
+opened(page(HOME / "notes" / "answering.html"), ANSWERER)
 (alpha / "notes.txt").write_text("one\n")
 git(alpha, "add", "notes.txt")
 git(alpha, "commit", "-q", "-m", "notes")
@@ -111,33 +112,19 @@ gone_process = subprocess.Popen(["true"])  # a pid whose process has exited
 gone_process.wait()
 hub_said = (SCRATCH / "module.log").open("w")
 sys.stderr = hub_said  # what the hub prints on the way, as its log would hold it; check() prints to stdout
+hub_proc = None  # the hub pages_and_the_server runs
 
-
-
-def stop_tmux() -> None:
-    """The world's tmux server killed, and gone: a client started while it shuts down meets it exiting."""
-    shown = subprocess.run([TMUX, "-S", TMUX_SOCKET, "display-message", "-p", "#{pid}"], env=ENV, capture_output=True, text=True)
-    subprocess.run([TMUX, "-S", TMUX_SOCKET, "kill-server"], env=ENV, capture_output=True, check=False)
-    deadline = time.monotonic() + 5
-    while shown.stdout.strip().isdigit() and Path(f"/proc/{shown.stdout.strip()}").exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-
-
-hub_proc = None
-try:
-    # --- answering a session from its unit: the hub tab's input box types into the session's tmux pane
-
-    # The session's program, standing in for Claude Code: it asks its terminal for bracketed paste as Claude Code
-    # does, and records every byte that reaches it, so what arrives is what typing in the pane would have sent. It
-    # shows what it gets in an input box drawn as Claude Code draws its own, which is what the hub waits on between the
-    # pieces of a paste and reads to see an Enter taken. A taken Enter empties the box, ctrl+u too. A second argument
-    # is a draft the box holds from the start.
-    # An Enter it loses, as Claude Code does one arriving while it still starts, lands in the box as a newline: the
-    # first after a text holding "loses one Enter", the first two after "loses two Enters", and every one after "loses
-    # every Enter".
-    received = SCRATCH / "received"
-    recorder = SCRATCH / "recorder.py"
-    recorder.write_text("""\
+# The session's program, standing in for Claude Code: it asks its terminal for bracketed paste as Claude Code
+# does, and records every byte that reaches it, so what arrives is what typing in the pane would have sent. It
+# shows what it gets in an input box drawn as Claude Code draws its own, which is what the hub waits on between the
+# pieces of a paste and reads to see an Enter taken. A taken Enter empties the box, ctrl+u too. A second argument
+# is a draft the box holds from the start.
+# An Enter it loses, as Claude Code does one arriving while it still starts, lands in the box as a newline: the
+# first after a text holding "loses one Enter", the first two after "loses two Enters", and every one after "loses
+# every Enter".
+received = SCRATCH / "received"
+recorder = SCRATCH / "recorder.py"
+recorder.write_text("""\
 import os, sys, tty
 tty.setraw(0)
 os.write(1, b'\\x1b[?2004h')
@@ -166,7 +153,34 @@ while data := os.read(0, 4096):
             line, lost = b'', 0
     draw()
 """)
-    tmux = lambda *args: subprocess.run([TMUX, "-S", TMUX_SOCKET, *args], env=ENV, capture_output=True, text=True, check=True).stdout.strip()
+tmux = lambda *args: subprocess.run([TMUX, "-S", TMUX_SOCKET, *args], env=ENV, capture_output=True, text=True, check=True).stdout.strip()
+arrived = lambda: received.read_bytes() if received.exists() else b""
+
+def arrives(expected: bytes) -> bytes:
+    deadline = time.monotonic() + 5
+    while arrived() != expected and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return arrived()
+
+
+start_of = lambda pid: Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+acted = lambda: {"switch-client", "kill-pane", "load-buffer", "paste-buffer", "send-keys", "select-pane", "select-window",
+                 "kill-window", "kill-session", "kill-server", "new-window", "new-session"} & set(TMUX_CALLS.read_text().split())
+
+
+def stop_tmux() -> None:
+    """The world's tmux server killed, and gone: a client started while it shuts down meets it exiting."""
+    shown = subprocess.run([TMUX, "-S", TMUX_SOCKET, "display-message", "-p", "#{pid}"], env=ENV, capture_output=True, text=True)
+    subprocess.run([TMUX, "-S", TMUX_SOCKET, "kill-server"], env=ENV, capture_output=True, check=False)
+    deadline = time.monotonic() + 5
+    while shown.stdout.strip().isdigit() and Path(f"/proc/{shown.stdout.strip()}").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+@scenario
+def answering_a_session() -> None:
+    # --- answering a session from its unit: the hub tab's input box types into the session's tmux pane
+
     # no config: the user's own would load plugins whose tmux calls name no socket
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "answering", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(received)]))
     try:
@@ -177,18 +191,9 @@ while data := os.read(0, 4096):
         started = Path(f"/proc/{pane_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
         in_pane = lambda status="idle", **extra: registered(ANSWERER, status, pid=int(pane_pid), started=started, **extra)
         in_pane(tmux=f"answering:@0.{pane}")
-        opened(page(HOME / "notes" / "answering.html"), ANSWERER)
         check("a unit names the tmux pane its session runs in, as the registry does", (f"answering:@0.{pane}", "idle"),
               (view(ANSWERER)["pane"], view(ANSWERER)["state"]))
         typed = lambda text: hub.type_into({"unit": ANSWERER, "text": text})
-        arrived = lambda: received.read_bytes() if received.exists() else b""
-
-        def arrives(expected: bytes) -> bytes:
-            deadline = time.monotonic() + 5
-            while arrived() != expected and time.monotonic() < deadline:
-                time.sleep(0.05)
-            return arrived()
-
         status_code, answer = typed("go on, but\nleave the tests")
         # a paste of the text, then Enter: what a terminal sends for the same text pasted in and Enter pressed
         check("the box's text arrives in the session's pane as a paste, then Enter", (200, pane, b"\x1b[200~go on, but\rleave the tests\x1b[201~\r"),
@@ -310,6 +315,9 @@ while data := os.read(0, 4096):
     status_code, answer = typed("hello")
     check("an ended session is sent nothing", (409, True), (status_code, "ended" in answer.get("error", "")))
 
+
+@scenario
+def going_to_a_pane_and_closing_it() -> None:
     # --- going to a session's tmux pane from its unit, and closing it there. DOUBLED runs in two panes: under a shell
     # in one, as Claude Code runs under the pane's zsh, and as the pane's own process in another. A third pane holds
     # neither, and the clients start out in another tmux session.
@@ -325,7 +333,6 @@ while data := os.read(0, 4096):
         while not (child := subprocess.run(["pgrep", "-P", shell_pid], capture_output=True, text=True).stdout.split()) and time.monotonic() < deadline:
             time.sleep(0.05)
         under_shell = int(child[0])
-        start_of = lambda pid: Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
 
         def doubled(first: str = "idle", second: str = "idle", **extra) -> None:
             registered(DOUBLED, first, pid=under_shell, started=start_of(under_shell), tmux=f"working:{shell_window}.{shell_pane}", file="first", **extra)
@@ -338,8 +345,6 @@ while data := os.read(0, 4096):
         panes = lambda: sorted(tmux("list-panes", "-a", "-F", "#{session_name} #{window_id} #{pane_id}").splitlines())
         on_client = lambda name: next(
             (r.split()[1:] for r in tmux("list-clients", "-F", "#{client_name} #{session_name} #{pane_id}").splitlines() if r.split()[0] == name), None)
-        acted = lambda: {"switch-client", "kill-pane", "load-buffer", "paste-buffer", "send-keys", "select-pane", "select-window",
-                         "kill-window", "kill-session", "kill-server", "new-window", "new-session"} & set(TMUX_CALLS.read_text().split())
         routes = {"/api/jump": hub.jump, "/api/close-panes": hub.close_panes}
         pane_route = lambda route, unit=DOUBLED: routes[route]({"unit": unit})
 
@@ -485,6 +490,9 @@ while data := os.read(0, 4096):
             os.killpg(c.pid, signal.SIGKILL)
             c.wait()
 
+
+@scenario
+def continuing_from_a_handoff() -> None:
     # --- hub-continues-a-session-from-its-handoff: a unit hands its session off from its handoff, by /clear in its pane
     kappa = repo("kappa", [("hand-off", None, CONTINUER)])
     handoffs = kappa / "agent/handoffs"
@@ -763,6 +771,9 @@ while data := os.read(0, 4096):
     finally:
         stop_tmux()
 
+
+@scenario
+def starting_and_resuming() -> None:
     # --- hub-starts-and-resumes-sessions: a session started from the hub tab, and an ended one resumed, each in a new
     # window of the tmux session `hub`, Claude Code typed into its shell
 
@@ -817,6 +828,7 @@ while data := os.read(0, 4096):
     (alpha / ".envrc").write_text(f"export FROM_ENVRC=alpha CLAUDE_CONFIG_DIR={HOME / '.claude-envrc'}\n")
     with open(alpha / ".git/info/exclude", "a") as f:
         f.write(".envrc\n")
+    (HOME / ".claude/projects").mkdir(parents=True, exist_ok=True)  # an account a session has run under
     hub.START_WAIT = 5
     hub.ENV_WAIT = 60  # a start that never hears its environment load fails within the file's time, rather than hang it
     NEVER_REGISTERS = 1.5  # the wait where the stand-in never registers, which each such resume sits out whole
@@ -1106,6 +1118,10 @@ while data := os.read(0, 4096):
             if json.loads(registry_file.read_text()).get("tmux", "").startswith("hub:"):
                 registry_file.unlink()
 
+
+@scenario
+def pages_and_the_server() -> None:
+    global hub_proc
     # --- a page on another origin: framed in its unit's output lane, or listed where it refuses framing
 
     class Elsewhere(http.server.BaseHTTPRequestHandler):
@@ -1306,7 +1322,7 @@ while data := os.read(0, 4096):
     check("the hub tab loaded as a tab carries the token that lets it type", True, len(token) > 20)
     check("...a page in it that fetches the tab, or frames it, gets none", ("", ""), (token_in(tab_html("empty")), token_in(tab_html("iframe"))))
     # a session idle in a pane, which a route that types or closes would reach: the token is all that keeps a page from it
-    received.unlink()
+    received.unlink(missing_ok=True)
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "guarded", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(received)]))
     try:
         pane, pane_pid = tmux("display-message", "-p", "-t", "guarded:", "#{pane_id} #{pane_pid}").split()
@@ -1829,9 +1845,9 @@ while data := os.read(0, 4096):
     def listening_ports(root: int) -> list[int]:
         """The TCP ports a process and every process under it listen on, read from /proc."""
         children: dict[int, list[int]] = {}
-        for stat in Path("/proc").glob("[0-9]*/stat"):
+        for at in Path("/proc").glob("[0-9]*/stat"):
             try:
-                pid, rest = stat.read_text().split(" ", 1)
+                pid, rest = at.read_text().split(" ", 1)
             except OSError:
                 continue
             children.setdefault(int(rest.rsplit(")", 1)[1].split()[1]), []).append(int(pid))
@@ -2128,11 +2144,11 @@ esac
         with urllib.request.urlopen(f"{new_origin}/events/pages", timeout=30) as pages_stream:
             connected(pages_stream)
             check("...a diffview page's stream of its own too", before, opened_with(pages_stream))
-        served = lambda: request("GET", "/f" + urllib.parse.quote(str(code_diff)), origin=new_origin)[1]
+        diff_page = lambda: request("GET", "/f" + urllib.parse.quote(str(code_diff)), origin=new_origin)[1]
         runs = lambda page: re.search(rb'<meta name="diffview-code" content="(\w+)">', page)[1].decode()
         check("...the versions the hub tab and a diffview page carry, as they are served",
               (before["hub"], before["diffview"]),
-              (re.search(rb'const CODE = "(\w+)"', request("GET", "/", origin=new_origin)[1])[1].decode(), runs(served())))
+              (re.search(rb'const CODE = "(\w+)"', request("GET", "/", origin=new_origin)[1])[1].decode(), runs(diff_page())))
         hljs_at = b'<div id="toast"></div>\n<script>'
         carried = lambda page: page.split(hljs_at, 1)[1].split(b"</script>", 1)[0]
         code_diff.write_bytes(code_diff.read_bytes().replace(hljs_at, hljs_at + b"/* the page's own */", 1))
@@ -2149,11 +2165,11 @@ esac
         pages_stream.close()
         check("...by the hub running on, its own code unchanged", (serving, (200, {"saves": True, "new": True})),
               (server_of(new_hub), request("GET", "/.health", origin=new_origin)))
-        page = served()
+        held = diff_page()
         check("a diffview page rendered before is served on the template on disk, its data with it",
-              (True, after["diffview"], True), (b"<!-- new code -->" in page, runs(page), json.dumps(str(code_diff.resolve())).encode() in page))
+              (True, after["diffview"], True), (b"<!-- new code -->" in held, runs(held), json.dumps(str(code_diff.resolve())).encode() in held))
         check("...its file left as it was", on_disk, code_diff.read_bytes())
-        check("...and the highlight.js it carries, which the hub does not fetch again", carried(on_disk), carried(page))
+        check("...and the highlight.js it carries, which the hub does not fetch again", carried(on_disk), carried(held))
         (new_bin / "container-hub.html").write_text((new_bin / "container-hub.html").read_text() + "<!-- new code -->\n")
         last = opened_with(events)
         check("container-hub.html changing on disk is told to an open stream, naming the hub tab's new code and "
@@ -2229,15 +2245,20 @@ esac
         preview.wait()
         live.kill()
         live.wait()
-    check("no tmux call, the hub's or the test's, went to a server other than the test's own", "",
-          TMUX_REFUSED.read_text() if TMUX_REFUSED.exists() else "")
-finally:
-    sys.stderr = sys.__stderr__
-    if hub_proc:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(hub_proc.pid, signal.SIGKILL)  # `uv run` leads the group; the server is its child
-        hub_proc.wait()
-    stop_tmux()
-    shutil.rmtree(SCRATCH, ignore_errors=True)
 
-finish()
+
+if __name__ == "__main__":
+    try:
+        for name in named(sys.argv[1:], __doc__):
+            run_scenario(name)
+        check("no tmux call, the hub's or the test's, went to a server other than the test's own", "",
+              TMUX_REFUSED.read_text() if TMUX_REFUSED.exists() else "")
+    finally:
+        sys.stderr = sys.__stderr__
+        if hub_proc:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(hub_proc.pid, signal.SIGKILL)  # `uv run` leads the group; the server is its child
+            hub_proc.wait()
+        stop_tmux()
+        shutil.rmtree(SCRATCH, ignore_errors=True)
+    finish()
