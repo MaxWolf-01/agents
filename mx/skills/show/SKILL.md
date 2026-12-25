@@ -1,6 +1,6 @@
 ---
 name: show
-description: "Show, don't tell, and the house style: the artifacts that make a thing visible (a figure, a diagram, a demo, an explainer page), and the default look of anything of max's that renders (palette, type, how a UI behaves, parts, the Tailwind mapping). Load before building or styling any UI, page, app, tool, board, report, figure or HTML artefact of max's; when writing a ticket's Decisions or an ADR; when work lands for the user's ruling; when a research finding goes to the user; when a turn changes something the user looks at or explains how something works or fits; when someone asks for a demo, the house style, the palette, or a look like mwolf.dev; or when another skill needs an artifact."
+description: "Show, don't tell, and the house style: the artifacts that make a thing visible (a figure, a diagram, a demo, an explainer page), and the default look of anything of max's that renders (palette, type, how a UI behaves, parts, the Tailwind mapping). Load before building, styling or editing any UI, page, app, tool, board, report, figure or HTML artefact of max's; when writing a ticket's Decisions or an ADR; when work lands for the user's ruling; when a research finding goes to the user; when a turn changes something the user looks at or explains how something works or fits; when someone asks for a demo, the house style, the palette, or a look like mwolf.dev; or when another skill needs an artifact."
 ---
 
 # Show
@@ -21,11 +21,24 @@ A thing is understood in front of a render: the reader sees what it is and what 
 | A demo, or a script a show runs | [`DEMOS.md`](DEMOS.md) |
 | A chart | `dataviz`, painted as `house-style/PARTS.md`'s Chart part says |
 
-The two sections below bind every one of them.
+The three sections below bind every one of them.
 
 ## Register
 
-Every artifact, in every medium, reads like a good README: it states, it never sells. A title, if any, names what is shown; a subtitle, if any, is one factual sentence. Every line of chrome and every aside carries a fact or is deleted. No slogans, no taglines, no coined phrases, no pitch-deck cadence. This is the direction, not a starting point to improve on: a punchier title or a more striking look is the failure mode, rewritten to plain on sight, and the look itself is the house style's. Where `dataviz` taste disagrees, this wins.
+Every artifact, in every medium, reads like a good README: it states, it never sells. A title, if any, names what is shown; a subtitle, if any, is one factual sentence. No slogans, no taglines, no coined phrases, no pitch-deck cadence. This is the direction, not a starting point to improve on: a punchier title or a more striking look is the failure mode, rewritten to plain on sight, and the look itself is the house style's. Where `dataviz` taste disagrees, this wins.
+
+## The strike test
+
+A page shows, and its words are for what it cannot show: a door in a game wears no sign saying "door", and its handle none saying "handle".
+Run the test on the finished render, over every word a reader meets there, on what a click opens too (a heading, a label, a placeholder, a count, a caption, an introduction):
+
+1. **Strike it** where it names what the reader already sees, what the page or its maker does, or how the page is to be read.
+2. **Ask what the reader can no longer know or do.** Where the answer is nothing, it stays struck.
+3. **Where something breaks, show it**: what a control will do, on the thing it acts on and before it is used; a state, by how it looks; what a search finds, by opening on it. A word comes back only where no showing carries it, and then it is the fact itself.
+
+The facts the reader came for are the page and no narration of it: an explanation's text, a name, a number, a source.
+
+`cold-read <page>` has a reader who did not make the page run the test on its render.
 
 ## Produce and present
 
@@ -34,4 +47,5 @@ Every artifact, in every medium, reads like a good README: it states, it never s
 - A script a page loads from outside itself names an exact version (`pele@1.13.0`, never `@1`) and carries its `integrity` hash: a classic script in its `<script src integrity crossorigin>`, a module and every chunk it imports in an import map's `integrity` entries. Where a package ships a one-file classic build, load that: it needs one pin. Every page an agent opens is served from one local origin together with every agent directory, so a script changed at its CDN could read them all and send them off. jsDelivr lists each file's hash, which goes after `sha256-`, at `https://data.jsdelivr.com/v1/packages/npm/<package>@<version>?structure=flat`. An update is a deliberate edit of version and hash together.
 - Look at your own render before presenting: `render-lint` an HTML page first (its `--help` says what it reports; `--narrow` for an app or a page read in a narrow window or zoomed in) and fix every fatal finding, then Read the PNG, run what runs, open the page. Drive a page or a UI the user will use as they will, in a browser you script: through the task it is for, by keyboard and by pointer, hovering what they would hover, and fix the friction and the ugliness met on the way before showing it. Done means you have seen it explain the thing *and* look good; an ugly artifact obscures what it was meant to clarify.
 - Run one `/mx:writing-for-humans` pass over the artifact's text and fix what it finds.
+- `cold-read` an HTML page once it is otherwise done, and act on each word it names: strike it, show the thing, or keep it for a reason you would give the user. Where it comes back unread, run the test yourself over the words `cold-read --words` lists.
 - Present it: open it and give one line on what it shows and its absolute path.
