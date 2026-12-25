@@ -8,7 +8,7 @@
 Each scenario starts from a world of its own: a hub on a scratch HOME holding one tree, whose orchestrator has its
 session page and two tickets' show pages open, and a hub tab on it in a browser profile of its own. So any scenario
 runs alone, and in any order. Skips with no Chromium (check.chromium says which it finds). What the hub decides (the
-rail's numbers, a unit's state, its usage) is checked at its module, in decisions.test; this file checks
+rail's numbers, a unit's state, its usage) is checked at its module, in test_rail.py; this file checks
 what the tab does with it.
 
 GNOME takes its own bindings before a browser sees them, so a key that clashes with one passes here and fails on the

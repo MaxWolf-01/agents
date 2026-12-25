@@ -503,8 +503,9 @@ cmd_exec() {
     mapfile -d '' -t argv < "$dir/argv"
     rm -f "$dir/argv"
     set -- "${argv[@]:1}"
-    what=$(shorten "${argv[0]:-$*}") label=$(one_line "${argv[0]}")
-    if [ "$call" = 1 ]; then label=$(one_line "$(commands_on_one_line "${argv[0]}")"); elif [ -n "$label" ]; then what=$label; fi
+    what=$(shorten "${argv[0]:-$*}") label=
+    if [ "$call" = 1 ]; then label=$(one_line "$(commands_on_one_line "${argv[0]}")")
+    elif [ -n "${argv[0]}" ]; then label=$(one_line "${argv[0]}") what=$label; fi
     PATH=$(caller_var PATH)
     agent= unknown=
     { IFS= read -r -t 5 agent_session && IFS= read -r agent && IFS= read -r unknown; } <> "$dir/agent" ||
@@ -980,8 +981,13 @@ cmd_running() {
         paths "${d##*/}"
         [ "$(job_state "$status" "$meta")" != running ] || names+=("$name")
     done
-    PERL_BADLANG=0 perl -MJSON::PP -e '
+    PERL_BADLANG=0 perl -MJSON::PP -MTime::Local -e '
         sub redact { local $_ = shift; '"$redaction"'; $_ }
+        # date -Iseconds as seconds since 1970: two starts may have different offsets
+        sub epoch {
+            my ($y, $mo, $d, $h, $mi, $s, $sign, $oh, $om) = $_[0] =~ /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)(?:([-+])(\d\d):(\d\d))?/ or return 0;
+            timegm($s, $mi, $h, $d, $mo - 1, $y) - ($sign ? "${sign}1" * ($oh * 3600 + $om * 60) : 0);
+        }
         my ($json, $of, $root, @names) = @ARGV;
         my @jobs;
         for my $name (@names) {
@@ -997,7 +1003,7 @@ cmd_running() {
             push @jobs, {%given, job => $name, pid => 0 + $m{pid}, started => $m{started}, command => redact($command),
                          tty => $m{tty} ? JSON::PP::true : JSON::PP::false, agent => ref $agent eq "HASH" ? $agent : undef};
         }
-        @jobs = sort { $a->{started} cmp $b->{started} } @jobs;
+        @jobs = sort { epoch($a->{started}) <=> epoch($b->{started}) } @jobs;
         if ($json) { print JSON::PP->new->canonical->latin1->encode(\@jobs), "\n"; exit }
         for (@jobs) { (my $what = $_->{as} // $_->{command}) =~ tr/\n/ /; print "$_->{job}  since $_->{started}  $what\n" }
     ' "$json" "$of" "$state_root" "${names[@]}"

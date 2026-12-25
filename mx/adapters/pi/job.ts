@@ -19,7 +19,7 @@ export default function (pi: ExtensionAPI) {
 	const settings = SettingsManager.create(process.cwd());
 	const [shell, prefix] = [settings.getShellPath() || "bash", settings.getShellCommandPrefix()];
 	let mode = "";
-	const exec: BashOperations["exec"] = (command, cwd, options) => ran(underJob(command, options.env!, mode, shell, prefix), cwd, options);
+	const exec: BashOperations["exec"] = (command, cwd, options) => ran(underJob(command, options.env ?? process.env, mode, shell, prefix), cwd, options);
 	pi.registerTool(createBashToolDefinition(process.cwd(), { operations: { exec } }));
 	pi.on("session_start", (_event, ctx) => {
 		mode = ctx.mode;
@@ -28,7 +28,7 @@ export default function (pi: ExtensionAPI) {
 }
 
 /** Says that a call is of a Claude Code or an Antigravity session, which a pi started from one inherits. */
-const OUTER = ["CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"];
+const OUTER = ["CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA"];
 
 type Call = { args: string[]; env: NodeJS.ProcessEnv };
 

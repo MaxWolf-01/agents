@@ -28,7 +28,7 @@ test("a call runs in pi's shell after pi's shell prefix, and its messages name t
 });
 
 test("a call says which pi it is of and not which session pi was started from, and finds the job beside the adapters first", () => {
-  const outer = { CLAUDE_CODE_SESSION_ID: "s-claude", ANTIGRAVITY_CONVERSATION_ID: "s-agy", MX_PI_PID: "1", MX_PI_PANE: "/tmp/other,1,0 %1" };
+  const outer = { CLAUDE_CODE_SESSION_ID: "s-claude", ANTIGRAVITY_CONVERSATION_ID: "s-agy-sub", ANTIGRAVITY_SOURCE_METADATA: '{"rootConversationId":"s-agy"}', MX_PI_PID: "1", MX_PI_PANE: "/tmp/other,1,0 %1" };
   const { env } = handed("true", { ...outer, PI_SESSION_ID: "s", TMUX: "/tmp/tmux,1,0", TMUX_PANE: "%3" });
   expect(env).toEqual({
     PATH: `${import.meta.dirname.replace(/adapters\/pi$/, "bin")}:/bin`, PI_SESSION_ID: "s", TMUX: "/tmp/tmux,1,0", TMUX_PANE: "%3",

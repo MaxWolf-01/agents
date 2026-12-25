@@ -313,4 +313,4 @@ def test_a_review_goes_to_the_family_this_session_is_not(laptop) -> None:
     model = lambda **env: json.loads(pick(laptop, "review", "--runs", "gated", "--json", **env).stdout)["model"]
     assert model(CLAUDE_CODE_SESSION_ID="s") == NEON
     assert model(CLAUDE_CODE_SESSION_ID="", ANTIGRAVITY_CONVERSATION_ID="c") == OPUS
-    assert model(CLAUDE_CODE_SESSION_ID="", MX_PI_PID="1") == NEON, "pi runs either family, so the first listed"
+    assert model(CLAUDE_CODE_SESSION_ID="", MX_PI_PID="1", TMUX_PANE="") == NEON, "pi runs either family, so the first listed"

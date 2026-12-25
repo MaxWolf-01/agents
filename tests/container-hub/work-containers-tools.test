@@ -5,7 +5,7 @@
 # ///
 """Check the properties of work containers that only the tools show: container-hub open with no hub answering hands
 each page to xdg-open, and the diffview page `diffview --open` prints is served by a hub, on a free port, never 8377.
-Run it directly; no framework. The properties the hub's module decides are work-containers.test's.
+Run it directly; no framework. The properties the hub's module decides are test_work_containers.py's.
 
 Examples:
 

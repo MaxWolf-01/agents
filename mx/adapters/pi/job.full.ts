@@ -1,6 +1,6 @@
 // Full-path check: a real pi TUI, set up by `install pi` in a home of its own, in a tmux server of the check's own, against
 // a stand-in for the Anthropic endpoint whose model runs the shell calls a prompt names. Each check has its own pi, and all
-// run at once, since a call left running takes job's 30 s window.
+// run at once, since a call left running takes job's 30 s window. Run: make test-full-path TESTS=mx/adapters/pi/job.full.ts
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";

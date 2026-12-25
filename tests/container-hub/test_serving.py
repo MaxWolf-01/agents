@@ -1,0 +1,104 @@
+"""What the hub serves of a file, and as what: under /f/, in the pages it writes, and in a frame of the hub tab."""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from fakes import InProcess, page
+from hub_checks import ORCHESTRATOR
+
+PAGES = ["chart.png", "clip.mp4", "diagram.svg", "notes.md", "other.html", "pages", "talk.ogg"]
+LOADS = {"style": ["style.css"], "script": ["app.js", "app.mjs"], "image": ["chart.png", "diagram.svg"],
+         "font": ["face.ttf", "face.woff2"], "audio": ["clip.mp4", "talk.ogg"], "video": ["clip.mp4", "talk.ogg"],
+         "track": ["subs.vtt"], "document": PAGES, "iframe": PAGES}
+"""What a page renders with, by the kind of request the browser names (Sec-Fetch-Dest)."""
+
+
+def test_beside_an_opened_page_each_kind_of_load_gets_what_a_page_renders_with(w: InProcess) -> None:
+    beside = w.home / "notes"
+    names = sorted({name for loaded in LOADS.values() for name in loaded} | {".env", "data.json", "config.yaml"})
+    (beside / "pages").mkdir(parents=True)  # a directory is the page its address serves
+    files = {name: beside / name if name == "pages" else page(beside / name, "x") for name in names}
+    given = lambda dest: [name for name in names if w.hub.renders_with(dest, files[name])]
+    assert {dest: given(dest) for dest in LOADS} == LOADS
+    assert given("empty") == [], "a script's fetch() loads none"
+    assert given(None) == names, "a request naming no kind comes from no browser, and loads every one"
+
+
+def test_what_diffview_keeps_beside_an_opened_page_is_served_whole(w: InProcess) -> None:
+    beside = w.home / "notes"
+    w.opened(page(beside / "other.html"), ORCHESTRATOR)
+    assert [w.hub.serving(beside / f"{name}.state.json") for name in ("other.html", "nopage.html")] == ["whole", "rendered"]
+
+
+def test_a_frame_ancestors_source_admits_the_hub_tab_where_csp_says_it_would(w: InProcess) -> None:
+    """The tab on the tailnet, as tailscale serve puts it, is an https origin on a port of its own. CSP's own rules, a
+    source with no port naming 443, read loosely where an http source would count for an https tab once upgraded."""
+    tab, loopback = "https://pc.example.ts.net:8377", "http://127.0.0.1:8377"
+    admitted = {"*": True, "https:": True, "http:": True, "'self'": False, tab: True, "http://pc.example.ts.net:8377": True,
+                "pc.example.ts.net:8377": True, "https://pc.example.ts.net:*": True, "https://pc.example.ts.net": False,
+                "https://zephyrus.example.ts.net:8377": False, loopback: False}
+    assert {source: w.hub.admits_hub(source, tab) for source in admitted} == admitted
+    assert [w.hub.admits_hub(source, loopback) for source in ("https:", "https://127.0.0.1:8377", "127.0.0.1:8377")] == [False, False, True]
+
+
+def test_every_page_the_hub_writes_takes_the_house_palette_from_the_stylesheet_it_serves(w: InProcess) -> None:
+    w.registered(ORCHESTRATOR, cwd=w.home)
+    pages = {"the hub tab": w.hub.TAB.read_text(), "a markdown file": w.hub.markdown_page(Path("n.md"), b"# n").decode(),
+             "a stand-in": w.hub.stand_in_page(w.view(ORCHESTRATOR)).decode(), "a directory's listing": w.hub.listing(w.home).decode(),
+             "a peer that does not answer": w.hub.unreachable_page("pc", None, "timed out", False).decode()}
+    palette = re.findall(r"--([\w-]+):\s*(?:light-dark|color-mix)", w.hub.TOKENS.read_text())
+    of_its_own = re.compile(rf"--({'|'.join(palette)})\s*:")
+    link = '<link rel="stylesheet" href="/static/tokens.css">'
+    assert palette and {name: (link in text, of_its_own.findall(text)) for name, text in pages.items()} == dict.fromkeys(pages, (True, []))
+
+
+@pytest.mark.parametrize(("name", "body", "kind"), [
+    *((name, b"a = 1\n", "text/plain; charset=utf-8") for name in ("periods.toml", "a.yaml", "flake.nix", "run.sh", "notes.md")),
+    ("index.html", b"a = 1\n", "text/html"), ("data.json", b"a = 1\n", "application/json"), ("fig.png", b"a = 1\n", "image/png"),
+    ("paper.pdf", b"a = 1\n", "application/pdf"), ("blob", b"\xff\xfe\x00", "application/octet-stream"),
+    ("out.zip", b"PK\x03\x04\xff", "application/zip")])
+def test_text_a_browser_would_download_is_served_as_plain_text_and_the_rest_as_what_it_is(w: InProcess, name: str, body: bytes, kind: str) -> None:
+    assert w.hub.content_type(Path(name), body) == kind
+
+
+def test_a_markdown_file_is_served_rendered(w: InProcess) -> None:
+    source = (b"---\nstatus: open\n---\n\n# The *plan*\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n"
+              b"[up](../other.md) [home](~/x.md) [abs](/tmp/y.md) <script>alert(1)</script>\n")
+    rendered = w.hub.markdown_page(Path("notes.md"), source).decode()
+    assert "<title>The *plan*</title>" in rendered and "<em>plan</em></h1>" in rendered and "<td>1</td>" in rendered
+    assert '<pre class="front">status: open</pre>' in rendered, "its frontmatter as the YAML it is"
+    links = [target for target in ("../other.md", f"{w.home.as_uri()}/x.md", "file:///tmp/y.md") if f'href="{target}"' in rendered]
+    assert len(links) == 3, "a relative link left to resolve beside it, an absolute or a ~ path a file:// URL"
+    shown = rendered.split('<main class="prose">')[1].split("</main>")[0]
+    assert "<script>alert" not in shown and "&lt;script&gt;" in shown, "raw HTML shown as text"
+    assert "<title>bare.md</title>" in w.hub.markdown_page(Path("bare.md"), b"text").decode(), "titled by its name where it has no heading"
+
+
+def test_a_rendered_markdown_file_carries_its_source_whatever_it_quotes(w: InProcess) -> None:
+    source = b"# Notes\n\nA __BODY__ marker, `<!--<script>` and `</script>` quoted.\n"
+    carried = re.search(r'<script type="application/json" id="source">(.*?)</script>', w.hub.markdown_page(Path("n.md"), source).decode(), re.S)
+    assert json.loads(carried[1]) == source.decode()
+
+
+# --- the disk watch
+
+
+def test_a_disk_watch_that_keeps_failing_says_so_once_per_error_and_once_that_it_recovered(
+        w: InProcess, capsys: pytest.CaptureFixture[str]) -> None:
+    digest = w.hub.view_digest
+    w.hub.listeners.append(w.hub.queue.Queue())  # a round reads only while a tab listens
+
+    def failing(why: str):
+        def view_digest():
+            raise OSError(why)
+        return view_digest
+
+    state, moved, went = frozenset(), failing("a ticket moved"), failing("a page went")
+    capsys.readouterr()
+    for read in (moved, moved, went, moved, went, digest, digest):
+        w.hub.view_digest = read
+        state = w.hub.watch_round(state)
+    assert capsys.readouterr().err.splitlines() == ["watching: OSError: a ticket moved", "watching: OSError: a page went", "watching again"]

@@ -213,18 +213,14 @@ def lay_session(s: fixture.Session, code: Path, home: Path, now: float, pane: tu
                               {"type": "tool_use", "id": f"toolu_{s.id[:8]}_{number:02d}_{i}", "name": "Write",
                                "input": {"file_path": str(p)}} for i, p in enumerate(writes)]}})
         os.utime(path, (end, end))
-    if s.runs:
-        lines.append({"type": "assistant", "timestamp": iso(at(s.turns[-1].ago, now) - 45), "sessionId": s.id,
-                      "cwd": str(code), "message": {"role": "assistant", "content": [
-                          {"type": "tool_use", "id": f"toolu_{s.id[:8]}_run_{i}", "name": "Bash",
-                           "input": {"command": command, "description": what, "run_in_background": True}}
-                          for i, (what, command) in enumerate(s.runs)]}})
     write(transcript, "".join(json.dumps(line) + "\n" for line in lines))
     os.utime(directory / "session.md", (first, first))
 
     last = at(s.turns[-1].ago, now)
     if s.running:
         register(s, code, home, now, last, pane)
+    for name, command in s.runs:
+        run_job(name, command, s, code, home, last)
     with home_is(home):
         try:
             page = session_page.render_session(directory, transcript, datetime.fromtimestamp(last))
@@ -250,6 +246,14 @@ def register(s: fixture.Session, code: Path, home: Path, now: float, last: float
         "context": {"used": pct, "tokens": tokens},
         "limits_at": now,
         "limits": [{"id": "seven_day", "window": "week", "seconds": 7 * 86400, "used": used, "resets_at": now + 3600 * hours, "models": ""}]}))
+
+
+def run_job(name: str, command: str, s: fixture.Session, code: Path, home: Path, last: float) -> None:
+    """A job the session started, as its `meta` has it (`job --help`), with this process for its runner."""
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    meta = {"pid": os.getpid(), "born": f"{boot} {started_at(os.getpid())}", "started": datetime.fromtimestamp(last - 45).astimezone().isoformat("T", "seconds"),
+            "cwd": code, "awake": 0, "tty": 0, "session": s.id, "agent": "", "unknown": "", "origin": "", "call": 0, "as": "", "cmd": command}
+    write(home / ".local" / "state" / "jobs" / name / "meta", "".join(f"{key}={value}\n" for key, value in meta.items()))
 
 
 # --- the hub --------------------------------------------------------------------------------------
@@ -346,9 +350,8 @@ def open_pages(port: int, code: Path, pages: dict[str, Path]) -> str:
     units = {u["session"]: u for u in api(port, "/api/hub")["units"]}
     for s in fixture.RUNNING:
         u = units.get(s.id)
-        state = "idle" if s.status == "shell" else s.status  # the hub's: a shell left running is an idle session
-        if not u or u["state"] != state:
-            fail(f"{s.name} is not a running unit in state {state}: {u and u['state']}")
+        if not u or u["state"] != s.status:
+            fail(f"{s.name} is not a running unit in state {s.status}: {u and u['state']}")
         if not u["status_line"]:
             fail(f"{s.name} has no status line: the hub did not read its session page through the plugin's reader")
         details = api(port, f"/api/u/{s.id}")
@@ -359,7 +362,7 @@ def open_pages(port: int, code: Path, pages: dict[str, Path]) -> str:
         if details["session_page"]["url"].startswith("/pages/"):
             fail(f"{s.name} shows the hub's stand-in, not its session page")
         if s.runs and len(details["background"]) != len(s.runs):
-            fail(f"{s.name} shows {details['background']} running in the background, not its {len(s.runs)} runs")
+            fail(f"{s.name} shows the jobs {details['background']}, not its {len(s.runs)}")
         if s.handoff and (details["handoff"] or {}).get("offer") != "hand-off":
             fail(f"{s.name}'s box does not offer to hand off from its handoff: {details['handoff']}")
     return front

@@ -5044,9 +5044,9 @@ function showRuns(U, doc = sessionDoc(U)) {
         ...(unread ? [el("span", { className: "unread", textContent: " · its jobs could not be read" })] : []))),
     el("div", { className: "body" },
       ...(unread ? [el("p", { className: "v-meta unread", textContent: `it may wait on one that does not show: ${u.jobs_unread}` })] : []),
-      el("ul", {}, ...waits.map((r) => el("li", {}, r.what,
+      ...(n ? [el("ul", {}, ...waits.map((r) => el("li", {}, r.what,
         el("span", { className: "v-meta age", textContent: r.at ? started(r.at) : "" }),
-        el("code", { textContent: r.command })))),
+        el("code", { textContent: r.command }))))] : []),
       ...(quiet.length ? [el("p", { className: "v-meta watching", title: quiet.map((r) => r.command).join("\n"),
         textContent: `also running until stopped: ${quiet.map((r) => r.at ? `${r.what} · ${shortTime(Date.now() / 1000 - r.at)}` : r.what).join("; ")}` })] : [])));
   section.dataset.drawn = drawn;

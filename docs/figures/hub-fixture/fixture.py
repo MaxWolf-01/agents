@@ -269,8 +269,7 @@ class Session:
     name: str
     """Its short name in Claude Code's registry, `<repo>-<n>`."""
     status: str
-    """The registry's: idle, busy, waiting on something in the terminal, or shell (idle with a command it left
-    running in the background)."""
+    """The registry's: idle, busy, or waiting on something in the terminal."""
     tickets: tuple[str, ...]
     """The tickets it filed or committed on, which give its unit a tree on the rail."""
     title: str
@@ -287,7 +286,7 @@ class Session:
     handoff: tuple[str, str] | None = None
     """Its continuation handoff, committed after its last prompt, so fresh: the file's slug and its body."""
     runs: tuple[tuple[str, str], ...] = ()
-    """What its last turn left running in the background, which no task notification has ended: description, command."""
+    """The jobs its last turn left running: name, command."""
     continues: "Session | None" = None
     """The session whose continuation handoff it picked up, which its page links as the previous one."""
     running: bool = True
@@ -416,8 +415,8 @@ date: {date}
 )
 
 IMPORT = Session(
-    id="8a1d5e07-3c92-4f6b-b2e8-71c94d0a5e26", name="ledger-11", status="shell", context=(63, 126_000),
-    runs=(("wait for the wave-2 workers to land", "dispatch-ctl wait map-columns-to-fields duplicate-rule"),),
+    id="8a1d5e07-3c92-4f6b-b2e8-71c94d0a5e26", name="ledger-11", status="idle", context=(63, 126_000),
+    runs=(("wave-2", "dispatch-ctl wait map-columns-to-fields duplicate-rule"),),
     tickets=("csv-import", "upload-and-parse-report", "map-columns-to-fields", "duplicate-rule", "commit-the-import"),
     title="CSV import: wave 2, mapping columns and the duplicate rule",
     opens=("show/csv-import/waves.html",),

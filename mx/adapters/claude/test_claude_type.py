@@ -5,7 +5,6 @@ commands; `mx/hooks/test_job_messages.py` types into the real one. Run: make tes
 import json
 import os
 import subprocess
-import threading
 import time
 from pathlib import Path
 
@@ -172,23 +171,25 @@ def test_a_session_is_found_by_its_process_then_by_its_id(pane: Pane, tmp_path: 
     assert send(pane)[0] == NO_WAY
 
 
+@pytest.fixture
+def resumed_amid_the_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    waits = typed_message.Wake.wait
+    monkeypatch.setattr(typed_message.Wake, "wait", lambda wake: register(tmp_path) or waits(wake))
+
+
+@pytest.mark.usefixtures("resumed_amid_the_wait")
 def test_a_message_goes_into_the_pane_a_closed_session_is_resumed_in(pane: Pane, tmp_path: Path) -> None:
     register(tmp_path, sessionId="another")
-    resumed = threading.Timer(0.1, register, [tmp_path])
-    resumed.start()
     assert send(pane, deadline=typed_message.BACKSTOP - 2, **CLOSED, pane="%3") == (SENT, "%7")  # so the registry woke it
-    resumed.join()
     assert pane.sent == ["Job build ended."]
 
 
+@pytest.mark.usefixtures("resumed_amid_the_wait")
 def test_a_registry_made_after_the_wait_began_is_seen(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The kernel tells of no directory that was not there to be watched."""
     monkeypatch.setattr(typed_message, "BACKSTOP", 0.05)
     (tmp_path / ".claude").rename(tmp_path / "none")
-    resumed = threading.Timer(0.2, register, [tmp_path])
-    resumed.start()
     assert send(pane, deadline=20, **CLOSED, pane="") == (SENT, "%7")
-    resumed.join()
 
 
 def test_a_pane_that_dies_over_a_draft_ends_the_wait_for_its_box(pane: Pane) -> None:
