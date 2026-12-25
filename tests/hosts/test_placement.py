@@ -52,6 +52,7 @@ def test_the_memory_a_host_offers_is_what_its_workers_may_use(lines: list[str], 
 def test_a_host_offers_what_was_probed_and_its_entrys_has_less_its_withholds() -> None:
     assert hosts.capabilities(entry(), answer("arch=x86_64", "gpu=asleep")) == ["docker", "gpu", "x86_64"]
     assert hosts.capabilities(entry(withholds=["gpu"]), answer("arch=x86_64", "gpu=GeForce|0|460|4096")) == ["docker", "x86_64"]
+    assert hosts.capabilities(entry(withholds=["ffmpeg"]), answer("arch=x86_64", "kvm=1", "command=ffmpeg", "command=nix")) == ["docker", "kvm", "nix", "x86_64"]
 
 
 def test_a_locked_hosts_reading_counts_nothing_and_carries_what_its_entry_says() -> None:

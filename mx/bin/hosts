@@ -29,6 +29,7 @@ Examples:
     hosts --watch
     hosts agent@xmg19
     hosts place personal --needs gpu
+    hosts offers notify-send
     hosts unlock xmg19
 """
 
@@ -106,32 +107,40 @@ class Place:
     could.
 
     A spawn asks for capabilities by name, and a machine's are read off it where they are facts: its
-    architecture (`x86_64`), `gpu`, and `mem=<N>G`, met where the workers may use N GiB; the entry's `has` adds to
-    them and its `withholds` takes from them. A machine without slots (`host-slots`) is never chosen, only named.
+    architecture (`x86_64`), `gpu`, `kvm`, a command on the worker user's PATH by its name (`notify-send`), and
+    `mem=<N>G`, met where the workers may use N GiB; the entry's `has` adds to them and its `withholds` takes from them. A machine without slots (`host-slots`) is never chosen, only named.
 
     Placement keeps the hosts up on that account that have a slot free, offer every capability asked for, and have
     room for one more worker: 2G free. Of those it ranks a `placement = "last"` entry after every other, then first the
     machine whose tasks waited least for a CPU in the last 10 s (/proc/pressure/cpu), then the one holding fewer
     slots. Load average overstates a machine running many processes that its workers' CPU weights keep responsive;
     pressure measures how long its tasks waited for a CPU.
+
+    JSON (--json): the readings of the hosts chosen, best first, each as `hosts --json` gives it, less its description;
+    its offers name a command only where --needs asked for it.
     """
 
     account: Annotated[Positional[str], arg(metavar="ACCOUNT")]
     """The account the spawn runs on."""
     needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="CAPABILITY")] = ()
     """A capability the spawn needs: a word, or mem=<N>G."""
+    as_json: Annotated[bool, arg(name="json")] = False
+    """The chosen hosts' readings, as JSON."""
 
     def run(self) -> NoReturn:
         for need in self.needs:
             if not re.fullmatch(r"[a-z0-9_-]+|mem=[0-9]+G", need):
                 die("--needs takes a capability: a word, or mem=<N>G")
         entries = worker_entries()
-        readings = [reading(e, a) for e, a in zip(entries, probe_all(entries))]
+        readings = [reading(e, a) for e, a in zip(entries, probe_all(entries, self.needs))]
         print("hosts: placing from these readings:", file=sys.stderr)
         print(show(readings), file=sys.stderr)
         chosen, code = place(readings, self.account, self.needs)
-        for target, isolated in chosen:
-            print(f"{target}\t{'isolated' if isolated else 'not isolated'}")
+        if self.as_json:
+            by_target = {r.target: asdict(r) for r in readings}
+            print(json.dumps([by_target[target] for target, _ in chosen]))
+        else:
+            print("".join(f"{target}\t{'isolated' if isolated else 'not isolated'}\n" for target, isolated in chosen), end="")
         offering = f" that offers {' '.join(self.needs)}" if self.needs else ""
         if code == 3:
             print(f"hosts: no host on account {self.account}{offering} can take a worker now; "
@@ -140,6 +149,25 @@ class Place:
             print(f"hosts: no host on account {self.account}{offering} counts slots; the readings above say why",
                   file=sys.stderr)
         sys.exit(code)
+
+
+@dataclass(frozen=True)
+class Offers:
+    """What this machine offers the user running this, one capability a line, `mem=<N>G` for the memory it may use.
+
+    It is read as `hosts place` reads it, by this user's entry in the machines list, and off the machine alone where
+    there is no entry.
+    """
+
+    words: Annotated[Positional[tuple[str, ...]], arg(metavar="COMMAND")] = ()
+    """A command to name among them where it is on PATH."""
+
+    def run(self) -> None:
+        listed = worker_entries() if MACHINES.exists() else []
+        user, _, host = here().partition("@")
+        entry = next((e for e in listed if target(e) == here()), {"user": user, "host": host})
+        read = reading(entry, probe(entry, self.words))
+        print("\n".join([*read.offers, *([f"mem={read.most_kb // 1048576}G"] if read.most_kb else [])]))
 
 
 @dataclass(frozen=True)
@@ -190,7 +218,7 @@ class Backups:
         backups()
 
 
-COMMANDS = {"view": View, "place": Place, "unlock": Unlock, "targets": Targets, "backups": Backups}
+COMMANDS = {"view": View, "place": Place, "offers": Offers, "unlock": Unlock, "targets": Targets, "backups": Backups}
 
 
 def main() -> None:
@@ -264,6 +292,8 @@ echo "cores=$(nproc)"
 [ -d "$HOME" ] || echo "locked=1"
 awk -F': ' '/^model name/ {print "cpu=" $2; exit}' /proc/cpuinfo
 echo "arch=$(uname -m)"
+[ ! -w /dev/kvm ] || echo "kvm=1"
+for word; do command -v "$word" > /dev/null 2>&1 && echo "command=$word"; done
 awk '$1 == "some" {sub("avg10=", "", $2); print "pressure=" $2}' /proc/pressure/cpu
 awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{print "memtotal_kb=" t; print "memavail_kb=" a}' /proc/meminfo
 # Every user's sessions share user.slice's ceiling, the workers' among them.
@@ -330,17 +360,21 @@ def parse(out: str) -> dict[str, list[str]]:
     return values
 
 
-def probe(entry: dict) -> Answer:
+def probe(entry: dict, needs: tuple[str, ...] = ()) -> Answer:
+    """What the machine says of itself, and which of `needs` are commands there; the one this runs on is asked without ssh."""
+    words = [need for need in needs if "=" not in need]
+    script = ["bash", "-s", *(["--", *words] if words else [])]
+    # Without TMUX, which would name the caller's tmux server and not the user's default one.
+    there = ["env", "-u", "TMUX", *script] if target(entry) == here() else ["ssh", *SSH_OPTS, target(entry), *script]
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
-    done = subprocess.run(["ssh", *SSH_OPTS, target(entry), "bash", "-s"], input=REMOTE_PROBE,
-                          capture_output=True, text=True, check=False)
+    done = subprocess.run(there, input=REMOTE_PROBE, capture_output=True, text=True, check=False)
     return Answer(parse(done.stdout), done.stderr)
 
 
-def probe_all(entries: list[dict]) -> list[Answer]:
+def probe_all(entries: list[dict], needs: tuple[str, ...] = ()) -> list[Answer]:
     with ThreadPoolExecutor(max_workers=len(entries)) as pool:
-        return list(pool.map(probe, entries))
+        return list(pool.map(lambda entry: probe(entry, needs), entries))
 
 
 # --- a reading
@@ -394,6 +428,7 @@ def capabilities(entry: dict, answer: Answer) -> list[str]:
     less its withholds."""
     probed = [answer.get("arch")] if answer.get("arch") else []
     probed += ["gpu"] if answer.all("gpu") else []
+    probed += [*(["kvm"] if answer.get("kvm") else []), *answer.all("command")]
     return sorted(set(probed + list(entry.get("has") or [])) - set(entry.get("withholds") or []))
 
 
