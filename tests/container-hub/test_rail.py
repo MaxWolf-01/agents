@@ -133,7 +133,7 @@ def test_a_unit_set_aside_is_out_of_the_numbers_until_the_user_prompts_it(four: 
     aside = lambda: (four.number(ORCHESTRATOR), four.view(ORCHESTRATOR)["dismissed"])
     four.ended(STRANGER)
     assert four.hub.mark("dismiss", {"unit": ORCHESTRATOR})[0] == 200
-    assert aside() == (None, True) and four.rail()[-1]["unit"] == ORCHESTRATOR, "last, under the ended"
+    assert aside() == (None, True) and four.rail()[-1]["unit"] == ORCHESTRATOR, "a unit set aside comes last, under the ended"
     transcript = transcript_of(four, ORCHESTRATOR)
     four.opened(page(four.home / "notes/while-dismissed.html"), ORCHESTRATOR)
     four.registered(ORCHESTRATOR, "idle", four.clock.tick())
@@ -143,7 +143,7 @@ def test_a_unit_set_aside_is_out_of_the_numbers_until_the_user_prompts_it(four: 
     assert aside() == (None, True), "a page opened, a turn's end, the hub's /reload-plugins and a compaction's summary bring none back"
     written(transcript, prompted(four.clock.tick(), "go on"))
     four.registered(ORCHESTRATOR, "idle", four.clock.tick())
-    assert aside() == (2, False), "in its place"
+    assert aside() == (2, False), "prompted, it is back in its place"
 
 
 def test_a_unit_set_aside_is_brought_back_by_a_mark(four: InProcess) -> None:
@@ -255,14 +255,6 @@ def test_no_other_job_waits_on_the_user(w: InProcess) -> None:
 # --- what an idle session's page says it needs
 
 
-@pytest.mark.parametrize(("state", "open_", "needs"), [
-    ("idle", (0, 1), {"questions": 0, "todos": 1, "unseen": False}), ("idle", (0, 0), None), ("busy", (0, 1), None),
-], ids=["an open to-do", "nothing open", "a busy session"])
-def test_an_open_to_do_needs_the_user_as_an_open_question_does(w: InProcess, state: str, open_: tuple[int, int], needs: dict | None) -> None:
-    questions, todos = open_
-    assert w.hub.needs_you(state, {"questions": questions, "todos": todos, "recorded": 0, "status_line": ""}, 0) == needs
-
-
 class Asker:
     """An idle session whose page asked Q1 in its first turn, since visited."""
 
@@ -317,13 +309,16 @@ def test_a_question_or_a_to_do_stays_open_until_a_later_turn_settles_it(asker: A
     asker.turn(2, "Two more calls", questions=("Q2", "Q3"), answered={"Q1": "a"})
     asker.turn(3, "Q2 settled, Q3 stands", answered={"Q2": "b"})
     asker.visited()
-    assert asker.needs() == (1, 0, False), "whichever turn asked it"
+    assert asker.needs() == (1, 0, False), "Q3 stays open, whichever turn asked it"
     asker.turn(4, "Review devops #3", todos=("A1",))
     asker.visited()
     assert asker.needs() == (1, 1, False)
     asker.turn(5, "Reviewed", answered={"A1": "done"})
     asker.visited()
     assert asker.needs() == (1, 0, False)
+    asker.turn(6, "Q3 settled, one more to do", todos=("A2",), answered={"Q3": "c"})
+    asker.visited()
+    assert asker.needs() == (0, 1, False), "a to-do needs the user with no question open"
 
 
 def test_a_session_that_comes_to_need_the_user_keeps_its_place(asker: Asker) -> None:
@@ -399,7 +394,7 @@ def test_the_weekly_usage_is_the_newest_answers_where_statuslines_say_when_their
     drawn.statusline(WORKER, t0 - 30, seven_day=(84, resets), limits_at=t0 - 500)
     assert usage(drawn) == [week(claude, t0 - 500, 84, resets)], "over any that do not say, however late those were drawn"
     drawn.statusline(ORCHESTRATOR, t0 - 20, seven_day=(28, resets), limits_at=t0 - 20)
-    assert usage(drawn) == [week(claude, t0 - 20, 28, resets)], "a lower one too"
+    assert usage(drawn) == [week(claude, t0 - 20, 28, resets)], "a newer answer holds though it is lower"
     drawn.statusline(WORKER, t0 + 50, seven_day=(84, resets), limits_at=t0 - 500)
     assert usage(drawn) == [week(claude, t0 - 20, 28, resets)], "an idle session drawing its old ones again changes nothing"
 

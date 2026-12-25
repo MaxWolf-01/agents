@@ -176,7 +176,7 @@ def fresh_hub(w: InProcess) -> Hub:
     return Hub(w, state)
 
 
-def spell(placed: Placed, i: int, how: str, member_url: str = "") -> str:
+def spell(placed: Placed, i: int, how: str, member_url: str | None = None) -> str:
     page = placed.page(i)
     if how == "file-url":
         return "file://" + urllib.parse.quote(str(page))

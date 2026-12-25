@@ -24,13 +24,14 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
-from check import BIN, bin_module  # tests/ is on sys.path in every test that imports this
+from check import BIN, bin_module, uv_homes  # tests/ is on sys.path in every test that imports this
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
@@ -100,11 +101,7 @@ def ticket(agent: Path, slug: str, status: str = "open", parent: str | None = No
     (agent / "tickets" / f"{slug}.md").write_text(ticket_text(slug, status, parent))
 
 
-@cache
-def uv_dirs() -> dict[str, str]:
-    """uv's own directories, which would otherwise move into a scratch HOME and fetch everything again."""
-    return {k: subprocess.run(["uv", *args], capture_output=True, text=True, check=True).stdout.strip()
-            for k, args in (("UV_CACHE_DIR", ("cache", "dir")), ("UV_PYTHON_INSTALL_DIR", ("python", "dir")))}
+uv_dirs = cache(uv_homes)
 
 
 def moved(home: Path, **extra: str) -> dict[str, str]:
@@ -526,11 +523,11 @@ class InProcess(World):
     are answered in this one. So a session's process is this test's own, a dispatched worker's the one that started it
     (`worker`), and an ended one no process at all."""
 
-    def __init__(self, scratch: Path, port: int = 18377):
+    def __init__(self, scratch: Path):
         self.answers, self.workers = Git(), set()
         self.renders: list[list[str]] = []
         """What each run of diffview was asked, its options left out."""
-        super().__init__(port, scratch=scratch)
+        super().__init__(scratch=scratch)
 
     def environment(self) -> dict[str, str]:
         return moved(self.home, TMPDIR=str(self.temp))
@@ -538,6 +535,7 @@ class InProcess(World):
     def loaded(self, state: Path):
         hub = super().loaded(state)
         hub.git, hub.tracker_data, hub.run_diffview, hub.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
+        weakref.finalize(hub.BEHIND, os.close, hub.BEHIND.wake)
         return hub
 
     def init(self, repo: Path) -> None:
@@ -585,16 +583,17 @@ def tracker_data(agent: Path) -> dict:
 
 @contextmanager
 def process_kept() -> Iterator[None]:
-    """What a world changes of this process, as it was once this ends: the environment, and the modules under mx/ the hub
-    loads, each a set of its own, which another test of this process may hold."""
+    """What a world changes of this process, as it was once this ends: the environment, the import path, and the modules under
+    mx/ the hub loads, each a set of its own, which another test of this process may hold."""
     under_mx = lambda: {name for name, module in list(sys.modules.items()) if (getattr(module, "__file__", None) or "").startswith(f"{MX}{os.sep}")}
-    env, temp, writes = dict(os.environ), tempfile.tempdir, sys.dont_write_bytecode
+    env, path, temp, writes = dict(os.environ), sys.path[:], tempfile.tempdir, sys.dont_write_bytecode
     modules = {name: sys.modules.pop(name) for name in under_mx()}
     try:
         yield
     finally:
         os.environ.clear()
         os.environ.update(env)
+        sys.path[:] = path
         tempfile.tempdir, sys.dont_write_bytecode = temp, writes
         for name in under_mx():
             del sys.modules[name]

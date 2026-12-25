@@ -41,7 +41,7 @@ def test_an_ended_session_keeps_its_unit_only_where_its_page_was_rendered(w: InP
 
 
 class Reloads:
-    """An interactive session, idle, under an account with an mx installed: version 1.0.55 unless a test says another."""
+    """An interactive session, idle, under an account with no mx installed yet."""
 
     def __init__(self, w: InProcess):
         self.w, self.plugins = w, w.home / ".claude/plugins"
@@ -63,9 +63,9 @@ def reloads(w: InProcess) -> Reloads:
 
 
 def test_a_session_is_due_a_reload_while_it_runs_an_older_mx_than_is_installed(reloads: Reloads) -> None:
-    assert reloads.due() is None, "none is installed"
+    assert reloads.due() is None, "no mx is installed"
     reloads.installed("1.0.55")
-    assert reloads.due() == "1.0.55", "it recorded no version"
+    assert reloads.due() == "1.0.55", "a session that recorded no version is due"
     reloads.runs("1.0.54")
     assert reloads.due() == "1.0.55"
     reloads.installed("1.0.100")
@@ -113,7 +113,7 @@ def test_the_hub_types_into_tmuxs_default_server_on_its_default_state_alone(w: I
 
 
 class Search:
-    """alpha's sessions, each titled by Claude Code after its name here, and `heads` of what else titles one."""
+    """alpha's sessions, each titled by Claude Code after its name here."""
 
     NAMES = ["renamed", "worker", "released", "paged", "committed", "helferline", "fork source", "growing"]
 

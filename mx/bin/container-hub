@@ -4894,18 +4894,18 @@ def render_diff(tracker_root: Path, ticket: str) -> tuple[Path | None, int, str]
     said = run_diffview([*specs, "-o", str(out), "--no-auto-summary", "--title", f"{ticket} · diff"], code)
     if out.exists():
         return out, 200, ""
-    why = f"diffview {' '.join(specs)} {said}"
+    why = f"diffview {' '.join(specs)} {said or 'wrote no page'}"
     print(f"rendering {ticket}'s diff: {why}", file=sys.stderr, flush=True)
     return None, 502, why
 
 
 def run_diffview(args: list[str], cwd: Path) -> str:
-    """How the run went, for a caller that finds no page written."""
+    """How the run failed, empty where it did not."""
     try:
         run = subprocess.run([str(HERE / "diffview"), *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=300)
     except subprocess.TimeoutExpired:
         return "took over 300 s"
-    return f"failed: {run.stderr.strip()[-500:]}"
+    return f"failed: {run.stderr.strip()[-500:]}" if run.returncode else ""
 
 
 def trellis(name: str) -> Path | None:

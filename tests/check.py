@@ -1,6 +1,7 @@
-"""What every Python test file shares. A file under tests/ puts that directory on sys.path and imports it.
+"""What the Python test files under tests/ share: bin_module() and checked() for each of them, the rest for the `.test`
+scripts, which put this directory on sys.path themselves.
 
-Examples are checked with check() and settles(), properties registered with prop() and run by run_properties(),
+In a script, examples are checked with check() and settles(), properties registered with prop() and run by run_properties(),
 and finish() ends the file. What the runner makes of the exit code and the skip lines: conftest.py.
 """
 

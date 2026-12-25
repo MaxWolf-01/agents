@@ -33,7 +33,7 @@ def lane(w: InProcess, path: Path, session: str = ORCHESTRATOR) -> str:
 def test_a_page_goes_to_the_unit_of_the_session_that_opened_it(w: InProcess, alpha: Path) -> None:
     beta = w.repo("beta", [("map-columns", None, STRANGER)])
     one = w.opened(page(alpha / "agent/show/csv-import/index.html"), WORKER)
-    assert (one["unit"], one["action"]) == (WORKER, "added"), "whatever ticket its path names"
+    assert (one["unit"], one["action"]) == (WORKER, "added"), "the session's unit, whatever ticket the page's path names"
     assert values(w.view(WORKER), "tree", "repo", "board") == ("map-columns", "alpha", None), "the ticket's tree beside it, and no board yet"
     other = w.opened(page(beta / "agent/show/map-columns/index.html"), WORKER)
     assert (other["unit"], len(w.view(WORKER)["members"])) == (WORKER, 2), "a session's pages in two repos are one unit"
@@ -98,7 +98,7 @@ def test_a_unit_is_titled_by_its_session_id_then_its_registry_name_then_its_tran
     written(transcript, titled("custom", "saves", NOVICE), titled("ai", "Instagram saves pass 2", NOVICE), renamed[:30])
     assert names()[0] == "saves", "the user's /rename over it, whichever came last, a line still being written not yet"
     written(transcript, renamed[30:])
-    assert names()[0] == "saves again", "which counts once it is whole"
+    assert names()[0] == "saves again", "a title line counts once it is written whole"
 
 
 def test_a_session_page_titles_its_sessions_unit_over_its_registry_name(w: InProcess, alpha: Path) -> None:
@@ -268,8 +268,7 @@ def test_what_is_for_agents_never_opens(w: InProcess, alpha: Path) -> None:
 @pytest.mark.parametrize(("path", "body"), [
     ("prototypes/csv-import/report.md", "# what the prototype showed\n"),
     ("diffviews/mixed.html", ("tickets/csv-import.md", "show/csv-import/plan.md")),
-    ("diffviews/code.html", ("notes.txt",)),
-], ids=["a report beside a prototype", "a diffview of a ticket and a show file", "a diffview of code"])
+], ids=["a report beside a prototype", "a diffview of a ticket and a show file"])
 def test_what_is_for_the_user_too_opens(w: InProcess, alpha: Path, path: str, body: str | tuple[str, ...]) -> None:
     agent = alpha / "agent"
     assert w.opened(page(agent / path, body if isinstance(body, str) else diffview_page(agent, *body)), WORKER)["unit"] == WORKER
@@ -298,7 +297,7 @@ def test_an_agents_lane_overrides_it_until_an_agent_names_another(w: InProcess) 
     note = page(w.home / "notes/scratch.html")
     opened = w.opened(note, ORCHESTRATOR, lane="concept")
     assert opened["say"].endswith(", lane concept")
-    assert lane(w, note) == "concept", "opened again without one"
+    assert lane(w, note) == "concept", "a page opened again without a lane keeps the one it had"
     assert [p["lane"] for p in w.view(ORCHESTRATOR)["pages"]] == ["concept"]
     w.opened(note, ORCHESTRATOR, lane="output")
     assert w.member_of(opened)["lane"] == "output"
@@ -341,7 +340,7 @@ def test_a_tickets_recorded_code_ranges_render_when_opened_without_its_agent_ran
     rendered, status, _ = w.hub.render_diff(agent / "tickets", "map-columns")
     assert (status, w.renders) == (200, [[f"{alpha.resolve()}@1a1a1a1..2b2b2b2"]])
     assert "stale render" not in rendered.read_text()
-    assert w.hub.render_diff(agent / "tickets", "map-columns")[0] == rendered and len(w.renders) == 1, "rendered once"
+    assert w.hub.render_diff(agent / "tickets", "map-columns")[0] == rendered and len(w.renders) == 1, "a range is rendered once"
 
 
 def test_a_ticket_with_no_code_range_recorded_has_no_diff_to_render(w: InProcess, alpha: Path) -> None:

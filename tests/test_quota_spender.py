@@ -135,14 +135,13 @@ LOG = [
 ]
 
 
-@pytest.mark.parametrize(("points_per_mtok", "split"), [
-    pytest.param(None, {"rate": 2, "rate_from": "bound", "spender": 8, "max": 3}, id="at the bound"),
-    pytest.param(1.5, {"rate": 1.5, "rate_from": "setting", "spender": 6, "max": 5}, id="at a set rate"),
-    pytest.param(5, {"rate": 5, "rate_from": "setting", "spender": 11, "max": 0}, id="never more than was used"),
+@pytest.mark.parametrize(("points_per_mtok", "rate_from", "split"), [
+    pytest.param(None, "bound", {"rate": 2, "spender": 8, "max": 3}, id="at the bound"),
+    pytest.param(1.5, "setting", {"rate": 1.5, "spender": 6, "max": 5}, id="at a set rate"),
+    pytest.param(5, "setting", {"rate": 5, "spender": 11, "max": 0}, id="never more than was used"),
 ])
-def test_the_burn_is_split_between_the_drain_and_max(points_per_mtok, split):
+def test_the_burn_is_split_between_the_drain_and_max(points_per_mtok, rate_from, split):
     got = qs.attribute(LOG, qs.Settings(points_per_mtok=points_per_mtok))
-    rate_from = split.pop("rate_from")
     assert got["rate_from"] == rate_from
     assert {k: got[k] for k in ("used", "mtok", *split)} == pytest.approx({"used": 11, "mtok": 4, **split})
 
@@ -234,7 +233,7 @@ def test_an_accounts_file_that_names_none_is_refused(tmp_path, capsys, text, why
 
 
 @pytest.mark.parametrize(("text", "why"), [
-    pytest.param('accounts = ["alpha"]', "belong in", id="accounts, which are private"),
+    pytest.param('accounts = ["alpha"]', f"belong in {qs.ACCOUNTS}", id="accounts, which are private"),
     pytest.param("window = 3", "a field this version does not know", id="an unknown field"),
     pytest.param("window_hours =", "cannot read the settings", id="no TOML"),
 ])
@@ -253,12 +252,12 @@ class Outside:
     and the agent repos' git."""
 
     def __init__(self):
-        self.weeks: dict[str, dict | int] = {}  # by account: a reply's headers, or the status it is refused with
+        self.weeks: dict[str, dict | int | OSError] = {}  # by account: a reply's headers, the status it is refused with, or no answer
         self.asked: list[str] = []
         self.minted: list[str] = []
         self.unminted: tuple[int, str] | None = None
         self.told: list[str] = []
-        self.asleep = False
+        self.asleep: str | None = None  # why the hypervisor is out of reach
         self.git_log = ""
 
     def run(self, argv, input="", **_):
@@ -271,8 +270,10 @@ class Outside:
             self.minted.append(argv[-1])
             return done(out=f"tok-{argv[-1]}\n")
         assert argv == ["hv", "tell", "--ping"]
+        if self.asleep == "timed out":
+            raise subprocess.TimeoutExpired(argv, 60)
         if self.asleep:
-            return done(255, err="ssh: connect to host laptop: No route to host\n")
+            return done(255, err=f"{self.asleep}\n")
         self.told.append(input)
         return done()
 
@@ -282,6 +283,8 @@ class Outside:
         answer = self.weeks[account]
         if isinstance(answer, int):
             raise urllib.error.HTTPError(request.full_url, answer, "", Message(), None)
+        if isinstance(answer, OSError):
+            raise answer
         reply = io.BytesIO(b"{}")
         reply.headers = answer
         return reply
@@ -314,14 +317,15 @@ def test_an_account_behind_the_line_is_told_of_once(outside):
     assert (len(outside.told), outside.asked) == (1, ["alpha"])
 
 
-def test_a_message_that_does_not_get_through_waits_and_is_sent_at_a_later_poll(outside):
-    outside.asleep = True
+@pytest.mark.parametrize("why", ["No route to host", "timed out"])
+def test_a_message_that_does_not_get_through_waits_and_is_sent_at_a_later_poll(outside, why):
+    outside.asleep = why
     alpha = qs.Account("alpha")
     entry = alpha.step(TEN_OUT, None, S, TELL)
     assert entry["pending"].startswith(f"Usage drain {D}: 44 points")
     assert entry["told"] is None
-    assert "No route to host" in entry["error"]
-    outside.asleep = False
+    assert why in entry["error"]
+    outside.asleep = None
     entry = alpha.step(alpha.next_poll, None, S, TELL)
     assert (entry["pending"], entry["error"], len(outside.told)) == (None, None, 1)
 
@@ -337,15 +341,17 @@ def test_a_poll_that_reads_no_week_keeps_the_last_reading_and_says_so(outside):
     assert (entry["used"], entry["error"]) == (52.0, None)
 
 
-@pytest.mark.parametrize(("status", "minted"), [
-    pytest.param(401, 2, id="a refused token is asked for again"), pytest.param(529, 1, id="another refusal keeps it"),
+@pytest.mark.parametrize(("answer", "why", "minted"), [
+    pytest.param(401, "HTTP 401", 2, id="a refused token is asked for again"),
+    pytest.param(529, "HTTP 529", 1, id="another refusal keeps it"),
+    pytest.param(OSError("network down"), "network down", 1, id="no answer keeps it"),
 ])
-def test_a_refused_call(outside, status, minted):
-    outside.weeks["alpha"] = status
+def test_a_call_that_reads_no_week(outside, answer, why, minted):
+    outside.weeks["alpha"] = answer
     alpha = qs.Account("alpha")
     entry = alpha.step(TEN_OUT, None, S, TELL)
     assert (entry["mode"], entry["used"]) == ("idle", None)
-    assert f"HTTP {status}" in entry["error"]
+    assert why in entry["error"]
     alpha.step(alpha.next_poll, None, S, TELL)
     assert outside.minted == ["alpha"] * minted
 
@@ -364,17 +370,18 @@ def test_an_account_without_a_token_is_unread_saying_why(outside, exit_code, std
     pytest.param(30, 1, 1, id="outside it, hourly"),
     pytest.param(24.5, 1, 0.5, id="as the window opens, where that comes before the poll"),
 ])
-def test_when_an_account_is_polled_and_the_controller_wakes(outside, hours_left, next_poll, wakes):
+def test_when_an_account_is_polled_and_wakes(outside, hours_left, next_poll, wakes):
     now = AT - hours_left * HOUR
     alpha = qs.Account("alpha")
     alpha.step(now, None, S, TELL)
     assert (alpha.next_poll, alpha.wake_at(now, S)) == (now + next_poll * HOUR, now + wakes * HOUR)
 
 
-def test_the_controller_wakes_two_hours_before_the_reset_and_at_it():
+@pytest.mark.parametrize("edge", [AT - 2 * HOUR, AT], ids=["two hours before the reset", "the reset"])
+def test_an_account_polled_a_minute_before_the_line_changes_wakes_as_it_does(outside, edge):
     alpha = qs.Account("alpha")
-    alpha.reading, alpha.next_poll = {"used": 0, "resets_at": RESET}, AT + HOUR
-    assert [alpha.wake_at(AT - h * HOUR, S) for h in (3, 1)] == [AT - 2 * HOUR, AT]
+    alpha.step(edge - 60, None, S, TELL)
+    assert alpha.wake_at(edge - 60, S) == edge
 
 
 # --- the controller's state, and the commands
@@ -408,6 +415,12 @@ def test_the_state_holds_every_account_and_a_pause_holds_for_all(outside, contro
     controller.step()
     assert modes() == ("spending", [("alpha", "spending"), ("beta", "armed")])
     assert "resume the runs the pause stopped" in outside.told[-1]
+
+
+def test_the_controller_wakes_for_whichever_account_is_due_first(outside, controller):
+    outside.weeks["beta"] = week("0.95", AT + 48 * HOUR)  # outside its window, so polled hourly
+    controller.step()
+    assert controller.wake_at(TEN_OUT) == TEN_OUT + 5 * 60
 
 
 def test_status_is_the_state_in_words_or_json(controller, in_process):
