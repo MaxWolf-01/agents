@@ -65,7 +65,6 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import json
-import math
 import os
 import queue
 import select
@@ -81,6 +80,7 @@ import tomllib
 import uuid
 from collections import deque
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -230,8 +230,8 @@ class Stop(Changed):
     def run(self) -> None:
         state = pause(self, True)
         runs = [r.run for r in state.runs.values() if r.budget in (self.budgets or BUDGETS)]
-        for run in runs:
-            end(run)
+        with ThreadPoolExecutor(len(BUDGETS) * AT_ONCE) as each:
+            list(each.map(end, runs))
         for run in runs:
             released(run)
         print(f"paused, and {len(runs)} running items ended; `drain resume` starts them again")
@@ -375,6 +375,7 @@ class Running:
     since: float
     ended: float | None = None
     outcome: str | None = None
+    priced: bool = True  # not where the week reset under it: the readings show a part of its points alone
 
 
 @dataclass
@@ -498,11 +499,12 @@ class State:
             self.unread.pop(budget, None)
             before = self.readings.get(budget)
             self.readings[budget] = {**reading, "at": at}
-            if before and (reading["used"] < before["used"] - 1 or before["resets_at"] and before["resets_at"] <= at
-                           or next_week(before, reading)):
-                self.recent[budget].clear()  # and what ran since shows no cost: its points are gone with the week
-                self.ended = [r for r in self.ended if r.budget != budget or r.ended > at]
-            elif before:
+            if before:
+                due = before["resets_at"] and before["resets_at"] <= at
+                if due or reading["used"] < before["used"] - 1 or next_week(before, reading):
+                    self.recent[budget].clear()
+                    for run in (*self.ended, *self.runs.values()):
+                        run.priced = run.priced and (run.budget != budget or run.since >= at)
                 self.attribute(budget, before, reading["used"], at)
             recent = self.recent[budget]
             recent.append((at, reading["used"]))
@@ -512,9 +514,9 @@ class State:
     def attribute(self, budget: str, before: dict, used: float, at: float) -> None:
         """Keeps what ran since the reading before and what the week rose by. What max used meanwhile counts as theirs. A
         run may have ended after `at`, while the meter was asked: it ran until then, and is whole in the next reading."""
-        whole = [r for r in self.ended if r.budget == budget and r.outcome in ("done", "failed")]
+        whole = [r for r in self.ended if r.budget == budget and r.priced and r.outcome in ("done", "failed")]
         ran = {r.run: (r.job, max(min(r.ended or at, at) - max(r.since, before["at"]), 0))
-               for r in [*whole, *self.on(budget)] if r.since < at}
+               for r in [*whole, *self.on(budget)] if r.priced and r.since < at}
         if ran:
             self.shown[budget].append((max(used - before["used"], 0), ran))
         for run in whole:
@@ -547,13 +549,10 @@ class State:
 
 
 def next_week(before: dict, reading: dict) -> bool:
-    """Whether a reading is of a later week than the one before it, by when each resets. The reset of a week nothing was
-    used of yet may move on with the clock, and points used fall by themselves now and then."""
-    if not before["resets_at"]:
-        return False
-    if not reading["resets_at"]:
-        return reading["used"] < before["used"] - 1
-    return reading["resets_at"] - before["resets_at"] > WEEK / 2
+    """Whether a reading is of a later week than the one before it. The reset of a week nothing was used of yet may move
+    on with the clock, and points used fall by themselves now and then, so neither alone tells."""
+    was, now, fell = before["resets_at"], reading["resets_at"], reading["used"] < before["used"] - 1
+    return bool(was) and (now - was > (3600 if fell else WEEK / 2) if now else fell)
 
 
 def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
@@ -638,34 +637,43 @@ def closed(state: State, budget: str, now: float) -> Wait | None:
     return None
 
 
-def candidates(state: State, jobs: dict[str, Job], budget: str, now: float) -> tuple[list[Start], dict[str, str]]:
+def candidates(state: State, jobs: dict[str, Job], budget: str, now: float) -> tuple[list[Start], list[str]]:
     """What may run on the budget, in order: its plan's entries, or, with no plan, the jobs that have nothing to do on a
-    budget they prefer, or find it closed. And by job, why it could not count what is left, which keeps it from running."""
-    turns = []  # each start, and the budgets that come before this one or are it
+    budget they prefer, or find it closed. And the jobs that cannot count what is left, which keeps them from running."""
     if state.plan is not None:
-        for i, entry in enumerate(state.plan.get(budget, [])):
-            claimed = state.made.get((budget, i), 0) + sum(r.entry == i for r in state.on(budget))
-            if entry.get("items") is None or claimed < entry["items"]:
-                turns.append((Start(entry["job"], i), [budget]))
+        turns = [Start(entry["job"], i) for i, entry in enumerate(state.plan.get(budget, [])) if entry.get("items") is None
+                 or state.made.get((budget, i), 0) + sum(r.entry == i for r in state.on(budget)) < entry["items"]]
     else:
-        for name, job in jobs.items():
-            if budget in job.budgets:
-                preferred = job.budgets[:job.budgets.index(budget)]
-                turns.append((Start(name, None), [*(b for b in preferred if not closed(state, b, now)), budget]))
-    found, broken = [], {}
-    for start, budgets in turns:
-        if start.job not in jobs or budget not in jobs[start.job].budgets or (start.job, None) in state.aside:
+        turns = [Start(name, None) for name in jobs]
+    found, broken = [], []
+    for start in turns:
+        name = start.job
+        if name not in jobs or budget not in (budgets := jobs[name].budgets):
             continue
-        for b in budgets:
-            count = state.left.get((b, start.job))  # None where not known, and then it may have something
-            if count and "error" in count:
-                broken[start.job] = count["error"]
-            elif count and count["new"] + count["backfill"] <= 0:
-                continue
-            elif b == budget:
-                found.append(start)
-            break
+        preferred = budgets[:budgets.index(budget)] if state.plan is None else ()
+        before = [left_on(state, b, name) for b in preferred if not closed(state, b, now)]
+        here = left_on(state, budget, name)
+        if "unknown" in (here, *before):
+            broken.append(name)
+        elif here == "some" and "some" not in before and (name, None) not in state.aside:
+            found.append(start)
     return found, broken
+
+
+def counted_on(state: State, jobs: dict[str, Job], budget: str) -> list[str]:
+    """The jobs whose count the loop keeps up for the budget."""
+    if state.limits[budget].paused or not state.limits[budget].rate:
+        return []
+    names = [e["job"] for e in state.plan.get(budget, [])] if state.plan is not None else jobs
+    return [name for name in dict.fromkeys(names) if name in jobs and budget in jobs[name].budgets]
+
+
+def left_on(state: State, budget: str, job: str) -> str:
+    """`some` or `none`, or `unknown` where the count failed; before a first count there may be some."""
+    count = state.left.get((budget, job))
+    if count and "error" in count:
+        return "unknown"
+    return "some" if count is None or count["new"] + count["backfill"] > 0 else "none"
 
 
 def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start | Wait:
@@ -676,7 +684,7 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
         return Wait(f"{AT_ONCE} items run, the most at once")
     found, broken = candidates(state, jobs, budget, now)
     if not found and broken:
-        return Wait("; ".join(f"{job} cannot count what is left: {error}" for job, error in broken.items()))
+        return Wait(f"{', '.join(broken)} cannot count what is left")
     if not found:
         return Wait("nothing is left to do", dry=not running)
     start = found[0]
@@ -733,7 +741,7 @@ class Log:
     def append(self, kind: str, who: str, why: str = "", **fields: object) -> dict:
         """Within `with`: one line more, on disk before it returns."""
         event = {"at": time.time(), "who": who, "type": kind, "why": why, **fields}
-        line = json.dumps(event, ensure_ascii=False).encode() + b"\n"
+        line = json.dumps(event, ensure_ascii=False).encode(errors="replace") + b"\n"
         size = os.fstat(self.fd).st_size
         if size and os.pread(self.fd, 1, size - 1) != b"\n":
             line = b"\n" + line
@@ -750,8 +758,8 @@ def limit(log: Log, budget: str, who: str, why: str, **changes: object) -> None:
 
 
 def expire(log: Log, now: float, read: dict[str, dict] | None = None) -> None:
-    """Turns off each budget whose limits were set in a week that has reset, by its last reading or by one just `read`,
-    whose week may begin before the last said."""
+    """Turns off each budget whose limits were set in a week that has reset, by its last reading, or by one just
+    `read`: the new week may begin before the reset that the last reading gave."""
     state = log.state
     for budget, limits in state.limits.items():
         before, new = state.readings.get(budget) or {"resets_at": None}, (read or {}).get(budget, {})
@@ -995,7 +1003,7 @@ class Loop:
 
     def ask(self, key: object, command: list[str], answer: Callable, given: str = "", aside: Iterable[str] = ()) -> None:
         now = self.asked[key] = time.time()
-        # Files, which take whatever is written: a full pipe would stop the command, and one a child of it holds never ends.
+        # Files, since a pipe that fills up blocks the command, and one that the command's child keeps open never ends.
         out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
         with tempfile.TemporaryFile() as stdin:
             stdin.write(given.encode())
@@ -1061,13 +1069,10 @@ class Loop:
 
     def count_left(self, jobs: dict[str, Job], now: float) -> float | None:
         state, dues = self.log.state, []
-        for budget, limits in state.limits.items():
-            if limits.paused or not limits.rate:
-                continue
-            names = [e["job"] for e in state.plan.get(budget, [])] if state.plan is not None else list(jobs)
-            for name in dict.fromkeys(names):
+        for budget in BUDGETS:
+            for name in counted_on(state, jobs, budget):
                 key = ("left", budget, name)
-                if key in self.probes or name not in jobs or budget not in jobs[name].budgets:
+                if key in self.probes:
                     continue
                 if (due := self.asked.get(key, 0.0) + LEFT_EVERY) > now:
                     dues.append(due)
@@ -1118,12 +1123,12 @@ def load_jobs() -> tuple[dict[str, Job], list[str]]:
 
 def checked_reading(said: object) -> dict:
     """What the meter said of a budget where the log can hold it, and else an error in its place."""
-    number = lambda x: type(x) in (int, float) and math.isfinite(x)
+    number = lambda x: type(x) in (int, float) and abs(x) < 1e15  # which NaN is not either
     window = lambda w: (isinstance(w, dict) and number(w.get("used")) and "resets_at" in w
                         and (w["resets_at"] is None or number(w["resets_at"])))
-    if isinstance(said, dict) and isinstance(said.get("error"), str):
-        return {"error": said["error"]}
-    if window(said) and "error" not in said and (said.get("five_hour") is None or window(said["five_hour"])):
+    if isinstance(said, dict) and isinstance(error := said.get("error"), str):
+        return {"error": error}
+    if window(said) and (said.get("five_hour") is None or window(said["five_hour"])):
         return said
     return {"error": f"the meter said {json.dumps(said)[:400]}"}
 
@@ -1185,8 +1190,8 @@ def status(state: State, now: float) -> dict:
     if state.plan is not None:
         errors += [f"the plan names {e['job']} on {b}, which no job file allows" for b, entries in state.plan.items()
                    for e in entries if b not in getattr(jobs.get(e["job"]), "budgets", ())]
-    errors += [f"{name} cannot count what is left on {b}: {count['error']}" for name, job in jobs.items() for b in job.budgets
-               if (count := state.left.get((b, name))) and "error" in count]
+    errors += [f"{name} cannot count what is left on {b}: {state.left[b, name]['error']}" for b in BUDGETS
+               for name in counted_on(state, jobs, b) if left_on(state, b, name) == "unknown"]
     if state.untold:
         errors.append(f"the hypervisor could not be told: {state.untold}")
     budgets = {}
@@ -1315,9 +1320,10 @@ def end(run: str) -> None:
                     os.kill(runner, signal.SIGTERM)
                 else:
                     for leader in command:
-                        if alive(leader):
+                        with suppress(ProcessLookupError):  # it ended, and what it left holds the run
+                            exited = os.pidfd_open(leader)
                             os.killpg(leader, signal.SIGTERM)
-                            select.select([os.pidfd_open(leader)], [], [], GRACE)
+                            select.select([exited], [], [], GRACE)
                         os.killpg(leader, signal.SIGKILL)
 
 

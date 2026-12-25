@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 from check import ROOT_BIN, bin_module
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 DRAIN = ROOT_BIN / "drain"
@@ -29,7 +29,7 @@ BUDGET = "agy/gemini"
 # Does the items 1 to `count`, the highest first, one a call: it claims one by a lock, waits for the gate, and writes the
 # item to `paid`. An item in `bad` fails.
 JOB = """
-import fcntl, json, os, sys
+import fcntl, json, os, signal, sys
 from pathlib import Path
 here = Path(sys.argv[1])
 paid = lambda: (here / "paid").read_text().split()
@@ -46,6 +46,7 @@ for item in items:
         continue
     if item in paid() or item in aside:
         continue
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(os.write(os.open(here / "let-go", os.O_WRONLY | os.O_APPEND), b"x")))
     os.write(os.open(here / "claims", os.O_RDWR), f"{item} {os.getpid()} {os.getppid()}\\n".encode())
     said = json.dumps({"item": item, "title": f"item {item}"})
     if item in (here / "bad").read_text().split():
@@ -72,7 +73,7 @@ class Desk:
 
     def __init__(self, home: Path):
         self.home, self.loops = home, []
-        for name, text in {"paid": "", "bad": "", "count": "8", "gate": "", "job.py": JOB, "meter.py": METER}.items():
+        for name, text in {"paid": "", "bad": "", "let-go": "", "count": "8", "gate": "", "job.py": JOB, "meter.py": METER}.items():
             (home / name).write_text(text)
         os.mkfifo(home / "claims")
         self.claims = open(os.open(home / "claims", os.O_RDWR), "rb", buffering=0)
@@ -183,6 +184,7 @@ def test_a_pause_starts_nothing_more_and_a_stop_ends_what_runs_until_it_is_resum
         os.kill(desk.claim()[2], signal.SIGKILL)
         desk.drain("stop")
         desk.until(running(0), "nothing running again")
+        assert (desk.home / "let-go").read_text() == "xx", "each command stopped let go of its item"
         desk.drain("resume")
     state = desk.until(lambda s: running(0)(s) and s["jobs"]["stand-in"]["done"] == 8, "eight items done")
     assert desk.paid() == Counter("12345678") and state["aside"] == []
@@ -277,6 +279,7 @@ SPANS = st.tuples(st.floats(1000, 10000), st.floats(0, 10000)).map(lambda a: (a[
 
 @settings(max_examples=25, deadline=None)
 @given(rate=st.floats(0.5, 200), until=st.floats(5, 100), cost=COSTS, his=st.floats(0, 5), silent=SPANS, offline=SPANS, lag=st.floats(0, 110))
+@example(rate=28, until=11, cost=(1, 409), his=0, silent=(1000, 1000), offline=(1081, 1850), lag=0)  # items that stall
 def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, cost, his, silent, offline, lag) -> None:
     week = Week(rate, until, {"stand-in": cost}, his, silent, offline, lag)
     for _ in range(2500):
@@ -350,18 +353,31 @@ def test_an_item_that_stalls_makes_the_next_no_cheaper() -> None:
     past.start(1000, "stalled")
     for at in range(1000, 1700, 120):
         past.read(at, used=12)
-    assert isinstance(past.decide(1700), drain.Wait), "2 points are 12 minutes of the rate"
+    due = past.decide(1700)
+    assert isinstance(due, drain.Wait) and due.until >= 1000 + 720, "2 points are 12 minutes of the rate"
 
 
-def test_an_item_that_ran_over_the_reset_does_not_read_as_free() -> None:
-    past = Past(rate=1000, resets_at=1000)
-    past.read(880, used=90)
+def test_an_item_of_the_week_before_does_not_read_as_free() -> None:
+    past = Past(rate=1000, resets_at=5000)
+    past.read(880, used=5)
     past.start(890, "old week")
     past.done(990, "old week")
     past.resets_at = 1000 + WEEK
-    past.read(1000, used=0)
+    past.read(1000, used=5)
     past.start(1010, "new week")
     assert past.decide(1100).why == "the first item of videos shows what one costs"
+
+
+def test_an_item_that_ends_just_after_the_reset_does_not_read_as_free() -> None:
+    past = Past(rate=8, resets_at=1000)
+    past.read(880, used=82)
+    past.start(890, "over the reset")  # it used its points by 990, and then writes its result
+    past.resets_at = 1000 + WEEK
+    past.read(1000, used=0)
+    past.done(1005, "over the reset")
+    past.read(1120, used=0)
+    past.start(1130, "next")
+    assert past.decide(1200).why == "the first item of videos shows what one costs"
 
 
 def test_from_a_pause_on_nothing_starts_and_from_a_resume_on_it_goes_on() -> None:
@@ -843,7 +859,8 @@ def test_a_stop_ends_what_runs_and_a_resume_starts_it_again(desktop: Desktop) ->
     stand.run(lambda: len(desktop.paid) == 1)
 
 
-def test_a_stop_ends_the_command_of_a_runner_that_was_killed_and_passes_over_what_is_over(desktop: Desktop) -> None:
+@pytest.mark.parametrize("command", ["runs", "is gone, and what it left runs"])
+def test_a_stop_ends_the_command_of_a_runner_that_was_killed_and_passes_over_what_is_over(desktop: Desktop, command: str) -> None:
     drain.Log()
     (drain.DIR / "runs").mkdir()
     for run in ("gone", "over", "left"):
@@ -855,41 +872,15 @@ def test_a_stop_ends_the_command_of_a_runner_that_was_killed_and_passes_over_wha
     fcntl.flock(held, fcntl.LOCK_EX)
     killed = []
 
-    def unknown(pid: int) -> int:
+    def pidfd(pid: int) -> int:
+        if pid == 6 and command == "runs":
+            return os.open("/dev/null", os.O_RDONLY)
         raise ProcessLookupError
 
     desktop.own.monkeypatch.setattr(os, "killpg", lambda pid, sig: (killed.append((pid, sig)), held.close()))
-    desktop.own.monkeypatch.setattr(os, "pidfd_open", unknown)
-    desktop.own.says("stop")
-    assert killed == [(6, signal.SIGKILL)]
-
-
-def test_a_stop_lets_the_command_of_a_runner_that_was_killed_end_by_itself_first(desktop: Desktop) -> None:
-    drain.Log()
-    (drain.DIR / "runs").mkdir()
-    put("start", run="left", budget=BUDGET, job="stand-in", entry=None)
-    held = (drain.DIR / "runs/left").open("w")
-    held.write("5 6")
-    held.flush()
-    fcntl.flock(held, fcntl.LOCK_EX)
-    sent, (over, end) = [], os.pipe()
-
-    def pidfd(pid: int) -> int:
-        if pid == 5:
-            raise ProcessLookupError
-        return os.dup(over)
-
-    def killpg(pid: int, sig: int) -> None:
-        if not sent:
-            os.close(end)
-            held.close()
-        sent.append((pid, sig))
-
-    desktop.own.monkeypatch.setattr(os, "killpg", killpg)
     desktop.own.monkeypatch.setattr(os, "pidfd_open", pidfd)
     desktop.own.says("stop")
-    os.close(over)
-    assert sent == [(6, signal.SIGTERM), (6, signal.SIGKILL)]
+    assert killed[-1] == (6, signal.SIGKILL) and {pid for pid, _ in killed} == {6}
 
 
 def test_an_item_stopped_before_its_command_started_never_starts_it(desktop: Desktop) -> None:
@@ -912,25 +903,37 @@ def test_an_item_stopped_before_its_command_started_never_starts_it(desktop: Des
     assert [e["outcome"] for e in desktop.log("end")] == ["stopped"] and desktop.paid == []
 
 
-def test_a_job_that_cannot_count_what_is_left_is_broken_and_its_budget_not_dry(desktop: Desktop) -> None:
+@pytest.mark.parametrize("planned", [False, True])
+@pytest.mark.parametrize("one", ["works", "fails"])
+def test_a_job_that_cannot_count_what_is_left_is_broken_and_its_budget_not_dry(desktop: Desktop, planned: bool, one: str) -> None:
     desktop.own.job("stand-in", f'command = "job"\nbudgets = ["{BUDGET}", "claude/personal"]\n')
     desktop.answers["left"] = lambda command: (1, "", "no such file") if BUDGET in command else (0, '{"new": 8, "backfill": 0}', "")
+    if one == "fails":
+        desktop.answers["one"] = (1, "", "no such file")
     for budget in (BUDGET, "claude/personal"):
-        desktop.own.says("set", budget, "--rate", "10", "--who", "hypervisor")
+        desktop.own.says("set", budget, "--rate", "1000000", "--who", "hypervisor")
+    if planned:
+        desktop.own.says("plan", json.dumps({BUDGET: [{"job": "stand-in"}], "claude/personal": [{"job": "stand-in", "items": 1}]}))
+        put("told", about="dry", upto=0, budgets=["claude/personal"], said="")
+    # The first items run before the first count; they set aside a job whose every item fails.
+    for i in range(3 if one == "fails" else 0):
+        put("start", run=f"early {i}", budget=BUDGET, job="stand-in", entry=None)
+        put("end", run=f"early {i}", outcome="failed", item=None, title=None, error="no such file")
     desktop.stand.run(lambda: desktop.stand.now > 1_800_005_000)
     said = json.loads(desktop.own.says("status", "--json"))
     assert said["errors"] == [f"stand-in cannot count what is left on {BUDGET}: no such file"]
-    assert {said["budgets"][b]["says"] for b in (BUDGET, "claude/personal")} == {"stand-in cannot count what is left: no such file"}
-    # Before its first count a job may run, on the budget it prefers.
-    assert {e["budget"] for e in desktop.log("start")} <= {BUDGET} and desktop.told == []
+    assert said["budgets"][BUDGET]["says"] == "stand-in cannot count what is left" and desktop.told == []
+    if not planned:
+        assert {e["budget"] for e in desktop.log("start")} <= {BUDGET}, "it stays on the budget it prefers"
 
 
-def test_a_limit_ends_with_its_week_where_the_next_one_shows_before_the_reset_was_due(desktop: Desktop) -> None:
+@pytest.mark.parametrize("then", [WEEK, 2 * 86400, None])
+def test_a_limit_ends_with_its_week_where_the_next_one_shows_before_the_reset_was_due(desktop: Desktop, then: float | None) -> None:
     reset = desktop.stand.now + 3600
 
     def meter(command: list[str]) -> tuple[int, str, str]:
         over = desktop.stand.now > reset - 300
-        week = {"used": 0 if over else 60, "resets_at": reset + WEEK * over, "five_hour": None}
+        week = {"used": 0 if over else 60, "resets_at": reset if not over else then and reset + then, "five_hour": None}
         return 0, json.dumps({budget: week for budget in command[1:]}), ""
 
     desktop.answers |= {"meter": meter, "left": (0, '{"new": 0, "backfill": 0}', "")}
@@ -941,15 +944,15 @@ def test_a_limit_ends_with_its_week_where_the_next_one_shows_before_the_reset_wa
     assert (budgets[BUDGET]["rate"], budgets["agy/3p"]["rate"]) == (0, 5)
 
 
-@pytest.mark.parametrize("week", [
+@pytest.mark.parametrize(("week", "why"), [*((week, "the meter said ") for week in (
     None, {"used": None, "resets_at": None}, {"used": 5}, {"used": float("nan"), "resets_at": None},
-    {"used": 5, "resets_at": "Sunday"}, {"used": 5, "resets_at": None, "five_hour": {"resets_at": None}}, {"error": None},
-])
-def test_a_reading_that_is_none_is_an_error_and_the_log_still_replays(desktop: Desktop, week: object) -> None:
+    {"used": 5, "resets_at": "Sunday"}, {"used": 5, "resets_at": None, "five_hour": {"resets_at": None}}, {"error": None}, {"used": 10**400, "resets_at": None},
+)), ({"error": "signed \ud800"}, "signed ?")])
+def test_a_reading_that_is_none_is_an_error_and_the_log_still_replays(desktop: Desktop, week: object, why: str) -> None:
     desktop.answers["meter"] = lambda command: (0, json.dumps({budget: week for budget in command[1:]}), "")
     desktop.own.says("set", BUDGET, "--rate", "10")
     desktop.stand.run(lambda: bool(desktop.log("reading")))
-    assert "no reading of the week in the last 15 minutes: the meter said " in says_of(desktop.own)
+    assert "no reading of the week in the last 15 minutes: " + why in says_of(desktop.own)
 
 
 def test_the_hypervisor_is_told_once_of_what_others_changed_and_once_a_plan_that_a_budget_ran_dry(desktop: Desktop) -> None:
@@ -965,7 +968,7 @@ def test_the_hypervisor_is_told_once_of_what_others_changed_and_once_a_plan_that
 
 
 def test_a_drain_whose_commands_all_fail_says_so_and_starts_nothing(desktop: Desktop) -> None:
-    desktop.answers |= {"meter": (1, "", "signed out"), "left": (1, "", ""), "tell": (1, "", "")}
+    desktop.answers |= {"meter": (1, "", "signed out"), "left": None, "tell": (1, "", "")}
     desktop.own.job("unsaid", f'command = "job"\nbudgets = ["{BUDGET}"]\n')
     desktop.own.says("set", BUDGET, "--rate", "10")
     desktop.stand.run(lambda: desktop.stand.now > 1_800_005_000)
