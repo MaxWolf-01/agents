@@ -12,6 +12,7 @@
 #        job wait <name> [wait-flags]
 #        job wait --status FILE --log FILE [--pid PID] [wait-flags]
 #        job probe
+#        job running [--session ID] [--json]
 #        job log  <name> [--prev] [lines|all]
 #        job stop <name>
 #        job rm   <name>
@@ -83,6 +84,19 @@
 #          The second form waits on files directly, for callers that keep
 #          their own state (dispatch-ctl); <name> resolves to exactly that.
 #   probe  one line per job: running, done (with its exit code), or gone
+#   running
+#          the jobs that still run, oldest first, one line each: its name, its
+#          start and its command (the --as text where it has one). A call is
+#          one only once it has returned without its job. --session lists
+#          those of one session: the ones it started, and the ones of an agent
+#          spawned for it ($MX_ORIGIN_SESSION). --json prints an array, the
+#          empty one where none runs:
+#            [{"job": str, "pid": int, "started": ISO 8601 str, "tty": bool,
+#              "session": str|null, "origin": str|null, "agent": object|null,
+#              "as": str|null, "command": str}]
+#          each key but "job" and "command" as meta (below) has it, null for
+#          empty. "command", and a call's "as", have their secret-shaped tokens
+#          redacted
 #   log    the job's command, status line and last [lines] (default 20) of
 #          its log, or `all` of it; --prev reads the previous run's instead
 #   stop   TERM the job, which still gets to write its status line. TERM, like
@@ -156,8 +170,10 @@
 #            terminal, else 0), session (the id of the agent's session that
 #            started it) and agent (the address a message reaches that
 #            session by, as `session-message` prints it), both empty when no
-#            agent did, unknown (why that could not be told, else empty), as
-#            (the text `run` was given with --as, else empty), and cmd last.
+#            agent did, unknown (why that could not be told, else empty),
+#            origin (the caller's $MX_ORIGIN_SESSION: the session an agent was
+#            spawned for), call (1 for `job call`), as (the text given with
+#            --as, else empty), and cmd last.
 #            A job waits on max while its meta says tty=1, it has no
 #            status file, and its runner lives
 #   kept     the messages that did not reach the agent, each under the line saying when and why
@@ -224,9 +240,8 @@ metaval() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -1; }
 # base64 alphabet holding both a digit and a letter (a session key, an API
 # token, a line of a private key) is printed as [redacted]. A git commit id,
 # 40 lowercase hex digits, and a UUID, cut into short runs by its dashes, stay.
-redact() {
-    perl -pe 's{(?<![A-Za-z0-9+/=_])(?=[A-Za-z0-9+/=_]*\d)(?=[A-Za-z0-9+/=_]*[A-Za-z])[A-Za-z0-9+/=_]{32,}}{$& =~ /^[0-9a-f]{40}$/ ? $& : "[redacted]"}ge'
-}
+redaction='s{(?<![A-Za-z0-9+/=_])(?=[A-Za-z0-9+/=_]*\d)(?=[A-Za-z0-9+/=_]*[A-Za-z])[A-Za-z0-9+/=_]{32,}}{$& =~ /^[0-9a-f]{40}$/ ? $& : "[redacted]"}ge'
+redact() { perl -pe "$redaction"; }
 exit_of() { sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$@"; }
 
 # running | done | gone. The status file is the runner's last act, which makes
@@ -484,16 +499,17 @@ cmd_exec() {
     mapfile -d '' -t argv < "$dir/argv"
     rm -f "$dir/argv"
     set -- "${argv[@]:1}"
-    what=$(shorten "${argv[0]:-$*}") label=
-    [ "$call" = 1 ] || [ -z "${argv[0]}" ] || what=$(one_line "${argv[0]}") label=$what
+    what=$(shorten "${argv[0]:-$*}") label=$(one_line "${argv[0]}")
+    [ "$call" = 1 ] || [ -z "$label" ] || what=$label
     PATH=$(caller_var PATH)
     agent= unknown=
     { IFS= read -r -t 5 agent_session && IFS= read -r agent && IFS= read -r unknown; } <> "$dir/agent" ||
         unknown="session-message address gave no answer in 5 s"
     rm -f "$dir/agent"
     message_wait=$(caller_var JOB_MESSAGE_WAIT) remind_at=$(caller_var JOB_REMIND_AT)
-    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nsession=%s\nagent=%s\nunknown=%s\nas=%s\ncmd=%s\n' \
-        "$$" "$(born_of $$)" "$(iso)" "$PWD" "$awake" "$tty" "$agent_session" "$agent" "$unknown" "$label" "$*" > "$meta"
+    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nsession=%s\nagent=%s\nunknown=%s\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
+        "$$" "$(born_of $$)" "$(iso)" "$PWD" "$awake" "$tty" "$agent_session" "$agent" "$unknown" \
+        "$(caller_var MX_ORIGIN_SESSION)" "$call" "$label" "$*" > "$meta"
     started=$(now)
     notifies=0
     [ "$tty" = 1 ] && waits_on_max "$@"
@@ -939,6 +955,45 @@ cmd_probe() {
     [ "$found" = 1 ] || echo "no jobs under $state_root"
 }
 
+cmd_running() {
+    local json=0 of= d names=()
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --session) of=${2:-}; [ -n "$of" ] || die "running: --session needs a session's id"; shift 2 ;;
+            --json)    json=1; shift ;;
+            *)         die "running: unexpected argument '$1'" ;;
+        esac
+    done
+    shopt -s nullglob
+    for d in "$state_root"/*/; do
+        d=${d%/}
+        [ ! -f "$d/status" ] && [ -s "$d/meta" ] || continue
+        paths "${d##*/}"
+        [ "$(job_state "$status" "$meta")" != running ] || names+=("$name")
+    done
+    PERL_BADLANG=0 perl -MJSON::PP -e '
+        sub redact { local $_ = shift; '"$redaction"'; $_ }
+        my ($json, $of, $root, @names) = @ARGV;
+        my @jobs;
+        for my $name (@names) {
+            open my $in, "<", "$root/$name/meta" or next;   # removed since it was listed
+            my ($head, $command) = split /^cmd=/m, do { local $/; <$in> }, 2;
+            my %m = $head =~ /^(\w+)=(.*)$/mg;
+            next if !defined $command || $m{call} && !-d "$root/$name/claim";
+            next if length $of && !grep { ($_ // "") eq $of } @m{qw(session origin)};
+            chomp $command;
+            my $agent = eval { decode_json($m{agent}) };
+            my %given = map { $_ => length($m{$_} // "") ? $m{$_} : undef } qw(session origin as);
+            $given{as} = redact($given{as}) if $m{call} && defined $given{as};
+            push @jobs, {%given, job => $name, pid => 0 + $m{pid}, started => $m{started}, command => redact($command),
+                         tty => $m{tty} ? JSON::PP::true : JSON::PP::false, agent => ref $agent eq "HASH" ? $agent : undef};
+        }
+        @jobs = sort { $a->{started} cmp $b->{started} } @jobs;
+        if ($json) { print JSON::PP->new->canonical->latin1->encode(\@jobs), "\n"; exit }
+        for (@jobs) { (my $what = $_->{as} // $_->{command}) =~ tr/\n/ /; print "$_->{job}  since $_->{started}  $what\n" }
+    ' "$json" "$of" "$state_root" "${names[@]}"
+}
+
 cmd_log() {
     paths "${1:-}"
     [ -d "$dir" ] || die "no job '$name'"
@@ -953,6 +1008,7 @@ cmd_log() {
         esac
     done
     label=$(metaval as "$meta")
+    [ "$(metaval call "$meta")" != 1 ] || label=$(redact <<<"$label")
     echo "$name $(job_state "$status" "$meta")  ${label:-$(metaval cmd "$meta" | redact)}"
     [ -f "$status" ] && cat "$status"
     if [ -f "$log" ]; then
@@ -1016,6 +1072,7 @@ case ${1:-} in
     call)   shift; cmd_call "$@" ;;
     wait)   shift; cmd_wait "$@" ;;
     probe)  shift; cmd_probe "$@" ;;
+    running) shift; cmd_running "$@" ;;
     log)    shift; cmd_log "$@" ;;
     stop)   shift; cmd_stop "$@" ;;
     rm)     shift; cmd_rm "$@" ;;
