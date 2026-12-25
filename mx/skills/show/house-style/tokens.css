@@ -1,8 +1,9 @@
 /* The house tokens: parchment over brown ink by day, charcoal and sand by
    night, one moss accent for anything you can act on. Copy this file into the
-   project, with the font <link> from the head of demo.html, and change what the
-   project needs: the serif, the size and leading that fit it, the measure. The
-   colours and the roles stay.
+   project, with ../fonts beside it, whose fonts.css a page links first, and
+   change what the project needs: the serif, the size and leading that fit it,
+   the measure. The colours and the roles stay. For a page that stands alone,
+   `house-css` puts both inside it.
 
    Every colour is a light-dark() pair. Without data-theme on the root the
    page follows the system; data-theme="day" or "night" pins it.

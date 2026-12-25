@@ -65,10 +65,12 @@ from typing import Annotated, Literal
 import tyro
 from tyro.extras import SubcommandApp
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/show"))
+from house_css import house_css  # noqa: E402
+
 app = SubcommandApp()
 
 TEMPLATE = Path(__file__).resolve().parent / "ratings.html"
-TOKENS = Path(__file__).resolve().parents[1] / "skills/show/house-style/tokens.css"
 LOG_NAME = "ratings.jsonl"
 TEXT_PREVIEW_BYTES = 200_000
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -336,7 +338,7 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
             path = self.path.split("?")[0]
             if path == "/":
                 ratings = {sha: r for sha, r in load(log, scale).items() if sha in by_sha}
-                page = TEMPLATE.read_text().replace("/*TOKENS*/", TOKENS.read_text()).replace("/*DATA*/null", inline(
+                page = TEMPLATE.read_text().replace("/*HOUSE*/", house_css()).replace("/*DATA*/null", inline(
                     {"items": items, "ratings": ratings, "notes": load_notes(log, scale),
                      "root": root.name, "ask": ask, "scale": scale, "values": scale_values(scale, labels)}))
                 return self.reply(200, page.encode(), "text/html; charset=utf-8")

@@ -47,7 +47,7 @@ In an 80px node every text block sits 12px in from the box on every side, on bas
 
 A node carries a name, a role, and a detail, one line each, and a label is a name, not a clause: `pc` with the role line `backup hub`, never `pc — backup hub`; `repos, docs, config`, never `repos · docs · config`. Grey is for the one detail line; a card that is mostly grey text reads as unfinished.
 
-The font link is the one in `demo.html`'s head.
+The figure's file links the house's CSS as `demo.html`'s head does, and `house-css` puts it inside.
 
 ## Markers and page
 
