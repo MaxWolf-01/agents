@@ -388,6 +388,7 @@ def test_a_command_builds_the_commit_on_the_tip_and_runs_again_on_a_tip_that_mov
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_commits_check_runs_through_run_checks_on_the_commit_that_lands_and_a_merges_in_the_scratch_worktree(repo: Path, tmp_path: Path) -> None:
     branch(repo, "feature", "feature.txt")
     says = f'{{ pwd; git rev-parse HEAD; }} > "{tmp_path}/checked"'
@@ -402,6 +403,7 @@ def test_a_commits_check_runs_through_run_checks_on_the_commit_that_lands_and_a_
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_commit_no_machine_can_check_is_refused_and_not_red(repo: Path) -> None:
     before = git(repo, "rev-parse", "master")
     run = queue(repo, "commit", "--into", "master", "--build", "git commit -q --allow-empty -m release", "--needs", "camera", "--check", "true")

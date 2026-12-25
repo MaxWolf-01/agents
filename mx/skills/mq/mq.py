@@ -168,7 +168,7 @@ def main(args: "Merge | Commit | Status") -> int:
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
         else:
             what, candidate = args.build, building(args.build, args.into, args.deadline)
-        away = [RUN_CHECKS, *(word for need in getattr(args, "needs", ()) for word in ("--needs", need))] if on_a_runner(args) else []
+        away = [RUN_CHECKS, *(word for need in getattr(args, "needs", ()) for word in ("--needs", need))] if goes_to_a_machine(args) else []
         result = land(args.into, what, candidate, args.check, args.setup, args.deadline, away)
     except Outcome as refusal:
         result = refusal
@@ -180,7 +180,7 @@ def main(args: "Merge | Commit | Status") -> int:
     return EXIT[result.outcome]
 
 
-def on_a_runner(args: "Merge | Commit") -> bool:
+def goes_to_a_machine(args: "Merge | Commit") -> bool:
     return isinstance(args, Commit)
 
 
