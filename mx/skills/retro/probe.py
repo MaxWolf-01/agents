@@ -75,9 +75,14 @@ KEPT = ("LANG", "LOCALE_ARCHIVE", "NIX_LD", "NIX_LD_LIBRARY_PATH", "UV_PYTHON_PR
 SOFTWARE = (Path("/usr"), Path("/nix/store"))
 ETC = ("passwd", "group", "nsswitch.conf", "localtime", "ld.so.cache", "alternatives", "ssl/certs/ca-certificates.crt")
 # Runs in the scope, `$0` the bounds it was asked for: a host whose systemd may not set one leaves it unset and says nothing.
+# The kill of the whole group is set here, not by OOMPolicy=kill: that ends the unit with the result `oom-kill`, and GNOME tells
+# the user of each such unit that an application was stopped.
+# It is set on a cgroup inside the scope, since systemd puts the scope's own memory.oom.group back to 0 at every daemon-reload.
 BOUNDED = """at=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
-is=$(cd "$at" && cat memory.max memory.swap.max memory.oom.group pids.max | paste -sd ' ')
+is=$(cd "$at" && cat memory.max memory.swap.max pids.max | paste -sd ' ')
 [ "$is" = "$0" ] || { echo "the scope's bounds are '$is', not '$0'"; exit 1; }
+mkdir "$at/whole" && echo 0 > "$at/whole/cgroup.procs" && echo +memory > "$at/cgroup.subtree_control" &&
+echo 1 > "$at/whole/memory.oom.group" || { echo "the scope cannot be set to be killed whole"; exit 1; }
 exec "$@\""""
 # Runs in the sandbox. Its stdout is the pipe to the host, and carries the archive alone.
 RECORD = f"""exec 2>/dev/null
@@ -166,9 +171,10 @@ def unpacked(archive: bytes, names: list[str]) -> dict[str, bytes]:
 
 def scope(seconds: int) -> list[str]:
     """The command line that runs the rest of it in a bounded systemd scope, for at most `seconds`."""
-    bounds = dict(MemoryMax=MEMORY, MemorySwapMax=0, OOMPolicy="kill", TasksMax=TASKS, CPUWeight=20, RuntimeMaxSec=seconds)
+    bounds = dict(MemoryMax=MEMORY, MemorySwapMax=0, OOMPolicy="continue", TasksMax=TASKS, CPUWeight=20, RuntimeMaxSec=seconds,
+                  Delegate="yes")
     return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *(f"--property={k}={v}" for k, v in bounds.items()), "--",
-            "bash", "-c", BOUNDED, f"{MEMORY} 0 1 {TASKS}"]
+            "bash", "-c", BOUNDED, f"{MEMORY} 0 {TASKS}"]
 
 
 def sandbox(given: Path, repo: Path) -> list[str]:
