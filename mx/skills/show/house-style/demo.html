@@ -276,7 +276,6 @@
             <button class="switch" role="switch" aria-checked="true" aria-label="pressed" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')"><i></i></button>
           </label>
           <div class="field">
-            <span class="v-meta">actions</span>
             <div class="tools">
             <div class="tool">
               <button id="search" class="icon-button" aria-label="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
@@ -378,10 +377,10 @@
   </main>
 
   <template id="about">
-    <p>Every token, type role and part of the house style, drawn from <code>tokens.css</code>. The values shown are read from the stylesheet as it renders.</p>
+    <p>A project links <code>tokens.css</code> and <code>keys.js</code>, or copies them, and takes the parts it needs from this page's stylesheet. It picks its own serif, sizes and spacing, and keeps the colours and the habits.</p>
     <details>
-      <summary>Taking it into a project</summary>
-      <p>It is a floor, not a library: a project picks its own serif, sizes and spacing, and keeps the colours and the habits.</p>
+      <summary>Where the values come from</summary>
+      <p>The colours and sizes are read from the stylesheet as the page renders, so they are the ones in <code>tokens.css</code>.</p>
     </details>
   </template>
 

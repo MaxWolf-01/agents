@@ -3,7 +3,7 @@
 
      <template id="about"><p>What the page is, in a sentence or two.</p><details>…</details></template>
 
-     pageKeys([
+     pageKeys([  // a second argument names the page for the container hub, its title otherwise
        { key: "e", does: "export the sheet", at: "#export" },
        { key: ["j", "ArrowDown"], does: "next sheet", at: () => row(), run: () => step(1) },
      ])
@@ -30,10 +30,8 @@
     .key-strip span { display: inline-flex; align-items: baseline; gap: 0.375rem; }
     .page-card { box-sizing: border-box; width: min(46rem, 100vw - 2rem); max-height: calc(100dvh - 4rem); padding: 1.5rem; overflow-y: auto; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); color: var(--body); }
     .page-card::backdrop { background: color-mix(in srgb, var(--strong) 40%, transparent); }
-    .page-card header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
-    .page-card h2 { margin: 0; }
-    .page-card header button { display: inline-flex; padding: 0.25rem; border: 0; background: none; color: var(--muted); cursor: pointer; }
-    .page-card header button:hover { color: var(--accent); }
+    .page-card > button { float: right; display: inline-flex; margin-left: 1rem; padding: 0.25rem; border: 0; background: none; color: var(--muted); cursor: pointer; }
+    .page-card > button:hover { color: var(--accent); }
     .page-card p { margin-block: 0; }
     .page-card summary { color: var(--muted); cursor: pointer; }
     .page-card summary:hover { color: var(--accent); }
@@ -51,10 +49,10 @@
   }
   const chip = (key) => node("kbd", "key-chip", LABELS[key] ?? key)
 
-  window.pageKeys = (page, { title = document.title, about = "#about", toggle = "#scheme" } = {}) => {
-    const words = document.querySelector(about)?.content.cloneNode(true)
-    const scheme = document.querySelector(toggle)
-    if (!words || !scheme) throw new Error(`pageKeys: the page has no ${words ? toggle : about}`)
+  window.pageKeys = (page, title = document.title) => {
+    const words = document.querySelector("template#about")?.content.cloneNode(true)
+    const scheme = document.querySelector("#scheme")
+    if (!words || !scheme) throw new Error(`pageKeys: the page has no ${words ? "#scheme, the day and night toggle" : "template#about"}`)
     document.head.append(node("style", "", CSS))
 
     /* The card and its button */
@@ -75,10 +73,10 @@
     }
     const listed = [...list, { keys: [HOLD === "Meta" ? "cmd" : "ctrl"], does: "held, shows each key in its place" }]
 
-    const more = [...words.children].filter((el) => el.matches("details, footer"))
+    const more = [...words.children].filter((el) => el.matches("details"))
     more.forEach((el) => el.remove())
     const card = node("dialog", "page-card",
-      node("header", "", node("h2", "v-h2", title), close),
+      close,
       node("div", "prose", words),
       node("dl", "v-small", ...listed.map(({ keys, does }) => node("div", "", node("dt", "", ...keys.map(chip)), node("dd", "", does)))),
       node("div", "prose v-small", ...more))
