@@ -691,6 +691,13 @@ def test_a_build_past_its_deadline_is_refused(repo: Path, tmp_path: Path) -> Non
     assert "was still running after 1 s and was killed" in run.stderr
 
 
+@pytest.mark.parametrize(("status", "held_to", "says"), [
+    (0, 60, ""), (1, 60, "failed"), (125, 60, "gave no result"), (124, 0, "failed"),
+    (124, 60, "was still running after 60 s and was killed"), (137, 60, "was still running after 60 s and was killed")])
+def test_a_check_is_judged_by_its_exit(status: int, held_to: int, says: str) -> None:
+    assert mq.said_by(status, held_to) == says
+
+
 def time_stands_in(where: Path, monkeypatch: pytest.MonkeyPatch, takes: float) -> None:
     """The deadline is reached once the command says it is `ready`, and stopped, it is done after `takes` seconds, by which its `gate` opens. No time passes in between."""
     for name in ("ready", "gate", "never"):

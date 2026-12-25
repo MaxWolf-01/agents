@@ -464,15 +464,22 @@ def failure(command: str, tree: Path, log: Path, deadline: int, held_to: int = 0
         try:
             signal.pthread_sigmask(signal.SIG_SETMASK, unheld)
             if ended(process.pid, deadline):
-                status = process.wait()
-                if held_to and status in (OVERDUE, 128 + signal.SIGKILL):
-                    return f"was still running after {held_to} s and was killed"
-                return {0: "", 125: GAVE_NONE}.get(status, "failed")
+                return said_by(process.wait(), held_to)
             end(process)
-            return f"was still running after {deadline} s and was killed"
+            return overdue(deadline)
         except BaseException:
             end(process)
             raise
+
+
+def said_by(status: int, held_to: int) -> str:
+    if held_to and status in (OVERDUE, 128 + signal.SIGKILL):
+        return overdue(held_to)
+    return {0: "", 125: GAVE_NONE}.get(status, "failed")
+
+
+def overdue(deadline: int) -> str:
+    return f"was still running after {deadline} s and was killed"
 
 
 def let_through(mask: set[signal.Signals]) -> None:  # pragma: no cover: runs between fork and exec; test_a_call_signalled_at_an_edge_of_its_check_ends_with_it holds it
