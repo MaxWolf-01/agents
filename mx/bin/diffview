@@ -1227,7 +1227,8 @@ def write_retry(out: Path, failed: dict) -> None:
         rendered = page_id(out)
         text = out.read_text()
         data, start, end = page_data(text)
-        size = data["size"]
+        # a page rendered before it recorded its size: that of the changed files it shows
+        size = data.get("size") or diff_size([{"files": [f for f in s["files"] if f["status"] != "untouched"]} for s in data["sources"]])
         try:
             sources = [collect_source(s["spec"], data["context"]) for s in data["sources"]]
         except SystemExit:   # a branch or a worktree since removed

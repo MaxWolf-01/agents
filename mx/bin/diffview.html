@@ -128,7 +128,7 @@ tbody.hunk.focus, .fbody.focus { animation: landed .45s ease-out; }
 .hljs-string, .hljs-regexp, .hljs-char, .hljs-code { color: var(--cyan); }
 .hljs-number { color: var(--purple); }
 .hljs-literal, .hljs-type, .hljs-built_in, .hljs-builtin-name, .hljs-symbol, .hljs-attr, .hljs-title.class_, .hljs-title.class_.inherited__ { color: var(--yellow); }
-.hljs-title, .hljs-title.function_, .hljs-section { color: var(--orange); }
+.hljs-title, .hljs-title.function_ { color: var(--orange); }
 .hljs-keyword { color: var(--green); }
 .hljs-name, .hljs-selector-tag, .hljs-tag .hljs-name, .hljs-meta { color: var(--blue); }
 .hljs-meta .hljs-keyword { color: var(--red); }
@@ -267,7 +267,7 @@ body.hide-notes tr.arow, body.hide-notes .abox { display: none; }
 .top h1 .root-copy { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }   /* a button clips whole, unless it is the box that cuts */
 .top .count { font: 400 var(--meta)/1.5 var(--font-mono); font-variant-numeric: tabular-nums; }
 .top .progress { color: var(--muted); white-space: nowrap; }
-.top .title { display: flex; flex: 0 1 auto; gap: .25rem; align-items: center; min-width: 0; margin-right: auto; }
+.top .title { display: flex; flex: 0 1 auto; gap: .25rem; align-items: center; min-width: min(9rem, 20vw); margin-right: auto; }
 .top #filter { width: clamp(5rem, 14vw, 11rem); flex: none; }
 /* the filter's modes drop down under it while it is in use, taking no room in the bar */
 .top .filterbox { position: relative; display: flex; }
@@ -290,7 +290,6 @@ body.hide-notes tr.arow, body.hide-notes .abox { display: none; }
 .tool:hover .tip { display: grid; opacity: 1; transition: opacity 200ms 750ms, display 0s 750ms allow-discrete; }
 .tool:has(:focus-visible) .tip { display: grid; opacity: 1; transition: opacity 200ms 500ms, display 0s 500ms allow-discrete; }
 @starting-style { .tool:hover .tip, .tool:has(:focus-visible) .tip { opacity: 0; } }
-.top .title { min-width: min(9rem, 20vw); }
 .more-tool { display: none; }
 .top.compact .more-tool { display: inline-flex; }
 .top.compact:not(.more) .folded { position: absolute; top: 0; left: 0; clip-path: inset(50%); }
@@ -3295,8 +3294,8 @@ async function offerRewrite(box) {
   if (!sidecar) return;                       // a summary given by hand: nothing to compare against
   if (!(sidecar.retry && !sidecar.summary) && !(await watched())) return;
   const written = sidecar.for;
-  if (!written || !DATA.size) return;
-  const moved = Math.abs(DATA.size.adds - written.adds) + Math.abs(DATA.size.dels - written.dels);
+  if (!written || sidecar.summary && !DATA.size) return;
+  const moved = sidecar.summary && Math.abs(DATA.size.adds - written.adds) + Math.abs(DATA.size.dels - written.dels);
   const at = new Date(written.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const title = !sidecar.summary ? "no summary was written. Click to try again."
     : moved ? `written ${at} for +${written.adds} −${written.dels}; the diff is now +${DATA.size.adds} −${DATA.size.dels}. Click to rewrite it for the diff as it is.`

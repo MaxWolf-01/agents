@@ -1334,12 +1334,13 @@ def retry(w: World) -> None:
 
 @scenario
 def offer(w: World) -> None:
-    """A page rendered without a summary, no watcher running: it offers one, and the hub that serves it writes it, for
-    the diff the page shows or not at all."""
+    """A page rendered without a summary, by a diffview that recorded no size yet, no watcher running: it offers one,
+    and the hub that serves it writes it, for the diff the page shows or not at all."""
     w.served()
     repo, out = w.repo, w.pages / "offer.html"
     (repo / "a.txt").write_text("one\n")
     subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--no-auto-summary", "-o", str(out)], env=HUB_ENV, check=True, capture_output=True)
+    out.write_text(re.sub(r'"size": \{"files"[^}]*\}, ', "", out.read_text(), count=1))
     (repo / "a.txt").write_text("one\ntwo\n")
     page = w.browser.new_page()
     page.goto(served(out))
