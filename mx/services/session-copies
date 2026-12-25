@@ -17,6 +17,9 @@ the source deleted, the next pull deletes. Each pull that finishes records besid
 `<root>/<name>/<user>.pulled.json`, when it read the source and where the source's home is there: {"at", "home"},
 which the container hub reads the copy by.
 
+A file lands in a copy whole. What a pull that was cut off had received of one waits beside the copy, in
+`<root>/<name>/<user>.partial/`, and the next pull goes on from there.
+
 A source on this host is left out, so a host's own sessions never land among its copies. A source that does not
 answer, or whose ssh agent holds no key, is skipped, and its copy stays as the last pull left it. The run is a skip
 when no source was pulled, and a failure when any source that answered could not be.
@@ -49,10 +52,13 @@ MX = Path(__file__).resolve().parents[1]
 # `hosts` has it: a source nobody has reached from here yet is pulled too.
 SSH = ["ssh", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=15", "-oServerAliveCountMax=3",
        "-oStrictHostKeyChecking=accept-new"]
+# rsync does not wait for the ssh it runs, so its own exit code says that ssh failed only where ssh was gone in time. The
+# shell between them says on stderr how ssh ended.
+RSH = f"""sh -c '"$@"; code=$?; echo "ssh exited $code" >&2; exit $code' sh {' '.join(SSH)}"""
 # Symlinks, devices and special files are left out, and permissions are not carried over: the sender may be a worker
 # user, whose rsync is whatever binary it put on its own PATH, and a copy is data for reading, nothing else.
 RSYNC = ["rsync", "--recursive", "--times", "--delete", "--delete-excluded", "--prune-empty-dirs",
-         "--filter=. -", f"--rsh={' '.join(SSH)}"]
+         "--compress", "--filter=. -", f"--rsh={RSH}"]
 
 # Run on the source, by sh whatever the login shell is (zsh fails a glob that matches nothing). It names the user
 # the login landed as (sshd sets USER) and its home, the account directories (the patterns it is handed), then every
@@ -208,12 +214,16 @@ def rsync_filter(copied: list) -> str:
 
 
 def rsync(source: str, copy: Path, rules: str) -> None:
-    run = subprocess.run([*RSYNC, f"{source}:", f"{copy}/"], input=rules, capture_output=True, text=True,
-                         check=False)
-    if run.returncode == 255:
+    # Outside the copy, whose readers and whose --delete would find it. Files of one name share a place here: rsync checks
+    # what it goes on from, so one cut off after another only costs the first its head start.
+    partial = copy.with_name(f"{copy.name}.partial")
+    run = subprocess.run([*RSYNC, f"--partial-dir={partial.absolute()}", f"{source}:", f"{copy}/"], input=rules,
+                         capture_output=True, text=True, check=False)
+    if run.returncode and "ssh exited 255" in run.stderr:
         raise Skipped(f"{source} stopped answering mid-pull: {run.stderr.strip()[-200:]}")
     if run.returncode not in (0, 24):  # 24: a file vanished while it was being copied, which the next pull settles
         raise RuntimeError(f"rsync from {source} exited {run.returncode}: {run.stderr.strip()[-300:]}")
+    shutil.rmtree(partial, ignore_errors=True)  # left over: the start of a file the source has deleted since
 
 
 def summarise(results: dict[str, tuple[str, str]], run_log: Path | None) -> int:
