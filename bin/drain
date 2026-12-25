@@ -38,7 +38,7 @@ Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), w
     told    {"about": "change"|"dry", "upto": lines of the log it covers, "budgets": [str], "said": str}
     untold  {"error": str}
 
-The loop runs $DRAIN_TELL (default `hv tell --ping`) with a message for the hypervisor on its stdin, once when somebody but the
+The loop runs $DRAIN_TELL (default `hv tell --ping`, with the bin/hv beside this file) with a message for the hypervisor on its stdin, once when somebody but the
 hypervisor changed the prompt or a limit, and once a plan when a budget has nothing left to do.
 
 `status --json`, and each line of `watch`:
@@ -812,7 +812,7 @@ class Loop:
         except BlockingIOError:
             die("a loop runs already; `drain status` shows what it does")
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
-        self.teller = shlex.split(os.environ.get("DRAIN_TELL") or "hv tell --ping")
+        self.teller = shlex.split(os.environ.get("DRAIN_TELL") or shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
         self.log = Log()
         self.selector = selectors.DefaultSelector()
         self.notify = Inotify(DIR)
