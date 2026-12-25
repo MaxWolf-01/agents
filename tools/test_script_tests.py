@@ -20,6 +20,8 @@ STAND_INS = {
     "skips-a-case": "echo 'skip the page: no browser'",
     "fails": "echo 'FAIL it holds'\nexit 1",
     "dies": "echo 'a last word'\nexit 3",
+    "scenarios": "each=(\n@scenario\ndef one_that_holds\n@scenario\ndef one_that_does_not\n)\n"
+                 "echo \"FAIL $1\"\n[ \"$1\" = one-that-holds ]",
     "leaves-a-process-in-its-namespace": f"setsid sleep 600.{TAG}1 >/dev/null 2>&1 &",
     "leaves-a-process-outside-one": f"# runs outside the namespace: a stand-in\nsetsid sleep 600.{TAG}2 >/dev/null 2>&1 &",
 }
@@ -53,6 +55,8 @@ def report(tmp_path_factory: pytest.TempPathFactory) -> str:
     (r".*Warning: skip the page: no browser", "...and the case it skipped is a warning"),
     (r"FAILED tests/fails\.test.* - .*it holds", "one with a failed check fails, naming the check"),
     (r"FAILED tests/dies\.test.* - .*exited 3: a last word", "one that dies fails, with its exit and its last line"),
+    (r"PASSED tests/scenarios\.test::one-that-holds", "a scenario is run by its name"),
+    (r"FAILED tests/scenarios\.test::one-that-does-not - .*one-that-does-not", "...and a red one is named by it"),
     (r"PASSED tests/leaves-a-process-in-its-namespace\.test", "what one leaves running ends with its namespace"),
     (r"FAILED tests/leaves-a-process-outside-one\.test.* - .*left running", "one with no namespace that leaves a process fails"),
 ])
@@ -68,11 +72,14 @@ def test_nothing_a_file_started_outlives_it(report: str) -> None:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_every_file_is_a_full_path_check() -> None:
-    held = [subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "--co", "-m", which, "tests"],
-                           cwd=ROOT, capture_output=True, text=True, timeout=120).stdout.count(".test::")
-            for which in ("full_path", "not full_path")]
-    assert held == [len(list((ROOT / "tests").rglob("*.test"))), 0]
+def test_every_file_is_a_full_path_check_and_every_scenario_one_of_its_own() -> None:
+    held, fast = [re.findall(r"^(tests/.*\.test)::(.*)$", subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "--co", "-m", which, "tests"],
+        cwd=ROOT, capture_output=True, text=True, timeout=120).stdout, re.M) for which in ("full_path", "not full_path")]
+    assert ({file for file, _ in held}, fast) == ({str(file.relative_to(ROOT)) for file in (ROOT / "tests").rglob("*.test")}, [])
+    offered = subprocess.run([ROOT / "tests/container-hub/view.test", "--help"], capture_output=True, text=True, timeout=120).stdout
+    scenarios = [name for file, name in held if file == "tests/container-hub/view.test"]
+    assert len(scenarios) > 1 and all(name in offered for name in scenarios)
 
 
 @pytest.mark.parametrize(("base", "tree", "added"), [

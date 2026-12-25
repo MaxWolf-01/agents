@@ -1,5 +1,7 @@
-"""Collects each `*.test` file under tests/ as one full-path check. A file is a script of its own, bash or Python, that
-also runs directly; check.sh and check.py hold what they share.
+"""Collects each `*.test` file under tests/ as one full-path check, and one with scenarios as a check for each of them.
+A file is a script of its own, bash or Python, that also runs directly; check.sh and check.py hold what they share.
+A scenario is a function under `@scenario`, takes no state from another, and is run by its name, with - for _, as the
+file's argument.
 
 It exits 0 when every check passed, and 77 to skip, after a line `skip: <why>`; one that skips some of its cases prints
 `skip <what>: <why>` for each and passes, and each becomes a warning.
@@ -9,6 +11,7 @@ short enough for a unix socket. One that drives what refuses to run in a namespa
 """
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +22,7 @@ import pytest
 
 SKIPPED = 77
 SECONDS = 1800
+SCENARIO = re.compile(r"^@scenario\ndef (\w+)", re.M)
 KILL_AFTER = 10
 # With the user bus in reach, tmux asks systemd to move a pane's process by its number in the namespace, which systemd reads
 # as one of the host's; so the runtime directory is empty here too, for a run the Makefile did not start.
@@ -35,17 +39,20 @@ def pytest_collect_file(file_path: Path, parent: pytest.Collector) -> pytest.Col
 class ScriptFile(pytest.File):
     def collect(self) -> Iterator[pytest.Item]:
         text = self.path.read_text()
-        item = Script.from_parent(self, name=self.path.stem, dependencies="\n# /// script" in text,
-                                  outside=any(line.startswith("# runs outside the namespace: ") for line in text.split("\n", 5)[:5]))
-        item.add_marker("full_path")
-        if item.outside:
-            item.add_marker("user_systemd")
-        yield item
+        outside = any(line.startswith("# runs outside the namespace: ") for line in text.split("\n", 5)[:5])
+        for scenario in [name.replace("_", "-") for name in SCENARIO.findall(text)] or [None]:
+            item = Script.from_parent(self, name=scenario or self.path.stem, scenario=scenario,
+                                      dependencies="\n# /// script" in text, outside=outside)
+            item.add_marker("full_path")
+            if outside:
+                item.add_marker("user_systemd")
+            yield item
 
 
 class Script(pytest.Item):
-    def __init__(self, *, dependencies: bool, outside: bool, **kwargs) -> None:
+    def __init__(self, *, scenario: str | None, dependencies: bool, outside: bool, **kwargs) -> None:
         super().__init__(**kwargs)
+        self.command = [str(self.path), *([scenario] if scenario else [])]
         self.dependencies, self.outside = dependencies, outside
 
     def runtest(self) -> None:
@@ -54,7 +61,7 @@ class Script(pytest.Item):
         scratch = tempfile.mkdtemp(prefix="t.", dir="/tmp")
         try:
             ran = subprocess.run(
-                [*([] if self.outside else CONTAINED), "env", f"TMPDIR={scratch}", "timeout", "-k", str(KILL_AFTER), str(SECONDS), str(self.path)],
+                [*([] if self.outside else CONTAINED), "env", f"TMPDIR={scratch}", "timeout", "-k", str(KILL_AFTER), str(SECONDS), *self.command],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
