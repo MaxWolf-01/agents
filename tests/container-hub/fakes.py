@@ -15,6 +15,7 @@ import itertools
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -22,10 +23,11 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import weakref
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
@@ -264,6 +266,66 @@ class Hub:
         entry.write_text(json.dumps({"pid": process.pid, "procStart": started(process.pid), "sessionId": session,
                                      "status": "idle", "statusUpdatedAt": int(time.time() * 1000), "cwd": str(self.home)}))
         return process
+
+
+class Line:
+    """The line to a peer: a socket at `path` that carries each connection to the peer's own at `to`, and back. While
+    `holds` says so of a request's path, the request is taken and nothing of its answer comes, nor more of an answer
+    under way, an event stream's. `asked` names each request's path and `back` what came back for it."""
+
+    def __init__(self, path: Path, to: Path):
+        self.path, self.to, self.holds = path, to, lambda _: False
+        self.asked: list[str] = []
+        self.back: list[tuple[str, bytes]] = []
+        self.changed = threading.Condition()
+        self.listening = socket.socket(socket.AF_UNIX)
+        self.listening.bind(str(path))
+        self.listening.listen(128)
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def hold(self, holds: Callable[[str], bool] = lambda _: True) -> None:
+        with self.changed:
+            self.holds = holds
+            self.changed.notify_all()
+
+    def let_go(self) -> None:
+        self.hold(lambda _: False)
+
+    def accept(self) -> None:
+        while True:
+            conn, _ = self.listening.accept()
+            threading.Thread(target=self.carry, args=(conn,), daemon=True).start()
+
+    def carry(self, conn: socket.socket) -> None:
+        with conn, socket.socket(socket.AF_UNIX) as peer:
+            head = b""
+            while b"\r\n\r\n" not in head:
+                if not (got := conn.recv(65536)):
+                    return
+                head += got
+            asked = head.split(b" ", 2)[1].decode()
+            self.asked.append(asked)
+            back = b""
+            try:
+                self.free(asked)
+                peer.connect(str(self.to))
+                peer.sendall(head)
+                while True:
+                    for ready in select.select([conn, peer], [], [])[0]:
+                        self.free(asked)
+                        if not (got := ready.recv(65536)):
+                            return
+                        if ready is peer:
+                            back += got
+                        (conn if ready is peer else peer).sendall(got)
+            except OSError:
+                pass  # either end went
+            finally:
+                self.back.append((asked, back))
+
+    def free(self, asked: str) -> None:
+        with self.changed:
+            self.changed.wait_for(lambda: not self.holds(asked))
 
 
 class Unix(http.client.HTTPConnection):
