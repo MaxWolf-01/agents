@@ -249,10 +249,8 @@ def file_links(session_id: str, cwd: Path, page: str) -> dict[str, list[str]]:
     refused = ask_hub("POST", HUB_REFUSED, {"targets": list(urls)}, HUB_WAIT).get("copies", []) if urls else []
     came: dict[str, list[str]] = {}
     for url in refused:
-        if (left := ends - time.monotonic()) <= 0:
-            break
         body = {"target": url, "session": session_id, "cwd": str(cwd), "aside": True, "by": "turn"}
-        filed = "id" in ask_hub("POST", HUB_OPEN, body, left)
+        filed = "id" in ask_hub("POST", HUB_OPEN, body, max(0, ends - time.monotonic()))
         came.setdefault("filed" if filed else "not_filed", []).append(urls[url])
     return came
 
