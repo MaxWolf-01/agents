@@ -328,14 +328,15 @@ def test_a_send_that_fails_leaves_nothing_on_the_host(stub: Path, worker: Path, 
 
 @pytest.fixture
 def small_mx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An mx whose one script ends at once, so that what a send costs is what its repos cost."""
+    """An mx of NOISE / 2 bytes compressed, whose one script ends at once."""
     (tmp_path / "mx").mkdir()
     (tmp_path / "mx/true").write_text("#!/bin/sh\n")
     (tmp_path / "mx/true").chmod(0o755)
+    (tmp_path / "mx/picture").write_text(noise(9))
     monkeypatch.setattr(placed, "MX", tmp_path / "mx")
 
 
-NOISE = 1_000_000  # bytes that no compression shrinks
+NOISE = 1_000_000  # hex digits, which compress to half
 
 
 def noise(seed: int) -> str:
@@ -363,19 +364,21 @@ def refs(repo: Path) -> str:
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("held", ["nothing", "a dispatch copy"])
-def test_a_run_sends_what_its_host_lacks_of_a_repo(stub: Path, worker: Path, mine: Path, small_mx: None, held: str) -> None:
+def test_a_run_sends_what_its_host_lacks_of_a_repo(
+        stub: Path, worker: Path, mine: Path, small_mx: None, capsys: pytest.CaptureFixture, held: str) -> None:
     commit(mine, {"old": noise(1)}, "old")
     git(mine, "tag", "-a", "v1", "-m", "one")
     if held == "a dispatch copy":
-        git(mine, "clone", "-q", "--bare", str(mine), str(worker / "repos/dispatch/any-name.git"))
+        git(mine, "clone", "-q", "--bare", str(mine), str(worker / "repos/dispatch/.any-name.git"))
     commit(mine, {"new": "a line\n"}, "new")
     first, clone = sent(stub, worker, mine)
-    assert (first > NOISE / 2) == (held == "nothing") and (held == "nothing" or first < NOISE / 20)
+    assert NOISE * 0.9 < first < NOISE * 1.2 if held == "nothing" else NOISE * 0.4 < first < NOISE * 0.6, "mx, and the old commit where it is missing"
     assert refs(clone) == refs(mine)
 
     commit(mine, {"newer": noise(2)[:20_000]}, "newer")
     second, clone = sent(stub, worker, mine)
-    assert 10_000 < second < NOISE / 20, "the second run's own commit"
+    assert 10_000 < second < NOISE / 20, "the second run's own commit alone, and no mx"
+    assert "to send to agent@box: 0.0 MB (" in capsys.readouterr().out.splitlines()[-1]
     assert refs(clone) == refs(mine) and (clone / "newer").is_file()
     assert (worker / ".cache/retro-kept").stat().st_mode & 0o777 == 0o700
 
@@ -431,8 +434,9 @@ def test_a_run_with_more_to_send_than_its_bound_sends_nothing(
     commit(mine, {"big": noise(1) + noise(2) + noise(3)}, "big")
     with pytest.raises(SystemExit, match="more than the 1 MB --send-at-most allows"):
         sent(stub, worker, mine, at_most=1)
-    assert "to send to agent@box: 1." in capsys.readouterr().out
-    assert (stub / "sent").stat().st_size < 10_000 and list((worker / ".cache/retro").iterdir()) == []
+    assert "to send to agent@box: 2." in capsys.readouterr().out
+    assert (stub / "sent").stat().st_size < 10_000, "the questions rsync asked"
+    assert list((worker / ".cache/retro").iterdir()) == []
 
 
 @pytest.mark.starts_process

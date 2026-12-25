@@ -59,12 +59,11 @@ export MODEL_RUNS_LOG=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
 HOME=$home bwrap --die-with-parent --dev-bind / / --bind "$PWD$home" "$home" --chdir "$home" "$PWD/$1" "${@:2}" 9>&-
 echo $? > status
 """
-CLEAR = f'mkdir -p -m 700 ~/{TREES} ~/{KEPT} && cd ~/{TREES} && rm -rf -- "$1"-[0-9]* && mkdir "$2"'
+CLEAR = f'mkdir -p -m 700 ~/{TREES} ~/{KEPT} && mkdir -p ~/{KEPT}/mx && cd ~/{TREES} && rm -rf -- "$1"-[0-9]* && mkdir "$2" "$2/mx"'
 # A line for each copy of a repo there: its path in the home, then its refs' objects and a sample of its commits, dense
 # among the newest, so that a copy whose tips are unknown here still shows how far back the two agree.
-# A shallow copy lacks what its commits build on.
-LIST = fr"""cd && for copy in {KEPT}/*.git repos/dispatch/*.git; do
-    [ -d "$copy" ] && [ ! -s "$copy/shallow" ] || continue
+LIST = fr"""cd && shopt -s dotglob && for copy in {KEPT}/*.git repos/dispatch/*.git; do
+    [ -d "$copy" ] || continue
     printf '%s\t' "$copy"
     {{ git --git-dir="$copy" for-each-ref --format='%(objectname)'
       git --git-dir="$copy" rev-list --all | awk 'NR >= next_shown {{ print; next_shown = NR * 1.1 }}'; }} 2> /dev/null | sort -u | tr '\n' ' '
@@ -72,7 +71,7 @@ LIST = fr"""cd && for copy in {KEPT}/*.git repos/dispatch/*.git; do
 done"""
 NO_UPKEEP = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false"
 # Reads lines of a repo's number, a copy and the objects to take from it; prints lines of a number and an object the
-# host then holds, with everything it reaches.
+# host then holds, with everything it reaches: git refuses a ref whose history is cut off in a shallow copy.
 FILL = fr"""{NO_UPKEEP}
 cd ~/{TREES}/"$1" && exec 8> ~/{KEPT}/lock && flock -s 8 || exit
 while IFS=$'\t' read -r repo copy objects; do
@@ -167,7 +166,7 @@ def send(host: str, run: Path, name: str, repos: Sequence[Path], files: Sequence
     there = f"{host}:{TREES}/{tree}"
     the_run = ["--relative", "--no-implied-dirs", *map(str, (run, *files)), f"{there}/"]
     # by checksum: every install of the plugin gives its files new times
-    this_mx = ["--exclude=__pycache__", "--checksum", f"--copy-dest=../../../{KEPT}/mx", f"{MX}/", f"{there}/mx/"]
+    this_mx = ["--exclude=__pycache__", "--checksum", f"--copy-dest=../../../../{KEPT}/mx", f"{MX}/", f"{there}/mx/"]
     on(host, CLEAR, name, tree)
     try:
         with tempfile.TemporaryDirectory(dir=run.parent) as scratch:
