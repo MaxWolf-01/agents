@@ -83,6 +83,9 @@ class Args:
     agent: Annotated[str | None, tyro.conf.arg(metavar="AGENT")] = None
     """An agent definition of the project's or the plugin's (mx:<name>)."""
     cwd: Path = Path(".")
+    short_cache: bool = False
+    """Its calls come close together, so its prompt cache need outlive only a few minutes, which costs less to write.
+    One that waits longer on a command writes its whole context again."""
     """The directory the subagent runs in."""
     base: Literal["claude", "pi"] = "claude"
     """The base harness. pi's adapter starts no sessions yet."""
@@ -125,7 +128,7 @@ def main(args: Args) -> int:
     (run / "prompt.md").write_text((HERE / "prompt.md").read_text() + ("" if held is not None else shared_prompt()))
     needs = [*which, "--model", args.model, "--effort", args.effort, *limits(held, run, isolated()),
              "--no-subagents", "--apart", "--append-system-prompt-file", str(run / "prompt.md"),
-             *(["--agent", args.agent] if args.agent else [])]
+             *(["--agent", args.agent] if args.agent else []), *(["--short-cache"] if args.short_cache else [])]
     origin = os.environ.get("MX_ORIGIN_SESSION") or caller
     (run / "run").write_text(launch(run, needs, origin))
     (run / "run").chmod(0o755)

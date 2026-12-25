@@ -248,6 +248,16 @@ def test_a_held_caller_cannot_start_its_subagent_elsewhere_or_as_another_agent(
     assert "SPAWN_NEEDS holds the subagent" in capsys.readouterr().err and not any(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("held", [None, "[]"])
+def test_the_short_cache_is_each_starts_own_choice_held_or_not(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, held: str | None) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("SPAWN_NEEDS", held) if held else monkeypatch.delenv("SPAWN_NEEDS", raising=False)
+    monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "", ""))
+    for name, short in (("quick", True), ("probes", False)):
+        assert script.main(script.Args(name, "x", "opus", "low", short_cache=short)) == 0
+        assert ("--short-cache" in (tmp_path / name / "1/run").read_text().split()) == short
+
+
 @pytest.mark.starts_process
 def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Path) -> None:
     home = stub / "home"

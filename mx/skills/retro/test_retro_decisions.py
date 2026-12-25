@@ -227,6 +227,8 @@ def test_a_stages_prompt_says_how_its_readers_start_and_on_what(kind: decide.Kin
 def test_read_fresh_reads_its_run_directory_alone_and_the_later_stages_the_repos_their_trackers_and_the_skills(
         kind: decide.Kind, stage: decide.Stage) -> None:
     repos = {WORKFLOW: [AGENTS, DOTFILES, AGENT, DOTFILES / "agent"], REPO: [DOTFILES, QUARTZ, DOTFILES / "agent"]}[kind]
+    assert "--effort <effort> --short-cache\n" in prompt
+    assert ("The tests reader alone starts without `--short-cache`" in prompt) == (stage.name == "lens-pass"), "it runs the probes"
     assert stage.fresh == (stage is kind.stages[0])
     assert asked(stage, KINDS[kind], "reads") == [str(d) for d in ([RUN] if stage.fresh else [RUN, *repos, decide.HERE.parent])]
 
