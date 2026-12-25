@@ -6,7 +6,7 @@
 """Check the hub's disk watch: what the watch loop reads, and when, while a hub tab listens. Run it directly; no
 framework.
 
-The hub's module is loaded in this process, as decisions.test loads it (fakes.World), and its watch loop is stepped
+The hub's module is loaded in this process (fakes.World), and its watch loop is stepped
 here one wait at a time (watch_step), on waits a few hundredths of a second long in place of its own (PACE, SETTLE),
 but for one world where the loop runs as the hub runs it, in a thread of its own. A listener is a queue, as a hub
 tab's event stream holds one, and joins as the stream joins it. That every kind of change a unit is read from reaches

@@ -473,6 +473,10 @@ NO_PROCESS = 2**22 + 1
 """A pid no process has: one past the most the kernel gives (PID_MAX_LIMIT)."""
 
 
+NO_COMMIT = "0123abc"
+"""A commit no repo of a world has."""
+
+
 @dataclass(frozen=True)
 class Commit:
     sha: str
@@ -551,11 +555,11 @@ class InProcess(World):
         self.registered(session, pid=pid, started=started(pid), **extra)
 
     def diffview(self, args: list[str], cwd: Path) -> str:
-        """A page naming the ranges it was asked for; none for a range that ends at a commit named `missing`."""
+        """A page naming the ranges it was asked for; none for a range that ends at NO_COMMIT."""
         specs = args[:args.index("-o")]
         self.renders.append(specs)
-        if any(spec.endswith("..missing") for spec in specs):
-            return "failed: no commit missing"
+        if any(spec.endswith(f"..{NO_COMMIT}") for spec in specs):
+            return f"failed: no commit {NO_COMMIT}"
         page(Path(args[args.index("-o") + 1]), diffview_page(cwd, "notes.txt"))
         return ""
 

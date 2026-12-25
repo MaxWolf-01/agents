@@ -23,7 +23,6 @@ omit =
     # The board's browser probes: test code of test_board_layout.py's full-path checks, run by Playwright.
     mx/skills/tracker/board_probe_*.py
     # Commands whose decisions no call tests: their checks are the .test files under tests/, which this measurement does not run.
-    mx/bin/container-hub
     mx/bin/diffview
     mx/bin/extract-conversation.py
     mx/bin/ratings

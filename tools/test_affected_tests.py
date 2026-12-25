@@ -12,7 +12,7 @@ def reached(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 
 
 @pytest.mark.parametrize(("change", "test"), [
-    ("mx/skills/session-page/session_page.py", "tests/container-hub/decisions.test"),
+    ("mx/skills/session-page/session_page.py", "tests/container-hub/server.test"),
     ("mx/skills/show/house-style/tokens.css", "tests/ratings/ratings.test"),
     ("bin/quota-spender", "tests/quota-spender.test"),
     ("tests/check.sh", "tests/job/job.test"),

@@ -1,5 +1,7 @@
 """What fakes.InProcess answers the hub in place of a process, held to the process itself."""
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -18,23 +20,24 @@ def asked(w: fakes.World) -> dict:
     w.committed(agent, "map-columns", other, "review")
     fakes.page(agent / "show/csv-import/plan.md", "# plan\n")
     w.commit(agent, f"a plan\n\nSession: {one}", "show/csv-import/plan.md")
-    w.commit(code, "notes", fakes.page(code / "notes.txt", "one\n").name)
     loose = fakes.page(code / "loose.txt", "in no commit\n")
     tracker = w.hub.read_tracker(agent)
     _, by_session = w.hub.read_log(agent, agent / ".git")
-    ticket = agent / "tickets/map-columns.md"
+    ticket, tips = agent / "tickets/map-columns.md", []
+    for text in ("one\n", "two\n"):
+        w.commit(code, "notes", fakes.page(code / "notes.txt", text).name)
+        tips.append(next((code / ".git/refs/heads").iterdir()).read_text().strip())
     written = ticket.read_text()
 
     def rendered(recorded: str) -> tuple[bool, int]:
         ticket.write_text(written.replace("size: S\n", f"size: S\ndiff:\n  - code@{recorded}\n"))
         found, status, _ = w.hub.render_diff(agent / "tickets", "map-columns")
-        return bool(found and w.hub.is_diffview(found)), status
+        return w.hub.is_diffview(found), status
 
     answers = {
         "root": tracker.root.relative_to(w.home.resolve()), "tickets": tracker.tickets, "log": by_session,
         "served": [w.hub.serving(path) for path in (code / "notes.txt", loose)],
-        "diffs": [rendered("HEAD~1..HEAD"), rendered("HEAD~1..missing")],
-        "ended": w.hub.dispatched(fakes.NO_PROCESS),
+        "diffs": [rendered(f"{tips[0]}..{end}") for end in (tips[1], fakes.NO_COMMIT)],
     }
     (agent / "tickets/half-written.md").write_text("no frontmatter yet\n")
     with pytest.raises(Exception, match="half-written"):
@@ -53,6 +56,23 @@ def test_git_the_tracker_and_diffview_answer_the_hub_as_their_stand_ins_do(tmp_p
     stood_in, real = told
     assert stood_in == real
     assert real["log"] == {SESSIONS[0]: ["csv-import", "map-columns"], SESSIONS[1]: ["map-columns", "csv-import"]}
+    assert (real["served"], real["diffs"]) == (["whole", None], [(True, 200), (False, 502)])
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_dispatched_workers_process_is_told_by_its_environment(tmp_path: Path) -> None:
+    with fakes.process_kept():
+        w, told = fakes.InProcess(tmp_path), []
+        dispatched = fakes.load(w.clock, w.hub.STATE).dispatched
+        for extra in ({}, {"DISPATCH_WORKLOG": "/w/log"}):
+            process = subprocess.Popen(["cat"], env={**os.environ, **extra}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            process.stdin.write(b"\n")
+            process.stdin.flush()
+            process.stdout.read(1)  # cat runs, so /proc has its environment rather than this process's
+            told.append(dispatched(process.pid))
+            process.communicate()
+        assert (told, dispatched(fakes.NO_PROCESS)) == ([False, True], False)
 
 
 @pytest.mark.full_path
