@@ -330,6 +330,30 @@ def test_a_message_that_does_not_get_through_waits_and_is_sent_at_a_later_poll(o
     assert (entry["pending"], entry["error"], len(outside.told)) == (None, None, 1)
 
 
+@pytest.mark.parametrize(("hours_left", "used"), [
+    pytest.param(9, "0.99", id="the week caught up with the line"),
+    pytest.param(-1, "0.5", id="the week reset"),
+])
+def test_a_message_that_no_longer_holds_when_the_hypervisor_is_back_is_not_sent(outside, hours_left, used):
+    outside.asleep = "No route to host"
+    alpha = qs.Account("alpha")
+    alpha.step(TEN_OUT, None, S, TELL)
+    outside.asleep = None
+    outside.weeks["alpha"] = week(used)
+    entry = alpha.step(AT - hours_left * HOUR, None, S, TELL)
+    assert (entry["pending"], entry["error"], outside.told) == (None, None, [])
+
+
+def test_a_pause_undone_before_the_hypervisor_heard_of_it_leaves_nothing_to_tell(outside):
+    alpha = qs.Account("alpha")
+    alpha.step(TEN_OUT, None, S, TELL)
+    outside.asleep = "No route to host"
+    assert "is paused" in alpha.step(TEN_OUT + 60, "spawn", S, TELL)["pending"]
+    outside.asleep = None
+    entry = alpha.step(TEN_OUT + 120, None, S, TELL)
+    assert (entry["pending"], entry["error"], len(outside.told)) == (None, None, 1)
+
+
 def test_a_poll_that_reads_no_week_keeps_the_last_reading_and_says_so(outside):
     alpha = qs.Account("alpha")
     alpha.step(TEN_OUT, None, S, TELL)
