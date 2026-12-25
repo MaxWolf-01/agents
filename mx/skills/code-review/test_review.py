@@ -559,9 +559,12 @@ def test_a_review_leaves_the_reviewed_tree_as_it_found_it(repo):
     """Run from an agent repo, a listed repo or one nested in a worker's worktree, `review` once
     wrote its reports to an `agent/reviews/` of the tree it stood in, where nothing reads them and
     where they showed as untracked debris; the scratch repo has no `agent/` and ignores nothing."""
-    done = run(repo, "--reviewers", "tests")
+    (repo.parent / "runs.jsonl").write_text(read_review(short(repo, "main~1")) + "\n")
+
+    done = bare(repo, "--reviewers", "tests")
 
     assert done.returncode == 0, done.stderr
+    assert f"since {short(repo, 'main~1')}, the end of the last review" in done.stderr
     assert git(repo, "status", "--porcelain", "--ignored") == ""
     assert done.stdout.strip() == str(review_dir(repo) / "tests.md")
 

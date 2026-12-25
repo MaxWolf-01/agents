@@ -165,6 +165,7 @@ def test_continue_resumes_the_names_latest_session_as_its_next_run(stub: Path) -
     assert after(argv, "--resume") == first["session"] == told["session"] and "--fork-session" not in argv
     assert told["run"].endswith("/survey/2") and message.startswith("Now sum.")
     assert Path(first["report"]).exists() and Path(told["report"]).exists(), "each run keeps its own report"
+    assert [json.loads(line)["because"] for line in (stub / "runs.jsonl").read_text().splitlines()] == ["first", "comments"]
 
 
 @pytest.mark.starts_process

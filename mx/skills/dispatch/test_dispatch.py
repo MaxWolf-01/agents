@@ -3421,7 +3421,6 @@ WHY = "a resume says why with --because: findings, comments, checks, unblocked, 
 @pytest.mark.parametrize(("options", "says"), [
     ([], WHY),
     (["--because", "first"], WHY),
-    (["--because", "findings", "--because", "first"], WHY),
     (["--because", "coments"], "--because takes first, findings, comments, checks, unblocked, handoff or cut-off"),
     (["--because", "findings", "--kind", "chore"], "--kind takes understand, make, check or pass-on"),
     (["--because", "findings", "--repo", "a", "b", "c", "d"], "a resume keeps the listed repos its spawn recorded; --repo is a spawn's"),

@@ -101,8 +101,8 @@ names() {
 }
 
 # Sets `run_id`, `run_runner` (the runner that run was started with), `run_harness` (the base
-# harness it ran on, empty for a line from before the column, whose run was the default's) and `run_effort` (the effort it
-# ran at) from the newest manifest line for <name>; all empty when it never ran.
+# harness it ran on, empty for a line from before the column, whose run was the default's), `run_effort` (the effort it
+# ran at) and `run_kind` (what it was for) from the newest manifest line for <name>; all empty when it never ran.
 current_run() {
     run_id= run_runner= run_effort= run_harness= run_kind=
     [ -f "$manifest" ] || return 0
@@ -530,7 +530,7 @@ resume() {
     run_harness=${run_harness:-${DISPATCH_DEFAULT_HARNESS:-}}
     [ "${DISPATCH_HARNESS:-}" = "$run_harness" ] ||
         die "$name ran on $run_harness, whose conversation $2 cannot resume; resume it on a model $run_harness runs, or spawn afresh"
-    # Empty for a round started before the manifest recorded efforts: it ran at a spawn's default.
+    # Either is empty for a round started before the manifest recorded it: that one ran at a spawn's default effort.
     effort=${effort:-$run_effort} kind=${kind:-$run_kind}
     resuming=1
     spawn "$1" "$2" "$session"
