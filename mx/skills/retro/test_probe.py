@@ -319,6 +319,18 @@ def test_a_repo_whose_make_test_names_no_TESTS_reads_as_a_baseline_that_failed_f
 
 
 @pytest.mark.starts_process
+def test_a_repo_whose_make_test_stops_on_a_file_it_does_not_know_is_probed(run, repo, unscoped):
+    unknown = "$(filter-out $(wildcard test_*.sh),$(TESTS))"
+    (repo / "Makefile").write_text(f"$(if {unknown},$(error no such test file: {unknown}))\n{MAKEFILE}")
+    subprocess.run([*GIT, "commit", "-qam", "stops on an unknown file"], cwd=repo, check=True)
+    at = group(run, "backup/retries", fewer=("retries", "-3\n+2"), none=("retries", "-3\n+0"))
+
+    assert probe.probe(run) == 0
+
+    assert verdicts(at) == {"fewer": "survived", "none": "killed: FAILED test_retries.sh"}
+
+
+@pytest.mark.starts_process
 def test_a_group_that_cannot_run_is_named_with_why_and_the_rest_still_run(tmp_path, run, repo, unscoped, capsys):
     group(run, "backup/no-patch")
     (group(run, "backup/no-tests", none=("retries", "-3\n+0")) / "tests").unlink()
