@@ -57,6 +57,7 @@ import tyro
 import yaml
 from tyro.extras import SubcommandApp
 
+from agent_repo import TICKETS, main_checkout, tickets_at  # beside this script
 import in_step  # two main checkouts of a repo kept in step through git, beside this script
 from history import Git, Merge, Repo, commit_of, merge_base, merges, reached, run_git  # beside this script
 
@@ -80,7 +81,6 @@ RANGE = re.compile(rf"(?:({REPO_NAME.pattern})@)?[0-9a-f]{{7,40}}\.\.([0-9a-f]{{
 SHA = re.compile(r"[0-9a-f]{7,40}")
 OWN_REPOS = (None, "code", "agent")  # what a range names a repo every project has by
 
-TICKETS = Path("agent") / "tickets"
 REPO_LIST = "repos.toml"  # beside the tickets, in the agent repo
 LOGS = "logs"  # under the user's home: where an untracked file goes when it leaves the tree
 # What `hook` installs: each hook's name, the file beside this one it is, and what it runs.
@@ -2605,40 +2605,11 @@ def staged_tracker(start: Path) -> Path:
     raise Refused([f"no tracker of {top}'s own"])
 
 
-def find_tracker(start: Path) -> Path:
-    """The nearest `agent/tickets` at or above `start`: the tracker a repo keeps in itself, and
-    where `tracker_root` falls back to when git cannot say."""
-    for directory in [start, *start.parents]:
-        if (directory / TICKETS).is_dir():
-            return directory / TICKETS
-    raise Refused([f"no tracker at {start / TICKETS} or above it"])
-
-
 def tracker_root(start: Path) -> Path:
-    """Where the project at `start` writes its ticket files: the `agent/tickets` of the agent repo
-    its code repo holds, in that repo's main checkout, which is where every ticket file is
-    committed. Every tool finds it, and nothing names it.
-
-    Found from the repo the working directory is in rather than by walking up from it, since a
-    worktree of the code repo has no `agent/` in it at all: the code repo's main checkout holds the
-    agent repo, and the agent repo's main checkout is that directory."""
-    main = main_checkout(start)
-    if main is not None:
-        if (main / TICKETS).is_dir():  # the code repo, in any of its worktrees
-            return main / TICKETS
-        if main.name == TICKETS.parent.name and (main / TICKETS.name).is_dir():  # inside the agent repo
-            return main / TICKETS.name
-    return find_tracker(start)
-
-
-def main_checkout(start: Path) -> Path | None:
-    """The main worktree of the repo `start` is in, which is the checkout a ticket file is written
-    in; None outside git. A linked worktree holds a ticket branch, and a ticket file is written on
-    no ticket branch."""
-    listed = tried(start, "worktree", "list", "--porcelain")
-    if listed.returncode != 0:
-        return None
-    return Path(listed.stdout.split("\n", 1)[0].removeprefix("worktree ").strip())
+    """The tracker of the project at `start` (`tickets_at`), refused where it has none."""
+    if (root := tickets_at(start)) is None:
+        raise Refused([f"no tracker at {start / TICKETS} or above it"])
+    return root
 
 
 def project_root(root: Path) -> Path:

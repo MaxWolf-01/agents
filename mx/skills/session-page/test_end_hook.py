@@ -22,12 +22,14 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
+from modulefinder import ModuleFinder
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import base_harness
 import end_hook
 import session_log
 from session_checks import project_of
@@ -347,7 +349,6 @@ def unanswered() -> Iterator[str]:
 def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cache: Path) -> subprocess.CompletedProcess:
     """Run the hook by its shebang, as `hooks.json` names it, with every request going to `proxy`, until it exits."""
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "HOME": str(worked_example.parent / "home"), "UV_CACHE_DIR": str(cache),
-           "PATH": f"{stale_index(worked_example.parent)}:{os.environ['PATH']}",
            **{name: proxy for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]}}
     for name in ["UV_OFFLINE", "NO_PROXY", "no_proxy"]:
         env.pop(name, None)
@@ -357,37 +358,12 @@ def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cach
         pytest.fail("the hook had not exited after 60 s")
 
 
-def stale_index(where: Path) -> Path:
-    """A `uv` that adds `--refresh` unless `--offline` is given, so it asks the index again as the
-    real one does once its cached index is older than PyPI lets it keep one.
-    Handed back is the directory holding it."""
-    shim = where / "stale-index"
-    shim.mkdir(exist_ok=True)
-    real = shutil.which("uv")
-    (shim / "uv").write_text(f'#!/bin/sh\ncase " $* " in *" --offline "*) exec {real} "$@";; esac\ncommand=$1; shift\nexec {real} "$command" --refresh "$@"\n')
-    (shim / "uv").chmod(0o755)
-    return shim
-
-
 def own_copy(tmp_path: Path) -> Path:
     """The hook at a path uv has no environment for, as on the first session to end on a new mx version."""
     skills = tmp_path / "mx-version" / "skills"
     shutil.copytree(Path(__file__).parents[1], skills, ignore=shutil.ignore_patterns("__pycache__", "fixtures", "node_modules"))
     shutil.copytree(Path(__file__).parents[2] / "adapters", skills.parent / "adapters", ignore=shutil.ignore_patterns("__pycache__", "fixtures"))
     return skills / "session-page" / "end_hook.py"
-
-
-def emptied(script: Path, cache: Path) -> None:
-    """Build the script's environment from the cache and take every package out of it, as a build
-    cancelled midway leaves it."""
-    env = {**os.environ, "UV_CACHE_DIR": str(cache)}
-    subprocess.run(["uv", "sync", "--quiet", "--offline", "--script", str(script)], env=env, check=True, capture_output=True)
-    python = subprocess.run(["uv", "python", "find", "--script", str(script)], env=env, check=True, capture_output=True,
-                            text=True).stdout.strip()
-    packages = subprocess.run(["uv", "pip", "freeze", "--python", python], env=env, check=True, capture_output=True,
-                              text=True).stdout.split()
-    subprocess.run(["uv", "pip", "uninstall", "--offline", "--python", python, *[p.split("==")[0] for p in packages]],
-                   env=env, check=True, capture_output=True)
 
 
 @pytest.fixture
@@ -403,17 +379,26 @@ def let_commit(agent: Path) -> Iterator[Callable[[], None]]:
     os.close(opened)
 
 
+def test_the_hook_imports_the_standard_library_alone() -> None:
+    """Whatever it imports is found among mx's own files or in the standard library. The base harness's operations and
+    adapters are imported by a name read off their files, so each is read too."""
+    skills, adapters = Path(__file__).parents[1], Path(__file__).parents[2] / "adapters"
+    own = [adapters / name for name in base_harness.NAMES]
+    finder = ModuleFinder([str(p) for p in (*own, skills / "session-page", skills / "tracker", adapters)])
+    finder.run_script(end_hook.__file__)
+    for module in [*adapters.glob("operation_*.py"), *(module for directory in own for module in directory.glob(f"{directory.name}*.py"))]:
+        finder.import_hook(module.stem)
+    assert {"session_dir", "agent_repo", "claude_hook"} <= finder.modules.keys()
+    assert {name.partition(".")[0] for name in finder.badmodules} - sys.stdlib_module_names == set()
+
+
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("environment", ["new", "emptied"])
 def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_commit(
-        agent: Path, worked_example: Path, tmp_path: Path, unanswered: str, environment: str,
+        agent: Path, worked_example: Path, tmp_path: Path, unanswered: str,
         let_commit: Callable[[], None], awaited: Callable[..., None]) -> None:
-    cache = Path(subprocess.run(["uv", "cache", "dir"], check=True, capture_output=True, text=True).stdout.strip())
-    script = own_copy(tmp_path)
-    if environment == "emptied":
-        emptied(script, cache)
-    ran = run_as_claude_code(script, worked_example, unanswered, cache)
+    """With nothing in uv's cache, so a dependency the hook declared would have to be asked for."""
+    ran = run_as_claude_code(own_copy(tmp_path), worked_example, unanswered, tmp_path / "empty-cache")
     assert ran.returncode == 0, ran.stderr
     log = worked_example.parent / "home" / "logs" / "session-page" / "log.jsonl"
     assert {"session_id": worked_example.name, "why": "commit started"}.items() <= next(
@@ -421,15 +406,6 @@ def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_com
     let_commit()
     awaited("end_hook.py commit")
     assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in RECORDS]
-
-
-@pytest.mark.starts_process
-@pytest.mark.full_path
-def test_a_hook_whose_dependencies_are_not_cached_says_so_without_asking_the_network(
-        worked_example: Path, tmp_path: Path, unanswered: str) -> None:
-    ran = run_as_claude_code(own_copy(tmp_path), worked_example, unanswered, tmp_path / "empty-cache")
-    assert ran.returncode != 0
-    assert "not found in the cache" in ran.stderr and "network was disabled" in ran.stderr, ran.stderr
 
 
 if __name__ == "__main__":

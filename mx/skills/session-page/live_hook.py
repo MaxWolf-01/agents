@@ -29,7 +29,7 @@ each rewrite holds a lock on the session's directory, and a result that comes be
 own event adds the call itself.
 
 It leaves alone a subagent's calls, and a session with no directory: one whose first turn has not
-ended yet, or one nobody reads the page of (`session_page.left_alone`), which never gets one.
+ended yet, or one nobody reads the page of (`session_dir.left_alone`), which never gets one.
 """
 
 import fcntl
@@ -46,6 +46,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
 from base_harness import Call, Event, home, read as event_of, said_since  # noqa: E402
+from session_dir import pages_directory  # noqa: E402
 from steps import Step, images_of, keep_images, result_text, shown  # noqa: E402
 
 # Beside the page, as a script setting `window.liveCalls` to an object, or to null with no turn under
@@ -58,14 +59,13 @@ PREFIX = "window.liveCalls = "
 HEARD = 2000  # the characters kept of each message, since the page loads the file again and again
 NOW_LINE_EVERY_S = 60
 NOW_LINE_ASKED = "now-line-asked"  # in the session's directory, an empty file touched as a now line is asked for
-PAGES = "session-pages"  # session_page.PAGES, which this does not import: it costs a third of a second
 
 
 def main() -> None:
     event = event_of(json.load(sys.stdin))
     if event.subagent:
         return
-    directory = home() / PAGES / event.session
+    directory = pages_directory(home(), event.session)
     if not directory.is_dir():
         return
     with locked(directory):

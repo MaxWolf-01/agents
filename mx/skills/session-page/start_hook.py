@@ -8,7 +8,7 @@
 It reads the SessionStart hook JSON on stdin and answers with RULES.md as context for the session.
 hooks.json runs it where the context lacks them: a new session, a `/clear` and a compaction. A resumed
 or forked session continues a transcript that already carries the context its start was given.
-It answers nothing for a session nobody reads the page of (`session_page.left_alone`), nor for one
+It answers nothing for a session nobody reads the page of (`session_dir.left_alone`), nor for one
 the session page does not serve: no directory yet, and outside a project with an agent repo. A
 subagent starts no session, so it never reads them.
 
@@ -23,7 +23,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 
 import session_log  # noqa: E402
 from base_harness import read  # noqa: E402
-from session_page import left_alone, session_directory  # noqa: E402
+from session_dir import left_alone, session_directory  # noqa: E402
 
 RULES = Path(__file__).resolve().parent / "RULES.md"
 

@@ -63,7 +63,8 @@ MOVED = ("{written} is in the agent repo, where session records went before mx k
 
 def decide(hook: dict, directory: Path | None) -> Decision:
     """What to tell the agent after the write the hook JSON describes, over the session directory."""
-    from session_page import SESSIONS, RecordError, agent_repo_of, check_written, left_alone, read_session, written_this_turn
+    from session_dir import SESSIONS, agent_repo_of, left_alone
+    from session_page import RecordError, check_written, read_session, written_this_turn
     from stop_hook import END
 
     event = read(hook)
@@ -99,7 +100,7 @@ def main() -> None:
     if call.failed or event.session not in Path(call.writes).parts:
         return
     import session_log
-    from session_page import session_directory
+    from session_dir import session_directory
 
     directory = session_directory(event.cwd, event.session)
     decision = decide(hook, directory)
