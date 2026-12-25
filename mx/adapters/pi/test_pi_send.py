@@ -178,4 +178,4 @@ def test_a_pi_that_ends_with_its_turn_is_unattended(call: pytest.MonkeyPatch, va
 
 def test_a_pi_session_keeps_its_pages_with_mxs_own_files_and_is_not_on_the_hub(call: pytest.MonkeyPatch) -> None:
     assert base_harness.home() == base_harness.state()
-    assert (base_harness.on_the_hub(), base_harness.named_account(), base_harness.account_of(base_harness.home())) == (False, "", "")
+    assert (base_harness.on_the_hub(), base_harness.named_account(), base_harness.current().account_of(base_harness.home())) == (False, "", "")
