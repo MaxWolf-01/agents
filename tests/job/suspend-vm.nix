@@ -26,6 +26,7 @@ let
   '';
   # Reading a tar, mkfs.erofs first stretches the image to a sparse 2 TiB, whatever the store's size.
   # Under a file-size limit SIGXFSZ kills it there; with the signal ignored it spools to a temporary file instead.
+  # That file, a little larger than the image, is then the one that has to fit the limit.
   # The test driver's Python resets the signal in what it starts, so it is ignored here.
   erofs-utils = pkgs.writeShellScriptBin "mkfs.erofs" ''
     trap "" XFSZ
