@@ -1676,6 +1676,21 @@ while data := os.read(0, 4096):
     retapped = next(m for m in members(WORKER) if m["id"] == listed["id"])
     check("...while one it has minimized stays minimized, now the one minimized last", ("listed", True, True),
           (told["type"], retapped["closed"], retapped["closed_at"] > minimized["closed_at"]))
+    linked = page(HOME / "linked" / "prompts.ts", "export const a = 1")
+    filing = {"session": WORKER, "target": str(linked), "aside": True, "by": "turn"}
+    filed = request("POST", "/api/open", filing)[1]
+    told = next_told(events)
+    check("a file a turn's end files is served, minimized in its unit, and told to the hub tabs as listed",
+          ("listed", ("listed", filed["id"]), 200, [True]),
+          (filed["action"], (told["type"], told["id"]), request("GET", served(linked))[0],
+           [m["closed"] for m in members(WORKER) if m["id"] == filed["id"]]))
+    beside = page(HOME / "linked" / "beside.html")
+    to_a_script = lambda: request("GET", served(beside), headers={"Sec-Fetch-Dest": "empty"})[0]
+    tapped_beside = request("POST", "/api/open", {"unit": WORKER, "target": str(beside), "aside": True}, {"Origin": ORIGIN})[1]
+    check("...while a page beside it, tapped in the hub tab, joins the unit and is served no more widely", ("listed", 403),
+          (tapped_beside["action"], to_a_script()))
+    check("...until a turn's end files it too, which leaves it where it was", ("kept", tapped_beside["id"], 200),
+          (*(request("POST", "/api/open", {**filing, "target": str(beside)})[1][k] for k in ("action", "id")), to_a_script()))
     events.close()
     events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=10)
     events.readline()
@@ -1881,6 +1896,7 @@ while data := os.read(0, 4096):
     check("...and it is moved aside, not left for the next save to overwrite", (False, 1),
           ((hub.STATE / "units/damaged.json").exists(), len(list((hub.STATE / "units").glob("damaged.json.unreadable-*")))))
     check("a page an agent opened outside every agent directory is served after a restart", 200, request("GET", served(note))[0])
+    check("...and so is a file a turn's end filed", 200, request("GET", served(linked))[0])
     if UNREADABLE:
         check("the rail still lists the rest beside a state file it cannot read", True, any(u["unit"] == WORKER for u in request("GET", "/api/hub")[1]["units"]))
         check("...and a page opened into its unit is refused, not written over it", 500,

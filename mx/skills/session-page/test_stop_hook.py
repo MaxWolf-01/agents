@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
-"""The Stop hook's properties. Run: uv run test_stop_hook.py
+"""The Stop hook's properties. Run: uv run test_stop_hook.py (`-m full_path` for the one that starts the real hub)
 
 The seam is the hook at its input: the hook's JSON and the session directory in, its decision out, with `end_turn`
 applying that decision. The oracle is
@@ -399,11 +399,22 @@ HUB_URL = "https://pc.example.ts.net:8377"
 @pytest.fixture
 def hub(sockets: Path) -> Iterator[Callable[..., None]]:
     """Start a stand-in of the container hub on the socket the hook asks, which answers its health
-    check with the status given and, where one is given, its address."""
+    check with the status given and, where one is given, its address. It serves no file, notes in `asked` each write it
+    is sent, and refuses to file a path that ends in `refuses`."""
     servers: list[SocketServer] = []
 
-    def start(status: int, url: str | None = HUB_URL) -> None:
+    def start(status: int, url: str | None = HUB_URL, asked: list[tuple[str, dict]] | None = None, refuses: str = "\0") -> None:
         class Answer(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                (asked if asked is not None else []).append((self.path, sent))
+                refused = sent.get("target", "").endswith(refuses)
+                body = json.dumps({"copies": sent["targets"]} if "targets" in sent else {"error": "no"} if refused else {"id": "m1"}).encode()
+                self.send_response(404 if refused else 200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def do_GET(self) -> None:
                 body = json.dumps({"saves": True, **({"url": url} if url else {})}).encode()
                 self.send_response(status if self.path == "/.health" else 404)
@@ -448,6 +459,126 @@ def test_the_hooks_line_links_the_sessions_unit_where_a_hub_answers_and_the_page
     link = f"{HUB_URL}/u/{worked_example.name}" if unit else (worked_example / PAGE).as_uri()
     run(payload(worked_example, transcript))
     assert link_line(shown(capsys)) == f"session page · waiting on you · {link}"
+
+
+def test_the_files_a_page_links_are_filed_before_it_is_written_one_refused_and_a_secret_left_out(
+    worked_example: Path, transcript: Path, run: Callable[[dict], None], hub: Callable[..., None], attended: Path, tmp_path: Path,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """A hub tab reloads the page as it is written, so by then its links open."""
+    files = [tmp_path / name for name in ("a.ts", "b.ts", "c.ts", ".env")]
+    for file in files:
+        file.touch()
+    newest = worked_example / "turns" / "04.md"
+    newest.write_text(newest.read_text().replace("## Details\n\n", "## Details\n\n" + ", ".join(f"`{file}`" for file in files) + "\n\n", 1))
+    written: list[bool] = []
+
+    class Asked(list):
+        def append(self, item: tuple[str, dict]) -> None:
+            written.append((worked_example / PAGE).exists())
+            super().append(item)
+
+    asked = Asked()
+    hub(200, asked=asked, refuses="b.ts")
+    run(payload(worked_example, transcript))
+    assert shown(capsys)
+    a, b, c, secret = (file.as_uri() for file in files)
+    opens = [sent for path, sent in asked if path == "/api/open"]
+    assert {a, b, c} <= {sent["target"] for sent in opens} and all(sent["session"] == worked_example.name and sent["aside"] for sent in opens)
+    assert secret not in json.dumps(asked)
+    assert written and not any(written), "the page was written before its links were filed"
+    [line] = logged(attended, "filed")
+    assert line["not_filed"] == [str(files[1])] and {str(files[0]), str(files[2])} <= set(line["filed"])
+
+
+@pytest.fixture
+def real_hub(sockets: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The container hub itself, on the socket the hook asks, in a home of the check's own."""
+    home = tmp_path / "home"
+    home.mkdir()
+    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    python = subprocess.run(["uv", "python", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    monkeypatch.setenv("UV_CACHE_DIR", cache)
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", python)
+    monkeypatch.setenv("HOME", str(home))
+    with subprocess.Popen([str(Path(__file__).parents[2] / "bin" / "container-hub"), "--socket", str(sockets / "hub.sock"), "--url", HUB_URL,
+                           "--state", str(tmp_path / "hub-state")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+        try:
+            assert process.stdout.readline().startswith("container-hub on "), "the hub did not start"
+            yield
+        finally:
+            process.terminate()
+
+
+def answered(sockets: Path, method: str, path: str) -> tuple[int, bytes]:
+    connection = stop_hook.HubConnection(str(sockets / "hub.sock"), 10)
+    connection.request(method, path)
+    answer = connection.getresponse()
+    return answer.status, answer.read()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_every_file_a_turn_links_opens_in_the_hub_once_the_turn_has_ended_but_a_secret(
+    real_hub: None, sockets: Path, worked_example: Path, unrecorded: Path, run: Callable[[dict], None], attended: Path, tmp_path: Path,
+) -> None:
+    """One link in each section a record has, each to a file of its own directory, so none is served for sitting beside
+    another. No agent opened any of them."""
+    home = tmp_path / "home"
+    places = ["cv/out/cv.pdf", "notes/untracked by git.txt", "a/lead.ts", "b/question.ts", "c/option.ts", "d/leans.csv", "e/todo.toml", "f/listed.html",
+              "keys/.env"]
+    files = [home / place for place in places]
+    for file in files:
+        file.parent.mkdir(parents=True)
+        file.write_text(f"{file.name}\n")
+    git(home / "cv", "init", "-q")
+    git(home / "cv", "add", "-f", "out/cv.pdf")
+    git(home / "cv", "commit", "-q", "-m", "a repo with no agent/")
+    cv, untracked, lead, question, option, leans, todo, listed, secret = files
+    record = worked_example / "turns" / "05.md"
+    record.write_text(f"""---
+date: 2026-09-23
+---
+
+# Round 4
+
+The code is `{lead}:1`.
+
+## Questions
+
+- [Q90] **Which one?** It is in `{question}`.
+  - [The numbers]({leans}): them
+  - (a) As `{option}` has it.
+  - (b) Neither.
+
+## To do
+
+- [A90] **Fill it in** in `{todo}`.
+
+## Details
+
+The [CV]({cv}) and [notes]({untracked.as_uri()}#L1), and `{secret}`.
+
+## Links
+
+- [The page]({listed}): it
+""")
+    with_write(unrecorded, "Write", record)
+    served = lambda: {file.name: answered(sockets, "GET", "/f" + file.as_uri().removeprefix("file://")) for file in files}
+    assert {status for status, _ in served().values()} == {403}
+
+    run(payload(worked_example, unrecorded))
+    came = served()
+    assert came.pop(secret.name)[0] == 403
+    assert {name: status for name, (status, _) in came.items()} == dict.fromkeys(came, 200)
+    assert came["cv.pdf"][1] == cv.read_bytes()
+    [line] = logged(attended, "filed")
+    assert sorted(line["filed"]) == sorted(str(file) for file in files if file != secret) and "not_filed" not in line
+
+    unit = json.loads(answered(sockets, "GET", f"/api/u/{worked_example.name}")[1])
+    assert all(member["closed"] for member in unit["members"] if member.get("path") in line["filed"]), "a filed page is laid out in the hub tab"
+    run(payload(worked_example, unrecorded))
+    assert len(logged(attended, "filed")) == 1, "a file the hub serves already is filed again"
 
 
 @pytest.fixture
@@ -1428,4 +1559,4 @@ def test_a_predecessor_with_no_transcript_is_said_and_links_forward_at_its_next_
 
 
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", "-m", "not full_path", *sys.argv[1:]]))

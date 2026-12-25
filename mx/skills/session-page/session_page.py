@@ -44,6 +44,7 @@ import sys
 import textwrap
 import urllib.parse
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -281,12 +282,15 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
     return page(read_session(directory, transcript), now or datetime.now())
 
 
-def write_page(session: "Session", now: datetime) -> None:
+def write_page(session: "Session", now: datetime, before: Callable[[str], object] = lambda rendered: None) -> None:
     """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
-    directory, the page last, so a page the hub reloads as it is written finds the log rendered with it."""
+    directory, the page last, so a page the hub reloads as it is written finds the log rendered with it, and whatever
+    `before` did with the rendered page."""
+    rendered = page(session, now)
+    before(rendered)
     keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
     (session.directory / LOG).write_text(log_script(session))
-    (session.directory / PAGE).write_text(page(session, now))
+    (session.directory / PAGE).write_text(rendered)
 
 
 def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
@@ -886,7 +890,7 @@ def check_references(path: Path) -> None:
 def check_written(session: "Session", written: set[Path], turn: "Turn | None") -> None:
     """The checks a record gets as it is written, on the records `written` names by resolved path:
     each turn record points at the page by linking it, and the turn's own record is in the current
-    forms, puts to the user only ticket questions held open, and links only files that exist."""
+    forms, puts to the user only ticket questions held open, and links only files that exist and hold no secret."""
     for path in sorted(written):
         if path.parent == session.directory.resolve() / "turns":
             check_references(path)
@@ -894,6 +898,21 @@ def check_written(session: "Session", written: set[Path], turn: "Turn | None") -
         check_current_forms(turn.path)
         check_ticket_questions(session.root, turn)
         check_links(session.root, session.directory, turn)
+        check_secrets(session, turn)
+
+
+def check_secrets(session: "Session", turn: "Turn") -> None:
+    """No link of the turn's record, or of its notes where `turn` is read from them, opens a file that holds a secret,
+    which the Stop hook keeps from the container hub."""
+    text = turn.path.read_text()
+    front = FRONTMATTER.match(text)  # the user's own words, which the page links nothing in
+    bare = [*(link.path for link in turn.links), *(q.blind for q in turn.questions if isinstance(q, Question) and q.blind)]
+    with rendering(session):
+        linked = linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in bare))
+    for file in filter(holds_secret, linked):
+        n = next((n for n, line in enumerate(text.split("\n"), start=1) if file.name in line), None)
+        raise RecordError(turn.path, n, f"{file} holds a secret by its place, so the container hub is not given it and a link to it "
+                                        "opens nothing there. Name it in plain text, with no link and no backticks")
 
 
 def check_links(root: Path, directory: Path, turn: "Turn") -> None:
@@ -1647,10 +1666,17 @@ def ruling(c: TicketQuestion) -> Outcome:
 
 def page(session: Session, now: datetime) -> str:
     """The session page, with every path a record writes resolved from the session's repo root."""
+    with rendering(session):
+        return assemble(view(session), now)
+
+
+@contextmanager
+def rendering(session: Session) -> Iterator[None]:
+    """What a record's markdown is rendered against: the session's repo root and directory, and what its tags name."""
     root, names, directory = ROOT.set(session.root), NAMES.set(qualified.cites(session.root / AGENT)), DIRECTORY.set(session.directory)
     own = OWN.set(own_previews(session))
     try:
-        return assemble(view(session), now)
+        yield
     finally:
         OWN.reset(own)
         ROOT.reset(root)
@@ -2480,12 +2506,14 @@ def what_you_sent(r: Row) -> str:
     if not messages:
         return ""
     count = f'<span{tip(f"{len(messages)} messages")}>{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
-    return f'<span class="sent">{count}{weight("".join(messages))}</span>'
+    whose = "your message" if len(messages) == 1 else "your messages"
+    return f'<span class="sent">{count}{weight("".join(messages), whose=whose)}</span>'
 
 
-def weight(text: str, cls: str = "size") -> str:
-    """A text's size in bytes, its tokens on hover."""
-    return f'<span class="{cls}"{tip(f"{len(text.encode()):,} bytes, {about_tokens(text)}")}>{size(len(text.encode()))}</span>'
+def weight(text: str, cls: str = "size", whose: str = "") -> str:
+    """A text's size in bytes, its tokens on hover, after `whose` text it is where the place does not say."""
+    detail = f"{whose}: " * bool(whose) + f"{len(text.encode()):,} bytes, {about_tokens(text)}"
+    return f'<span class="{cls}"{tip(detail)}>{size(len(text.encode()))}</span>'
 
 
 def spent(s: Spent | None) -> str:
@@ -2853,6 +2881,24 @@ def local_file(path: str, root: Path, directory: Path | None = None) -> Path:
         return local
     directory = directory or DIRECTORY.get()
     return (directory if directory is not None and local.parts[:1] == (ARTEFACTS,) else root) / local
+
+
+def linked_files(rendered: str) -> list[Path]:
+    """Every file on this machine that HTML rendered here links, once each, in its order; a directory is none."""
+    urls = (html.unescape(url) for url in re.findall(r'<a [^>]*?href="(file:[^"]*)"', rendered))
+    paths = dict.fromkeys(Path(urllib.parse.unquote(urllib.parse.urlsplit(url).path)) for url in urls)
+    return [path for path in paths if os.path.isfile(path)]
+
+
+SECRET_PLACES = ("~/.ssh", "~/.dotfiles/secrets")
+ENV_FILE = re.compile(r"\.env(\.(?!(example|sample|template)$).+)?")  # `.env.example` and its like hold placeholders
+
+
+def holds_secret(file: Path) -> bool:
+    """Whether a file holds a secret by its place, or is a symlink to one that does."""
+    places = [Path(place).expanduser() for place in SECRET_PLACES]
+    return any(ENV_FILE.fullmatch(path.name) or any(path.is_relative_to(place) for place in (*places, *(p.resolve() for p in places)))
+               for path in (Path(os.path.normpath(file)), file.resolve()))
 
 
 def file_part(path: str) -> str:

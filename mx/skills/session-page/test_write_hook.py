@@ -203,6 +203,60 @@ def test_a_record_linking_a_file_that_does_not_exist_goes_back_until_the_link_fi
     assert run(wrote(record, writing, "Edit")) == ""
 
 
+SECRETS = {
+    "in ~/.ssh": ".ssh/id_ed25519", "in ~/.dotfiles/secrets": ".dotfiles/secrets/api/token", "a project's .env": "repos/app/.env",
+    "a .env of one stage": "repos/app/.env.local",
+}
+LISTED = ("## Links\n\n", "## Links\n\n- [The file]({path}): it\n")
+LINKING = {
+    "as a path in the Details": ("## Details\n\n", "## Details\n\nIt is in `{path}`.\n\n"),
+    "as a blind question's page": ("## Questions\n\n", "## Questions\n\n- [Q90] **Which one?**\n  - Blind: {path}\n"),
+}
+
+
+@pytest.mark.parametrize("secret, section, linking", [
+    *(pytest.param(secret, *LISTED, id=name) for name, secret in SECRETS.items()),
+    *(pytest.param(".ssh/id_ed25519", *where, id=name) for name, where in LINKING.items())])
+def test_a_record_linking_a_file_that_holds_a_secret_goes_back_until_it_only_names_it(
+    secret: str, section: str, linking: str, worked_example: Path, writing: Path, run: Callable[[dict], str],
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """The hub is never given such a file, so the writer is told its link opens nothing; plain text is no link."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    file = tmp_path / "home" / secret
+    file.parent.mkdir(parents=True)
+    file.touch()
+    record = worked_example / "turns" / "04.md"
+    text = record.read_text()
+    record.write_text(text.replace(section, linking.format(path=file), 1))
+    answer = run(wrote(record, writing))
+    assert answer.startswith(f"{record}:") and f"{file} holds a secret" in answer and END in answer
+    record.write_text(text.replace("## Details\n\n", f"## Details\n\nIt is in {file}.\n\n", 1))
+    assert run(wrote(record, writing, "Edit")) == ""
+
+
+def test_a_symlink_to_a_secret_is_one_and_an_env_file_of_placeholders_is_none(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh" / "id_ed25519").touch()
+    (tmp_path / "key.txt").symlink_to(tmp_path / ".ssh" / "id_ed25519")
+    (tmp_path / ".env.example").touch()
+    assert session_page.holds_secret(tmp_path / "key.txt")
+    assert not session_page.holds_secret(tmp_path / ".env.example")
+
+
+def test_the_users_own_words_naming_a_secret_leave_the_record_alone(
+    worked_example: Path, writing: Path, run: Callable[[dict], str], tmp_path: Path,
+) -> None:
+    """The page shows an answer in the frontmatter as the user wrote it, and links nothing in it."""
+    (tmp_path / ".env").touch()
+    record = worked_example / "turns" / "04.md"
+    front, body = record.read_text().split("\n---\n", 1)
+    answer = re.search(r"^  Q\d+: .*$", front, re.M).group()
+    record.write_text(front.replace(answer, f"{answer.split(':')[0]}: 'rotated, see `{tmp_path / '.env'}`'") + "\n---\n" + body)
+    assert run(wrote(record, writing)) == ""
+
+
 def test_a_ticket_question_ruled_while_its_turn_runs_leaves_the_turns_later_writes_alone(
     worked_example: Path, transcript: Path, run: Callable[[dict], str],
 ) -> None:

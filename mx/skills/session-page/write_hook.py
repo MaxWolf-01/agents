@@ -17,7 +17,7 @@ fix. A record written through the shell is the Stop hook's to review.
 - A turn record whose prose points at another part of the page in words ("under Details") rather
   than linking it is sent back the same way, every time, and so is the turn's own record where it
   puts to the user a ticket's question its ticket does not hold open, or lists under its Links a
-  file that does not exist.
+  file that does not exist, or links one that holds a secret (`session_page.holds_secret`).
 
 What a record says is the narrator's (narrator.py), which the hook never sees write; these are the agent's own
 writes, a correction or a record it wrote where no narrator could.
@@ -65,7 +65,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     """What to tell the agent after the write the hook JSON describes, over the session directory."""
     from session_dir import SESSIONS, agent_repo_of, left_alone
     from session_page import RecordError, check_written, read_session, written_this_turn
-    from stop_hook import END
+    from stop_hook import END, UNFIT
 
     event = read(hook)
     [call] = event.calls
@@ -88,7 +88,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
     try:
         check_written(session, {written}, turn)
     except RecordError as e:
-        return Decision("send back", "reference in words, retired form, ticket question not open or link to nothing",
+        return Decision("send back", UNFIT,
                         f"{e}\nFix the record and carry on with the turn; then {END}, as you would have without this error.")
     return Decision("allow", "records parse")
 
