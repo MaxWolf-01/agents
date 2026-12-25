@@ -239,8 +239,11 @@ def template_version() -> str | None:
         return None
 
 
-RENDERED_ANEW: dict[tuple[str, str], bytes | None] = {}
-"""on_current_template's answers, by the page's digest and the template's version, so a page is rendered anew once."""
+ANEW_BYTES = 32 * 2**20
+RENDERED_ANEW: dict[tuple[str, str], bytes] = {}
+"""The pages rendered anew, by the page's digest and the template's version, the one asked for last at the end: the first
+ones go once they are over ANEW_BYTES together, and are rendered again when asked for."""
+ANEW = threading.Lock()
 
 
 def on_current_template(page: bytes) -> bytes | None:
@@ -253,17 +256,21 @@ def on_current_template(page: bytes) -> bytes | None:
         template = TEMPLATE.read_text()
     except OSError:
         return None
-    key = hashlib.sha256(page).hexdigest(), code_version(template.encode())
-    if key not in RENDERED_ANEW:
-        if len(RENDERED_ANEW) > 64:
-            RENDERED_ANEW.clear()
-        RENDERED_ANEW[key] = rendered_anew(page.decode(errors="replace"), template, key[1])
-    return RENDERED_ANEW[key]
-
-
-def rendered_anew(text: str, template: str, version: str) -> bytes | None:
-    if (found := CODE_MARK.search(text)) and found[1] == version:
+    version = code_version(template.encode())
+    if (found := CODE_MARK.search(page[:1000].decode(errors="replace"))) and found[1] == version:
         return None
+    key = hashlib.sha256(page).hexdigest(), version
+    if not (anew := RENDERED_ANEW.get(key) or rendered_anew(page.decode(errors="replace"), template)):
+        return None
+    with ANEW:
+        RENDERED_ANEW.pop(key, None)
+        RENDERED_ANEW[key] = anew
+        while sum(map(len, RENDERED_ANEW.values())) > ANEW_BYTES:
+            del RENDERED_ANEW[next(iter(RENDERED_ANEW))]
+    return anew
+
+
+def rendered_anew(text: str, template: str) -> bytes | None:
     try:
         data, start, _ = page_data(text)
         if "packed" not in data:
