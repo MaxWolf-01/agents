@@ -21,8 +21,8 @@ named `<account>@<reset>`, and every ticket filed for it is filed by a commit ca
 The controller tells the hypervisor by running the command in $QUOTA_SPENDER_TELL (default `hv tell --ping`) with
 the message on its stdin, a message per drain: when the drain opens and how far behind the line its week is; when
 that gap moves by `tell_step` points; when the week catches up with the line; when a pause starts or ends; and when
-the reset ends the drain. Where a message does not get through, the next poll tells what holds by then, if anything
-the hypervisor has not got still does.
+the reset ends the drain. A message that does not get through is worked out again each time the controller wakes, at
+the next poll at the latest, and dropped where nothing is left to tell.
 
 The settings (--settings, default quota-spender.toml beside this script) describe each field.
 

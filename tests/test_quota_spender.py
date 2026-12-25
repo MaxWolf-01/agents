@@ -326,8 +326,10 @@ def test_a_message_that_does_not_get_through_waits_and_is_sent_at_a_later_poll(o
     assert entry["told"] is None
     assert why in entry["error"]
     outside.asleep = None
+    outside.weeks["alpha"] = week("0.6")
     entry = alpha.step(alpha.next_poll, None, S, TELL)
-    assert (entry["pending"], entry["error"], len(outside.told)) == (None, None, 1)
+    assert (entry["pending"], entry["error"]) == (None, None)
+    assert [said.partition(" of ")[0] for said in outside.told] == [f"Usage drain {D}: 34 points"]
 
 
 @pytest.mark.parametrize(("hours_left", "used"), [
@@ -358,7 +360,8 @@ def test_a_poll_that_reads_no_week_keeps_the_last_reading_and_says_so(outside):
     alpha = qs.Account("alpha")
     alpha.step(TEN_OUT, None, S, TELL)
     outside.weeks["alpha"] = {}
-    entry = alpha.step(alpha.next_poll, None, S, TELL)
+    entry = alpha.step(alpha.next_poll, "spawn", S, TELL)
+    assert "is paused" in outside.told[-1]
     assert (entry["used"], entry["error"]) == (50.0, "no usage reading: the reply carried no weekly rate-limit headers")
     outside.weeks["alpha"] = week("0.52")
     entry = alpha.step(alpha.next_poll, None, S, TELL)
