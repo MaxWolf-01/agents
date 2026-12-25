@@ -23,6 +23,10 @@ hub answers, and only on the render that writes it first, since a repeat would b
 hub finds a session's page on disk and reloads it once it is written anew. The open is a line of the
 log saying what came of it.
 
+Where a hub answers, every file the page links opens from it: the hook files in the session's unit, minimized,
+each one the hub would refuse to serve (`file_links`), short of one that holds a secret by its place, whose link
+the checks on the record sent back.
+
 A turn whose answer is on the page ends without a chat message of its own, so a render whose turn
 wrote a record shows the user what the terminal reads in its place: the
 record's headline, a line linking the hub's tab at the session's unit, or the page's file where no
@@ -39,6 +43,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -52,8 +57,8 @@ from base_harness import on_the_hub, read  # noqa: E402
 from live_hook import locked, no_turn  # noqa: E402
 from session_dir import left_alone, session_directory  # noqa: E402
 from session_page import (  # noqa: E402
-    EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline,
-    make_session_directory, note_account, numbered, open_questions, open_todos, read_session, read_stamped,
+    EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, holds_secret, inline,
+    linked_files, make_session_directory, note_account, numbered, open_questions, open_todos, read_session, read_stamped,
     strip_tags, write_page, written_this_turn,
 )
 
@@ -75,11 +80,14 @@ class Decision:
 
 # The container hub's half of the contract, which `container-hub --help` names: the
 # socket it listens on, the variable that moves it, the path it answers while it runs with its
-# address, and its tab at a session's unit.
+# address, its tab at a session's unit, which links it does not serve, and the filing of a page.
 HUB_SOCKET = "~/.local/state/container-hub/hub.sock"
 HUB_SOCKET_VARIABLE = "CONTAINER_HUB_SOCKET"
 HUB_HEALTH = "/.health"
 HUB_UNIT = "/u/{session}"
+HUB_REFUSED = "/api/copies"
+HUB_OPEN = "/api/open"
+HUB_WAIT = 8  # seconds the filing of a page's links may hold a turn's end; the next turn files what is left
 
 # How every send-back, the write hook's too, asks the turn to end, as RULES.md has it.
 END = (
@@ -138,7 +146,7 @@ def decide(hook: dict, directory: Path | None) -> Decision:
         try:
             check_written(session, {path.resolve() for path in stamped}, turn)
         except RecordError as e:
-            said["reference in words, retired form, ticket question not open or link to nothing"] = f"{e}\n{UNCHECKED}"
+            said["reference in words, retired form, ticket question not open or link to nothing or a secret"] = f"{e}\n{UNCHECKED}"
     if not again and (left := unnarrated(session)):
         said["notes with no record"] = UNNARRATED.format(notes=left)
     if said:
@@ -198,8 +206,8 @@ def asked_since_spoke(session: Session, turn: Turn) -> bool:
 class HubConnection(http.client.HTTPConnection):
     """HTTP to the container hub, over its socket."""
 
-    def __init__(self, path: str):
-        super().__init__("localhost", timeout=1)
+    def __init__(self, path: str, timeout: float):
+        super().__init__("localhost", timeout=timeout)
         self.path = path
 
     def connect(self) -> None:
@@ -208,22 +216,43 @@ class HubConnection(http.client.HTTPConnection):
         self.sock.connect(self.path)
 
 
-def hub_unit(session_id: str) -> str:
-    """The container hub's tab at the session's unit, where a hub on this host answers its health
-    check with its address; empty where none does."""
-    hub = HubConnection(os.path.expanduser(os.environ.get(HUB_SOCKET_VARIABLE) or HUB_SOCKET))
+def ask_hub(method: str, path: str, body: dict | None = None, timeout: float = 1) -> dict:
+    """What the container hub on this host answers; empty where none does, or it refuses."""
+    hub = HubConnection(os.path.expanduser(os.environ.get(HUB_SOCKET_VARIABLE) or HUB_SOCKET), timeout)
     try:
-        hub.request("GET", HUB_HEALTH)
+        hub.request(method, path, None if body is None else json.dumps(body))
         answer = hub.getresponse()
         said = json.loads(answer.read()) if answer.status == 200 else None
     # Refused, absent or timed out (OSError); something on the socket that speaks no HTTP
     # (HTTPException), or answers with a body that is no JSON (ValueError).
     except (OSError, http.client.HTTPException, ValueError):
-        return ""
+        return {}
     finally:
         hub.close()
-    url = said.get("url") if isinstance(said, dict) else None
+    return said if isinstance(said, dict) else {}
+
+
+def hub_unit(session_id: str) -> str:
+    """The container hub's tab at the session's unit, where a hub on this host answers its health
+    check with its address; empty where none does."""
+    url = ask_hub("GET", HUB_HEALTH).get("url")
     return url + HUB_UNIT.format(session=session_id) if isinstance(url, str) and url else ""
+
+
+def file_links(session_id: str, cwd: Path, page: str) -> dict[str, list[str]]:
+    """File each file the page links that the hub would refuse in the session's unit, so its link opens. Hands back
+    those filed and those the hub did not take, by path; one that holds a secret is never handed over."""
+    ends = time.monotonic() + HUB_WAIT
+    urls = {file.as_uri(): str(file) for file in linked_files(page) if not holds_secret(file)}
+    refused = ask_hub("POST", HUB_REFUSED, {"targets": list(urls)}, HUB_WAIT).get("copies", []) if urls else []
+    came: dict[str, list[str]] = {}
+    for url in refused:
+        if (left := ends - time.monotonic()) <= 0:
+            break
+        body = {"target": url, "session": session_id, "cwd": str(cwd), "aside": True, "by": "turn"}
+        filed = "id" in ask_hub("POST", HUB_OPEN, body, left)
+        came.setdefault("filed" if filed else "not_filed", []).append(urls[url])
+    return came
 
 
 def open_in_browser(target: str) -> str:
@@ -267,9 +296,10 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
         if len(session.turns) + len(session.chats) == 1 and not (directory / EARLIER).exists():
             looks(directory, event.transcript)
         unit = hub_unit(event.session) if on_the_hub() else ""
+        came = file_links(event.session, event.cwd, (directory / PAGE).read_text()) if unit else {}
         opened = ("not opened: the hub shows it" if unit
                   else opens(str(directory / PAGE)) if first else "not reopened: no hub answers")
-        session_log.log(event.session, opened=opened, page=str(directory / PAGE))
+        session_log.log(event.session, opened=opened, page=str(directory / PAGE), **came)
         if decision.shown:
             line = f"{decision.shown} · {unit or (directory / PAGE).as_uri()}"
             event.answer(shown="\n".join((decision.headline, line, *decision.waiting)))

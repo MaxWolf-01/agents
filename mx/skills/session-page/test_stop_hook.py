@@ -451,6 +451,96 @@ def test_the_hooks_line_links_the_sessions_unit_where_a_hub_answers_and_the_page
 
 
 @pytest.fixture
+def real_hub(sockets: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The container hub itself, on the socket the hook asks, in a home of the check's own."""
+    home = tmp_path / "home"
+    home.mkdir()
+    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    python = subprocess.run(["uv", "python", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    monkeypatch.setenv("UV_CACHE_DIR", cache)
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", python)
+    monkeypatch.setenv("HOME", str(home))
+    with subprocess.Popen([str(Path(__file__).parents[2] / "bin" / "container-hub"), "--socket", str(sockets / "hub.sock"), "--url", HUB_URL,
+                           "--state", str(tmp_path / "hub-state")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+        try:
+            assert process.stdout.readline().startswith("container-hub on "), "the hub did not start"
+            yield
+        finally:
+            process.terminate()
+
+
+def answered(sockets: Path, method: str, path: str) -> tuple[int, bytes]:
+    connection = stop_hook.HubConnection(str(sockets / "hub.sock"), 10)
+    connection.request(method, path)
+    answer = connection.getresponse()
+    return answer.status, answer.read()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_every_file_a_turn_links_opens_in_the_hub_once_the_turn_has_ended_but_a_secret(
+    real_hub: None, sockets: Path, worked_example: Path, unrecorded: Path, run: Callable[[dict], None], attended: Path, tmp_path: Path,
+) -> None:
+    """One link in each section a record has, each to a file of its own directory, so none is served for sitting beside
+    another. No agent opened any of them."""
+    home = tmp_path / "home"
+    places = ["cv/out/cv.pdf", "notes/untracked by git.txt", "a/lead.ts", "b/question.ts", "c/option.ts", "d/leans.csv", "e/todo.toml", "f/listed.html",
+              "keys/.env"]
+    files = [home / place for place in places]
+    for file in files:
+        file.parent.mkdir(parents=True)
+        file.write_text(f"{file.name}\n")
+    git(home / "cv", "init", "-q")
+    git(home / "cv", "add", "-f", "out/cv.pdf")
+    git(home / "cv", "commit", "-q", "-m", "a repo with no agent/")
+    cv, untracked, lead, question, option, leans, todo, listed, secret = files
+    record = worked_example / "turns" / "05.md"
+    record.write_text(f"""---
+date: 2026-09-23
+---
+
+# Round 4
+
+The code is `{lead}:1`.
+
+## Questions
+
+- [Q90] **Which one?** It is in `{question}`.
+  - [The numbers]({leans}): them
+  - (a) As `{option}` has it.
+  - (b) Neither.
+
+## To do
+
+- [A90] **Fill it in** in `{todo}`.
+
+## Details
+
+The [CV]({cv}) and [notes]({untracked.as_uri()}#L1), and `{secret}`.
+
+## Links
+
+- [The page]({listed}): it
+""")
+    with_write(unrecorded, "Write", record)
+    served = lambda: {file.name: answered(sockets, "GET", "/f" + file.as_uri().removeprefix("file://")) for file in files}
+    assert {status for status, _ in served().values()} == {403}
+
+    run(payload(worked_example, unrecorded))
+    came = served()
+    assert came.pop(secret.name)[0] == 403
+    assert {name: status for name, (status, _) in came.items()} == dict.fromkeys(came, 200)
+    assert came["cv.pdf"][1] == cv.read_bytes()
+    [line] = logged(attended, "filed")
+    assert sorted(line["filed"]) == sorted(str(file) for file in files if file != secret) and "not_filed" not in line
+
+    unit = json.loads(answered(sockets, "GET", f"/api/u/{worked_example.name}")[1])
+    assert all(member["closed"] for member in unit["members"] if member.get("path") in line["filed"]), "a filed page is laid out in the hub tab"
+    run(payload(worked_example, unrecorded))
+    assert len(logged(attended, "filed")) == 1, "a file the hub serves already is filed again"
+
+
+@pytest.fixture
 def speaks_no_http(sockets: Path) -> Iterator[Path]:
     """Something on a socket of its own that answers a request with a line that is no HTTP. Hands
     back the socket."""
