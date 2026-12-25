@@ -8,7 +8,7 @@ AGY_HOOKS := mx/hooks.json
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
 
-.PHONY: install packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit
+.PHONY: install packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit release-check
 
 # Puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
 install:
@@ -214,10 +214,14 @@ release-major: PART = major
 # What a release has to pass, run on the release commit itself, in a clone run-checks makes of it. That tree holds
 # nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
 # the environment, so an exported RELEASE_CHECK cannot narrow a release.
-# On a machine that takes the tests the first one left, run-checks sets CHECK_ONLY, and only their files run.
-RELEASE_CHECK = if [ -n "$$CHECK_ONLY" ]; then make test test-full-path TESTS="$$(sed s/::.*// "$$CHECK_ONLY" | sort -u | xargs)"; else make check test test-full-path; fi
+RELEASE_CHECK = make release-check
 # The memory the whole of it is held to, so that a run which leaks ends alone and not with the machine's other work.
 RELEASE_NEEDS = mem=16G
+
+# On a machine that takes the tests the first one left, run-checks sets CHECK_ONLY, and only their files run.
+release-check:
+	@if [ -n "$$CHECK_ONLY" ]; then $(MAKE) test test-full-path TESTS="$$(sed 's/::.*//' "$$CHECK_ONLY" | sort -u | xargs)"; \
+	else $(MAKE) check test test-full-path; fi
 
 # The release commit lands through mq on the branch this checkout has out, and is tagged where it landed.
 release-patch release-minor release-major:

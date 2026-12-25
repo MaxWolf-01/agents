@@ -139,19 +139,19 @@ check "targets --json names each worker user with its account, none for the lapt
 placed=$("$bin/hosts" place personal 2>"$scratch/chosen")
 free=$(grep -oP '^  agent@shed .* \K[0-9.]+(?=G free for workers)' "$scratch/chosen")
 if [[ -n $free ]] && awk -v free="$free" 'BEGIN {exit !(free < 2.05)}'; then
-    skipped "the placed line" "the placer read ${free}G free for workers here, which every stand-in host reads as its own"
+    skipped "what a spawn with room for it gets" "the placer read ${free}G free for workers here, which every stand-in host reads as its own"
 else
     check "a spawn placed on shed prints it as user@host, a tab, and whether it is isolated" "$(printf 'agent@shed\tisolated')" "$placed"
+    check "a command a spawn needs is looked for on each host's PATH, and one no host has is waited for on the locked one" "0 3" \
+        "$("$bin/hosts" place personal --needs nproc >/dev/null 2>&1 && echo -n "$? "; "$bin/hosts" place personal --needs no-such-command >/dev/null 2>&1; echo $?)"
+    check "place --json gives the chosen hosts' readings, the commands asked for among their offers" "agent@shed nproc" \
+        "$("$bin/hosts" place personal --needs nproc --json 2>/dev/null | jq -r '.[] | "\(.target) \(.offers[] | select(. == "nproc"))"')"
 fi
 out=$("$bin/hosts" place personal --needs gpu 2>&1)
 check "a GPU no host on the account offers now, with one locked, is waited for" 3 "$?"
 [[ $out == *"agent@shed"*"2 of 6 slots held on shed"*"offers ${offered/, /,}"* && $out == *"agent@attic"*locked* ]] &&
     passed "the placer shows the readings it chose from" || fail "the placer shows the readings it chose from" "$out"
 
-check "a command a spawn needs is looked for on each host's PATH, and one no host has is waited for on the locked one" "0 3" \
-    "$("$bin/hosts" place personal --needs nproc >/dev/null 2>&1 && echo -n "$? "; "$bin/hosts" place personal --needs no-such-command >/dev/null 2>&1; echo $?)"
-check "place --json gives the chosen hosts' readings, the commands asked for among their offers" "agent@shed nproc" \
-    "$("$bin/hosts" place personal --needs nproc --json 2>/dev/null | jq -r '.[] | "\(.target) \(.offers[] | select(. == "nproc"))"')"
 [[ $("$bin/hosts" offers nproc no-such-command | paste -sd' ' -) == *"nproc $arch mem="*G ]] &&
     passed "offers names what this machine has, without ssh" || fail "offers names what this machine has, without ssh" "$("$bin/hosts" offers nproc)"
 

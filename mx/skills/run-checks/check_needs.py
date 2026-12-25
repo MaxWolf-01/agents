@@ -7,7 +7,7 @@ the reason naming it.
 - CHECK_OFFERS: the capabilities the machine offers this run, separated by spaces; without it, `hosts offers` is asked.
   A command on PATH is offered by its name either way.
 - CHECK_REPORT: a file that gets a JSON line for each test with a need, `{"test", "needs", "here": whether it runs here}`,
-  for each one skipped for a reason of its own, `{"test", "skipped": the reason}`, and for each of CHECK_ONLY that ran,
+  for each one, or each file, skipped for a reason of its own, `{"test", "skipped": the reason}`, and for each of CHECK_ONLY that ran,
   `{"test", "ran": true}`. Another test runner's tests take part by writing the same lines.
 - CHECK_ONLY: a file of test ids, one a line, which are the only ones to run; a pytest that has none of them passes.
 
@@ -59,6 +59,10 @@ def tell(**said: object) -> None:
             report.write(json.dumps(said) + "\n")
 
 
+def reason_of(report: pytest.TestReport | pytest.CollectReport) -> str:
+    return str(report.longrepr[2] if isinstance(report.longrepr, tuple) else report.longrepr).removeprefix("Skipped: ")
+
+
 class Needs:
     def __init__(self, config: pytest.Config) -> None:
         self.config, self.only = config, only()
@@ -86,11 +90,15 @@ class Needs:
             if self.worker in (None, "gw0"):  # each worker collects them all
                 tell(test=item.nodeid, needs=needs, here=not lacking)
 
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        if report.skipped and self.worker in (None, "gw0"):
+            tell(test=report.nodeid, skipped=reason_of(report))
+
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if self.worker:
             return
         if report.skipped and not hasattr(report, "wasxfail"):
-            reason = str(report.longrepr[2] if isinstance(report.longrepr, tuple) else report.longrepr).removeprefix("Skipped: ")
+            reason = reason_of(report)
             if not reason.startswith(LACKS):
                 tell(test=report.nodeid, skipped=reason)
         elif report.when == "call" and report.nodeid in (self.only or ()):

@@ -90,7 +90,7 @@ def test_a_command_runs_on_the_commit_there_and_its_status_output_and_files_are_
     (repo / "kept.txt").write_text("not committed\n")
     done = run(repo, "--bring", "made", "--bring", "never", "sh", "-c",
                'cat kept.txt; echo "$HOME"; git status --porcelain; mkdir made; echo it > made/file; touch "$TMPDIR/left"; echo "$TMPDIR" > made/tmp; '
-               "setsid sleep 300 & echo $! > made/pid; exit 7")
+               "exit 7")
     assert done.returncode == 7, done.stderr
     assert "committed\n" in done.stdout and "not committed" not in done.stdout and str(repo.parent / "machines/plain") in done.stdout
     assert (repo / "made/file").read_text() == "it\n"
@@ -104,9 +104,10 @@ def test_a_command_runs_on_the_commit_there_and_its_status_output_and_files_are_
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
-def test_what_a_command_leaves_running_ends_with_it(repo: Path) -> None:
-    done = run(repo, "--bring", "pid", "sh", "-c", "setsid sleep 300 > /dev/null 2>&1 & echo $! > pid")
-    assert done.returncode == 0, done.stderr
+def test_a_run_is_held_to_its_memory_and_what_it_leaves_running_ends_with_it(repo: Path) -> None:
+    done = run(repo, "--needs", "mem=1G", "--bring", "pid", "sh", "-c",
+               "setsid sleep 300 > /dev/null 2>&1 & echo $! > pid; cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max")
+    assert (done.returncode, done.stdout) == (0, f"{2**30}\n"), done.stderr
     assert not Path(f"/proc/{(repo / 'pid').read_text().strip()}").exists()
 
 
@@ -114,13 +115,15 @@ def test_what_a_command_leaves_running_ends_with_it(repo: Path) -> None:
 @pytest.mark.full_path
 def test_a_test_runs_on_the_machine_that_has_what_it_needs_and_one_no_machine_has_fails_the_run_by_name(repo: Path) -> None:
     commit(repo, "test_t.py", TESTS)
-    pytest_there = ("uv", "run", "--quiet", "--offline", "--with", "pytest", "pytest", "-q", "-p", "no:cacheprovider")
-    done = run(repo, *pytest_there)
+    pytest_there = ("uv", "run", "--quiet", "--offline", "--with", "pytest", "--with", "pytest-xdist", "pytest", "-q", "-n", "2",
+                    "-p", "no:cacheprovider", "--junitxml=r.xml")
+    done = run(repo, "--bring", "r.xml", *pytest_there)
     assert done.returncode == 1, done.stderr
     lines = [line.removeprefix("run-checks:").strip() for line in done.stderr.splitlines()]
     assert "ran there: test_t.py::test_forward (needs gpu)" in lines[lines.index(next(line for line in lines if line.startswith("agent@gpus ran"))):]
     assert lines[-1] == "ran nowhere: test_t.py::test_photo (needs camera)"
     assert any(line.startswith("agent@plain ran everything but 2 tests it left and exited 0") for line in lines)
+    assert "test_plain" in (repo / "r.xml").read_text() and "test_forward" in (repo / "r.xml.2").read_text()
     assert "1 passed, 2 skipped" in done.stdout and "--eta 10m" in (repo.parent / "machines/gpus/queued").read_text()
     said("git", "rm", "-q", "test_t.py", cwd=repo)
     commit(repo, "test_t.py", TESTS.replace('needs("camera")', 'needs("sh")'))
@@ -178,6 +181,27 @@ def test_a_run_outlasts_the_line_and_the_call_and_its_result_is_the_one_runs(rep
     assert call.returncode == 3, err
     assert out == "the end\n" and (repo.parent / "runs").read_text() == "run\n"
     assert left_on(repo, "plain") == []
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_cut_off_there_gives_no_result_and_the_same_call_starts_it_anew(repo: Path, held) -> None:
+    call, go = held()
+    os.killpg(int(next((repo.parent / "machines/plain/.cache/mx-runs").glob("*/pid")).read_text()), signal.SIGKILL)
+    _, err = call.communicate(timeout=60)
+    assert call.returncode == 125 and "was cut off" in err and left_on(repo, "plain") == []
+    call, go = held()
+    go.write_text("the end\n")
+    assert call.wait(60) == 3
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_machine_whose_last_slot_went_meanwhile_is_asked_again(repo: Path) -> None:
+    executable(repo.parent / "machines/plain/bin/host-slots",
+               '#!/bin/sh\n[ "$1" = count ] && echo 0 4 && exit\n[ -e "$HOME/asked" ] || { touch "$HOME/asked"; exit 3; }\n')
+    done = run(repo, "sh", "-c", "exit 4")
+    assert done.returncode == 4 and "had no slot after all" in done.stderr and left_on(repo, "plain") == []
 
 
 @pytest.mark.starts_process

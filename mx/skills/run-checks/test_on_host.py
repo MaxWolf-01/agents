@@ -1,7 +1,10 @@
 """A wait for a run on another machine, given what answers and the clock. That a repo and a run get there and back is
 the checks of those who send them: test_placed.py, test_run_checks.py and test_dispatch.py."""
 
+import fcntl
+import os
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -51,6 +54,22 @@ def test_a_bare_repo_starts_with_what_the_hosts_copies_hold_and_keeps_only_what_
     subprocess.run(on_host.push(repo, str(bare), "main"), check=True)
     on_host.bare_repo(on_host.this_host(), repo, "repos/dispatch/lamp.git")
     assert git(bare, "for-each-ref", "--format=%(objectname) %(refname)") == f"{new} refs/heads/main"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_tree_nobody_removed_goes_with_the_next_run_unless_its_own_still_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    runs = tmp_path / ".cache/mx-runs"
+    for name, days in (("left", 9), ("running", 9), ("young", 1)):
+        (runs / name).mkdir(parents=True)
+        (runs / name / "lock").touch()
+        then = time.time() - days * 86400
+        os.utime(runs / name, (then, then))
+    with open(runs / "running/lock") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        on_host.make(on_host.this_host(), "new")
+    assert sorted(path.name for path in runs.iterdir()) == ["new", "running", "young"]
 
 
 def commit(repo: Path, message: str) -> str:

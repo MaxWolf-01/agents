@@ -69,6 +69,19 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     assert (repo / "mx/CHANGELOG.md").read_text() == "a line nobody committed\n"
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_machine_given_the_tests_another_left_runs_their_files_alone(tmp_path: Path) -> None:
+    (tmp_path / "only").write_text("tests/a.test::a\nmx/test_b.py::test_1[x y]\nmx/test_b.py::test_2\n")
+
+    def runs(only: str) -> str:
+        return subprocess.run(["make", "-s", "release-check", "MAKE=echo"], cwd=ROOT, env=os.environ | {"CHECK_ONLY": only},
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    assert runs("") == "check test test-full-path"
+    assert runs(str(tmp_path / "only")) == "test test-full-path TESTS=mx/test_b.py tests/a.test"
+
+
 def until(run: subprocess.Popen, word: str) -> None:
     """Reads the run's stderr up to the first line holding the word; the run saying it is the event the test waits on."""
     for line in run.stderr:

@@ -2,11 +2,10 @@
 process on a scratch project."""
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
-import check_needs
+from one_machine import one_machine
 
 TESTS = """
 import pytest
@@ -28,6 +27,15 @@ def test_own(): pytest.skip("no sign-in")
 @pytest.mark.xfail
 def test_known(): assert False
 """
+TESTS_BY_HAND = """
+import pytest
+
+@pytest.mark.needs("camera")
+def test_photo(): pass
+
+@pytest.mark.needs("mem=1G")
+def test_small(): pass
+"""
 
 
 @pytest.fixture
@@ -39,9 +47,11 @@ def ran(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("CHECK_REPORT", str(report))
     monkeypatch.delenv("CHECK_ONLY", raising=False)
 
-    def run(offers: str, *args: str, only: str = "") -> tuple[pytest.RunResult, list[dict]]:
+    def run(offers: str | None, *args: str, only: str = "") -> tuple[pytest.RunResult, list[dict]]:
         report.write_text("")
-        monkeypatch.setenv("CHECK_OFFERS", offers)
+        monkeypatch.delenv("CHECK_OFFERS", raising=False)
+        if offers is not None:
+            monkeypatch.setenv("CHECK_OFFERS", offers)
         monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)  # which would make the pytest under test one that a test started
         if only:
             (pytester.path / "only").write_text(only)
@@ -77,11 +87,18 @@ def test_a_list_of_the_tests_reports_none(ran) -> None:
     assert ran("", "--collect-only")[1] == []
 
 
-def test_run_by_hand_a_test_asks_this_machine_what_it_offers(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CHECK_OFFERS", raising=False)
-    monkeypatch.setattr(check_needs.subprocess, "run", lambda asked, **_: SimpleNamespace(stdout="kvm\nmem=22G\n") if asked[1:] == ["offers"] else None)
-    assert check_needs.offered() == {"kvm", "mem=22G"}
-    monkeypatch.setattr(check_needs.Path, "is_file", lambda _: False)
-    monkeypatch.setattr(check_needs.shutil, "which", lambda _: None)
-    assert check_needs.offered() == set()
-    assert not check_needs.met("kvm", set)
+def test_a_file_that_skips_itself_as_it_is_imported_is_reported(ran, pytester: pytest.Pytester) -> None:
+    pytester.makepyfile(test_f="import pytest; pytest.importorskip('no_such_module')")
+    _, report = ran("", "test_f.py")
+    assert [line["test"] for line in report] == ["test_f.py"] and "no_such_module" in report[0]["skipped"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_run_by_hand_a_test_asks_this_machine_what_it_offers(ran, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in one_machine(pytester.path / "home").items():
+        monkeypatch.setenv(name, value)
+    pytester.makepyfile(test_h=TESTS_BY_HAND)
+    done, _ = ran(None, "test_h.py")
+    done.assert_outcomes(passed=1, skipped=1)
+    done.stdout.fnmatch_lines(["*this machine does not offer camera"])
