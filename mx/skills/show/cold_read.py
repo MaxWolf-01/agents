@@ -166,7 +166,8 @@ class Unread(Exception):
 
 
 def chromium(page: Path, shots: Path) -> list[dict]:  # pragma: no cover: drives Chromium, which test_cold_read.py's full-path checks run
-    """Every word on the page at rest, in its order, and a picture of each screenful in `shots`."""
+    """The page's words at rest, in their order, then those each click brings up; and a picture of each screenful of the
+    page at rest in `shots`."""
     from playwright.sync_api import Error, sync_playwright
 
     try:
@@ -205,14 +206,17 @@ def rendered(pw: Playwright, page: Path, shots: Path) -> list[dict]:  # pragma: 
                        clip={"x": 0, "y": top, "width": look.width, "height": min(SHOT, tall - top)})
     screens = [{"after": "", "words": tab.evaluate(WORDS)}]
     seen = {key(w) for w in screens[0]["words"]}
-    controls = tab.evaluate(IN_TURN, [CONTROLS, ALIKE])
-    tab.close()
+    # Without the network the page may stand otherwise than it did, so its controls are counted anew, and what a click
+    # brings up is held against the page it was made on.
     context.set_offline(True)
+    try:
+        controls = fresh().evaluate(IN_TURN, [CONTROLS, ALIKE])
+    except Unread:
+        controls = []
     for control in controls:
         if len(screens) > OPENED:
             break
         tab = fresh()
-        # Without the network the page may stand otherwise than it did, so a click is held against the page it was made on.
         before, here = {key(w) for w in tab.evaluate(WORDS)}, tab.url.partition("#")[0]
         try:
             tab.locator(CONTROLS).nth(control["at"]).click(timeout=1000)
