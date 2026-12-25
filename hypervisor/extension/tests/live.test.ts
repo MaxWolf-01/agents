@@ -1,19 +1,21 @@
-// The live hypervisor's extension, loaded beside stand-ins for pi-optchat's tools: which tools end up active, and how
-// what an orchestrator reports reaches OptChat.
+// The live hypervisor's extension, loaded into a stand-in for pi: which tools end up active, and how what an orchestrator
+// reports reaches the hypervisor. `remembering.test.ts` runs it in pi itself.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { lock } from "memtree";
 import { inbox } from "../src/inbox.ts";
-import { live, MEMORY } from "../src/live.ts";
+import { live } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
 import type { HubConfig } from "../src/queue.ts";
+import { WORK_RESULT } from "../src/transcript.ts";
 import { formatLocalFromISO } from "../src/time.ts";
-import { resultText, unsent, until, waitingPings } from "./helpers.ts";
+import { pinged, resultText, until, waitingPings } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
 import { standInHub } from "./stand-in-hub.ts";
 
@@ -28,70 +30,50 @@ after(() => {
 	for (const dir of [home, ...stores]) rmSync(dir, { recursive: true, force: true });
 });
 
-/** pi-optchat's tools by name, as the fork registers them: `spawn` and `tell` start and steer pi subagents with pi's coding tools. */
-const OPTCHAT = ["zoom", "date", "spawn", "tell", "search"];
-function optchat(pi: ExtensionAPI) {
-	for (const name of OPTCHAT) pi.registerTool({ name, label: name, description: name, parameters: {} as never, execute: async () => ({ content: [], details: undefined }) });
-}
-
-/** The extension loaded after OptChat's tools, with pi's event bus answering each report with `takes()`, on the clock `clock`, beside the hub `hub`. */
-async function loaded(takes: () => boolean, store = newStore(), clock?: () => number, hub?: HubConfig) {
-	const reports: { channel: string; text: string }[] = [];
-	const listeners = new Map<string, (data: unknown) => void>();
-	const bus = {
-		emit: (channel: string, data: { text: string; taken?: boolean }) => {
-			reports.push({ channel, text: data.text });
-			if (takes()) data.taken = true;
-		},
-		on: (channel: string, listener: (data: unknown) => void) => {
-			listeners.set(channel, listener);
-			return () => listeners.delete(channel);
-		},
-	};
-	const extension = await load((pi) => {
-		optchat(pi);
-		live({ store, home, clock, hub })(new Proxy(pi, { get: (target, key) => (key === "events" ? bus : target[key as keyof ExtensionAPI]) }));
-	}, home);
-	/** The lines the extension adds when OptChat asks for the status line, as OptChat builds a request. */
-	const status = () => {
-		const data = { lines: [] as string[] };
-		listeners.get("optchat:status")?.(data);
-		return data.lines;
-	};
+/**
+ * The extension loaded into the stand-in for pi, on the clock `clock`, beside the hub `hub`. `held` holds its memory first, as
+ * another process would, so it takes no report.
+ */
+async function loaded({ store = newStore(), clock, hub, held = false }: { store?: string; clock?: () => number; hub?: HubConfig; held?: boolean } = {}) {
+	const reports: string[] = [];
+	const release = held ? await lock(path.join(store, "optchat", "profiles", "hv"), "the test") : undefined;
+	const extension = await load(
+		(pi) => live({ store, home, clock, hub })(new Proxy(pi, { get: (target, key) => (key === "sendMessage" ? ({ content }: { content: string }) => reports.push(content) : target[key as keyof ExtensionAPI]) })),
+		home,
+	);
 	const stop = async () => {
 		for (const handler of extension.handlers.get("session_shutdown") ?? []) await handler({ type: "session_shutdown" }, extension.context);
+		await release?.();
 	};
-	return { ...extension, reports, status, stop };
+	return { ...extension, reports, stop };
 }
 
-test("lifelong-hypervisor#P4: the live set is OptChat's zoom and date, the session tools, the inbox, tell_jarvis, waiting and judge, wait and the explorer's read tools, and OptChat's subagent tools are inactive", async () => {
-	const { active, stop } = await loaded(() => true);
+test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, the inbox, tell_jarvis, waiting and judge, wait and the explorer's read tools", async () => {
+	const { active, stop } = await loaded();
 	await stop();
 	const SESSIONS = ["start_session", "tell_session", "look", "delegate"];
 	const READ = ["read", "ls", "find", "grep", "memex"];
-	assert.deepEqual([...active].sort(), [...MEMORY, ...SESSIONS, "inbox", "tell_jarvis", "waiting", "judge", "wait", ...READ].sort());
+	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "inbox", "tell_jarvis", "waiting", "judge", "wait", ...READ].sort());
 });
 
-test("a plain hv tell starts no turn and is listed on the status line; a ping goes to OptChat as a report, and stays in the inbox until OptChat takes it", async () => {
+test("a ping stays in the inbox while the hypervisor's memory is not open", async () => {
 	const store = newStore();
-	const at = new Date().toISOString();
-	await inbox(store).post({ at, from: "agents:board-fix", text: "done, see the ticket", via: "hv tell" });
-	await inbox(store).post({ at, from: "agents:board-fix", text: "the migration needs max", ping: true, via: "hv tell" });
-	const { reports, status, stop } = await loaded(() => false, store);
+	await inbox(store).post({ at: new Date().toISOString(), from: "agents:board-fix", text: "the migration needs max", ping: true, via: "hv tell" });
+	const { reports, handlers, context, stop } = await loaded({ store, held: true });
 	try {
-		assert.ok(await until(() => reports.length > 0), "the watch's first take reports the ping");
-		assert.deepEqual(reports.map((r) => ({ ...r, text: unsent(r.text.split("\n").filter((line) => line.startsWith("[")).join("\n")) })), [{ channel: "optchat:report", text: "[agents:board-fix] hv tell: the migration needs max" }]);
-		assert.deepEqual(await waitingPings(store), ["[agents:board-fix] hv tell: the migration needs max"], "nothing took the ping: the inbox keeps it for the next take");
-		assert.deepEqual(status(), ["Unread in your inbox: agents:board-fix 1 message, 20 B, 0m old."], "the ping is not listed: it is on its way");
+		assert.deepEqual(await pinged(store), ["[agents:board-fix] hv tell: the migration needs max"]);
+		assert.deepEqual(reports, []);
+		const [typed] = (await Promise.all(handlers.get("input")!.map((handler) => handler({ type: "input", text: "what runs?", source: "interactive" }, context)))) as object[];
+		assert.deepEqual(typed, { action: "handled" }, "nor does a message max types reach a hypervisor that would forget it");
 	} finally {
 		await stop();
 	}
 });
 
-test("a ping OptChat takes leaves the inbox for read/", async () => {
+test("a ping starts a turn as a report and leaves the inbox for read/", async () => {
 	const store = newStore();
 	await inbox(store).post({ at: new Date().toISOString(), from: "agents:board-fix", text: "the migration needs max", ping: true, via: "hv tell" });
-	const { reports, stop } = await loaded(() => true, store);
+	const { reports, stop } = await loaded({ store });
 	try {
 		assert.ok(await until(() => existsSync(path.join(store, "inbox", "read")) && readdirSync(path.join(store, "inbox", "read")).length > 0), "the taken ping moves to read/");
 		assert.equal(reports.length, 1);
@@ -102,13 +84,13 @@ test("a ping OptChat takes leaves the inbox for read/", async () => {
 	}
 });
 
-test("what starts to wait in max's hub reaches OptChat as a report", async (t) => {
+test("what starts to wait in max's hub reaches the hypervisor as a report", async (t) => {
 	const hub = await standInHub(t, { "/api/hub": { units: [], life: { items: [{ id: "tax", source: "life", title: "File the tax", due: 1_798_300_000 }] } } });
 	await hub.start();
-	const { reports, stop } = await loaded(() => true, hub.store, undefined, hub.config);
+	const { reports, stop } = await loaded({ store: hub.store, hub: hub.config });
 	try {
 		assert.ok(await until(() => reports.length > 0));
-		assert.match(reports[0].text, /\[what waits on max\].* 1 of 1 to judge\./);
+		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge\./);
 	} finally {
 		await stop();
 	}
@@ -127,19 +109,18 @@ test("every turn opens with the time now and when the last turn was, the first a
 		return result.content.map((c) => c.text).join("");
 	};
 
-	// The first start on record, a ping waiting for it, and no profile open to take the report.
+	// The first start on record, a ping waiting for it, and no memory open to take the report.
 	await inbox(store).post({ at: "2026-11-16T22:05:00Z", from: "/home/max", text: "drain open", ping: true, via: "hv tell" });
-	const refusing = await loaded(() => false, store, () => now);
-	assert.ok(await until(() => refusing.reports.length > 0));
+	const refusing = await loaded({ store, clock: () => now, held: true });
 	const first = "The hypervisor has no record of when it last ran; it started at Tue, 17 Nov 2026, 10:30 CET.";
-	assert.deepEqual(refusing.reports[0].text.split("\n"), [first, "Now: Tue, 17 Nov 2026, 10:30 CET. No earlier turn of yours on record.", "[/home/max] (sent Mon, 16 Nov 2026, 23:05 CET) hv tell: drain open"]);
+	assert.deepEqual(refusing.reports, []);
 	await refusing.stop();
 
 	// Started again before any turn showed that notice: both open the report that is taken.
 	now = Date.parse("2026-11-17T09:35:00Z");
-	const second = await loaded(() => true, store, () => now);
+	const second = await loaded({ store, clock: () => now });
 	assert.ok(await until(() => second.reports.length > 0));
-	assert.deepEqual(second.reports[0].text.split("\n"), [
+	assert.deepEqual(second.reports[0].split("\n"), [
 		first,
 		"The hypervisor was not running. It was last seen running at Tue, 17 Nov 2026, 10:30 CET (it notes that every 5 minutes, so it stopped by Tue, 17 Nov 2026, 10:35 CET); it started at Tue, 17 Nov 2026, 10:35 CET.",
 		"Now: Tue, 17 Nov 2026, 10:35 CET. No earlier turn of yours on record.",
@@ -157,7 +138,7 @@ test("every turn opens with the time now and when the last turn was, the first a
 
 	// A day and a bit later, max's message opens with the notice and the time.
 	now = Date.parse("2026-11-18T15:35:00Z");
-	const third = await loaded(() => true, store, () => now);
+	const third = await loaded({ store, clock: () => now });
 	const typed = (await fire(third, "input", { text: "what runs?", source: "interactive" }))[0] as { text: string };
 	const opening = [
 		"The hypervisor was not running. It was last seen running at Tue, 17 Nov 2026, 10:35 CET (it notes that every 5 minutes, so it stopped by Tue, 17 Nov 2026, 10:40 CET); it started at Wed, 18 Nov 2026, 16:35 CET.",
@@ -174,9 +155,9 @@ test("every turn opens with the time now and when the last turn was, the first a
 	// Weeks later, a ping starts it again.
 	now = Date.parse("2026-12-11T14:07:00Z");
 	await inbox(store).post({ at: "2026-12-11T14:06:00Z", from: "wait", text: "20 minutes are up.", ping: true });
-	const later = await loaded(() => true, store, () => now);
+	const later = await loaded({ store, clock: () => now });
 	assert.ok(await until(() => later.reports.length > 0));
-	assert.deepEqual(later.reports[0].text.split("\n"), [
+	assert.deepEqual(later.reports[0].split("\n"), [
 		"The hypervisor was not running. It was last seen running at Wed, 18 Nov 2026, 16:35 CET (it notes that every 5 minutes, so it stopped by Wed, 18 Nov 2026, 16:40 CET); it started at Fri, 11 Dec 2026, 15:07 CET.",
 		"Now: Fri, 11 Dec 2026, 15:07 CET. Your last turn was 22d ago, Wed, 18 Nov 2026, 16:36 CET.",
 		"[wait] (sent Fri, 11 Dec 2026, 15:06 CET) 20 minutes are up.",
@@ -187,7 +168,7 @@ test("every turn opens with the time now and when the last turn was, the first a
 test("a write of the time that fails is logged in the store, and the turn goes on", async () => {
 	const store = newStore();
 	mkdirSync(path.join(store, "alive"));
-	const { stop } = await loaded(() => true, store);
+	const { stop } = await loaded({ store });
 	await stop();
 	const log = path.join(store, "time.jsonl");
 	assert.ok(await until(() => existsSync(log) && readFileSync(log, "utf8").endsWith("\n")));
@@ -196,7 +177,7 @@ test("a write of the time that fails is logged in the store, and the turn goes o
 
 test("a wait still running when the hypervisor's session ends posts that it stopped, for the next session's watch", async () => {
 	const store = newStore();
-	const { tools, stop } = await loaded(() => false, store);
+	const { tools, stop } = await loaded({ store });
 	await tools.get("wait")!.execute("call", { minutes: 20, note: "look at the build" } as never, undefined, undefined, undefined as never);
 	assert.deepEqual(await waitingPings(store), []);
 	await stop();
@@ -205,7 +186,7 @@ test("a wait still running when the hypervisor's session ends posts that it stop
 
 test("the inbox tool lists what waits without its text, and reads one message or all from a sender as work, out of the inbox", async () => {
 	const store = newStore();
-	const { tools, stop } = await loaded(() => false, store);
+	const { tools, stop } = await loaded({ store });
 	await stop();
 	const tool = tools.get("inbox")!;
 	const call = (params: object) => tool.execute("call", params as never, undefined, undefined, undefined as never);
@@ -218,7 +199,7 @@ test("the inbox tool lists what waits without its text, and reads one message or
 	const one = await call({ id: ids[1] });
 	const sent = `(sent ${formatLocalFromISO(at)})`;
 	assert.equal(resultText(one), `[agents:b] ${sent} hv tell: b's only`);
-	assert.deepEqual(one.details, { optchat: "work" }, "pi-optchat logs it as work");
+	assert.deepEqual(one.details, WORK_RESULT, "memory logs it as work");
 	assert.equal(resultText(await call({ from: "agents:a" })), `[agents:a] ${sent} hv tell: a's first\n\n[agents:a] ${sent} hv tell: a's second`);
 	assert.equal(resultText(await call({})), "The inbox is empty.");
 	assert.equal(readdirSync(path.join(store, "inbox", "read")).length, 3);
@@ -227,38 +208,32 @@ test("the inbox tool lists what waits without its text, and reads one message or
 });
 
 
-test("hv starts pi in tmux with the fork's OptChat and this extension, on the profile, its turns cached for an hour, and hv tell --ping starts it when it does not run", async () => {
+test("hv starts pi in tmux with this extension, on the profile, its turns cached for an hour, and hv tell --ping starts it when it does not run", async () => {
 	const at = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-launch-")));
 	try {
-		const bin = path.join(at, "bin"), fork = path.join(at, "fork"), hvStore = path.join(at, "store"), calls = path.join(at, "tmux.calls");
-		for (const dir of [bin, path.join(fork, "src"), path.join(hvStore, "optchat", "profiles", "hv")]) mkdirSync(dir, { recursive: true });
-		writeFileSync(path.join(fork, "src", "index.ts"), "");
-		const instructions = path.join(hvStore, "optchat", "profiles", "hv", "AGENTS.md");
-		writeFileSync(instructions, "the instructions as an earlier start copied them");
+		const bin = path.join(at, "bin"), hvStore = path.join(at, "store"), calls = path.join(at, "tmux.calls");
+		mkdirSync(bin);
 		// A tmux whose server runs no session yet: it records each call, one argument a line, and refuses has-session.
 		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\n[ "$1" = has-session ] && exit 1\nexit 0\n`, { mode: 0o755 });
-		const env = { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: hvStore, OPTCHAT_FORK: fork };
+		const env = { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: hvStore };
 		const ran = spawnSync(path.resolve(import.meta.dirname, "../../hv"), [], { env, encoding: "utf8" });
 		assert.equal(ran.status, 0, ran.stderr);
 		const started = readFileSync(calls, "utf8").split("--\n").map((call) => call.trimEnd().split("\n")).find((args) => args[0] === "new-session");
 		assert.ok(started, "hv opens a tmux session");
 		const after = (flag: string) => started.flatMap((arg, i) => (started[i - 1] === flag ? [arg] : []));
-		assert.deepEqual(after("-e").filter((e) => !e.includes("=")), [path.resolve(import.meta.dirname, "../src/live.ts"), path.join(fork, "src", "index.ts")], "the extensions, this one first, so OptChat journals max's message with its path line");
+		assert.deepEqual(after("-e").filter((e) => !e.includes("=")), [path.resolve(import.meta.dirname, "../src/live.ts")]);
 		assert.ok(after("-e").includes("PI_CACHE_RETENTION=long"));
-		assert.deepEqual(after("--optchat-profile"), ["hv"]);
+		assert.ok(after("-e").includes("HV_PROFILE=hv"));
 		assert.deepEqual(after("--model"), ["anthropic/claude-opus-5-6"]);
 		assert.deepEqual(after("--thinking"), ["medium"]);
 		for (const off of ["--no-extensions", "--no-builtin-tools", "--no-skills", "--no-context-files"]) assert.ok(started.includes(off), off);
-		assert.equal(readlinkSync(instructions), path.resolve(import.meta.dirname, "../../live/instructions.md"), "the profile's instructions link to live/'s, over the copy an earlier start left");
 
-		// hv explore, with no TUI running and no profile yet, starts the same TUI on a new profile, the run as its first message.
-		rmSync(path.join(hvStore, "optchat", "profiles", "hv"), { recursive: true });
+		// hv explore, with no TUI running, starts the same TUI, the run as its first message.
 		rmSync(calls);
 		const explored = spawnSync(path.resolve(import.meta.dirname, "../../hv"), ["explore", "3", "papers"], { env, encoding: "utf8" });
 		assert.equal(explored.status, 0, explored.stderr);
 		const exploring = readFileSync(calls, "utf8").split("--\n").map((call) => call.trimEnd().split("\n")).find((args) => args[0] === "new-session");
 		assert.deepEqual(exploring, [...started, "/explore 3 papers"]);
-		assert.equal(readFileSync(path.join(hvStore, "optchat", "profiles", "hv", "config.json"), "utf8"), readFileSync(path.resolve(import.meta.dirname, "../../live/config.json"), "utf8"));
 
 		// hv tell --ping, while the hypervisor does not run, leaves the ping and starts the same TUI, taking nobody there.
 		rmSync(calls);
@@ -295,10 +270,9 @@ test("hv starts pi in tmux with the fork's OptChat and this extension, on the pr
 test("hv writes max's personal account's setup-token as pi's anthropic entry, keeping the other providers, and leaves the entry alone while no token is minted", () => {
 	const at = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-token-")));
 	try {
-		const bin = path.join(at, "bin"), fork = path.join(at, "fork"), calls = path.join(at, "tmux.calls"), key = path.join(at, "age-key.txt");
+		const bin = path.join(at, "bin"), calls = path.join(at, "tmux.calls"), key = path.join(at, "age-key.txt");
 		const creds = path.join(at, ".dotfiles", "secrets", "creds", "env"), piDir = path.join(at, "store", "optchat-pi"), auth = path.join(piDir, "auth.json");
-		for (const dir of [bin, path.join(fork, "src"), creds, piDir]) mkdirSync(dir, { recursive: true });
-		writeFileSync(path.join(fork, "src", "index.ts"), "");
+		for (const dir of [bin, creds, piDir]) mkdirSync(dir, { recursive: true });
 		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\n[ "$1" = has-session ] && exit 1\nexit 0\n`, { mode: 0o755 });
 		// A sops over plain dotenv files: `decrypt --extract '["NAME"]' FILE` prints NAME's value, and fails as the real
 		// one does on a name the file lacks, or when the age key SOPS_AGE_KEY_FILE names is not there.
@@ -317,7 +291,7 @@ test("hv writes max's personal account's setup-token as pi's anthropic entry, ke
 			else writeFileSync(file, `CLAUDE_CODE_OAUTH_TOKEN=${personal}\nCLAUDE__VALID_UNTIL=2027-10-01\n`);
 			writeFileSync(auth, piLogin, { mode: 0o644 });
 			rmSync(calls, { force: true });
-			const ran = spawnSync(path.resolve(import.meta.dirname, "../../hv"), [], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: path.join(at, "store"), OPTCHAT_FORK: fork, SOPS_AGE_KEY_FILE: ageKey }, encoding: "utf8" });
+			const ran = spawnSync(path.resolve(import.meta.dirname, "../../hv"), [], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: path.join(at, "store"), SOPS_AGE_KEY_FILE: ageKey }, encoding: "utf8" });
 			const started = existsSync(calls) ? readFileSync(calls, "utf8").split("--\n").map((call) => call.trimEnd().split("\n")).find((args) => args[0] === "new-session") : undefined;
 			return { ran, started, written: readFileSync(auth, "utf8") };
 		};
@@ -343,6 +317,36 @@ test("hv writes max's personal account's setup-token as pi's anthropic entry, ke
 		assert.match(locked.ran.stderr, /^hv: could not read CLAUDE_CODE_OAUTH_TOKEN and CLAUDE__VALID_UNTIL from .*claude-personal\.env/m);
 		assert.equal(locked.started, undefined, "no session starts on a token hv could not read");
 		assert.equal(locked.written, piLogin);
+	} finally {
+		rmSync(at, { recursive: true, force: true });
+	}
+});
+
+test("hv copies the profile as pi-optchat left it, once, before the first start on it", () => {
+	const at = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-copy-")));
+	try {
+		const bin = path.join(at, "bin"), calls = path.join(at, "tmux.calls"), profile = path.join(at, "store", "optchat", "profiles", "hv"), copy = `${profile}.before-memtree`;
+		for (const dir of [bin, path.join(profile, "main")]) mkdirSync(dir, { recursive: true });
+		const day = path.join("main", "2026-12-24.jsonl");
+		writeFileSync(path.join(profile, day), "as pi-optchat left it");
+		const hv = (running: boolean) => {
+			// The copy is there by the time the window opens.
+			writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\n[ "$1" = has-session ] && exit ${running ? 0 : 1}\n[ "$1" = new-session ] && ls "${copy}" > "${calls}"\nexit 0\n`, { mode: 0o755 });
+			const ran = spawnSync(path.resolve(import.meta.dirname, "../../hv"), [], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: path.join(at, "store") }, encoding: "utf8" });
+			assert.equal(ran.status, 0, ran.stderr);
+		};
+		hv(true);
+		assert.equal(existsSync(copy), false, "a hypervisor that runs may be writing it");
+		hv(false);
+		assert.equal(readFileSync(calls, "utf8"), "main\n");
+		assert.equal(readFileSync(path.join(copy, day), "utf8"), "as pi-optchat left it");
+		writeFileSync(path.join(profile, day), "and what came after");
+		hv(false);
+		assert.equal(readFileSync(path.join(copy, day), "utf8"), "as pi-optchat left it", "a later start leaves the copy");
+		rmSync(copy, { recursive: true });
+		writeFileSync(path.join(profile, "batch.json"), "{}");
+		hv(false);
+		assert.equal(existsSync(copy), false, "a profile memtree has opened is none to go back to");
 	} finally {
 		rmSync(at, { recursive: true, force: true });
 	}

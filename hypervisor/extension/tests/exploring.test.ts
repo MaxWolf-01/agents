@@ -1,10 +1,10 @@
 // Explore runs on the live hypervisor, end to end: `/explore` sent to a real pi over RPC with the live extension,
-// against a stand-in for the Anthropic endpoint, runs until the first of its budgets stops it. The stand-in logs
-// each call's cost to the profile's usage log, as pi-optchat does.
+// against a stand-in for the Anthropic endpoint, runs until the first of its budgets stops it. Each call costs
+// 1000 tokens at the price of an uncached Opus input token.
 
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -12,15 +12,12 @@ import { type JournalLine, parse, stepMessage, stopBefore } from "../src/explori
 import { found } from "../src/hv-explore.ts";
 import { lines } from "../src/journal.ts";
 import { weekFromHeaders } from "../src/quota.ts";
-import { type Request, standInAnthropic, standInModels, textOf } from "./stand-in-anthropic.ts";
+import { isSummary, type Request, standInAnthropic, standInModels, textOf } from "./stand-in-anthropic.ts";
 
-/** The pi this package installs, which the test starts in place of the fork's that `hv` starts. */
 const PI = path.resolve(import.meta.dirname, "../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 
 const HV_EXPLORE = path.resolve(import.meta.dirname, "../src/hv-explore.ts");
 const LIVE = path.resolve(import.meta.dirname, "../src/live.ts");
-/** What each call costs, as the stand-in logs it: 1000 tokens at the price of an uncached Opus input token. */
-const CALL_COST = 0.004;
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-exploring-")));
 const agent = path.join(dir, "agent");
@@ -40,7 +37,6 @@ interface Fixture {
 	name: string;
 	store: string;
 	home: string;
-	optchat: string;
 	requests: Request[];
 	/** How the model answers: a finding each request, or first a tool call. */
 	tool?: string;
@@ -51,21 +47,21 @@ let current: Fixture | undefined;
 
 function fixture(name: string, options: Partial<Fixture> = {}): Fixture {
 	const at = path.join(dir, name);
-	const f = { name, store: path.join(at, "store"), home: path.join(at, "home"), optchat: path.join(at, "optchat"), requests: [], ...options };
-	for (const d of [f.store, f.home, path.join(f.optchat, "profiles", "hv")]) mkdirSync(d, { recursive: true });
+	const f = { name, store: path.join(at, "store"), home: path.join(at, "home"), requests: [], ...options };
+	for (const d of [f.store, f.home]) mkdirSync(d, { recursive: true });
 	fixtures.set(name, f);
 	return f;
 }
 
-/** The user messages of a request after the first, the view's place, as the model reads them. */
-const said = (request: Request) => request.messages.filter((m) => m.role === "user").map((m) => textOf(m, false));
+/** The user messages of a request as the model reads them, without the view before the first. */
+const said = (request: Request) => request.messages.filter((m) => m.role === "user").map((m) => textOf(m, false).replace(/^<chat>[^]*<\/chat>\n+/, ""));
 /** The step's own words in the last message of `request`, after the opening every turn starts with. */
 const stepSaid = (request: Request) => said(request).at(-1)!.split("\n\n").at(-1);
 
 function answer(request: Request) {
+	if (isSummary(request)) return { text: "a line of memory" };
 	const f = current!;
 	f.requests.push(request);
-	appendFileSync(path.join(f.optchat, "profiles", "hv", "usage.jsonl"), `${JSON.stringify({ date: new Date().toISOString(), role: "main", usage: { cost: { total: CALL_COST } } })}\n`);
 	const last = request.messages.at(-1)!;
 	const result = Array.isArray(last.content) && last.content.find((b) => b.type === "tool_result");
 	if (f.name === "failing") return { status: 400, error: "the stand-in refuses" };
@@ -82,7 +78,6 @@ const env = (f: Fixture) => ({
 	HOME: f.home,
 	HV_HOME: f.home,
 	HV_STORE: f.store,
-	OPTCHAT_HOME: f.optchat,
 	HV_PROFILE: "hv",
 	PI_CODING_AGENT_DIR: agent,
 	PI_OFFLINE: "1",
