@@ -854,15 +854,57 @@ def hours(noon: datetime, read: list[str], ratio: float = 12.0, ticket: Path | N
             "tickets": [{"title": "Ship the lamp", "slug": "shipped", "repo": "proj", "path": str(ticket), "hours": 0.8, "became": "landed"}] if ticket else []}
 
 
+def purposes_view(w: World, pc: fakes.Hub) -> None:
+    """the-hub-shows-what-agents-time-goes-on: what the hours were for, from pc's last sorting, and the button for another."""
+    v = w.view
+    state = pc.home / ".local/state/sort-purposes/state.json"
+
+    def sorting(**said) -> None:
+        fakes.page(state.with_suffix(".new"), json.dumps({"result": None, "failed": None, "running": None} | said))
+        state.with_suffix(".new").replace(state)
+
+    v.keyboard.press("Control+Alt+0")
+    v.locator("#home .went .views button", has_text="what they were for").click()
+    button = lambda: w.homepage("(b => [b.textContent, b.disabled, h.querySelector('.went .price').textContent])(h.querySelector('.went .start'))")
+    settles("what the hours were for says that nothing was sorted yet, and what a sorting costs", (["sort a fresh sample", False, "costs under $2"], True),
+            lambda: (button(), "No sample has been sorted yet." in w.homepage("h.querySelector('.went').textContent")))
+    v.locator("#home .went .start").click()
+    settles("a press starts one on the host that counted, and holds the button", (["sorting", True, "starting"], "started\n"),
+            lambda: (button(), (w.scratch / "begun").read_text() if (w.scratch / "begun").exists() else ""))
+    with subprocess.Popen(["sleep", "600"]) as sorter:
+        now = time.time()
+        sorting(running={"pid": sorter.pid, "started": fakes.started(sorter.pid), "at": now})
+        settles("...while it runs, the button is held in every tab", True, lambda: button()[:2] == ["sorting", True] and button()[2].startswith("at work since"))
+        check("...and a press sent anyway is refused", 409, fakes.request(pc.socket, "POST", "/api/sort-purposes", {}, {"X-Hub-Token": (w.scratch / "pc/state/token").read_text().strip()})[0])
+        sorter.kill()
+    result = {"at": now, "runs": {"worker": 16, "session": 14}, "steps": 4600, "cost": 1.254,
+              "hours": {"worker": {"understand": 1, "make": 2, "check": 5}, "session": {"understand": 3, "unclear": 1}},
+              "purposes": [{"key": k, "name": k.capitalize(), "says": f"says {k}"} for k in ("understand", "make", "check", "unclear")]}
+    sorting(result=result)
+    shares = lambda: w.homepage("[...h.querySelectorAll('.went .purpose')].map(p => p.innerText.split(/\\s*\\n\\s*/).filter(Boolean).join(' '))")
+    settles("its result is drawn as shares, for the workers and for his sessions", ["Workers Understand 13% Make 25% Check 63%", "Sessions with you Understand 75% Unclear 25%"], shares)
+    says = lambda: w.homepage("[...h.querySelectorAll('.went p')].map(p => p.textContent).join(' ')")
+    check("...on how many runs, and at what price the next comes", (True, "costs about $1.25, as the last one did, and never over $2"),
+          ("in 30 runs drawn at random" in says() and "16 of workers, 14 sessions with you" in says(), button()[2]))
+    sorting(result=result, failed={"at": now + 60, "why": "the model sorted 0 of 30 runs"})
+    settles("a sorting that failed leaves the last result and says so", (2, True),
+            lambda: (len(shares()), "failed: the model sorted 0 of 30 runs. What stands here is the one before it." in says()))
+    v.locator("#home .went .views button", has_text="what the agent hours went on").click()
+
+
 @scenario
 def agent_hours(w: World) -> None:
     """agent-hours-per-hour-of-maxs-tracked, D5: on the homepage a line per figure over the weeks, from the host that reads
     the most homes, a table that copies as text one key and one click away, and nothing on the rail."""
     v = w.view
     noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)  # no week begins near it
+    # what starts a sorting on pc: it counts its starts, and the test says what the sorting writes
+    begin = w.scratch / "begin"
+    fakes.page(begin, f"#!/bin/sh\necho started >> {w.scratch}/begun\n")
+    begin.chmod(0o755)
     shipped = w.scratch / "pc/home/proj/agent/tickets/shipped.md"
     counted = lambda host, **said: f"cat {fakes.page(w.scratch / f'{host}-hours.json', json.dumps(hours(noon, **said)))}"
-    pc = fakes.Hub(w.scratch, "pc", "--url", "http://pc.invalid", "--agent-hours",
+    pc = fakes.Hub(w.scratch, "pc", "--url", "http://pc.invalid", "--sort-purposes", str(begin), "--agent-hours",
                    counted("pc", read=["pc/max", "tower/agent"], ticket=shipped))
     fakes.page(shipped, fakes.ticket_text("shipped", "done", title="Ship the lamp"))
     try:
@@ -905,6 +947,7 @@ def agent_hours(w: World) -> None:
               (opened.value.locator("h1").inner_text(), "/h/pc/f/" in opened.value.url))
         opened.value.close()
         w.enter()
+        purposes_view(w, pc)
         v.context.grant_permissions(["clipboard-read", "clipboard-write"])
         v.keyboard.press("Control+Alt+y")
         shown = lambda: w.homepage("[...h.querySelectorAll('.agent-hours .weeks tr')].map(r => [...r.cells].map(c => c.textContent))")
@@ -916,8 +959,8 @@ def agent_hours(w: World) -> None:
         until(lambda: v.locator("#drawn-before").count() == 0, "the homepage redrawn")
         v.keyboard.press("Enter")
         went_tables = lambda: w.homepage("[...h.querySelectorAll('.went-table')].map(t => [...t.rows].map(r => [...r.cells].map(c => c.textContent)))")
-        check("...then the same hours by week and what they went on, and by role", (["last 7 days", "1.6"], ["all", "0.8", "0.8", "0.0"]),
-              ((h := went_tables()) and [h[0][1][0], h[0][1][-1]], h[1][-1][:4]))
+        check("...then the same hours by week and what they went on, and by role", (["last 7 days", "1.6"], ["all", "0.8", "0.8", "0.0"], ["Check", "5.0", "0.0"]),
+              ((h := went_tables()) and [h[0][1][0], h[0][1][-1]], h[1][-1][:4], h[2][3]))
         settles("...and enter copies every table as text, the homepage redrawn since or not", True,
                 lambda: v.evaluate("navigator.clipboard.readText()") == "\n".join([*("\t".join(r) for t in [shown(), *went_tables()] for r in [*t, []]),
                     "ticket\trepo\thours\t", "Ship the lamp\tproj\t0.8\tlanded"]))

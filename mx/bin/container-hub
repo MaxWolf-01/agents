@@ -349,9 +349,9 @@ would stand spread evenly over the window; and under them, while the quota spend
 is doing (`quota-spender --help`). The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.
 
 The homepage draws the agent hours by week that --agent-hours counts: a line per figure, what the hours went on by week
-and by role, and the tickets that took the most work in the last 7 days, each a link to its file. The host that reads
-the most homes counts them, each hour anew. Ctrl+alt+y, or a click on "table", turns the charts into tables that copy as
-text with the tickets.
+and by role, what they were for by the last sample sorted (--sort-purposes), and the tickets that took the most work in
+the last 7 days, each a link to its file. The host that reads the most homes counts them, each hour anew. Ctrl+alt+y, or
+a click on "table", turns the charts into tables that copy as text with the tickets.
 
 The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
 {"dir": its account directory, "paths": [the directories whose projects start under it], "colour": blue, violet, cyan,
@@ -571,6 +571,13 @@ class Args:
     "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK {"from": epoch, "to": epoch,
     "activity": {role key: {part key: hours}}, and each figure's number under its key}, "agent_hours" among them. Without
     "activity", it draws the figures and the tickets alone."""
+    sort_purposes: str = ""
+    """The command, as a shell would split it, that starts a sorting of a sample of the agents' hours by what they were for
+    and returns at once, which a press on the homepage runs; with none, the homepage has no button for it. What it sorts
+    is read from ~/.local/state/sort-purposes/state.json, with or without the command: {"result": {"at", "runs": {role
+    key: how many}, "cost": USD, "purposes": [{"key", "name", "says"}, ...], "hours": {role key: {purpose key: hours}}} or
+    null, "failed": {"at", "why"} or null, "running": {"pid", "started": that process's start time in /proc, "at"} or
+    null}, each "at" in epoch seconds, a role key worker or session."""
 
 
 # --------------------------------------------------------------------------
@@ -1232,6 +1239,42 @@ def spender_state() -> dict | None:
     except (OSError, ValueError):
         return None
     return state if isinstance(state, dict) and state.get("mode") not in (None, "off") else None
+
+
+SORT_PURPOSES = ""
+"""The command that starts a sorting of the agents' hours by purpose (--sort-purposes)."""
+PURPOSES_STATE = HOME / ".local/state/sort-purposes/state.json"
+"""What the agents' hours were for, as the last sample sorted says (--sort-purposes)."""
+
+
+def purposes_state() -> dict | None:
+    """That state, and whether a press can start a sorting here ("can_sort"); None where neither is there. A sorting whose
+    process is gone, killed before it could say so, is not running."""
+    try:
+        state = json.loads(PURPOSES_STATE.read_text()) if stamp(PURPOSES_STATE) else {}
+    except (OSError, ValueError):
+        state = {}
+    if not state and not SORT_PURPOSES:
+        return None
+    if running := state.get("running"):
+        try:
+            said = Path(f"/proc/{running['pid']}/stat").read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            said = None
+        running = running if said and said[0] != "Z" and said[19] == running["started"] else None  # Z: dead, and not yet reaped
+    return {"result": state.get("result"), "failed": state.get("failed"), "running": running, "can_sort": bool(SORT_PURPOSES)}
+
+
+def sort_purposes() -> tuple[int, dict]:
+    if not SORT_PURPOSES:
+        return 409, {"error": f"{HOST} sorts no hours by purpose: its hub has no --sort-purposes"}
+    if (state := purposes_state()) and state["running"]:
+        return 409, {"error": "a sorting is under way"}
+    try:
+        run = subprocess.run(shlex.split(SORT_PURPOSES), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 502, {"error": f"the sorting did not start: {e}"}
+    return (502, {"error": f"the sorting did not start: {run.stderr.strip()[-300:]}"}) if run.returncode else (200, {"ok": True})
 
 
 def agent_hours() -> dict | None:
@@ -2895,6 +2938,9 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         COMMON["agent_hours"] = WATCH.read(HOURS, agent_hours)
     if heard is None or JUDGED in heard or "judged" not in COMMON:
         COMMON["judged"] = WATCH.read(JUDGED, judgments)
+    if heard is None or PURPOSES in heard or "purposes" not in COMMON:
+        COMMON["purposes"] = purposes = WATCH.read(PURPOSES, purposes_state)
+        WATCH.processes(PURPOSES, {purposes["running"]["pid"]} if purposes and purposes["running"] else set())
     if heard is None or JOBS in heard or "jobs" not in COMMON:
         (jobs, runners), before = WATCH.read(JOBS, tty_jobs), COMMON.get("jobs", {})
         WATCH.processes(JOBS, runners)
@@ -2957,7 +3003,8 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
     return {"units": rail_order(units), "usage": limits, "spender": COMMON["spender"],
-            "agent_hours": COMMON["agent_hours"], "judged": COMMON["judged"]}, details
+            "agent_hours": (hours := COMMON["agent_hours"]) and hours | ({"purposes": COMMON["purposes"]} if COMMON["purposes"] else {}),
+            "judged": COMMON["judged"]}, details
 
 
 def unit_names() -> list[str]:
@@ -5694,6 +5741,10 @@ ROUTES = (
           session. Answers {"closed": [panes], "left"?: [the jobs it started, which still run]}; 409
           {"error": why, "runs"?: [what still runs, in words]} where it closes none, as for a session at
           work or with something left running in the background, unless "force"."""),
+    Route("POST", "/api/sort-purposes", lambda h: sort_purposes(), token=True,
+          doc="""from the hub tab with its X-Hub-Token: start a sorting of the agents' hours by purpose, whose state
+          "agent_hours" then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub starts none, 502
+          where it did not start."""),
     Route("GET", "/api/move-targets", lambda h: (200, move_targets()),
           doc="""where this host offers a session a move: {"profiles", "slots"}, "profiles" as /api/start gives
           them and "slots" {"held", "slots"}, the tmux-job slots its workers hold of all it has, or null where
@@ -5777,7 +5828,8 @@ ROUTES = (
           account's plan, where a session has any, with the "name" of its profile and whether its
           plan is "shared" where it is a declared one's; "spender", the quota spender's state where it
           runs on this host (`quota-spender --help`), else null; "agent_hours", what this host
-          counts (--agent-hours), null before it has or where there are none;
+          counts (--agent-hours), null before it has or where there are none, with "purposes" where this host sorts them: the
+          "result", "failed" and "running" that --sort-purposes says, and "can_sort", whether /api/sort-purposes starts one;
           "accounts", what each account's directory is called; "host", this host's name, and "peers", the hosts it relays.
           "queue", what the user marked of what waits on them (POST
           /api/queue), by item; "life", the life items lifelog lists where this hub reads it
@@ -6540,10 +6592,10 @@ BACKSTOP = 600.0
 notice named, a look the read path makes without noting it."""
 
 REGISTRY, STATUSLINES, JOBS, UNITS, OWN_CODE = ("registry",), ("statusline",), ("jobs",), ("units",), ("code",)
-SPENDER, HOURS, JUDGED, PLANS = ("spender",), ("agent-hours",), ("judged",), ("plans",)
+SPENDER, HOURS, PURPOSES, JUDGED, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("plans",)
 """The readers that are no unit: the session registry, the statusline inputs, the jobs and the names of the units'
-state files, which the units share, the quota spender's state, the agent hours, the queue's judgments, the declared plans, and the hub's own
-code. Every other reader is a unit, by its key."""
+state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
+judgments, the declared plans, and the hub's own code. Every other reader is a unit, by its key."""
 
 IN_MODIFY, IN_ATTRIB, IN_CLOSE_WRITE, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x2, 0x4, 0x8, 0x40, 0x80, 0x100, 0x200
 IN_DELETE_SELF, IN_MOVE_SELF, IN_UNMOUNT, IN_Q_OVERFLOW, IN_IGNORED, IN_ONLYDIR, IN_ISDIR = (
@@ -7083,7 +7135,7 @@ def run_again(held: dict[str, int]) -> None:
 
 
 def main(args: Args) -> None:
-    global STATE, TOKEN, TMUX_SOCKET, CLEAR_WAIT, START_WAIT, KEEPALIVE, RELOADS_UNREAD, URL, TAILNET, HOST, COPIES, PULL, AGENT_HOURS
+    global STATE, TOKEN, TMUX_SOCKET, CLEAR_WAIT, START_WAIT, KEEPALIVE, RELOADS_UNREAD, URL, TAILNET, HOST, COPIES, PULL, AGENT_HOURS, SORT_PURPOSES
     global JUDGMENTS, REVIEW
     if (handed := os.environ.get(LISTENING, "")).isdigit() and args.port is None:
         # a hub from before the socket ran this code on its unit's bare argv, handing over its port alone: keep it
@@ -7103,7 +7155,7 @@ def main(args: Args) -> None:
     STATE = args.state.expanduser().resolve()
     HOST = args.host
     COPIES = args.copies.expanduser().absolute()
-    PULL, AGENT_HOURS = args.pull, args.agent_hours
+    PULL, AGENT_HOURS, SORT_PURPOSES = args.pull, args.agent_hours, args.sort_purposes
     JUDGMENTS = args.judgments.expanduser().absolute() if args.judgments else None
     if args.lifelog:
         LIFELOG[:] = ["uv", "run", "--quiet", "--project", str(args.lifelog.expanduser()), "lifelog"]
