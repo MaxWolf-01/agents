@@ -5,6 +5,7 @@ commands; `mx/hooks/test_job_messages.py` types into the real one. Run: make tes
 import json
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -13,10 +14,12 @@ import base_harness
 import claude_send
 import claude_type
 import operation_type
+import typed_message
 from base_harness import DEADLINE, NO_WAY, NOT_TAKEN, SENT
 
 SESSION = "3ee16d82-d5b5-4b53-8601-7cc46fc4966f"
 RULE = "─" * 40
+CLOSED = {"pid": 2**22 + 1, "started": "1"}  # past the highest pid Linux gives
 FOOTER = "  b8a010af │ max in scratch with Opus 5.5 (high)\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
 
 
@@ -88,7 +91,8 @@ class Pane:
 def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
     monkeypatch.setattr(claude_type, "SETTLED", 0.06)
-    monkeypatch.setattr(claude_send, "COALESCE", 0)
+    monkeypatch.setattr(typed_message, "COALESCE", 0)
+    monkeypatch.setattr(typed_message, "CLOSING", 0)
     monkeypatch.setattr(operation_type, "LOCK", own_home / "lock")
     register(own_home)
     return Pane()
@@ -143,7 +147,7 @@ def test_a_message_goes_once_the_registry_says_a_dialog_is_closed_where_another_
         register(tmp_path, status="idle")  # the last thing asked before the wait
         return "1"
     pane.display_message = piped_already
-    assert send(pane, deadline=claude_send.BACKSTOP - 2) == (SENT, "%7")  # so the registry woke it
+    assert send(pane, deadline=typed_message.BACKSTOP - 2) == (SENT, "%7")  # so the registry woke it
     assert not pane.fifo, "the pipe is another's"
 
 
@@ -153,15 +157,47 @@ def test_a_session_is_found_by_its_process_then_by_its_id(pane: Pane, tmp_path: 
     assert send(pane, pane="") == (SENT, "%7")
     register(tmp_path)
     assert send(pane, started="1", session="gone")[0] == NO_WAY, "another process, given the pid of the session's"
-    assert send(pane, pid=2**22 + 1, started="1", pane="") == (SENT, "%7")
-    assert send(pane, pid=2**22 + 1, started="1", session="gone") == (
-        NO_WAY, f"process {2**22 + 1} has ended, and no tmux pane holds session gone")
+    assert send(pane, **CLOSED, pane="") == (SENT, "%7")
+    assert send(pane, **CLOSED, session="gone") == (
+        NO_WAY, f"process {2**22 + 1} has ended, and no tmux pane holds session gone; waited 0s for it to come back")
     pane.pid = 1
     assert send(pane) == (NO_WAY, f"no tmux pane holds the session's process {os.getpid()}")
-    assert send(pane, pid=2**22 + 1, started="1")[0] == NO_WAY
+    assert send(pane, **CLOSED)[0] == NO_WAY
     assert not base_harness.holds("%7", 2**22 + 1, pane)
     pane.refuses = "display-message"
     assert send(pane)[0] == NO_WAY
+
+
+def test_a_message_goes_into_the_pane_a_closed_session_is_resumed_in(pane: Pane, tmp_path: Path) -> None:
+    register(tmp_path, sessionId="another")
+    resumed = threading.Timer(0.1, register, [tmp_path])
+    resumed.start()
+    assert send(pane, deadline=typed_message.BACKSTOP - 2, **CLOSED, pane="%3") == (SENT, "%7")  # so the registry woke it
+    resumed.join()
+    assert pane.sent == ["Job build ended."]
+
+
+def test_a_session_that_is_starting_takes_no_message_yet(pane: Pane, tmp_path: Path) -> None:
+    """Claude Code lost the Enter of a prompt pasted into it then (2.1.316)."""
+    register(tmp_path, status=None)
+    assert send(pane, **CLOSED)[0] == DEADLINE and not pane.box
+
+
+def test_only_a_session_known_to_have_closed_is_waited_for(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    waited = lambda **address: "come back" in send(pane, **address)[1]
+    register(tmp_path, sessionId="another")
+    assert waited(**CLOSED)
+    assert not waited(**CLOSED, session=""), "there is nothing to know it by"
+    assert not waited(pid=0, started=None), "its process was never known, so it may run"
+    pane.pid = 1
+    assert not waited(), "it runs, in no pane"
+    monkeypatch.setattr(claude_send, "ends", lambda pid: pid == os.getpid())
+    assert waited(), "its pane closed, and its process was on its way out"
+
+
+def test_a_session_resumed_without_a_terminal_is_waited_for_still(pane: Pane, tmp_path: Path) -> None:
+    register(tmp_path, entrypoint="sdk-cli")
+    assert send(pane, **CLOSED) == (NO_WAY, "the session in tmux pane %7 runs without a terminal to type into; waited 0s for it to come back")
 
 
 def test_a_session_nested_in_anothers_pane_takes_nothing_there(pane: Pane, tmp_path: Path) -> None:

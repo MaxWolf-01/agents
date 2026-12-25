@@ -687,9 +687,10 @@ check "a wait on an unknown job is refused" 64 $?
 # --- a job started by an agent messages it
 
 received=$scratch/received
+runner() { sed -n 's/^pid=//p' "$JOB_STATE_DIR/$1/meta"; } # <job>
 # The runner exits once its last message is sent or kept.
 told() { # <job>
-    timeout 30 tail --pid="$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/$1/meta")" -f /dev/null
+    timeout 30 tail --pid="$(runner "$1")" -f /dev/null
 }
 # What an agent heard since the last look, the seconds a job took left out: a
 # second can turn while the shortest of them runs.
@@ -832,11 +833,64 @@ told jt-resumed
 check "a job whose agent's process has ended finds the session's pane in the registry" \
     '|Job jt-resumed ended with exit 0 after … s: `true`. `job log jt-resumed` shows its output.' "$(heard)|$(heard "$resumed")"
 
-HOME=$home CLAUDE_PID=999999 CLAUDE_CODE_SESSION_ID=s-gone "$job" run jt-unheard -- true >/dev/null
-told jt-unheard
+# A session that is closed is waited for: each here is resumed in a pane of its own.
+closed() { HOME=$home CLAUDE_PID=999999 TMUX_PANE=$apane CLAUDE_CODE_SESSION_ID=$1 "${@:2}"; } # <session> <command>...
+back=$scratch/back
+resume() { # <session>
+    tmux new-session -d -s "job-jt-pane-$1" -x 160 -y 20 "$fake $back"
+    "$fake" registry "$home" "$(tmux display-message -p -t "=job-jt-pane-$1:" '#{pane_id}')" "$1" idle
+}
+# The message about the job is on its way: the process that sends it runs, and its wait has made its directory.
+waiting() { # <text of the message>
+    local sender at
+    for _ in $(seq 100); do
+        for sender in $(pgrep -f "send $1"); do
+            for at in "/proc/$sender/fd/"*; do [[ $(readlink "$at") == */mx-send-*/output ]] && return; done
+        done
+        sleep 0.1
+    done
+    return 1
+}
+closed s-3 "$job" run jt-closed -- true >/dev/null
+check "a message to a closed session waits, and is not kept" "0|" "$(waiting "Job jt-closed ended"; echo $?)|$(kept_in jt-closed)"
+resume s-3
+told jt-closed
+check "and goes into the pane the session is resumed in" \
+    'Job jt-closed ended with exit 0 after … s: `true`. `job log jt-closed` shows its output.|' "$(heard "$back")|$(kept_in jt-closed)"
+
+JOB_REMIND_AT=1 closed s-4 "$job" run jt-closed-reminded -- sh -c 'until [ -e "$0" ]; do sleep 0.1; done' "$scratch/heard-one" >/dev/null
+waiting "Job jt-closed-reminded is still running"
+resume s-4
+for _ in $(seq 100); do [ -s "$back" ] && break; sleep 0.1; done
+touch "$scratch/heard-one"
+told jt-closed-reminded
+check "so does a reminder, and the end after it" \
+    'Job jt-closed-reminded is still running, 1 s after it started
+Job jt-closed-reminded ended with exit 0 after … s|' "$(heard "$back" | sed 's/: `.*//')|$(kept_in jt-closed-reminded)"
+
+JOB_REMIND_AT=1 closed s-5 "$job" run jt-closed-ended -- sh -c 'until [ -e "$0" ]; do sleep 0.1; done' "$scratch/reminder-waits" >/dev/null
+waiting "Job jt-closed-ended is still running"
+touch "$scratch/reminder-waits"
+waiting "Job jt-closed-ended ended"
+resume s-5
+told jt-closed-ended
+check "a reminder the session was not back for before the job ended goes with it, and the end alone arrives" \
+    'Job jt-closed-ended ended with exit 0 after … s|' "$(heard "$back" | sed 's/: `.*//')|$(kept_in jt-closed-ended)"
+
+closed s-6 "$job" run jt-closed-replaced -- true >/dev/null
+waiting "Job jt-closed-replaced ended"
+first=$(runner jt-closed-replaced)
+"$job" run jt-closed-replaced -- true >/dev/null
+timeout 10 tail --pid="$first" -f /dev/null
+check "a run that replaces one still waiting ends the wait, and the message is kept as that run's" \
+    "0||not sent: stopped before the session took it" "$?|$(kept_in jt-closed-replaced)|$(kept_in jt-closed-replaced --prev | sed -n 2p)"
+
+JOB_MESSAGE_WAIT=2 closed s-gone "$job" run jt-unheard -- true >/dev/null
+timeout 10 tail --pid="$(runner jt-unheard)" -f /dev/null
+check "the wait for a session that is not resumed ends in time" 0 $?
 check "a message that does not reach the agent is kept, and log shows it under why" \
     '-- messages not delivered
-not sent: process 999999 has ended, and no tmux pane holds session s-gone
+not sent: process 999999 has ended, and no tmux pane holds session s-gone; waited 2s for it to come back
 Job jt-unheard ended with exit 0 after … s: `true`. `job log jt-unheard` shows its output.' "$(kept_in jt-unheard)"
 "$job" run jt-unheard -- true >/dev/null
 check "a run that replaces it takes the kept messages to the previous run's" "|-- messages not delivered" \

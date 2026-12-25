@@ -6,7 +6,8 @@ this file."""
 import json
 import os
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,9 @@ import pytest
 import base_harness
 import agy_send
 import forked
+import typed_message
+from base_harness import NO_WAY
+from typed_message import Place
 
 MESSAGE = Path(__file__).resolve().parents[2] / "bin" / "session-message"
 SCRIPT = Path(__file__).resolve().parents[1] / "session-message"  # which MESSAGE runs
@@ -80,23 +84,75 @@ def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: A
 
 
 ALONE = {"pid": 7, "started": "100", "session": FIRST, "alone": True}
-# Each is an address, when the process there started, the conversations it has open, and where a message to it goes, or why nowhere.
+# Each is an address, the conversations its process has open, and where a message to it goes, or why nowhere.
 REACHED = {
-    "the session's own": (ALONE, "100", [SECOND, FIRST], FIRST, ""),
-    "the one a /clear put in its place": (ALONE, "100", [SECOND], SECOND, ""),
-    "another session of a process that serves several": (ALONE | {"alone": False}, "100", [SECOND], "", f"agy process 7 no longer has session {FIRST} open, and has 1 others"),
-    "one of two that may have taken its place": (ALONE, "100", [SECOND, SUBAGENT], "", f"agy process 7 no longer has session {FIRST} open, and has 2 others"),
-    "none open": (ALONE, "100", [], "", f"agy process 7 no longer has session {FIRST} open, and has 0 others"),
-    "another process, given the pid": (ALONE, "200", [FIRST], "", f"agy process 7 has ended, and only a command it ran could reach session {FIRST}"),
-    "a process that has ended": (ALONE, None, [], "", f"agy process 7 has ended, and only a command it ran could reach session {FIRST}"),
-    "no agy above the command": (ALONE | {"pid": 0, "started": None}, None, [], "", f"no agy process was found that runs session {FIRST}"),
+    "the session's own": (ALONE, [SECOND, FIRST], FIRST, ""),
+    "the one a /clear put in its place": (ALONE, [SECOND], SECOND, ""),
+    "another session of a process that serves several": (ALONE | {"alone": False}, [SECOND], "", f"agy process 7 no longer has session {FIRST} open, and has 1 others"),
+    "one of two that may have taken its place": (ALONE, [SECOND, SUBAGENT], "", f"agy process 7 no longer has session {FIRST} open, and has 2 others"),
+    "none open": (ALONE, [], "", f"agy process 7 no longer has session {FIRST} open, and has 0 others"),
 }
 
 
-@pytest.mark.parametrize("address, started, held, to, why", REACHED.values(), ids=REACHED)
-def test_a_message_goes_nowhere_unless_one_conversation_is_the_sessions(address: dict, started: str | None, held: list, to: str, why: str) -> None:
+@pytest.mark.parametrize("address, held, to, why", REACHED.values(), ids=REACHED)
+def test_a_message_goes_nowhere_unless_one_conversation_is_the_sessions(address: dict, held: list, to: str, why: str) -> None:
     """agy would take it, and answer it where nobody looks."""
-    assert agy_send.reached(address, started, held) == (to, why)
+    assert agy_send.reached(address, held) == (to, why)
+
+
+CLOSED = {"pid": 2**22 + 1, "started": "1", "session": FIRST, "alone": True}  # past the highest pid Linux gives
+GONE = f"agy process {2**22 + 1} has ended, and no tmux pane holds session {FIRST}"
+
+
+def test_a_session_whose_process_was_closing_is_waited_for_too(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """agy lets go of the conversation before its process ends."""
+    monkeypatch.setattr(agy_send, "ends", lambda pid: pid == os.getpid())
+    closing = CLOSED | {"pid": os.getpid(), "started": base_harness.began(os.getpid())}
+    assert agy_send.deliver("Job build ended.", closing, 0, pane_of(1))[1].endswith("waited 0s for it to come back")
+    monkeypatch.setattr(agy_send, "ends", lambda pid: False)
+    assert agy_send.deliver("Job build ended.", closing, 0, pane_of(1)) == (
+        NO_WAY, f"agy process {os.getpid()} no longer has session {FIRST} open, and has 0 others")
+
+
+@pytest.fixture
+def running(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Registers a session as running in the check's own process, in the pane %7."""
+    [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
+    registry.mkdir(parents=True)
+    monkeypatch.setattr(agy_send, "placed", lambda session: replace(session, pane="%7"))
+
+    def runs(session: str = FIRST, state: str = "idle", interactive: bool = True, began: str = base_harness.began(os.getpid())) -> None:
+        (registry / f"{os.getpid()}.json").write_text(json.dumps(
+            {"session": session, "began": began, "state": state, "interactive": interactive, "changed": 1, "updated": 1}))
+    return runs
+
+
+def pane_of(pid: int) -> base_harness.Tmux:
+    return lambda *_args, **_given: subprocess.CompletedProcess([], 0, f"{pid}\n", "")
+
+
+# Each is what runs now, and whether that is the closed session, in a pane, and whether it takes typed words.
+RESUMED = {
+    "resumed": ({}, True, True),
+    "resumed, with a permission open": ({"state": "waiting"}, True, False),
+    "another session": ({"session": SECOND}, False, True),
+    "in print mode": ({"interactive": False}, False, True),
+    "what a process that ended left in the registry": ({"began": "1"}, False, True),
+}
+
+
+@pytest.mark.parametrize("runs, found, takes", RESUMED.values(), ids=RESUMED)
+def test_a_closed_session_is_the_running_one_with_its_id(running: Callable[..., None], runs: dict, found: bool, takes: bool) -> None:
+    running(**runs)
+    expected = Place("%7", takes=takes) if found else Place("", GONE, closed=True)
+    assert agy_send.place(CLOSED, pane_of(os.getpid())) == expected
+    assert not agy_send.place(CLOSED, pane_of(1)).pane, "the pane is another's by now"
+
+
+@pytest.mark.parametrize("address", [CLOSED, CLOSED | {"pid": os.getpid()}], ids=["ended", "its pid given to another process"])
+def test_a_message_to_a_closed_session_is_typed_not_sent_to_the_process(own_home: Path, address: dict) -> None:
+    assert agy_send.deliver("Job build ended.", address, 0, pane_of(1)) == (
+        NO_WAY, GONE.replace(str(CLOSED["pid"]), str(address["pid"])) + "; waited 0s for it to come back")
 
 
 @pytest.fixture
@@ -105,6 +161,7 @@ def holding(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     presence = own_home / ".gemini" / "antigravity-cli" / "presence"
     presence.mkdir(parents=True)
     monkeypatch.setenv("ANTIGRAVITY_AGENTAPI_EXE", str(own_home / "agy-exe"))
+    monkeypatch.setattr(typed_message, "CLOSING", 0)
     with (presence / f"{FIRST}.lock").open("w"):
         yield json.dumps({"base": "agy", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": FIRST, "alone": True})
 

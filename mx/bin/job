@@ -126,7 +126,9 @@
 # shortened and its exit or its age, and never holds anything of its log. One
 # that does not reach the agent, the end's within $JOB_MESSAGE_WAIT seconds
 # (default a day) and a reminder's before the next one is due, is kept in the
-# job's directory, and `job log` shows it with why. Where `session-message` is
+# job's directory, and `job log` shows it with why: a session closed and
+# resumed within that time still gets it. A reminder still waiting as the job
+# ends goes with it. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
 # sent, and `job log` says so.
 #
