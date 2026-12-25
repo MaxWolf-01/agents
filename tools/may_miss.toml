@@ -1,0 +1,21 @@
+# The files that may miss lines and branches in `make coverage`, each with how many and the full-path checks that hold them (tools/may_miss.py).
+
+# Its decisions are coming under tests by calls.
+["mx/bin/container-hub"]
+misses = 2017
+held_by = ["tests/container-hub/*.test"]
+
+# Its decisions are coming under tests by calls.
+["mx/bin/hosts"]
+misses = 160
+held_by = ["tests/hosts/*.test"]
+
+# What is left talks to git and to other hosts.
+["mx/skills/retro/placed.py"]
+misses = 92
+held_by = ["mx/skills/retro/test_placed.py"]
+
+# What is left performs the steps: git, ssh, and the terminal.
+["mx/skills/dispatch/dispatch.py"]
+misses = 86
+held_by = ["mx/skills/dispatch/test_dispatch.py", "mx/skills/dispatch/test_dispatch_ps.py"]
