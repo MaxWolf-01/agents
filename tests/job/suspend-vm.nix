@@ -1,6 +1,6 @@
 # Suspends a throwaway NixOS VM through a job's end, a wait's deadline and a call's window: each is told within a
-# second or so of the resume. suspend.test runs its driver, with the script under test in $JOB: named in here, it would
-# make a new driver to build of every change to it.
+# second or so of the resume. suspend.test runs its driver, with the path of the job script under test in $JOB.
+# Were that script named in here, every change to it would need a new driver built.
 #
 # The nixpkgs is that of this host's flake registry.
 let
