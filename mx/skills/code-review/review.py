@@ -122,6 +122,7 @@ KINDS = {
     "test": r"(^|/)(tests?|spec)/|(^|/)(test_[^/]+|conftest)\.py$|_test\.(py|go|ts|js|rs)$|\.(test|spec)\.[jt]sx?$|_spec\.rb$|Test\.java$",
     "process": r"(^|/)(SKILL|AGENTS|CLAUDE)\.md$|(^|/)skills/|(^|/)\.?claude/(commands|agents|output-styles)/|prompt[^/]*\.md$",
     "format": r"(^|/)GLOSSARY(-MAP)?\.md$|(^|/)decisions/",
+    "page": r"\.(html|css|vue|svelte)$|(?<!\.test)(?<!\.spec)\.[jt]sx$",
 }
 # The files at a repo's root that document how its code is written.
 REPO_STANDARDS = ("CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "CODING_STANDARDS.md", "PRINCIPLES.md")
@@ -339,6 +340,7 @@ def sources(review: Review, name: str, repo_standards: list[Path]) -> list[Path]
     return [HERE / "SMELLS.md", humans / "SKILL.md", humans / "CATALOGUE.md",
             *([agents / "SKILL.md"] if "process" in review.kinds else []),
             *([domain / "GLOSSARY-FORMAT.md", domain / "ADR-FORMAT.md"] if "format" in review.kinds else []),
+            *([SKILLS / "show" / "SKILL.md", SKILLS / "show" / "house-style" / "SKILL.md"] if "page" in review.kinds else []),
             *repo_standards,
             *(tests if "test" in review.kinds and "tests" not in review.runs else [])]
 
