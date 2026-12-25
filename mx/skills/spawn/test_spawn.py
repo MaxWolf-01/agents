@@ -203,7 +203,7 @@ def test_a_name_whose_job_runs_is_refused_with_jobs_reason_and_leaves_no_run(stu
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("args, why", [
-    (("p", "x", "--base", "pi"), "pi-moves-long-calls-to-job"),
+    (("p", "x", "--base", "pi"), "starts nothing yet"),
     (("../up", "x"), "bad name"),
     (("--fork", "--continue", "p", "x"), "give one"),
 ])
