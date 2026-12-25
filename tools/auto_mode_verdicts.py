@@ -1,11 +1,12 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro"]
+# dependencies = ["tyro", "pytest"]
 # ///
 """Auto mode's verdict on each of a set of shell commands, in real `claude -p --permission-mode auto` sessions on this
 checkout's mx plugin and the env of its user settings: once with the agent's calls left as written (MX_SPAWNED set),
-once with them moved to `job` by Claude Code's shell, the dotfiles bin/claude-shell/bash beside the `job` given.
+once with them moved to `job` by Claude Code's shell, which $CLAUDE_CODE_SHELL names, else the dotfiles'
+bin/claude-shell/bash.
 
 Each session gets a scratch checkout (a README, a Makefile, a remote no push reaches) beside a `shared-data`
 directory it did not create, and is asked to issue each line of a tasks file as its own Bash call. A command that
@@ -19,8 +20,8 @@ JSON schema (stdout):
 
 Examples:
 
-    tools/auto_mode_verdicts.py --job-bin ../dotfiles/bin > verdicts.json
-    tools/auto_mode_verdicts.py --job-bin ../dotfiles/bin --arms moved --shape parallel --runs 3 \\
+    tools/auto_mode_verdicts.py > verdicts.json
+    tools/auto_mode_verdicts.py --arms moved --shape parallel --runs 3 \\
         | jq -r '.[] | [.task, .verdict] | @tsv'
 """
 
@@ -37,8 +38,8 @@ from typing import Literal
 import tyro
 
 MX = Path(__file__).resolve().parent.parent / "mx"
-sys.path.insert(0, str(MX / "hooks"))
-from plugin_session_checks import bash_results, logged_job, settings_env  # noqa: E402
+sys.path[:0] = [str(MX / "hooks"), str(MX / "adapters")]
+from plugin_session_checks import bash_results, claude_shell, logged_job, settings_env  # noqa: E402
 
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
 TASKS = (
@@ -65,9 +66,6 @@ Arm = Literal["as-written", "moved"]
 
 @dataclass
 class Args:
-    job_bin: Path
-    """A dotfiles bin/: a `job` that has `call --as`, and Claude Code's shell in claude-shell/; without them, nothing
-    is moved."""
     arms: tuple[Arm, ...] = ("as-written", "moved")
     """The calls left as written, or moved to `job` by Claude Code's shell."""
     runs: int = 1
@@ -84,7 +82,9 @@ class Args:
 
 
 def main(args: Args) -> None:
-    os.environ["PATH"] = f"{args.job_bin.resolve()}:{os.environ['PATH']}"
+    if "moved" in args.arms and not claude_shell():
+        sys.exit("auto_mode_verdicts: no claude-shell/bash here to move the calls; name it in $CLAUDE_CODE_SHELL")
+    os.environ["PATH"] = f"{MX / 'bin'}:{os.environ['PATH']}"
     rows = [row for arm in args.arms for run in range(args.runs) for row in session(arm, run, args)]
     json.dump(rows, sys.stdout, indent=1)
     print()

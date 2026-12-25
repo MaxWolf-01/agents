@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
@@ -74,7 +75,9 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Generator:
-    yield
+    """Checks for a leak too where the item is no Python function, since no fixture runs for one."""
+    with nullcontext() if isinstance(item, pytest.Function) else leak_check():
+        yield
     item.stash[PASSED] = True
 
 
@@ -107,8 +110,25 @@ def starts_no_process_unmarked(request: pytest.FixtureRequest) -> Iterator[None]
 def no_process_left_behind() -> Iterator[set[int]]:
     """Hands on the processes running before the test started. One a higher-scoped fixture holds across tests is
     among them, so it is left alone. One the test killed that the kernel has not yet taken down is waited for."""
+    with leak_check() as before:
+        yield before
+
+
+@contextmanager
+def leak_check() -> Iterator[set[int]]:
+    """Kills what was started within and is still running, and fails naming it, unless the test failed of itself."""
     before = set(ours())
-    yield before
+    try:
+        yield before
+    except BaseException:
+        end_leftovers(before)
+        raise
+    if left := end_leftovers(before):
+        pytest.fail("left running, now killed:\n" + "\n".join(f"  {pid}  {cmd[:400]}" for pid, cmd in left.items()),
+                    pytrace=False)
+
+
+def end_leftovers(before: set[int]) -> dict[int, str]:
     left = {pid: cmd for pid, cmd in ours().items() if pid not in before}
     going = [pid for pid in left if dying(pid)]
     gone = set(going) - set(still_running(going, within=10))
@@ -118,9 +138,7 @@ def no_process_left_behind() -> Iterator[set[int]]:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    if left:
-        pytest.fail("left running, now killed:\n" + "\n".join(f"  {pid}  {cmd[:400]}" for pid, cmd in left.items()),
-                    pytrace=False)
+    return left
 
 
 @pytest.fixture

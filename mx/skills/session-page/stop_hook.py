@@ -72,7 +72,7 @@ class Decision:
     waiting: tuple[str, ...] = ()  # the lines under it, one per open question or to-do
 
 
-# The container hub's half of the contract, which the dotfiles' `container-hub --help` names: the
+# The container hub's half of the contract, which `container-hub --help` names: the
 # socket it listens on, the variable that moves it, the path it answers while it runs with its
 # address, and its tab at a session's unit.
 HUB_SOCKET = "~/.local/state/container-hub/hub.sock"

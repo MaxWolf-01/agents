@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""A stand-in for the command the scheduled jobs hand their outcome to (--run-log): appends one JSON line to
+$RUN_LOG_DIR/<unit>.jsonl, and refuses a skip or a fail without a reason."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("unit")
+parser.add_argument("outcome", choices=["ok", "skip", "fail"])
+parser.add_argument("--reason")
+parser.add_argument("--stats", type=json.loads, default={})
+parser.add_argument("--page")
+said = vars(parser.parse_args())
+if said["outcome"] != "ok" and not said["reason"]:
+    parser.error("skip and fail need --reason")
+logs = Path(os.environ["RUN_LOG_DIR"])
+logs.mkdir(parents=True, exist_ok=True)
+with (logs / f"{said['unit']}.jsonl").open("a") as log:
+    log.write(json.dumps({k: v for k, v in said.items() if k != "page" or v}) + "\n")

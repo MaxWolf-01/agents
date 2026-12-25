@@ -5,7 +5,7 @@ mx is a plugin for Claude Code and Antigravity for working with many agents at o
 - **Skills**, one directory each under [`skills/`](skills/). A knowledge skill holds in any chat with any model (how to show a thing, how to write, how to test); a workflow skill runs this setup's machinery; a skill that is both keeps its workflow text in a `WORKFLOW.md` beside its `SKILL.md`.
 - **The tracker**: file-based tickets in an agent repo at the project's `agent/`, and the board, which renders them as one page.
 - **Dispatch**: one orchestrator hands each ticket to a fresh worker in a worktree of its own, on this machine or another, and lands what comes back.
-- **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which `diffview` renders and the plugin assumes on the machine, and, unless the diff makes the change plain, a page explaining what was built.
+- **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which [`diffview`](bin/diffview) renders, and, unless the diff makes the change plain, a page explaining what was built.
 - **The session page**: one page per session you sit at, with what waits on you, what comes next and, at the top of its timeline, what the agent does now.
 - **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
 
@@ -43,7 +43,8 @@ The [reading list](../resources/README.md) has everything collected in December 
 - [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json): the version every machine installs by; `make release-patch` in the repo root bumps it.
 - [`.antigravity-plugin/plugin.json`](.antigravity-plugin/plugin.json): the same plugin to Antigravity, which reads the same `skills/`; the release writes its version too.
 - [`CHANGELOG.md`](CHANGELOG.md): one section per release; a session moved to a newer mx reads the sections it skipped.
-- [`bin/`](bin/): the commands skills call, on PATH in every Claude Code session with the plugin enabled (Antigravity puts no plugin's commands there, so its shell's own PATH has to), each running the script in its skill and answering `--help`.
+- [`bin/`](bin/): the commands skills call, on PATH in every Claude Code session with the plugin enabled (Antigravity puts no plugin's commands there, so its shell's own PATH has to), each answering `--help`: a script of its own, or the way to one in its skill.
+- [`services/`](services/): the scripts a timer or a service runs by path, on no PATH: `session-copies` pulls other hosts' sessions to this one, `workflow-retro` runs the retros that are due.
 - [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to Claude Code's session events, and the few hooks no skill holds.
 - [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
@@ -67,6 +68,16 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
 - `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
+- `job`: run a long command in tmux and be told how it ended (`/mx:tmux`).
+- `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
+- `diffview`: render a diff as one review page.
+- `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
+- `ratings`: rate a folder of files or texts one at a time in the browser.
+- `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
+- `session-index`: name, tag and search past Claude Code sessions.
+- `ccx`, short for `extract-conversation.py`: a Claude Code session's conversation as text, without its tool calls.
+- `gh-asset`: upload an image for a GitHub PR or issue.
+- `tre`: print a directory tree without what git ignores.
 
 </details>
 
@@ -160,7 +171,7 @@ One tree of tickets, the rest hidden by their chips; a ticket opened to its ques
 <details>
 <summary><b>The session page, in the hub tab</b></summary>
 
-Every session you sit at answers on its session page, which [docs/why.md](docs/why.md) describes under "A session answers on its page". The [container hub](https://github.com/MaxWolf-01/dotfiles/blob/master/bin/container-hub), a local server in the dotfiles and not part of mx, gathers every session's pages in one browser tab: a rail with one unit per session, its state and the headline of its newest turn, and the selected session's page in a sidebar, with the pages its turns opened in panes beside it, figures and shows on one side, review pages on the other. The box under the session page types into that session's terminal, and hands the session off to a fresh one once its handoff is committed. A screenshot of fictional sessions, rebuilt by [`docs/figures/hub-fixture/build.py`](../docs/figures/hub-fixture/build.py).
+Every session you sit at answers on its session page, which [docs/why.md](docs/why.md) describes under "A session answers on its page". The [container hub](bin/container-hub), a local server, gathers every session's pages in one browser tab: a rail with one unit per session, its state and the headline of its newest turn, and the selected session's page in a sidebar, with the pages its turns opened in panes beside it, figures and shows on one side, review pages on the other. The box under the session page types into that session's terminal, and hands the session off to a fresh one once its handoff is committed. A screenshot of fictional sessions, rebuilt by [`docs/figures/hub-fixture/build.py`](../docs/figures/hub-fixture/build.py).
 
 <img alt="The hub tab, dark. On the left, a rail of five orchestrator sessions on a small ledger app, each with its state mark, its newest turn as a status line and its context use: one blocked on a permission prompt (red), the selected one waiting on a question and ready to hand off (two rings), one with two new pages, one idle while its dispatched workers run, one at work. In the middle, the selected session's page: a bar naming its repo, session id and short name beside its context use; under the title, the session it continues; an open question at its top, whether a shared link carries the saved view or a snapshot of its rows, with two options and the agent's pick, and the turn that asked it below; beside them the timeline, each turn's headline with the artefacts it opened, a chat turn as a quieter row, and the previous session at its foot; under the page, a box that answers the session, jumps to its terminal or hands it off from its committed handoff. On the right, two panes: the figure comparing the two answers, and the review page of the slice that landed, with the agent's notes on the diff" src="assets/hub.png">
 

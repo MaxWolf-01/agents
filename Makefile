@@ -29,17 +29,18 @@ check: node_modules
 	@jq -r '.. | .command? // empty' $(AGY_HOOKS) | while read -r line; do \
 	  scripts=$$(echo "$$line" | grep -oE '(^| )\./[^ ]+') || { echo "$(AGY_HOOKS): no ./script in: $$line"; exit 1; }; \
 	  for c in $$scripts; do [ -x "mx/$$c" ] || { echo "$(AGY_HOOKS): mx/$${c#./} is not an executable file"; exit 1; }; done; done
-	@for f in mx/bin/* mx/adapters/install; do $$f --help >/dev/null || { echo "$$f --help failed"; exit 1; }; done
+	@for f in $$(find $(wildcard mx/bin mx/services bin) -maxdepth 1 ! -type d -executable) mx/adapters/install; do $$f --help >/dev/null || { echo "$$f --help failed"; exit 1; }; done
 	@uvx --quiet ruff@0.17.0 check --quiet --select F811 mx/
 	@[ ! -f $(CHANGELOG) ] || [ "$$(sed -n 's/^## //p' $(CHANGELOG) | head -1)" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(CHANGELOG): its top section is not $(PLUGIN)'s version, which the release that wrote both left equal"; exit 1; }
-	@PYTHONDONTWRITEBYTECODE=1 $(CONTAINED) uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_forked.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_leak_check.py tools/test_process_starts.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@PYTHONDONTWRITEBYTECODE=1 $(CONTAINED) uv run --quiet --with pytest --with pyyaml --with tyro --with markdown-it-py pytest -q -p no:cacheprovider --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_forked.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_leak_check.py tools/test_process_starts.py tools/test_script_tests.py tools/test_affected_tests.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
 	@PYTHONDONTWRITEBYTECODE=1 uv run --quiet --script docs/figures/render.py --check
 	@BASE=$(BASE) tools/process_starts.py check
+	@BASE=$(BASE) tools/script_tests.py check
 	@uv run --quiet tools/show_conventions.py
 	@tools/model_guide.py --check
 	@$(BUN) tools/typecheck_scripts
-	@echo "manifests parse and carry one version, hooks point at executables, bin/ and the install answer --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, a test starts a process only where it is marked starts_process, which no fast test gains, the CLI library and every bun script under tools/ type-check, stages sharing a log each keep their output whole, a script run on a fork ends and speaks as one started by its path"
+	@echo "manifests parse and carry one version, hooks point at executables, every command and the install answer --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, a .test file gets the verdict its exit and its output give it, a test starts a process only where it is marked starts_process, which no fast test gains, the set of .test files only shrinks, the CLI library and every bun script under tools/ type-check, stages sharing a log each keep their output whole, a script run on a fork ends and speaks as one started by its path"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
@@ -76,7 +77,7 @@ UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
 PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist worksteal
 # The test files a run is held to, where the command line names some: test runs their fast checks, test-full-path their
 # full-path ones. Never read from the environment, so an exported TESTS cannot narrow a release.
-TESTS = mx/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
+TESTS = mx/ tests/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
 NAMED = $(if $(filter command line,$(origin TESTS)),$(strip $(TESTS)))
 
 EXTENSION := hypervisor/extension
@@ -128,7 +129,7 @@ test-affected:
 	if [ -z "$$tests" ]; then echo "no test reaches what changed since $(BASE); make test runs every one"; exit 0; fi; \
 	echo "+ $$(echo $$tests | wc -w) test files reached from $(BASE)"; \
 	$(MAKE) -s test TESTS="$$(echo $$tests)" || s=1; \
-	py=$$(echo "$$tests" | grep '\.py$$'); full=; \
+	py=$$(echo "$$tests" | grep -E '\.(py|test)$$'); full=; \
 	[ -z "$$py" ] || full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); \
 	! echo "$$tests" | grep -q '^$(EXTENSION)/.*\.ts$$' || full="$$full $(EXTENSION_FULL_PATH)"; \
 	! echo "$$tests" | grep -qE '^(mx/cli|tools)/.*\.ts$$' || full="$$full $(CLI_FULL_PATH)"; \
