@@ -70,7 +70,7 @@ def record(tests: list[pytest.Function], started: bool, passed: bool) -> None:
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     if RECORDS:  # one that a skipif keeps from running at all is known by this alone
-        record(items, started=False, passed=False)
+        record([item for item in items if isinstance(item, pytest.Function)], started=False, passed=False)
 
 
 @pytest.hookimpl(wrapper=True)

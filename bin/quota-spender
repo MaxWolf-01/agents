@@ -21,7 +21,8 @@ named `<account>@<reset>`, and every ticket filed for it is filed by a commit ca
 The controller tells the hypervisor by running the command in $QUOTA_SPENDER_TELL (default `hv tell --ping`) with
 the message on its stdin, a message per drain: when the drain opens and how far behind the line its week is; when
 that gap moves by `tell_step` points; when the week catches up with the line; when a pause starts or ends; and when
-the reset ends the drain. A message that does not get through is sent again at the next poll.
+the reset ends the drain. A message that does not get through is worked out again each time the controller wakes, at
+the next poll at the latest, and dropped where nothing is left to tell.
 
 The settings (--settings, default quota-spender.toml beside this script) describe each field.
 
@@ -493,24 +494,22 @@ class Account:
         self.name = name
         self.reading: dict | None = None
         self.token: str | None = None
-        self.error: str | None = None
+        self.unread: str | None = None
+        self.untold: str | None = None
         self.told: Drain | None = None
-        """What the hypervisor last got; `pending` waits to be told, as of `pending_for`."""
+        """What the hypervisor last got."""
         self.said: dict | None = None
         self.pending: str | None = None
-        self.pending_for: Drain | None = None
         self.next_poll = 0.0
 
     def step(self, now: float, pause: str | None, s: Settings, tell: list[str]) -> dict:
         """Polls when due, tells the hypervisor what changed, and returns the account's entry in the state."""
-        polled = now >= self.next_poll
-        if polled:
+        if now >= self.next_poll:
             self.poll(now, s)
         drain = self.drain(now, pause, s)
-        if (said := message(self.told, drain, s)) is not None and said != self.pending:
-            self.pending, self.pending_for = said, drain
-        if self.pending and (polled or said is not None):
-            self.deliver(now, tell)
+        self.pending, self.untold = message(self.told, drain, s), None
+        if self.pending:
+            self.deliver(now, drain, tell)
         return self.entry(now, drain, s)
 
     def drain(self, now: float, pause: str | None, s: Settings) -> Drain:
@@ -521,19 +520,18 @@ class Account:
                      mode(hours_left, r and r["used"], pause, s), pause,
                      max(at - r["used"], 0) if at is not None else 0.0, at)
 
-    def deliver(self, now: float, tell: list[str]) -> None:
-        """Tells the hypervisor the pending message; one that does not get through waits for the next poll."""
+    def deliver(self, now: float, drain: Drain, tell: list[str]) -> None:
+        """Tells the hypervisor the pending message, which says how `drain` stands."""
         try:
             done = subprocess.run(tell, input=self.pending, capture_output=True, text=True, timeout=60, check=False)
             failed = done.returncode and (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
         except (OSError, subprocess.TimeoutExpired) as e:
             failed = str(e)
         if failed:
-            self.error = f"the hypervisor was not told (`{shlex.join(tell)}`): {failed}; again at the next poll"
+            self.untold = f"the hypervisor was not told (`{shlex.join(tell)}`): {failed}; again at the next poll"
             return
-        self.error = None
         self.log({"type": "told", "said": self.pending}, now)
-        self.told, self.said, self.pending = self.pending_for, {"at": iso(now), "said": self.pending}, None
+        self.told, self.said, self.pending = drain, {"at": iso(now), "said": self.pending}, None
 
     def poll(self, now: float, s: Settings) -> None:
         """Reads the week, appends it to the drain's log, and sets the next poll. A poll that fails keeps the last
@@ -541,10 +539,10 @@ class Account:
         try:
             self.token = self.token or account_token(self.name)
             self.reading = read_week(self.token)
-            self.error = None
+            self.unread = None
             self.log({"type": "snapshot", "used": self.reading["used"]}, now)
         except UsageUnread as e:
-            self.error = f"no usage reading: {e}"
+            self.unread = f"no usage reading: {e}"
             if e.token_refused:
                 self.token = None
         inside = self.reading is not None and line((parse(self.reading["resets_at"]) - now) / 3600, s) is not None
@@ -576,7 +574,7 @@ class Account:
             "line": None if drain.line is None else round(drain.line, 2),
             "gap": None if drain.line is None else round(drain.line - r["used"], 2),
             "resets_at": r and r["resets_at"], "drain": drain.drain, "told": self.said, "pending": self.pending,
-            "burn": burn_rate(records, s, now), "error": self.error})
+            "burn": burn_rate(records, s, now), "error": self.untold or self.unread})
 
 
 def drain_id(account: str, resets_at: str) -> str:
