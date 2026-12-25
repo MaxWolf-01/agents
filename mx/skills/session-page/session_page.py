@@ -2480,12 +2480,14 @@ def what_you_sent(r: Row) -> str:
     if not messages:
         return ""
     count = f'<span{tip(f"{len(messages)} messages")}>{amount("messages", str(len(messages)))}</span>' if len(messages) > 1 else ""
-    return f'<span class="sent">{count}{weight("".join(messages))}</span>'
+    whose = "your message" if len(messages) == 1 else "your messages"
+    return f'<span class="sent">{count}{weight("".join(messages), whose=whose)}</span>'
 
 
-def weight(text: str, cls: str = "size") -> str:
-    """A text's size in bytes, its tokens on hover."""
-    return f'<span class="{cls}"{tip(f"{len(text.encode()):,} bytes, {about_tokens(text)}")}>{size(len(text.encode()))}</span>'
+def weight(text: str, cls: str = "size", whose: str = "") -> str:
+    """A text's size in bytes, its tokens on hover, after `whose` text it is where the place does not say."""
+    detail = f"{whose}: " * bool(whose) + f"{len(text.encode()):,} bytes, {about_tokens(text)}"
+    return f'<span class="{cls}"{tip(detail)}>{size(len(text.encode()))}</span>'
 
 
 def spent(s: Spent | None) -> str:

@@ -826,6 +826,7 @@ def test_a_turn_shows_what_it_consumed_and_produced_and_each_prompt_its_size(wor
         "turn 04's prompts, counted behind the glyph that says what is counted"
     sizes = [(html.unescape(tip), shown) for tip, shown in re.findall(r'<span class="(?:v-meta )?size" data-tip="([^"]*)">(.*?)</span>', page)]
     assert ("15 bytes, ≈4 tokens", "15 B") in sizes, "13 characters, two of them two bytes each, and no glyph: a prompt has no direction"
+    assert {tip.split(":")[0] for tip, _ in sizes if ":" in tip} == {"your message", "your messages"}, "a turn's own count stands away from them, so it says whose text it counts"
 
 
 def amounts(html_text: str) -> list[tuple[str, str]]:
