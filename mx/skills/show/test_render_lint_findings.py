@@ -54,7 +54,7 @@ class Tab:
     def goto(self, url: str, timeout: float) -> None:
         self.url = url
         if self.pending:
-            self.handlers["request"](object())
+            self.handlers["request"](type("Request", (), {"resource_type": "stylesheet"})())
         if self.slow:
             raise Slow
 
