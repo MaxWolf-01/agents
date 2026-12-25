@@ -1,5 +1,5 @@
 // The live hypervisor: this extension in pi (`hv` starts it). It keeps the hypervisor's memory (`remembering.ts`) and registers the
-// session tools, the inbox, tell_jarvis, waiting and judge, wait, the explorer's read tools and memory's `zoom` and `date`, which
+// session tools, the inbox, plan_drain, tell_jarvis, waiting and judge, wait, the explorer's read tools and memory's `zoom` and `date`, which
 // are the whole active set. A message waits in the inbox, listed on the status line, until the hypervisor
 // reads it; a ping reaches it as a report and starts a turn, as does what wait and a background delegate post.
 // While it runs it follows the hub's queue of what waits on max, and a ping says when something there is to judge.

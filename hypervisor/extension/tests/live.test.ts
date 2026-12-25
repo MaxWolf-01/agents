@@ -49,7 +49,7 @@ async function loaded({ store = newStore(), clock, hub, held = false }: { store?
 	return { ...extension, reports, stop };
 }
 
-test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, the inbox, tell_jarvis, waiting and judge, wait and the explorer's read tools", async () => {
+test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, the inbox, plan_drain, tell_jarvis, waiting and judge, wait and the explorer's read tools", async () => {
 	const { active, stop } = await loaded();
 	await stop();
 	const SESSIONS = ["start_session", "tell_session", "look", "delegate"];

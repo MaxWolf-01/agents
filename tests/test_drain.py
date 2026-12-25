@@ -2,8 +2,6 @@
 Run: make test, or pytest on this file."""
 
 import fcntl
-import importlib.machinery
-import importlib.util
 import json
 import os
 import runpy
@@ -18,10 +16,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from check import ROOT_BIN, bin_module
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-DRAIN = Path(__file__).resolve().parents[1] / "bin/drain"
+DRAIN = ROOT_BIN / "drain"
+drain = bin_module("drain", where=ROOT_BIN)
 BUDGET = "agy/gemini"
 
 # Does the items 1 to `count`, the highest first, one a call: it claims one by a lock, waits for the gate, and writes the
@@ -65,13 +65,6 @@ used = 10 + 2 * len((Path(sys.argv[1]) / "paid").read_text().split())
 week = {"used": used, "resets_at": time.time() + 86400, "five_hour": None}
 print(json.dumps({budget: week for budget in sys.argv[2:]}))
 """
-_loader = importlib.machinery.SourceFileLoader("drain", str(DRAIN))
-drain = importlib.util.module_from_spec(importlib.util.spec_from_loader("drain", _loader))
-sys.modules["drain"] = drain
-sys.dont_write_bytecode = True  # its cache would land in bin/
-_loader.exec_module(drain)
-
-
 class Desk:
     """A drain of its own, with its job and meter, and the loops started on it."""
 
@@ -365,6 +358,7 @@ def test_every_change_is_a_line_that_says_who_changed_what_and_why(own) -> None:
     (("set", "agy/gemma", "--rate", "1"), "no budget agy/gemma; the budgets are claude/personal, agy/gemini, agy/3p"),
     (("set", BUDGET, "--rate", "-1"), "--rate is 0 or more"),
     (("set", BUDGET, "--until", "101"), "--until is from 0 to 100"),
+    (("set", BUDGET, "--every-week", "--this-week"), "--every-week or --this-week"),
     (("plan", "[1]"), "a plan is {budget:"),
     (("plan", f'{{"{BUDGET}": [{{"job": "films"}}]}}'), "no job films; the jobs are videos"),
     (("plan", '{"agy/3p": [{"job": "videos"}]}'), f"videos may not run on agy/3p, only on {BUDGET}, claude/personal"),
@@ -404,6 +398,11 @@ def test_a_plan_is_worked_through_in_its_order_and_a_job_without_one_runs_on_the
     for budget in (BUDGET, "claude/personal"):
         own.says("set", budget, "--rate", "1000000", "--until", "90")
         read(20, budget=budget)
+    own.says("set", BUDGET, "--every-week")
+    own.says("set", BUDGET, "--until", "80")
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["every_week"] is True
+    own.says("set", BUDGET, "--this-week")
+    assert json.loads(own.says("status", "--json"))["budgets"][BUDGET]["every_week"] is False
     assert (says_of(own), says_of(own, "claude/personal")) == ("pictures is next", "nothing is left to do")
     put("left", job="pictures", budget=BUDGET, new=0, backfill=0)
     assert (says_of(own), says_of(own, "claude/personal")) == ("videos is next", "pictures is next")

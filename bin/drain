@@ -9,7 +9,7 @@ A budget is one subscription's week: claude/personal, agy/gemini (Gemini through
 through Antigravity). Its points are percent of that week. `drain run` is the loop. On each budget it starts items
 while the week stands below `until`, no faster than `rate` points an hour, at most 12 at once, never without a
 reading of the week younger than 15 minutes, and never from 85 % of the 5-hour limit on. Limits hold until the week
-they were set in resets, and with `--every-week` until they are set again.
+they were set in resets, and with `--every-week` over every reset.
 
 A job is a file drain/jobs/<name>.toml:
 
@@ -106,6 +106,225 @@ TELL_AGAIN = 300  # seconds after a message that did not get through
 HYPERVISOR = "hypervisor"  # as the log's `who`; what it changes it is not told of
 OFFLINE_WAIT = 60  # seconds a budget waits after an item found the connection gone
 GRACE = 10  # seconds a stopped item has to end by itself
+
+
+# --- the commands
+
+
+WHO = os.environ.get("DRAIN_WHO") or os.environ.get("USER") or "someone"
+AsJson = Annotated[bool, arg(name="json")]
+
+
+@dataclass(frozen=True)
+class Changed:
+    who: str = field(default=WHO, kw_only=True)
+    """Who makes the change, for the log ($DRAIN_WHO)."""
+    why: str = field(default="", kw_only=True)
+    """Why, for the log."""
+
+
+@dataclass(frozen=True)
+class Run:
+    """The loop, until it is stopped by SIGTERM. Its items outlive it, and the next loop goes on with them. A second loop
+    refuses to start."""
+
+    def run(self) -> None:
+        Loop().loop()
+
+
+@dataclass(frozen=True)
+class Set(Changed):
+    """Set a budget's limits; what is not named stays. They hold until its week resets, when its rate becomes 0."""
+
+    budget: Annotated[Positional[str], arg(metavar="BUDGET")]
+    rate: float | None = None
+    """Points of the week an hour. 0 is off; 1000 is as fast as 12 items at once go."""
+    until: float | None = None
+    """The points used of the week, by anyone, from which nothing starts."""
+    every_week: bool = False
+    """Keep the limits over every reset, from now on."""
+    this_week: bool = False
+    """End the limits with this week, as they do unless `--every-week` was given."""
+
+    def run(self) -> None:
+        known([self.budget])
+        if self.rate is not None and not 0 <= self.rate < float("inf"):
+            die("--rate is 0 or more")
+        if self.until is not None and not 0 <= self.until <= 100:
+            die("--until is from 0 to 100")
+        if self.every_week and self.this_week:
+            die("--every-week or --this-week")
+        given = {k: v for k in ("rate", "until") if (v := getattr(self, k)) is not None}
+        if self.every_week or self.this_week:
+            given["every_week"] = self.every_week
+        with Log() as log:
+            limit(log, self.budget, self.who, self.why, **given)
+            now = log.state.limits[self.budget]
+        print(f"{self.budget}: {now.rate:g} points an hour until {now.until:g} are used" + (", paused" if now.paused else ""))
+
+
+@dataclass(frozen=True)
+class Prompt(Changed):
+    """Show max's words for what the drain should do, or set them."""
+
+    words: Annotated[Positional[str | None], arg(metavar="WORDS")] = None
+
+    def run(self) -> None:
+        with Log() as log:
+            if self.words is not None:
+                log.append("prompt", self.who, self.why, **{"from": log.state.prompt, "to": self.words})
+            print(log.state.prompt or "none")
+
+
+@dataclass(frozen=True)
+class Plan(Changed):
+    """Show the plan, or write it: per budget the jobs in order, each with how many items at most, or without `items` until
+    nothing is left. The first job that has something left runs. `null` takes the plan away."""
+
+    plan: Annotated[Positional[str | None], arg(metavar="JSON")] = None
+
+    def run(self) -> None:
+        with Log() as log:
+            if self.plan is not None:
+                log.append("plan", self.who, self.why, **{"from": log.state.plan, "to": checked_plan(self.plan)})
+            print(json.dumps(log.state.plan))
+
+
+@dataclass(frozen=True)
+class Pause(Changed):
+    """Start nothing new from now on; what runs finishes."""
+
+    budgets: Annotated[Positional[tuple[str, ...]], arg(metavar="BUDGET")] = ()
+    """Which budgets; all of them where none is named."""
+
+    def run(self) -> None:
+        pause(self, True)
+        print("paused; `drain resume` goes on")
+
+
+@dataclass(frozen=True)
+class Resume(Changed):
+    """Undo a pause or a stop."""
+
+    budgets: Annotated[Positional[tuple[str, ...]], arg(metavar="BUDGET")] = ()
+    """Which budgets; all of them where none is named."""
+
+    def run(self) -> None:
+        pause(self, False)
+        print("resumed")
+
+
+@dataclass(frozen=True)
+class Stop(Changed):
+    """Pause, and end what runs; `drain resume` starts it again."""
+
+    budgets: Annotated[Positional[tuple[str, ...]], arg(metavar="BUDGET")] = ()
+    """Which budgets; all of them where none is named."""
+
+    def run(self) -> None:
+        state = pause(self, True)
+        runs = [r.run for r in state.runs.values() if r.budget in (self.budgets or BUDGETS)]
+        for run in runs:
+            end(run)
+        for run in runs:
+            released(run)
+        print(f"paused, and {len(runs)} running items ended; `drain resume` starts them again")
+
+
+@dataclass(frozen=True)
+class Retry(Changed):
+    """Take a job's items, or one of them, back from what is set aside."""
+
+    job: Annotated[Positional[str], arg(metavar="JOB")]
+    item: Annotated[Positional[str | None], arg(metavar="ITEM")] = None
+
+    def run(self) -> None:
+        with Log() as log:
+            log.append("retry", self.who, self.why, job=self.job, item=self.item)
+
+
+@dataclass(frozen=True)
+class Status:
+    """What each budget does now and why, what each job has left and costs, and what is set aside."""
+
+    as_json: AsJson = False
+    """As one line of JSON."""
+
+    def run(self) -> None:
+        with Log() as log:
+            now = status(log.state, time.time())
+        print(json.dumps(now, ensure_ascii=False) if self.as_json else described(now))
+
+
+@dataclass(frozen=True)
+class Watch:
+    """`status --json` now, then a line at every change, until killed."""
+
+    def run(self) -> None:
+        log, last = Log(), None
+        notify = Inotify(DIR)
+        while True:
+            with log:
+                line = json.dumps(status(log.state, time.time()), ensure_ascii=False)
+            if line != last:
+                print(line, flush=True)
+                last = line
+            select.select([notify.fd], [], [])
+            notify.drain()
+
+
+@dataclass(frozen=True)
+class ShowLog:
+    """The log, oldest first, without the meter's readings and the jobs' counts."""
+
+    as_json: AsJson = False
+    """The lines as they stand."""
+    every: bool = False
+    """The readings and counts too."""
+
+    def run(self) -> None:
+        for e in Log().read():
+            if self.every or e["type"] not in ("reading", "left"):
+                print(json.dumps(e, ensure_ascii=False) if self.as_json else told(e))
+
+
+@dataclass(frozen=True)
+class Meter:
+    """Read each budget's week now, as the `budgets` of a `reading`: what the loop runs, unless $DRAIN_METER names another
+    command."""
+
+    budgets: Annotated[Positional[tuple[str, ...]], arg(metavar="BUDGET")] = BUDGETS
+
+    def run(self) -> None:
+        print(json.dumps(read_weeks(known(self.budgets))))
+
+
+COMMANDS = {"run": Run, "set": Set, "prompt": Prompt, "plan": Plan, "status": Status, "watch": Watch, "pause": Pause,
+            "resume": Resume, "stop": Stop, "retry": Retry, "log": ShowLog, "meter": Meter}
+
+
+def main() -> None:
+    args = sys.argv[1:] or ["status"]
+    if args[0] == "_item":
+        run_item(args[1], args[2], json.loads(args[3]), int(args[4]))
+        return
+    listing = args[0] in ("-h", "--help")
+    command = Union[tuple(
+        Annotated[kind, subcommand(name, prefix_name=False,
+                                   description=" ".join(kind.__doc__.split()) if listing else None)]
+        for name, kind in COMMANDS.items())]
+    try:
+        tyro.cli(command, args=args, description=__doc__).run()
+        sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+def die(message: str) -> NoReturn:
+    print(f"drain: {message}", file=sys.stderr)
+    sys.exit(2)
 
 
 # --- the state, which the log replays to
@@ -959,217 +1178,7 @@ def told(e: dict) -> str:
     return f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(e['at']))} {e['who']} {e['type']} {said}" + (f" ({e['why']})" if e["why"] else "")
 
 
-# --- the commands
-
-
-WHO = os.environ.get("DRAIN_WHO") or os.environ.get("USER") or "someone"
-AsJson = Annotated[bool, arg(name="json")]
-
-
-@dataclass(frozen=True)
-class Changed:
-    who: str = field(default=WHO, kw_only=True)
-    """Who makes the change, for the log ($DRAIN_WHO)."""
-    why: str = field(default="", kw_only=True)
-    """Why, for the log."""
-
-
-@dataclass(frozen=True)
-class Run:
-    """The loop, until it is stopped by SIGTERM. Its items outlive it, and the next loop goes on with them. A second loop
-    refuses to start."""
-
-    def run(self) -> None:
-        Loop().loop()
-
-
-@dataclass(frozen=True)
-class Set(Changed):
-    """Set a budget's limits; what is not named stays. They hold until its week resets, when its rate becomes 0."""
-
-    budget: Annotated[Positional[str], arg(metavar="BUDGET")]
-    rate: float | None = None
-    """Points of the week an hour. 0 is off; 1000 is as fast as 12 items at once go."""
-    until: float | None = None
-    """The points used of the week, by anyone, from which nothing starts."""
-    every_week: bool = False
-    """Keep these limits over every reset, until they are set again."""
-
-    def run(self) -> None:
-        known([self.budget])
-        if self.rate is not None and not 0 <= self.rate < float("inf"):
-            die("--rate is 0 or more")
-        if self.until is not None and not 0 <= self.until <= 100:
-            die("--until is from 0 to 100")
-        given = {k: v for k, v in (("rate", self.rate), ("until", self.until)) if v is not None}
-        with Log() as log:
-            limit(log, self.budget, self.who, self.why, every_week=self.every_week, **given)
-            now = log.state.limits[self.budget]
-        print(f"{self.budget}: {now.rate:g} points an hour until {now.until:g} are used" + (", paused" if now.paused else ""))
-
-
-@dataclass(frozen=True)
-class Prompt(Changed):
-    """Show max's words for what the drain should do, or set them."""
-
-    words: Annotated[Positional[str | None], arg(metavar="WORDS")] = None
-
-    def run(self) -> None:
-        with Log() as log:
-            if self.words is not None:
-                log.append("prompt", self.who, self.why, **{"from": log.state.prompt, "to": self.words})
-            print(log.state.prompt or "none")
-
-
-@dataclass(frozen=True)
-class Plan(Changed):
-    """Show the plan, or write it: per budget the jobs in order, each with how many items at most, or without `items` until
-    nothing is left. The first job that has something left runs. `null` takes the plan away."""
-
-    plan: Annotated[Positional[str | None], arg(metavar="JSON")] = None
-
-    def run(self) -> None:
-        with Log() as log:
-            if self.plan is not None:
-                log.append("plan", self.who, self.why, **{"from": log.state.plan, "to": checked_plan(self.plan)})
-            print(json.dumps(log.state.plan))
-
-
-@dataclass(frozen=True)
-class Pause(Changed):
-    """Start nothing new from now on; what runs finishes."""
-
-    budgets: Annotated[Positional[tuple[str, ...]], arg(metavar="BUDGET")] = ()
-    """Which budgets; all of them where none is named."""
-
-    def run(self) -> None:
-        pause(self, True)
-        print("paused; `drain resume` goes on")
-
-
-@dataclass(frozen=True)
-class Resume(Changed):
-    """Undo a pause or a stop."""
-
-    budgets: Annotated[Positional[tuple[str, ...]], arg(metavar="BUDGET")] = ()
-    """Which budgets; all of them where none is named."""
-
-    def run(self) -> None:
-        pause(self, False)
-        print("resumed")
-
-
-@dataclass(frozen=True)
-class Stop(Changed):
-    """Pause, and end what runs; `drain resume` starts it again."""
-
-    budgets: Annotated[Positional[tuple[str, ...]], arg(metavar="BUDGET")] = ()
-    """Which budgets; all of them where none is named."""
-
-    def run(self) -> None:
-        state = pause(self, True)
-        runs = [r.run for r in state.runs.values() if r.budget in (self.budgets or BUDGETS)]
-        for run in runs:
-            end(run)
-        for run in runs:
-            released(run)
-        print(f"paused, and {len(runs)} running items ended; `drain resume` starts them again")
-
-
-@dataclass(frozen=True)
-class Retry(Changed):
-    """Take a job's items, or one of them, back from what is set aside."""
-
-    job: Annotated[Positional[str], arg(metavar="JOB")]
-    item: Annotated[Positional[str | None], arg(metavar="ITEM")] = None
-
-    def run(self) -> None:
-        with Log() as log:
-            log.append("retry", self.who, self.why, job=self.job, item=self.item)
-
-
-@dataclass(frozen=True)
-class Status:
-    """What each budget does now and why, what each job has left and costs, and what is set aside."""
-
-    as_json: AsJson = False
-    """As one line of JSON."""
-
-    def run(self) -> None:
-        with Log() as log:
-            now = status(log.state, time.time())
-        print(json.dumps(now, ensure_ascii=False) if self.as_json else described(now))
-
-
-@dataclass(frozen=True)
-class Watch:
-    """`status --json` now, then a line at every change, until killed."""
-
-    def run(self) -> None:
-        log, last = Log(), None
-        notify = Inotify(DIR)
-        while True:
-            with log:
-                line = json.dumps(status(log.state, time.time()), ensure_ascii=False)
-            if line != last:
-                print(line, flush=True)
-                last = line
-            select.select([notify.fd], [], [])
-            notify.drain()
-
-
-@dataclass(frozen=True)
-class ShowLog:
-    """The log, oldest first, without the meter's readings and the jobs' counts."""
-
-    as_json: AsJson = False
-    """The lines as they stand."""
-    every: bool = False
-    """The readings and counts too."""
-
-    def run(self) -> None:
-        for e in Log().read():
-            if self.every or e["type"] not in ("reading", "left"):
-                print(json.dumps(e, ensure_ascii=False) if self.as_json else told(e))
-
-
-@dataclass(frozen=True)
-class Meter:
-    """Read each budget's week now, as the `budgets` of a `reading`: what the loop runs, unless $DRAIN_METER names another
-    command."""
-
-    budgets: Annotated[Positional[tuple[str, ...]], arg(metavar="BUDGET")] = BUDGETS
-
-    def run(self) -> None:
-        print(json.dumps(read_weeks(known(self.budgets))))
-
-
-COMMANDS = {"run": Run, "set": Set, "prompt": Prompt, "plan": Plan, "status": Status, "watch": Watch, "pause": Pause,
-            "resume": Resume, "stop": Stop, "retry": Retry, "log": ShowLog, "meter": Meter}
-
-
-def main() -> None:
-    args = sys.argv[1:] or ["status"]
-    if args[0] == "_item":
-        run_item(args[1], args[2], json.loads(args[3]), int(args[4]))
-        return
-    listing = args[0] in ("-h", "--help")
-    command = Union[tuple(
-        Annotated[kind, subcommand(name, prefix_name=False,
-                                   description=" ".join(kind.__doc__.split()) if listing else None)]
-        for name, kind in COMMANDS.items())]
-    try:
-        tyro.cli(command, args=args, description=__doc__).run()
-        sys.stdout.flush()
-    except BrokenPipeError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
-    except KeyboardInterrupt:
-        sys.exit(130)
-
-
-def die(message: str) -> NoReturn:
-    print(f"drain: {message}", file=sys.stderr)
-    sys.exit(2)
+# --- what the commands ask
 
 
 def known(budgets: tuple | list) -> list[str]:

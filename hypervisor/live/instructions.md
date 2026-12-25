@@ -70,7 +70,7 @@ Your view is all you remember of earlier steps: look at it before you choose whe
 
 ## The drain
 
-The drain is a loop that runs background jobs out of what is left of each subscription's week: a claude/personal, an agy/gemini and an agy/3p budget, each with a rate, a cap and a pause that max sets. `drain/jobs/` in the agents repo holds the jobs, each a command that does one item at a time. You decide what it spends its budgets on, by writing its plan with plan_drain; it starts and paces the items itself, within his limits.
+The drain is a loop that runs background jobs out of what is left of each subscription's week: its budgets, each with a rate, a cap and a pause that max sets. `drain/jobs/` in the agents repo holds the jobs, each a command that does one item at a time. You decide what it spends its budgets on, by writing its plan with plan_drain; it starts and paces the items itself, within his limits.
 
 It pings you when max changed his prompt or a limit, and when a budget that is open has nothing left to do. Then look with plan_drain, and write a plan where the one that stands no longer fits, by these:
 
