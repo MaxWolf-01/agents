@@ -93,34 +93,15 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     result = json.loads(run.stdout)
     assert (result["outcome"], result["tail"]) == ("red", "a stale lockfile")
 
+    setup = "echo resolved; echo fresh > base.txt; git mv feature.txt 'moved feature.txt'; touch untracked"
+    run = queue(repo, "merge", "feature", "--into", "master", "--setup", setup, "--check", "touch ../../../checked", "--json")
 
-@pytest.mark.starts_process
-def test_a_setup_that_changes_tracked_files_is_red_before_the_check_and_names_them(repo: Path, tmp_path: Path) -> None:
-    write(repo, "uv.lock", "stale\n")
-    write(repo, ".gitignore", ".venv\n")
-    branch(repo, "feature", "feature file.txt")
-    before = git(repo, "rev-parse", "master")
-    setup = "echo resolved; mkdir .venv; touch .venv/lib untracked; echo fresh > uv.lock; rm 'feature file.txt'; git add uv.lock"
-
-    run = queue(repo, "merge", "feature", "--into", "master", "--setup", setup, "--check", f"touch {tmp_path}/checked", "--json")
-
-    assert run.returncode == 4, run.stderr
+    assert run.returncode == 4, "a setup that changes tracked files is red, since they land without the change"
     assert git(repo, "rev-parse", "master") == before
-    assert not (tmp_path / "checked").exists()
+    assert not (repo.parent / "checked").exists()
     result = json.loads(run.stdout)
     assert (result["outcome"], result["tail"]) == ("red", "resolved")
-    assert result["reason"].endswith(": feature file.txt, uv.lock")
-
-
-@pytest.mark.starts_process
-def test_a_setup_that_only_makes_ignored_and_untracked_files_lands(repo: Path) -> None:
-    write(repo, ".gitignore", ".venv\n")
-    branch(repo, "feature", "feature.txt")
-
-    run = queue(repo, "merge", "feature", "--into", "master", "--setup", "mkdir .venv; touch .venv/lib untracked base.txt", "--check", "test -f .venv/lib -a -f untracked")
-
-    assert run.returncode == 0, run.stderr
-    assert run.stdout.strip() == git(repo, "rev-parse", "master")
+    assert result["reason"].endswith(": base.txt, feature.txt, moved feature.txt")
 
 
 @pytest.mark.starts_process
@@ -165,6 +146,22 @@ def test_a_check_runs_in_the_environment_its_setup_installed_not_the_one_uv_made
     assert run.returncode == 0, run.stderr
     seen = dict(line.partition("=")[::2] for line in (repo.parent / "seen").read_text().splitlines())
     assert not {"VIRTUAL_ENV", "UV", "UV_RUN_RECURSION_DEPTH"} & seen.keys() and seen["PATH"] == callers["PATH"]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_setup_that_only_makes_ignored_and_untracked_files_lands_whatever_git_showed_as_modified_before_it(repo: Path) -> None:
+    write(repo, ".gitignore", ".venv\n")
+    (repo / "crlf.txt").write_bytes(b"one\r\ntwo\r\n")
+    git(repo, "add", "crlf.txt")
+    git(repo, "commit", "-q", "-m", "a file every checkout shows as modified once the next commit is in")
+    write(repo, ".gitattributes", "crlf.txt text\n")
+    build = "echo 2 > version; git add version; git commit -q -m release; echo left over >> base.txt"
+
+    run = queue(repo, "commit", "--into", "master", "--build", build, "--setup", "mkdir .venv; touch .venv/lib untracked", "--check", "test -f .venv/lib -a -f untracked")
+
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == git(repo, "rev-parse", "master")
 
 
 @pytest.mark.starts_process
