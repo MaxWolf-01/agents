@@ -50,6 +50,7 @@ class Started:
         null = os.open(os.devnull, os.O_RDWR)
         self.pid = fork(compiled(os.path.realpath(self.args[0])), self.args, None, env, (null, null, stderr), session=True)
         os.close(null)
+        STARTED.append(self)
 
     def poll(self) -> int | None:
         if self.returncode is None and (reaped := os.waitpid(self.pid, os.WNOHANG))[0]:
@@ -60,6 +61,9 @@ class Started:
         if self.returncode is None:
             self.returncode = os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
         return self.returncode
+
+
+STARTED: list[Started] = []
 
 
 def fork(script: types.CodeType, args: list[str], cwd: Path | None, env: Mapping[str, str], stdio: tuple[int, int, int], session: bool = False) -> int:

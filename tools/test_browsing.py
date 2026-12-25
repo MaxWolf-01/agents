@@ -57,12 +57,14 @@ def test_a_script_there_says_and_exits_as_one_started_by_its_path(lamp: Path, aw
 
 @pytest.mark.starts_process
 def test_what_a_script_leaves_running_or_changes_is_gone_for_the_next(tmp_path: Path) -> None:
-    leaves = ("import os, subprocess, sys, check\ncheck.failures = 7\nsys.path.append('/left')\n"
-              "if not os.fork():\n    print(subprocess.Popen(['sleep', '600'], start_new_session=True).pid, flush=True)\n    os._exit(0)\nos.wait()\n")
-    left = browsing.run(["leaves"], code=leaves, env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "tests"), "LAMP": "on"})
+    (tmp_path / "hangs.py").write_text("import time\ntime.sleep(600)\n")
+    leaves = ("import forked, os, subprocess, sys, check\ncheck.failures = 7\nsys.path.append('/left')\n"
+              "if not os.fork():\n    print(subprocess.Popen(['sleep', '600'], start_new_session=True).pid, flush=True)\n    os._exit(0)\nos.wait()\n"
+              "print(forked.Started([sys.argv[1]], os.environ, 2).pid)\n")
+    left = browsing.run(["leaves", tmp_path / "hangs.py"], code=leaves, env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "tests"), "LAMP": "on"})
     assert left.returncode == 0, left.stderr
-    finds = "import os, sys, check\nprint(check.failures, '/left' in sys.path, 'LAMP' in os.environ, os.path.exists(f'/proc/{sys.argv[1]}'))"
-    found = browsing.run(["finds", left.stdout.strip()], code=finds, env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "tests")})
+    finds = "import os, sys, check\nprint(check.failures, '/left' in sys.path, 'LAMP' in os.environ, any(os.path.exists(f'/proc/{pid}') for pid in sys.argv[1:]))"
+    found = browsing.run(["finds", *left.stdout.split()], code=finds, env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "tests")})
     assert found.stdout.split() == ["0", "False", "False", "False"], found.stderr
 
 

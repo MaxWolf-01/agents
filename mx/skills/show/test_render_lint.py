@@ -43,7 +43,6 @@ A run launches Chromium, so these take a second or two each.
 
 import json
 import os
-import subprocess
 import sys
 import threading
 from collections.abc import Iterator
@@ -145,11 +144,11 @@ BOARD_ROWS = """
 """
 
 
-def lint(tmp_path: Path, body: str, *flags: str, crops: Path | None = None, at: str = "", env: dict | None = None, start=browsing.run) -> tuple[int, list[dict]]:
+def lint(tmp_path: Path, body: str, *flags: str, crops: Path | None = None, at: str = "", env: dict | None = None) -> tuple[int, list[dict]]:
     """The tool over `body` as a page, at the address `at` appends to it. Exit code and findings."""
     page = tmp_path / "page.html"
     page.write_text(page_of(body))
-    run = start([LINT, f"{page}{at}", "--json", *flags, *(["--crops", crops] if crops else [])], env=os.environ | (env or {}))
+    run = browsing.run([LINT, f"{page}{at}", "--json", *flags, *(["--crops", crops] if crops else [])], env=os.environ | (env or {}))
     assert run.returncode in (0, 1, 2) and run.stdout, run.stderr
     return run.returncode, json.loads(run.stdout)
 

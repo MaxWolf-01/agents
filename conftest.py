@@ -124,7 +124,8 @@ def leak_check() -> Iterator[set[int]]:
     at, before = SCANNED
     if not started_none_since(at):
         before = set(ours())
-    SCANNED = at, before = len(STARTED), before
+    at = len(STARTED)
+    SCANNED = at, before
     try:
         yield before
     except BaseException:

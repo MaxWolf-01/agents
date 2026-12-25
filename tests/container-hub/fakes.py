@@ -206,7 +206,7 @@ atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 WORLDS: list["World"] = []
 
 
-def hub_process(argv: list[str], env: dict[str, str], stderr) -> "subprocess.Popen | forked.Started":
+def hub_process(argv: list[str], env: dict[str, str], stderr) -> subprocess.Popen:
     """container-hub started in a session of its own. A scenario in the browsing process (tools/browsing.py) forks it from
     there, where what it imports is loaded, unless it is another copy than this checkout's."""
     forked = sys.modules.get("forked") if "BROWSED_FOR" in os.environ else None

@@ -24,6 +24,8 @@ import types
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import forked
+
 SERVED: dict[tuple[str, ...], subprocess.Popen] = {}
 """The browsing process of this one, by the command that contains it."""
 PACKAGES = ("playwright", "tyro", "pyyaml", "markdown-it-py[linkify]")
@@ -79,8 +81,7 @@ def serve() -> None:
     null = os.open(os.devnull, os.O_RDWR)
     os.dup2(null, 0)
     os.dup2(null, 1)
-    # loaded for a script that forks container-hub from here (forked.py), with what that imports
-    import forked  # noqa: F401
+    # what container-hub imports, for a script that forks it from here
     import markdown_it  # noqa: F401
     import tyro  # noqa: F401
     import yaml  # noqa: F401
@@ -98,6 +99,7 @@ def serve() -> None:
                     browser.close()  # its contexts
             for one, handler in signals.items():
                 signal.signal(one, handler)
+            end_started()
             end_marked(mark)
             for name, module in list(sys.modules.items()):
                 file = getattr(module, "__file__", None)
@@ -150,7 +152,7 @@ def ran(mark: str, args: list[str], code: str | None, cwd: str, env: dict[str, s
     main.__file__ = args[0]
     before, sys.modules["__main__"] = sys.modules["__main__"], main
     try:
-        exec(compiled(script) if code is None else compile(code, args[0], "exec"), main.__dict__)
+        exec(forked.compiled(script) if code is None else compile(code, args[0], "exec"), main.__dict__)
         status = 0
     except SystemExit as asked:
         if isinstance(asked.code, str):
@@ -162,13 +164,15 @@ def ran(mark: str, args: list[str], code: str | None, cwd: str, env: dict[str, s
     return status
 
 
-COMPILED: dict[str, types.CodeType] = {}
-
-
-def compiled(script: str) -> types.CodeType:
-    if script not in COMPILED:
-        COMPILED[script] = compile(Path(script).read_bytes(), script, "exec", dont_inherit=True)
-    return COMPILED[script]
+def end_started() -> None:
+    """What the script forked and left running, whose environment as /proc has it is this process's, with no mark."""
+    for one in forked.STARTED:
+        if one.poll() is None:
+            os.kill(one.pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError):  # it had not come to its own session yet
+                os.killpg(one.pid, signal.SIGKILL)
+            one.wait()
+    forked.STARTED.clear()
 
 
 def end_marked(mark: str) -> None:
