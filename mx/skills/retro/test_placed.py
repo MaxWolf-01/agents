@@ -28,6 +28,14 @@ import retro_run
 from retro_checks import FIRST, SINCE, SLOW_SUITE, Transcript, git, last_logged
 
 SSH = r"""#!/usr/bin/env bash
+# `tee -a`, since the one of uutils 0.10.0, Ubuntu's, panics on a pipe that is read in parts (src/uu/tee/src/tee.rs:188).
+COPY='import os, signal, sys
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+with open(sys.argv[1], "ab", 0) as kept:
+    while part := os.read(0, 65536):
+        kept.write(part)
+        sys.stdout.buffer.write(part)
+        sys.stdout.buffer.flush()'
 while [[ $1 = -* ]]; do case $1 in -l|-o) shift 2 ;; *) shift ;; esac; done
 host=$1; shift
 echo "${host#*@}" >> "$STUB_LOG/reached"
@@ -36,7 +44,7 @@ cd "$WORKER" && export HOME=$WORKER
 case $* in *"rsync --server"*)
     echo >> "$STUB_LOG/copies"
     [ "$(wc -l < "$STUB_LOG/copies")" = "$FAILING_COPY" ] && { echo "rsync: [Receiver] mkstemp failed: No space left on device (28)" >&2; exit 11; }
-    sh -c "$*" < <(exec tee -a "$STUB_LOG/sent"); exit ;; esac
+    sh -c "$*" < <(exec python3 -c "$COPY" "$STUB_LOG/sent"); exit ;; esac
 sh -c "$*"  # no exec: what runs on a host outlives the ssh that started it
 """
 HOSTS = r"""#!/usr/bin/env bash
