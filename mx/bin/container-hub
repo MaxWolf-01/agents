@@ -319,8 +319,8 @@ way is done, a hand-off or a paste, answering on until then. An answer still goi
 cut off after half a second; the peer goes on with what it was asked. A request made meanwhile waits for the new code, and
 every event stream is back within a second. The new code answers with each unit as the hub last read it until it has read
 that unit anew, one after another, those heard to have changed first; a hub started any other way reads them all before its
-first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code (container-hub.html, diffview.html) it reads at
-every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
+first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
+(container-hub.html, diffview.html) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
 and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
 being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
 its file was rendered with.
@@ -623,23 +623,15 @@ class Looks:
         self.until = math.inf
 
 
-class Looking(threading.local):
-    """The read under way in this thread."""
-
-    current: Looks | None = None
-    """Its Looks, where the disk watch records them (WATCH.reading)."""
-    reader = None
-    """The disk watch's reader it is of."""
-    unanswered = False
-    """Whether it went without an answer of a child process (BEHIND) that is still to come; whoever reads this clears it."""
-
-
-looking = Looking()
+looking = threading.local()
+"""Of the read under way in this thread: its Looks (`current`) and its reader (`reader`), where the disk watch records
+them (WATCH.reading), and whether it went without an answer of a child process that is still to come (`unanswered`), for
+whoever clears that before the read."""
 
 
 def looked(path: Path | str, names: str | None = None) -> None:
     """Note, for the read under way, that it looked at `path`, or listed the directory's names matching `names`."""
-    if WATCH.on and (current := looking.current) is not None:  # WATCH first: called at every stat
+    if WATCH.on and (current := getattr(looking, "current", None)) is not None:  # WATCH first: called at every stat
         current.seen.add((os.fspath(path), names))
 
 
@@ -655,14 +647,14 @@ else:
 
 def looked_until(at: float) -> None:
     """Note, for the read under way, that what it read stays true until `at` alone, by time.time()."""
-    if WATCH.on and (current := looking.current) is not None and at < current.until:
+    if WATCH.on and (current := getattr(looking, "current", None)) is not None and at < current.until:
         current.until = at
 
 
 @contextmanager
 def recording():
     """What the code in the block looks at, apart from the read around it."""
-    outer, looking.current = looking.current, Looks()
+    outer, looking.current = getattr(looking, "current", None), Looks()
     try:
         yield looking.current
     finally:
@@ -741,7 +733,8 @@ class Behind:
             if stamp is not None and (held and held[0] == stamp or self.retry_waits(key, stamp)):
                 return held[1] if held else default
             if not (wait or self.waits):
-                looking.unanswered |= not held
+                if not held:
+                    looking.unanswered = True
                 if key not in self.asking:
                     self.start(key, stamp, ask)
                 elif self.asking[key] != stamp or stamp is None:
@@ -1236,7 +1229,7 @@ def agent_hours() -> dict | None:
     fresher one."""
     hour = int(time.time() // 3600)
     looked_until(3600 * (hour + 1))
-    return BEHIND.get(("agent-hours",), hour, read_agent_hours, LAST and LAST[0]["agent_hours"])
+    return BEHIND.get(("agent-hours",), hour, read_agent_hours, LAST and LAST[0].get("agent_hours"))
 
 
 def read_agent_hours() -> dict | None:
@@ -2729,7 +2722,7 @@ def read_anew() -> None:
         if waiting >= left:
             BEHIND.settled(PACE)
             waiting = 0
-        time.sleep(0.01)  # a lock let go and taken again at once would go to nobody else
+        time.sleep(0.01)  # before Python 3.14, an RLock let go and taken again at once goes to none of those who wait
 
 
 def read_hub() -> tuple[dict, dict[str, str]]:
@@ -6254,8 +6247,10 @@ def watch_disk(servers: list[socketserver.BaseServer]) -> None:
     deadline = time.monotonic() + work_wait()
     while not work_done(PACE) and time.monotonic() < deadline:
         watch_step(longest=0)
-    for server in servers:  # at once, since each takes up to half a second to stop
+    for server in servers:
         threading.Thread(target=server.shutdown, daemon=True).start()
+        with socket.socket(server.address_family) as wake:  # its loop looks whether to stop at each connection, else twice a second
+            wake.connect(server.socket.getsockname())
 
 
 def watch_step(longest: float | None = None) -> bool:
@@ -6440,7 +6435,7 @@ class Watch:
 
     def used(self, shared) -> None:
         """The reader under way asked for what units share: read again once it changes."""
-        if (reader := looking.reader) is not None and self.on:
+        if (reader := getattr(looking, "reader", None)) is not None and self.on:
             self.users.setdefault(shared, set()).add(reader)
 
     def read(self, reader, read):
@@ -6454,7 +6449,7 @@ class Watch:
         if not self.on:
             yield
             return
-        outer, looking.reader = looking.reader, reader
+        outer, looking.reader = getattr(looking, "reader", None), reader
         try:
             with recording() as looks:
                 yield
