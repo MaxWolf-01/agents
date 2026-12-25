@@ -23,4 +23,4 @@ Each source is a link beside what it supports, the note's own among them.
 
 1. **Task analysis, before any markup.** One sentence on what must click for the reader. Then, in their words, the questions they open the page with, most pressing first, and what they will want to do there. Give every piece of content one of three places: on screen, under the question it answers; one click away; or cut. The sections are those questions in that order. A page a program fills is planned the same way, against a real and messy example of its data.
 2. Build, then lint and look at both schemes (Produce and present in `SKILL.md`). Look once more as that reader: say what the first screen answers, and go through every question of step 1 on the render.
-3. Remove one thing. Then present.
+3. Run the strike test (`SKILL.md`). Then present.
