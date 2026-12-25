@@ -480,10 +480,17 @@ while data := os.read(0, 4096):
               "and the unit stays set aside", (200, [busy], ["shelved-watch"], False, True),
               (status_code, answer.get("closed"), answer.get("left"), busy in "".join(panes()), view(SHELVED)["dismissed"]))
         hub.mark("recall", {"unit": SHELVED})
+        hub.running_jobs(wait=True)
         busy = at_work()
+        w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch --open")  # which `job running` is asked about again
+        here, asked = hub.HERE, fakes.Job(SCRATCH / "failing/job")
+        hub.HERE = asked.calls.parent
+        asked.refuses("job: broken")
         status_code, answer = hub.close_panes({"unit": SHELVED, "force": True})
-        check("...as a close with its force does, the unit not set aside", (200, [busy], False, False),
-              (status_code, answer.get("closed"), busy in "".join(panes()), view(SHELVED)["dismissed"]))
+        check("...as a close with its force does, the unit not set aside, and with `job running` failing: the answer says "
+              "why the jobs could not be read, and names those last read", (200, [busy], False, False, "job: broken", ["shelved-watch"]),
+              (status_code, answer.get("closed"), busy in "".join(panes()), view(SHELVED)["dismissed"], answer.get("jobs_unread"), answer.get("left")))
+        hub.HERE = here
     finally:
         stop_tmux()
         for c in clients:

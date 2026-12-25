@@ -382,6 +382,33 @@ try:
     w.job("make-1a2b3c", READER, tty=False, pid=runner.pid, ended=True)
     watched.until_told()
     watched.settled()
+    # what the many shell commands of every agent cost, each a call that mostly returns within its window
+    w.job("standing", READER, tty=False, pid=runner.pid)
+    jobs = fakes.Job(w.home / "counted/job")
+    w.hub.HERE, here = jobs.calls.parent, w.hub.HERE
+    watched.settled()
+    jobs.asked()
+    for n in range(5):
+        call = w.job(f"ls-{n}", READER, tty=False, pid=runner.pid, call=True)
+        watched.settled()
+        w.job(f"ls-{n}", READER, tty=False, pid=runner.pid, call=True, ended=True)
+        watched.settled()
+        shutil.rmtree(call)
+        watched.settled()
+    check("calls that end within their window ask `job running` nothing", 0, jobs.asked())
+    jobs.refuses("job: broken")
+    w.job("broken-by", READER, tty=False, pid=runner.pid)
+    told = watched.until_told()
+    check("`job running` starting to fail is heard: the tab is told, and the unit says so, its last read jobs standing",
+          ([{"type": "disk", "units": []}], "job: broken", ["standing"]),
+          (told, w.view(READER)["jobs_unread"], [r["what"] for r in w.view(READER)["background"]]))
+    w.job("broken-by", READER, tty=False, pid=runner.pid, ended=True)
+    check("...until the jobs are again those it last listed", ([{"type": "disk", "units": []}], None),
+          (watched.until_told(), w.view(READER)["jobs_unread"]))
+    jobs.refuses(None)
+    w.hub.HERE = here
+    w.job("standing", READER, tty=False, pid=runner.pid, ended=True)
+    watched.settled()
     runner = sleeper()
     killed = w.job("unlock", READER, pid=runner.pid)
     watched.until_told()

@@ -124,6 +124,24 @@ def own_bin(plugin: Path, *names: str) -> Path:
     return plugin / "bin"
 
 
+class Job:
+    """A `job` at `at` that is this checkout's, notes each run in `calls`, and refuses with `why` while that is set."""
+
+    def __init__(self, at: Path):
+        self.calls, self.refusal = at.with_name("job.calls"), at.with_name("job.refusal")
+        page(at, f"#!/usr/bin/env bash\necho >> {self.calls}\nif [ -f {self.refusal} ]; then cat {self.refusal} >&2; exit 1; fi\n"
+                 f'exec {BIN / "job"} "$@"\n').chmod(0o755)
+
+    def refuses(self, why: str | None) -> None:
+        self.refusal.write_text(why) if why else self.refusal.unlink()
+
+    def asked(self) -> int:
+        """How often it ran since this was last asked."""
+        lines = len(self.calls.read_text().splitlines()) if self.calls.exists() else 0
+        self.calls.unlink(missing_ok=True)
+        return lines
+
+
 def started(pid: int | str = "self") -> str:
     """When the process started, as Claude Code's registry records it: /proc/<pid>/stat's starttime field."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]

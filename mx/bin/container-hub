@@ -53,6 +53,8 @@ own (a wait on a worker, a test suite) is a run. One whose command runs until st
 its turns, with its name, age and command, and the watchers in one line after them.
 A session's jobs are those it started that still run, and those of an agent spawned for it. The hub asks `job running`
 (`job --help`) for them, of the job state directory of the user it runs as ($JOB_STATE_DIR, else `~/.local/state/jobs`).
+Where that fails or does not answer, the hub tab and the session page say that the jobs could not be read, and why, over
+those last read.
 They stay the session's across a /clear, which gives it another id: a job goes by the process that started it, while
 that holds a session.
 An idle session needs you when its session page has a question or a to-do
@@ -697,12 +699,12 @@ class Behind:
     by every reader that asked for it. An ask that fails leaves the answer before it standing, and is asked again once
     its stamp changes or its retry comes (RETRY_FIRST); a stamp of None is asked again at every get, in turn. One ask
     per key runs at a time, and of the gets that come while it runs, the last is asked next; an answer that comes in
-    after a later ask's is dropped. Every table changes under `lock`."""
+    after a later ask's is dropped. A key's asks starting to fail, and their end, are heard as a changed answer is. Every table changes under `lock`."""
 
     def __init__(self):
         self.lock = threading.Condition()
         self.answers: dict = {}  # key -> (stamp, answer)
-        self.failed: dict = {}  # key -> (the stamp its last ask failed at, when it is asked again, the wait before that)
+        self.failed: dict = {}  # key -> (the stamp its last ask failed at, when it is asked again, the wait before that, why)
         self.order: dict = {}  # key -> the number of the ask the held answer or failure came from
         self.asking: dict = {}  # key -> the stamp of the ask under way
         self.next: dict = {}  # key -> (stamp, ask) got while one was under way
@@ -723,6 +725,8 @@ class Behind:
         with self.lock:
             self.asked.add(key)
             held = self.answers.get(key)
+            if held and stamp is not None and held[0] == stamp and self.failed.pop(key, None):  # what failed was an ask for another
+                self.tell(key)
             if stamp is not None and (held and held[0] == stamp or self.retry_waits(key, stamp)):
                 return held[1] if held else default
             if not (wait or self.waits):
@@ -754,6 +758,11 @@ class Behind:
         with self.lock:
             return self.answers.get(key)
 
+    def failure(self, key) -> str | None:
+        """Why the last ask of `key` failed; None where it gave an answer, or none has ended yet."""
+        with self.lock:
+            return self.failed[key][3] if key in self.failed else None
+
     def start(self, key, stamp, ask) -> None:
         self.asking[key] = stamp
         threading.Thread(target=self.run, args=(key, stamp, ask, next(self.count)), daemon=True).start()
@@ -778,23 +787,25 @@ class Behind:
             if self.order.get(key, -1) > n:
                 return
             self.order[key] = n
+            before = self.failed.pop(key, None)
             if failure is not None:
-                before = self.failed.get(key)
                 again = before is not None and before[0] == stamp
                 wait = min(2 * before[2], RETRY_LAST) if again else RETRY_FIRST
-                self.failed[key] = stamp, time.time() + wait, wait
+                self.failed[key] = stamp, time.time() + wait, wait, str(failure)
+                changed = False
             else:
                 held = self.answers.get(key)
-                self.failed.pop(key, None)
                 same = held is not None and held[1] == got  # the same answer, as the readers that kept it have it
                 self.answers[key] = stamp, held[1] if same else got
-                if same or not tell:
-                    return
-                self.changed.add(key)
-                os.eventfd_write(self.wake, 1)
-                return
-        if not again:
+                changed = tell and not same
+            if changed or (before is None) != (failure is None):
+                self.tell(key)
+        if failure is not None and not again:
             print(f"{' '.join(map(str, key))}: {failure}", file=sys.stderr, flush=True)
+
+    def tell(self, key) -> None:
+        self.changed.add(key)
+        os.eventfd_write(self.wake, 1)
 
     def take(self) -> set:
         """The keys whose answer came in changed since the last take."""
@@ -1100,17 +1111,46 @@ def statusline_inputs() -> list[dict]:
 
 def running_jobs(wait: bool = False) -> list[dict]:
     """Every job that still runs, the oldest first, as `job running --json` lists them (`job --help`), each with "at",
-    its start in seconds since the epoch. Asked again once a job's files change or a runner it named has ended; with
-    `wait`, waited on where that is so."""
-    files = tuple((d.name, *(stamp(d / name) for name in ("meta", "status", "claim"))) for d in globbed(JOB_STATE, "*/"))
-    held = BEHIND.peek(("jobs",))
+    its start in seconds since the epoch; where that fails, as it last did (`jobs_unread`). Asked again once the files
+    of a job it may list change or a runner it named has ended; with `wait`, waited on where that is so."""
+    files = tuple((d.name, at) for d in globbed(JOB_STATE, "*/") if (at := listable(d)))
+    held = BEHIND.peek(JOBS)
     ended = frozenset(j["pid"] for j in (held[1] if held else ()) if front_end.base_harness.began(j["pid"]) is None)
-    return BEHIND.get(("jobs",), (files, ended), asked_jobs, [], wait)
+    return BEHIND.get(JOBS, (files, ended), asked_jobs, [], wait)
+
+
+def listable(d: Path) -> tuple | None:
+    """The stamp of a job `job running` may list; None for one that has ended, and for a `job call` that has not
+    returned: every shell command of every agent is one, and most end so, which asks nothing."""
+    if stamp(d / "status") or not (meta := stamp(d / "meta")):
+        return None
+    if not stamp(d / "claim"):
+        try:
+            if "\ncall=1\n" in (d / "meta").read_text(errors="replace").partition("\ncmd=")[0]:
+                return None
+        except OSError:  # removed since it was listed
+            return None
+    return meta
+
+
+def jobs_unread() -> str | None:
+    """Why `job running` did not list the jobs when it was last asked, which leaves `running_jobs` as it last did; None
+    where it did."""
+    return BEHIND.failure(JOBS)
+
+
+JOBS_WAIT = 10.0
+"""Seconds `job running` has to answer, which takes it a fraction of one: past that the jobs count as unread."""
 
 
 def asked_jobs() -> list[dict]:
-    run = subprocess.run([str(HERE / "job"), "running", "--json"], env={**os.environ, "JOB_STATE_DIR": str(JOB_STATE)},
-                         capture_output=True, text=True, errors="replace", check=True, timeout=ASK_WAIT)
+    try:
+        run = subprocess.run([str(HERE / "job"), "running", "--json"], env={**os.environ, "JOB_STATE_DIR": str(JOB_STATE)},
+                             capture_output=True, text=True, errors="replace", check=False, timeout=JOBS_WAIT)
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(f"`job running` gave no answer within {JOBS_WAIT:g} s") from None
+    if run.returncode != 0:
+        raise ChildProcessError(run.stderr.strip() or f"`job running` exited {run.returncode}")
     return sorted(({**j, "at": epoch_of(j["started"]) or 0} for j in json.loads(run.stdout)), key=lambda j: j["at"])
 
 
@@ -2659,6 +2699,9 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     if heard is None or JOBS in heard or "running" not in COMMON:
         COMMON["running"] = WATCH.read(JOBS, running_jobs)
         WATCH.processes(JOBS, {j["pid"] for j in COMMON["running"]})
+        unread, before = jobs_unread(), COMMON.get("unread")
+        again |= live.keys() if unread != before else set()
+        COMMON["unread"] = unread
     jobs, before = session_jobs(COMMON["running"], live), COMMON.get("jobs", {})
     again |= {s for s in jobs.keys() | before.keys() if jobs.get(s) != before.get(s)}
     COMMON["jobs"] = jobs
@@ -2675,7 +2718,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
             try:
                 with WATCH.reading(key):
                     view, digest = kept_view(key, live, memo)
-                    ROWS[key] = view and with_live(view, live, contexts, jobs, memo), digest
+                    ROWS[key] = view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
             except OSError as e:
                 print(f"listing {state_file(key)}: {e}", file=sys.stderr, flush=True)
                 ROWS.pop(key, None)
@@ -2722,10 +2765,11 @@ def unit_read(key: str) -> dict | None:
         adopt_running(live)
         view, _ = kept_view(key, live, memo)
         view = view or found_view(key, live, memo)
-        return view and with_live(view, live, context_use(statusline_inputs()), session_jobs(running_jobs(), live), memo)
+        return view and with_live(view, live, context_use(statusline_inputs()), session_jobs(running_jobs(), live), jobs_unread(), memo)
 
 
-def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: dict) -> dict:
+def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]],
+              unread: str | None, memo: dict) -> dict:
     """A unit's kept view with what every read adds to it: the handoff its box offers rests on a tmux pane as much as
     on disk, so it is never kept."""
     s = view["session"]
@@ -2735,6 +2779,7 @@ def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs
             "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
             "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
                             "watcher": front_end.watches(j)} for j in own],
+            "jobs_unread": unread if s in live else None,
             "handoff": handoff_offer(live.get(s), memo, own),
             "forked": forked_mark(HOST, s, transcript(s, memo) if s else None, memo),
             "released": released_mark(s, memo), "moves": bool(s and view["account"]) and adapter_at(view["account"]).MOVES}
@@ -3253,7 +3298,7 @@ def close_panes(body: dict) -> tuple[int, dict]:
     """Kill every tmux pane holding one of the unit's session's processes, shell and all, unless the session is at
     work, blocked in its terminal included, where `force` is not given. Its transcript stays, for its resume. Killing its panes ends the shells
     it started in the background with it, but not a `job` it started, which runs in a tmux session of its own:
-    the answer names each such job as `left`."""
+    the answer names each such job as `left`, as last read where `jobs_unread` says why they could not be now."""
     try:
         entry, panes, why = panes_of(body["unit"])
         if not body.get("force") and entry and any(p.get("status") in (*RUNNING, "waiting") for p in entry["processes"]):
@@ -3262,8 +3307,7 @@ def close_panes(body: dict) -> tuple[int, dict]:
                          "runs": still_runs(entry, {})}
         if not panes:
             return 409, {"error": why}
-        left = [j["job"] for j in session_jobs(running_jobs(wait=True), registry()).get(str(body["unit"]), [])]
-        closed = []
+        live, closed = registry(), []  # its jobs go by the process that started them, which the close ends
         for pane in panes:
             run = tmux("kill-pane", "-t", pane)
             if run.returncode != 0:
@@ -3271,7 +3315,8 @@ def close_panes(body: dict) -> tuple[int, dict]:
             closed.append(pane)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 502, {"error": f"tmux: {e}"}
-    return 200, {"ok": True, "closed": closed, **({"left": left} if left else {})}
+    left = [j["job"] for j in session_jobs(running_jobs(wait=True), live).get(str(body["unit"]), [])]
+    return 200, {"ok": True, "closed": closed, **({"left": left} if left else {}), **({"jobs_unread": why} if (why := jobs_unread()) else {})}
 
 
 def set_aside(body: dict) -> tuple[int, dict]:
@@ -4250,7 +4295,7 @@ def copy_unit(session: str, found: dict) -> dict:
             "state": {"idle": "idle", "working": "busy"}.get(found["state"], "ended"),
             "waiting_for": None, "untyped": None, "pane": None, "panes": [], "last": found["transcript"].stat().st_mtime, "number": None,
             "dismissed": False, "unlisted": False, "pinned": None, "started": 0, "prompted": read.prompted, "project": "",
-            "first": 0, "visited": 0, "status_line": "", "needs_you": None, "background": [], "refused": [], "resume": "",
+            "first": 0, "visited": 0, "status_line": "", "needs_you": None, "background": [], "jobs_unread": None, "refused": [], "resume": "",
             "tickets": [], "pages": [], "members": [], "board": None, "worked_on": [], "context": None, "tty_job": None,
             "handoff": None, "forked": None, "moves": front_end.of(found["transcript"]).MOVES, "session_page": {"url": page, "id": member_id(page)}}
 
@@ -5368,7 +5413,8 @@ ROUTES = (
           session's next pane. Answers {"pane", "of", "client"}; 409 {"error": why} where it goes nowhere."""),
     Route("POST", "/api/close-panes", lambda h: close_panes(h.json()), token=True,
           doc="""{"unit", "force"?}, from the hub tab with its X-Hub-Token: kill every pane holding the
-          session. Answers {"closed": [panes], "left"?: [its jobs, which still run]}; 409
+          session. Answers {"closed": [panes], "left"?: [its jobs, which still run],
+          "jobs_unread"?: why those could not be read, "left" as last read}; 409
           {"error": why, "runs"?: [what still runs, in words]} where it closes none, as for a session at
           work or with something left running in the background, unless "force"."""),
     Route("GET", "/api/move-targets", lambda h: (200, move_targets()),
@@ -5498,7 +5544,8 @@ ROUTES = (
           "behind"?, a prompt sent since that commit, "unheard"?, what it left running would tell the new
           session nothing of its end}, as above),
           "background" (its session's jobs that still run, the oldest first: [{"what", the job's name,
-          "command", "at", "watcher"}]), "runs" (what keeps a close from killing it without its force, in
+          "command", "at", "watcher"}]), "jobs_unread" (why those could not be read, "background" as last
+          read, else null), "runs" (what keeps a close from killing it without its force, in
           words: its turn, or what its base harness runs in the background),
           "forked" (where its session was forked from a copy: {"on", "session", "at", "pulled",
           "after": {"bytes", "turns"}, what its transcript holds past the fork's starting point}),

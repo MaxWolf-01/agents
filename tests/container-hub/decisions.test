@@ -144,6 +144,19 @@ try:
     check("...each at its start", datetime.fromisoformat("2026-10-12T13:25:00+00:00").timestamp(), w.view(NOVICE)["background"][0]["at"])
     w.job("make-1a2b3c", NOVICE, tty=False, ended=True)
     check("...until it ends", ["backend-wait", "review-watch", "docs-survey"], [what for what, *_ in waits(NOVICE)])
+    here, asked = w.hub.HERE, fakes.Job(w.home / "failing/job")
+    w.hub.HERE = asked.calls.parent
+    asked.refuses("job: running: sed and perl have to be on PATH")
+    w.job("late-build", NOVICE, tty=False, command="make late", started="2026-10-12T13:29:00+00:00")
+    known = ["backend-wait", "review-watch", "docs-survey"]
+    check("with `job running` failing, a running session's unit says why its jobs could not be read, those last read standing",
+          (known, "job: running: sed and perl have to be on PATH"), ([what for what, *_ in waits(NOVICE)], w.view(NOVICE)["jobs_unread"]))
+    asked.refuses(None)
+    w.clock.tick(w.hub.RETRY_FIRST)
+    check("...until its retry reads them", ([*known, "late-build"], None),
+          ([what for what, *_ in waits(NOVICE)], w.view(NOVICE)["jobs_unread"]))
+    w.hub.HERE = here
+    shutil.rmtree(w.home / ".local/state/jobs/late-build")
     w.opened(page(w.home / "notes" / "cleared.html"), cleared)
     w.registered(cleared, name="novice-name", file=NOVICE[:8])  # the same process, the registry naming its new id
     check("a /clear gives the session another id, and it waits on the jobs its process started under the old one, and on "
