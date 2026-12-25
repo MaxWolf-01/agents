@@ -72,6 +72,7 @@ def awk_selection() -> str:
     return run.stdout.rstrip("\n")
 
 
+@pytest.mark.starts_process
 def test_the_tool_asks_a_bare_model_and_prints_its_paragraph(tmp_path: Path) -> None:
     """The shim as a session runs it, on a diff that is not UTF-8, down to the program it starts."""
     fake = tmp_path / "bin" / "claude"
@@ -171,6 +172,7 @@ NO_PARAGRAPH = {
 }
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("script, why", NO_PARAGRAPH.values(), ids=NO_PARAGRAPH)
 def test_a_model_that_gives_no_paragraph_fails_with_its_reason(tmp_path: Path, script: str, why: str) -> None:
     stand_in = tmp_path / "model-runs"

@@ -36,6 +36,7 @@ def test_a_pattern_that_cannot_match_itself_passes(command: str) -> None:
     assert self_matches(command, command) is None
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("pattern, refused", [("self-match-probe-7f3a", True), ("'[s]elf-match-probe-7f3a'", False)])
 def test_what_it_finds_is_what_finds_its_own_shell(pattern: str, refused: bool) -> None:
     """The oracle is pgrep, which matches as pkill does, run from inside a `bash -c` holding the pattern."""
@@ -48,6 +49,7 @@ def asked(command: str) -> str:
     return json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
 
 
+@pytest.mark.starts_process
 def test_the_hook_refuses_the_call_with_the_handles_and_the_bracket_form() -> None:
     """Started by its path, as Claude Code starts it."""
     done = subprocess.run([self_matching_pkill.__file__], input=asked("pkill -f container-hub"), capture_output=True, text=True, check=True)
@@ -56,5 +58,6 @@ def test_the_hook_refuses_the_call_with_the_handles_and_the_bracket_form() -> No
     assert all(way in said["permissionDecisionReason"] for way in ("`pkill -f container-hub` would", "job stop", "$!", "[c]ontainer-hub"))
 
 
+@pytest.mark.starts_process
 def test_the_hook_says_nothing_of_a_call_it_lets_through() -> None:
     assert forked.run([self_matching_pkill.__file__], input=asked("pkill -f '[c]ontainer-hub'"), check=True).stdout == ""

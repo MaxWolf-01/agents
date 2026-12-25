@@ -67,6 +67,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repo
 
 
+@pytest.mark.starts_process
 def test_a_commit_made_as_the_branch_moves_does_not_undo_the_move(repo: Path) -> None:
     old, new = tips(repo)
     as_a_ref_moves(repo, MASTER, "echo theirs > other.txt; git commit -q -m theirs other.txt; git commit -q --allow-empty -m theirs")
@@ -80,6 +81,7 @@ def test_a_commit_made_as_the_branch_moves_does_not_undo_the_move(repo: Path) ->
     assert git(repo, "diff", "--name-only", "new", "master") == "other.txt"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("ending", "whom"), [("TERM", "$mover"), ("HUP", "$mover"), ("INT", "-$mover"), ("QUIT", "-$mover")])
 def test_a_move_ended_as_the_branch_moves_has_brought_the_checkout_along(repo: Path, ending: str, whom: str) -> None:
     """A Ctrl-C, or a tmux session killed, signals the whole process group, the gits of the move among it."""
@@ -94,6 +96,7 @@ def test_a_move_ended_as_the_branch_moves_has_brought_the_checkout_along(repo: P
     assert locks(repo) == []
 
 
+@pytest.mark.starts_process
 def test_a_move_signalled_as_it_takes_the_locks_leaves_none(repo: Path) -> None:
     """A checkout with no index has git write an empty one into the lock, and git runs this hook once an index is written."""
     old, new = tips(repo)
@@ -106,6 +109,7 @@ def test_a_move_signalled_as_it_takes_the_locks_leaves_none(repo: Path) -> None:
     assert locks(repo) == []
 
 
+@pytest.mark.starts_process
 def test_a_move_ended_during_the_wait_leaves_everything_as_it_was(repo: Path) -> None:
     old, new = tips(repo)
     held = repo / ".git/index.lock"
@@ -122,6 +126,7 @@ def test_a_move_ended_during_the_wait_leaves_everything_as_it_was(repo: Path) ->
     assert git(repo, "status", "--porcelain", "--branch") == "## master"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("instant", ["the branch has moved", "the files have too"])
 def test_a_killed_move_leaves_no_checkout_in_which_a_commit_undoes_it(repo: Path, instant: str) -> None:
     """The way back at the end is the one mq --help gives."""
@@ -145,6 +150,7 @@ def test_a_killed_move_leaves_no_checkout_in_which_a_commit_undoes_it(repo: Path
     assert git(repo, "status", "--porcelain", "--branch") == "## master"
 
 
+@pytest.mark.starts_process
 def test_a_checkout_is_detached_only_where_a_change_is_in_the_way_and_before_the_branch_moves(repo: Path, tmp_path: Path) -> None:
     old, new = tips(repo)
     behind = second_checkout(repo, tmp_path)
@@ -161,6 +167,7 @@ def test_a_checkout_is_detached_only_where_a_change_is_in_the_way_and_before_the
     assert locks(repo) == []
 
 
+@pytest.mark.starts_process
 def test_a_change_saved_as_the_branch_moves_is_kept_and_its_checkout_left_on_the_old_tip(repo: Path) -> None:
     old, new = tips(repo)
     as_a_ref_moves(repo, MASTER, "echo uncommitted > base.txt")
@@ -173,6 +180,7 @@ def test_a_change_saved_as_the_branch_moves_is_kept_and_its_checkout_left_on_the
     assert (repo / "base.txt").read_text() == "uncommitted\n"
 
 
+@pytest.mark.starts_process
 def test_a_change_git_can_tell_only_by_the_indexs_own_timestamp_is_kept(repo: Path) -> None:
     """A file rewritten at the same size, in the instant the index was written: https://git-scm.com/docs/racy-git."""
     old, new = tips(repo)
@@ -189,6 +197,7 @@ def test_a_change_git_can_tell_only_by_the_indexs_own_timestamp_is_kept(repo: Pa
     assert (repo / "base.txt").read_text() == "BASE\n"
 
 
+@pytest.mark.starts_process
 def test_a_checkout_that_can_neither_follow_nor_be_detached_stays_locked(repo: Path) -> None:
     old, new = tips(repo)
     hook(repo, f"""refs=$(cat)
@@ -204,6 +213,7 @@ esac""")
     assert "index.lock" in refused_commit(repo)
 
 
+@pytest.mark.starts_process
 def test_a_branch_that_moved_first_stays_there_and_every_checkout_as_it_was(repo: Path) -> None:
     old, new = tips(repo)
     (repo / "base.txt").write_text("uncommitted\n")
@@ -217,6 +227,7 @@ def test_a_branch_that_moved_first_stays_there_and_every_checkout_as_it_was(repo
     assert locks(repo) == []
 
 
+@pytest.mark.starts_process
 def test_a_move_git_refuses_says_why_and_changes_nothing(repo: Path) -> None:
     old, new = tips(repo)
     hook(repo, '[ "$1" != prepared ] || { echo no moves on a Friday >&2; exit 1; }')
@@ -229,6 +240,7 @@ def test_a_move_git_refuses_says_why_and_changes_nothing(repo: Path) -> None:
     assert locks(repo) == []
 
 
+@pytest.mark.starts_process
 def test_a_lock_another_git_lets_go_of_is_waited_out(repo: Path, clock: Clock) -> None:
     old, new = tips(repo)
     held = repo / ".git/index.lock"
@@ -240,6 +252,7 @@ def test_a_lock_another_git_lets_go_of_is_waited_out(repo: Path, clock: Clock) -
     assert git(repo, "status", "--porcelain", "--branch") == "## master"
 
 
+@pytest.mark.starts_process
 def test_a_lock_nobody_lets_go_of_refuses_the_move_and_stays(repo: Path, tmp_path: Path, clock: Clock) -> None:
     old, new = tips(repo)
     second = second_checkout(repo, tmp_path)
@@ -257,6 +270,7 @@ def test_a_lock_nobody_lets_go_of_refuses_the_move_and_stays(repo: Path, tmp_pat
     assert [git(checkout, "status", "--porcelain", "--branch") for checkout in (repo, second)] == ["## master", "## master"]
 
 
+@pytest.mark.starts_process
 def test_a_checkout_that_changes_branch_as_its_index_is_locked_is_left_alone(repo: Path) -> None:
     """`git switch` writes the index before HEAD, so its lock is free while the branch it leaves still reads as out."""
     old, new = tips(repo)
@@ -269,6 +283,7 @@ def test_a_checkout_that_changes_branch_as_its_index_is_locked_is_left_alone(rep
     assert git(repo, "status", "--porcelain", "--branch") == "## other"
 
 
+@pytest.mark.starts_process
 def test_an_index_git_cannot_read_refuses_the_move(repo: Path) -> None:
     old, new = tips(repo)
     (repo / ".git/index").write_text("no index")
@@ -280,6 +295,7 @@ def test_an_index_git_cannot_read_refuses_the_move(repo: Path) -> None:
     assert (repo / ".git/index").read_text() == "no index" and locks(repo) == []
 
 
+@pytest.mark.starts_process
 def test_a_checkout_whose_lock_cannot_be_made_refuses_the_move(repo: Path, tmp_path: Path) -> None:
     old, new = tips(repo)
     second = second_checkout(repo, tmp_path)
@@ -295,6 +311,7 @@ def test_a_checkout_whose_lock_cannot_be_made_refuses_the_move(repo: Path, tmp_p
     assert git(repo, "rev-parse", "master") == old and locks(repo) == []
 
 
+@pytest.mark.starts_process
 def test_a_checkout_with_no_index_is_left_on_the_old_tip_and_its_files_kept(repo: Path) -> None:
     """Git reads a missing index as every file staged for deletion, among them the one the move changes."""
     old, new = tips(repo)

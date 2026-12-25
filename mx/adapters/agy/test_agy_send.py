@@ -66,6 +66,7 @@ def agy(own_home: Path) -> Iterator[Agy]:
     started.ends()
 
 
+@pytest.mark.starts_process
 def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: Agy) -> None:
     session, address = agy.runs(f"{MESSAGE} address")
     assert session == FIRST
@@ -108,6 +109,7 @@ def holding(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         yield json.dumps({"base": "agy", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": FIRST, "alone": True})
 
 
+@pytest.mark.starts_process
 def test_what_agy_refuses_is_said(own_home: Path, holding: str) -> None:
     code, why = base_harness.deliver("Job build ended.", holding, 5)
     assert code == 3 and why.startswith("agentapi: ") and str(own_home / "agy-exe") in why
@@ -121,6 +123,7 @@ def test_a_command_with_no_agy_above_it_has_a_session_no_message_reaches(own_hom
     assert base_harness.deliver("Job build ended.", base_harness.address(), 5) == (3, f"no agy process was found that runs session {FIRST}")
 
 
+@pytest.mark.starts_process
 def test_outside_a_session_there_is_no_address(own_home: Path) -> None:
     done = forked.run([SCRIPT, "address"])
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")

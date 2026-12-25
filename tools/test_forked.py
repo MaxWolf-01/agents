@@ -26,6 +26,7 @@ if __name__ == "__main__":
 """
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("end", ["runs off its end", "a status", "a sentence", "an error", "a signal"])
 def test_a_script_on_a_fork_says_and_exits_as_one_started_by_its_path(tmp_path: Path, end: str) -> None:
     script = tmp_path / "lamp.py"
@@ -46,6 +47,7 @@ def test_a_script_on_a_fork_says_and_exits_as_one_started_by_its_path(tmp_path: 
         assert failed.value.returncode == started.returncode
 
 
+@pytest.mark.starts_process
 def test_a_script_past_its_timeout_is_killed(tmp_path: Path) -> None:
     script = tmp_path / "lamp.py"
     script.write_text("import time\ntime.sleep(600)\n")

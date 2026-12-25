@@ -86,6 +86,7 @@ def test_agys_line_is_the_same_with_its_mode_and_the_limits_of_each_group_of_mod
     assert use == "plan │ ctx ━───── 84k   gemini 5h ╸───── ↻2h   week ━━━─── ↻3d   claude week ────── ↻6d"
 
 
+@pytest.mark.starts_process
 def test_a_line_before_the_first_prompt_names_no_session_and_keeps_none(
         home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     payload = agy(home, conversation_id="", model=None, context_window=None)
@@ -153,6 +154,7 @@ def test_the_line_says_how_the_repo_stands(home: Path, said: list[str], stands: 
     assert rows(claude(home), stands)[0].endswith(f"(high) │ {stands}" if stands else "(high)")
 
 
+@pytest.mark.starts_process
 def test_the_line_as_a_base_harness_runs_it(home: Path) -> None:
     """The script itself, in a repo of its own, on what it is handed on stdin."""
     subprocess.run(["git", "init", "-qb", "main", str(home / "lamp")], check=True)
@@ -319,6 +321,7 @@ def test_a_new_session_clears_what_was_kept_of_sessions_a_week_gone(home: Path) 
     assert sorted(p.name for p in kept.iterdir()) == [f"{SESSION}.json", "recent.json"]
 
 
+@pytest.mark.starts_process
 def test_the_line_is_drawn_where_nothing_can_be_kept(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     (home / "state").write_text("a file where the directory would go")
     ran(claude(home), monkeypatch)

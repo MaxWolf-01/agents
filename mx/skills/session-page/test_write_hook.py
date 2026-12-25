@@ -264,6 +264,7 @@ def test_a_ticket_question_written_like_the_sessions_own_goes_back_saying_it_liv
 # ---- what it leaves alone ---------------------------------------------------
 
 
+@pytest.mark.starts_process
 def test_a_write_that_is_no_record_of_this_session_is_let_through(
     worked_example: Path, writing: Path, tmp_path: Path, run: Callable[[dict], str],
  attended: Path, tmp_path_factory: pytest.TempPathFactory,
@@ -335,6 +336,7 @@ def test_the_plugin_runs_the_hook_after_every_tool_that_writes_a_file() -> None:
     assert not re.fullmatch(entry["matcher"], "Bash"), "session-page-hooks-skip-bash-calls#P1"
 
 
+@pytest.mark.starts_process
 def test_the_hook_as_claude_code_runs_it_answers_a_broken_record(worked_example: Path, writing: Path, tmp_path: Path) -> None:
     """The script itself, in a process of its own with the hook JSON on stdin, which is where its
     deferred imports run."""

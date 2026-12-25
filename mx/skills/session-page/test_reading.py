@@ -689,6 +689,7 @@ NEXT = {
 }
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("made, said", NEXT.values(), ids=NEXT)
 def test_session_page_prints_where_the_next_record_goes(
     made: Callable[[Path], object], said: str, worked_example: Path,

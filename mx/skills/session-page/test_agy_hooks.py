@@ -104,6 +104,7 @@ def told(answer: dict, kind: str = "systemMessage", field: str = "systemMessage"
     return step[kind][field]
 
 
+@pytest.mark.starts_process
 def test_a_session_starts_with_the_session_pages_rules_and_hears_them_again_after_a_compaction(agy: Agy) -> None:
     agy.prompted("go")
     assert told(agy.run(start_hook.main, "SessionStart")) == start_hook.RULES.read_text()
@@ -111,6 +112,7 @@ def test_a_session_starts_with_the_session_pages_rules_and_hears_them_again_afte
     assert told(agy.run(start_hook.main, "PreInvocation")) == start_hook.RULES.read_text()
 
 
+@pytest.mark.starts_process
 def test_a_turn_that_ends_on_a_reply_is_on_the_page_with_its_message_steps_and_tokens(
     agy: Agy, attended: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(ACCOUNT_VARIABLE, "other")
@@ -127,6 +129,7 @@ def test_a_turn_that_ends_on_a_reply_is_on_the_page_with_its_message_steps_and_t
     assert logged(attended, "opened")[-1]["opened"] == f"would open {agy.directory / 'index.html'}"
 
 
+@pytest.mark.starts_process
 def test_a_turn_that_ends_links_the_sessions_tab_where_the_hub_answers(agy: Agy, attended: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stop_hook, "hub_unit", lambda session: f"http://hub/u/{session}")
     agy.prompted("load the second bank")
@@ -165,6 +168,7 @@ def test_a_turn_that_wrote_a_record_shows_the_user_its_headline_the_page_and_wha
         "The second bank is in", f"session page · waiting on you · {(agy.directory / 'index.html').as_uri()}", "Q1 new · Keep the old bank?"]
 
 
+@pytest.mark.starts_process
 def test_notes_become_the_turns_record_and_the_user_is_shown_it(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
     notes = agy.directory / "notes" / "01.md"
     agy.prompted("load the second bank")
@@ -187,6 +191,7 @@ def test_notes_become_the_turns_record_and_the_user_is_shown_it(agy: Agy, monkey
     assert "both banks load, checked once" in (agy.directory / "index.html").read_text(), "the notes stay on the page"
 
 
+@pytest.mark.starts_process
 def test_a_design_question_gets_the_critics_round_before_its_record(agy: Agy, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     notes = agy.directory / "notes" / "01.md"
     agy.prompted("load the second bank")
@@ -209,6 +214,7 @@ def test_a_design_question_gets_the_critics_round_before_its_record(agy: Agy, mo
     assert told(agy.turn_ended(), "errorMessage", "userMessage").startswith("The second bank is in\n")
 
 
+@pytest.mark.starts_process
 def test_notes_nobody_narrated_send_a_turn_back_once(agy: Agy) -> None:
     agy.prompted("load the second bank")
     agy.write(agy.directory / "notes" / "01.md", NOTES)
@@ -221,6 +227,7 @@ def test_notes_nobody_narrated_send_a_turn_back_once(agy: Agy) -> None:
     assert "The narrator is out of reach." in (agy.directory / "index.html").read_text()
 
 
+@pytest.mark.starts_process
 def test_the_turn_under_way_shows_its_calls_until_it_ends(agy: Agy) -> None:
     agy.directory.mkdir(parents=True)
     live = lambda: json.loads((agy.directory / live_hook.LIVE).read_text().removeprefix(live_hook.PREFIX))
@@ -237,6 +244,7 @@ def test_the_turn_under_way_shows_its_calls_until_it_ends(agy: Agy) -> None:
     assert live() is None
 
 
+@pytest.mark.starts_process
 def test_the_records_are_committed_as_a_turn_ends(agy: Agy) -> None:
     agy.prompted("hm")
     agy.replied("Yes.")
@@ -254,6 +262,7 @@ def test_a_context_past_its_mark_is_said_before_the_model_is_called(agy: Agy, mo
     assert "stands at 11k tokens" in told(agy.run(checkpoint.main, "PreInvocation", invocationNum=1))
 
 
+@pytest.mark.starts_process
 def test_a_fresh_session_after_a_clear_is_handed_the_handoff_the_last_one_wrote(agy: Agy, monkeypatch: pytest.MonkeyPatch) -> None:
     """agy starts a new conversation on /clear, in the same process, and says nothing of the old one's end."""
     handoff = agy.project / "agent" / "handoffs" / "2026-12-18-bank.md"
@@ -267,6 +276,7 @@ def test_a_fresh_session_after_a_clear_is_handed_the_handoff_the_last_one_wrote(
     assert f"Continue from {handoff}" in told(answers[2])
 
 
+@pytest.mark.starts_process
 def test_an_agy_session_and_the_session_it_continues_link_each_other(agy: Agy, home: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """The handoff's page is drawn again from that session's own transcript, agy's or Claude Code's."""
     before = Agy(home, agy.project, capsys, monkeypatch, BEFORE)
@@ -281,6 +291,7 @@ def test_an_agy_session_and_the_session_it_continues_link_each_other(agy: Agy, h
     assert (before.directory / "index.html").as_uri() in (agy.directory / "index.html").read_text()
 
 
+@pytest.mark.starts_process
 def test_a_page_whose_agy_transcript_is_gone_is_linked_to_and_left_as_it_was(
     agy: Agy, home: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     before = Agy(home, agy.project, capsys, monkeypatch, BEFORE)
@@ -298,6 +309,7 @@ def picked_up(agy: Agy, before: str, monkeypatch: pytest.MonkeyPatch) -> str:
     return pickup.link(f"---\nsession: {before}\npurpose: continuation\n---\n\nGo on.\n")
 
 
+@pytest.mark.starts_process
 def test_a_claude_session_finds_the_page_of_the_agy_session_it_continues(agy: Agy, registry: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     agy.prompted("hm")
     agy.replied("Yes.")
@@ -309,6 +321,7 @@ def test_a_claude_session_finds_the_page_of_the_agy_session_it_continues(agy: Ag
     assert session_page.located(own, SESSION) == agy.directory
 
 
+@pytest.mark.starts_process
 def test_the_session_page_command_makes_an_agy_sessions_directory_under_mxs_state(
     agy: Agy, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(agy.project)

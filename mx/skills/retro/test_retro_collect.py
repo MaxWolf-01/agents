@@ -298,6 +298,7 @@ def test_a_digested_session_is_read_from_the_cache_until_its_transcript_changes(
     assert "MAX: second" in again and "CACHED-MARKER" not in again
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("found", ["in the agent repo of a repo given", "in the agent repo of the project it worked in"])
 def test_a_digest_carries_the_session_pages_turn_records(tmp_path: Path, projects: Path, found: str) -> None:
     repo, given = tmp_path / "agents", found == "in the agent repo of a repo given"
@@ -378,6 +379,7 @@ def repo_of(at: Path, commits: list[tuple[str, dict[str, str], datetime]], branc
     return repo.write(at)
 
 
+@pytest.mark.starts_process
 def test_git_holds_only_the_periods_commits_and_its_tickets(tmp_path: Path) -> None:
     hour = timedelta(hours=1)
     repo = repo_of(tmp_path / "proj", [
@@ -472,6 +474,7 @@ def permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[],
     return collected
 
 
+@pytest.mark.starts_process
 def test_permissions_hold_each_profiles_rules_and_its_auto_mode_config(projects: Path, permissions: Callable[[], Path]) -> None:
     profile = projects.parent
     profile.mkdir(parents=True)
@@ -490,6 +493,7 @@ def test_permissions_hold_each_profiles_rules_and_its_auto_mode_config(projects:
     assert json.loads((collected / "auto-mode.json").read_text()) == {"profile": str(profile), "args": "auto-mode config"}
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("why", ["claude fails", "claude cannot be started"])
 def test_an_auto_mode_config_that_could_not_be_read_says_why(
         tmp_path: Path, projects: Path, monkeypatch: pytest.MonkeyPatch, permissions: Callable[[], Path], why: str) -> None:
@@ -521,6 +525,7 @@ def test_the_ticket_lists_name_the_agent_repos_commit_and_the_tickets_proposed_a
         "in-flight/board-link.md": texts["board-link"], "in-flight/fast-board.md": texts["fast-board"]}
 
 
+@pytest.mark.starts_process
 def test_an_agent_repo_whose_commit_git_cannot_read_fails_the_collect_rather_than_listing_no_tickets(tmp_path: Path) -> None:
     agent = InMemory().write(tmp_path / "agent")
     (agent / ".git" / "HEAD").write_text(f"{'1' * 40}\n")  # a commit the repo lost
@@ -671,6 +676,7 @@ def test_a_repo_with_no_trunk_is_refused_by_name(trunk: str | None) -> None:
         retro_collect.merges_into_trunk(repo, trunk, SINCE)
 
 
+@pytest.mark.starts_process
 def test_a_merge_that_landed_at_origin_alone_counts_and_origin_head_names_the_trunk(tmp_path: Path) -> None:
     """A trunk that is neither main nor master is the one origin/HEAD names, read from a real repo."""
     repo = InMemory("trunk")

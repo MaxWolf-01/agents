@@ -102,6 +102,7 @@ def pytest_under(root: int) -> int:
     return 0
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("ending", ["exited", "pytest killed", "make killed"])
 def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., None], ending: str) -> None:
     """However the run ends: on its own, or with SIGKILL, so no cleanup of its own runs, to the pytest process
@@ -135,6 +136,7 @@ def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., 
             run.wait()
 
 
+@pytest.mark.starts_process
 def test_a_file_a_run_writes_stops_at_the_limit(tmp_path: Path) -> None:
     out = tmp_path / "out"
     (tmp_path / "test_writing.py").write_text(WRITING.format(out=out))
@@ -147,6 +149,7 @@ def test_a_file_a_run_writes_stops_at_the_limit(tmp_path: Path) -> None:
     assert out.stat().st_size == limit
 
 
+@pytest.mark.starts_process
 def test_a_run_is_given_no_user_bus_and_signs_no_commit(tmp_path: Path) -> None:
     """systemd reads a pid a contained tmux sends it over the bus as the host's process of that number.
     The agent a user signs commits with is out of reach with the bus."""
@@ -161,6 +164,7 @@ def test_a_run_is_given_no_user_bus_and_signs_no_commit(tmp_path: Path) -> None:
     assert seen.read_text() == "unix:path=/dev/null [] signs=false"
 
 
+@pytest.mark.starts_process
 @pytest.mark.skipif(not all(map(shutil.which, ("dbus-daemon", "dbus-send", "xdg-dbus-proxy"))), reason="no dbus-daemon, dbus-send or xdg-dbus-proxy on PATH")
 def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(tmp_path: Path) -> None:
     """The user's bus is a dbus-daemon of the test's own, which starts a stand-in for whichever service is called."""
@@ -186,11 +190,12 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
 def suite_run(tmp_path: Path, beside: str) -> list[str]:
     """`make test` with its node stage running `beside` and its other stages passing at once."""
     log, stage = tmp_path / "test.log", ROOT / "tools" / "run_stage"
-    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", "test",
+    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", "test", "TESTS=",
             f"TEST_LOG={log}", f"STAGE=true {stage}", f"PYTEST_STAGE={stage} pytest {log} /^x/p echo passed",
             f"NODE_STAGE={stage} beside {log} /^x/p {beside}"]
 
 
+@pytest.mark.starts_process
 def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Path) -> None:
     (tmp_path / "fails").write_text("exit 4\n")
     run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}"), cwd=ROOT, capture_output=True, text=True, timeout=60)
@@ -198,6 +203,7 @@ def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Pa
     assert "pytest: passed" in run.stdout and "ERROR beside - exited 4" in run.stdout
 
 
+@pytest.mark.starts_process
 def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awaited: Callable[..., None]) -> None:
     """Ctrl-C reaches every process of the terminal's group but those a shell started in the background, which ignore it."""
     ready, tag = tmp_path / "ready", f"600.{random.randrange(10**9)}"
@@ -217,6 +223,7 @@ def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awai
     awaited(f"sleep {tag}", within=30)
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("named", "installs"), [("{tmp}/test_kinds.py", False), ("tools/none.test.ts", True),
                                                  ("hypervisor/extension/none.test.ts", True)])
 def test_the_suite_held_to_named_files_runs_their_fast_checks_and_installs_node_modules_for_a_ts_file_alone(
@@ -233,6 +240,7 @@ def test_the_suite_held_to_named_files_runs_their_fast_checks_and_installs_node_
     assert installs or run.stdout.startswith("pytest: 1 passed, 1 deselected"), run.stdout
 
 
+@pytest.mark.starts_process
 def test_a_run_is_handed_no_path_into_the_hidden_runtime_directory_nor_to_the_callers_tmux(tmp_path: Path) -> None:
     seen, runtime = tmp_path / "seen", tmp_path / "runtime"
     runtime.mkdir()
@@ -251,6 +259,7 @@ def test_a_run_is_handed_no_path_into_the_hidden_runtime_directory_nor_to_the_ca
     assert kept.items() <= handed.items()
 
 
+@pytest.mark.starts_process
 def test_a_file_whose_full_path_checks_all_drive_systemd_passes_when_named(tmp_path: Path) -> None:
     (tmp_path / "test_scope.py").write_text("import pytest\n\n@pytest.mark.full_path\n@pytest.mark.user_systemd\ndef test_scope(): pass\n")
     done = subprocess.run(full_path_run(tmp_path, tmp_path / "test_scope.py"), cwd=ROOT, capture_output=True, text=True, timeout=120)

@@ -623,6 +623,7 @@ def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], N
     return put
 
 
+@pytest.mark.starts_process
 def test_a_model_is_asked_and_answers_with_an_object_and_its_cost(claude, tmp_path: Path) -> None:
     result = {"type": "result", "subtype": "success", "result": 'Here: {"picks": []}', "total_cost_usd": 0.004, "session_id": "s"}
     claude(f"echo '{json.dumps(result)}'")
@@ -633,6 +634,7 @@ def test_a_model_is_asked_and_answers_with_an_object_and_its_cost(claude, tmp_pa
     assert argv[argv.index("--effort") + 1] == "medium" and (tmp_path / "stdin").read_text() == "the prompt"
 
 
+@pytest.mark.starts_process
 def test_a_model_that_gives_no_answer_is_a_failure(claude) -> None:
     claude("echo 'no network' >&2; exit 3")
     with pytest.raises(RuntimeError, match="no network"):

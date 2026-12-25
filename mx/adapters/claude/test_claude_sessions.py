@@ -47,6 +47,7 @@ def transcript(profile: Path, project: str, session: str) -> Path:
     return path
 
 
+@pytest.mark.starts_process
 def test_a_session_runs_while_the_process_that_registered_it_does(profile: Path) -> None:
     """An entry left by a process that died names none, nor one whose pid another process has taken since, nor one half
     written."""
@@ -118,6 +119,7 @@ def listing(path: Path, monkeypatch: pytest.MonkeyPatch, *agents: dict) -> None:
     monkeypatch.setenv("PATH", f"{path}:{os.environ['PATH']}")
 
 
+@pytest.mark.starts_process
 def test_the_background_sessions_are_those_claude_lists_beside_the_running_ones(profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     register(profile, os.getpid(), RUNNING)
     listing(tmp_path / "bin", monkeypatch, {"pid": os.getpid(), "name": "agents-46", "status": "busy"},
@@ -126,6 +128,7 @@ def test_the_background_sessions_are_those_claude_lists_beside_the_running_ones(
     assert (harness, found.id, found.name, found.state, found.cwd) == ("claude", "38c26b54", "fix tikz", "blocked", Path("/srv/ledger"))
 
 
+@pytest.mark.starts_process
 def test_a_host_without_claude_has_no_background_sessions(profile: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(profile))
     assert base_harness.background_sessions([]) == []
@@ -137,6 +140,7 @@ def test_a_session_is_where_its_registry_says(profile: Path) -> None:
     assert (live.cwd, live.pane) == (Path("/srv/ledger"), "%17")
 
 
+@pytest.mark.starts_process
 def test_a_session_outside_tmux_has_no_pane_though_a_pane_started_it(profile: Path) -> None:
     with subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={"PATH": os.environ["PATH"], "TMUX_PANE": "%21"}) as process:
         process.stdin.write(b"up")

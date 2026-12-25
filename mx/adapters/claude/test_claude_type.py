@@ -237,6 +237,7 @@ def test_a_command_is_quoted_so_that_its_images_paste_as_text() -> None:
     assert claude_type.Terminal().quoted("feh /drops/a.PNG x.png") == "feh '/drops/a.PNG' x.png"
 
 
+@pytest.mark.starts_process
 def test_the_address_a_command_of_the_session_prints_finds_it(tmp_path: Path) -> None:
     (tmp_path / "tmux").write_text("#!/bin/sh\nexit 1\n")  # no server runs
     (tmp_path / "tmux").chmod(0o755)

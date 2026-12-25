@@ -81,6 +81,7 @@ def after(argv: list[str], flag: str) -> str:
     return argv[argv.index(flag) + 1]
 
 
+@pytest.mark.starts_process
 def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_writes_there(stub: Path) -> None:
     (stub / "elsewhere").mkdir()
     done = spawn(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere", **AGYS_SHELL)
@@ -104,11 +105,13 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert json.loads((stub / "runs.jsonl").read_text())["site"] == "spawn", "the run is logged by model-runs"
 
 
+@pytest.mark.starts_process
 def test_a_spawned_caller_passes_on_the_session_the_user_talks_to(stub: Path) -> None:
     launched(stub, "inner", "x", "--model", "opus", "--effort", "low", MX_ORIGIN_SESSION="origin-id")
     assert started(stub)[1]["MX_ORIGIN_SESSION"] == "origin-id"
 
 
+@pytest.mark.starts_process
 def test_the_subagent_is_told_the_shared_part_of_the_worker_contract_and_has_no_agent_tool(stub: Path) -> None:
     launched(stub, "p", "x", "--model", "opus", "--effort", "low")
     argv = started(stub)[0]
@@ -126,6 +129,7 @@ def test_the_subagent_is_told_the_shared_part_of_the_worker_contract_and_has_no_
     assert "Agent" in json.loads(after(argv, "--settings"))["permissions"]["deny"]
 
 
+@pytest.mark.starts_process
 def test_a_fork_starts_from_the_callers_session_as_one_of_its_own(stub: Path) -> None:
     done = spawn(stub, "--fork", "page", "Build it.", "--model", "opus", "--effort", "medium")
     assert done.returncode == 0, done.stderr
@@ -138,6 +142,7 @@ def test_a_fork_starts_from_the_callers_session_as_one_of_its_own(stub: Path) ->
     assert on_agy.returncode == 1 and "on the base harness opus runs on" in on_agy.stderr, on_agy.stderr
 
 
+@pytest.mark.starts_process
 def test_continue_resumes_the_names_latest_session_as_its_next_run(stub: Path) -> None:
     first = json.loads(launched(stub, "survey", "Count.", "--model", "opus", "--effort", "low", "--json").stdout)
     second = spawn(stub, "--continue", "survey", "Now sum.", "--model", "opus", "--effort", "low", "--json")
@@ -149,6 +154,7 @@ def test_continue_resumes_the_names_latest_session_as_its_next_run(stub: Path) -
     assert Path(first["report"]).exists() and Path(told["report"]).exists(), "each run keeps its own report"
 
 
+@pytest.mark.starts_process
 def test_continue_takes_the_highest_numbered_run_however_many_there_are(stub: Path) -> None:
     for n, session in ((2, "two"), (10, "ten")):
         (stub / "state" / "survey" / str(n)).mkdir(parents=True)
@@ -157,12 +163,14 @@ def test_continue_takes_the_highest_numbered_run_however_many_there_are(stub: Pa
     assert after(started(stub)[0], "--resume") == "ten" and told["run"].endswith("/survey/11")
 
 
+@pytest.mark.starts_process
 def test_continue_with_no_run_of_that_name_starts_nothing(stub: Path) -> None:
     done = spawn(stub, "--continue", "nobody", "x", "--model", "opus", "--effort", "low")
     assert done.returncode == 1 and "no run of nobody" in done.stderr
     assert not (stub / "claude").exists()
 
 
+@pytest.mark.starts_process
 def test_a_run_that_wrote_no_report_ends_non_zero_and_says_so(stub: Path) -> None:
     (stub / "silent").touch()
     launched(stub, "quiet", "x", "--model", "opus", "--effort", "low")
@@ -170,6 +178,7 @@ def test_a_run_that_wrote_no_report_ends_non_zero_and_says_so(stub: Path) -> Non
     assert (stub / "jobs" / "quiet" / "log").read_text().splitlines()[-1].startswith("no report at ")
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("silent", [False, True])
 def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Path, silent: bool) -> None:
     (stub / "fails").write_text("3")
@@ -181,6 +190,7 @@ def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Pa
     assert last.startswith("no report at " if silent else "report: ")
 
 
+@pytest.mark.starts_process
 def test_a_name_whose_job_runs_is_refused_with_jobs_reason_and_leaves_no_run(stub: Path) -> None:
     (stub / "refuse").touch()
     done = spawn(stub, "busy", "x", "--model", "opus", "--effort", "low")
@@ -188,6 +198,7 @@ def test_a_name_whose_job_runs_is_refused_with_jobs_reason_and_leaves_no_run(stu
     assert not any((stub / "state" / "busy").iterdir())
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("args, why", [
     (("p", "x", "--base", "pi"), "pi-moves-long-calls-to-job"),
     (("../up", "x"), "bad name"),
@@ -199,11 +210,13 @@ def test_a_spawn_it_cannot_start_as_asked_starts_nothing(stub: Path, args: tuple
     assert not (stub / "claude").exists() and not (stub / "up").exists()
 
 
+@pytest.mark.starts_process
 def test_an_agent_definition_is_passed_on(stub: Path) -> None:
     launched(stub, "a", "x", "--model", "opus", "--effort", "low", "--agent", "mx:reader")
     assert after(started(stub)[0], "--agent") == "mx:reader"
 
 
+@pytest.mark.starts_process
 def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Path) -> None:
     home = stub / "home"
     home.mkdir()
@@ -269,6 +282,7 @@ def spawned(env: dict, cwd: Path, *args: str) -> dict:
     return told
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @needs_job
 def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_and_remembers_when_continued(
@@ -289,6 +303,7 @@ def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_a
     assert "apricot" in Path(again["report"]).read_text().lower()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @needs_job
 def test_a_real_fork_answers_from_its_callers_conversation(tmp_path: Path, jobs: Path) -> None:
@@ -303,6 +318,7 @@ def test_a_real_fork_answers_from_its_callers_conversation(tmp_path: Path, jobs:
     assert "quince" in Path(told["report"]).read_text().lower()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.skipif(shutil.which("claude") is None, reason="claude is not on PATH")
 def test_a_session_on_the_user_settings_has_no_agent_tool(tmp_path: Path) -> None:
@@ -316,6 +332,7 @@ def test_a_session_on_the_user_settings_has_no_agent_tool(tmp_path: Path) -> Non
     assert "Read" in init["tools"] and not {"Agent", "Task"} & set(init["tools"]), init["tools"]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @needs_job
 def test_an_interactive_session_spawns_a_subagent_and_hears_once_when_it_ends(tmp_path: Path, jobs: Path) -> None:

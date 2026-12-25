@@ -81,6 +81,7 @@ def verdicts(at: Path) -> dict[str, str]:
     return {Path(p).stem: v for p, v in (line.split(": ", 1) for line in (at / "verdicts.txt").read_text().splitlines())}
 
 
+@pytest.mark.starts_process
 def test_each_patch_is_put_to_the_repos_make_test_and_the_group_keeps_its_verdicts(run, repo, unscoped, capsys):
     at = group(run, "backup/retries", fewer=("retries", "-3\n+2"), none=("retries", "-3\n+0"), word=("retries", "-3\n+9"))
     (at / "tests").write_text("test_retries.sh\ntest_one_digit_below_nine.sh\n")
@@ -153,6 +154,7 @@ def host_sockets() -> list[str]:
                    "/run/pcscd/pcscd.comm", f"/run/user/{os.getuid()}/bus"})
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
@@ -201,6 +203,7 @@ def test_a_run_reaches_nothing_of_the_host_but_what_it_is_given(run, repo, tmp_p
     assert "written-by-a-probe" not in set(os.listdir(cache)) - before, "uv's cache is the run's own to write, and the host's stays as it was"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
@@ -226,6 +229,7 @@ def test_uv_takes_the_python_the_hosts_pin_names_and_not_the_newest_installed(ru
     assert f"TOOK {pinned}\n" in (at / "fewer.patch.log").read_text()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
@@ -239,6 +243,7 @@ def test_a_run_that_prints_without_end_leaves_the_end_of_it_and_nothing_else_on_
     assert sorted(p.name for p in at.iterdir()) == ["prints.patch", "prints.patch.baseline.log", "prints.patch.log", "tests", "verdicts.txt"]
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
@@ -253,6 +258,7 @@ def test_a_run_past_the_groups_memory_ends_the_group_with_no_verdicts(run, monke
     assert not (at / "verdicts.txt").exists()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
@@ -278,6 +284,7 @@ for pid in started:
     assert 0 < started < 100
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
@@ -288,6 +295,7 @@ def test_nothing_starts_where_the_scopes_bounds_are_not_in_force():
     assert done.stdout == f"the scope's bounds are '{probe.MEMORY} 0 1 {probe.TASKS}', not '{probe.MEMORY} 0 1 7'\n"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
@@ -298,6 +306,7 @@ def test_the_hosts_other_work_goes_first_on_the_cpu():
     assert int(done.stdout) < 100, "100 is every other unit's"
 
 
+@pytest.mark.starts_process
 def test_a_sandbox_that_prints_without_end_is_stopped_and_what_is_no_archive_holds_no_verdicts():
     out, code = probe.piped(["yes"], 1 << 20)
 
@@ -305,6 +314,7 @@ def test_a_sandbox_that_prints_without_end_is_stopped_and_what_is_no_archive_hol
     assert probe.unpacked(out, ["verdicts.txt"]) == {}
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("makefile", ["test:\n\t@sh test_retries.sh\n", "check:\n\t@true\n"], ids=["TESTS ignored", "no test target"])
 def test_a_repo_whose_make_test_names_no_TESTS_reads_as_a_baseline_that_failed_for_it(run, repo, unscoped, makefile):
     """make itself passes over a TESTS that no rule reads and runs whatever the target runs."""
@@ -317,6 +327,7 @@ def test_a_repo_whose_make_test_names_no_TESTS_reads_as_a_baseline_that_failed_f
     assert verdicts(at)["baseline"].startswith("HEAD unmutated failed: FAILED: the recipe of make test names no TESTS")
 
 
+@pytest.mark.starts_process
 def test_a_group_that_cannot_run_is_named_with_why_and_the_rest_still_run(tmp_path, run, repo, unscoped, capsys):
     group(run, "backup/no-patch")
     (group(run, "backup/no-tests", none=("retries", "-3\n+0")) / "tests").unlink()
@@ -335,6 +346,7 @@ def test_a_group_that_cannot_run_is_named_with_why_and_the_rest_still_run(tmp_pa
     assert "none" in verdicts(runs)
 
 
+@pytest.mark.starts_process
 def test_a_group_does_not_run_on_a_host_whose_systemd_leaves_a_bound_unset(tmp_path, run):
     """systemd-run is a stand-in that sets none, as a real one does without a word where the bound is not the user's to set."""
     (tmp_path / "bin").mkdir()
@@ -349,6 +361,7 @@ def test_a_group_does_not_run_on_a_host_whose_systemd_leaves_a_bound_unset(tmp_p
     assert not (at / "verdicts.txt").exists()
 
 
+@pytest.mark.starts_process
 def test_no_group_starts_once_the_runs_of_every_call_have_spent_the_budget(run, unscoped, capsys):
     first = group(run, "backup/first", none=("retries", "-3\n+0"))
     assert probe.probe(run, budget=0.001) == 0
@@ -361,6 +374,7 @@ def test_no_group_starts_once_the_runs_of_every_call_have_spent_the_budget(run, 
     assert not (second / "verdicts.txt").exists()
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
