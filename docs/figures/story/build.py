@@ -46,6 +46,7 @@ REPO = HERE.parents[2]
 ASSETS = REPO / "mx" / "assets"
 FIGURES = REPO / "docs" / "figures"
 TOKENS = REPO / "mx" / "skills" / "show" / "house-style" / "tokens.css"
+FONTS = REPO / "mx" / "skills" / "show" / "fonts"
 PLUGIN = REPO / "mx" / ".claude-plugin" / "plugin.json"
 GENERATOR = "docs/figures/story/build.py"
 COPIED = ("story.css", "head.js", "story.js")
@@ -452,7 +453,6 @@ def prepare(out: Path) -> None:
             fail(f"{out} holds files this script did not write; pick an empty or new folder")
         shutil.rmtree(out)
     (out / "img").mkdir(parents=True)
-    (out / "fonts").mkdir()
 
 
 def main(args: Args) -> None:
@@ -486,8 +486,7 @@ def main(args: Args) -> None:
     shutil.copy2(TOKENS, out / "tokens.css")
     for name in COPIED:
         shutil.copy2(HERE / name, out / name)
-    for font in (HERE / "fonts").iterdir():
-        shutil.copy2(font, out / "fonts" / font.name)
+    shutil.copytree(FONTS, out / "fonts")
     print(f"wrote {out / 'index.html'}: {len(story.sections)} sections; {counts['figures']} figures, "
           f"{counts['screenshots']} screenshots")
 

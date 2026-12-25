@@ -14,8 +14,7 @@ selected session in the night scheme, the one the README shows, to mx/assets/hub
 ~/.claude, a running hub, or the user's tmux server, and the HOME and the run's tmux server go when the shot is
 taken. Re-run it whenever the hub tab or the session page changes how it looks.
 
-Needs chromium and tmux on PATH and the network (the hub fetches its pane library from jsDelivr, the pages their
-fonts).
+Needs chromium and tmux on PATH and the network (the hub fetches its pane library from jsDelivr).
 
 Examples:
 
@@ -52,6 +51,9 @@ sys.path.insert(0, str(MX / "skills" / "session-page"))
 import fixture  # noqa: E402
 import rendered_from  # noqa: E402
 import session_page  # noqa: E402  this checkout's renderer, not the installed plugin's
+
+sys.path.insert(0, str(MX / "skills" / "show"))
+from house_css import house_css  # noqa: E402
 
 SHOT = "hub.png"  # the README shows the hub at night only
 WIDTH, HEIGHT = 1920, 1200
@@ -149,9 +151,9 @@ def lay_project(code: Path, env: dict, diffview: Path) -> None:
     tracker = MX / "skills" / "tracker" / "tracker.py"
     run(env, str(tracker), "check", *(str(p) for p in sorted((agent / "tickets").glob("*.md"))), cwd=code)
 
-    tokens = (MX / "skills" / "show" / "house-style" / "tokens.css").read_text()
+    house = house_css()
     for rel, body in fixture.PAGES.items():
-        write(agent / rel, body.replace("__TOKENS__", tokens))
+        write(agent / rel, body.replace("__HOUSE__", house))
     review = agent / "diffviews" / "save-and-reopen-a-view.html"
     notes = write(Path(env["HOME"]) / "notes.json", json.dumps(fixture.REVIEW_NOTES))
     run(env, str(diffview), f"{code}@{base}..{head}", "-o", str(review), "--no-open", "--no-auto-summary",
