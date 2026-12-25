@@ -26,6 +26,7 @@ stand-ins.
 import contextlib
 import fcntl
 import hashlib
+import io
 import json
 import os
 import pty
@@ -3413,9 +3414,10 @@ def test_a_relayed_commands_lines_are_shown_and_answered_and_its_echo_comes_firs
 
 @pytest.mark.starts_process
 def test_commands_run_at_once_are_answered_in_the_order_asked(shell: dispatch.Shell, tmp_path: Path) -> None:
-    """The first ends only once the second has started."""
+    """The first ends only once the second has started, over a pipe that only the directory the steps name holds."""
     os.mkfifo(tmp_path / "go")
-    asked = tuple(dispatch_steps.Run(("sh", "-c", line), "kept", cwd=tmp_path) for line in ("timeout 10 cat go", "echo second; echo first >go"))
+    asked = tuple(dispatch_steps.Run(("sh", "-c", line), "kept", cwd=tmp_path)
+                  for line in ("test -p go && timeout 10 cat go", "echo second; test -p go && echo first >go"))
     assert dispatch.act(dispatch_steps.Together(asked), shell) == [(0, "first\n"), (0, "second\n")]
 
 
@@ -3481,6 +3483,26 @@ def test_a_stamp_is_of_what_dispatch_stages_and_a_setup_line_is_no_part_of_it(sh
     again, given = dispatch.act(dispatch_steps.Staged("make it"), shell)
     assert again == stamp and given[:-1] == files
     assert (given[-1].name, given[-1].read_text()) == ("setup", "make it\n")
+
+
+def test_a_stamp_moves_with_the_adapters_it_stages(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(dispatch, "ADAPTERS", tmp_path)
+    (tmp_path / "unattended.py").write_text("one version\n")
+    before, _ = dispatch.act(dispatch_steps.Staged(""), shell)
+    (tmp_path / "unattended.py").write_text("the next\n")
+    after, _ = dispatch.act(dispatch_steps.Staged(""), shell)
+    assert after != before
+
+
+def test_a_command_reads_its_message_and_works_from_the_directory_it_enters(
+        shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "lamp").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO("Work it.\n"))
+    dispatch.act(dispatch_steps.Enter(tmp_path / "lamp"), shell)
+    assert Path.cwd() == tmp_path / "lamp"
+    assert dispatch.act(dispatch_steps.HistoryOf(tmp_path / "Backend"), shell).top == tmp_path / "Backend"
+    assert dispatch.act(dispatch_steps.Stdin(), shell) == "Work it.\n"
 
 
 @pytest.mark.starts_process
