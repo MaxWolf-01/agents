@@ -1,3 +1,8 @@
+## 1.2.0
+
+- mx decides in functions its tests call, and a fast test starts no process
+  What mx's commands decide is now plain Python that takes values and returns values, apart from the thin part that reads and writes: `dispatch`, the tracker with its board, the retro, the code review, `model-runs`, the install, the handoff and the session page's hooks. `review` and the reading half of `model-runs` were bash and are Python; git's history is read through one module, `history.py`, whose stand-in for tests is held to real git by a generated check. What the commands print and write is the same but for faults fixed on the way: 250 daily commands were compared with master, and three print something else, `retro --help` and the two that list the tools `model-runs` needs. Over the fast suite, 19,902 process starts became 5,755 and 2,289 tests became 2,550, with 290 s of test time in place of 527. A fast test that starts a process now fails unless it is on a list that may only shrink; a new full-path check may start one. Sixteen whole-path tests of `dispatch` run in `make test-full-path` alone, so after a change to `dispatch.py` that target has to run as well.
+
 ## 1.1.2
 
 - Gemini reviews write their report on pc
