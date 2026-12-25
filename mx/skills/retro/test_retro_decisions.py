@@ -354,6 +354,19 @@ def ended(status: str, *printed: str) -> decide.Ended:
     return decide.Ended.of("\n".join(["host-slots: slot 6 of 8 taken", *printed, status]) + "\n")
 
 
+def test_a_run_says_what_it_sends_largest_first_and_is_refused_past_its_bound() -> None:
+    sizes = {"/agents": 1_500_000, "the run directory": 98_500_000}
+    assert decide.sending("agent@pc", sizes) == "to send to agent@pc: 100.0 MB (the run directory 98.5 MB, /agents 1.5 MB)"
+    assert decide.too_much(sizes, 100, Path("/runs/x")) == ""
+    refused = decide.too_much({**sizes, "mx": 100_000}, 100, Path("/runs/x"))
+    assert refused.startswith("100.1 MB to send is more than the 100 MB ") and "--resume /runs/x --send-at-most 101 " in refused
+
+
+def test_what_rsync_would_send_is_read_off_its_statistics() -> None:
+    stats = "Number of files: 3\nTotal file size: 9000 bytes\nTotal transferred file size: 1234567 bytes\nLiteral data: 0 bytes\n"
+    assert decide.transferred(stats) == 1_234_567
+
+
 def test_the_log_takes_in_what_a_run_logged_elsewhere_and_not_that_it_was_resumed_there() -> None:
     mine = [f"2026-10-12T02:10:00Z {RUN.name} {event}" for event in ("resumed: workflow retro of /agents", "read-fresh done", "lens-pass done")]
     there = ended("0", mine[0], mine[1], "a warning", mine[2], "")

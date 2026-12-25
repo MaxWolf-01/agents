@@ -4,13 +4,15 @@ test_retro_decisions.py's; the two waits enter at `placed.free_host` and `placed
 The full-path checks go through the command: a scratch home with the project in it, and a worker host that is a second
 home on this machine, reached by a stand-in `ssh` that runs what it is handed there, `rsync`'s own remote side included.
 `hosts` and `host-slots` are stand-ins too. Their oracles are git's record of the agent repo, what the stub `claude`
-recorded of where it ran and what it found there, and the run log."""
+recorded of where it ran and what it found there, the run log, and the bytes `rsync` handed to `ssh`."""
 
 import fcntl
 import itertools
 import json
 import os
+import random
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -30,7 +32,9 @@ while [[ $1 = -* ]]; do case $1 in -l|-o) shift 2 ;; *) shift ;; esac; done
 host=$1; shift
 echo "${host#*@}" >> "$STUB_LOG/reached"
 [ -e "$STUB_LOG/down" ] && { echo "ssh: connect to host $host: No route to host" >&2; exit 255; }
-cd "$WORKER" && HOME=$WORKER exec sh -c "$*"
+cd "$WORKER" && export HOME=$WORKER
+case $* in *"rsync --server"*) sh -c "$*" < <(exec tee -a "$STUB_LOG/sent"); exit ;; esac
+sh -c "$*"  # no exec: what runs on a host outlives the ssh that started it
 """
 HOSTS = r"""#!/usr/bin/env bash
 [ "$1" = targets ] && { echo '[{"target": "agent@box", "account": "personal"}, {"target": "max@laptop", "account": null}]'; exit; }
@@ -316,11 +320,179 @@ def test_a_send_that_fails_leaves_nothing_on_the_host(stub: Path, worker: Path, 
     run = left(mine)
     (run / placed.RECORD).unlink()
     with pytest.raises(SystemExit, match="is outside"):
-        placed.send("agent@box", run, "agents", [Path("/srv/elsewhere")], [], ["skills/retro/retro_run.py"])
+        placed.send("agent@box", run, "agents", [Path("/srv/elsewhere")], [], ["skills/retro/retro_run.py"], 100, print)
     with pytest.raises(subprocess.CalledProcessError):
-        placed.send("agent@box", run, "agents", [mine], [mine.parent / "gone.md"], ["skills/retro/retro_run.py"])
+        placed.send("agent@box", run, "agents", [mine], [mine.parent / "gone.md"], ["skills/retro/retro_run.py"], 100, print)
     assert list((worker / ".cache/retro").iterdir()) == []
     assert placed.still_out(mine.parent / "data/agents") is None
+
+
+@pytest.fixture
+def small_mx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An mx of NOISE / 2 bytes compressed, whose one script ends at once."""
+    (tmp_path / "mx").mkdir()
+    (tmp_path / "mx/true").write_text("#!/bin/sh\n")
+    (tmp_path / "mx/true").chmod(0o755)
+    (tmp_path / "mx/picture").write_text(noise(9))
+    monkeypatch.setattr(placed, "MX", tmp_path / "mx")
+
+
+NOISE = 1_000_000  # hex digits, which compress to half
+
+
+def noise(seed: int) -> str:
+    return random.Random(seed).randbytes(NOISE // 2).hex()
+
+
+def sent(stub: Path, worker: Path, *repos: Path) -> tuple[int, Path]:
+    """Place a run that reads `repos`; the bytes that went over the line, and the copy of the home its stages got."""
+    home = worker.parent / "home"
+    run = home / "data/agents/runs/2026-10-12T020000Z"
+    run.mkdir(parents=True, exist_ok=True)
+    (stub / "slots").write_text("held\n")
+    (stub / "sent").write_text("")
+    placed.send("agent@box", run, "agents", repos, [], ["true"], 100, print)
+    got = worker / "got"
+    shutil.rmtree(got, ignore_errors=True)
+    shutil.copytree(worker / f".cache/retro/{TREE}{home}", got, symlinks=True)
+    placed.bring_back(run)
+    return (stub / "sent").stat().st_size, got
+
+
+def refs(repo: Path) -> str:
+    return git(repo, "for-each-ref", "refs/heads", "refs/tags") + git(repo, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("held", ["nothing", "dispatch copies"])
+def test_a_run_sends_what_its_host_lacks_of_each_repo(
+        stub: Path, worker: Path, mine: Path, small_mx: None, capsys: pytest.CaptureFixture, held: str) -> None:
+    repos = [mine, mine / "agent"]
+    for n, repo in enumerate(repos):
+        commit(repo, {"old": noise(n)}, "old")
+        git(repo, "tag", "-a", "v1", "-m", "one")
+        if held == "dispatch copies":
+            git(repo, "clone", "-q", "--bare", str(repo), str(worker / f"repos/dispatch/.any-name-{n}.git"))
+        commit(repo, {"new": "a line\n"}, "new")
+    first, got = sent(stub, worker, *repos)
+    assert NOISE * 1.4 < first < NOISE * 1.7 if held == "nothing" else NOISE * 0.4 < first < NOISE * 0.6, "mx, and the old commits where they are missing"
+    assert [refs(got / "agents"), refs(got / "agents/agent")] == [refs(repo) for repo in repos]
+
+    for n, repo in enumerate(repos):
+        commit(repo, {"newer": noise(n + 2)[:20_000]}, "newer")
+    second, got = sent(stub, worker, *repos)
+    assert 20_000 < second < NOISE / 20, "the second run's own commits alone, and no mx"
+    assert "to send to agent@box: 0.0 MB (" in capsys.readouterr().out.splitlines()[-1]
+    assert [refs(got / "agents"), refs(got / "agents/agent")] == [refs(repo) for repo in repos]
+    assert (worker / ".cache/retro-kept").stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("since", ["history rewritten", "history rewritten and the old one pruned", "branch deleted", "head detached",
+                                   "clone made shallow", "kept objects cut short", "kept object changed", "kept head lost"])
+def test_the_stages_get_the_repo_as_it_is_here_whatever_the_kept_copy_holds(
+        stub: Path, worker: Path, mine: Path, small_mx: None, since: str) -> None:
+    for n in range(3):
+        commit(mine, {f"file{n}": noise(n)[:200_000]}, f"commit {n}")
+    git(mine, "branch", "side")
+    sent(stub, worker, mine)
+    dropped, kept = git(mine, "rev-parse", "HEAD").strip(), next((worker / ".cache/retro-kept").glob("*agents.git"))
+    if since.startswith("history rewritten"):
+        git(mine, "branch", "-D", "side")
+        git(mine, "reset", "-q", "--hard", "HEAD~1")
+        commit(mine, {"file2": "another\n"}, "rewritten")
+    match since:
+        case "history rewritten and the old one pruned":
+            git(mine, "reflog", "expire", "--expire=now", "--all")
+            git(mine, "gc", "-q", "--prune=now")
+        case "branch deleted":
+            git(mine, "branch", "-D", "side")
+        case "head detached":
+            git(mine, "checkout", "-q", "--detach", "HEAD~1")
+        case "clone made shallow":
+            git(mine, "fetch", "-q", "--depth=1", "--update-shallow", f"file://{mine}", "HEAD")
+        case "kept objects cut short" | "kept object changed":
+            biggest = max(kept.glob("objects/pack/*.pack"), key=lambda pack: pack.stat().st_size)
+            held = bytearray(biggest.read_bytes())
+            held[len(held) // 2] ^= 1
+            biggest.chmod(0o644)
+            biggest.write_bytes(held[:len(held) // 2] if since == "kept objects cut short" else held)
+        case "kept head lost":
+            (kept / "HEAD").unlink()
+    sizes = []
+    for _ in range(2):  # and again from the copy that run kept
+        size, got = sent(stub, worker, mine)
+        sizes.append(size)
+        clone = got / "agents"
+        assert refs(clone) == refs(mine)
+        assert git(clone, "log", "--format=%H", "--all") == git(mine, "log", "--format=%H", "--branches", "--tags", "HEAD")
+        git(clone, "fsck", "--full", "--strict")
+        assert git(clone, "status", "--porcelain") == ""
+        if since.startswith("history rewritten"):
+            with pytest.raises(subprocess.CalledProcessError):
+                git(clone, "cat-file", "-e", dropped)
+    if since != "clone made shallow":
+        assert sizes[1] < 20_000, "the copy is whole again"
+        assert (sizes[0] > 200_000) == since.startswith("kept"), "a commit both hold is not sent again"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_kept_copy_goes_with_the_first_run_after_sixty_days_without_its_repo(stub: Path, worker: Path, mine: Path, small_mx: None) -> None:
+    sent(stub, worker, mine, mine / "agent")
+    kept = worker / ".cache/retro-kept"
+    for copy in (copies := list(kept.glob("*.git"))):
+        os.utime(copy, (copy.stat().st_mtime - 62 * 86400,) * 2)
+    sent(stub, worker, mine)
+    assert len(copies) == 2 and [copy.name[-10:] for copy in kept.glob("*.git")] == ["agents.git"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_with_more_to_send_than_its_bound_sends_nothing_and_a_resume_with_a_higher_one_goes_on(stub: Path, worker: Path, mine: Path) -> None:
+    (stub / "slots").write_text("held\n")
+    refused = ran(mine, "--place", "personal", "--since", SINCE.isoformat(), "--send-at-most", "0")
+    assert refused.returncode == 1 and "more than the 0 MB --send-at-most allows" in last_logged(mine.parent)
+    assert " to send to agent@box: " in (mine.parent / "data/agents/runs.log").read_text()
+    assert (stub / "sent").stat().st_size < 50_000, "the names rsync compared"
+    assert list((worker / ".cache/retro").iterdir()) == []
+    done = ran(mine, "--place", "personal", "--resume", str(run_of(mine)), "--send-at-most", "100")
+    assert done.returncode == 0, done.stderr
+
+
+# As a clone the stopped run's script was in: it ends once that script has been, and writes until then.
+SLOW_CLONE = r"""#!/usr/bin/env bash
+if [ "$1" = clone ]; then echo > "$STUB_LOG/cloning"; tree=$PWD; tail --pid=$PPID -f /dev/null > /dev/null; mkdir -p "$tree/late"; touch "$STUB_LOG/ended"; exit 1; fi
+exec GIT "$@"
+"""
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_run_stopped_while_its_host_rebuilds_the_repos_leaves_nothing_there(stub: Path, worker: Path, mine: Path) -> None:
+    os.mkfifo(stub / "cloning")
+    cloning = os.open(stub / "cloning", os.O_RDWR)
+    starts = command(mine, "--place", "personal", "--since", SINCE.isoformat())
+    (stub / "bin/git").write_text(SLOW_CLONE.replace("GIT", shutil.which("git")))
+    (stub / "bin/git").chmod(0o755)
+    run = subprocess.Popen(starts, stderr=subprocess.DEVNULL)
+    assert select.select([cloning], [], [], 90)[0], "the host never cloned"
+    os.close(cloning)
+    run.send_signal(signal.SIGTERM)
+    assert run.wait(30) == 128 + signal.SIGTERM
+    assert (stub / "ended").exists(), "the tree goes once nothing writes there"
+    assert list((worker / ".cache/retro").iterdir()) == []
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_step_that_fails_on_the_host_is_logged_by_its_name_and_reason(worker: Path, mine: Path) -> None:
+    (worker / ".cache/retro-kept/lock").mkdir(parents=True)
+    assert ran(mine, "--place", "personal", "--since", SINCE.isoformat()).returncode == 1
+    logged = last_logged(mine.parent)
+    assert "could not take what its copies hold on agent@box: " in logged and logged.endswith("Is a directory")
 
 
 @pytest.mark.starts_process
@@ -340,7 +512,7 @@ def test_a_placed_run_probes_a_repos_tests_on_its_host(user_systemd: None, stub:
         (group / f"{name}.patch").write_text(f"--- a/retries\n+++ b/retries\n@@ -1,1 +1,1 @@\n-3\n+{value}\n")
     (stub / "slots").write_text("held\n")
 
-    placed.send("agent@box", run, "agents", [mine], [], ["skills/retro/probe.py", str(run)])
+    placed.send("agent@box", run, "agents", [mine], [], ["skills/retro/probe.py", str(run)], 100, print)
     ended = placed.bring_back(run)
 
     assert ended.status == "0", ended.printed
