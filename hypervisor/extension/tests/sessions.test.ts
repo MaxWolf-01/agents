@@ -186,6 +186,8 @@ test("the kinds of work the tools offer are pick-model's, in its order", () => {
 test("what a delegated task may be for is what model-runs takes, in its order", () => {
 	const refused = spawnSync(path.resolve(import.meta.dirname, "../../../mx/skills/model-runs/model-runs"), ["run", "--kind", "x"], { encoding: "utf8" }).stderr;
 	assert.deepEqual(Object.keys(PURPOSES), refused.match(/--kind takes (.*), not x/)![1].split(/, | or /));
+	const sessions = path.resolve(import.meta.dirname, "../../../mx/adapters/sessions");
+	for (const purpose of Object.keys(PURPOSES)) assert.equal(spawnSync(sessions, ["one-shot", "--model", "opus", "--kind", purpose], { encoding: "utf8" }).status, 0, purpose);
 });
 
 test("spawn opens a window in a repo session that runs, and refuses a window name it already has", async () => {
@@ -282,9 +284,9 @@ test("delegate has a model run answer the task in auto mode, marked as spawned, 
 	process.env.MODEL_RUNS_LOG = path.join(at, "runs.jsonl");
 	answering({ "claude -p": { out: `${JSON.stringify({ type: "result", subtype: "success", session_id: "s", result: "4" })}\n` } });
 	assert.equal(await (await delegation({ home: at, store }, { task: "2 + 2?", purpose: "understand", dir: "~/my.repo", kind: "light" })).run(), "4\n");
-	await (await delegation({ home: at, store }, { task: "2 + 2?", purpose: "understand", kind: "light" })).run();
+	await (await delegation({ home: at, store }, { task: "2 + 2?", purpose: "check", kind: "light" })).run();
 	const logged = readFileSync(process.env.MODEL_RUNS_LOG, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-	assert.deepEqual(logged.map((run) => [run.kind, run.because]), [["understand", "first"], ["understand", "first"]]);
+	assert.deepEqual(logged.map((run) => [run.kind, run.because]), [["understand", "first"], ["check", "first"]]);
 	const [inRepo, inHome] = called().filter((c) => c.program === "claude");
 	assert.deepEqual(inRepo.argv.slice(0, 9), ["-p", "--model", "claude-opus-5-6", "--effort", "low", "--setting-sources", "user,project,local", "--permission-mode", "auto"]);
 	assert.match(inRepo.input!, /^2 \+ 2\?\n\nYour answer goes back to the hypervisor/);
