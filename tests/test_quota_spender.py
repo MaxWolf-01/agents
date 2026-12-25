@@ -7,7 +7,11 @@ The controller as a process, its wake on a pause included, is quota-spender.test
 
 import io
 import json
+import os
+import runpy
+import signal
 import subprocess
+import sys
 import urllib.error
 from email.message import Message
 from pathlib import Path
@@ -141,7 +145,8 @@ LOG = [
     pytest.param(5, "setting", {"rate": 5, "spender": 11, "max": 0}, id="never more than was used"),
 ])
 def test_the_burn_is_split_between_the_drain_and_max(points_per_mtok, rate_from, split):
-    got = qs.attribute(LOG, qs.Settings(points_per_mtok=points_per_mtok))
+    before = {"at": "2026-12-10T05:30:00Z", "type": "tokens", "tokens": TOKENS}  # ended before the first reading, so nobody's
+    got = qs.attribute([before, *LOG], qs.Settings(points_per_mtok=points_per_mtok))
     assert got["rate_from"] == rate_from
     assert {k: got[k] for k in ("used", "mtok", *split)} == pytest.approx({"used": 11, "mtok": 4, **split})
 
@@ -295,6 +300,7 @@ def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
     world = Outside()
     monkeypatch.setattr(qs, "DIR", tmp_path)
     monkeypatch.setattr(qs, "ACCOUNTS", tmp_path / "accounts.toml")
+    monkeypatch.setenv("HOME", str(tmp_path))  # where the settings' `runs_log` is by default
     monkeypatch.setattr(qs.subprocess, "run", world.run)
     monkeypatch.setattr(qs.urllib.request, "urlopen", world.urlopen)
     monkeypatch.delenv("QUOTA_SPENDER_TELL", raising=False)
@@ -354,6 +360,13 @@ def test_a_pause_undone_before_the_hypervisor_heard_of_it_leaves_nothing_to_tell
     outside.asleep = None
     entry = alpha.step(TEN_OUT + 120, None, S, TELL)
     assert (entry["pending"], entry["error"], len(outside.told)) == (None, None, 1)
+
+
+def test_an_account_whose_week_was_never_read_wakes_at_its_next_poll(outside):
+    outside.weeks["alpha"] = 529
+    alpha = qs.Account("alpha")
+    alpha.step(TEN_OUT, None, S, TELL)
+    assert alpha.wake_at(TEN_OUT, S) == alpha.next_poll == TEN_OUT + HOUR
 
 
 def test_a_poll_that_reads_no_week_keeps_the_last_reading_and_says_so(outside):
@@ -448,6 +461,101 @@ def test_the_controller_wakes_for_whichever_account_is_due_first(outside, contro
     outside.weeks["beta"] = week("0.95", AT + 48 * HOUR)  # outside its window, so polled hourly
     controller.step()
     assert controller.wake_at(TEN_OUT) == TEN_OUT + 5 * 60
+
+
+def test_a_pause_ends_the_controllers_wait(controller, in_process):
+    controller.step()
+    controller.selector.select()  # its own write of the state
+    controller.notify.drain()
+    in_process(qs.main, "pause", "spawn")
+    assert controller.selector.select(0), "the pause woke it"
+    controller.wait()
+    assert controller.selector.select(0) == [], "and wakes it once"
+
+
+def test_a_state_that_stands_is_not_written_again(controller):
+    controller.step()
+    controller.step()  # the first has told alpha's drain, which the state then says
+    controller.notify.drain()
+    controller.step()
+    assert controller.selector.select(0) == [], "so nobody who watches it wakes"
+
+
+def test_the_help_says_what_each_command_does(in_process):
+    said = " ".join(in_process(qs.main, "--help").stdout.split())
+    assert "Undo a pause: each drain opens again by its line" in said
+
+
+def test_a_controller_told_to_stop_says_every_drain_is_off(outside, tmp_path, monkeypatch, in_process):
+    """The signal comes while it tells the hypervisor, before its wait, which it then has to end."""
+    monkeypatch.setattr(qs.time, "time", lambda: TEN_OUT)
+    (tmp_path / "accounts.toml").write_text('accounts = ["alpha"]')
+    (tmp_path / "settings.toml").write_text("")
+    run, handlers = outside.run, {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+
+    def stopping(argv, **given):
+        if argv == TELL:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return run(argv, **given)
+
+    monkeypatch.setattr(qs.subprocess, "run", stopping)
+    try:
+        in_process(qs.main, "run", "--settings", str(tmp_path / "settings.toml"))
+    finally:
+        signal.set_wakeup_fd(-1)
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+    assert len(outside.told) == 1
+    assert modes() == ("off", [("alpha", "off")])
+
+
+def test_watch_prints_each_change_of_the_state_once(outside, tmp_path, monkeypatch, in_process):
+    """What changes between its read and its wait is read next, and a pause written again as it was is no change."""
+    pause = tmp_path / "pause"
+
+    def killed():
+        raise SystemExit
+
+    then = iter([lambda: pause.write_text("spawn\n"), lambda: pause.write_text("spawn\n"), lambda: pause.unlink(),
+                 lambda: pause.write_text("run\n"), killed])
+    read = qs.read_state
+
+    def read_then():
+        state = read()
+        next(then)()
+        return state
+
+    monkeypatch.setattr(qs, "read_state", read_then)
+    printed = in_process(qs.main, "watch").stdout.splitlines()
+    assert [json.loads(line)["pause"] for line in printed] == [None, "spawn", None]
+
+
+def test_a_wait_on_names_sleeps_through_any_other(tmp_path, monkeypatch):
+    notify, drain, seen = qs.Inotify(tmp_path), qs.Inotify.drain, []
+
+    def drained(self):
+        seen.append(drain(self))
+        (tmp_path / "pause").touch()
+        return seen[-1]
+
+    monkeypatch.setattr(qs.Inotify, "drain", drained)
+    (tmp_path / "log.jsonl").touch()
+    notify.wait({"pause"})
+    qs.os.close(notify.fd)
+    assert seen == [{"log.jsonl"}, {"pause"}]
+
+
+def test_a_directory_that_cannot_be_watched_is_refused(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        qs.Inotify(tmp_path / "gone")
+    assert f"cannot watch {tmp_path / 'gone'}: No such file or directory" in capsys.readouterr().err
+
+
+def test_the_command_alone_says_the_status(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("QUOTA_SPENDER_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["quota-spender"])
+    runpy.run_path(qs.__file__, run_name="__main__")
+    assert capsys.readouterr().out == "off: not running\n"
 
 
 def test_status_is_the_state_in_words_or_json(controller, in_process):
