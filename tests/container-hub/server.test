@@ -1545,12 +1545,14 @@ while data := os.read(0, 4096):
     tab = fetched("/")[2].decode()
     check("the hub tab loads trellis from the address of the version the hub pins", [trellis_path + "/style.css", trellis_path + "/index.js"],
           re.findall(r'"(/static/trellis/[^"]+)"', tab))
-    status_code, got, body = fetched(trellis_path + "/index.js", GZIP)
-    if status_code == 502 and b"curl" in body:
-        skipped("a trellis file kept for good", "trellis could not be fetched from its CDN")
-    else:
-        check("...where each file is the browser's to keep for good, a new version being a new address", (200, "public, max-age=31536000, immutable", "gzip"),
-              (status_code, got["Cache-Control"], got["Content-Encoding"]))
+    for name in ("style.css", "index.js"):
+        status_code, got, body = fetched(f"{trellis_path}/{name}", GZIP)
+        refused = gzip.decompress(body) if status_code == 502 else b""
+        if b"curl: (" in refused and b"curl: (22)" not in refused:  # 22: the CDN answered, and has no such file
+            skipped(f"trellis's {name} kept for good", "its CDN could not be reached")
+        else:
+            check(f"...where {name} is the browser's to keep for good, a new version being a new address",
+                  (200, "public, max-age=31536000, immutable", "gzip"), (status_code, got["Cache-Control"], got["Content-Encoding"]))
     check("...and no other version is served", 404, fetched("/static/trellis/0.0.1/index.js")[0])
 
     # --- the state-write protocol a diffview page saves its comments by: a page writes its state whole, so a second
