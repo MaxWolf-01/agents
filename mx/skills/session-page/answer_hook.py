@@ -30,7 +30,8 @@ def main() -> None:
         return  # before the imports below, which cost a third of a second on every prompt
     import session_log
     from live_hook import locked
-    from session_page import PAGE, RecordError, left_alone, pages_directory, read_session, said, write_page
+    from session_dir import left_alone, pages_directory
+    from session_page import PAGE, RecordError, read_session, said, write_page
 
     directory = pages_directory(home(), event.session)
     prompt = user_entry(datetime.now(UTC).isoformat(), event.prompt)

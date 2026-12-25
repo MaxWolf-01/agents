@@ -50,9 +50,10 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import session_log  # noqa: E402
 from base_harness import on_the_hub, read  # noqa: E402
 from live_hook import locked, no_turn  # noqa: E402
+from session_dir import left_alone, session_directory  # noqa: E402
 from session_page import (  # noqa: E402
-    EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline, left_alone,
-    make_session_directory, note_account, numbered, open_questions, open_todos, read_session, read_stamped, session_directory,
+    EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, inline,
+    make_session_directory, note_account, numbered, open_questions, open_todos, read_session, read_stamped,
     strip_tags, write_page, written_this_turn,
 )
 
