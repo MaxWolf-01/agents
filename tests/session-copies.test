@@ -210,19 +210,33 @@ def run_cases(work: Path) -> None:
     pull("agent@slow")
     check("a pull cut off inside a transcript is a skip", "skip", last_run()["outcome"])
     check("and leaves the copy as it was, no half-sent transcript in it", before, (tree(slow), arrived.read_text()))
-    pulls = 1
-    while last_run()["outcome"] == "skip" and pulls < 6:
-        pull("agent@slow")
-        pulls += 1
+
+    def pull_until_through() -> str:
+        """The outcome of the first pull that no drop cut off, or of the sixth."""
+        for _ in range(6):
+            pull("agent@slow")
+            if last_run()["outcome"] != "skip":
+                break
+        return last_run()["outcome"]
+
     check("the pulls after it go on from what arrived, until the transcript is whole", ("ok", True),
-          (last_run()["outcome"], arrived.read_text() == big.read_text()))
-    write(big.with_name("iiii.jsonl"), random.Random(1).randbytes(200_000).hex())
+          (pull_until_through(), arrived.read_text() == big.read_text()))
+    namesake = write(homes / "slow/agent/.claude-b/projects/p/hhhh.jsonl", random.Random(1).randbytes(200_000).hex())
+    arrived = slow / ".claude-b/projects/p/hhhh.jsonl"
+    check("and so they do for a transcript with the name of one in another account", ("ok", True),
+          (pull_until_through(), arrived.exists() and arrived.read_text() == namesake.read_text()))
+    cut = write(big.with_name("iiii.jsonl"), random.Random(2).randbytes(200_000).hex())
     pull("agent@slow")
-    big.with_name("iiii.jsonl").unlink()
+    check("what arrived of a cut transcript waits beside the copy", {".claude/projects/p/iiii.jsonl"},
+          tree(root / "slow/agent.partial"))
+    cut.unlink()
     drops.unlink()
     pull("agent@slow")
-    check("the start of a transcript its source has deleted goes at the next pull that finishes",
-          {"agent", "agent.pulled.json"}, {p.name for p in (root / "slow").iterdir()})
+    check("and goes at the next pull that finishes, where the source has deleted the transcript",
+          ("ok", {"agent", "agent.pulled.json"}), (last_run()["outcome"], {p.name for p in (root / "slow").iterdir()}))
+    write(big.with_name("jjjj.jsonl"), "{}\n").chmod(0)
+    done = pull("agent@slow")
+    check("a transcript the source cannot read is a failure", (1, "fail"), (done.returncode, last_run()["outcome"]))
 
     # --- the worker hosts, by the machines list
 
