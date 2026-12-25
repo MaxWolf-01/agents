@@ -48,10 +48,10 @@ review <slug> [--merge [--verify <cmd>]]
                 ruling; a merged one is found by its --no-ff merge commit.
                 --merge first lands unmerged branches through `mq`: here
                 (<cmd> checks), on a listed repo's local base without `gh:`
-                PR (repos.toml's `check`). Exit 1: a conflict or red check
-                (repos merged named), a ticket not in review, no such base,
-                a page in the way (named), an unread PR or one missing a
-                commit, a tracker refusal, an unretired run.
+                PR (repos.toml's `check`, `setup`). Exit 1: a conflict or red
+                check (repos merged named), a ticket not in review, no such
+                base, a page in the way (named), an unread PR or one missing a
+                commit, a tracker refusal, unretired run.
 accept <slug> [--verify <cmd>]
                 a childless ticket merges as with `review --merge` and must
                 land `done`; a parent and its children in `review` get `done`,

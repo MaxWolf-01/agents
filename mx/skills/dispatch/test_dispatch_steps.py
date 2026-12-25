@@ -756,6 +756,14 @@ def test_an_accept_merges_each_repo_with_its_own_check_then_lands_and_retires_th
     assert BRANCH not in world.repos["code"].tips and BRANCH not in backend.tips
 
 
+def test_an_accept_sets_a_listed_repo_up_with_the_setup_the_list_names_for_it() -> None:
+    world = World([a_ticket(SLUG, repos=["dotfiles"])])
+    world.lists("dotfiles", a_repo(), setup="just install")
+    accepting(world, "dotfiles")
+    assert world.play("accept", SLUG) == 0
+    assert merges(world) == [f"/mx/skills/mq/mq.py merge ticket/{SLUG} --into main --setup just install"]
+
+
 def test_a_childs_review_with_merge_lands_a_listed_repo_on_its_parents_branch_there() -> None:
     world = World([a_ticket("lamp-ui"), a_ticket(SLUG, "review", "lamp-ui")])
     backend = listing_backend(world)

@@ -112,9 +112,9 @@ class World:
     followed: steps.Follow | None = None
     aside: int = 0  # how deep in steps whose output goes to stderr
 
-    def lists(self, name: str, repo: InMemory, top: str = "", trunk: str = "main", check: str = "") -> InMemory:
+    def lists(self, name: str, repo: InMemory, top: str = "", trunk: str = "main", check: str = "", setup: str = "") -> InMemory:
         self.repos[name], self.tops[name] = repo, Path(top or f"/w/{name}")
-        self.listed += f"{name}\t{self.tops[name]}\t{trunk}\t{check}\n"
+        self.listed += f"{name}\t{self.tops[name]}\t{trunk}\t{check}\t{setup}\n"
         return repo
 
     def recorded(self, *runs: tuple[str, str, str]) -> None:
