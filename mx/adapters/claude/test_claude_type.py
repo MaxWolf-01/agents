@@ -195,6 +195,21 @@ def test_only_a_session_known_to_have_closed_is_waited_for(pane: Pane, tmp_path:
     assert waited(), "its pane closed, and its process was on its way out"
 
 
+@pytest.mark.parametrize("env, waited", [({}, True), ({"CLAUDE_CODE_SESSION_ATTENDED": "1"}, True),
+                                         ({"CLAUDE_CODE_SESSION_ATTENDED": "0"}, False), ({"MX_SPAWNED": "1"}, False)],
+                         ids=["no word", "attended", "claude -p", "spawned by mx"])
+def test_a_closed_session_that_ran_unattended_is_not_waited_for(own_home: Path, monkeypatch: pytest.MonkeyPatch, env: dict, waited: bool) -> None:
+    for name, value in ({"CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_PID": str(CLOSED["pid"])} | env).items():
+        monkeypatch.setenv(name, value)
+    code, why = base_harness.deliver("Job build ended.", base_harness.address(), 0)
+    assert (code, "come back" in why) == (NO_WAY, waited)
+
+
+def test_an_unattended_session_still_open_takes_a_message(pane: Pane) -> None:
+    to = {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": SESSION, "pane": "%7"}
+    assert claude_send.deliver("Job build ended.", to, 0, pane, returns=False) == (SENT, "%7")
+
+
 def test_a_session_resumed_without_a_terminal_is_waited_for_still(pane: Pane, tmp_path: Path) -> None:
     register(tmp_path, entrypoint="sdk-cli")
     assert send(pane, **CLOSED) == (NO_WAY, "the session in tmux pane %7 runs without a terminal to type into; waited 0s for it to come back")

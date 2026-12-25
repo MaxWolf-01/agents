@@ -55,17 +55,17 @@ def address() -> dict:
     return {"pid": pid, "started": began(pid), "session": session_id(), "pane": os.environ.get("TMUX_PANE", "")}
 
 
-def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux) -> tuple[int, str]:
+def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, returns: bool = True) -> tuple[int, str]:
     """Type the message into the session's pane, as its user would: the one it is resumed in, where it was closed."""
     terminal = Terminal(tmux)
-    return typed(terminal.quoted(text), lambda: place(terminal, address), terminal, deadline)
+    return typed(terminal.quoted(text), lambda: place(terminal, address, returns), terminal, deadline)
 
 
-def place(terminal: Terminal, address: dict) -> Place:
+def place(terminal: Terminal, address: dict, returns: bool) -> Place:
     """An entry has no status while Claude Code starts, when it loses the Enter of a prompt pasted into it."""
     pane, entry, why = terminal.find(**address)
     pid, known = address["pid"], bool(address["pid"] and address["session"])
-    closed = known and (not runs(pid, address["started"]) or not pane and ends(pid))
+    closed = returns and known and (not runs(pid, address["started"]) or not pane and ends(pid))
     if pane and str(entry.get("entrypoint", "")).startswith("sdk"):
         pane, why = "", f"the session in tmux pane {pane} runs without a terminal to type into"
     return Place(pane, why, closed, takes=not entry or entry.get("status") not in (None, "waiting"))

@@ -1,6 +1,7 @@
 """Give a session a message from outside it."""
 
 import json
+import os
 
 from base_harness import holding, implementing
 from operation_hook import current
@@ -26,13 +27,18 @@ def address() -> str:
     """Where a message reaches the session this process runs in, from now until the session ends: one line, for
     `deliver`. Empty outside a session."""
     adapter = current()
-    return json.dumps({"base": adapter.name, **adapter.address()}) if adapter.present() else ""
+    if not adapter.present():
+        return ""
+    unattended = bool(os.environ.get("MX_SPAWNED")) or adapter.print_mode()
+    return json.dumps({"base": adapter.name, "unattended": unattended, **adapter.address()})
 
 
 def deliver(text: str, address: str, deadline: float) -> tuple[int, str]:
     """Give the session at `address` a message once nothing of the user's is in its way, for `deadline` seconds at
-    most: SENT and where to, or another of the codes above and why. In the environment `address` was asked in: the way
-    to a session can be known to its own commands alone."""
+    most: SENT and where to, or another of the codes above and why. One that has closed is waited for as long, unless
+    it ran unattended: that one ends with its turn, and nobody is there to resume it. In the environment `address` was
+    asked in: the way to a session can be known to its own commands alone."""
     to = json.loads(address)
-    base = to.pop("base")
-    return next(adapter for adapter in implementing("send") if adapter.name == base).deliver(text, to, deadline)
+    base, unattended = to.pop("base"), to.pop("unattended", False)  # a job outlives an update of mx, and its address may lack it
+    adapter = next(adapter for adapter in implementing("send") if adapter.name == base)
+    return adapter.deliver(text, to, deadline, returns=not unattended)

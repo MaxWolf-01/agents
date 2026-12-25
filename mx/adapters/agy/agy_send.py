@@ -34,7 +34,7 @@ def address() -> dict:
             "alone": bool(pid) and open_in(pid) == [session]}
 
 
-def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux) -> tuple[int, str]:
+def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, returns: bool = True) -> tuple[int, str]:
     pid, why = address["pid"], ""
     if pid and began(pid) == address["started"]:
         to, why = reached(address, open_in(pid))
@@ -43,7 +43,7 @@ def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux) ->
     if not pid or why and not ends(pid):
         return NO_WAY, why or f"no agy process was found that runs session {address['session']}"
     terminal = Terminal(tmux)
-    return typed(terminal.quoted(text), lambda: place(address, tmux), terminal, deadline)
+    return typed(terminal.quoted(text), lambda: place(address, tmux, returns), terminal, deadline)
 
 
 def refused(text: str, to: str, deadline: float) -> str:
@@ -56,13 +56,13 @@ def refused(text: str, to: str, deadline: float) -> str:
     return f"agentapi: {' '.join((run.stderr or run.stdout).split())}" if run.returncode else ""
 
 
-def place(address: dict, tmux: Tmux) -> Place:
+def place(address: dict, tmux: Tmux, returns: bool = True) -> Place:
     """Where the session of `address`, whose process has ended, is now."""
     pid, session = address["pid"], address["session"]
     for live in registered(home()):
         if live.id == session and live.interactive and runs(live) and (pane := placed(live).pane) and holds(pane, live.pid, tmux):
             return Place(pane, takes=live.state != "waiting")
-    return Place("", f"agy process {pid} has ended, and no tmux pane holds session {session}", closed=True)
+    return Place("", f"agy process {pid} has ended, and no tmux pane holds session {session}", closed=returns)
 
 
 def reached(address: dict, held: list[str]) -> tuple[str, str]:

@@ -74,7 +74,7 @@ def agy(own_home: Path) -> Iterator[Agy]:
 def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: Agy) -> None:
     session, address = agy.runs(f"{MESSAGE} address")
     assert session == FIRST
-    assert json.loads(address) == {"base": "agy", "pid": agy.process.pid, "started": base_harness.began(agy.process.pid), "session": FIRST, "alone": True}
+    assert json.loads(address) == {"base": "agy", "unattended": False, "pid": agy.process.pid, "started": base_harness.began(agy.process.pid), "session": FIRST, "alone": True}
     agy.opens(SECOND, 8)
     assert json.loads(agy.runs(f"{MESSAGE} address")[1])["alone"] is False
     assert agy.send(address) == (0, FIRST)
@@ -153,6 +153,10 @@ def test_a_closed_session_is_the_running_one_with_its_id(running: Callable[..., 
 def test_a_message_to_a_closed_session_is_typed_not_sent_to_the_process(own_home: Path, address: dict) -> None:
     assert agy_send.deliver("Job build ended.", address, 0, pane_of(1)) == (
         NO_WAY, GONE.replace(str(CLOSED["pid"]), str(address["pid"])) + "; waited 0s for it to come back")
+
+
+def test_a_closed_session_that_ran_unattended_is_not_waited_for(own_home: Path) -> None:
+    assert agy_send.deliver("Job build ended.", CLOSED, 0, pane_of(1), returns=False) == (NO_WAY, GONE)
 
 
 @pytest.fixture
