@@ -906,10 +906,9 @@ def check_secrets(session: "Session", turn: "Turn") -> None:
     which the Stop hook keeps from the container hub."""
     text = turn.path.read_text()
     front = FRONTMATTER.match(text)  # the user's own words, which the page links nothing in
-    listed = [link.path for item in (turn, *turn.questions, *turn.todos) for link in getattr(item, "links", ())]
-    blind = [q.blind for q in turn.questions if isinstance(q, Question) and q.blind]
+    bare = [*(link.path for link in turn.links), *(q.blind for q in turn.questions if isinstance(q, Question) and q.blind)]
     with rendering(session):
-        linked = linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in [*listed, *blind]))
+        linked = linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in bare))
     for file in filter(holds_secret, linked):
         n = next((n for n, line in enumerate(text.split("\n"), start=1) if file.name in line), None)
         raise RecordError(turn.path, n, f"{file} holds a secret by its place, so the container hub is not given it and a link to it "
