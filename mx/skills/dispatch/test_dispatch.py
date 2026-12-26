@@ -3492,6 +3492,19 @@ def test_a_wait_on_a_slot_is_said_and_ends_that_long_after_it_began(capsys: pyte
     assert waits == [(1060, "slot", "dispatch: no slot free\n")]
 
 
+@pytest.mark.parametrize(("refuses", "answered"), [(None, True), ("could not make repos/dispatch/toy.git on ada@lamp: disk full", False)])
+def test_a_bare_repo_a_host_does_not_make_is_answered_as_missing_with_the_reason_said(
+        shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, refuses: str | None, answered: bool) -> None:
+    def ran(step: str, *_: object) -> str:
+        if refuses:
+            raise SystemExit(refuses)
+        return ""
+
+    monkeypatch.setattr(dispatch.on_host, "ran", ran)
+    assert dispatch.act(dispatch_steps.BareRepo("ada@lamp", tmp_path, "repos/dispatch/toy.git"), shell) is answered
+    assert ("disk full" in capsys.readouterr().err) is not answered
+
+
 def test_a_stamp_is_of_what_dispatch_stages_and_a_setup_line_is_no_part_of_it(shell: dispatch.Shell) -> None:
     """Every scratch dir whose stamp matches keeps the setup it was given."""
     stamp, files = dispatch.act(dispatch_steps.Staged(""), shell)
