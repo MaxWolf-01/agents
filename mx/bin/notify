@@ -32,7 +32,7 @@
 # and withdraws the key once max has answered.
 #
 # Exit codes: 0 done, 64 usage, 69 no notification service to show it on
-# (no notify-send, gdbus, setsid or waitpid on PATH, or no session bus
+# (no notify-send, gdbus, setsid, waitpid or flock on PATH, or no session bus
 # answering).
 set -uo pipefail
 
@@ -62,10 +62,15 @@ cmd_raise() {
         esac
     done
     [ $# -ge 1 ] && [ $# -le 2 ] || die "raise needs a summary and at most a body"
-    for tool in notify-send gdbus setsid waitpid; do
+    for tool in notify-send gdbus setsid waitpid flock; do
         command -v "$tool" >/dev/null || die "no $tool on PATH" 69
     done
     mkdir -p "$dir" || die "cannot create $dir" 69
+    # One raise at a time: of two of a key at once neither finds the other's record, and the one whose record is written
+    # over stays on screen with nothing left to withdraw it by.
+    local turn
+    exec {turn}<"$dir"
+    flock -w 30 "$turn" || die "another raise has not ended within 30 s" 69
     cmd_withdraw "$key"
     # The holder keeps the notification while it is up. It runs in a session of
     # its own, so a Ctrl-C meant for the caller's command does not take it down,
@@ -75,7 +80,7 @@ cmd_raise() {
     local answer
     # The deadline is for a holder that never answers, as on a session bus that
     # accepts the call and hangs.
-    read -r -t 10 answer < <(setsid -f "$self" __hold "$key" "$caller" "$tmux" "$@" </dev/null 2>/dev/null)
+    read -r -t 10 answer < <(setsid -f "$self" __hold "$key" "$caller" "$tmux" "$@" </dev/null 2>/dev/null {turn}>&-)
     [ $? -le 128 ] || die "the notification service did not answer within 10 s" 69
     [ "$answer" = up ] || die "the notification service did not show it${answer:+: $answer}" 69
 }
