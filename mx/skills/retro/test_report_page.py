@@ -193,6 +193,13 @@ def test_the_page_declares_every_house_token_its_stylesheet_paints_with(report: 
     assert used - declared == set()
 
 
+def test_a_report_may_quote_the_templates_own_names(report: Report) -> None:
+    report.text = SECOND.replace("### F1 The suite is slow", "### F1 `__FULL__` and `__DATA__` are filled in twice")
+    page, data = rendered(report)
+    assert data["entries"]["f1"]["title"] == "__FULL__ and __DATA__ are filled in twice"
+    assert page.count('id="data"') == 1 and page.count('"entries":') == 1 and page.count('id="full-f1"') == 1
+
+
 def test_what_changed_is_derived_entry_by_entry_against_the_previous_committed_version(report: Report) -> None:
     page, data = rendered(report)
     assert changes(page) == {"new": ["F3"], "moved": ["F1"], "reworked": ["A1"], "dropped": ["F2"], "unchanged": ["A2"]}

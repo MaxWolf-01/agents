@@ -894,18 +894,20 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
                  "weeks": [day_of(w) for w in (charts or {}).get("weeks", [])],
                  "small": {c["key"]: {"title": SMALL[c["key"]][0], "bars": c["bars"]} for c in (charts or {}).get("small", [])},
                  "saved": saved, "answered": sorted(answered_in([t for v in committed for t in (v.text, v.message)] + [text]))}
-    return (
-        TEMPLATE.replace("__TITLE__", html.escape(f"{title}, {run_date(run_line)}"))
-        .replace("__HEADER__", header)
-        .replace("__PROMPTING__", prompting_block(charts, entries))
-        .replace("__AREAS__", area_pills)
-        .replace("__STATES__", state_pills)
-        .replace("__GROUPED__", grouped)
-        .replace("__FLAT__", flat)
-        .replace("__FULL__", full_report(title, run_line, intro, sections, entries, ids))
-        .replace("__ABOUT__", ABOUT + f"<details><summary>Rulings read before this run</summary>{linkify(md.render(intro), ids)}</details>")
-        .replace("__DATA__", json.dumps(page_data).replace("</", "<\\/").replace("<!--", "\\u003c!--"))
-    )
+    parts = {
+        "TITLE": html.escape(f"{title}, {run_date(run_line)}"),
+        "HEADER": header,
+        "PROMPTING": prompting_block(charts, entries),
+        "AREAS": area_pills,
+        "STATES": state_pills,
+        "GROUPED": grouped,
+        "FLAT": flat,
+        "FULL": full_report(title, run_line, intro, sections, entries, ids),
+        "ABOUT": ABOUT + f"<details><summary>Rulings read before this run</summary>{linkify(md.render(intro), ids)}</details>",
+        "DATA": json.dumps(page_data).replace("</", "<\\/").replace("<!--", "\\u003c!--"),
+    }
+    # in one pass: a report may quote one of these names, as one on this page does
+    return re.sub(f"__({'|'.join(parts)})__", lambda m: parts[m[1]], TEMPLATE)
 
 
 ABOUT = "<p>What a retro found in the work of the agents, the entry that weighs most first. An entry opens beside the list, and the next run reads what you comment on it there.</p>"
