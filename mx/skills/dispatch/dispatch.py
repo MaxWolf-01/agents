@@ -4,9 +4,9 @@
 # dependencies = ["tyro", "pyyaml"]
 # ///
 """The orchestrator's side of dispatch and its one door to the worker hosts. Run
-it on the branch ticket branches cut from and merge back into: a parent
+it on the branch ticket branches cut from and merge into: a parent
 ticket's, or the trunk. A ticket's branch is ticket/<slug> in the code repo,
-in the agent repo at `agent/`, and in each listed repo its `repos:` names
+the agent repo at `agent/`, and each listed repo its `repos:` names
 (`tracker repos --help`).
 
 claim <slug>    writes `claimed`, committed in the agent repo. Exit 1: already
@@ -21,11 +21,11 @@ ctl [--host <host>] [--account <name>] [--needs <capability>]...
                 With no --host, a spawn goes where `hosts place`
                 puts it, on --account (DISPATCH_ACCOUNT, else personal)
                 with each --needs. Spawn and resume wait for a free slot.
-                Later commands find the host from the ticket's run.
+                Later commands go to the run's host.
                 `probe` with no --host first retires the run of each
                 ticket done or out of the tracker whose work merged, then
                 asks every host this branch has a run on.
-                --setup-cmd replaces the line each new worktree there runs
+                --setup-cmd replaces the line each new worktree runs
                 first (default `make install`, under `nix develop -c` with a
                 flake.nix). `resume` fetches the round and imports its report
                 first (`tracker import`), then claims a ticket in `review`
@@ -33,7 +33,7 @@ ctl [--host <host>] [--account <name>] [--needs <capability>]...
                 user, has no message, or the host could not be staged (named).
 wait <slug> [--stall SECS] [--deadline SECS]
                 prints the run's probe line once it ends. Exit 0 exited; 1
-                gone, or the host unreachable for two minutes; 2 worklog
+                gone, or the host unreachable two minutes; 2 worklog
                 silent for --stall; 5 --deadline passed. The worker runs on.
 fetch <slug>    brings every ticket/<slug> branch of the run here. Exit 1,
                 none moved: one is missing or drops a local commit.
@@ -44,8 +44,8 @@ review <slug> [--merge [--verify <cmd>]]
                 lands the round (`tracker land --help` says what it gives the
                 ticket), a squashed or rebased PR read from GitHub first, then
                 renders agent/diffviews/<slug>.html; a `done` retires the run.
-                An unmerged branch leaves the ticket in `review`, waiting for a
-                ruling; a merged one is found by its --no-ff merge commit.
+                An unmerged branch leaves the ticket in `review`; a merged one
+                is found by its --no-ff merge commit.
                 --merge first lands unmerged branches through `mq`: here
                 (<cmd> checks), on a listed repo's local base without `gh:`
                 PR (repos.toml's `check`, `setup`). Exit 1: a conflict or red
@@ -57,13 +57,14 @@ accept <slug> [--verify <cmd>]
                 land `done`; a parent and its children in `review` get `done`,
                 one commit, squashed or rebased PRs read as `review` does.
                 Exit 1: as for review, or an unmerged parent.
-ps [--color] [--follow]
-                every worker on every host, as a table; --follow redraws it
-                as the hosts change, until Ctrl-C. Exit 1: a host or a
-                scratch dir unread.
+ps [--color] [--follow | --session <id>...]
+                a table of every worker on every host; --follow redraws it
+                until Ctrl-C. Exit 1: a host or a scratch dir unread.
+                --session lists the runs those sessions started, resumed or
+                waited on from here.
 attach <worker> a worker's tmux pane; Ctrl-C in it stops the run, resumably.
 peek <worker> [lines]
-                the last lines of a worker's pane, 100 by default.
+                a worker's pane, its last 100 lines by default.
 <worker> is a slug or a session name; one held twice lists the forms to type.
 
 Env: DISPATCH_PERMISSION_MODE and DISPATCH_EFFORT reach the worker;
@@ -91,19 +92,21 @@ import time
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 # Where the scripts it stages are: beside this file as it was named, a link to it included.
 SKILL = Path(os.path.abspath(__file__)).parent
-sys.path.insert(0, str(SKILL.parent / "tracker"))
+ADAPTERS = SKILL.parents[1] / "adapters"
+sys.path[:0] = [str(SKILL.parent / "tracker"), str(ADAPTERS)]
 
+import base_harness  # noqa: E402
 import dispatch_steps as steps  # noqa: E402  what each command does, for this file to perform
 import landing  # noqa: E402
 import tracker  # noqa: E402  the only reader and writer of ticket files; it runs here, never on a host
 from dispatch_table import backoff, fit, fleet_change, following, size, table, unanswered  # noqa: E402
 
-ADAPTERS = SKILL.parents[1] / "adapters"
 # A read may carry a worklog's last line, which holds whatever bytes the worker wrote.
 AS_TEXT = {"text": True, "errors": "replace"}
 
@@ -116,7 +119,7 @@ def main(argv: Sequence[str]) -> int:
     clock = FileClock(os.environ["DISPATCH_CLOCK"]) if os.environ.get("DISPATCH_CLOCK") else CLOCK
     runner = os.environ.get("DISPATCH_RUNNER")
     caller = steps.Caller(f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}", Path.home(), dict(os.environ), SKILL,
-                          os.getpid(), os.path.realpath(runner) if runner else "")
+                          base_harness.session_id(), os.getpid(), os.path.realpath(runner) if runner else "")
     with contextlib.ExitStack() as leaving:
         try:
             return perform(steps.dispatched(argv[0], list(argv[1:]), caller), Shell(clock, leaving))
@@ -316,6 +319,11 @@ def _(step: steps.Wait, shell: Shell) -> None:
     deadline = shell.clock.now() + step.seconds
     landing.say(step.line)
     shell.clock.wait_until(deadline, what=step.what)
+
+
+@act.register
+def _(step: steps.Now, shell: Shell) -> str:
+    return datetime.fromtimestamp(shell.clock.now(), UTC).isoformat(timespec="seconds")
 
 
 @act.register

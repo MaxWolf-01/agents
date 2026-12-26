@@ -91,6 +91,7 @@ def line_of(known: dict, status: int, ended: str, events: list[dict], result: di
     line = {
         **{field: known[field] for field in ("id", "at", "site", "repo", "ticket", "axis")},
         "attempt": int(known["attempt"]) if known["attempt"] else None,
+        **{field: known[field] or None for field in ("kind", "because")},
         **{field: known[field] for field in ("range", "host", "model", "effort", "mx", "about")},
         "tried": dict([known["tried"].split("=", 1)]) if known["tried"] else None,
         "session": result.get("session_id") or init.get("session_id"),

@@ -158,6 +158,7 @@ def why_none() -> str:
 def test_the_page_lists_the_earlier_sessions_on_its_subject_the_most_relevant_first(held, models, opened) -> None:
     directory = held(PUMP, "/model", "the pump rattles", "and at night?", title="Quiet pump", ago=timedelta(days=3),
                      records=(record("The pump rattles"), record("A worn bearing makes the noise", "\nIt was not replaced.\n")))
+    (directory / "turns" / session_page.CARRIED).write_text(record("Carried over from the context before"))
     held(HOOVER, "the pump and the hoover", ai_title="Hoover", ago=timedelta(days=15))
     held(LAMP, "dim the lamp", title="Lamp")
     prompts = models(quiet=80, hoover=95)
@@ -171,6 +172,7 @@ def test_the_page_lists_the_earlier_sessions_on_its_subject_the_most_relevant_fi
     writer = prompts[-1][1]
     for part in (MESSAGE, "It could be the bearing.", "typed since: and at night?", "It was not replaced."):
         assert part in writer
+    assert "Carried over" not in "".join(prompt for _, prompt in prompts), "what a session took over is no turn of its own"
     assert hoover.count("line 1") + pump.count("line 1") == 1 and '<a href="a.md"' not in page, "the entry is one link"
     assert [model for model, _ in prompts] == ["claude-haiku-5-5", "claude-sonnet-5-6"]
     [look] = looks()
@@ -267,7 +269,7 @@ def test_an_id_that_is_no_sessions_names_none(held, models, opened) -> None:
                                  "1: ---\n2: session: {}\n3: purpose: fork\n"],
                          ids=["picked up", "printed", "read in Claude Code", "read in Antigravity"])
 def test_the_session_whose_handoff_this_one_came_from_is_not_listed(how: str, held, models, opened, registry: Path) -> None:
-    """`pickup.py` links a continuation's page to its writer's; a fork's handoff links nothing, and is known by what the agent read."""
+    """`pickup.py` links the page of a session that picked up a handoff to its writer's; a fork's handoff links nothing, and is known by what the agent read."""
     held(PUMP, "the pump rattles", title="Quiet pump")
     held(LAMP, "the pump by the lamp", title="Lamp")
     models(pump=80)
@@ -332,10 +334,13 @@ def test_a_message_sent_as_the_first_turn_ended_does_not_cost_the_list(held, mod
     held(PUMP, "the pump rattles", title="Quiet pump")
     prompts = models(quiet=80)
     directory = held(NEW, MESSAGE, records=(record("On it"),), title="New", ago=timedelta(seconds=5))
+    carried = directory / "turns" / session_page.CARRIED  # written at the pickup, before the first answer, and none of the agent's words
+    carried.write_text(record("Carried over from the context before"))
+    os.utime(carried, ((NOW - timedelta(hours=1)).timestamp(),) * 2)
     os.utime(directory / "turns" / "01.md", ((NOW - timedelta(seconds=2)).timestamp(),) * 2)
     with transcript_of(registry.parent, NEW).open("a") as f:
         f.write(json.dumps({"type": "user", "timestamp": NOW.isoformat(), "uuid": "u", "message": {"role": "user", "content": "paint the fence"}}) + "\n")
-    assert listed(opened.again(directory)) == [PUMP] and "fence" not in prompts[0][1]
+    assert listed(opened.again(directory)) == [PUMP] and "fence" not in prompts[0][1] and "Carried over" not in prompts[0][1]
 
 
 def test_a_directory_with_work_in_its_name_is_not_one_of_works(held, models, opened, project: Path) -> None:
@@ -483,6 +488,17 @@ def test_a_permission_another_session_asked_for_is_named_before_it_is_asked(late
     assert became in told and "read each one named here" in told
     assert "recap: a new kernel waits" in prompts[1][1]
     assert [(look["key"], look["picks"]) for look in looks("permissions")] == [(f"{NEW} Q4", [[f"{PUMP} Q1", 75, "same"]])]
+
+
+def test_a_question_a_later_context_took_over_is_named_once_with_what_became_of_it_there(held, models, narrated) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),), ago=timedelta(hours=9))
+    later = held(LAMP, "carry on", title="Pump, second context", records=(answered("a"),))
+    (later / "previous").write_text(f"{PUMP}\n")
+    (later / "turns" / session_page.CARRIED).write_text(record("Carried over", ASKED))
+    models(reboot=75)
+    told = narrated()
+    assert 'Q1 of "Pump, second context"' in told and "They answered: a" in told
+    assert "Quiet pump" not in told
 
 
 def test_the_other_session_is_named_as_it_runs_and_read_in_its_transcript_where_it_has_no_page(held, models, narrated, registry: Path) -> None:
@@ -641,6 +657,8 @@ def test_a_model_is_asked_and_answers_with_an_object_and_its_cost(claude, tmp_pa
     assert argv[argv.index("--model") + 1] == "claude-haiku-5-5" and argv[argv.index("--system-prompt") + 1] == "the system"
     assert "--no-session-persistence" in argv, "a look leaves no session behind"
     assert argv[argv.index("--effort") + 1] == "medium" and (tmp_path / "stdin").read_text() == "the prompt"
+    logged = json.loads((tmp_path / "runs.jsonl").read_text())
+    assert (logged["site"], logged["kind"], logged["because"]) == ("earlier-sessions", "understand", "first")
 
 
 @pytest.mark.starts_process

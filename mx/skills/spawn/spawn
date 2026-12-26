@@ -31,9 +31,9 @@ Exit codes: 0 started; 1 not started, stderr says why (the job's own refusal inc
 
 Examples:
 
-    spawn docs-survey 'Survey how the docs describe X.' --model opus --effort medium
-    spawn --fork page-build 'Build the page we discussed.' --model opus --effort medium
-    spawn --continue docs-survey 'Now check Y as well.' --model opus --effort medium
+    spawn docs-survey 'Survey how the docs describe X.' --kind understand --model opus --effort medium
+    spawn --fork page-build 'Build the page we discussed.' --kind make --model opus --effort medium
+    spawn --continue docs-survey 'Now check Y as well.' --because comments --kind understand --model opus --effort medium
     job wait docs-survey --deadline 1800
 """
 
@@ -71,6 +71,10 @@ class Args:
     """An alias (opus, sonnet, fable) or a full model name."""
     effort: Literal["low", "medium", "high", "xhigh", "max"]
     """How hard it thinks."""
+    kind: Literal["understand", "make", "check", "pass-on"]
+    """What the subagent is for: find out how things are, make or change something, judge something already made, or hand work on."""
+    because: Literal["first", "findings", "comments", "checks", "unblocked", "handoff", "cut-off"] = "first"
+    """Why it is started: nothing went before it, a review's findings, the user's comments, failed checks, what it waited on being there, a handoff it takes over from, or an earlier run cut off. --continue needs it named."""
     fork: bool = False
     """Start from the caller's conversation as it stands, as a session of its own."""
     continue_: Annotated[bool, tyro.conf.arg(name="continue")] = False
@@ -92,6 +96,8 @@ def main(args: Args) -> int:
         return refuse(f"bad name '{args.name}': letters, digits, dot, dash and underscore only")
     if args.fork and args.continue_:
         return refuse("--fork starts from the caller's conversation and --continue from NAME's: give one")
+    if args.continue_ and args.because == "first":
+        return refuse("--continue goes on from an earlier run: say why with --because")
     caller = session_id()
     if args.fork and not to_fork(args.model):
         return refuse(f"--fork needs the caller's session on the base harness {args.model} runs on, and this shell is in none")
@@ -121,7 +127,7 @@ def main(args: Args) -> int:
              "--no-subagents", "--apart", "--append-system-prompt-file", str(run / "prompt.md"),
              *(["--agent", args.agent] if args.agent else [])]
     origin = os.environ.get("MX_ORIGIN_SESSION") or caller
-    (run / "run").write_text(launch(run, needs, origin))
+    (run / "run").write_text(launch(run, needs, origin, args.kind, args.because))
     (run / "run").chmod(0o755)
 
     started = subprocess.run(["job", "run", args.name, "--cwd", str(args.cwd.resolve()), "--", str(run / "run")],
@@ -151,13 +157,13 @@ def system_prompt() -> str:
     return "\n".join([(HERE / "prompt.md").read_text(), *(b.group(0) for b in blocks), asking.group(0)])
 
 
-def launch(run: Path, needs: list[str], origin: str) -> str:
+def launch(run: Path, needs: list[str], origin: str, kind: str, because: str) -> str:
     """The script the job runs: the model run, then the line saying where the report is."""
     report = shlex.quote(str(run / "report.md"))
     return "\n".join([
         "#!/usr/bin/env bash",
         f"export MX_SPAWNED=1{f' MX_ORIGIN_SESSION={shlex.quote(origin)}' if origin else ''}",
-        f"{shlex.quote(str(MX / 'skills/model-runs/model-runs'))} run --site spawn {shlex.join(needs)} "
+        f"{shlex.quote(str(MX / 'skills/model-runs/model-runs'))} run --site spawn --kind {kind} --because {because} {shlex.join(needs)} "
         f"< {shlex.quote(str(run / 'message'))}",
         "rc=$?",
         f"[ -s {report} ] && echo report: {report} && exit $rc",

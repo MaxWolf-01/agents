@@ -31,7 +31,7 @@ const sessions: Record<string, (args: string[], prompt: string) => unknown> = {
 		const argv = model.startsWith("gemini-") ? ["agy", "--model", model, "--effort", effort, "--prompt-interactive", prompt] : ["claude", "--permission-mode", "bypassPermissions", "--model", model, "--effort", effort, "--", prompt];
 		return { argv, held: "instructions", env: env(args), warning: "" };
 	},
-	"one-shot": (args) => ({ argv: ["/mx/model-runs", "run", "--site", "one-shot", "--model", valueOf(args, "--model"), "--effort", valueOf(args, "--effort"), "--inherit", "user", "--permissions", "auto"], held: "classifier", env: env(args), warning: "" }),
+	"one-shot": (args) => ({ argv: ["/mx/model-runs", "run", "--site", "one-shot", "--kind", valueOf(args, "--kind"), "--because", "first", "--model", valueOf(args, "--model"), "--effort", valueOf(args, "--effort"), "--inherit", "user", "--permissions", "auto"], held: "classifier", env: env(args), warning: "" }),
 };
 const pickModel = ([kind, ...args]: string[]) => {
 	const agy = kind === "light" && args.includes("window");

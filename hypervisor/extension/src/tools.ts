@@ -7,7 +7,7 @@ import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
 import { type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
-import { EFFORTS, FAMILIES, KINDS, MODELS } from "./place.ts";
+import { EFFORTS, FAMILIES, KINDS, MODELS, PURPOSES } from "./place.ts";
 import { WORK_RESULT } from "./transcript.ts";
 
 /** A tool's answer: the text it printed, or `(nothing)`. */
@@ -186,6 +186,7 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 			parameters: Type.Object({
 				task: Type.String({ description: "What to do or find out, and what to answer with." }),
 				dir: Type.Optional(dir("Where it runs, max's home if not given")),
+				purpose: Type.Unsafe<string>({ type: "string", enum: Object.keys(PURPOSES), description: `What the task is for. ${Object.entries(PURPOSES).map(([name, says]) => `${name}: ${says}.`).join(" ")}` }),
 				...work,
 				background: Type.Optional(Type.Boolean({ description: "Return with an id once it has started, and end your turn: the answer arrives as a report starting [delegate <id>]." })),
 			}),
