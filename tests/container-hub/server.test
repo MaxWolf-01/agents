@@ -2268,6 +2268,10 @@ def a_restart() -> None:
     silent.listen(16)
     unread_page = page(HOME / "notes" / "unread.html", "<!doctype html>" + "x" * 30_000_000)
     script = fakes.own_bin(SCRATCH / "again", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html") / "container-hub"
+    git_held = SCRATCH / "git-held"  # a lock git waits for, and the tracker, which asks git
+    git_held.touch()
+    gated = page(SCRATCH / "gated/git", f"#!/usr/bin/env bash\nflock -s {shlex.quote(str(git_held))} true\nexec {shutil.which('git')} \"$@\"\n")
+    gated.chmod(0o755)
     port, log = free_port(), SCRATCH / "again.log"
     ask = lambda method, path, body=None: fakes.request(port, method, path, body, {"X-Hub-Token": fakes.token(port)} if body else None)
 
@@ -2281,10 +2285,12 @@ def a_restart() -> None:
     def edited(n: int) -> None:
         script.write_text((BIN / "container-hub").read_text().replace('"url": URL}', f'"url": URL, "edit": {n}}}'))
 
+    restarts = lambda: log.read_text().count("running again")
     edited(0)
     again = subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
                               "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
-                             env=ENV, stdout=subprocess.DEVNULL, stderr=log.open("w"), start_new_session=True)
+                             env={**ENV, "PATH": f"{gated.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL, stderr=log.open("w"),
+                             start_new_session=True)
     held: list[socket.socket] = []
     try:
         settles("a hub from its own bin/ starts", 0, answers, within=60)
@@ -2309,8 +2315,14 @@ def a_restart() -> None:
         peer, _ = silent.accept()
         held.append(peer)
         check("...and a peer takes a relayed hand-off it does not answer", b"POST /api/hand-off", peer.recv(18))
-        edited(1)
-        settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers, within=30)
+        ask("POST", "/api/open", {"target": str(page(theta / "agent/show/restart/index.html")), "session": RESTARTED})
+        on_rail = lambda: next(((u["tree"], u["state"]) for u in ask("GET", "/api/hub")[2]["units"] if u["unit"] == RESTARTED), None)
+        settles("the rail has the unit on its tree", ("restart", "idle"), on_rail)
+        with git_held.open() as holding:
+            fcntl.flock(holding, fcntl.LOCK_EX)
+            edited(1)
+            settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers, within=15)
+            check("...whose first rail has the unit as the hub last read it, though git gives the new code nothing yet", ("restart", "idle"), on_rail())
 
         settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"), within=30)
         offered = ask("GET", f"/api/u/{RESTARTED}")[2]["handoff"]
@@ -2321,19 +2333,37 @@ def a_restart() -> None:
             settles("a hand-off types its /clear and waits for the new session", pasted(b"/clear"),
                     lambda: typed_in.read_bytes() if typed_in.exists() else b"", within=20)
             edited(2)
-            settles("the hub's code changing meanwhile is heard", True, lambda: "running again" in log.read_text(), within=30)
+            settles("the hub's code changing meanwhile is heard", 2, restarts, within=30)
             told = []
             for status in ("busy", "idle", "busy"):  # each a round of the disk watch, which a hub that did not wait would not live to
                 in_pane(RESTARTED, status)
                 told.append(next((event["type"] for line in tab if line.startswith(b"data:") and (event := json.loads(line[5:]))["type"] == "disk"), None))
             check("...the hub serving on, on the code it runs, while the hand-off is under way, a tab told what changes on disk",
-                  (["disk"] * 3, 1, False), (told, answers(), click.done()))
+                  (["disk"] * 3, 1, False), (told, answers(), click.done() and click.result()))
+            script.write_text(script.read_text() + "\ndef half_written(\n")
+            settles("code that changes again meanwhile, to what does not compile, is refused", True, lambda: "staying on the code" in log.read_text(), within=30)
             in_pane(AFTER)
             (HOME / ".claude/sessions" / f"{RESTARTED[:8]}.json").unlink()  # one process has one entry
             status, _, answer = click.result(timeout=60)
         check("...which is answered once it has typed its pickup line whole", (200, AFTER, True),
               (status, answer.get("unit"), typed_in.read_bytes() == pasted(b"/clear", hub.pickup_line(str(handoff.resolve())).encode())))
-        settles("...and only then does the new code answer", 2, answers, within=30)
+        check("...the hub serving on, on the code it runs", 1, answers())
+        edited(2)
+        settles("...and only code that compiles answers next", 2, answers, within=30)
+
+        images = [f"/tmp/{n}.png" for n in range(12)]  # each a paste of its own, that waits for the pane to show it
+        with ThreadPoolExecutor(1) as clicks:
+            typed_in.write_bytes(b"")
+            os.kill(int(pane_pid), signal.SIGSTOP)
+            click = clicks.submit(ask, "POST", "/api/type", {"unit": AFTER, "text": " and ".join(images)})
+            edited(3)
+            settles("the hub's code changing under a paste is heard", 4, restarts, within=30)
+            half_typed = not click.done()
+            os.kill(int(pane_pid), signal.SIGCONT)
+            status, _, answer = click.result(timeout=60)
+        check("the paste under way is typed whole, and its Enter", (True, 200, True, True),
+              (half_typed, status, all(i.encode() in typed_in.read_bytes() for i in images), typed_in.read_bytes().endswith(b"\r")))
+        settles("...and then the new code answers", 3, answers, within=30)
     finally:
         for one in (*held, silent):
             one.close()

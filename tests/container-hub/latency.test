@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the hub's module in this process, and the world it reads)
-from check import check, finish  # noqa: E402
+from check import check, finish, until  # noqa: E402
 
 READER = "aaaaaaaa-0000-4000-8000-000000000001"  # an orchestrator with a page open, its process this one
 TRIAGE = "bbbbbbbb-0000-4000-8000-000000000002"  # a session committing in the same agent repo
@@ -103,7 +103,7 @@ try:
     hub.seen_by[tab] = hub.view_digest()
     hub.join(tab)
 
-    def told() -> list[dict]:
+    def told(hub=hub, tab=tab) -> list[dict]:
         """What the tab is told by the watch's rounds until it has nothing left to read: no notice waiting and no round
         due. The bound is a backstop against a watch that never settles, which fails the check after it."""
         for _ in range(200):
@@ -227,6 +227,7 @@ try:
     w.opened(fakes.page(agent / "show/csv-import/more.html"), TRIAGE)  # what the hub run again has yet to read
     pages = lambda unit: len(unit["members"])
     with gate:
+        gate.calls()
         again = run_again(last)
         with again.reading:  # as a unit's read under way holds it
             first = answered(again.hub_view)
@@ -239,9 +240,8 @@ try:
         again.join(tab)
         anew = threading.Thread(target=again.read_anew, daemon=True)
         anew.start()
-        again.BEHIND.lock.acquire()  # let go as each wait on it starts, so this returns at each ask or answer
-        again.BEHIND.lock.wait_for(lambda: again.BEHIND.asking, DEADLINE)
-        again.BEHIND.lock.release()
+        until(lambda: gate.log.exists() and all(f"{name} " in gate.log.read_text() for name in ("git", "tracker")),
+              "the hub run again to ask git and the tracker", DEADLINE)
         for _ in range(20):
             again.watch_step(longest=0.05)
         check("...a unit keeping its tree and tickets while git and the tracker that give them are asked", (shown(known[READER]), 0),
@@ -249,12 +249,17 @@ try:
         again.mark("close", {"unit": TRIAGE, "id": known[TRIAGE]["members"][0]["id"]})
         check("...and what is done in a unit shows in it at once", [True, False],
               [m["closed"] for m in answered(lambda: again.unit_read(TRIAGE))["members"]])
+        for _ in range(20):
+            again.watch_step(longest=0.05)
+        check("...and goes on showing in it while git and the tracker are asked", [True, False],
+              [m["closed"] for m in answered(lambda: again.unit_read(TRIAGE))["members"]])
+        while not tab.empty():  # told of the unit once already, having been given it without git's answer
+            tab.get()
     anew.join(DEADLINE)
-    check("the units are all read anew once git and the tracker answer", (False, {}), (anew.is_alive(), again.STALE))
-    for _ in range(20):
-        again.watch_step(longest=0.05)
+    check("the units are all read anew once git and the tracker answer, none of them failing", (False, False),
+          (anew.is_alive(), "reading the units anew" in said()))
     check("...and the tab is told once of the unit that changed, and of no other", [{"type": "disk", "units": [TRIAGE]}],
-          [event for _ in range(tab.qsize()) if (event := tab.get())["type"] == "disk"])
+          [event for event in told(again, tab) if event["type"] == "disk"])
     check("...which reads as it is on disk", (2, shown(known[READER])),
           (lambda units: (pages(units[TRIAGE]), shown(units[READER])))({u["unit"]: u for u in again.hub_view()["units"]}))
     other = os.memfd_create("another version's")

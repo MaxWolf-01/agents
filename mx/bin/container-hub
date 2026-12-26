@@ -313,11 +313,11 @@ another origin would be.
 
 The hub runs its own code, diffview's beside it, and, of the mx it ships with, the adapters, the session page's reader and the
 handoff hooks, as they were when it started; that mx's tracker it runs from disk at each ask. An mx installed elsewhere on
-the host is none of it. Within a few seconds of any
-changing on disk it runs again, in the same process and on the same sockets, once what it does itself for a request under
-way is done, a hand-off or a paste, answering on until then. An answer still going out to a client, or one a peer owes, is
-cut off after half a second; the peer goes on with what it was asked. A request made meanwhile waits for the new code, and
-every event stream is back within a second. The new code answers with each unit as the hub last read it until it has read
+the host is none of it. Within a few seconds of any of them
+changing on disk it runs again, in the same process and on the same sockets. It first finishes its own work for the requests
+under way, such as a hand-off or a paste, and answers other requests meanwhile. An answer still going out to a client, or one
+a peer owes, is cut off after half a second; the peer goes on with what it was asked. A request made as it starts waits for
+the new code, and every event stream is back within a second. The new code answers with each unit as the hub last read it until it has read
 that unit anew, one after another, those heard to have changed first; a hub started any other way reads them all before its
 first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
 (container-hub.html, diffview.html) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
@@ -821,8 +821,8 @@ class Behind:
             self.lock.wait_for(lambda: not self.asking, within)
 
     def prune(self) -> set:
-        """Let go of the answers no get asked for since the last prune, and return their keys: the hub's every read
-        asks for all it still uses."""
+        """Let go of the answers no get asked for since the last prune, and return their keys: a read of every unit asks
+        for all the hub still uses."""
         with self.lock:
             gone = {k for k in self.answers.keys() | self.failed.keys() if k not in self.asked and k not in self.asking}
             for key in gone:
@@ -2040,7 +2040,8 @@ def write_json(path: Path, data) -> None:
 
 def save(data: dict) -> None:
     write_json(state_file(data["key"]), data)
-    AHEAD.add(data["key"])
+    if data["key"] in STALE:
+        STALE[data["key"]] = AHEAD
 
 
 def new_unit(key: str) -> dict:
@@ -2652,7 +2653,7 @@ def hub_view() -> dict:
 reading = threading.RLock()
 """One read of the disk at a time, and the disk watch's tables (WATCH) changed under it alone. A read that waits on
 another finds what that one kept (KEPT, and what each adapter read) and reads only what changed since. Reads at once would each
-read it all, as the tabs that connect after a restart do, while nothing is kept yet."""
+read it all while nothing is kept yet, as those of the tabs that connect once a hub is started do."""
 
 
 def hub_read() -> tuple[dict, dict[str, str]]:
@@ -2672,11 +2673,11 @@ ROWS: dict[str, tuple[dict | None, str | None]] = {}
 unit the disk watch heard nothing of since."""
 LAST: tuple[dict, dict[str, str]] | None = None
 """What the last read of the hub gave, which a hub running again hands on (hand_on)."""
-STALE: dict[str, None] = {}
-"""The units whose row is still the one the hub before this one handed on, in the order they are read anew
-(read_anew)."""
-AHEAD: set[str] = set()
-"""The units heard to have changed: one that is in STALE is read anew before the others."""
+UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
+STALE: dict[str, str] = {}
+"""The units whose row is still the one the hub before this one handed on, in the order they are read anew (read_anew),
+each UNHEARD of since; or heard to have changed, and so read AHEAD of the others; or ASKED, heard to have changed and
+read, but for an answer of git's or the tracker's still to come."""
 
 
 def hand_on() -> int:
@@ -2704,7 +2705,7 @@ def take_up(fd: int) -> None:
         return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
     LAST = view, details
     ROWS.update(rows)
-    STALE.update(dict.fromkeys(rows))
+    STALE.update(dict.fromkeys(rows, UNHEARD))
 
 
 def read_anew() -> None:
@@ -2776,11 +2777,15 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     if rows is not None:
         WATCH.checked = time.monotonic()
     again = set(keys) if heard is None else (again | heard | (set(keys) - ROWS.keys())) & set(keys)
-    if heard is not None:
-        AHEAD.update(again & STALE.keys())
-    if anew := next((k for k in STALE if k in AHEAD), next(iter(STALE), None)):
-        again = again - STALE.keys() | {anew} & set(keys)
-        AHEAD.discard(anew)
+    for key in STALE.keys() - set(keys):
+        STALE.pop(key)
+    if part := bool(STALE):
+        if heard is not None:
+            STALE.update(dict.fromkeys(again & STALE.keys(), AHEAD))
+        anew = next((k for k, how in list(STALE.items()) if how == AHEAD), next(iter(STALE)))
+        if STALE[anew] == AHEAD:
+            STALE[anew] = ASKED
+        again = again - STALE.keys() | {anew}
         WATCH.reads += 1
     looking.unanswered = False
     units, details = [], {}
@@ -2808,7 +2813,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
             units.append(dict(row))
             details[key] = digest
     gone = (KEPT.keys() | ROWS.keys()) - set(keys)
-    if heard is None:  # and what units shared that none reads any more, and the answers none asked for
+    if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
         gone |= {r for r in WATCH.held if type(r) is tuple and r[0] == "shared" and r[1] not in memo}
         for key in BEHIND.prune():
             WATCH.users.pop(("behind", key), None)
@@ -2818,7 +2823,6 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         KEPT.pop(key, None)
         STATES.pop(key, None)
         ROWS.pop(key, None)
-        STALE.pop(key, None)
         WATCH.drop(key)
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
@@ -2838,7 +2842,7 @@ def unit_names() -> list[str]:
 def unit_read(key: str) -> dict | None:
     """One unit as hub_view has it, but for its number, which only the rail's order gives it: read from that unit's
     inputs alone. One in STALE is given as its row has it, unless it was heard to have changed."""
-    if key in STALE and key not in AHEAD and (row := ROWS.get(key)):  # which a read under way may just have let go
+    if STALE.get(key) == UNHEARD and (row := ROWS.get(key)):  # which a read under way may just have let go
         return row[0]
     with reading:
         live, memo, looking.unanswered = registry(), {}, False
@@ -6239,18 +6243,28 @@ def watch_disk(servers: list[socketserver.BaseServer]) -> None:
     """A hub tab that is showing hears when the disk under it changes: a ticket's status, a page deleted, a new
     artefact, a session finishing a turn. Read only while a tab listens, and only once the disk watch hears a change.
     A step that finds the hub's own code changed stops the servers, for main() to run the new code, once the requests
-    this hub works on itself are answered: until then it serves on as it is."""
-    while not watch_step():
-        pass
-    changed = [p.name for p, was, now in zip(CODE, LOADED, map(stamp, CODE)) if was != now]
-    print(f"running again: {' and '.join(changed)} changed on disk", file=sys.stderr, flush=True)
-    deadline = time.monotonic() + work_wait()
-    while not work_done(PACE) and time.monotonic() < deadline:
-        watch_step(longest=0)
-    for server in servers:
-        threading.Thread(target=server.shutdown, daemon=True).start()
+    this hub works on itself are answered, or have had CLEAR_WAIT and 30 s: a hand-off waits up to the one for its new
+    session, then types once more. Until then it serves on as it is."""
+    decided = None
+    while tuple(map(stamp, CODE)) != decided and not (decided and code_changed()):  # or changed since
+        while not watch_step():
+            pass
+        decided = tuple(map(stamp, CODE))
+        changed = [p.name for p, was, now in zip(CODE, LOADED, decided) if was != now]
+        print(f"running again: {' and '.join(changed)} changed on disk", file=sys.stderr, flush=True)
+        deadline = time.monotonic() + CLEAR_WAIT + 30
+        while not work_done(PACE) and time.monotonic() < deadline:
+            watch_step(longest=0)
+    if time.monotonic() >= deadline:
+        with answered:
+            WORKING.clear()
+    for server in reversed(servers):  # main() goes on once the first has stopped
+        stopping = threading.Thread(target=server.shutdown, daemon=True)
+        stopping.start()
         with socket.socket(server.address_family) as wake:  # its loop looks whether to stop at each connection, else twice a second
-            wake.connect(server.socket.getsockname())
+            wake.settimeout(SEND_WAIT)
+            wake.connect_ex(server.socket.getsockname())
+        stopping.join()
 
 
 def watch_step(longest: float | None = None) -> bool:
@@ -6732,7 +6746,7 @@ across the exec: a connection made meanwhile waits in its queue for the new code
 LAST_READ = "last read"
 """Where it finds, beside them, the descriptor of what this one last read (hand_on)."""
 REFUSED_CODE: tuple | None = None
-"""The code on disk the hub last found would not compile: looked at again once it changes."""
+"""The code on disk the hub last found would not start: looked at again once it changes."""
 ANSWERING: set["Handler"] = set()
 """The requests under way, those whose client does not read the answer or whose peer does not give one included, but for
 the event streams: one ends with the exec, which closes its socket, and its tab connects again a second later."""
@@ -6743,12 +6757,6 @@ answered = threading.Condition()
 """Notified as a request leaves ANSWERING or WORKING, which change under it alone."""
 SEND_WAIT = 0.5
 """Seconds a restart gives the answers going out, and the peers' under way, before it cuts them off."""
-
-
-def work_wait() -> float:
-    """Seconds a restart waits at most for the requests in WORKING: a hand-off waits up to --clear-wait for its new
-    session, then types once more."""
-    return CLEAR_WAIT + 30
 
 
 def work_done(within: float) -> bool:
@@ -6861,8 +6869,8 @@ def run_again(held: dict[str, int]) -> None:
     """Exec the script anew in this process, on its flags, lock and listening sockets, once the requests this hub works on
     itself are answered and no paste is half typed. Returns only where no exec started."""
     with answered:  # held to the exec, so that no request starts its work after the last look
+        answered.wait_for(lambda: not WORKING, timeout=CLEAR_WAIT + 30)  # those taken on since watch_disk's last look
         answered.wait_for(lambda: not ANSWERING, timeout=SEND_WAIT)
-        answered.wait_for(lambda: not WORKING, timeout=work_wait())  # one taken on since watch_disk's look
         with typing, lock:
             if LAST:
                 held[LAST_READ] = hand_on()
@@ -6954,8 +6962,6 @@ def main(args: Args) -> None:
     print(f"container-hub on {args.socket}" + (f" and http://127.0.0.1:{args.port}/" if args.port else "")
           + f", at {URL}/, state in {STATE}", flush=True)
     servers[0].serve_forever()  # until the code on disk changes
-    for server in servers[1:]:
-        server.shutdown()  # returns once it has stopped, so no request is taken after the last look at them
     run_again(held)
     sys.exit(1)
 
