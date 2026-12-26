@@ -6176,12 +6176,13 @@ async function startSession() {
 }
 const starts = new Map(); // ask -> a start under way or failed, as startSession made it
 const arrivals = new Map(); // unit -> when its start's row gave way to it, until its row's wash ends
-// A failed start's first prompt, typed nowhere: into its session's box where it has one, else kept on its row, for
-// start again to put in the form.
+// A failed start's first prompt, typed nowhere: into its session's box where it has one, below what you typed there since,
+// else kept on its row, for start again to put in the form.
 function keepPrompt(s) {
   if (s.unit && read.units.some((u) => u.unit === s.unit)) {
-    localStorage.setItem(draftKey(s.unit), s.prompt);
-    if (boxes.has(s.unit)) boxes.get(s.unit).area.value = s.prompt;
+    const box = boxOf(s.unit);
+    box.area.value = [box.area.value.trimEnd(), s.prompt].filter(Boolean).join("\n\n");
+    keepDraft(box, 0);
     s.kept = "its first prompt is in the session's box";
   }
 }

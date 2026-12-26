@@ -5615,6 +5615,32 @@ def links_in_a_drawing(w: World) -> None:
         check("...the page it is in still there", True, any(f.url.endswith("/map-columns/index.html") for f in w.view.frames))
 
 
+@scenario
+def a_failed_starts_prompt_joins_the_box(w: World) -> None:
+    """A start that failed once its session had registered puts its first prompt into that session's box, below the words
+    typed there meanwhile, and its hub keeps both."""
+    p = w.pane()
+    v = w.view
+    transcript = w.home / ".claude" / "projects" / "-alpha" / f"{session_id(0x13)}.jsonl"  # the form's latest project
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": session_id(0x13)}) + "\n")
+    held = []
+    hold = lambda route: held.append(route) if route.request.method == "POST" else route.continue_()
+    v.route("**/api/start", hold)
+    v.keyboard.press("Control+Alt+c")
+    until(lambda: PROJECTS(v) == [str(w.code)], "the form's projects")
+    v.locator("#start-prompt").fill("Map the columns.")
+    v.locator("#start-prompt").press("Control+Enter")
+    until(lambda: held or v.evaluate("false"), "the start on its way")
+    p.focus()
+    v.keyboard.type("Mind the header row.")
+    held[0].fulfill(status=409, json={"error": "its first prompt was not typed", "unit": ANSWERING, "pane": p.id})
+    both = "Mind the header row.\n\nMap the columns."
+    settles("the box holds the words typed there, then the start's first prompt", both, p.text)
+    settles("...and so does the hub, for every other tab", both, lambda: w.api("/api/draft", {"unit": ANSWERING})["draft"])
+    v.unroute("**/api/start", hold)
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:
