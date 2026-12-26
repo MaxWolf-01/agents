@@ -1719,6 +1719,62 @@ def pages_on_new_code(w: World) -> None:
 
 
 @scenario
+def a_page_in_front_shows_its_keys(w: World) -> None:
+    """A page the tab puts in front has the keyboard, however it came there, so holding Ctrl shows its keys with no
+    click into it first, and Ctrl+Alt shows them beside the hub's own; a hub key pressed then is the hub's."""
+    v = w.view
+    w.enter()
+    diff_id, diff_panel = w.open_diff()
+    diff = "/diffviews/map-columns.html"
+
+    def shows(page, *keys: str) -> bool:
+        frame = next((f for f in page.frames if f.url.split("#")[0].endswith(diff)), None)
+        for key in keys:
+            page.keyboard.down(key)
+        try:
+            frame.wait_for_selector(".key-layer:popover-open", timeout=2500)
+            return True
+        except PlaywrightError:
+            print("    the keyboard is at", page.evaluate("[document.hasFocus(), document.activeElement.outerHTML.slice(0, 160)]"))
+            return False
+        finally:
+            for key in keys:
+                page.keyboard.up(key)
+
+    loaded = lambda: w.frame_at(diff).wait_for_selector(".key-layer", state="attached")
+    w.focus("map-columns")
+    loaded()
+    w.tab_of(diff_id).click()
+    w.settle()
+    check("by a click on its tab", True, shows(v, "Control"))
+    check("...and Ctrl+Alt shows them too", True, shows(v, "Control", "Alt"))
+    v.keyboard.press("Control+Alt+h")
+    settles("...where a hub key is still the hub's", LEFT, w.focused_panel)
+    w.minimize(diff_id)
+    w.focus_session()
+    session = w.frame_of(ORCHESTRATOR)
+    session.evaluate("(href) => document.body.prepend(Object.assign(document.createElement('a'), { id: 'to-diff', href, textContent: 'the diff' }))",
+                     w.session_url(w.agent / diff.lstrip("/")))
+    session.locator("#to-diff").click()
+    until(lambda: diff_id in w.docked(), "the page opened by its link")
+    loaded()
+    w.settle()
+    check("by a link in the session page", True, shows(v, "Control"))
+    w.frame_at(diff).evaluate("location.reload()")
+    w.settle()
+    loaded()
+    check("after a reload of the page", True, shows(v, "Control"))
+    v.evaluate("document.querySelector('#rail .unit .nav').click()")
+    w.settle()
+    check("by its unit's row on the rail", True, shows(v, "Control"))
+    v.reload()
+    v.wait_for_function("window.wc && ws.views().length > 0", timeout=30000)
+    loaded()
+    w.settle()
+    check("after a reload of the tab", True, shows(v, "Control"))
+
+
+@scenario
 def a_late_answer_keeps_the_keyboard(w: World) -> None:
     """Going into an ended unit reads its pages first; the answer, however late, moves no keyboard that a key moved
     since: ctrl+alt+f pressed before it lands keeps the search box."""

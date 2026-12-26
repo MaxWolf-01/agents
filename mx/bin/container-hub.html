@@ -6521,6 +6521,11 @@ $("app").addEventListener("dblclick", (e) => {
   e.stopPropagation();
   toggleMaximize(bar.dataset.panel);
 }, true);
+// Trellis leaves the keyboard on a tab clicked, where no key reaches the page the click put in front.
+$("app").addEventListener("click", (e) => {
+  const tab = e.target.closest?.("[data-trellis-part=tab]");
+  if (tab && !e.target.closest("button:not([data-trellis-part=tab])")) ws.focus(tab.dataset.view);
+});
 window.ws = ws;
 window.wc = { get state() { return state; }, get current() { return current; }, get sending() { return sending; } };
 ws.subscribe(() => rebuilding || render());
@@ -6537,6 +6542,9 @@ ws.on("navigate", (framed) => {
   if (U) enter(U);
   render();
 });
+// The page that has the keyboard has it again after a reload of the tab.
+const HAD_KEYBOARD = "hub:had-keyboard";
+addEventListener("pagehide", () => sessionStorage.setItem(HAD_KEYBOARD, ws.getSnapshot().focusedView ?? ""));
 // Where the tab starts, once the hub has answered a read: a tab reloaded while the hub restarts reads nothing at first,
 // and starts on the first read that answers (refresh), in the unit it was in. In a peer's, it starts once the peer has
 // answered for that unit, or in the unit you go to before that; the rail is there meanwhile.
@@ -6567,7 +6575,9 @@ function begin() {
   if (asked) current = null;
   if (start && waited) { enter(start); frameCurrent(); }
   else if (start) frameUnit(start);
-  if (arrived && !phone() && !waited) ws.focus(arrived.id);
+  const had = sessionStorage.getItem(HAD_KEYBOARD);
+  const front = arrived?.id ?? (!asked && start && ws.view(had)?.params.group === start ? had : null);
+  if (front && !phone() && !waited) ws.focus(front);
   if (phone()) waited ? drawPhone() : startPhone(arrived);
 }
 if (answered) begin();
