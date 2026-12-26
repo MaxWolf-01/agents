@@ -96,8 +96,8 @@ class Typist:
         return "" if run.returncode == 0 else NotTaken(f"tmux send-keys into {pane}: {run.stderr.strip()}")
 
     def until(self, done: Callable[[], bool], late: bool = False) -> bool:
-        """Whether `done` came to hold within TAKEN_WAIT seconds, or LATE_WAIT where a `late` answer counts too. Asked every 50 ms: the wait is short, and a pipe that
-        would tell of each change of the pane may be another's."""
+        """Whether `done` came to hold within TAKEN_WAIT seconds, or LATE_WAIT where a `late` answer counts too.
+        Asked every 50 ms: a pipe that would tell of each change of the pane may be another's."""
         deadline = time.monotonic() + (LATE_WAIT if late else TAKEN_WAIT)
         while not done():
             if time.monotonic() > deadline:

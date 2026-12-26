@@ -64,7 +64,7 @@ class Terminal(Typist):
         it. Enter goes once more where the line is still there and the session still idle, right before, so it cannot
         land on a permission prompt, which only a running turn opens; a second that is lost too is said, not reported
         as sent. A pane showing no input box (an unknown layout, a program other than Claude Code) is typed into
-        unchecked; one that showed a box and does not show the text in it gets no Enter."""
+        unchecked, as is one too low for the box with the text in it; one whose box stays as it was gets no Enter."""
         with self.typing:
             return self.pasted(pane, text)
 
@@ -82,8 +82,10 @@ class Terminal(Typist):
             if images:
                 self.settle(pane, shown)
         shown = lambda box: box not in (None, before, ["❯"])  # a box drawn only once its prompt starts too
-        if not (shows := self.box_until(pane, shown, late=before is not None)) and before is not None:
-            return NotTaken(f"typed into tmux pane {pane}, but its input box does not show it")
+        if not (shows := self.box_until(pane, shown)) and before is not None:
+            if not self.box_until(pane, lambda box: box not in (before, ["❯"]), late=True):
+                return NotTaken(f"typed into tmux pane {pane}, but its input box does not show it")
+            shows = shown(prompt_box(self.screen(pane)))
         return self.entered(pane, self.held(pane) if shows else None, 2)
 
     def entered(self, pane: str, typed: str | None, presses: int) -> str:

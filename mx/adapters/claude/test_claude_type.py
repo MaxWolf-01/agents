@@ -33,6 +33,7 @@ class Pane:
         self.copy_mode = False
         self.refuses = ""  # the tmux command that fails
         self.reading = 0  # screens an image is still being read for
+        self.low = False  # so few lines that a box with a text in it is drawn without its top
         self.lags = 0  # screens it takes to draw what was typed or sent, and loses an Enter until then
         self.behind, self.drew = 0, ""
         self.buffer, self.pid = "", os.getpid()
@@ -65,6 +66,8 @@ class Pane:
         if self.piped and self.dies:
             open(self.fifo, "w").close()  # tmux ends the command it copies the output to
             self.pid = 1
+        if self.low and box:
+            return f"  {held}\n{RULE}\n{FOOTER}"
         reading, self.reading = self.reading, max(self.reading - 1, 0)
         return f"❯ /model\n\n{RULE}\n❯ {held}\n{RULE}\n{claude_type.PASTING if reading else FOOTER}"
 
@@ -273,10 +276,17 @@ def test_an_enter_the_session_loses_goes_once_more_and_no_third_time(pane: Pane,
     assert "after Enter was pressed 1 time(s)" in send(pane)[1]
 
 
-def test_a_session_slow_to_draw_is_waited_for(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("status", ["idle", "busy"])
+def test_a_session_slow_to_draw_is_waited_for(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str) -> None:
     monkeypatch.setattr(operation_type, "LATE_WAIT", 30)
-    register(tmp_path, status="busy")
+    register(tmp_path, status=status)
     pane.lags = 6
+    assert send(pane) == (SENT, "%7")
+    assert pane.sent == ["Job build ended."]
+
+
+def test_a_pane_too_low_for_the_words_is_typed_into_unchecked(pane: Pane) -> None:
+    pane.low = True
     assert send(pane) == (SENT, "%7")
     assert pane.sent == ["Job build ended."]
 

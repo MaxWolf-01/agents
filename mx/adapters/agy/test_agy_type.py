@@ -102,7 +102,7 @@ class Pane:
             self.loses -= 1
         elif self.box.split()[-1:] and self.box.split()[-1].startswith("@") and not self.box.endswith(" "):
             self.box += "completed "
-        else:
+        elif self.box or self.attached:
             self.behind, self.drew = self.lags, self.box
             self.sent.append(self.box if not self.attached else f"{self.attached} attached")
             self.box, self.attached = "", 0
@@ -214,8 +214,10 @@ def test_an_enter_agy_loses_goes_once_more_while_the_session_is_idle(pane: Pane,
     assert "after Enter was pressed 1 time(s)" in terminal.paste("%7", "more")
 
 
-def test_a_session_slow_to_draw_is_waited_for(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("idle", [True, False])
+def test_a_session_slow_to_draw_is_waited_for(pane: Pane, monkeypatch: pytest.MonkeyPatch, idle: bool) -> None:
     monkeypatch.setattr(operation_type, "LATE_WAIT", 30)
+    monkeypatch.setattr(agy_send.Terminal, "idle_in", lambda self, pane: idle)
     pane.lags = 6
     assert agy_send.Terminal(pane).paste("%7", "go on") == ""
     assert pane.sent == ["go on"]
