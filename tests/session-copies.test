@@ -243,6 +243,15 @@ def run_cases(work: Path) -> None:
     done = pull("agent@slow")
     check("a transcript the source cannot read is a failure", (1, "fail"), (done.returncode, last_run()["outcome"]))
 
+    # --- a pull cut off in a file whose name is no UTF-8 is finished as any other
+
+    named = os.fsdecode(b"caf\xe9.jsonl")
+    write(homes / "odd/agent/.claude/projects/p" / named, "all of it\n")
+    write(root / "odd/agent.partial/.claude/projects/p" / named, "all")
+    done = pull("agent@odd")
+    check("a file begun whose name is no UTF-8 is gone on with", (0, "all of it\n", False),
+          (done.returncode, (root / "odd/agent/.claude/projects/p" / named).read_text(), (root / "odd/agent.partial").exists()))
+
     # --- the worker hosts, by the machines list
 
     machines = write(work / "machines.json", json.dumps([{"name": "crew", "ssh": "crew", "workers": [{"user": "agent"}]}]))
