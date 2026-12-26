@@ -689,6 +689,11 @@ def test_of_two_machines_that_went_on_apart_the_one_it_was_moved_to_has_it_and_t
     lamp.sits()
     assert process.turn().shown == ""  # it has not heard of the move
     lamp.pulls(desk)
+    left = base_harness.by_context(process.context)
+    process.killed()
+    process = lamp.start(kind, process.context)
+    process.resume(process.context)
+    assert base_harness.by_context(process.context) == left, "opening it here takes nothing from desk"
     said = process.turn()
     assert (said.refused, "is on desk" in said.shown) == ("", True)
     fork = base_harness.by_context(process.context)
