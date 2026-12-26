@@ -6097,10 +6097,10 @@ class Handler(BaseHTTPRequestHandler):
     def file(self) -> None:
         parts = urllib.parse.urlsplit(self.path)
         target = Path(urllib.parse.unquote(parts.path.removeprefix("/f"))).resolve()
-        if not (how := serving(target)):
-            return self.send(403, b"not a page the hub serves", "text/plain")
-        if how == "rendered" and not renders_with(self.headers.get("Sec-Fetch-Dest"), target):
-            return self.send(403, b"served only as what a page renders with, never to a script", "text/plain")
+        how, dest = serving(target), self.headers.get("Sec-Fetch-Dest")
+        if not how or (how == "rendered" and not renders_with(dest, target)):
+            only = "" if not how or dest == "document" else " but as what a page renders with, never to a script"
+            return self.send(403, f"the hub does not serve {target}{only}".encode(), "text/plain; charset=utf-8")
         if diffview and (page := diffview.page_beside(target, TOLD)) and page.is_file():
             TOLD_PAGES.follow(page)
         if diffview and (page := diffview.page_beside(target, (".watch.json",))) and page.is_file():

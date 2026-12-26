@@ -22,10 +22,16 @@ import json
 import os
 import re
 import shutil
+import socket
 import struct
+import subprocess
+import tempfile
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -1024,6 +1030,52 @@ with sync_playwright() as pw:
         page.tap("#t01 .turn-log")
         page.wait_for_function("document.querySelector('#log .which')", timeout=60000)
         out["log"] = page.text_content("#log .which")
+
+    elif scenario == "served":
+        # each link clicked on a page opened alone, at each address, on a desktop and on a phone, and what it opened
+        SCREENS = {"desktop": {"viewport": {"width": 1280, "height": 800}},
+                   "phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True}}
+        for address in args["addresses"]:
+            for screen, options in SCREENS.items():
+                context = browser.new_context(reduced_motion="reduce", **options)
+                serve(context, default_root())
+                for name, (view, *before, link) in args["links"].items():
+                    page = context.new_page()
+                    page.goto(address)
+                    click = page.tap if screen == "phone" else page.click
+                    if screen == "phone" and page.evaluate("document.body.dataset.view") != view:
+                        click("#view-toggle")
+                    for selector in before:
+                        click(selector)
+                    if page.get_attribute(link, "target") == "_blank":
+                        with context.expect_page(timeout=60000) as tab:
+                            click(link)
+                        went = tab.value
+                    else:
+                        with page.expect_navigation(timeout=60000):
+                            click(link)
+                        went = page
+                    went.wait_for_load_state()
+                    out.setdefault(f"{address} {screen}", {})[name] = [went.url, went.title() or went.inner_text("body")]
+                    went.close()
+                    page.close()
+                context.close()
+        context = browser.new_context(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
+        context.grant_permissions(["clipboard-read", "clipboard-write"])
+        serve(context, default_root())
+        page = context.new_page()
+        page.goto(args["addresses"][-1])
+        page.focus("#artefacts a.artefact")
+        page.evaluate("navigator.clipboard.writeText('')")
+        page.keyboard.press("c")
+        page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')", timeout=60000)
+        out["copied"] = page.evaluate("navigator.clipboard.readText()")
+        # a hub tab as the page meets one: it defines wcCatch before it frames the page
+        page.route("**/hub-tab", lambda route: route.fulfill(content_type="text/html", body=f'''<!doctype html>
+            <script>window.wcCatch = () => {{}}</script><iframe src="{args["addresses"][0]}"></iframe>'''))
+        page.goto(args["addresses"][0].split("/f/")[0] + "/hub-tab")
+        page.wait_for_load_state()
+        out["in the hub tab"] = page.frames[1].get_attribute("#artefacts a.artefact", "href")
     browser.close()
 print(json.dumps(out))
 """
@@ -2086,6 +2138,69 @@ def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_pag
     assert seen["now"] == "Taking up your message", seen
     assert seen["opened"].endswith("agent/show/lint/texts.html"), seen
     assert seen["log"].startswith("01 "), seen
+
+
+@pytest.fixture
+def hubs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """The origin of a hub that relays another, "laptop", both of them on this check's files."""
+    home = tmp_path / "home"
+    home.mkdir()
+    for variable, kind in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python")):
+        monkeypatch.setenv(variable, subprocess.run(["uv", kind, "dir"], capture_output=True, text=True, check=True).stdout.strip())
+    monkeypatch.setenv("HOME", str(home))
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    with tempfile.TemporaryDirectory(prefix="hub.") as sockets:  # a unix socket's path has to be short
+        peer = f"{sockets}/laptop.sock"
+        with hub(tmp_path, "laptop", "--socket", peer, "--url", "http://laptop.invalid"), \
+             hub(tmp_path, "pc", "--socket", f"{sockets}/pc.sock", "--port", str(port), "--peer", f"laptop={peer}"):
+            yield f"http://127.0.0.1:{port}"
+
+
+@contextmanager
+def hub(tmp_path: Path, host: str, *flags: str) -> Iterator[None]:
+    command = [str(SHOW.parents[1] / "bin" / "container-hub"), "--host", host, "--state", str(tmp_path / f"{host}-state"), *flags]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+        try:
+            assert process.stdout.readline().startswith("container-hub on "), f"the hub of {host} did not start"
+            yield
+        finally:
+            process.terminate()
+
+
+@pytest.mark.starts_process
+def test_a_page_opened_alone_over_a_hubs_address_opens_its_links_from_that_hub(tmp_path: Path, hubs: str) -> None:
+    """session-page-links-open-outside-the-hub-too: each kind of link to a file opens it, on a desktop and on a phone, from
+    the hub and through a peer's relay; one the hub refuses says so; c still copies a file's path; and in the hub
+    tab, which follows file:// links itself, a link stays as written."""
+    show, refused = tmp_path / "agent" / "show" / "lint", tmp_path / "elsewhere" / "notes ü.txt"
+    refused.parent.mkdir()
+    (tmp_path / "agent" / "tickets").mkdir(parents=True)  # what a hub knows an agent repo by
+    refused.write_text("no agent opened this")
+    page = waiting(tmp_path, WAITING.replace("  - (a) Push now\n", "  - [The stack](agent/show/lint/diff.html): what would go\n  - (a) Push now\n", 1)
+                   + f"\n## Details\n\nIt is in `agent/show/lint/named.html`, and [the notes](<{refused}>) say why.\n")
+    (show / "named.html").write_text("<title>named</title>")
+    before = tmp_path / "agent" / "sessions" / "a1111111-0000-4000-8000-000000000000" / PAGE
+    before.parent.mkdir()
+    before.write_text("<title>earlier</title>")
+    (page.parent / "earlier.json").write_text(json.dumps({"sessions": [
+        {"id": before.parent.name, "title": "Before", "last": "2026-12-01T10:00+01:00", "line": "What it came to.", "why": "It matters.",
+         "page": str(before), "text": str(before.parent / "turns")}]}))
+    page.write_text(render_session(page.parent, tmp_path / "transcript.jsonl"))
+    links = {"question": ["tasks", ".t-row[data-handle=Q1] .t-h", "#card-dialog .links a"], "turn": ["tasks", "#artefacts a.artefact"],
+             "text": ["turns", "#t01 a.path"], "earlier": ["turns", "#earlier-open", "a.earlier-line"],
+             "refused": ["turns", '#t01 a:text-is("the notes")']}
+    bases = [hubs, f"{hubs}/h/laptop"]
+    seen = probe(page, "served", addresses=[f"{base}/f{quote(str(page))}" for base in bases], links=links)
+    opened = {"question": (show / "diff.html", "diff"), "turn": (show / "texts.html", "texts"), "text": (show / "named.html", "named"),
+              "earlier": (before, "earlier"), "refused": (refused, f"the hub does not serve {refused}")}
+    for base in bases:
+        for screen in ("desktop", "phone"):
+            assert seen[f"{base}/f{quote(str(page))} {screen}"] == {
+                name: [f"{base}/f{quote(str(file))}", said] for name, (file, said) in opened.items()}
+    assert seen["copied"] == str(show / "texts.html")
+    assert seen["in the hub tab"] == (show / "texts.html").as_uri()
 
 
 @pytest.mark.starts_process
