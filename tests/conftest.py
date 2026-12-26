@@ -39,7 +39,8 @@ OWN = tempfile.TemporaryDirectory()
 @cache
 def contained() -> list[str]:
     """CONTAINED, with a typing lock of this test process's own in place of the host's.
-    The host's is one file for everything a user runs, so a script typing into a pane would wait on every other script's typing, and on the host's own hub's."""
+    The host's is one file for everything a user runs, so a script typing into a pane would wait on every other script's typing, and on the host's own hub's.
+    A script run outside the namespace takes the host's, since only a namespace can put another in its place."""
     from base_harness import LOCK  # here, for the runs that start a script alone
 
     own = Path(OWN.name) / LOCK.name

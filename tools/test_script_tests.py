@@ -22,6 +22,7 @@ STAND_INS = {
     "dies": "echo 'a last word'\nexit 3",
     "scenarios": "each=(\n@scenario\ndef one_that_holds\n@scenario\ndef one_that_does_not\n)\n"
                  "echo \"FAIL $1\"\n[ \"$1\" = one-that-holds ]",
+    "types-under-a-lock-of-its-own": "grep -q \" /tmp/mx-type-$(id -u).lock \" /proc/self/mountinfo",
     "leaves-a-process-in-its-namespace": f"setsid sleep 600.{TAG}1 >/dev/null 2>&1 &",
     "leaves-a-process-outside-one": f"# runs outside the namespace: a stand-in\nsetsid sleep 600.{TAG}2 >/dev/null 2>&1 &",
 }
@@ -57,6 +58,7 @@ def report(tmp_path_factory: pytest.TempPathFactory) -> str:
     (r"FAILED tests/dies\.test.* - .*exited 3: a last word", "one that dies fails, with its exit and its last line"),
     (r"PASSED tests/scenarios\.test::one-that-holds", "a scenario is run by its name"),
     (r"FAILED tests/scenarios\.test::one-that-does-not - .*one-that-does-not", "...and a red one is named by it"),
+    (r"PASSED tests/types-under-a-lock-of-its-own\.test", "one types under a lock no other script or session waits on"),
     (r"PASSED tests/leaves-a-process-in-its-namespace\.test", "what one leaves running ends with its namespace"),
     (r"FAILED tests/leaves-a-process-outside-one\.test.* - .*left running", "one with no namespace that leaves a process fails"),
 ])
