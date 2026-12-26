@@ -95,9 +95,15 @@ def bring(transcript: Path, home: Path) -> Path:
     transcripts and kept tool results are beside it."""
     local = home / "projects" / transcript.parent.name / transcript.name
     local.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(transcript, local)
     if (beside := transcript.with_suffix("")).is_dir():
         shutil.copytree(beside, local.with_suffix(""), dirs_exist_ok=True)
+    # last, and whole or not at all: a part of it would pass for the session's newest transcript
+    partial = local.with_suffix(".partial")
+    try:
+        shutil.copy2(transcript, partial)
+        partial.replace(local)
+    finally:
+        partial.unlink(missing_ok=True)
     return local
 
 

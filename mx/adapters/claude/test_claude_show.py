@@ -4,6 +4,7 @@ them."""
 
 import json
 import os
+import resource
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -259,6 +260,21 @@ def test_a_transcript_brought_to_another_account_keeps_what_is_beside_it(account
     assert (local.read_text(), (local.with_suffix("") / "subagents").is_dir(), claude.home_of(local)) == ("{}\n", True, work)
     assert sorted(front_end.written(ONE)) == sorted([path, local])
     assert {claude.label(h) for h in front_end.homes_in(account.parent)} == {"claude", "work"}
+
+
+def test_a_transcript_cut_off_as_it_is_brought_leaves_the_session_as_it_was(account: Path) -> None:
+    """The disk fills up, or here the process may write no longer file: a part of it would be the newest transcript, which a resume continues."""
+    path = wrote(account, ONE, said(1, "mend the lamp"), said(2, "x" * 9000))
+    work = account.with_name(".claude-work")
+    (work / "projects" / "p").mkdir(parents=True)
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (4096, limits[1]))
+    try:
+        with pytest.raises(OSError):
+            front_end.of(path).bring(path, work)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert front_end.written(ONE) == [path] and list((work / "projects" / "p").iterdir()) == []
 
 
 def test_the_plugin_each_account_and_session_has_is_read(account: Path) -> None:
