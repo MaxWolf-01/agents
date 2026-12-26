@@ -105,6 +105,20 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
 
 
 @pytest.mark.starts_process
+def test_a_check_that_leaves_a_directory_nobody_may_write_to_changes_no_outcome_and_leaves_no_worktree(repo: Path) -> None:
+    tip = branch(repo, "feature", "feature.txt")
+    leaves = "mkdir -p cache/module && touch cache/module/file && chmod 555 cache/module"
+
+    red = queue(repo, "merge", "feature", "--into", "master", "--check", f"{leaves}; exit 1")
+    assert red.returncode == 4, red.stderr
+    landed = queue(repo, "merge", "feature", "--into", "master", "--check", leaves)
+    assert landed.returncode == 0, landed.stderr
+    assert git(repo, "rev-parse", "master^2") == tip and landed.stdout.strip() == git(repo, "rev-parse", "master")
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert not list((repo.parent / "scratch").glob("mq-*/"))
+
+
+@pytest.mark.starts_process
 def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(repo: Path) -> None:
     write(repo, "Makefile", "test:\n\t@echo ran test; exit 1\n")
     branch(repo, "feature", "feature.txt")
