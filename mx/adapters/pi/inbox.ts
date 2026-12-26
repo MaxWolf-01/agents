@@ -80,14 +80,20 @@ export function readsInbox(pi: ExtensionAPI) {
 	pi.on("input", ({ text, images = [], source, streamingBehavior }) => {
 		if (!ctx || source === "extension" || streamingBehavior) return;
 		if (ctx.isIdle()) {
-			clearTimeout(timer); // the prompt's turn is about to start
-			timer = setTimeout(look, STARTING);
+			// The prompt's turn is about to start, unless another extension takes the prompt.
+			resting = false;
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				resting = true;
+				look();
+			}, STARTING);
 			return;
 		}
 		pi.sendUserMessage([{ type: "text", text }, ...images], { deliverAs: "followUp", expandPromptTemplates: true });
 		return { action: "handled" };
 	});
 	pi.on("agent_start", () => {
+		clearTimeout(timer);
 		resting = false;
 	});
 	// A new session's file is there from its first answer on, whose commands may run for long: a message it holds is no

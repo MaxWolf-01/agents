@@ -1,7 +1,7 @@
 // Whose a message in the inbox is, when its file goes, and what a pi session is given at the end of a turn; `job.full.ts`
 // has the real pi. Run: make test TESTS=mx/adapters/pi/inbox.test.ts
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -154,14 +154,34 @@ test("the prompt pi was started with is queued where a message's turn came first
   for (const more of [{ streamingBehavior: "steer" }, { source: "extension" }]) expect(on("input", { ...prompt, ...more })).toBeUndefined();
 });
 
-test("a message that comes as a prompt is on its way to a turn leaves it that turn", () => {
+test("a message that comes as a prompt is on its way to a turn leaves it that turn, and has its own where none came", () => {
   const { on, sent } = pi();
-  left("1", "a", HERE);
-  jest.advanceTimersByTime(900);
+  jest.advanceTimersByTime(1000);
   on("input", { text: "go", source: "interactive" });
+  left("1", "a", HERE);
+  on("input", { text: "and lint", source: "interactive" });
   jest.advanceTimersByTime(900);
   on("agent_start");
   jest.advanceTimersByTime(5000);
+  expect(sent).toEqual([]);
+  on("agent_settled", { aborted: false });
+  expect(sent).toEqual([{ content: "1 ended", turn: true }]);
+  left("2", "a", HERE);
+  on("input", { text: "go", source: "interactive" });
+  jest.advanceTimersByTime(1000);
+  expect(sent.length).toBe(2);
+});
+
+test("a message that lands between a prompt and its turn starts none, though the inbox tells of it", async () => {
+  const { on, sent } = pi();
+  jest.advanceTimersByTime(1000); // the inbox is watched
+  on("input", { text: "go", source: "interactive" });
+  const { promise, resolve: told } = Promise.withResolvers<void>();
+  const beside = watch(inbox, () => told());
+  left("1", "a", HERE);
+  await promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  beside.close();
   expect(sent).toEqual([]);
 });
 
