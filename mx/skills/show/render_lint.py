@@ -529,6 +529,16 @@ def address(spec: Path | str) -> str:
     return Path(path).resolve().as_uri() + (f"?{query}" if query else "") + mark + fragment
 
 
+def loading_on(page: Page) -> set:
+    """The page's requests in flight from here on, kept current as they come and go."""
+    loading: set = set()
+    # An event stream stays open for as long as its page does.
+    page.on("request", lambda r: loading.add(r) if r.resource_type != "eventsource" else None)
+    page.on("requestfinished", lambda r: loading.discard(r))
+    page.on("requestfailed", lambda r: loading.discard(r))
+    return loading
+
+
 def at_widths(page: Page, spec: Path | str, args: Args, slow: type[Exception],
               clock: Callable[[], float] = time.monotonic) -> Iterator[tuple[int, str]]:
     """Bring one address to each width in turn: at rest, in a window as tall as the page, at the top. Yields the
@@ -538,12 +548,7 @@ def at_widths(page: Page, spec: Path | str, args: Args, slow: type[Exception],
 
     The patience is each width's, not each wait's: the rests and the scroll at one width share one
     deadline, and the load shares the first width's."""
-    loading: set = set()
-    # An event stream stays open for as long as its page does.
-    page.on("request", lambda r: loading.add(r) if r.resource_type != "eventsource" else None)
-    page.on("requestfinished", lambda r: loading.discard(r))
-    page.on("requestfailed", lambda r: loading.discard(r))
-    left = args.patience
+    loading, left = loading_on(page), args.patience
     try:
         page.goto(address(spec), timeout=args.patience * 1000)
     except slow:

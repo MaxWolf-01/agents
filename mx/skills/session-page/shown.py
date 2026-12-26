@@ -628,7 +628,7 @@ def told(things: list[Thing], what: By) -> str:
                       f"of cases, and the share he sent back in {by_chance([float(back(t)) for t in a], [float(back(t)) for t in b]):.0%}"]
         if what in TRIALS:
             lines += [f"{one} less {other}: {of} {difference}" for of, difference in (("his remarks on a page", trial.told(remarks(a), remarks(b))),
-                                                                                    ("he sent back", trial.told([back(t) for t in a], [back(t) for t in b], points=True)))]
+                                                                                    ("he sent back", trial.told([back(t) for t in a], [back(t) for t in b], points=True))) if difference]
     return "\n".join(lines)
 
 

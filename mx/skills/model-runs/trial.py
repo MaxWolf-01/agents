@@ -25,17 +25,21 @@ def side_of(line: dict, trial: str) -> str:
 
 
 def apart(a: Sequence[float], b: Sequence[float]) -> tuple[float | None, tuple[float, float] | None]:
-    """How far the mean of `a` lies above that of `b`, with the 95% interval of the difference. Of shares, each thing is 0 or 1."""
+    """How far the mean of `a` lies above that of `b`, with the 95% interval of the difference, which a side of one thing
+    cannot give. Of shares, each thing is 0 or 1."""
     if not a or not b:
         return None, None
-    difference, margin = mean(a) - mean(b), 1.96 * math.sqrt(sum(pvariance(side) / len(side) for side in (a, b)))
+    difference = mean(a) - mean(b)
+    if min(len(a), len(b)) < 2:
+        return difference, None
+    margin = 1.96 * math.sqrt(sum(pvariance(side) / len(side) for side in (a, b)))
     return difference, (difference - margin, difference + margin)
 
 
 def told(a: Sequence[float], b: Sequence[float], points: bool = False) -> str:
     """The same for a person, a share's difference in points; empty where a side has nothing."""
     difference, interval = apart(a, b)
-    if interval is None:
+    if difference is None:
         return ""
-    said = [f"{value * 100:+.0f}" if points else f"{value:+.2f}" for value in (difference, *interval)]
-    return f"{said[0]}{' points' if points else ''}, 95% interval {said[1]} to {said[2]}"
+    said = [f"{value * 100:+.0f}" if points else f"{value:+.2f}" for value in (difference, *(interval or ()))]
+    return f"{said[0]}{' points' if points else ''}, " + (f"95% interval {said[1]} to {said[2]}" if interval else "too few for an interval")

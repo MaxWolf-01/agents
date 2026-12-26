@@ -15,7 +15,7 @@ The examples are of pages other than yours.
   Say each label, heading, term, status, count and sentence in plain words, from what the page itself gives, and name the ones where you would have to guess.
   "4 of 6 set": set how? "Good for six weeks": what is good, from when? "23 from [newest]": twenty-three what? A step that reads "one pass per shard", with no word on what a shard is. A question put to the reader that does not say what they decide and what follows from each answer. A cost in dollars to someone who needs to know how much more it is.
 - `mark`: what does this colour, symbol, icon, tick, line or shape stand for, and where does the page say so?
-  Two rows with a blue edge and nothing that says why. Progress bars in two greys. A key on a button that shares. A diagram whose arrows and boxes do not add up to one thing it says.
+  Two rows with a blue edge and nothing that says why. Progress bars in two greys. A key icon on a Share button. A diagram whose arrows and boxes do not add up to one thing it says.
 - `control`: what will this do, on what, and is it on?
   "Undo": undo what? "Clear all": all of what? A switch whose on and off look alike. A line of text that opens something and looks like any other line. A switch and a button where two buttons would do.
 - `strike`: what would be lost if this went?

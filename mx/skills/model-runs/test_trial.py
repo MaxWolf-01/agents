@@ -12,18 +12,13 @@ from math import sqrt
 
 import pytest
 
-from trial import apart, heads, on, side_of, told
+from trial import apart, heads, told
 
 
 def test_the_coin_falls_the_same_for_the_same_thing_and_half_and_half_over_many() -> None:
     """Another coin would move what a running trial has on record to the other side."""
     assert [heads(f"page {n}") for n in range(8)] == [True, True, True, True, True, True, True, True]
     assert 440 < sum(heads(f"page {n}") for n in range(1000)) < 560
-
-
-def test_a_line_names_the_side_of_each_trial_it_is_in_and_an_older_line_none() -> None:
-    assert side_of(on("critic", "with"), "critic") == "with"
-    assert [side_of(line, "critic") for line in (on("page-reader", "with"), {"tried": None}, {})] == ["", "", ""]
 
 
 def test_a_difference_of_shares_has_the_interval_of_two_proportions() -> None:
@@ -35,6 +30,7 @@ def test_a_difference_of_shares_has_the_interval_of_two_proportions() -> None:
     assert told(a, b, points=True) == "-20 points, 95% interval -33 to -7"
     assert told([1, 3], [4, 4]) == "-2.00, 95% interval -3.39 to -0.61"
     assert apart([], b) == (None, None) and told(a, []) == ""
+    assert apart([1], [4, 2]) == (-2, None) and told([1], [4, 2]) == "-2.00, too few for an interval"
 
 
 if __name__ == "__main__":

@@ -11,7 +11,6 @@ the machine's own logs by the check's. The oracle is agent/tickets/what-became-o
 
 import json
 import os
-import re
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -75,15 +74,8 @@ def write_session(directory: Path, turns: dict[int, tuple[float, str]], *entries
 
 
 def answering(monkeypatch: pytest.MonkeyPatch, reply: str) -> list[str]:
-    """The model that reads his words; a reply that counts no remarks gets none for each round."""
     asked: list[str] = []
-
-    def answer(system: str, prompt: str, **how: object) -> str:
-        asked.append(prompt)
-        none = json.dumps([0] * len(re.findall(r"^Round \d+, ", prompt, re.MULTILINE)))
-        return "So: " + (reply if "remarks" in reply else reply.replace("{", f'{{"remarks": {none}, ', 1))
-
-    monkeypatch.setattr(model_call, "answer", answer)
+    monkeypatch.setattr(model_call, "answer", lambda system, prompt, **how: asked.append(prompt) or f"So: {reply}")
     return asked
 
 
@@ -128,7 +120,7 @@ def test_the_log_says_whether_a_page_shown_again_had_changed_and_by_what_it_was_
 
 def test_pages_of_two_projects_at_one_path_are_two(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """One is linked from its project's own checkout, then from a worktree of it; the other project's is another page."""
-    answering(monkeypatch, '{"sent_back": [], "became": "took"}')
+    answering(monkeypatch, '{"remarks": [0, 0], "sent_back": [], "became": "took"}')
     other = machine.parent / "0b0b0b0b-0000-4000-8000-000000000000"
     (other / "turns").mkdir(parents=True)
     (tmp_path / "desk" / "agent" / "tickets").mkdir(parents=True)
@@ -142,7 +134,7 @@ def test_pages_of_two_projects_at_one_path_are_two(machine: Path, tmp_path: Path
 
 def test_a_page_in_a_tickets_directory_is_its_workers(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The session that links it did not make it; the last worker that ran before it was shown did."""
-    answering(monkeypatch, '{"sent_back": [], "became": "lay"}')
+    answering(monkeypatch, '{"remarks": [0, 0], "sent_back": [], "became": "lay"}')
     write_session(machine, {1: (4, "[Shapes](agent/prototypes/shapes/index.html)"), 2: (8, "[Shapes](agent/prototypes/shapes/index.html)")}, says(9, "next"))
     lines = [run("worker", 1, "shapes", effort="low"), run("worker", 3, "shapes", mx={"version": "1.2.7", "skills": "abc"}), run("worker", 6, "shapes"),
              run("worker", 3.5, "shapes", repo="other", effort="max"), run("worker", 9, "shapes"), run("cold-read", 3, "shapes", about="/w/lamp-shapes/agent/prototypes/shapes/index.html")]
@@ -174,7 +166,7 @@ def test_a_page_a_subagent_drew_is_its_models(machine: Path) -> None:
 
 def test_an_accounts_words_are_read_by_a_run_under_it_alone(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Another account's session is joined all the same, and what a run under that account read is there for every other."""
-    asked = answering(monkeypatch, '{"sent_back": [], "became": "took"}')
+    asked = answering(monkeypatch, '{"remarks": [0], "sent_back": [], "became": "took"}')
     write_session(machine, {1: (2, "[A](show/a.html)")}, says(3, "good"))
     own = machine.parents[1]
     monkeypatch.setattr(shown, "home", lambda: own.parent / "another")
@@ -200,10 +192,12 @@ def test_what_cannot_be_joined_is_said_with_why(machine: Path, monkeypatch: pyte
     assert (a.became, a.missing) == ("", (shown.NO_READING, shown.NO_MAKER, shown.NO_MX, shown.NO_READER))
     assert b.became == "lay" and len(asked) == 1, "silence needs no model"
     assert record["unread_sessions"] == {"its transcript is not on this machine": 1, "a record of it does not parse": 1}
-    answering(monkeypatch, '{"sent_back": [], "became": "liked"}')
+    answering(monkeypatch, '{"sent_back": [], "became": "liked", "remarks": [0]}')
     assert the("page", shown.joined(DAY))[0].became == "", "an outcome that is none is no reading"
     answering(monkeypatch, '{"remarks": [1, 1], "sent_back": [], "became": "took"}')
     assert the("page", shown.joined(DAY))[0].became == "", "nor is a count of remarks for another number of rounds"
+    answering(monkeypatch, '{"sent_back": [], "became": "took"}')
+    assert the("page", shown.joined(DAY))[0].became == "", "nor one with no count, which is not a count of none"
 
 
 @pytest.mark.parametrize("path, page", [
@@ -336,8 +330,9 @@ def test_only_what_his_word_or_a_landing_settled_is_compared() -> None:
 
 
 def test_a_trials_sides_are_held_against_each_other_by_his_remarks_and_what_he_sent_back(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each page is on the side its reads name, a failed one among them; one read before the trial is on none."""
-    replies = {"a": [2, 0], "b": [1], "c": [4], "d": [3]}
+    """Each page is on the side its reads name, a failed one among them; one read before the trial is on none.
+    His remarks, 2 and 1 against 4 and 1: 1 less, give or take 1.96 * sqrt(0.25 / 2 + 2.25 / 2) = 2.19; of each two he sent one back."""
+    replies = {"a": [2, 0], "b": [1], "c": [4], "d": [3], "e": [1]}
 
     def answer(system: str, prompt: str, **how: object) -> str:
         counts = replies[prompt.partition(".html")[0][-1]]
@@ -346,7 +341,7 @@ def test_a_trials_sides_are_held_against_each_other_by_his_remarks_and_what_he_s
     monkeypatch.setattr(model_call, "answer", answer)
     every = " ".join(f"[{name}](show/{name}.html)" for name in replies)
     write_session(machine, {1: (2, every), 2: (4, "[a](show/a.html)")}, says(3, "hm"), call(3.5, "Edit", file_path=str(machine / "show" / "a.html")), says(5, "good"))
-    sides = {"a": "ten-questions", "b": "ten-questions", "c": "strike-test"}
+    sides = {"a": "ten-questions", "b": "ten-questions", "c": "strike-test", "e": "strike-test"}
     (tmp_path / "runs.jsonl").write_text("".join(json.dumps(run("cold-read", 1, about=str(machine / "show" / f"{name}.html"), exit="timeout",
                                                                tried={"page-reader": sides[name]} if name in sides else None)) + "\n" for name in replies))
     things = the("page", shown.joined(DAY))
@@ -354,8 +349,8 @@ def test_a_trials_sides_are_held_against_each_other_by_his_remarks_and_what_he_s
     assert {t.name[-6]: t.tried for t in things} == {name: {"page-reader": sides[name]} if name in sides else {} for name in replies}
     lines = told(things, "page-reader").splitlines()
     assert lines[1].split() == ["ten-questions", "2", "1.50", "1.50", "50%", "9%-91%", "100%"] and lines[3].startswith("not on record")
-    assert lines[-2:] == ["ten-questions less strike-test: his remarks on a page -2.50, 95% interval -3.19 to -1.81",
-                          "ten-questions less strike-test: he sent back -50 points, 95% interval -119 to +19"]
+    assert lines[-2:] == ["ten-questions less strike-test: his remarks on a page -1.00, 95% interval -3.19 to +1.19",
+                          "ten-questions less strike-test: he sent back +0 points, 95% interval -98 to +98"]
     assert "less" not in told(things, "model")
 
 

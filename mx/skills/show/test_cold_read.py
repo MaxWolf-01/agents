@@ -5,11 +5,14 @@ hands it an answer; the page's words themselves are read in Chromium, a full-pat
 cold-read's --help: what is listed, the exit codes, and a mark that holds for the page as it stands.
 """
 
+import base64
+import hashlib
 import json
 import socket
 import subprocess
 import threading
 from collections.abc import Callable
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -222,14 +225,14 @@ def coin(monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
 BOTH = {"kind": "strike", "stop": False, "entry": 1, "why": "The rows show it.", "instead": "Banks"}
 
 
-@pytest.mark.parametrize("where, heads, side, told, answers, findings", [
-    ("agent/show/banks", False, "strike-test", "agents narrate", {"entries": [judged(1, "strike", "Banks"), judged(2, "pass"), judged(3, "show", instead="A count")]},
+@pytest.mark.parametrize("where, heads, side, told, form, answers, findings", [
+    ("agent/show/banks", False, "strike-test", "COLD-READER.md", "entries", {"entries": [judged(1, "strike", "Banks"), judged(2, "pass"), judged(3, "show", instead="A count")]},
      [BOTH | {"where": ""}, BOTH | {"kind": "control", "entry": 3, "where": "", "instead": "A count"}]),
-    ("agent/show/banks", True, "ten-questions", "Put every question below", answer(found(1, "strike", 2, "'Banks'", "The rows show it.", "Banks")), [BOTH | {"where": "'Banks'"}]),
-    ("docs", None, None, "Put every question below", answer(), []),
+    ("agent/show/banks", True, "ten-questions", "COLD-READER-TEN-QUESTIONS.md", "findings", answer(found(1, "strike", 2, "'Banks'", "The rows show it.", "Banks")), [BOTH | {"where": "'Banks'"}]),
+    ("docs", None, None, "COLD-READER-TEN-QUESTIONS.md", "findings", answer(), []),
 ], ids=["tails", "heads", "a page nothing records the fate of"])
 def test_the_coin_decides_which_reader_a_page_gets_and_the_run_log_names_it(
-    where: str, heads: bool | None, side: str | None, told: str, answers: dict, findings: list[dict], tmp_path: Path, coin: dict[str, bool],
+    where: str, heads: bool | None, side: str | None, told: str, form: str, answers: dict, findings: list[dict], tmp_path: Path, coin: dict[str, bool],
 ) -> None:
     ran = {}
     coin["page-reader agent/show/banks/index.html"] = heads
@@ -242,29 +245,36 @@ def test_the_coin_decides_which_reader_a_page_gets_and_the_run_log_names_it(
     assert cold_read.reader("the words", tmp_path, page, model) == findings
     given = dict(zip(ran["command"], ran["command"][1:]))
     assert "## The strike test" in given["--system-prompt"] and "## Produce and present" not in given["--system-prompt"]
-    assert told in given["--system-prompt"] and ran["input"] == "the words" and given["--about"] == page
+    assert SCRIPT.with_name(told).read_text() in given["--system-prompt"] and form in json.loads(given["--schema"])["properties"]
+    assert ran["input"] == "the words" and given["--about"] == page
     assert given.get("--tried") == (side and f"page-reader={side}")
 
 
-def test_a_page_keeps_its_side_in_every_worktree_and_pages_fall_half_and_half(tmp_path: Path) -> None:
+def test_a_page_keeps_its_side_in_every_worktree_and_pages_fall_half_and_half(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def side(checkout: str, name: str) -> str:
         return cold_read.side_of(str(tmp_path / checkout / "agent" / "show" / name / "index.html"))
 
     sides = [side("lamp", f"page-{n}") for n in range(400)]
     assert sides == [side("lamp-warm-preset", f"page-{n}") for n in range(400)]
+    monkeypatch.chdir(tmp_path)
+    assert [cold_read.side_of(f"agent/show/page-{n}/index.html") for n in range(400)] == sides, "as a path from where it is run"
     assert 160 < sides.count("strike-test") < 240 and set(sides) == {"strike-test", "ten-questions"}
     assert cold_read.side_of("http://127.0.0.1:5199/agent/show/x/index.html") == ""
 
 
-def test_the_maker_is_told_nothing_of_the_side(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    """The same finding from either reader prints as the same line."""
-    page = tmp_path / "index.html"
+def test_the_maker_is_told_nothing_of_the_side(tmp_path: Path, coin: dict[str, bool], capsys: pytest.CaptureFixture) -> None:
+    """The same finding on the same page from either reader leaves the same lines, the same mark and the same exit."""
+    page = tmp_path / "agent" / "show" / "banks" / "index.html"
+    page.parent.mkdir(parents=True)
     said = []
-    for findings in (cold_read.struck({"entries": [judged(1, "strike"), judged(9, "strike")]}), cold_read.weightiest(answer(found(1, "strike", 2, "text 'Two banks'", "The rows show it.")))):
+    for heads, answers in ((False, {"entries": [judged(1, "strike"), judged(9, "strike")]}), (True, answer(found(1, "strike", 2, "text 'Two banks'", "The rows show it.")))):
+        coin["page-reader agent/show/banks/index.html"] = heads
         page.write_text(PAGE)
-        assert main(Args(str(page)), lambda path, shots: screens(words("Two banks")), lambda prompt, shots, findings=findings: findings) == 1
-        said.append((*capsys.readouterr(), page.read_text()))
-    assert said[0] == said[1] and said[0][0] == "1. strike, text 'Two banks': The rows show it.\n"
+        read = partial(cold_read.reader, page=str(page), run=lambda command, answers=answers, **how: SimpleNamespace(
+            stdout=json.dumps({"structured_output": answers}), stderr="", returncode=0))
+        code = main(Args(str(page)), lambda path, shots: screens(words("Two banks")), read)
+        said.append((code, *capsys.readouterr(), page.read_text()))
+    assert said[0] == said[1] and said[0][:2] == (1, "1. strike, text 'Two banks': The rows show it.\n")
 
 
 @pytest.mark.parametrize("stdout, stderr, said", [("", "usage limit reached\n", "usage limit reached"), ('{"result": "no"}', "", '{"result": "no"}'), ("", "", "exit 1")])
@@ -335,18 +345,25 @@ def test_a_page_whose_font_never_comes_is_read_without_it(tmp_path: Path) -> Non
 APP = """<!doctype html><title>lamp</title><body><p id="lamp">off</p>
 <button onclick="fetch('/on', {method: 'POST'}).then(() => lamp.textContent = 'on', () => lamp.textContent = 'refused')">Switch</button>
 <button onclick="fetch('/log').then((r) => r.text()).then((t) => lamp.textContent = t)">Log</button>
-<script>new EventSource('/events'); fetch('/seen', {method: 'POST'})</script></body>"""
+<button class="dim" onclick="line.send('dim'); lamp.textContent = 'sent'">Dim</button>
+<script>const line = new WebSocket(`ws://${location.host}/line`); line.onopen = () => line.send('here')
+new EventSource('/events'); fetch('/seen', {method: 'POST'})</script></body>"""
 
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
 def test_an_app_draws_itself_as_it_likes_and_a_click_in_it_reads_and_changes_nothing() -> None:
-    """The app holds an event stream open for as long as it is shown."""
+    """The app holds an event stream and a socket open for as long as it is shown, takes its time over a request, waits
+    for a font that never comes, and is named by an address without a path."""
     asked, over = [], threading.Event()
+    silent = socket.create_server(("127.0.0.1", 0))
+    shown = APP.replace("<body>", f'<body><link rel="stylesheet" href="http://127.0.0.1:{silent.getsockname()[1]}/font.css">')
 
     class App(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             asked.append(f"GET {self.path}")
+            if self.path == "/line":
+                return self.listen()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream" if self.path == "/events" else "text/html")
             self.end_headers()
@@ -354,8 +371,20 @@ def test_an_app_draws_itself_as_it_likes_and_a_click_in_it_reads_and_changes_not
                 self.wfile.write(b": open\n\n")
                 self.wfile.flush()
                 over.wait(120)
+            elif self.path == "/log":
+                over.wait(0.3)
+                self.wfile.write(b"switched on at noon")
             else:
-                self.wfile.write(b"switched on at noon" if self.path == "/log" else APP.encode())
+                self.wfile.write(shown.encode())
+
+        def listen(self) -> None:
+            """A socket's opening, then each short text frame, as RFC 6455 has them."""
+            accept = base64.b64encode(hashlib.sha1(f"{self.headers['Sec-WebSocket-Key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11".encode()).digest())
+            self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+            self.close_connection = True
+            while len(head := self.rfile.read(2)) == 2 and head[0] == 0x81:
+                mask = self.rfile.read(4)
+                asked.append("SENT " + bytes(b ^ mask[n % 4] for n, b in enumerate(self.rfile.read(head[1] & 0x7F))).decode())
 
         def do_POST(self) -> None:
             asked.append(f"POST {self.path}")
@@ -368,14 +397,16 @@ def test_an_app_draws_itself_as_it_likes_and_a_click_in_it_reads_and_changes_not
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        first, *behind = words_of(f"http://127.0.0.1:{server.server_port}/")
+        first, *behind = words_of(f"http://127.0.0.1:{server.server_port}?view=list")
     finally:
         over.set()
         server.shutdown()
         server.server_close()
-    assert [w["text"] for w in first["words"]] == ["off", "Switch", "Log"]
-    assert {s["after"]: [w["text"] for w in s["words"]] for s in behind} == {"Switch": ["refused"], "Log": ["switched on at noon"]}
+        silent.close()
+    assert [w["text"] for w in first["words"]] == ["off", "Switch", "Log", "Dim"]
+    assert {s["after"]: [w["text"] for w in s["words"]] for s in behind} == {"Switch": ["refused"], "Log": ["switched on at noon"], "Dim": ["sent"]}
     assert "POST /seen" in asked and "POST /on" not in asked
+    assert "SENT here" in asked and "SENT dim" not in asked
 
 
 @pytest.mark.full_path

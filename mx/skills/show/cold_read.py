@@ -33,7 +33,7 @@ A finding is one thing in one place, under one of these kinds:
     rough      unstyled, clashing, unlike its neighbours
     missing    what the reader came for and does not find
 
-`stop` marks those a reader could not get past. They come first, and ten findings are named at most.
+`stop` marks those a reader could not get past, which come first.
 
 JSON schema (--json):
 
@@ -72,6 +72,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
+from urllib.parse import urlsplit
 
 import tyro
 
@@ -214,8 +215,8 @@ def rendered(pw: Playwright, page: str, shots: Path) -> list[dict]:  # pragma: n
 
     def asked(route: Route) -> None:
         """An app draws itself from its server, so a click may still read there and change nothing."""
-        ask, own = route.request, route.request.url.startswith(page.split("/", 3)[0] + "//" + page.split("/", 3)[2])
-        route.abort() if (slow and not own) or (clicked and ask.method != "GET") else route.continue_()
+        ask = route.request
+        route.abort() if (slow and urlsplit(ask.url)[:2] != urlsplit(page)[:2]) or (clicked and ask.method != "GET") else route.continue_()
 
     def connected(socket: WebSocketRoute) -> None:
         server = socket.connect_to_server()
@@ -254,11 +255,14 @@ def rendered(pw: Playwright, page: str, shots: Path) -> list[dict]:  # pragma: n
                        clip={"x": 0, "y": top, "width": look.width, "height": min(SHOT, tall - top)})
     screens = [{"after": "", "words": tab.evaluate(WORDS)}]
     seen = {key(w) for w in screens[0]["words"]}
+    tab.close()
     # Without the network the page may stand otherwise than it did, so its controls are counted anew, and what a click
     # brings up is held against the page it was made on.
     context.set_offline(not app)
     try:
-        controls = fresh().evaluate(IN_TURN, [CONTROLS, ALIKE])
+        tab = fresh()
+        controls = tab.evaluate(IN_TURN, [CONTROLS, ALIKE])
+        tab.close()
     except Unread:
         controls = []
     for control in controls:
@@ -266,10 +270,10 @@ def rendered(pw: Playwright, page: str, shots: Path) -> list[dict]:  # pragma: n
             break
         tab = fresh()
         before, here = {key(w) for w in tab.evaluate(WORDS)}, tab.url.partition("#")[0]
-        clicked = True
+        clicked, loading = True, render_lint.loading_on(tab)
         try:
             tab.locator(CONTROLS).nth(control["at"]).click(timeout=1000)
-            render_lint.at_rest(tab, set(), look, look.patience, time.monotonic)
+            render_lint.at_rest(tab, loading, look, look.patience, time.monotonic)
             stayed = tab.url.partition("#")[0] == here
             new = [w for w in tab.evaluate(WORDS) if stayed and key(w) not in seen | before]
         except Error:  # something else covers it

@@ -142,6 +142,7 @@ def test_a_query_and_a_fragment_go_on_the_address(tmp_path):
     tab = Tab()
     lint(tab, f"{tmp_path}/page.html?theme=night#row-3")
     assert tab.url == (tmp_path / "page.html").as_uri() + "?theme=night#row-3"
+    assert render_lint.address("http://127.0.0.1:5199/?view=list#row-3") == "http://127.0.0.1:5199/?view=list#row-3", "an app's stands as it is"
 
 
 def test_a_page_is_read_at_rest_in_a_window_as_tall_as_it_at_the_top():
