@@ -158,6 +158,29 @@ def test_a_blind_question_and_one_a_ticket_holds_are_carried_too(session: Sessio
     assert blind.blind == f"{before}/show/pick.html" and on_ticket.ticket == "ledger D1"
 
 
+def test_a_question_a_step_waits_on_is_carried_with_what_its_ticket_says_until_the_user_answers_it(session: Session, home: Path) -> None:
+    """Ruled on its ticket, which may say no more than where the question went: here to another ticket, unruled."""
+    (home.parent / "lamp" / "agent" / "tickets" / "ledger.md").write_text(
+        "---\nstatus: open\n---\n\n# Ledger\n\n## Brief\n\nx\n\n## Questions\n\n- [D1] **Which bank?**\n  - Ruled 2026-12-25: moved, unruled, to second-bank\n"
+        "- [D2] **Which colour?**\n  - Ruled 2026-12-25: green\n\n## Comments\n")
+    asked = "---\ndate: 2026-12-20\n---\n\n# Three\n\n## Questions\n\n" + "".join(
+        f"- [{tag}] **{headline}**\n{ticket}  - (a) old\n  - (b) new\n" for tag, headline, ticket in (
+            ("Q15", "Which bank?", "  - Ticket: ledger D1\n"), ("Q16", "Which colour?", "  - Ticket: ledger D2\n"), ("Q17", "Which parser?", "")))
+    session(OLD, asked, plan="wait Map its columns | waits Q15 Q17\n", said=(prompt("2026-12-20T09:30:00+00:00", "Q17: a"),))
+    second = session(NEW, previous=OLD)
+    printed = said(left := left_open(OLD, no_answer), "")
+    assert "- Q15 **Which bank?** (ledger D1, ruled 2026-12-25: moved, unruled, to second-bank)" in printed
+    assert "Which colour" not in printed and "Which parser" not in printed, "one nothing waits on, and one the user answered"
+    assert put_on_page(left) and [q.tag for q in page_of(second).turns[0].questions] == ["Q15"]
+    session(NEXT, previous=NEW)
+    assert "- Q15 **Which bank?**" in said(left_open(NEW, no_answer), ""), "and on to the context after"
+    ticket = home.parent / "lamp" / "agent" / "tickets" / "ledger.md"
+    ticket.write_text("---\nstatus: done\n---\n\n# Ledger\n\n## Brief\n\nx\n\n## Questions\n\n- [D1] **Which bank?**\n\n## Comments\n")
+    assert "(ledger D1, its ticket done with it unruled)" in said(left_open(NEW, no_answer), "")
+    ticket.unlink()
+    assert "(ledger D1, no longer in the tracker)" in said(left_open(NEW, no_answer), "")
+
+
 def test_a_page_kept_in_the_agent_repo_is_read_there(session: Session, home: Path) -> None:
     """Where a session that ended before mx kept the records outside the checkout left its page."""
     before = session(OLD, ASKED)

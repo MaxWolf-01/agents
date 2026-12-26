@@ -19,7 +19,7 @@ from base_harness import homes, read_transcript, session_id, transcript_of
 from narrator import LINK_TARGET
 from session_page import (
     CARRIED, FRONTMATTER, LEAD, PAGE, STAMP, URL, Question, RecordError, Session, TicketQuestion, ToDo, account, file_part, local_file,
-    located, open_questions, open_todos, pages_directory, predecessor, read_session, split_sections,
+    located, open_todos, pages_directory, predecessor, read_session, split_sections, waits,
 )
 from session_plan import PLAN, PlanStep, plan_text, undone, walk
 from transcripts import SHELLS
@@ -65,13 +65,16 @@ def left_open(session: str, ask: Ask = asked) -> LeftOpen:
     if (directory := contexts[session]) is None:
         return left
     page = read_session(directory, said_in)
-    questions, todos = open_questions(page), open_todos(page)
+    steps = undone(tuple(moved(s, page) for s in page.plan))
+    waited_on = {tag for s in walk(steps) for tag in s.waits} - page.settled.keys()
+    # a ticket's ruling may only say where the question went, so it settles none a step still waits on
+    questions = [(t, q) for t in page.turns for q in t.questions if waits(q, page.settled) or q.handle in waited_on]
+    todos = open_todos(page)
     records = [*page.turns, *page.chats]
     return replace(
         left, page=directory / PAGE, questions=tuple(q for _, q in questions), todos=tuple(d for _, d in todos),
         written=tuple(as_written(turn.path, item.handle, page) for turn, item in [*questions, *todos]),
-        steps=undone(tuple(moved(s, page) for s in page.plan)),
-        at=max((r.written or datetime.fromtimestamp(r.path.stat().st_mtime, UTC) for r in records), default=left.at))
+        steps=steps, at=max((r.written or datetime.fromtimestamp(r.path.stat().st_mtime, UTC) for r in records), default=left.at))
 
 
 # ---- the contexts --------------------------------------------------------------
@@ -226,7 +229,7 @@ def said(left: LeftOpen, record: str) -> str:
     if not left:
         return ""
     listed = {
-        "Questions": [f"- {q.handle} **{q.headline}** {getattr(q, 'detail', '')}".rstrip() for q in left.questions],
+        "Questions": [f"- {q.handle} **{q.headline}** {getattr(q, 'detail', '')}".rstrip() + on_ticket(q) for q in left.questions],
         "To do": [f"- {d.handle} **{d.headline}** {d.detail}".rstrip() for d in left.todos],
         "Plan steps not done": plan_text(left.steps).splitlines(),
         "Still running": [f"- {line}" for line in left.running],
@@ -238,3 +241,12 @@ def said(left: LeftOpen, record: str) -> str:
              if left.questions or left.todos else "")
     page = f"The page they stood on: {left.page.as_uri()}, where `#q7` opens Q7 and `#a2` opens A2." if left.page else ""
     return "\n\n".join(["# Left open by the context before", *filter(None, ["\n".join(filter(None, [where, page]))]), *(f"## {name}\n\n" + "\n".join(lines) for name, lines in listed.items() if lines)]) + "\n"
+
+
+def on_ticket(q: Question | TicketQuestion) -> str:
+    """What the ticket of a question it no longer holds open says of it."""
+    if isinstance(q, TicketQuestion) or not q.ruled:
+        return ""
+    if q.named is None:
+        return f" ({q.ticket}, no longer in the tracker)"
+    return f" ({q.ticket}, " + (f"ruled {q.named.ruled}: {q.named.answer})" if q.named.ruled else "its ticket done with it unruled)")
