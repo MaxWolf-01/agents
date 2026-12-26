@@ -557,6 +557,16 @@ check "and its log stays" kept "$(cat "$JOB_STATE_DIR/jt-closes/log")"
 "$job" run jt-closes-tty --tty -- bash -c 'exit 3' >/dev/null 2>&1
 check "so does a failed --tty job's" closed "$(session_gone jt-closes-tty)"
 
+"$job" run jt-asks-leaves -- bash -c 'read -r -p "answer: " a < /dev/tty; sleep 6158 >/dev/null 2>&1 & echo $!' >/dev/null
+await jt-asks-leaves "answer:"
+tmux send-keys -t "=job-jt-asks-leaves:" Enter
+"$job" wait jt-asks-leaves --deadline 10 >/dev/null
+timeout 10 tail --pid="$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-asks-leaves/meta")" -f /dev/null
+left=$(grep -o '[0-9]*$' "$JOB_STATE_DIR/jt-asks-leaves/log")
+check "a process that a command left running after it asked outlives the session" "closed|yes" \
+    "$(session_gone jt-asks-leaves)|$(kill -0 "$left" 2>/dev/null && echo yes)"
+kill "$left" 2>/dev/null
+
 # Someone reading the pane keeps it until they detach. The client is a pane of another session.
 "$job" run jt-watched -- bash -c 'until [ -e "$1" ]; do sleep 0.1; done' _ "$scratch/watched" >/dev/null
 tmux new-session -d -s viewer "env -u TMUX tmux attach -t '=job-jt-watched'"
@@ -1308,6 +1318,20 @@ check "and its pane says which session asks, on a line of its own" "Asked by ses
 tmux send-keys -t "=job-jt-call-asks:" Enter
 told jt-call-asks
 check "and one does once it is answered" 'Job jt-call-asks ended with exit 4 after … s: `ask`. `job log jt-call-asks` shows its output.' "$(heard)"
+# ctrlc_at_prompt <job> <run or call> [<flag>...]: Ctrl-C at the job's prompt, and the exit in its status line with what its agent hears.
+ctrlc_at_prompt() {
+    as_agent "$job" "$2" "$1" "${@:3}" -- bash -c 'read -r -p "answer: " a < /dev/tty; exit 4' >/dev/null
+    marked "$1" >/dev/null
+    await "$1" "answer:"
+    tmux send-keys -t "=job-$1:" C-c
+    "$job" wait "$1" --deadline 10 >/dev/null
+    told "$1"
+    echo "$(exit_in "$1")|$(heard | sed 's/: `.*//')"
+}
+check "Ctrl-C at a run's prompt ends the command alone: the job ends with its exit, and the agent hears that" \
+    "130|Job jt-ctrlc-asks ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-asks run)"
+check "so does it at a call's" "130|Job jt-ctrlc-call ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-call call --within 20)"
+check "and at a --tty job's" "130|Job jt-ctrlc-tty ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-tty run --tty)"
 # A call with no window is a spawned session's, which no message reaches.
 asked=$(as_agent timeout 20 "$job" call jt-call-asks-spawned --no-window -- bash -c 'read -r a < /dev/tty')
 check "a call with no window whose command waits for input returns at once, and promises no message" \
