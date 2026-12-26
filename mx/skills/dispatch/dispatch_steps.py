@@ -665,6 +665,7 @@ class Repo:
     into: str  # the local branch a merge made here lands on
     history: History = field(repr=False)
     check: str = ""  # what that merge has to pass, as the repo list names it
+    setup: str = ""  # what sets that merge's worktree up first, as the repo list names it
 
     def tip(self, ref: str) -> str | None:
         return self.history.refs().at.get(ref)
@@ -690,13 +691,13 @@ class Listed:
                 raise Died()
             read = {}
             for line in said.splitlines():
-                name, path, integration, check = line.split("\t")
+                name, path, integration, check, setup = line.split("\t")
                 history = yield HistoryOf(Path(path))
                 if self.parent and f"refs/heads/{self.parent}" in history.refs().at:
-                    read[name] = Repo(Path(path), (self.parent,), self.parent, history, check)
+                    read[name] = Repo(Path(path), (self.parent,), self.parent, history, check, setup)
                     continue
                 onto = tuple(ref for ref in (integration, f"origin/{integration}") if commit_of(history, ref))
-                read[name] = Repo(Path(path), onto, integration, history, check)
+                read[name] = Repo(Path(path), onto, integration, history, check, setup)
             self.read = read
         return self.read
 
@@ -1215,9 +1216,9 @@ def merge_ticket(here: Here, read: dict, slug: str, verify: str, listed: Listed)
     """Lands each ticket branch `landing.merges_of` names through `mq`, on its repo's own base whatever
     the checkout there has out. The merge commit has the ticket's H1 as its subject and a `Ticket: <slug>`
     trailer, by which the tracker finds the merge once the branch is gone. The code repo's check is
-    <verify>, a listed repo's the one the repo list names, and mq's default where there is neither. A
-    conflict or a red check stops there and names the repos already merged, which a second run leaves
-    as they are."""
+    <verify>, a listed repo's check and setup are what the repo list names, and mq's default stands in
+    for each one not named. A conflict or a red check stops there and names the repos already merged,
+    which a second run leaves as they are."""
     ticket = one_ticket(read, slug)
     if ticket["repos"]:
         yield from listed.repos()
@@ -1228,7 +1229,7 @@ def merge_ticket(here: Here, read: dict, slug: str, verify: str, listed: Listed)
         check = verify if name == "code" else repo.check
         out = repo.history.refs().out
         merged = yield run(str(here.caller.skill.parent / "mq" / "mq.py"), "merge", f"ticket/{slug}", "--into", repo.into,
-                           *(["--check", check] if check else []), cwd=repo.top, input=f"{ticket['title']}\n\nTicket: {slug}\n")
+                           *(["--check", check] if check else []), *(["--setup", repo.setup] if repo.setup else []), cwd=repo.top, input=f"{ticket['title']}\n\nTicket: {slug}\n")
         if merged.code:
             raise Died(unmerged_said(slug, name, repo.into, merged.code, merging[:at]))
         if out == repo.into and repo.history.refs().out != repo.into:
@@ -1449,7 +1450,7 @@ def resolve(args: list[str], cmd: str, caller: Caller) -> Steps[tuple[str, str]]
     return host, session
 
 
-def attach(args: list[str], caller: Caller) -> Steps[int]:
+def attach(args: list[str], caller: Caller) -> Steps[None]:
     """Opens the pane. What is typed into it while the runner runs, its shell runs once the runner exits."""
     host, session = yield from resolve(args, "attach", caller)
     yield Say("nested in your own session: detach with your prefix twice, then d" if caller.env.get("TMUX")
@@ -1457,7 +1458,6 @@ def attach(args: list[str], caller: Caller) -> Steps[int]:
     # `=name:` is the session by its exact name: a bare one also matches a longer name by prefix.
     opened = ("tmux", "attach", "-t", f"={session}:")
     yield Become(opened, without="TMUX") if host == caller.me else Become(("ssh", "-t", host, remote_line(opened)))
-    return 0
 
 
 def peek(args: list[str], caller: Caller) -> Steps[int]:
@@ -1475,12 +1475,13 @@ def peek(args: list[str], caller: Caller) -> Steps[int]:
     return 0
 
 
-COMMANDS: dict[str, Callable[[list[str], Caller], Steps[int]]] = {
+# None from a command that became another: its process is gone.
+COMMANDS: dict[str, Callable[[list[str], Caller], Steps[int | None]]] = {
     "claim": claim, "push": push, "prompt": prompt, "ctl": ctl, "wait": wait, "fetch": fetch, "review": review,
     "accept": accept, "ps": ps, "attach": attach, "peek": peek}
 
 
-def dispatched(command: str, args: list[str], caller: Caller) -> Steps[int]:
+def dispatched(command: str, args: list[str], caller: Caller) -> Steps[int | None]:
     if command not in COMMANDS:
         raise Died(f"unknown command: {command}")
     if command in ("claim", "prompt", "wait", "fetch", "review", "accept") and not args:

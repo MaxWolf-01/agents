@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["tyro"]
 # ///
-"""The `.test` files, each a script that a full-path check runs whole (tests/conftest.py): the set of them only shrinks.
+"""The `.test` files, scripts the full path runs (tests/conftest.py): the set of them only shrinks.
 
 Example:
 

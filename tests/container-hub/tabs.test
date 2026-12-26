@@ -17,7 +17,8 @@ only of its own build, and its own version's; skips with no nix or no unshare.
 
 Examples:
 
-    tests/container-hub/tabs.test
+    tests/container-hub/tabs.test                 # every scenario
+    tests/container-hub/tabs.test chromium-stall
 """
 
 import json
@@ -36,9 +37,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402
-from check import BIN, check, fail, finish, free_port, needs, settles, until  # noqa: E402
+from check import BIN, check, fail, finish, free_port, named, needs, run_scenario, scenario, settles, until  # noqa: E402
 
 TABS = 10
+ALONE = "HUB_TABS_OFFLINE"  # set for the run inside the network namespace
 READY = """(sid) => {
   const f = document.querySelector('#session-frames > .current iframe');
   return window.wc && wc.current === sid && f?.contentDocument?.readyState !== 'loading' && f.contentDocument.URL !== 'about:blank' && f.contentDocument.body?.childElementCount > 0;
@@ -296,9 +298,9 @@ def stalled(browser, scratch: Path, name: str, shared: bool = True) -> None:
     """hub-tabs-share-one-set-of-streams: a stream that stalls with its connection open is opened anew, and so is one
     then stuck connecting, and every tab following it reads what it missed, with no reload; and a stream the hub
     refused, opened anew on a reload before its clock ran out, is the only one of it. pc's hub sends a quiet stream a
-    keepalive every three seconds; the laptop's is an older hub's, whose comment keepalive no page hears. Without
+    keepalive every two seconds; the laptop's is an older hub's, whose comment keepalive no page hears. Without
     `shared`, the browser has no shared worker, and each tab a worker of its own."""
-    hosts = Hosts(scratch / name, keepalive={"pc": 3}, bins={"laptop": older_hub(scratch / name)})
+    hosts = Hosts(scratch / name, keepalive={"pc": 2}, bins={"laptop": older_hub(scratch / name)})
     proxy = Proxy(hosts.port)
     context = browser.new_context()
     if not shared:
@@ -344,7 +346,7 @@ def stalled(browser, scratch: Path, name: str, shared: bool = True) -> None:
         hosts.close()
 
 
-def offline(browser, scratch: Path) -> None:
+def loopback_alone(browser, scratch: Path) -> None:
     """With nothing but loopback, and every request that leaves the laptop taken and never answered, as on a network
     that drops them: the hubs start and a tab loads, shows a session's page and follows it."""
     hosts = Hosts(scratch / "offline")
@@ -366,7 +368,45 @@ def offline(browser, scratch: Path) -> None:
         hosts.close()
 
 
+@scenario
+def firefox_many_tabs(pw, scratch: Path) -> None:
+    many_tabs(pw.firefox.launch(), scratch, "firefox")
+
+
+@scenario
+def firefox_stall(pw, scratch: Path) -> None:
+    stalled(pw.firefox.launch(), scratch, "firefox-stall")
+
+
+@scenario
+def firefox_own_worker(pw, scratch: Path) -> None:
+    stalled(pw.firefox.launch(), scratch, "firefox-own-worker", shared=False)
+
+
+@scenario
+def chromium_many_tabs(pw, scratch: Path) -> None:
+    many_tabs(pw.chromium.launch(), scratch, "chromium")
+
+
+@scenario
+def chromium_stall(pw, scratch: Path) -> None:
+    stalled(pw.chromium.launch(), scratch, "chromium-stall")
+
+
+@scenario
+def offline(pw, scratch: Path) -> None:
+    """loopback_alone in a network namespace holding loopback alone: one whose root brings lo up, and in it this user again."""
+    if os.environ.get(ALONE):
+        return loopback_alone(pw.firefox.launch(), scratch)
+    sys.stdout.flush()  # before what the run in the namespace prints
+    run = subprocess.run(["unshare", "-rn", "sh", "-c", 'ip link set lo up && u=$0 g=$1 && shift && exec unshare --user --map-user="$u" --map-group="$g" "$@"',
+                          str(os.getuid()), str(os.getgid()), sys.executable, __file__, "offline"],
+                         env={**os.environ, ALONE: "1", "UV_OFFLINE": "1"})
+    check("the run in a network namespace of its own passes", 0, run.returncode)
+
+
 def main() -> None:
+    names = named(sys.argv[1:], __doc__)
     if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:  # the browsers nix builds, and the Playwright that drives them
         needs("nix", "unshare")
         browsers, version = nix("build", "--no-link", "--print-out-paths", "nixpkgs#playwright-driver.browsers"), \
@@ -374,41 +414,14 @@ def main() -> None:
         python = ["uv", "run", "--quiet", "--no-project", "--with", f"playwright=={version}", "python"]
         if subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "1"}, capture_output=True).returncode:
             subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "0"}, check=True)
-        os.execvpe("uv", [*python, __file__], {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": browsers})
+        os.execvpe("uv", [*python, __file__, *names], {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": browsers})
     from playwright.sync_api import sync_playwright
-
-    if os.environ.get("HUB_TABS_OFFLINE"):
-        scratch = Path(sys.argv[1])
-        with sync_playwright() as pw:
-            browser = pw.firefox.launch()
-            try:
-                offline(browser, scratch)
-            finally:
-                browser.close()
-        finish()
 
     scratch = Path(tempfile.mkdtemp(prefix="hub-tabs."))
     try:
-        with sync_playwright() as pw:
-            for name, kind in (("firefox", pw.firefox), ("chromium", pw.chromium)):
-                browser = kind.launch()
-                try:
-                    many_tabs(browser, scratch, name)
-                    stalled(browser, scratch, f"{name}-stall")
-                    if name == "firefox":
-                        stalled(browser, scratch, "firefox-own-worker", shared=False)
-                finally:
-                    browser.close()
-        sys.stdout.flush()  # before what the run in the namespace prints
-        # loopback alone: a namespace of its own, whose root brings lo up, and in it this user again
-        uid, gid = os.getuid(), os.getgid()
-        run = subprocess.run(["unshare", "-rn", "sh", "-c", 'ip link set lo up && u=$0 g=$1 && shift && exec unshare --user --map-user="$u" --map-group="$g" "$@"',
-                              str(uid), str(gid), sys.executable, __file__, str(scratch)],
-                             env={**os.environ, "HUB_TABS_OFFLINE": "1", "UV_OFFLINE": "1"})
-        if run.returncode not in (0, 1):
-            fail("offline: the run in a network namespace of its own", f"exited {run.returncode}")
-        elif run.returncode:
-            fail("offline: see above")
+        for name in names:
+            with sync_playwright() as pw:  # which closes the browser the scenario launched
+                run_scenario(name, pw, scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     finish()

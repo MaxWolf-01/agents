@@ -26,7 +26,7 @@ import critic
 import model_call
 import session_log
 from session_page import (
-    BLIND, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_links, check_secrets,
+    BLIND, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_linked, check_links,
     check_ticket_questions, check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session,
     read_transcript, said, sent, settle, settled_in, tracker, turn_of, turn_starts,
 )
@@ -349,7 +349,7 @@ def check_notes(session: Session, notes: Path) -> None:
     check_ticket_questions(session.root, turn)
     check_links(session.root, session.directory, turn)
     leaned = (Link("", path, "") for card in cards.values() for path in artefacts_of(card.text, session))
-    check_secrets(session, replace(turn, links=(*turn.links, *leaned)))
+    check_linked(session, replace(turn, links=(*turn.links, *leaned)))
 
 
 def turn_from(notes: Path, root: Path) -> Turn:

@@ -26,10 +26,7 @@ def accounts() -> dict[str, dict[str, str | None]]:
 def held_up(directory: Path, env: dict[str, str | None]) -> str:
     """agy 1.6.2 asks whether to trust a directory before it takes a first prompt there, though one above it is
     trusted and whatever its permission mode."""
-    try:
-        trusted = loaded_json(agy_directory() / "settings.json").get("trustedWorkspaces") or []
-    except ValueError:
-        trusted = []
+    trusted = loaded_json(agy_directory() / "settings.json").get("trustedWorkspaces") or []
     if str(directory) in trusted:
         return ""
     return f"Antigravity has no record of being trusted in {directory}, so its trust dialog may hold the prompt until it is accepted in that window."

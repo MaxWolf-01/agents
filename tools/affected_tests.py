@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 from collections import defaultdict
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,6 +47,7 @@ def changed(base: str) -> set[Path]:
     return {ROOT / name for name in names}
 
 
+@cache
 def named_in(path: Path) -> set[str]:
     """The names a file uses for other files: path segments, words with a file suffix, and for
     Python the modules it imports."""

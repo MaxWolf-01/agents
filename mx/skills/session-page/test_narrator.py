@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from cold_stamp import marked
 import critic
 import forked
 import model_call
@@ -81,7 +82,7 @@ def notes(worked_example: Path, unrecorded: Path) -> Path:
     ticket.parent.mkdir(parents=True, exist_ok=True)
     ticket.write_text("---\nstatus: review\n---\n\n# Ledger banks\n\n## Questions\n\n- [D5] **Does the first bank go?** It is read.\n")
     (worked_example / "show").mkdir()
-    (worked_example / "show" / "banks.html").touch()
+    (worked_example / "show" / "banks.html").write_text(marked("<p>Two banks</p>", "read"))
     path = worked_example / "notes" / "05.md"
     path.parent.mkdir()
     path.write_text(NOTES)
@@ -230,7 +231,7 @@ def test_a_critic_reads_the_question_and_its_artefacts_alone_and_the_session_wei
     notes.write_text(DESIGN)
     (worked_example / "show" / "ledger.md").write_text("Every entry since <2024>.\n")
     (worked_example / "show" / "banks.png").write_bytes(b"\x89PNG\xff")
-    (worked_example / "show" / "banks.html").write_text("<style>p {}</style><p>Two banks, one ledger</p>")
+    (worked_example / "show" / "banks.html").write_text(marked("<style>p {}</style><p>Two banks, one ledger</p>", "read"))
     prompts = models()
     n = narrate(worked_example, unrecorded)
     [seen] = prompts["critic"]
@@ -425,6 +426,11 @@ REFUSED = {
     "a tag an earlier turn used": (lambda n: n.write_text(NOTES.replace("[Q8]", "[Q1]")), "Q1 was already asked"),
     "a question of no kind": (lambda n: n.write_text(NOTES.replace("  - Kind: permission\n", "")), "Q8 needs a `  - Kind: <kind>` line"),
     "a file that does not exist": (lambda n: (n.parent.parent / "show" / "banks.html").unlink(), "does not exist"),
+    "a page changed since its cold read": (
+        lambda n: (page := n.parent.parent / "show" / "banks.html").write_text(page.read_text() + "<p>More</p>"), "cold as it stands. Run `cold-read"),
+    "a question leaning on a page nobody read cold": (
+        lambda n: ((n.parent.parent / "show" / "q.html").write_text("<p>Q</p>"), n.write_text(NOTES.replace("  - Kind: permission\n", "  - Kind: permission\n  - show/q.html: both\n"))),
+        "q.html cold as it stands"),
     "a link to a file that holds a secret": (
         lambda n: ((n.parent.parent / "show" / ".env").touch(), n.write_text(NOTES.replace("show/banks.html", "show/.env"))), "holds a secret"),
     "a question leaning on a file that holds a secret": (
@@ -624,7 +630,7 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     monkeypatch.setattr(narrator.session_log, "LOG", tmp_path / "log.jsonl")
     monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
     (worked_example / "show" / "ledger.md").write_text("Two banks: one keeps the entries, one keeps the totals.\n")
-    (worked_example / "show" / "banks.html").write_text("<p>Two banks, one ledger</p>")
+    (worked_example / "show" / "banks.html").write_text(marked("<p>Two banks, one ledger</p>", "read"))
     (worked_example / "show" / "banks.png").write_bytes(b"\x89PNG")
     notes.write_text(DESIGN)
     n = narrate(worked_example, unrecorded)

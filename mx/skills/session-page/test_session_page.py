@@ -27,7 +27,6 @@ import os
 import re
 import shutil
 import sys
-import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -439,14 +438,17 @@ def test_the_turns_run_newest_first_with_only_the_newest_open(worked_example: Pa
     assert [row.key for row in rows if row.open] == ["04"]
 
 
+@pytest.mark.parametrize(("zone", "days"), [("America/Los_Angeles", "2026-09-22 – 2026-09-23"), ("Asia/Tokyo", "2026-09-23")])
 def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_of_yours_is(
-    worked_example: Path, transcript: Path, tmp_path: Path
+    worked_example: Path, transcript: Path, tmp_path: Path, clock_in: Callable[[str], None], zone: str, days: str
 ) -> None:
     """session-page-turns-decluttered, read off the page as text: each turn's date, the number of
     turns and the dates they span, a turn that links no artefact under its headline in the
     timeline, and the line that stands in for the user's messages on record 3, whose write the
     transcript lacks, and on a chat turn after the newest record with nothing said before it; on no
-    other turn."""
+    other turn. The turns the transcript has ran from 21:00 to 02:00 UTC, within one day in each zone;
+    record 3 is dated the 23rd."""
+    clock_in(zone)
     unwritten = tmp_path / "t.jsonl"
     unwritten.write_text("".join(line for line in transcript.read_text().splitlines(keepends=True) if "/turns/03.md" not in line))
     at = datetime(2026, 9, 23, 2, 0, tzinfo=UTC)
@@ -461,9 +463,8 @@ def test_the_page_shows_each_turns_date_the_count_and_span_and_where_no_message_
         chat.stem: True, "04": False, "03": True, "02": False, "01": False}
     shown = {key: re.search(r'class="when" data-tip="([^"]+)">([^<]+)<', elements(rendered, a)[a]).groups() for key, a in anchor.items()}
     assert shown == {row.key: (row.when, row.when.split(" ")[-1]) for row in page.rows}, "each turn shows its time, its date on hover"
-    days = sorted(row.when[:10] for row in page.rows)
     meta = elements(rendered, "meta")["meta"]
-    assert text_of(meta).startswith(f"5 {days[0]} – {days[-1]} "), "the first and the last day"
+    assert text_of(meta).startswith(f"5 {days} 02:30 "), "the first and the last day, or the only one"
     assert [html.unescape(t) for t in re.findall(r'data-tip="([^"]+)"', meta)] == [
         "5 turns", "The days the turns fall on", f"Rendered {NOW:%Y-%m-%d %H:%M}",
         "Copy the session as markdown (Y)\nEvery message and every turn, oldest first.",
@@ -528,7 +529,7 @@ AFTER = "b3e0a9d2-5f17-4c8e-9e21-6a4d0c7f8e13"  # a session that continues the w
 
 
 def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
-    worked_example: Path, transcript: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    worked_example: Path, transcript: Path, tmp_path: Path, clock_in: Callable[[str], None],
 ) -> None:
     """pages-link-across-handoffs and session-page-shows-its-fork: under its title, the page names
     the session it continues, each that continues it, and the session it forks with that session's
@@ -546,13 +547,8 @@ def test_the_lines_under_the_title_link_the_sessions_before_after_and_forked(
     (copy / "session.md").write_text("# Grill the saved views\n")
     (copy / PAGE).write_text("<html></html>")
     (worked_example / FORKED_FROM).write_text(json.dumps(FORK_RECORD | {"page": str(copy)}))
-    monkeypatch.setenv("TZ", "Europe/Berlin")  # two hours ahead of the record's UTC in October
-    time.tzset()
-    try:
-        line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
-    finally:
-        monkeypatch.undo()
-        time.tzset()
+    clock_in("Europe/Berlin")  # two hours ahead of the record's UTC in October
+    line = elements(render_session(worked_example, transcript, now=NOW), "handoffs")["handoffs"]
     assert text_of(line) == "Plan the ledger import b3e0a9d2 Grill the saved views"
     assert re.findall(r'href="([^"]+)"', line) == [(before / PAGE).as_uri(), (after / PAGE).as_uri(), (copy / PAGE).as_uri()]
     assert [html.unescape(t).split("\n") for t in re.findall(r'data-tip="([^"]+)"', line)] == [

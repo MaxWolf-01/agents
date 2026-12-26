@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from installing import Failed, link, repo, run, say, tilde, write
+from installing import Failed, link, repo, run, say, there, tilde, with_lines, write
 
 HOLDS = ("claude plugin",)
 MX, MARKETPLACE, SOURCE = "mx@MaxWolf-01", "MaxWolf-01", "MaxWolf-01/agents"
@@ -31,9 +31,7 @@ class Install:
 
     def place(self) -> Path:
         """Put everything but the plugins into the profile, and give its home."""
-        also, skills = ([path.expanduser().absolute() for path in given] for given in (self.also, self.skills))
-        if missing := [path for path in also if not path.is_file()] + [path for path in skills if not path.is_dir()]:
-            raise Failed(f"{', '.join(map(tilde, missing))}: not there")
+        also, skills = there(self.also), there(self.skills, Path.is_dir)
         source, home = repo() / "claude", default() if not self.profile else Path.home() / f".claude-{self.profile}"
         for name in ("settings.json", "commands", "output-styles", *(["mcp.json"] if home == default() else [])):
             link(home / name, source / name)
@@ -59,12 +57,7 @@ def import_into(at: Path, files: list[Path]) -> None:
     if at.is_symlink():
         say(f"{tilde(at)} no longer links to {tilde(at.readlink())}")
         at.unlink()
-    write(at, with_imports(at.read_text() if at.is_file() else "", [tilde(file) for file in files]))
-
-
-def with_imports(text: str, files: list[str]) -> str:
-    lines = text.splitlines()
-    return "".join(f"{line}\n" for line in [*lines, *(line for line in map("@{}".format, files) if line not in lines)])
+    write(at, with_lines(at.read_text() if at.is_file() else "", [f"@{tilde(file)}" for file in files]))
 
 
 def claude(home: Path, *arguments: str, read: bool = False) -> str:

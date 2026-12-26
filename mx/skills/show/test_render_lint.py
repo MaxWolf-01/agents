@@ -43,7 +43,6 @@ A run launches Chromium, so these take a second or two each.
 
 import json
 import os
-import subprocess
 import sys
 import threading
 from collections.abc import Iterator
@@ -52,7 +51,8 @@ from pathlib import Path
 
 import pytest
 
-from lint_pages import LINT, NARROW, RESTLESS, WIDE, page_of
+import browsing
+from lint_checks import LINT, NARROW, RESTLESS, WIDE, page_of
 
 # Every check here starts a browser.
 pytestmark = pytest.mark.full_path
@@ -148,13 +148,7 @@ def lint(tmp_path: Path, body: str, *flags: str, crops: Path | None = None, at: 
     """The tool over `body` as a page, at the address `at` appends to it. Exit code and findings."""
     page = tmp_path / "page.html"
     page.write_text(page_of(body))
-    run = subprocess.run(
-        [str(LINT), f"{page}{at}", "--json", *flags, *(["--crops", str(crops)] if crops else [])],
-        capture_output=True, text=True, env=os.environ | (env or {}),
-        # past the browser's launch limit (Playwright's 180 s) and the page's patience, so a run
-        # that went on waiting fails the check rather than holding up the suite
-        timeout=300,
-    )
+    run = browsing.run([LINT, f"{page}{at}", "--json", *flags, *(["--crops", crops] if crops else [])], env=os.environ | (env or {}))
     assert run.returncode in (0, 1, 2) and run.stdout, run.stderr
     return run.returncode, json.loads(run.stdout)
 

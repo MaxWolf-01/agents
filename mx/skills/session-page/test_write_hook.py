@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from cold_stamp import marked
+import blind_test
 import session_page
 import write_hook
 from stop_hook import END
@@ -35,7 +37,7 @@ def worked_example(worked_example: Path, tmp_path: Path) -> Path:
     back a record whose links point at nothing."""
     for link in (link for turn in session_page.read_turns(worked_example / "turns") for link in turn.links):
         (tmp_path / link.path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / link.path).touch()
+        (tmp_path / link.path).write_text(marked("<p>drawn</p>", "read"))
     return worked_example
 
 
@@ -199,8 +201,57 @@ def test_a_record_linking_a_file_that_does_not_exist_goes_back_until_the_link_fi
     assert END in answer
 
     (worked_example / "show").mkdir()
-    (worked_example / "show" / "rule.html").touch()
+    (worked_example / "show" / "rule.html").write_text(marked("<p>The rule</p>", "read"))
     assert run(wrote(record, writing, "Edit")) == ""
+
+
+PUT = {
+    "under Links": "## Links\n\n- [The page]({path}): it\n",
+    "under a question": "## Questions\n\n- [Q90] **Which one?**\n  - (a) One\n  - (b) Two\n  - [The page]({path}): both\n",
+    "as a path in the Details": "## Details\n\nIt is `{path}`.\n\n",
+}
+
+
+@pytest.mark.parametrize("put", PUT.values(), ids=PUT)
+def test_a_record_linking_a_page_goes_back_until_the_page_was_read_cold(
+    put: str, worked_example: Path, writing: Path, run: Callable[[dict], str],
+) -> None:
+    """A page changed since its read counts as unread; one whose read failed says so itself and passes."""
+    page = worked_example / "show" / "rule.html"
+    page.parent.mkdir()
+    page.write_text("<p>The rule</p>")
+    record = worked_example / "turns" / "04.md"
+    text = record.read_text()
+    record.write_text(text.replace(put.split("\n")[0] + "\n\n", put.format(path="show/rule.html"), 1))
+    assert record.read_text() != text
+    for unread in ("<p>The rule</p>", marked("<p>The rule</p>", "read").replace("rule", "rules")):
+        page.write_text(unread)
+        answer = run(wrote(record, writing))
+        assert answer.startswith(f"{record}:") and f"Run `cold-read {page}`" in answer and END in answer
+    for read in (marked("<p>The rule</p>", "read"), marked("<p>The rule</p>", "unread: no network")):
+        page.write_text(read)
+        assert run(wrote(record, writing, "Edit")) == ""
+
+
+NO_AGENTS_PAGE = {
+    "a diff's page": ("agent/show/x/diff.html", lambda: (Path(session_page.__file__).parents[2] / "bin" / "diffview.html").read_text()),
+    "a blind test": ("agent/show/x/blind-q7.html", lambda: blind_test.page(
+        {"question": "Q7", "title": "Style", "options": {"a": "one", "b": "two"}, "pairs": [{"a": "x", "b": "y"}]}, SESSION)),
+    "a page of a skill of mx's": ("mx/skills/show/examples/page.html", lambda: "<p>"),
+    "a figure": ("agent/show/x/figure.svg", lambda: "<svg/>"),
+}
+
+
+@pytest.mark.parametrize("path, text", NO_AGENTS_PAGE.values(), ids=NO_AGENTS_PAGE)
+def test_a_file_that_is_no_page_an_agent_wrote_for_the_user_needs_no_cold_read(
+    path: str, text: Callable[[], str], worked_example: Path, writing: Path, run: Callable[[dict], str],
+) -> None:
+    file = project_of(worked_example) / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text())
+    record = worked_example / "turns" / "04.md"
+    record.write_text(record.read_text().replace("## Links\n\n", f"## Links\n\n- [It]({path}): it\n", 1))
+    assert run(wrote(record, writing)) == ""
 
 
 SECRETS = {

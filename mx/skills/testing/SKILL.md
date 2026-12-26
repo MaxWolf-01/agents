@@ -17,9 +17,12 @@ Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 
 ## Two kinds of run
 
-**The fast suite** is `make test`: it touches nothing outside the checkout and its own scratch directory: no browser, desktop, network or sleeps. A test that runs the project's own script as a subprocess in that scratch directory belongs in it. It runs on every change, and the three jobs live in it. A test in it that starts one of those is a **Full Path in the Fast Suite**.
+**The fast suite** is `make test`: it touches nothing outside the checkout and its own scratch directory: no browser, desktop, network or sleeps.
+Its tests are calls: a call holds what the code decides, from what a command prints for what it read to what is refused and in which words. A new one starts no process.
+The suite runs on every change, and the three jobs live in it. A test in it that starts one of those is a **Full Path in the Fast Suite**.
 
 **Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN. They stay out of `make test`, behind a target of their own (`make test-full-path`), and run deliberately on a host that has what they drive: before a release, and on a change that reaches their path. A change reaches the full-path checks in the test files that exercise what it touched.
+That a command's parts are joined, so that it runs by its path, hands the decision what it read and does what the decision says, is one full-path check per command.
 
 In either, a test waits on an event (the ready line on a process's output, a socket accepting, a process exit, a signal, a selector in the page) or on a stand-in clock run forward (the page's, a seam the code takes).
 A deadline only bounds the wait, and its failure says what was waited for.

@@ -329,8 +329,10 @@ def environment(toy: Path, **extra: str) -> dict[str, str]:
     (bin_dir / "host-slots").write_text(FAKE_HOST_SLOTS)
     (bin_dir / "host-slots").chmod(0o755)
     (toy.parent / "home").mkdir(exist_ok=True)
-    # An interactive zsh with no .zshrc in ZDOTDIR starts its new-user wizard in the pane.
+    # An interactive zsh with no .zshrc in ZDOTDIR starts its new-user wizard in the pane. Without GLOBAL_RCS it skips
+    # the machine's /etc/zshrc, whose compinit takes a home it has not seen over a second of CPU on NixOS.
     (toy.parent / "home" / ".zshrc").touch()
+    (toy.parent / "home" / ".zshenv").write_text("unsetopt GLOBAL_RCS\n")
     plugin = mx(toy.parent)
     tmux_dir(toy).mkdir(exist_ok=True)
     (toy.parent / "tmp").mkdir(exist_ok=True)
@@ -1278,9 +1280,9 @@ def test_a_worker_inherits_the_projects_settings_and_the_hosts_mx_and_nothing_el
 
     attempts = [line for line in (tmp_path / "bin" / "claude.calls").read_text().splitlines() if line.startswith("-p ")]
     inherits = ("--setting-sources project", "--strict-mcp-config", f"--plugin-dir {runner / 'run-1.plugin'}",
-                '--settings {"autoMemoryEnabled": false}')
+                f'--settings {{"autoMemoryEnabled": false, "claudeMdExcludes": ["{tmp_path}/.claude/CLAUDE.md"]}}')
     assert attempts and all(flag in line for line in attempts for flag in inherits), attempts
-    assert not any("claudeMdExcludes" in line or "outputStyle" in line for line in attempts), attempts
+    assert not any("outputStyle" in line for line in attempts), attempts
     assert f" and mx {plugin.name} (run-1)" in (runner / "run-1.log").read_text().splitlines()[0]
 
 

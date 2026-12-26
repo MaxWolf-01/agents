@@ -485,6 +485,15 @@ def test_a_permission_another_session_asked_for_is_named_before_it_is_asked(late
     assert [(look["key"], look["picks"]) for look in looks("permissions")] == [(f"{NEW} Q4", [[f"{PUMP} Q1", 75, "same"]])]
 
 
+def test_the_other_session_is_named_as_it_runs_and_read_in_its_transcript_where_it_has_no_page(held, models, narrated, registry: Path) -> None:
+    (held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),)) / session_page.PAGE).unlink()
+    (registry / "1.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": PUMP, "name": "garden-46"}))
+    models(reboot=75)
+    told = narrated()
+    assert "open as garden-46" in told
+    assert f"It has no page; transcript: {transcript_of(registry.parent, PUMP)}" in told
+
+
 @pytest.mark.parametrize(("p", "wording"), [(60, "asks for a permission"), (59, "may ask for a permission"), (30, "may ask for a permission"), (29, "")])
 def test_how_sure_the_look_was_sets_its_wording(p: float, wording: str, held, models, narrated) -> None:
     held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),))

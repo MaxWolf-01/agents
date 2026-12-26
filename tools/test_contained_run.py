@@ -91,15 +91,10 @@ def tagged(tag: str) -> list[int]:
     return [int(pid) for pid in found]
 
 
-def pytest_under(root: int) -> int:
-    """The process running pytest itself, among root's descendants; uv's own command line names pytest too."""
-    for child in map(int, subprocess.run(["pgrep", "-P", str(root)], capture_output=True, text=True).stdout.split()):
-        argv = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
-        if "python" in os.path.basename(argv[0].decode()) and os.path.basename(argv[1].decode()) == "pytest":
-            return child
-        if found := pytest_under(child):
-            return found
-    return 0
+def pytest_of(tag: str) -> int:
+    """The process running pytest itself: the parent of the `sleep` the stand-in test starts directly, which runs until the run ends."""
+    held = subprocess.run(["pgrep", "-f", rf"^sleep 600\.{tag}1$"], capture_output=True, text=True, check=True).stdout.strip()
+    return int(subprocess.run(["ps", "-o", "ppid=", "-p", held], capture_output=True, text=True, check=True).stdout)
 
 
 @pytest.mark.starts_process
@@ -123,7 +118,7 @@ def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., 
         if ending == "make killed":
             os.killpg(run.pid, signal.SIGKILL)
         elif ending == "pytest killed":
-            os.kill(pytest_under(run.pid), signal.SIGKILL)
+            os.kill(pytest_of(tag), signal.SIGKILL)
         run.wait(timeout=120)
         assert (run.returncode == 0) == (ending == "exited")
 
@@ -187,29 +182,38 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
     assert [path.name for path in called.iterdir()] == ["org.freedesktop.secrets"]
 
 
-def suite_run(tmp_path: Path, beside: str) -> list[str]:
-    """`make test` with its node stage running `beside` and its other stages passing at once."""
+# What names a check of every kind to `make test-full-path`, whose pytest stage starts none of them here.
+OF_EVERY_KIND = "TESTS=tools/none.py hypervisor/extension/none.test.ts mx/cli/none.test.ts"
+
+
+def suite_run(tmp_path: Path, beside: str, target: str = "test", named: str = "TESTS=") -> list[str]:
+    """The target with its node stage running `beside` and its other stages passing at once."""
     log, stage = tmp_path / "test.log", ROOT / "tools" / "run_stage"
-    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", "test", "TESTS=",
+    return ["make", "-s", "-o", "hypervisor/extension/node_modules", "-o", "node_modules", target, named,
             f"TEST_LOG={log}", f"STAGE=true {stage}", f"PYTEST_STAGE={stage} pytest {log} /^x/p echo passed",
             f"NODE_STAGE={stage} beside {log} /^x/p {beside}"]
 
 
+EACH_SUITE = pytest.mark.parametrize("suite", [("test", "TESTS="), ("test-full-path", OF_EVERY_KIND)], ids=lambda suite: suite[0])
+
+
 @pytest.mark.starts_process
-def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Path) -> None:
+@EACH_SUITE
+def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Path, suite: tuple[str, str]) -> None:
     (tmp_path / "fails").write_text("exit 4\n")
-    run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}"), cwd=ROOT, capture_output=True, text=True, timeout=60)
+    run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}", *suite), cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert run.returncode != 0
     assert "pytest: passed" in run.stdout and "ERROR beside - exited 4" in run.stdout
 
 
 @pytest.mark.starts_process
-def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awaited: Callable[..., None]) -> None:
+@EACH_SUITE
+def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awaited: Callable[..., None], suite: tuple[str, str]) -> None:
     """Ctrl-C reaches every process of the terminal's group but those a shell started in the background, which ignore it."""
     ready, tag = tmp_path / "ready", f"600.{random.randrange(10**9)}"
     os.mkfifo(ready)
     (tmp_path / "hangs").write_text(f"echo > {ready}\nexec sleep {tag}\n")
-    run = subprocess.Popen(suite_run(tmp_path, f"sh {tmp_path / 'hangs'}"), cwd=ROOT, start_new_session=True,
+    run = subprocess.Popen(suite_run(tmp_path, f"sh {tmp_path / 'hangs'}", *suite), cwd=ROOT, start_new_session=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         # The write end held here makes the fifo read as empty, not as closed, until the stage writes.
@@ -223,13 +227,25 @@ def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awai
     awaited(f"sleep {tag}", within=30)
 
 
+FAST_AND_FULL = f"""
+import shutil
+import pytest
+
+def test_fast():
+    assert {{shutil.which(name) for name in ("gh", "claude", "agy")}} == {{f"{ROOT}/tests/kept-out/{{name}}" for name in ("gh", "claude", "agy")}}
+
+@pytest.mark.full_path
+def test_full(): assert False
+"""
+
+
 @pytest.mark.starts_process
 @pytest.mark.parametrize(("named", "installs"), [("{tmp}/test_kinds.py", False), ("tools/none.test.ts", True),
                                                  ("hypervisor/extension/none.test.ts", True)])
 def test_the_suite_held_to_named_files_runs_their_fast_checks_and_installs_node_modules_for_a_ts_file_alone(
         tmp_path: Path, named: str, installs: bool) -> None:
     """Every node_modules is out of date here, and the npm that would install it is a stand-in that fails."""
-    (tmp_path / "test_kinds.py").write_text("import pytest\n\ndef test_fast(): pass\n\n@pytest.mark.full_path\ndef test_full(): assert False\n")
+    (tmp_path / "test_kinds.py").write_text(FAST_AND_FULL)
     (tmp_path / "npm").write_text(f"#!/bin/sh\necho asked >> {tmp_path}/npm-asked\nexit 1\n")
     (tmp_path / "npm").chmod(0o755)
     run = subprocess.run(["make", "-s", "-W", "package-lock.json", "-W", "hypervisor/extension/package-lock.json", "test", "JOBS=0",

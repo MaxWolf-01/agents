@@ -108,14 +108,10 @@ def test_a_record_the_transcript_shows_no_write_for_carries_no_message_and_says_
 
 
 @pytest.fixture
-def new_york(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def new_york(clock_in: Callable[[str], None]) -> None:
     """The local clock four hours behind UTC, where the worked example's 2026-09-23 00:20Z is still
     the evening of the 22nd."""
-    monkeypatch.setenv("TZ", "America/New_York")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
+    clock_in("America/New_York")
 
 
 # When the turn's record lands on disk, after SPOKEN_AFTER: where a Write call writes it, or where

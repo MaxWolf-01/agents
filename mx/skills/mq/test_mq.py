@@ -77,7 +77,7 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     branch(repo, "feature", "feature.txt")
     before = git(repo, "rev-parse", "master")
 
-    run = queue(repo, "merge", "feature", "--into", "master", "--check", "echo the suite says no; exit 1", "--json")
+    run = queue(repo, "merge", "feature", "--into", "master", "--setup", "echo the installer talks", "--check", "echo the suite says no; exit 1", "--json")
 
     assert run.returncode == 4
     assert git(repo, "rev-parse", "master") == before
@@ -85,6 +85,23 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     assert (result["outcome"], result["tail"]) == ("red", "the suite says no")
     assert Path(result["log"]).read_text() == "the suite says no\n"
     assert "the suite says no" in run.stderr
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--setup", "echo a stale lockfile; exit 1", "--check", "true", "--json")
+
+    assert run.returncode == 4, "a tree that cannot be set up is red too"
+    assert git(repo, "rev-parse", "master") == before
+    result = json.loads(run.stdout)
+    assert (result["outcome"], result["tail"]) == ("red", "a stale lockfile")
+
+    setup = "echo resolved; echo fresh > base.txt; git mv feature.txt 'moved feature.txt'; touch untracked"
+    run = queue(repo, "merge", "feature", "--into", "master", "--setup", setup, "--check", "touch ../../../checked", "--json")
+
+    assert run.returncode == 4, "a setup that changes tracked files is red, since they land without the change"
+    assert git(repo, "rev-parse", "master") == before
+    assert not (repo.parent / "checked").exists()
+    result = json.loads(run.stdout)
+    assert (result["outcome"], result["tail"]) == ("red", "resolved")
+    assert result["reason"].endswith(": base.txt, feature.txt, moved feature.txt")
 
 
 @pytest.mark.starts_process
@@ -95,6 +112,56 @@ def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(r
 
     write(repo, "Makefile", "check:\n\t@echo ran check; exit 1\ntest:\n\t@exit 1\n")
     assert "ran check" in queue(repo, "merge", "feature", "--into", "master").stderr
+
+
+@pytest.mark.parametrize(("files", "setup"), [
+    ({"Makefile": "install:\n\tuv sync\ncheck:\n"}, "make install"),
+    ({"Makefile": "install:\n\tnpm ci\n", "flake.nix": "{}"}, "nix develop -c make install"),
+    ({"Makefile": "check:\n", "flake.nix": "{}"}, ""),
+    ({"justfile": "install:\n"}, ""),
+])
+def test_the_setup_defaults_to_the_makefiles_install_target_in_the_dev_shell_of_a_flake(tmp_path: Path, files: dict[str, str], setup: str) -> None:
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    assert mq.default_setup(tmp_path) == setup
+
+
+def test_what_uv_set_to_run_mq_leaves_its_environment_and_the_callers_stays() -> None:
+    env = {"VIRTUAL_ENV": "/cache/mq-1", "UV": "/bin/uv", "UV_RUN_RECURSION_DEPTH": "1", "UV_OFFLINE": "1", "PATH": "/cache/mq-1/bin:/home/me/bin:/usr/bin"}
+    mq.leave_mqs_own_environment(env)
+    assert env == {"UV_OFFLINE": "1", "PATH": "/home/me/bin:/usr/bin"}
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_check_runs_in_the_environment_its_setup_installed_not_the_one_uv_made_for_mq(repo: Path) -> None:
+    """2026-12-21, yapit: the check's tools found mq's virtualenv and resolved the project's imports against its packages.
+    mq is started by its path, so uv makes that virtualenv."""
+    write(repo, "Makefile", "install:\n\t@touch installed\ncheck:\n\t@test -f installed && env > ../../../seen\n")
+    branch(repo, "feature", "feature.txt")
+    callers = {name: value for name, value in env(repo).items() if name not in ("VIRTUAL_ENV", "UV", "UV_RUN_RECURSION_DEPTH")}
+
+    run = subprocess.run([SCRIPT, "merge", "feature", "--into", "master"], cwd=repo, env=callers, input="a merge\n", capture_output=True, text=True)
+
+    assert run.returncode == 0, run.stderr
+    seen = dict(line.partition("=")[::2] for line in (repo.parent / "seen").read_text().splitlines())
+    assert not {"VIRTUAL_ENV", "UV", "UV_RUN_RECURSION_DEPTH"} & seen.keys() and seen["PATH"] == callers["PATH"]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_setup_that_only_makes_ignored_and_untracked_files_lands_whatever_git_showed_as_modified_before_it(repo: Path) -> None:
+    write(repo, ".gitignore", ".venv\n")
+    (repo / "crlf.txt").write_bytes(b"one\r\ntwo\r\n")
+    git(repo, "add", "crlf.txt")
+    git(repo, "commit", "-q", "-m", "a file every checkout shows as modified once the next commit is in")
+    write(repo, ".gitattributes", "crlf.txt text\n")
+    build = "echo 2 > version; git add version; git commit -q -m release; echo left over >> base.txt"
+
+    run = queue(repo, "commit", "--into", "master", "--build", build, "--setup", "mkdir .venv; touch .venv/lib untracked", "--check", "test -f .venv/lib -a -f untracked")
+
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == git(repo, "rev-parse", "master")
 
 
 @pytest.mark.starts_process
@@ -197,12 +264,12 @@ def test_a_tip_that_moved_during_the_check_sends_the_merge_round_again_on_the_ne
     tip = branch(repo, "feature", "feature.txt")
     moves_master_once = tmp_path / "check"
     moves_master_once.write_text(
-        f"echo round >> {tmp_path}/rounds\n"
+        f"[ -e installed ] || exit 1\necho round >> {tmp_path}/rounds\n"
         f"[ -e {tmp_path}/moved ] && exec test -f outside.txt\n"
         f"touch {tmp_path}/moved; cd {repo} && echo outside > outside.txt && git add outside.txt && git commit -q -m outside\n"
     )
 
-    run = queue(repo, "merge", "feature", "--into", "master", "--check", f"sh {moves_master_once}")
+    run = queue(repo, "merge", "feature", "--into", "master", "--setup", "touch installed", "--check", f"sh {moves_master_once}")
 
     assert run.returncode == 0, run.stderr
     assert (tmp_path / "rounds").read_text() == "round\nround\n"

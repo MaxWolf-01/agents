@@ -562,9 +562,8 @@ class Account:
         return self.reading and DIR / "log" / f"{drain_id(self.name, self.reading['resets_at'])}.jsonl"
 
     def log(self, record: dict, now: float) -> None:
-        if path := self.log_path():
-            with path.open("a") as f:
-                f.write(json.dumps({"at": iso(now), **record}) + "\n")
+        with self.log_path().open("a") as f:
+            f.write(json.dumps({"at": iso(now), **record}) + "\n")
 
     def entry(self, now: float, drain: Drain, s: Settings) -> dict:
         r, path = self.reading, self.log_path()
@@ -754,13 +753,8 @@ class Inotify:
             die(f"cannot watch {directory}: {os.strerror(ctypes.get_errno())}")
 
     def drain(self) -> set[str]:
-        os.set_blocking(self.fd, False)
-        names = set()
-        try:
-            data = os.read(self.fd, 65536)
-        except BlockingIOError:
-            return names
-        i = 0
+        """The names that changed since the last read; blocks until there is one."""
+        names, data, i = set(), os.read(self.fd, 65536), 0
         while i < len(data):
             _, _, _, length = struct.unpack_from("iIII", data, i)
             names.add(data[i + 16:i + 16 + length].rstrip(b"\0").decode())

@@ -1,11 +1,11 @@
 # Explainer pages
 
-An HTML page as the artifact: side-by-side panels, an interactive figure, prose interleaved with figures the reader can poke at. One self-contained file, inline CSS with the house style's [`tokens.css`](house-style/tokens.css) inlined, JS only where the reader interacts. The register in `SKILL.md` binds; the look is the house's, a figure on the page included, and a page the reader pokes at behaves as the house style's How a UI behaves says.
+An HTML page as the artifact: side-by-side panels, an interactive figure, prose interleaved with figures the reader can poke at. One self-contained file, inline CSS with the house style's [`tokens.css`](house-style/tokens.css) and [`keys.js`](house-style/keys.js) inlined, other JS only where the reader interacts. The register in `SKILL.md` binds; the look is the house's, a figure on the page included, and a page the reader pokes at behaves as the house style's How a UI behaves says.
 
 ## Every page
 
 - Selector specificity: one class per block, no element selectors that can cancel a class's spacing.
-- A page names the session the reader resumes to get back to the conversation behind it: `session <first 8 of the id>` in its `v-meta` line, as a button that copies the command that resumes it; `session-page --resume` prints the id and the command, a line each.
+- A page names the session the reader resumes to get back to the conversation behind it: `session <first 8 of the id>` behind its `?`, as a button that copies the command that resumes it; `session-page --resume` prints the id and the command, a line each.
 
 ## Layouts that have worked
 
@@ -23,4 +23,4 @@ Each source is a link beside what it supports, the note's own among them.
 
 1. **Task analysis, before any markup.** One sentence on what must click for the reader. Then, in their words, the questions they open the page with, most pressing first, and what they will want to do there. Give every piece of content one of three places: on screen, under the question it answers; one click away; or cut. The sections are those questions in that order. A page a program fills is planned the same way, against a real and messy example of its data.
 2. Build, then lint and look at both schemes (Produce and present in `SKILL.md`). Look once more as that reader: say what the first screen answers, and go through every question of step 1 on the render.
-3. Remove one thing. Then present.
+3. Run the strike test (`SKILL.md`). Then present.

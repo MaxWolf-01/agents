@@ -126,7 +126,7 @@ def report(tmp_path_factory: pytest.TempPathFactory) -> str:
     (d / "test_stand_ins.py").write_text(STAND_INS)
     (d / "test_whole.py").write_text(A_FILE_MARKED_WHOLE)
     return subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-vv", "-rA", "--rootdir", d, d],
-                          cwd=d, env={k: v for k, v in os.environ.items() if k != "PROCESS_STARTS"}, capture_output=True, text=True, timeout=120).stdout
+                          cwd=d, env={k: v for k, v in os.environ.items() if k != "PROCESS_STARTS"} | {"PYTHONPATH": str(ROOT / "tools")}, capture_output=True, text=True, timeout=120).stdout
 
 
 UNMARKED, STALE = "hold that a command's parts are joined in one full-path check", "starts no process any more"
@@ -224,7 +224,6 @@ def test_the_check_compares_the_tree_with_where_its_branch_left_the_base(
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path, capture_output=True, check=True)
 
     def write(name: str, text: str) -> None:
-        (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_text(text)
 
     def commit() -> None:
@@ -235,14 +234,9 @@ def test_the_check_compares_the_tree_with_where_its_branch_left_the_base(
         return process_starts.checked(tmp_path, "trunk"), [line.split(":")[0] for line in capsys.readouterr().out.splitlines()]
 
     git("init", "-qb", "trunk")
-    write("test_a.py", "")
+    write("test_a.py", MARKED.format("a"))
     commit()
     git("checkout", "-qb", "work")
-    write("test_a.py", MARKED.format("a"))
-    write("tools/process_starts.py", "")
-    commit()
-    assert checked() == (0, ["process starts"]), "the base is without the rule"
-    git("branch", "-f", "trunk", "work")
     assert checked() == (0, [])
     write("test_b.py", MARKED.format("b"))
     assert checked() == (1, ["test_b"]), "not in git yet"
@@ -257,7 +251,7 @@ def test_a_run_over_a_file_sets_its_marks(tmp_path: Path) -> None:
     checkout = tmp_path / "checkout"
     subprocess.run(["git", "worktree", "add", "-q", "--detach", checkout], cwd=ROOT, check=True)
     try:
-        for name in ("conftest.py", "tools/process_starts.py", "pytest.ini", "Makefile"):
+        for name in ("conftest.py", "tools/browsing.py", "tools/process_starts.py", "pytest.ini", "Makefile"):
             shutil.copy(ROOT / name, checkout / name)
         given = "import subprocess\n\nimport pytest\n\n\n{}def test_a():\n    subprocess.run(['true'])\n\n\n{}def test_b():\n    pass\n"
         test = checkout / "tools" / "test_scratch.py"

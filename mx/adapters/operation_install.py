@@ -10,7 +10,8 @@ ADAPTER_DEFINES = ("Install", "plugin_updates")
 
 def installers() -> dict[str, type]:
     """What installs each base harness, by its name: a dataclass of the options it takes, whose `run` gives the version
-    of mx in each home it installed the plugin into."""
+    of mx in each home it installed the plugin into. Each takes `also`, further instruction files that a session the user
+    sits at loads and a subagent does not."""
     return {adapter.name: adapter.Install for adapter in implementing("install")}
 
 

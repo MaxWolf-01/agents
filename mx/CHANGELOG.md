@@ -1,3 +1,58 @@
+## 1.2.6
+
+- Two fast tests hold on any host
+- Private instructions reach every base harness
+- Coverage gate green on master
+- The hub restarts without a hang
+- Local hub actions never wait on another host
+
+## 1.2.5
+
+- The testing skill says what the suite refuses
+
+## 1.2.4
+
+- A sandbox past its memory raises no notice
+- Session copies cost a slow line little
+- Merge queue setup that rewrites a tracked file is red
+
+## 1.2.3
+
+- Merge queue check sees the project's environment
+
+## 1.2.2
+
+- The retro tests no longer trip over a crash in tee
+  The stand-in for ssh in test_placed.py copies with python in place of uutils tee, which panics on a pipe read in parts.
+- What explains a page waits behind a key
+  A page of max's is laid out for the days it is used: its keys show at their controls on a held Ctrl, and `?`, with a button beside the day and night toggle, opens a short card on what the page is, its keys, and what lies behind it. The show skill says once what belongs on the page, on Ctrl and behind `?`, and that being done with an item puts it away and takes the next in hand. `house-style/keys.js` is the part a page takes whole: from one list it binds the keys, shows them and fills the card, and refuses the seven a browser keeps for itself on Ctrl. The demo page, the retro report's page and `docs/how-a-ui-behaves.html` wear it; on the retro page comment is `m`, the whole report `f`, day and night `i`.
+- A release's checks take under three minutes
+- A page is read cold before the user sees it
+  Agents that build HTML pages for the user have a command, `cold-read`, that gives the rendered page to a model that did not make it. That model names words the page could lose and controls that do not show what they do, on what a click opens too. The command marks the page as read, and any later edit voids the mark. A turn record that links an agent's page without a valid mark is sent back; a page whose read failed still passes. The show skill holds the rule once, as the strike test, and a code review that touches page files applies it with the house style.
+
+## 1.2.1
+
+- The last slow checks off the network
+- A placed retro's failed copy says why
+- The slow checks need no good line
+- The moved scripts are tested by calls
+- Session page links a file the hub refuses to serve
+- A placed retro sends only what is missing
+- Dispatch brings its own job
+- The hub reads the mx it ships with
+- The retro probes the dotfiles
+- The end hook needs no environment
+- The hub's side bar starts with rings, a search and a +
+  The rail's top goes from 371 px to 109 on the laptop: each plan's week is a ring beside "hub", grey at rest, sand where much of it is about to lapse, red where it runs out, and a click opens every limit. The headings "orchestrators", "pinned" and "everything" go, and so does the second way to start a session; day and night, the keys and the zoom move to the rail's foot. The start form asks for a profile only where the model picked runs on one.
+- The retros run off the laptop
+- A reviewer's checkout never empties the worktree
+- The hub's queue comes over: the second half of the scripts move
+  The queue of what waits on the user landed in the dotfiles' hub (ca7a3021, 62f13325) between the agents half of the scripts move (ff28b583) and its dotfiles half, so the hub in `mx/bin/` lacked it. It is that change, merged onto the moved hub; the hub's settings for each machine stay in the dotfiles.
+- The page says now and next, and loses the look list
+- Hypervisor ranks what waits on max
+- The agent scripts run from the agents repo
+  The scripts that serve the agent workflow leave ~/.dotfiles/bin, where they sat only because that directory was on PATH. `mx/bin/` gains the commands agents call (`job`, `diffview`, `container-hub`, `hosts`, `notify`, `ratings`, `gh-asset`, `tre`, `session-index`, `ccx`, `extract-conversation.py`), `mx/services/` what only a timer or a service runs (`session-copies`, `workflow-retro`), and the root `bin/` what only max's machines need (`quota-spender`, `container-hub-address`, `mx-plugin-update`, `claude-redact-secrets`, `hv`). `ccupdate` is gone. A session with the plugin alone now has `job`, `diffview` and `container-hub`, which `tests/plugin-alone.test` holds; a script in the plugin reads no path of the dotfiles.
+
 ## 1.2.0
 
 - mx decides in functions its tests call, and a fast test starts no process
