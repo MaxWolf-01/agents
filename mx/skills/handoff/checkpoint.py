@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Three hooks: a session hears where its context stands, and a /clear finds the handoff it wrote.
+"""Hooks: a session hears where its context stands, and a /clear finds the handoff it wrote.
 
 `checkpoint` runs on PostToolBatch and UserPromptSubmit: it reads the session's context size off
 the last assistant message in the transcript (the tokens the last request sent as its prompt) and,
@@ -23,10 +23,11 @@ fresh session is handed the handoff skill's pickup line, which names `pickup.py`
 path; with none, or nothing recorded, nothing.
 <pid> is the hook shell's $PPID, which is the Claude Code process. Antigravity leaves a record behind as it
 exits, so there its start time follows the pid, which a later process may be given.
+pi names the session that a `/new` left itself, and its extension runs `after <session>` at the first prompt after it.
 
 State is under $XDG_STATE_HOME/mx (~/.local/state/mx): checkpoints/<session id> holds the highest
 mark said, clear/<pid> the id of the session that /clear ended, and hooks.jsonl one line per run
-of any of the three, with what it decided and why, so a hook that never ran reads differently
+of any of them, with what it decided and why, so a hook that never ran reads differently
 from one that ran and stayed silent.
 """
 
@@ -148,6 +149,11 @@ def started(event: Event, pid: str) -> None:
         return log("started", event.session, decision="quiet", why="no session recorded for this pid", pid=pid)
     session = record.read_text().strip()
     record.unlink()
+    after(event, session)
+
+
+def after(event: Event, session: str) -> None:
+    """Hand the fresh session the continuation that `session`, which it was cleared from, wrote last."""
     cwd = event.cwd
     handoffs = handoffs_of(cwd)
     if handoffs is None or not handoffs.is_dir():
@@ -162,14 +168,14 @@ def started(event: Event, pid: str) -> None:
 
 def main() -> None:
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    pid = sys.argv[2] if len(sys.argv) > 2 else ""
+    of = sys.argv[2] if len(sys.argv) > 2 else ""
     event = read(json.load(sys.stdin))
     if mode == "checkpoint":
         checkpoint(event)
-    elif mode in ("ended", "started") and pid:
-        (ended if mode == "ended" else started)(event, pid)
+    elif mode in ("ended", "started", "after") and of:
+        {"ended": ended, "started": started, "after": after}[mode](event, of)
     else:
-        sys.exit(f"checkpoint.py: takes checkpoint, ended <pid> or started <pid>, not {sys.argv[1:]!r}")
+        sys.exit(f"checkpoint.py: takes checkpoint, ended <pid>, started <pid> or after <session>, not {sys.argv[1:]!r}")
 
 
 if __name__ == "__main__":

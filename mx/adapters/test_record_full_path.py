@@ -477,6 +477,20 @@ def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_for
 
 
 @pytest.mark.starts_process
+def test_a_context_cleared_after_a_handoff_is_offered_it(start: Callable[..., Real], agent_repo: Path) -> None:
+    window = start()
+    assert window.says("said first")
+    assert window.says("run: ./hand-off next")
+    session, wrote = window.record()["id"], window.context()
+    window.types(window.clear)
+    until(lambda: window.context() != wrote, lambda: f"it did not clear:\n{window.screen()}")
+    assert window.says("said after the clear")
+    offered = f"Continue from {agent_repo}/handoffs/next.md: first run"
+    assert any(offered in said for said in Model.heard), "the model is not told of it"
+    assert window.record()["id"] == session
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("then", HARNESSES[1:])
 @pytest.mark.skipif(not THERE[Claude], reason="needs claude")
 def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real], agent_repo: Path, own_home: Path, then: type[Real]) -> None:

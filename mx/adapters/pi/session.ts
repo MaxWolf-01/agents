@@ -1,7 +1,8 @@
 // The extension pi's install links, by which mx keeps its record of pi's sessions (`operation_record.py`): it hands a
 // prompt, a turn's end, a compaction and a `/resume` to mx's hook, which may refuse the prompt, and lists the running pi
-// for `pi_sessions.py`. It says in pi's environment which pi a call is of, for `pi_hook.py` to read, and puts mx's
-// commands on a call's PATH, since pi takes no plugin that would.
+// for `pi_sessions.py`. The first prompt after a `/new` it hands the handoff that the session before left. It says in
+// pi's environment which pi a call is of, for `pi_hook.py` to read, and puts mx's commands on a call's PATH, since pi
+// takes no plugin that would.
 
 import { execFile } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -12,6 +13,8 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const MX = path.resolve(realpathSync(fileURLToPath(import.meta.url)), "../../..");
+const RECORD = "hooks/record_hook.py";
+const CHECKPOINT = "skills/handoff/checkpoint.py";
 const RUNNING = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi", "running");
 /** Milliseconds a prompt waits for the hook, which gives up sooner by itself. */
 const DEADLINE = 10_000;
@@ -39,7 +42,7 @@ export default function (pi: ExtensionAPI) {
 	/** What the hook answers; nothing where it fails, which keeps no session from going on. */
 	const hook = async (ctx: ExtensionContext, event: string, more?: object): Promise<Answer> => {
 		try {
-			const printed = await run(ctx, said(ctx, event, more));
+			const printed = await run(ctx, [RECORD], said(ctx, event, more));
 			const answer: Answer = printed.trim() ? JSON.parse(printed) : {};
 			if (answer.called && ctx.hasUI) ctx.ui.setStatus("mx", answer.called);
 			if (answer.shown) show(ctx, answer.shown);
@@ -48,6 +51,16 @@ export default function (pi: ExtensionAPI) {
 			if (!failed) show(ctx, `mx keeps no record of this session for now, and it goes on without: ${error}`);
 			failed = true;
 			return {};
+		}
+	};
+
+	/** What the first prompt after a `/new` is told of a handoff that the session before it left. */
+	const offered = async (ctx: ExtensionContext, previous: string): Promise<string | undefined> => {
+		try {
+			const printed = await run(ctx, [CHECKPOINT, "after", previous], said(ctx, "input"));
+			return printed.trim() ? JSON.parse(printed).context : undefined;
+		} catch (error) {
+			show(ctx, `mx could not look for a handoff of the session before: ${error}`);
 		}
 	};
 
@@ -73,8 +86,9 @@ export default function (pi: ExtensionAPI) {
 			ctx.ui.setEditorText([event.text, ctx.ui.getEditorText()].filter(Boolean).join("\n"));
 			return { action: "handled" };
 		}
+		const offer = came.reason === "new" && came.previous ? await offered(ctx, came.previous) : undefined;
 		came = {};
-		tell = context ?? tell;
+		tell = [context ?? tell, offer].filter(Boolean).join("\n\n");
 		if (images.length) return { action: "transform", text: event.text, images: [...images.splice(0), ...(event.images ?? [])] };
 	});
 	pi.on("before_agent_start", () => {
@@ -97,11 +111,11 @@ export default function (pi: ExtensionAPI) {
 	});
 }
 
-/** What mx's hook prints, told of the session as one of its calls is. */
-function run(ctx: ExtensionContext, input: string): Promise<string> {
+/** What a hook of mx's prints, told of the session as one of its calls is. */
+function run(ctx: ExtensionContext, [hook, ...args]: string[], input: string): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const env = { ...process.env, PI_SESSION_ID: ctx.sessionManager.getSessionId() };
-		const child = execFile(path.join(MX, "hooks/record_hook.py"), { env, cwd: MX, timeout: DEADLINE }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+		const child = execFile(path.join(MX, hook!), args, { env, cwd: MX, timeout: DEADLINE }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
 		child.stdin?.on("error", () => {}); // it may end without reading all of it
 		child.stdin?.end(input);
 	});
