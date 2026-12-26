@@ -11,6 +11,7 @@ the machine's own logs by the check's. The oracle is agent/tickets/what-became-o
 
 import json
 import os
+import re
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -74,8 +75,15 @@ def write_session(directory: Path, turns: dict[int, tuple[float, str]], *entries
 
 
 def answering(monkeypatch: pytest.MonkeyPatch, reply: str) -> list[str]:
+    """The model that reads his words; a reply that counts no remarks gets none for each round."""
     asked: list[str] = []
-    monkeypatch.setattr(model_call, "answer", lambda system, prompt, **how: asked.append(prompt) or f"So: {reply}")
+
+    def answer(system: str, prompt: str, **how: object) -> str:
+        asked.append(prompt)
+        none = json.dumps([0] * len(re.findall(r"^Round \d+, ", prompt, re.MULTILINE)))
+        return "So: " + (reply if "remarks" in reply else reply.replace("{", f'{{"remarks": {none}, ', 1))
+
+    monkeypatch.setattr(model_call, "answer", answer)
     return asked
 
 
@@ -88,7 +96,7 @@ def the(kind: str, record: dict) -> list[Thing]:
 
 def test_a_pages_rounds_carry_what_made_each_and_his_words_on_it(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A page shown, sent back, changed and taken, and in between linked once more as it was, which is no round of its own."""
-    asked = answering(monkeypatch, '{"sent_back": [1], "became": "took"}')
+    asked = answering(monkeypatch, '{"remarks": [2, 0], "sent_back": [1], "became": "took"}')
     page, link = str(machine / "show" / "plan.html"), "[The plan](show/plan.html)"
     write_session(
         machine, {1: (2, link), 2: (4, link), 3: (6, link), 4: (8, "Merged.")},
@@ -99,8 +107,8 @@ def test_a_pages_rounds_carry_what_made_each_and_his_words_on_it(machine: Path, 
     record = shown.joined(DAY)
     (thing,) = the("page", record)
     assert (thing.name, thing.where, thing.became, thing.missing) == (f"session-pages/{DRAWN}/show/plan.html", DRAWN, "took", ())
-    assert thing.rounds == (Round(at(2), "opus 5.5", "medium", "1.2.5", "", ("too crammed", "and the colours?"), True),
-                            Round(at(6), "opus 5.6", "high", "1.2.5", "", ("yes, that one",), False))
+    assert thing.rounds == (Round(at(2), "opus 5.5", "medium", "1.2.5", "", ("too crammed", "and the colours?"), True, 2),
+                            Round(at(6), "opus 5.6", "high", "1.2.5", "", ("yes, that one",), False, 0))
     assert thing.readers == (Reader("cold-read", "opus 5.6", "medium"),)
     assert "too crammed" in asked[0] and "Turn 3" in asked[0]
     assert shown.joined(DAY)["things"] == record["things"] and len(asked) == 1, "the same words are read once"
@@ -108,7 +116,7 @@ def test_a_pages_rounds_carry_what_made_each_and_his_words_on_it(machine: Path, 
 
 def test_the_log_says_whether_a_page_shown_again_had_changed_and_by_what_it_was_made(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The hook's line is content and version as they were, where the transcript only hints at them."""
-    answering(monkeypatch, '{"sent_back": [], "became": "took"}')
+    answering(monkeypatch, '{"remarks": [0, 0], "sent_back": [], "became": "took"}')
     page, link = str(machine / "show" / "plan.html"), "[The plan](show/plan.html)"
     write_session(machine, {1: (2, link), 2: (4, link), 3: (6, link)}, call(1, "Write", file_path=page), call(3, "Edit", file_path=page),
                   call(5, "Read", file_path="/p/mx/1.2.5/skills/show/SKILL.md"), says(7, "fine"))
@@ -194,6 +202,8 @@ def test_what_cannot_be_joined_is_said_with_why(machine: Path, monkeypatch: pyte
     assert record["unread_sessions"] == {"its transcript is not on this machine": 1, "a record of it does not parse": 1}
     answering(monkeypatch, '{"sent_back": [], "became": "liked"}')
     assert the("page", shown.joined(DAY))[0].became == "", "an outcome that is none is no reading"
+    answering(monkeypatch, '{"remarks": [1, 1], "sent_back": [], "became": "took"}')
+    assert the("page", shown.joined(DAY))[0].became == "", "nor is a count of remarks for another number of rounds"
 
 
 @pytest.mark.parametrize("path, page", [
@@ -320,9 +330,33 @@ def test_only_what_his_word_or_a_landing_settled_is_compared() -> None:
     readers = [thing(readers=(Reader("review", "opus 5.6", "high"),)), thing(kind="build")]
     assert list(by(readers, "reader")) == ["opus 5.6 high", "nobody"] and list(by(readers, "kind")) == ["page", "build"]
     lines = told(held, "model").splitlines()
-    assert lines[1].split() == ["opus", "5.6", "2", "2.50", "100%", "34%-100%", "50%"]
-    assert lines[2].split()[4] == "0%", "a build an agent sent back is not one he did"
+    assert lines[1].split() == ["opus", "5.6", "2", "2.50", "-", "100%", "34%-100%", "50%"]
+    assert lines[2].split()[5] == "0%", "a build an agent sent back is not one he did"
     assert "by chance alone" in lines[-1] and "by chance" not in told([thing()], "model")
+
+
+def test_a_trials_sides_are_held_against_each_other_by_his_remarks_and_what_he_sent_back(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each page is on the side its reads name, a failed one among them; one read before the trial is on none."""
+    replies = {"a": [2, 0], "b": [1], "c": [4], "d": [3]}
+
+    def answer(system: str, prompt: str, **how: object) -> str:
+        counts = replies[prompt.partition(".html")[0][-1]]
+        return json.dumps({"remarks": counts, "sent_back": [n for n, count in enumerate(counts, 1) if count > 1], "became": "took"})
+
+    monkeypatch.setattr(model_call, "answer", answer)
+    every = " ".join(f"[{name}](show/{name}.html)" for name in replies)
+    write_session(machine, {1: (2, every), 2: (4, "[a](show/a.html)")}, says(3, "hm"), call(3.5, "Edit", file_path=str(machine / "show" / "a.html")), says(5, "good"))
+    sides = {"a": "ten-questions", "b": "ten-questions", "c": "strike-test"}
+    (tmp_path / "runs.jsonl").write_text("".join(json.dumps(run("cold-read", 1, about=str(machine / "show" / f"{name}.html"), exit="timeout",
+                                                               tried={"page-reader": sides[name]} if name in sides else None)) + "\n" for name in replies))
+    things = the("page", shown.joined(DAY))
+    assert {t.name[-6]: [r.remarks for r in t.rounds] for t in things} == replies
+    assert {t.name[-6]: t.tried for t in things} == {name: {"page-reader": sides[name]} if name in sides else {} for name in replies}
+    lines = told(things, "page-reader").splitlines()
+    assert lines[1].split() == ["ten-questions", "2", "1.50", "1.50", "50%", "9%-91%", "100%"] and lines[3].startswith("not on record")
+    assert lines[-2:] == ["ten-questions less strike-test: his remarks on a page -2.50, 95% interval -3.19 to -1.81",
+                          "ten-questions less strike-test: he sent back -50 points, 95% interval -119 to +19"]
+    assert "less" not in told(things, "model")
 
 
 def test_the_command_prints_the_counts_a_comparison_or_the_whole_record(machine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

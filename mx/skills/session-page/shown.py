@@ -23,16 +23,19 @@ JSON schema (--json):
 
     {"since": str, "unjoined": {<kind>: {<what is missing>: int}}, "unread_sessions": {<why>: int},
      "things": [{"kind": "page"|"prototype"|"build", "name": str, "where": str, "became": str,
-                 "readers": [{"site": str, "model": str, "effort": str}], "missing": [str],
-                 "rounds": [{"at": str, "model": str, "effort": str, "mx": str, "skills": str, "words": [str], "sent_back": bool}]}]}
+                 "readers": [{"site": str, "model": str, "effort": str}], "tried": {<trial>: <side>}, "missing": [str],
+                 "rounds": [{"at": str, "model": str, "effort": str, "mx": str, "skills": str, "words": [str], "sent_back": bool,
+                             "remarks": int|null}]}]}
 
 `where` is the session a page was first shown in, or a build's project. A field nothing on record gives is empty, and
-`missing` says which and why. `skills` is a hash of the skills' text, kept since mx 1.2.7.
+`missing` says which and why. `skills` is a hash of the skills' text, kept since mx 1.2.7. `remarks` is how many separate
+things he criticises on a page that round, null on a build. `tried` is the side of each trial a page's readers were on.
 
 Examples:
 
     shown --by model
     shown --by effort --kind build --since 2026-12-01
+    shown --by page-reader --since 2027-01-01
     shown --json | jq '.things[] | select(.became == "dropped") | .rounds[-1].words'
 """
 
@@ -46,7 +49,7 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import takewhile
 from multiprocessing import get_context
@@ -54,16 +57,18 @@ from pathlib import Path
 from statistics import mean
 from typing import Annotated, Literal
 
-sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
+sys.path[:0] = [str(Path(__file__).resolve().parent), *(str(Path(__file__).resolve().parents[2] / at) for at in ("adapters", "skills/model-runs"))]
 
 import model_call  # noqa: E402
 import session_log  # noqa: E402
 from base_harness import entries_from_the_start, home, homes, read_transcript, recorded_sessions, transcript_of  # noqa: E402
 from front_end import homes_in  # noqa: E402
 from session_page import (  # noqa: E402
-    AGENT_REPO, MADE_IN, PAGES, RecordError, Session, linked_by, made_page, read_session, said,
+    AGENT_REPO, PAGES, RecordError, Session, linked_by, made_page, read_session, said,
 )
+from session_dir import page_name  # noqa: E402
 from transcripts import SHELLS, WRITES, loaded  # noqa: E402
+import trial  # noqa: E402
 
 RUNS = Path(os.environ.get("MODEL_RUNS_LOG") or Path.home() / "logs" / "agent" / "runs.jsonl")  # the run log
 WORKLOGS = Path.home() / ".local" / "state" / "dispatch"  # each worker's, by its orchestrator's checkout
@@ -71,7 +76,8 @@ COPIES = Path.home() / ".local" / "share" / "session-copies"  # the other hosts'
 READINGS = Path.home() / "logs" / "session-page" / "readings.jsonl"  # what the model read in his words, one line each
 
 Kind = Literal["page", "prototype", "build"]
-By = Literal["model", "effort", "mx", "skills", "reader", "kind"]
+By = Literal["model", "effort", "mx", "skills", "reader", "kind", "page-reader"]
+TRIALS = ("page-reader",)  # what of By is a trial, whose sides the run log names
 
 
 @dataclass(frozen=True)
@@ -90,6 +96,7 @@ class Round:
     skills: str
     words: tuple[str, ...]
     sent_back: bool
+    remarks: int | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +108,7 @@ class Thing:
     rounds: tuple[Round, ...]
     readers: tuple[Reader, ...]
     missing: tuple[str, ...]
+    tried: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -153,7 +161,7 @@ def main() -> None:
         Args:
             since: What was first shown on or after this day; the last 30 days where not given.
             kind: Pages, prototypes or builds alone.
-            by: Compare what a word of his or a landing settled, by who or what made its first round, or by its reader or kind.
+            by: Compare what a word of his or a landing settled, by who or what made its first round, by its reader or kind, or by the side of a trial it was on.
             json: Print the whole record as one JSON object.
         """
         return since, kind, by, json
@@ -358,7 +366,7 @@ def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], r
         else:
             merged.append(one)
     missing, rounds, before = [], [], datetime.min.replace(tzinfo=UTC)
-    read = reading(page, merged) if any(one.words for one in merged) else {"became": "lay", "sent_back": []}
+    read = reading(page, merged) if any(one.words for one in merged) else {"became": "lay", "sent_back": [], "remarks": [0] * len(merged)}
     if read is None:
         missing.append(NO_READING if all(one.account == home() for one in merged) else OTHERS_WORDS)
     for n, one in enumerate(merged):
@@ -373,12 +381,13 @@ def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], r
             made = "", "", one.mx, one.skills
             missing.append(NO_MAKER)
         missing += [NO_MX] * (not made[2])
-        rounds.append(Round(stamp(one.at), *made, one.words, bool(read) and n in read["sent_back"]))
+        rounds.append(Round(stamp(one.at), *made, one.words, bool(read) and n in read["sent_back"], read and read["remarks"][n]))
         before = one.at
-    readers = readers_of([run for run in runs if run["site"] == "cold-read" and is_of(run.get("about", ""), project, page)])
+    reads = [run for run in runs if run["site"] == "cold-read" and is_of(run.get("about", ""), project, page)]
+    readers = readers_of(reads)
     missing += [NO_READER] * (not readers)
     return Thing("prototype" if page.startswith("agent/prototypes/") else "page", page, told[0].session, read["became"] if read else "",
-                 tuple(rounds), readers, tuple(dict.fromkeys(missing)))
+                 tuple(rounds), readers, tuple(dict.fromkeys(missing)), {name: side for run in reads for name in TRIALS if (side := trial.side_of(run, name))})
 
 
 def is_of(path: str, project: str, page: str) -> bool:
@@ -400,13 +409,14 @@ def readers_of(runs: list[dict]) -> tuple[Reader, ...]:
 # ---- his words, read --------------------------------------------------------
 
 READ = """You are given one page or prototype a coding agent showed to its user, round by round: what the turn that showed it was about, and what the user said until the next turn. A turn may show several things, and what he says may be about none of them.
-For each round say whether he sent this page back: `true` only where he asks for something about this page itself to be changed, redone or explained better, or says it is bad. A new wish for other work is not that.
+For each round count his remarks on this page: the separate things about the page itself that he calls bad, asks to have changed, redone, cut or explained better, or says he cannot make sense of. A verdict on the whole in a word or two ("cut it", "shorter", "crammed", "follow the show skill") is one remark. The same thing said twice is one. Praise, an answer to a question the page puts to him, and a new wish for other work are none.
+For each round say also whether he sent this page back: `true` only where he asks for something about this page itself to be changed, redone or explained better, or says it is bad. A new wish for other work is not that.
 Then say what became of the page in the end:
 - took: he approved it, used it, decided something on it or built on it
 - dropped: he rejected it or the idea it shows
 - sent back: his last word on it asks for a change, and no later round shows one
 - lay: nothing he said is about it
-Answer with one JSON object: {"sent_back":[<the numbers of the rounds he sent back, from 1>],"became":"took"|"dropped"|"sent back"|"lay"}"""
+Answer with one JSON object: {"remarks":[<how many, one number for each round>],"sent_back":[<the numbers of the rounds he sent back, from 1>],"became":"took"|"dropped"|"sent back"|"lay"}"""
 OUTCOMES = ("took", "dropped", "sent back", "lay")
 
 
@@ -423,10 +433,10 @@ def read_by_model(page: str, told: list[Showing]) -> dict | None:
         try:
             reply = model_call.answer(READ, prompt, site="shown", effort="low", timeout_s=90)
             kept = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
-            kept = {"became": kept["became"], "sent_back": [int(n) - 1 for n in kept["sent_back"]]}
+            kept = {"became": kept["became"], "sent_back": [int(n) - 1 for n in kept["sent_back"]], "remarks": [int(n) for n in kept["remarks"]]}
         except (*model_call.FAILED, ValueError, KeyError, TypeError):
             return None
-        if kept["became"] not in OUTCOMES:
+        if kept["became"] not in OUTCOMES or len(kept["remarks"]) != len(told):
             return None
         READINGS.parent.mkdir(parents=True, exist_ok=True)
         with READINGS.open("a") as f:
@@ -562,6 +572,8 @@ def by(things: list[Thing], what: By) -> dict[str, list[Thing]]:
     def of(thing: Thing) -> str:
         if what == "reader":
             return ", ".join(sorted({f"{r.model} {r.effort}".strip() for r in thing.readers})) or "nobody"
+        if what in TRIALS:
+            return thing.tried.get(what, "")
         return thing.kind if what == "kind" else getattr(thing.rounds[0], what)
 
     groups: dict[str, list[Thing]] = defaultdict(list)
@@ -574,6 +586,11 @@ def by(things: list[Thing], what: By) -> dict[str, list[Thing]]:
 def back(thing: Thing) -> bool:
     """Whether he sent it back: an agent sends a build back too, and then no word of his is on that round."""
     return any(r.sent_back and r.words for r in thing.rounds)
+
+
+def remarks(things: list[Thing]) -> list[int]:
+    """How many remarks of his each thing got over its rounds, of those they were counted on."""
+    return [sum(r.remarks for r in t.rounds) for t in things if None not in [r.remarks for r in t.rounds]]
 
 
 def wilson(hits: int, n: int) -> tuple[float, float]:
@@ -596,11 +613,12 @@ def by_chance(a: list[float], b: list[float], shuffles: int = 10_000) -> float:
 
 def told(things: list[Thing], what: By) -> str:
     groups = by(things, what)
-    rows = [("made by " + what if what not in ("reader", "kind") else what, "things", "rounds", "he sent back", "95%", "took")]
+    rows = [("made by " + what if what in ("model", "effort", "mx", "skills") else what, "things", "rounds", "his remarks", "he sent back", "95%", "took")]
     for name, held in groups.items():
         n, sent, took = len(held), sum(map(back, held)), sum(t.became in ("took", "landed") for t in held)
         low, high = wilson(sent, n)
-        rows.append((name, str(n), f"{mean(len(t.rounds) for t in held):.2f}", f"{sent / n:.0%}", f"{low:.0%}-{high:.0%}", f"{took / n:.0%}"))
+        counts = remarks(held)
+        rows.append((name, str(n), f"{mean(len(t.rounds) for t in held):.2f}", f"{mean(counts):.2f}" if counts else "-", f"{sent / n:.0%}", f"{low:.0%}-{high:.0%}", f"{took / n:.0%}"))
     first, *others = [max(map(len, column)) for column in zip(*rows, strict=True)]
     lines = ["  ".join([name.ljust(first), *(cell.rjust(width) for cell, width in zip(cells, others, strict=True))]) for name, *cells in rows]
     known = [(name, held) for name, held in groups.items() if name != "not on record"][:2]
@@ -608,6 +626,9 @@ def told(things: list[Thing], what: By) -> str:
         (one, a), (other, b) = known
         lines += ["", f"{one} and {other}: by chance alone, rounds would differ this much in {by_chance([len(t.rounds) for t in a], [len(t.rounds) for t in b]):.0%} "
                       f"of cases, and the share he sent back in {by_chance([float(back(t)) for t in a], [float(back(t)) for t in b]):.0%}"]
+        if what in TRIALS:
+            lines += [f"{one} less {other}: {of} {difference}" for of, difference in (("his remarks on a page", trial.told(remarks(a), remarks(b))),
+                                                                                    ("he sent back", trial.told([back(t) for t in a], [back(t) for t in b], points=True)))]
     return "\n".join(lines)
 
 
@@ -633,7 +654,7 @@ def named(model: str, ran: Iterable[str] = ()) -> str:
 
 def page_of(path: Path) -> str:
     """The page a path names, empty for a file that is none an agent made."""
-    return str(path)[MADE_IN.search(str(path)).start() + 1:] if made_page(path) else ""
+    return page_name(path) if made_page(path) else ""
 
 
 def checkout_of(path: str, page: str) -> str:
