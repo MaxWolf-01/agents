@@ -788,7 +788,7 @@ def keys(w: World) -> None:
     page.hover("#split-btn")
     check("a control's tooltip names its key", True, eventually(lambda: page.locator(".tool:has(#split-btn) .tip kbd:visible").all_inner_texts() == ["s"]))
 
-    check("every icon of the bar has its key in its tooltip, but for the scheme, which has none", ["scheme"],
+    check("every icon of the bar has its key in its tooltip", [],
           page.locator(".top .icon-button:visible").evaluate_all("els => els.filter(e => !e.closest('.tool').querySelector('.tip kbd')).map(e => e.id)"))
     check("the bar is one row at 1280, every control in it", (True, 0),
           (page.evaluate("document.querySelector('.top').offsetHeight < 60 && document.querySelector('.top').scrollWidth <= innerWidth"), page.locator("#more-btn:visible").count()))
@@ -852,6 +852,14 @@ def keys(w: World) -> None:
     number(8).click()
     number(11).click(modifiers=["Shift"])
     check("a Shift-click takes the comment being written on to that line", (0, "new", 8, 11), says("shifted"))
+    number(8).click()
+    page.keyboard.type("begun, ")
+    number(10).click()
+    check("a click on another line while one is being written leaves it, its line still marked", ["8"], picked())
+    check("and the text goes on", (0, "new", 8, 8), says("and done") or where("begun, and done"))
+    page.keyboard.press("a"); page.keyboard.press("."); page.keyboard.press("c")
+    says("no reply")
+    check("with the notes hidden, c no longer answers the one that was in hand", [None], [c.get("re") for c in comments() if c["text"] == "no reply"])
     page.close()
 
 
@@ -1364,9 +1372,14 @@ def offer(w: World) -> None:
     (repo / "a.txt").write_text("one\n")
     subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--no-auto-summary", "-o", str(out)], env=HUB_ENV, check=True, capture_output=True)
     out.write_text(re.sub(r'"size": \{"files"[^}]*\}, ', "", out.read_text(), count=1))
-    (repo / "a.txt").write_text("one\ntwo\n")
+    (repo / "a.txt").write_text("uno\n")   # as many lines as before
     page = w.browser.new_page()
+    sidecar = Path(f"{out}.summary.json")
+    sidecar.write_text(json.dumps({"summary": "", "error": "logged out", "for": {"files": 1, "adds": 1, "dels": 81}}))
     page.goto(served(out))
+    check("a failure that does not say how it ran can be tried again too", True, eventually(lambda: page.locator(".summary .rewrite").count() == 1))
+    sidecar.unlink()
+    page.reload()
     page.click(".summary button:has-text('write one')")
     page.wait_for_function("document.querySelector('.summary').innerText.includes('no longer give')", timeout=30_000)
     check("where the sources have moved on it says so", True, "render it again" in page.locator(".summary").inner_text())
@@ -2196,7 +2209,7 @@ def a_review_page(w: World) -> None:
     check("the bar is one row at 700, every control in it", (True, True, 0),
           (bar_height() < 60, page.evaluate("document.querySelector('.top').scrollWidth <= innerWidth"), page.locator("#more-btn:visible").count()))
     page.set_viewport_size({"width": 420, "height": 700})
-    page.wait_for_timeout(200)
+    page.wait_for_selector(".top.compact")
     in_bar = lambda: page.evaluate("!document.querySelector('.folded #split-btn') || document.querySelector('.top').classList.contains('more')")
     check("narrower still, controls fold behind ⋯ and it stays one row", (True, False), (bar_height() < 60, in_bar()))
     page.keyboard.press("s")

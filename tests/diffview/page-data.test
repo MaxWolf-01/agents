@@ -353,6 +353,17 @@ check "every text the page opens is git's blob, carriage returns, form feeds and
     "crlf.txt odd.txt renamed.txt still.txt 5" "$(texts "$work/texts.html" "$textrepo")"
 check "the texts are nowhere else on the page" 0 "$(grep -c 'separator' "$work/texts.html")"
 
+# a diff git shows through a textconv is not of the text the file holds, so no gap opens from it
+echo '*.up diff=up' > "$textrepo/.gitattributes"
+git -C "$textrepo" config diff.up.textconv 'tr a-z A-Z <'
+printf '%s\n' a b c d e f g h i j > "$textrepo/shown.up"
+edit "a file shown converted"
+printf '%s\n' a b c d e f g h i z > "$textrepo/shown.up"
+edit "changed"
+"$diffview" "$textrepo@HEAD~1..HEAD" -o "$work/converted.html" --no-auto-summary >/dev/null
+check "a file shown through a textconv has its converted lines, and nothing to open its gaps from" "['Z'] False" \
+    "$(added "$work/converted.html" shown.up) $(field "$work/converted.html" shown.up "'old' in f")"
+
 # --- worktree range: trailing '..' includes uncommitted changes
 
 printf 'four\n' >> "$repo/b.txt"

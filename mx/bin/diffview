@@ -39,6 +39,7 @@ Examples:
 """
 
 import base64
+import contextlib
 import ctypes
 import errno
 import fcntl
@@ -297,7 +298,7 @@ def pack_anew(data: dict) -> None:
     versions its history starts from as each source's "historyBlobs"."""
     texts: dict[str, list[str]] = {}
     for s in data["sources"]:
-        texts |= {blob: text for blob, text in (s.pop("historyBlobs", None) or {}).items() if text}
+        texts |= {blob: text for blob, text in (s.pop("historyBlobs", None) or {}).items() if text is not False}
     keys = {tuple(text): key for key, text in texts.items()}
     for s in data["sources"]:
         for f in s["files"]:
@@ -845,8 +846,8 @@ def watch(args: Args, out: Path) -> None:
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"   # a git diff that refreshed the index would be a change to hear of
     restore_request(out)
     try:
-        sources = Sources(args, out)
-        last = sources.signature()   # before the build, so a change during it is one to build again for
+        notices = Notices(args, out)
+        last = notices.signature()   # before the build, so a change during it is one to build again for
         page = apart(lambda: stamp(build(args, out, args.summary)))
         summary = page["summary"]
         expecting = page["summaryPending"]  # the first build asked for a summary that is still being written
@@ -862,7 +863,7 @@ def watch(args: Args, out: Path) -> None:
             launch(url)
 
         while True:
-            sources.wait()
+            notices.wait()
             # a removed worktree is the end of the work this page followed, not a state to wait out
             if gone := next((p for p in watched if not Path(p).exists()), None):
                 print(f"diffview: {gone} is gone; watch stopped, the written file stays valid", flush=True)
@@ -873,7 +874,7 @@ def watch(args: Args, out: Path) -> None:
                     if page:
                         summary = text
                         held = publish(page, held)
-                sig = sources.signature()
+                sig = notices.signature()
                 if sig == last:
                     continue
                 last = sig
@@ -902,25 +903,27 @@ def apart(work: Callable):
     """work()'s answer, JSON, from a process of its own, whose memory goes with it: a build holds the whole page. What it
     exits with, this raises."""
     sys.stdout.flush()
-    hears, tells = os.pipe()
+    reader, writer = os.pipe()
     if not (pid := os.fork()):
         try:
             # not the lock on the watch record above all: a summary's own process outlives the watcher
-            os.closerange(3, tells)
-            os.closerange(tells + 1, os.sysconf("SC_OPEN_MAX"))
+            for fd in map(int, os.listdir("/dev/fd")):
+                if fd > 2 and fd != writer:
+                    with contextlib.suppress(OSError):   # the listing's own
+                        os.close(fd)
             try:
                 said = {"answer": work()}
             except (SystemExit, OSError) as e:
                 said = {"failed": str(e)}
             sys.stdout.flush()
-            os.write(tells, json.dumps(said).encode() + b"\n")
+            os.write(writer, json.dumps(said).encode() + b"\n")
         except Exception:
             traceback.print_exc()
         finally:
             os._exit(0)
-    os.close(tells)
+    os.close(writer)
     try:
-        with os.fdopen(hears) as f:
+        with os.fdopen(reader) as f:
             line = f.readline()   # not to its end, which comes only with that of the summary's process
     except KeyboardInterrupt:
         os.kill(pid, signal.SIGTERM)
@@ -936,19 +939,17 @@ def apart(work: Callable):
 IN_MODIFY, IN_ATTRIB, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE, IN_DELETE_SELF, IN_MOVE_SELF = (
     0x2, 0x4, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800)
 IN_Q_OVERFLOW, IN_ONLYDIR, IN_ISDIR = 0x4000, 0x1000000, 0x40000000
-Heeds = Callable[[str], bool]
-"""Whether a change to the name, in the directory this is of, may be one to what the page is read from."""
 
 
-class Sources:
-    """What a watched page is read from, and the kernel's notices of the changes to it (inotify(7)). Where the kernel gives
-    none, it is read every PACE."""
+class Notices:
+    """The kernel's notices of changes to what a watched page is read from (inotify(7)), and its signature. Where the
+    kernel gives none, it is read every PACE."""
 
     def __init__(self, args: Args, out: Path):
         self.args, self.out = args, out
-        self.dirs: dict[int, str] = {}   # each watch's directory
-        self.heeds: dict[str, list[Heeds]] = {}
-        self.trees: list[str] = []
+        self.watches: dict[int, str] = {}   # each watch's directory
+        self.paths: set[str] = set()
+        self.dirs: dict[str, str | None] = {}
         self.stale, self.read_at = True, 0.0   # stale: the directories to watch may have changed
         self.libc = ctypes.CDLL(None, use_errno=True)
         self.fd = self.libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
@@ -969,18 +970,18 @@ class Sources:
                 self.listen()
             return sources_sig(self.args)
         except SystemExit:
-            if not self.dirs and self.fd >= 0:   # the first look: the build that follows says what is wrong
+            if not self.watches and self.fd >= 0:   # the first look: the build that follows says what is wrong
                 return ""
             raise
 
     def listen(self) -> None:
         """Watch the directories the sources are in now; one watched already keeps its watch."""
-        self.heeds, self.trees = heeded(self.args, self.out)
+        self.paths, self.dirs = read_from(self.args, self.out)
         mask = IN_MODIFY | IN_ATTRIB | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR
-        for d in self.heeds:
+        for d in {*map(os.path.dirname, self.paths), *self.dirs}:
             wd = self.libc.inotify_add_watch(self.fd, os.fsencode(d), mask)
             if wd >= 0:
-                self.dirs[wd] = d
+                self.watches[wd] = d
             elif (why := ctypes.get_errno()) not in (errno.ENOENT, errno.ENOTDIR, errno.EACCES):   # one just removed, or not ours to read
                 return self.off(why)
         self.stale = False
@@ -989,8 +990,10 @@ class Sources:
         """Until the sources may have changed and hold still, PACE after they were last read at the soonest."""
         end = time.monotonic() + BACKSTOP
         while self.fd >= 0 and (left := end - time.monotonic()) > 0:
-            if select.select([self.fd], [], [], left)[0] and self.heard():
-                break
+            if select.select([self.fd], [], [], left)[0]:
+                if self.heard():
+                    break
+                time.sleep(PACE)   # a log git ignores, say, written to all the time
         end = time.monotonic() + PACE
         while self.fd >= 0 and time.monotonic() < end and select.select([self.fd], [], [], SETTLE)[0]:
             self.heard()
@@ -998,7 +1001,8 @@ class Sources:
 
     def heard(self) -> bool:
         """Whether one of the notices waiting is of something the page is read from."""
-        heard, touched = False, set()
+        heard = False
+        ask: dict[str, set[str]] = {}   # by working tree, the paths git may ignore
         try:
             data = os.read(self.fd, 1 << 16)
         except BlockingIOError:
@@ -1010,49 +1014,52 @@ class Sources:
             at += 16 + size
             if mask & (IN_Q_OVERFLOW | IN_DELETE_SELF | IN_MOVE_SELF):
                 heard = self.stale = True
-            elif name and (d := self.dirs.get(wd)) and any(heeds(name) for heeds in self.heeds.get(d, ())):
-                touched.add(os.path.join(d, name))
-                self.stale |= name == ".gitignore" or bool(mask & IN_ISDIR and mask & (IN_CREATE | IN_MOVED_TO))
-        return heard or bool(self.unignored(touched))
-
-    def unignored(self, touched: set[str]) -> set[str]:
-        """The paths without the ones git ignores: a server's log in the tree says nothing about the diff."""
-        for root in self.trees:
-            inside = {p for p in touched if p.startswith(root + "/")}
-            if inside:
-                asked = subprocess.run(["git", "-C", root, "check-ignore", "--stdin", "-z"], input="\0".join(inside).encode(errors="surrogateescape"),
-                                       capture_output=True, check=False)
-                touched = touched - {os.fsdecode(p) for p in asked.stdout.split(b"\0")}
-        return touched
+            elif name and (d := self.watches.get(wd)):
+                path = os.path.join(d, name)
+                if path in self.paths:
+                    heard = True
+                elif d in self.dirs and name != ".git":
+                    self.stale |= name == ".gitignore" or bool(mask & IN_ISDIR and mask & (IN_CREATE | IN_MOVED_TO))
+                    if (tree := self.dirs[d]) is None:
+                        heard = True
+                    else:
+                        ask.setdefault(tree, set()).add(path)
+        return heard or any(paths - ignored(tree, paths) for tree, paths in ask.items())
 
 
-def heeded(args: Args, out: Path) -> tuple[dict[str, list[Heeds]], list[str]]:
-    """The directories a change to what the page is read from shows in, each with the names that count there, and the
-    working trees among them."""
-    heeds: dict[str, list[Heeds]] = {}
-    trees = []
-    files = lambda *paths: [heeds.setdefault(str(p.parent), []).append(p.name.__eq__) for p in paths]
-    whole = lambda dirs, names=lambda name: name != ".git": [heeds.setdefault(d, []).append(names) for d in dirs]
-    files(request_path(out.resolve()))
+def ignored(tree: str, paths: set[str]) -> set[str]:
+    """Those of the paths git ignores: a server's log in the tree says nothing about the diff."""
+    asked = subprocess.run(["git", "-C", tree, "check-ignore", "--stdin", "-z"], input="\0".join(paths).encode(errors="surrogateescape"),
+                           capture_output=True, check=False)
+    return {os.fsdecode(p) for p in asked.stdout.split(b"\0")}
+
+
+def read_from(args: Args, out: Path) -> tuple[set[str], dict[str, str | None]]:
+    """What a change to is one to what the page is read from: single paths, and directories, each with the working tree
+    whose ignored files do not count in it, or None where every name counts."""
+    paths = {request_path(out.resolve())}
+    dirs: dict[str, str | None] = {}
     if args.notes:
-        files(Path(args.notes).expanduser().absolute())
+        paths.add(Path(args.notes).expanduser().absolute())
     for spec in args.sources:
         if "=" in spec and ".." not in spec.split("=")[0]:
             for side in (Path(p).expanduser().absolute() for p in spec.split("=", 1)):
-                whole(dirs_under(str(side))) if side.is_dir() else files(side, side.resolve())
+                if side.is_dir():
+                    dirs |= dict.fromkeys(dirs_under(str(side)))
+                else:
+                    paths |= {side, side.resolve()}
             continue
         repo, range_ = spec.rsplit("@", 1) if "@" in spec else (".", spec)
         root = git_root(repo)
         own, shared = run_git(["-C", root, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"]).splitlines()
-        whole([root], lambda name: False)   # its removal alone, which ends the watch
-        files(Path(own, "HEAD"), Path(shared, "packed-refs"))
-        whole([d for sub in ("refs", "reftable") for d in dirs_under(os.path.join(shared, sub))], lambda name: not name.endswith(".lock"))
+        paths |= {Path(root, ".git"), Path(own, "HEAD"), Path(shared, "packed-refs")}   # with .git, the tree's own directory, whose removal ends the watch
+        dirs |= dict.fromkeys(d for sub in ("refs", "reftable") for d in dirs_under(os.path.join(shared, sub)))
         if is_worktree(range_):
-            ignored = run_git(["-C", root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).split("\0")
-            files(Path(own, "index"))
-            whole(dirs_under(root, {os.path.join(root, d.rstrip("/")) for d in ignored} | {os.path.join(root, ".git")}))
-            trees.append(root)
-    return heeds, trees
+            paths.add(Path(own, "index"))
+            skipped = run_git(["-C", root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).split("\0")
+            for d in dirs_under(root, {os.path.join(root, d.rstrip("/")) for d in skipped} | {os.path.join(root, ".git")}):
+                dirs.setdefault(d, root)
+    return set(map(str, paths)), dirs
 
 
 def dirs_under(top: str, but: frozenset[str] | set[str] = frozenset()) -> Iterator[str]:
@@ -1233,7 +1240,7 @@ def write_retry(out: Path, failed: dict) -> None:
             sources = [collect_source(s["spec"], data["context"]) for s in data["sources"]]
         except SystemExit:   # a branch or a worktree since removed
             sources = None
-        if sources is None or diff_size(sources) != size:
+        if sources is None or shown(sources) != shown(data["sources"]):
             error = "the sources no longer give the diff this page shows; render it again for a summary"
         else:
             summary, error = generate_summary(summary_body(sources), run.get("model", ""), {**os.environ, **run.get("env", {})})
@@ -1252,6 +1259,11 @@ def write_retry(out: Path, failed: dict) -> None:
         request_path(out).unlink(missing_ok=True)
         with SUMMARY_REQUEST:
             RETRYING.discard(out)
+
+
+def shown(sources: list[dict]) -> list:
+    """The changes a page shows, to compare with those of its data, which have been JSON."""
+    return json.loads(json.dumps([[f["path"], f["oldPath"], f["status"], f["hunks"]] for s in sources for f in s["files"] if f["status"] != "untouched"]))
 
 
 def restore_request(out: Path) -> None:
@@ -1385,7 +1397,12 @@ def opening(files: list[dict]) -> list[dict]:
 
 def opens_from(f: dict, key: str, old: list[str]) -> None:
     """Names the text the page opens a file's gaps from, its old side, which its hunks turn into the new one, and how many
-    lines that one has."""
+    lines that one has. Hunks that are not of that text, which git showed through a textconv, open nothing."""
+    for hk in f["hunks"]:
+        was = [ln[3] for ln in hk["lines"] if ln[0] != 1]
+        start = hk["os"] - 1 if was else hk["os"]   # git numbers a hunk with no old lines by the line it follows
+        if old[start:start + len(was)] != was:
+            return
     f["old"], f["length"] = key, len(old) + f["adds"] - f["dels"]
 
 

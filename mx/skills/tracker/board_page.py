@@ -1258,7 +1258,7 @@ ${viewjs}
   }
   document.getElementById("scheme").addEventListener("click", switchScheme);
 
-  // j/k, J/K, G, o/Enter, O, z, b, / and ? make the move they make in diffview, so one set of
+  // j/k, J/K, G, o/Enter, z, b, / and ? make the move they make in diffview, so one set of
   // habits drives both.
   let gPending = false, gTimer = null;
   document.addEventListener("keydown", (e) => {

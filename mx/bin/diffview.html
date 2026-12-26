@@ -92,7 +92,7 @@ table.diff { border-collapse: collapse; width: 100%; }
 table.diff td { padding: 0 8px; white-space: pre; vertical-align: top; }
 body.wrap table.diff td.code, body.wrap tr.hunkhdr td { white-space: pre-wrap; word-break: break-word; }
 td.no { width: 1%; min-width: 46px; text-align: right; color: var(--faint); user-select: none; font-size: var(--tiny); line-height: 1.625; position: relative; }
-td.no[data-no] { cursor: pointer; touch-action: none; }
+td.no[data-no] { cursor: pointer; }
 td.no[data-no]::before { content: "+"; position: absolute; left: 3px; font-weight: 500; color: var(--comment); opacity: 0; }
 table.diff tr:hover td.no[data-no]::before { opacity: 1; }
 td.code { width: 49%; }
@@ -286,7 +286,6 @@ body.hide-notes tr.arow, body.hide-notes .abox { display: none; }
 .tip p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .tip p:first-child { color: var(--strong); }
 .tool.end .tip { left: auto; right: 0; translate: none; }
-.tool.start .tip { left: 0; translate: none; }
 .tool:hover .tip { display: grid; opacity: 1; transition: opacity 200ms 750ms, display 0s 750ms allow-discrete; }
 .tool:has(:focus-visible) .tip { display: grid; opacity: 1; transition: opacity 200ms 500ms, display 0s 500ms allow-discrete; }
 @starting-style { .tool:hover .tip, .tool:has(:focus-visible) .tip { opacity: 0; } }
@@ -1604,7 +1603,12 @@ function commentOn(ref) {
   exitLineMode();
   const openBox = document.querySelector(".cbox[data-editing]");
   if (openBox) {
-    if (openBox.querySelector("textarea").value.trim()) { openBox.querySelector("textarea").focus(); return; }
+    if (openBox.querySelector("textarea").value.trim()) {
+      const { fileKey, hi, side, start, end } = openBox.dataset, tbody = hunkTbody(fileKey, +hi);
+      if (tbody) highlightSel(tbody, side, +start, +end);
+      openBox.querySelector("textarea").focus();
+      return;
+    }
     openBox.querySelector(".cancel").click();
   }
   openCommentEditor(ref, null);
@@ -1764,15 +1768,15 @@ function threads(fileKey) {
     // a comment written on selected commits has no lines here: it sits at the top of the file it is about
     : a.obj.fileKey !== fileKey ? { hi: -1, side: "file", start: 0, end: 0 }
     : { hi: a.obj.hi, side: a.obj.side, start: a.obj.start, end: a.obj.end };
-  const byId = (a, b) => a.obj.id - b.obj.id;
+  const inIdOrder = (a, b) => a.obj.id - b.obj.id;
   roots.sort((a, b) => anchor(a).hi - anchor(b).hi || anchor(a).start - anchor(b).start
-                    || (a.kind === b.kind ? byId(a, b) : a.kind === "note" ? -1 : 1));
+                    || (a.kind === b.kind ? inIdOrder(a, b) : a.kind === "note" ? -1 : 1));
   const out = [], done = new Set();
   const walk = (a, depth, root) => {
     if (done.has(annOf(a))) return;   // a reply loop never renders twice
     done.add(annOf(a));
     out.push({ ...a, fileKey, depth, root, ...anchor(root) });
-    for (const k of (kids.get(annOf(a)) || []).sort(byId)) walk(k, depth + 1, root);
+    for (const k of (kids.get(annOf(a)) || []).sort(inIdOrder)) walk(k, depth + 1, root);
   };
   for (const r of roots) walk(r, 0, r);
   for (const a of all) walk(a, 0, a);   // whatever a loop kept from being reached
@@ -2114,6 +2118,7 @@ function gotoAnn(a, opts) {
     applyFilter();
     toast("filter cleared to reach " + annKey(a.kind, a.obj.id));
   }
+  if (a.kind === "note" && document.body.classList.contains("hide-notes")) document.getElementById("notes-btn").click();
   openCard(card);   // you asked to come here; 'viewed' is your judgement, left alone
   closeSideOver();
   S.ann = { kind: a.kind, id: a.obj.id };
@@ -2531,6 +2536,7 @@ const KEYS = [
   { key: "s", does: "two columns, or one", at: "#split-btn" },
   { key: "l", does: "wrap long lines, or not", at: "#wrap-btn" },
   { key: ".", does: "show or hide the agent's notes", at: "#notes-btn" },
+  { key: "I", does: "day or night", at: "#scheme" },
   ...(COMMITS ? [
     { key: "h", does: "show or hide the history", at: "#hist-btn" },
     { key: ">", does: "the next commit on its own", at: "#hist-btn", run: () => stepLens(1) },
@@ -2955,7 +2961,6 @@ function toggleHistory(on = !document.getElementById("commits").classList.contai
 }
 
 /* ================= layout ================= */
-const byId = id => document.getElementById(id);
 const VISIBLE_SPECS = DATA.sources.filter(s => s.spec).map(specOf);
 /* the bar, made once: what changes in it is its counts and which toggles are on (drawBar) */
 function renderBar() {
@@ -2998,7 +3003,10 @@ function renderBar() {
       tool("side-btn", "tree", "the file tree", null, () => toggleSide()),
       ranked(3, tool("split-btn", "split", "two columns, or one", "The old version beside the new, or removed lines above added ones.", toggles("split", rerenderBodies))),
       ranked(2, tool("wrap-btn", "wrap", "wrap long lines", null, toggles("wrap", () => document.body.classList.toggle("wrap", S.wrap)))),
-      ranked(5, tool("notes-btn", "agent", "the agent's notes", "Shown among the code, or hidden.", () => { document.body.classList.toggle("hide-notes"); drawBar(); })),
+      ranked(5, tool("notes-btn", "agent", "the agent's notes", "Shown among the code, or hidden.", () => {
+        if (document.body.classList.toggle("hide-notes") && S.ann?.kind === "note") clearAnn();
+        drawBar();
+      })),
       COMMITS ? ranked(9, tool("hist-btn", "commit", "the commits", "The files each one changed. Select commits to see only their changes.", () => toggleHistory(), { count: true })) : null,
       tool("comment-all", "addComment", "comment on the whole diff", "On no file or line; it stands at the top of the page.", commentOnAll),
       copies("copy-btn", "copy", "copy your comments", "The open ones, as markdown for the agent that wrote this.", commentsMarkdown, { count: true }),
@@ -3014,10 +3022,10 @@ function renderBar() {
 function drawBar() {
   const top = document.querySelector(".top");
   if (!top) return;
-  const on = (id, is) => byId(id)?.classList.toggle("on", is);
-  const count = (id, n) => { const el = byId(id)?.querySelector(".count"); if (el) el.textContent = n; };
+  const on = (id, is) => document.getElementById(id)?.classList.toggle("on", is);
+  const count = (id, n) => { const el = document.getElementById(id)?.querySelector(".count"); if (el) el.textContent = n; };
   top.querySelector(".totals").replaceChildren(plusMinus(TOTALS.adds, TOTALS.dels));
-  byId("viewed-count").textContent = `${viewedCount()}/${TOTALS.files}`;
+  document.getElementById("viewed-count").textContent = `${viewedCount()}/${TOTALS.files}`;
   on("side-btn", !document.body.classList.contains("no-side"));
   on("split-btn", S.split);
   on("wrap-btn", S.wrap);
@@ -3127,7 +3135,7 @@ function fitTop() {
 /* opens or closes the rows under the bar that hold the folded controls */
 function toggleMore(open) {
   open = document.querySelector(".top").classList.toggle("more", open);
-  byId("more-btn").classList.toggle("on", open);
+  document.getElementById("more-btn").classList.toggle("on", open);
 }
 let fitFrame = 0;
 addEventListener("resize", () => { cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fitTop); });
@@ -3146,7 +3154,7 @@ function rerenderApp() {
   document.getElementById("app").replaceChildren();
   render();
   toggleSide(!document.body.classList.contains("no-side"));
-  if (byId("filter").value) applyFilter();
+  if (document.getElementById("filter").value) applyFilter();
   scrollTo(0, 0);
   spySoon();
 }
@@ -3234,11 +3242,11 @@ function restoreDraft(draft) {
 }
 /* the summary is written after the page opens, so it arrives into a slot held for it
    here rather than delaying the whole page behind a model call */
-const ASKED = "dv-summary-asked:" + DATA.key;   // a rebuild can reload the page while the summary it asked for is written
+const ASKED = "dv-summary-asked:" + DATA.key;   // when this tab asked for one: a rebuild can reload the page while the summary it asked for is written
 function awaitSummary(box) {
   box.className = "summary pending";
   box.textContent = "writing a summary…";
-  const deadline = Date.now() + 900000;   // when generate_summary gives up
+  const deadline = (+sessionStorage.getItem(ASKED) || Date.now()) + 900000;   // when generate_summary gives up
   const poll = setInterval(async () => {
     if (Date.now() > deadline) { clearInterval(poll); sessionStorage.removeItem(ASKED); noSummary(box, "none came within fifteen minutes"); return; }
     const sidecar = await fetchBeside(".summary.json");
@@ -3281,7 +3289,7 @@ async function requestSummary(box) {
     const answer = await fetch(location.pathname + ".summary.json", { method: "POST" });
     if (!answer.ok) { noSummary(box, await answer.text()); return; }
   } catch (e) { noSummary(box, "the container hub did not answer"); return; }
-  sessionStorage.setItem(ASKED, "1");
+  sessionStorage.setItem(ASKED, Date.now());
   awaitSummary(box);
 }
 /* only --watch has sources to rerun, and only while its watcher runs */
@@ -3294,7 +3302,7 @@ async function watched() {
 async function offerRewrite(box) {
   const sidecar = await fetchBeside(".summary.json");
   if (!sidecar) return;                       // a summary given by hand: nothing to compare against
-  if (!(sidecar.retry && !sidecar.summary) && !(await watched())) return;
+  if (sidecar.summary && !(await watched())) return;
   const written = sidecar.for;
   if (!written || sidecar.summary && !DATA.size) return;
   const moved = sidecar.summary && Math.abs(DATA.size.adds - written.adds) + Math.abs(DATA.size.dels - written.dels);

@@ -1,10 +1,12 @@
 """What diffview holds in memory and waits on: the pages the hub has it render anew, and a watched page's sources."""
 
+import base64
 import json
 import os
 import re
 import subprocess
 import threading
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -40,6 +42,12 @@ def test_pages_rendered_anew_stay_within_the_bytes_allowed_them(diffview: Module
     monkeypatch.setattr(diffview, "ANEW_BYTES", size // 2)
     assert b"page 3" in diffview.on_current_template(pages[3]), "a page over the bound alone is answered"
     assert held() <= diffview.ANEW_BYTES
+
+
+def test_an_empty_file_an_old_page_starts_its_history_from_is_a_text_and_an_unreadable_one_is_not(diffview: ModuleType) -> None:
+    data = {"sources": [{"files": [], "commits": [], "historyBlobs": {"empty": [], "binary": False}}]}
+    diffview.pack_anew(data)
+    assert json.loads(zlib.decompress(base64.b64decode(data["packed"])))["texts"] == {"empty": []}
 
 
 # --- the page's colours
@@ -81,31 +89,31 @@ def repo(tmp_path: Path) -> Path:
 class Waiting:
     """A watched page's sources, and the wait for them to change in a thread of its own."""
 
-    def __init__(self, sources):
-        self.sources = sources
+    def __init__(self, notices):
+        self.notices = notices
         self.again()
 
     def again(self) -> None:
-        self.last = self.sources.signature()
+        self.last = self.notices.signature()
         self.woke = threading.Event()
-        threading.Thread(target=lambda woke: (self.sources.wait(), woke.set()), args=(self.woke,), daemon=True).start()
+        threading.Thread(target=lambda woke: (self.notices.wait(), woke.set()), args=(self.woke,), daemon=True).start()
 
     def changed(self) -> bool:
         """Whether it woke, to sources that are not what they were."""
-        return self.woke.wait(WAKES) and self.sources.signature() != self.last
+        return self.woke.wait(WAKES) and self.notices.signature() != self.last
 
 
 @pytest.fixture
-def sources(diffview: ModuleType, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def notices(diffview: ModuleType, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(diffview, "PACE", 0.0)
     monkeypatch.setattr(diffview, "SETTLE", 0.01)
     monkeypatch.setenv("GIT_OPTIONAL_LOCKS", "0")
-    return lambda range_="base..", **of: diffview.Sources(diffview.Args(**{"sources": [f"{repo}@{range_}"], **of}), tmp_path / "page.html")
+    return lambda range_="base..", **of: diffview.Notices(diffview.Args(**{"sources": [f"{repo}@{range_}"], **of}), tmp_path / "page.html")
 
 
 @pytest.fixture
-def waiting(sources):
-    return lambda *a, **k: Waiting(sources(*a, **k))
+def waiting(notices):
+    return lambda *a, **k: Waiting(notices(*a, **k))
 
 
 def edit(repo: Path) -> None:
@@ -151,6 +159,10 @@ def notes_written(repo: Path) -> tuple[dict, Callable[[], object]]:
     return {"notes": str(notes)}, lambda: notes.write_text('{"notes": []}')
 
 
+def notes_git_ignores(repo: Path) -> tuple[dict, Callable[[], object]]:
+    return {"notes": str(repo / "logs/notes.json")}, lambda: (repo / "logs/notes.json").write_text('{"notes": []}')
+
+
 def file_in_a_compared_directory(repo: Path) -> tuple[dict, Callable[[], object]]:
     old, new = repo.parent / "old", repo.parent / "new"
     old.mkdir(), (new / "sub").mkdir(parents=True)
@@ -163,7 +175,7 @@ def commit_in_a_linked_worktree(repo: Path) -> tuple[dict, Callable[[], object]]
     return {"sources": [f"{linked}@base.."]}, lambda: commit(linked)
 
 
-@pytest.mark.parametrize("source", [notes_written, file_in_a_compared_directory, commit_in_a_linked_worktree])
+@pytest.mark.parametrize("source", [notes_written, notes_git_ignores, file_in_a_compared_directory, commit_in_a_linked_worktree])
 @pytest.mark.full_path
 @pytest.mark.starts_process
 def test_every_kind_of_source_wakes_the_watcher(waiting, repo: Path, source) -> None:
@@ -192,8 +204,8 @@ def test_a_summary_asked_for_wakes_the_watcher(diffview: ModuleType, waiting, tm
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
-def test_nothing_git_ignores_or_a_range_does_not_hold_is_a_change_to_the_sources(sources, repo: Path) -> None:
-    tree, commits = sources(), sources("base..main")
+def test_nothing_git_ignores_or_a_range_does_not_hold_is_a_change_to_the_sources(notices, repo: Path) -> None:
+    tree, commits = notices(), notices("base..main")
     tree.signature(), commits.signature()
     (repo / "logs/server").write_text("a line\n")
     (repo / "server.log").write_text("a line\n")
@@ -214,5 +226,5 @@ def test_a_watcher_the_kernel_gives_no_notices_reads_its_sources_by_the_clock(di
     watch = waiting()
     assert watch.woke.wait(WAKES) and "no notices of changes" in capsys.readouterr().err
     edit(repo)
-    watch.sources.wait()
-    assert watch.sources.signature() != watch.last
+    watch.notices.wait()
+    assert watch.notices.signature() != watch.last
