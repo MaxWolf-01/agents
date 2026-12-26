@@ -670,9 +670,6 @@ check "a call interrupted inside its window exits 130" 130 $?
 check "and stops its command" "" "$(pgrep -f 'sleep 6136')"
 
 # A runner that dies inside the window is not a job still running.
-"$job" call jt-call-gone --within 20 -- bash -c 'kill -9 $PPID; exec sleep 6134' >/dev/null 2>&1
-check "a call whose runner dies without a status line exits 4" 4 $?
-pkill -f 'sleep 6134'
 died=$("$job" call jt-call-died --within 20 -- bash -c 'seq 1 3000; kill -9 $PPID; exec sleep 6137' 2>/dev/null)
 check "one past 10k says its size and file as any call does" \
     "exit 4, 3000 lines and 13893 characters of output, the whole of it in ${died##* in }" "$died"
@@ -733,6 +730,8 @@ unknown_in() { "$job" log "$1" | sed -n 's/^-- whether an agent started this job
 
 # A job hands the agent's address on as it got it, in the environment the job was started from.
 mkdir -p "$scratch/stand-in"
+printf '#!/bin/sh\nuntil [ -e "$1" ]; do sleep 0.1; done\n' > "$scratch/until-there"
+chmod +x "$scratch/until-there"
 cat > "$scratch/stand-in/session-message" <<'END'
 #!/usr/bin/env bash
 case $1 in
@@ -750,14 +749,17 @@ told jt-any
 check "a job tells the agent that started it, on any base harness, by the address that one gave" \
     'session=s-any|token|Job jt-any ended with exit 0 after … s: `true`. `job log jt-any` shows its output.|--to|{"base": "any", "to": "it'"'"'s \"here\""}|--deadline|7|--sender|job jt-any|--subject|Job jt-any ended with exit 0|' \
     "$(grep '^session=' "$JOB_STATE_DIR/jt-any/meta")|$(heard "$scratch/heard")"
-FAILS="no adapter answers" stood_in "$job" run jt-failing -- true >/dev/null
+started=$(FAILS="no adapter answers" stood_in "$job" run jt-failing -- sleep 2)
 told jt-failing
 check "a job that cannot tell whether an agent started it says so in its log, and why" \
     "|session-message address: no adapter answers" "$(heard "$scratch/heard")|$(unknown_in jt-failing)"
-SLOW=60 stood_in "$job" run jt-unanswered -- true >/dev/null
+check "and the run that started it says that no message will come" \
+    "no message will say when it ends: session-message address: no adapter answers" "$(sed 1d <<<"$started")"
+started=$(SLOW=60 stood_in "$job" run jt-unanswered -- sleep 2)
 told jt-unanswered
 check "and runs all the same where the answer does not come" "0|session-message address gave no answer in 5 s" \
     "$(exit_in jt-unanswered)|$(unknown_in jt-unanswered)"
+check "which that run says too" "no message will say when it ends: session-message address gave no answer in 5 s" "$(sed 1d <<<"$started")"
 kill "$(cat "$scratch/heard.pid")"  # the answer still to come
 rm "$scratch/heard.pid"
 SLOW=60 stood_in "$job" call jt-call-unasked -- true
@@ -771,6 +773,57 @@ late=$(UNTIL=$JOB_STATE_DIR/jt-call-late/status stood_in "$job" call jt-call-lat
     bash -c 'until [ -e "$0" ]; do sleep 0.1; done; echo late; exit 3' "$scratch/heard.asked")
 check "a command that ends as its call is about to leave it running is told by the call alone" "3|late||gone" \
     "$?|$late|$(heard "$scratch/heard")|$([ -e "$JOB_STATE_DIR/jt-call-late" ] && echo kept || echo gone)"
+began=$EPOCHREALTIME
+SLOW=60 stood_in "$job" call jt-call-in-time --within 5 -- sleep 6158 >/dev/null
+check "a call whose agent's address does not come returns as its window ends all the same" "0 in time" \
+    "$? $( (( $(took "$began") < 5000000 + plain + 2000000 )) && echo in time)"
+asker_left() { kill -0 "$(cat "$scratch/heard.pid")" 2>/dev/null && echo left || echo gone; }
+check "and has no answer waited for behind it" "gone session-message address gave no answer in 5 s" \
+    "$(asker_left) $(unknown_in jt-call-in-time)"
+"$job" rm jt-call-in-time >/dev/null
+rm "$scratch/heard.pid"
+until_there() { # <file>, written
+    timeout 20 bash -c 'until [ -s "$0" ]; do sleep 0.1; done' "$1" || echo "waited 20 s for $1"
+}
+SLOW=60 PATH=$scratch/stand-in:$PATH HEARD=$scratch/heard "$job" call jt-call-asks-interrupted --within 5 -- sleep 6159 >/dev/null 2>&1 &
+until_there "$scratch/heard.pid"
+kill -TERM $!
+wait $!
+check "nor has one that is interrupted meanwhile" "130 gone" "$? $(asker_left)"
+stood_in "$job" call jt-call-gone --within 20 -- bash -c 'kill -9 $PPID; exec sleep 6134' >/dev/null 2>&1
+check "a call whose runner dies without a status line exits 4" 4 $?
+pkill -f 'sleep 6134'
+timeout 20 bash -c 'while pgrep -f "job __exec [j]t-call-gone" >/dev/null; do sleep 0.1; done'
+check "and tells it alone, with no message" "" "$(heard "$scratch/heard")"
+# kill_call <job> <command>...: starts a call, and kills it outright once its command runs.
+kill_call() {
+    PATH=$scratch/stand-in:$PATH HEARD=$scratch/heard "$job" call "$1" --within 60 --as nap -- bash -c 'echo runs > "$0"; exec "$@"' "$scratch/$1" "${@:2}" >/dev/null 2>&1 &
+    until_there "$scratch/$1"
+    { kill -9 $!; wait $!; } 2>/dev/null
+}
+subjects() { heard "$scratch/heard" | tr '|' '\n' | grep -A1 -x -- --subject | grep ^Job; }
+: > "$scratch/heard"
+JOB_REMIND_CALL_AT=4 JOB_REMIND_AT=30 kill_call jt-call-killed "$scratch/until-there" "$scratch/killed-ends"
+until_there "$scratch/heard"
+check "a call that was killed leaves a job running, its agent's" '["jt-call-killed","s-any","nap"]' \
+    "$("$job" running --json | jq -c '.[] | select(.job == "jt-call-killed") | [.job, .session, .as]')"
+touch "$scratch/killed-ends"
+told jt-call-killed
+check "and its agent hears of it as of any it was told of" "Job jt-call-killed is still running
+Job jt-call-killed ended with exit 0" "$(subjects)"
+rm -f "$scratch/heard.asked"
+UNTIL=$scratch/killed-tells kill_call jt-call-killed-late \
+    bash -c 'until [ -e "$0" ]; do sleep 0.1; done; touch "$1"' "$scratch/heard.asked" "$scratch/killed-tells"
+told jt-call-killed-late
+check "also where the command ends as the agent is asked for" "Job jt-call-killed-late ended with exit 0" "$(subjects)"
+mkdir "$scratch/kills"
+printf '#!/usr/bin/env bash\n%q "$@"\n[[ " $* " != *" new-session "* ]] || kill -9 $PPID\n' "$(type -P tmux)" > "$scratch/kills/tmux"
+chmod +x "$scratch/kills/tmux"
+PATH=$scratch/kills:$PATH stood_in "$job" call jt-call-killed-early -- sleep 3 >/dev/null 2>&1 &
+wait $!
+until_there "$JOB_STATE_DIR/jt-call-killed-early/meta"
+told jt-call-killed-early
+check "and where the call was killed as its job started" "Job jt-call-killed-early ended with exit 0" "$(subjects)"
 # The call, its window over, and the runner, its command asking for input, each write the job's meta: held at its lock, both
 # wait, and once it is free neither has undone the other's.
 both=$JOB_STATE_DIR/jt-both-write
@@ -1033,6 +1086,8 @@ PATH=${without%:} as_agent "$job" run jt-untold -- true >/dev/null
 told jt-untold
 check "a job started where session-message is missing says so" \
     "|no session-message on PATH, which mx has in its bin/" "$(heard)|$(unknown_in jt-untold)"
+check "but the run that started one says nothing of messages" 1 "$(PATH=${without%:} as_agent "$job" run jt-untold-run -- sleep 6157 | wc -l)"
+"$job" rm jt-untold-run >/dev/null
 
 as_agent "$job" call jt-call-told --within 10 -- true >/dev/null
 check "a call that ends in its window sends no message: it returned the output" "" "$(heard)"

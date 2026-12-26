@@ -267,6 +267,16 @@ def test_a_start_is_held_as_its_environment_says_and_caches_as_it_was_asked(
         assert ((tmp_path / name / "1/prompt.md").read_text() == (SPAWN.parent / "prompt.md").read_text()) == bool(held)
 
 
+def test_a_spawn_whose_end_no_message_will_tell_says_so(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    untold = "no message will say when it ends: no adapter answers\n"
+    monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, f"started survey\n{untold}", ""))
+    assert script.main(script.Args("survey", "x", "opus", "low", json=True)) == 0
+    told = capsys.readouterr()
+    assert (json.loads(told.out)["name"], told.err) == ("survey", untold)
+
+
 @pytest.mark.starts_process
 def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Path) -> None:
     home = stub / "home"
