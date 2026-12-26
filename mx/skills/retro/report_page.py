@@ -447,16 +447,16 @@ def overview(entries: list[Entry]) -> tuple[str, str]:
             last_group = e.group
             flat.append(row(e, None))
         flat.append("</section>")
-    for kind, label, by in (
-        ("finding", "Findings", "lens"),
-        ("candidate", "Candidates", "code lens"),
-        ("dismissed", "Dismissed", None),
+    for kind, label, by_lens in (
+        ("finding", "Findings", True),
+        ("candidate", "Candidates", True),
+        ("dismissed", "Dismissed", False),
     ):
         es = [e for e in entries if e.kind == kind]
         if not es:
             continue
         grouped.append(f'<section class="grp"><h2 class="sec">{label} <span class="n">{len(es)}</span></h2>')
-        if by is None:
+        if not by_lens:
             grouped += [row(e, None, True) for e in es]
         else:
             groups: dict[str, list[Entry]] = {}
@@ -465,7 +465,7 @@ def overview(entries: list[Entry]) -> tuple[str, str]:
                 groups.setdefault("\0" + e.group if e.group else first, []).append(e)
             for name, ges in sorted(groups.items(), key=lambda group: group[0].lower() != PROMPTING):  # under its charts
                 label = (
-                    md.renderInline(name[1:]) if name.startswith("\0") else f"{by} <b>{html.escape(name)}</b>"
+                    md.renderInline(name[1:]) if name.startswith("\0") else f"<b>{html.escape(name)}</b>"
                 )
                 grouped.append(f'<div class="sub"><h3 class="gh">{label} <span class="n">{len(ges)}</span></h3>')
                 grouped += [row(e, None if name.startswith("\0") else name, True) for e in ges]
@@ -726,7 +726,7 @@ def prompting_block(charts: dict | None, entries: list[Entry]) -> str:
     bars = "".join(
         f'<button class="hp-bar" data-week="{i}" data-of="off"{"" if w["off"] else " disabled"} '
         f'title="Week of {day_of(w["week"])}: {len(w["off"])} of {w["said"]} messages"><b>{share:.0%}</b>'
-        f'<i style="height:{share / top * 7:.2f}rem"></i><span>{day_of(w["week"])}</span></button>' for i, w, share in said)
+        f'<i style="--share:{share / top:.3f}"></i><span>{day_of(w["week"])}</span></button>' for i, w, share in said)
     rows = "".join(
         f'<div class="hp-row"><span>{day_of(w["week"])}</span><span class="hp-stack">' + "".join(
             f'<button class="hp-seg k{k}" data-week="{i}" data-of="{kind}" style="flex-grow:{len(w["answers"][kind])}" '
@@ -787,6 +787,16 @@ def render(report: Path, page: Path) -> None:
                             repo_root(report), page.resolve(), json.loads(charts.read_text()) if charts.is_file() else None))
 
 
+def area_filters(areas: Counter[str]) -> str:
+    """A filter per area: those of more than one entry, and the others behind one control."""
+    listed = sorted(areas.items(), key=lambda kv: (kv[0] == "no area", -kv[1], kv[0]))
+    several, single = ([f'<button class="pill" data-area="{html.escape(a)}">{html.escape(a)} <span class="n">{n}</span></button>'
+                        for a, n in listed if (n > 1) == wanted] for wanted in (True, False))
+    more = (f'<span class="more-filters">{"".join(single)}</span><button class="pill" id="more" aria-expanded="false" '
+            f'title="Areas with one entry each">{len(single)} more</button>') if single else ""
+    return "".join(several) + more
+
+
 def page_of(text: str, committed: list[Version], saved: dict | None, root: Path, page: Path,
             charts: dict | None = None) -> str:
     """The page at `page` of a report with this `text`, given its committed versions, the comments
@@ -814,10 +824,7 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
     grouped, flat = overview(entries)
     areas = Counter(e.area for e in entries)
     states = Counter(e.state_class for e in entries)
-    area_pills = "".join(
-        f'<button class="pill" data-area="{html.escape(a)}">{html.escape(a)} <span class="n">{n}</span></button>'
-        for a, n in sorted(areas.items(), key=lambda kv: (kv[0] == "no area", -kv[1], kv[0]))
-    )
+    area_pills = area_filters(areas)
     state_order = ["live", "back", "to take up", "taken up", "fix landed", "held", "dismissed"]
     state_pills = "".join(
         f'<button class="pill" data-state="{html.escape(s)}">{html.escape(s)} <span class="n">{n}</span></button>'
@@ -826,7 +833,7 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
 
     header = (
         f'<header class="head"><div><h1 class="ttl">{html.escape(title)}</h1>'
-        f'<p class="v-meta">{md.renderInline(run_line)}</p></div>'
+        f'<p class="v-meta">{md.renderInline(re.sub(r"[. ]*ids:.*", "", run_line))}</p></div>'
         f'<span class="tools"><button class="chrome" id="scheme" title="Switch day and night">{SUN}{MOON}</button></span></header>'
         + (changes_block(changes, prev_run) if changes else "")
     )

@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -338,7 +339,7 @@ def test_the_patterns_lead_the_findings_as_a_lens_of_their_own_and_a_report_with
     report.charts = CHARTS
     page, _ = rendered(report)
     assert "found nothing worth changing" not in page
-    assert page.index("lens <b>prompting</b>") < page.index('<a class="row" id="f3"') < page.index("lens <b>agents</b>")
+    assert page.index("<b>prompting</b>") < page.index('<a class="row" id="f3"') < page.index("<b>agents</b>")
     for none in (None, {"weeks": []}, {"weeks": [week("2026-10-05", 19, 5)]}):
         report.charts = none
         assert 'id="prompting"' not in rendered(report)[0]
@@ -578,6 +579,17 @@ with sync_playwright() as pw:
     page.wait_for_selector(".page-card[open]")
     page.keyboard.press("Escape")
     page.keyboard.press("Escape")
+    areas = lambda: page.locator("#areas .pill[data-area]:visible").count()
+    seen["areas"] = [areas()]
+    page.click("#more")
+    seen["areas"].append(areas())
+    page.locator("#areas .more-filters .pill").first.click()
+    page.click("#more")
+    seen["areas"].append(areas())
+    page.locator("#areas .pill.on").click()
+    page.keyboard.press("g")
+    seen["by weight"] = [page.locator("#v-flat").is_visible(), page.inner_text("#view .on")]
+    page.keyboard.press("g")
     page.keyboard.press("p")
     page.keyboard.press("Enter")
     seen["bar of messages"] = [page.inner_text("#pos"), page.inner_text("#sh-body h3"), page.locator("#sh-body .said").count()]
@@ -627,9 +639,19 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     assert {"j", "k", "/", "g", "c", "y", "f", "?", "1", "a", "s", "i", "m", "e", "d", "esc"} <= set(seen["held"]), seen["held"]
     assert seen["let go"] == 0
     assert seen["rulings"] == 1
+    alone, every, picked = seen["areas"]
+    assert alone < every and picked == alone + 1, "a chosen area stays in sight once the rest fold away"
+    assert seen["by weight"] == [True, "by weight"]
     assert seen["bar of messages"] == ["week of 19 Oct", "5 of 50 messages", 5]
     assert seen["bar"] == ["week of 19 Oct", "took one and said more: 2", 2] and seen["bar closed"] == 0
     assert seen["errors"] == []
+
+
+def test_an_area_of_one_entry_stands_behind_one_control() -> None:
+    shown, _, folded = report_page.area_filters(Counter({"hub": 1, "dispatch": 3, "no area": 2, "tests": 1})).partition('<span class="more-filters">')
+    areas = lambda part: re.findall(r'data-area="([^"]*)"', part)
+    assert (areas(shown), areas(folded)) == (["dispatch", "no area"], ["hub", "tests"]) and ">2 more<" in folded
+    assert "more" not in report_page.area_filters(Counter({"dispatch": 3}))
 
 
 def test_the_rendered_page_holds_no_em_dash(report: Report) -> None:

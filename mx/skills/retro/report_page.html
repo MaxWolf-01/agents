@@ -49,6 +49,9 @@ details[open]>summary{margin-bottom:.5rem}
 .pill.on{background:var(--accent);border-color:var(--accent);color:var(--ground)}
 .pill.on .n{color:var(--ground)}
 .more-filters{display:contents}
+.more-filters:not(.open) .pill:not(.on){display:none}
+#more{border-style:dashed}
+.views{display:flex;gap:.4rem}
 
 .grp{margin-top:1.6rem}
 .sec{font-size:1.15rem;font-weight:600;color:var(--strong);margin:0 0 .2rem}
@@ -144,13 +147,14 @@ body.open #sheet{opacity:1;pointer-events:auto}
 /* How max prompts */
 .hp{margin:1.8rem 0 1.4rem;container-type:inline-size}
 .hp h3{font-weight:400;font-size:.95rem;line-height:1.35;color:var(--muted);margin:.2rem 0 .9rem}
-.hp-two{display:grid;grid-template-columns:1.35fr 1fr;gap:3rem;align-items:start}
+.hp-two{display:grid;grid-template-columns:1.35fr 1fr;gap:3rem}
+.hp-two>div{display:flex;flex-direction:column}
 .hp button{font:400 .75rem/1 var(--font-mono);color:var(--body);border:0;background:none;padding:0;cursor:pointer}
 .hp button:disabled{cursor:default}
-.hp-bars{display:flex;gap:2px;align-items:end}
-.hp .hp-bar{flex:1;max-width:3.4rem;display:grid;justify-items:center;gap:.3rem;padding-top:1rem}
+.hp-bars{display:flex;gap:2px;flex:1;min-height:9.5rem}
+.hp .hp-bar{flex:1;max-width:3.4rem;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:.3rem}
 .hp-bar b{font-weight:400}
-.hp-bar i{width:70%;max-width:24px;min-height:1px;background:var(--accent);opacity:.45;border-radius:4px 4px 0 0;transition:opacity 150ms}
+.hp-bar i{--share:0;width:70%;max-width:24px;height:calc((100% - 2.4rem) * var(--share));min-height:1px;background:var(--accent);opacity:.45;border-radius:4px 4px 0 0;transition:opacity 150ms}
 .hp-bar:last-child i,.hp-bar.sel i,.hp-bar:hover:enabled i{opacity:1}
 .hp-bar span{white-space:nowrap;font-size:.68rem;color:var(--muted)}
 .hp-row{display:grid;grid-template-columns:3.6rem 1fr;gap:.6rem;align-items:center;margin:.3rem 0;font:400 .75rem var(--font-mono);color:var(--muted)}
@@ -168,7 +172,7 @@ body.open #sheet{opacity:1;pointer-events:auto}
 .said{margin-top:1.1rem}
 .said .txt{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:.1rem}
 .said .q{color:var(--muted);margin-top:.1rem}
-@container (max-width:44rem){.hp-two{grid-template-columns:minmax(0,1fr);gap:1.8rem}}
+@container (max-width:44rem){.hp-two{grid-template-columns:minmax(0,1fr);gap:1.8rem}.hp-bars{flex:none;height:9.5rem}}
 
 /* Comments */
 .row .cc{font-family:var(--font-mono);font-size:.68rem;color:var(--muted);margin-left:.5em;white-space:nowrap}
@@ -205,7 +209,7 @@ __HEADER__
 __PROMPTING__
 <div class="line stick">
   <input id="q" type="search" placeholder="Filter by id or title" autocomplete="off">
-    <button class="pill" id="view" title="Group by lens, or list every entry in the report's order">grouped by lens</button>
+    <span class="views" id="view"><button class="pill on" data-view="grouped" aria-pressed="true" title="Findings and candidates, each grouped by what they are about">by kind</button><button class="pill" data-view="flat" aria-pressed="false" title="One list, what weighs most first">by weight</button></span>
     <button class="pill" id="commented" title="Show only entries with a comment">commented <span class="n" id="ncom">0</span></button>
     <button class="pill" id="copy" title="Copy every comment as markdown, grouped by entry, to paste to an agent">copy comments</button>
     <a class="pill" id="whole" href="#full" title="The report's whole text, in its order, below the overview">whole report</a>
@@ -271,7 +275,7 @@ function apply() {
 $('q').addEventListener('input', e => { filt.q = e.target.value.trim().toLowerCase(); apply(); });
 for (const [box, key] of [['areas', 'area'], ['states', 'state']]) {
   $(box).addEventListener('click', e => {
-    const b = e.target.closest('.pill'); if (!b) return;
+    const b = e.target.closest(`[data-${key}]`); if (!b) return;
     const v = b.dataset[key];
     filt[key].has(v) ? filt[key].delete(v) : filt[key].add(v);
     b.classList.toggle('on', filt[key].has(v));
@@ -279,12 +283,19 @@ for (const [box, key] of [['areas', 'area'], ['states', 'state']]) {
   });
 }
 $('commented').onclick = e => { filt.commented = !filt.commented; e.currentTarget.classList.toggle('on', filt.commented); apply(); };
-$('view').onclick = e => {
-  view = view === 'grouped' ? 'flat' : 'grouped';
-  views.grouped.hidden = view !== 'grouped'; views.flat.hidden = view !== 'flat';
-  e.target.textContent = view === 'grouped' ? 'grouped by lens' : "in the report's order";
-  if (current) mark(current);
+const more = $('more'), closed = more?.textContent;
+if (more) more.onclick = () => {
+  const open = document.querySelector('.more-filters').classList.toggle('open');
+  more.setAttribute('aria-expanded', open);
+  more.textContent = open ? 'fewer' : closed;
 };
+function show(v) {
+  view = v;
+  views.grouped.hidden = view !== 'grouped'; views.flat.hidden = view !== 'flat';
+  for (const b of $('view').children) { b.classList.toggle('on', b.dataset.view === v); b.setAttribute('aria-pressed', b.dataset.view === v); }
+  if (current) mark(current);
+}
+for (const b of $('view').children) b.onclick = () => show(b.dataset.view);
 for (const b of document.querySelectorAll('.cgb')) {
   b.onclick = () => {
     const open = !b.classList.contains('on');
@@ -393,7 +404,7 @@ const row = () => (current ? $('next') : visible()[0]);
 const above = () => (current ? $('prev') : row());
 const outsideSheet = at => () => (focused().closest('#sheet') ? null : at());
 const filter = () => focused().closest('.line .pill');
-const nextFilter = n => () => { const ps = [...filter().parentElement.querySelectorAll('.pill')]; ps[ps.indexOf(filter()) + n]?.focus(); };
+const nextFilter = n => () => { const ps = [...filter().closest('.line').querySelectorAll('.pill')].filter(p => p.offsetParent); ps[ps.indexOf(filter()) + n]?.focus(); };
 const bar = () => focused().closest('.hp button');
 const nextBar = n => () => bars[bars.indexOf(bar()) + n]?.focus();
 const typing = () => focused().closest('input, textarea');
@@ -415,7 +426,7 @@ pageKeys([
   {key: 'ArrowRight', does: 'next filter in the row', at: filter, run: nextFilter(1)},
   {key: 'ArrowLeft', does: 'previous filter in the row', at: filter, run: nextFilter(-1)},
   ...[...document.querySelectorAll('.cgb')].map((b, i) => ({key: String(i + 1), does: `what changed: ${b.firstChild.textContent.trim()}`, at: () => b})),
-  {key: 'g', does: "by lens, or in the report's order", at: '#view'},
+  {key: 'g', does: 'by kind, or by weight', at: '#view', run: () => show(view === 'grouped' ? 'flat' : 'grouped')},
   {key: 'c', does: 'only entries with a comment', at: '#commented'},
   {key: 'm', does: 'comment on the open entry', at: () => (current ? $('cm')?.querySelector('.new textarea') : null)},
   {key: 'e', does: 'edit its newest comment', at: newest('edit')},
