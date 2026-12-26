@@ -56,6 +56,24 @@ def test_a_markdown_files_link_keeps_its_fragment_and_its_spaces(w: InProcess) -
     assert links == ["file:///home/x/notes.md#plan", "file:///home/x/a%20b.md", f"file://{w.home}/n%C3%BC.md", "file:///x/c%23.md"]
 
 
+def test_files_of_one_name_dropped_at_once_are_each_kept(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(w.hub.time, "strftime", lambda _: "20261226-204700")  # all within one second
+    interval, saved = sys.getswitchinterval(), []
+    sys.setswitchinterval(1e-6)
+    try:
+        for _ in range(25):
+            together = Barrier(4)
+            drop = lambda n: (together.wait(), saved.append((n, w.hub.drop(None, "image.png", n)[1]["path"])))
+            threads = [Thread(target=drop, args=(b"%d" % n,)) for n in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+    finally:
+        sys.setswitchinterval(interval)
+    assert [path for n, path in saved if Path(path).read_bytes() != n] == [] and len({path for _, path in saved}) == 100
+
+
 # --- links
 
 def test_one_link_the_hub_cannot_read_leaves_a_pages_others_their_answer(w: InProcess) -> None:

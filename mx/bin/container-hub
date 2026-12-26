@@ -3666,13 +3666,14 @@ def drop(key: str | None, name: str, data: bytes) -> tuple[int, dict]:
     stem = re.sub(r"[^\w.+-]+", "-", Path(name).name).strip(".-") or "pasted"  # a path typed bare, with no quoting
     directory.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    path = directory / f"{stamp}-{stem}"
-    n = 1
-    while path.exists():  # several files of one name in one second
-        n += 1
-        path = directory / f"{stamp}-{n}-{stem}"
-    path.write_bytes(data)
-    return 200, {"path": str(path)}
+    for n in itertools.count(1):
+        path = directory / (f"{stamp}-{stem}" if n == 1 else f"{stamp}-{n}-{stem}")
+        try:
+            with path.open("xb") as f:  # made here or refused: several files of one name come in one second, and at once
+                f.write(data)
+        except FileExistsError:
+            continue
+        return 200, {"path": str(path)}
 
 
 # --------------------------------------------------------------------------
