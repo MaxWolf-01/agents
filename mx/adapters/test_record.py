@@ -12,7 +12,7 @@ import runpy
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
 
@@ -331,7 +331,7 @@ def test_a_short_form_is_drawn_anew_while_a_session_known_here_begins_the_same(h
     assert [base_harness.short(one(c.context)["id"]) for c in (claude, other)] == ["k7m4x", "k7m4y"]
     assert len(base_harness.meant("k7m4", every())) == 2
     monkeypatch.setattr(operation_record.secrets, "choice", lambda signs: signs[0])
-    only = base_harness.save({"id": base_harness.new_id(), "contexts": [{"id": "c-1"}]})["id"]
+    only = base_harness.save(one(claude.context) | {"id": base_harness.new_id()})["id"]
     assert base_harness.new_id() == only  # where every short form is taken, the drawing ends all the same
 
 
@@ -403,18 +403,50 @@ def test_a_process_that_dies_between_any_two_writes_leaves_what_the_next_prompt_
     raise AssertionError("it never finished")
 
 
-def test_a_damaged_record_is_begun_anew_with_its_id_and_what_is_left_is_kept(here: Machine, kind: type[Harness]) -> None:
+def test_a_damaged_record_is_begun_anew_with_its_id(here: Machine, kind: type[Harness]) -> None:
     process = here.start(kind)
     process.turn()
     session = one(process.context)["id"]
     (base_harness.records() / f"{session}.json").write_text('{"id": "k7')
     said = process.turn()
-    assert (said.refused, f"{session}.damaged" in said.shown) == ("", True)
+    assert (said.refused, "is begun anew" in said.shown) == ("", True)
     assert one(process.context)["id"] == session
-    assert (base_harness.records() / f"{session}.damaged").read_text() == '{"id": "k7'
     (base_harness.records() / "ids" / process.context).write_bytes(b"\0\xff\0")
     assert process.turn().refused == ""
     assert one(process.context)["id"] == session
+
+
+def places(value: object, at: tuple = ()) -> Iterator[tuple]:
+    """The way to every value inside a JSON value."""
+    for key, inside in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
+        yield (*at, key)
+        yield from places(inside, (*at, key))
+
+
+def test_a_record_whose_content_is_wrong_anywhere_is_begun_anew_as_a_damaged_one_is(here: Machine) -> None:
+    origin = here.start(Claude)
+    origin.turn()
+    origin.fork()
+    origin.uses("a-model", "high", 42, 84000)
+    origin.named("Ledger import")
+    origin.turn()
+    path = base_harness.records() / f"{one(origin.context)['id']}.json"
+    whole = json.loads(path.read_text())
+    for way in (every_place := list(places(whole))):
+        for wrong in (None, 7, "x", [], {}, [None], {"began": "1"}):
+            record = json.loads(json.dumps(whole))
+            holds = record
+            for key in way[:-1]:
+                holds = holds[key]
+            if isinstance(wrong, int | str) and type(holds[way[-1]]) is type(wrong):
+                continue  # another value of the right kind
+            holds[way[-1]] = wrong
+            path.write_text(json.dumps(record))
+            said = origin.turn()
+            assert (said.refused, "goes on without" in said.shown) == ("", False), (way, wrong, said)
+            assert one(origin.context)["id"] == whole["id"], (way, wrong)
+            assert f"process {origin.pid}" in here.start(Claude, origin.context).say().refused, (way, wrong)
+    assert {way[0] for way in every_place} == whole.keys()
 
 
 def fails(here: Machine, how: str) -> Callable[[], None]:

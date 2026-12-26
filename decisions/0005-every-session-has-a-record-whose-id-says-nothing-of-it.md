@@ -51,8 +51,8 @@ Each check is in `mx/adapters/test_record.py`, and those of a second process, of
 | Two machines go on with a session while apart | The one it was moved to last has it; the other goes on as a fork once it hears of the move | `of_two_machines_that_went_on_apart_…` |
 | A session is gone on with from the copy of a sleeping machine | It is a fork | `from_the_copy_of_another_machine_…` |
 | A machine does not answer | A reader shows the last copy and names the machine | `a_reader_on_any_machine_…` |
-| A record, or what leads to it, is damaged | The session keeps its id where either can still be read; the record is begun anew, and what is left of it stays beside it | `a_damaged_record_…` |
-| An older mx and a newer one share the directory | Each fills in the fields it misses and keeps those it does not know | `an_older_and_a_newer_mx_…` |
+| A record, or what leads to it, is damaged, or holds what no record does | The session keeps its id where either can still be read, and the record is begun anew | `a_damaged_record_…`, `a_record_whose_content_is_wrong_…` |
+| An older mx and a newer one share the directory | Each fills in the fields it misses and keeps those it does not know. A field keeps its shape for good, and what needs another is a new field | `an_older_and_a_newer_mx_…` |
 | An older mx, which kept no record, has the session open | The base harness's own list of its processes says so, and the second is refused | `a_session_an_older_mx_has_open_…` |
 | The record cannot be read or written, or a lock hangs | After 4 seconds at most the session goes on without it, and the user is told once | `where_the_record_fails_…` |
 

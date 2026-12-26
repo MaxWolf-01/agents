@@ -20,7 +20,7 @@ Beside the records, `ids/<an id>` holds the id that one leads to: a context's it
 pickup joined to another the other's.
 It is written before the record it leads to, so what a process that dies in between leaves is finished at the next prompt.
 A reader fills in the fields a record lacks, and a writer keeps those it does not know, since sessions that run an older
-mx and a newer one share the directory.
+mx and a newer one share the directory. So a field keeps its shape for good, and what needs another is a new field.
 
 decisions/0005 has why, and what happens where something fails.
 """
@@ -49,6 +49,11 @@ IN_A_HOME = Path(".local", "state", "mx", "sessions")  # where another machine's
 COPIES = Path(".local", "share", "session-copies")  # mx/services/session-copies pulls them there every two minutes
 NOT_ANSWERED = "Not answered: "  # how each refusal opens, which is all that tells one in what agy prints of a run
 ANSWERS_WITHIN = 300  # seconds since a machine's last pull, past which it is said not to answer
+NUMBER = (int, float)
+SHAPE = {  # a tuple holds what a value may be, a list what each of its values is
+    "id": str, "names": [str], "contexts": [{"id": str, "harness": str, "since": NUMBER, "why": str}], "origin": (None, {"session": str, "context": str}),
+    "held": (None, {"pid": int, "began": str, "pane": str, "context": str, "last": NUMBER}), "machine": {"host": str, "moves": int},
+    "cwd": str, "runs_on": {"model": str, "effort": str}, "context": (None, {"used": NUMBER, "tokens": int})}
 DEFAULTS = {"names": [], "origin": None, "held": None, "machine": {"host": "", "moves": 0},
             "cwd": "", "runs_on": {"model": "", "effort": ""}, "context": None}
 
@@ -141,17 +146,27 @@ read_before: dict[Path, tuple[tuple, dict | None]] = {}
 """What a program that goes on running, as the hub does, last read of each record, by the file's stamp then."""
 
 
+def fits(value: object, shape: object) -> bool:
+    if isinstance(shape, tuple):
+        return any(fits(value, one) for one in shape)
+    if isinstance(shape, dict):
+        return isinstance(value, dict) and all(name in value and fits(value[name], inner) for name, inner in shape.items())
+    if isinstance(shape, list):
+        return isinstance(value, list) and all(fits(one, shape[0]) for one in value)
+    return value is None if shape is None else isinstance(value, shape)
+
+
 def record_in(root: Path, id: str) -> dict | None:
-    """None where there is none, or a damaged one."""
+    """None where there is none, or a damaged one, as one is whose content no record has."""
     path = root / f"{id}.json"
     if not (at := stamp(path)):
         return None
     if (before := read_before.get(path)) and before[0] == at:
         return before[1]
     try:
-        record = json.loads(path.read_text())
-        found = DEFAULTS | record if record["id"] == id and record["contexts"][-1]["id"] else None
-    except (OSError, ValueError, LookupError, TypeError):
+        record = DEFAULTS | json.loads(path.read_text())
+        found = record if fits(record, SHAPE) and record["id"] == id and record["contexts"] else None
+    except (OSError, ValueError, TypeError):
         found = None
     read_before[path] = at, found
     return found
@@ -174,6 +189,8 @@ def by_context(context: str, root: Path | None = None) -> dict | None:
 
 
 def save(record: dict) -> dict:
+    if not fits(record, SHAPE):  # which would read as a damaged one from here on
+        raise ValueError(f"no record has this content: {record}")
     for context in {c["id"] for c in record["contexts"]}:
         lead(context, record["id"])
     written(records() / f"{record['id']}.json", json.dumps(record))
@@ -256,7 +273,7 @@ def prompted(adapter, event, pid: int, now: float) -> Prompted:
             record = before
         elif (known := led(records(), context)) != context:
             record = fresh(known, adapter, context, now, "new")
-            told = f"The record of session {short(known)} could not be read and is begun anew{set_aside(known)}."
+            told = f"The record of session {short(known)} could not be read and is begun anew."
         else:
             record = new_session(adapter, event, pid, now)
         if holds_another(record, pid, context):
@@ -326,14 +343,6 @@ def new_session(adapter, event, pid: int, now: float) -> dict:
 
 def fresh(id: str, adapter, context: str, now: float, why: str) -> dict:
     return DEFAULTS | {"id": id, "contexts": [context_of(adapter, context, now, why)], "machine": {"host": host(), "moves": 0}}
-
-
-def set_aside(id: str) -> str:
-    """Keep what is there of a record that cannot be read, and say where."""
-    if not (damaged := records() / f"{id}.json").exists():
-        return ""
-    damaged.replace(kept := damaged.with_suffix(".damaged"))
-    return f"; what is left of it is in {kept}"
 
 
 def left_by(pid: int) -> str:

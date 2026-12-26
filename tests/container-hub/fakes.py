@@ -193,7 +193,7 @@ def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = 
     """mx's record of a session under `home`: of these contexts, the newest last, and joined at a pickup by a session of
     the id `given_up`."""
     with patch.object(operation_record, "records", lambda: home / base_harness.IN_A_HOME):
-        base_harness.save(base_harness.DEFAULTS | {"id": session, "names": names, "contexts": [
+        base_harness.save(base_harness.DEFAULTS | {"id": session, "names": [*names], "contexts": [
             {"id": context, "harness": "claude", "since": 0, "why": "new"} for context in contexts]})
         if given_up:
             base_harness.lead(given_up, session)
