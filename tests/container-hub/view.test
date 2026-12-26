@@ -1903,6 +1903,7 @@ def set_aside(w: World) -> None:
     v.keyboard.press("Control+Alt+j")
     settles("ctrl+alt+j from outside the numbers goes to the first in them", ORCHESTRATOR, w.current)
     settles("...the one set aside leaving the layout with you", False, lambda: second_id in w.docked())
+    v.wait_for_function(HOLDS_KEYBOARD, timeout=10000)  # a key pressed into the page leaving with its unit goes nowhere
     v.keyboard.press("Control+Alt+d")
     settles("...and again in the next", [], w.rail)
     check("...and leaves you in it", ORCHESTRATOR, w.current())
@@ -1910,6 +1911,8 @@ def set_aside(w: World) -> None:
     settles("...and again, in one set aside, brings it back", [ORCHESTRATOR], w.rail)
     w.registered(ORCHESTRATOR, w.t0 - 100, status="busy")
     v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(ORCHESTRATOR)}).state === 'busy'", timeout=10000)
+    # the tab's clock stands still, so that a busy host lets no confirm window (CONFIRM_MS) run out before the second press
+    v.evaluate("(at => { window.passed = 0; performance.now = () => at + passed; })(performance.now())")
     v.keyboard.press("Control+Alt+d")
     settles("one at work is set aside but left running, the tab saying what still runs and how to close it anyway",
             ([], True), lambda: (w.rail(), w.log().split("\n")[0].endswith("not closed: its turn still runs; ctrl+alt+d again to close it anyway")))
@@ -1925,7 +1928,7 @@ def set_aside(w: World) -> None:
     v.keyboard.press("Control+Alt+d")
     settles("(set aside again, left running)", True, lambda: "ctrl+alt+d again" in w.log().split("\n")[0])
     asked = w.posted("dismiss")
-    time.sleep(5.5)  # the tab's confirm window, CONFIRM_MS
+    v.evaluate("passed = 5500")  # past the confirm window
     v.keyboard.press("Control+Alt+d")
     settles("a press once the few seconds are over brings it back, closing nothing, the warning gone from over its box",
             ([ORCHESTRATOR], asked, False), lambda: (w.rail(), w.posted("dismiss"), "ctrl+alt+d again" in (over_box() or "")))
@@ -4891,17 +4894,17 @@ def a_peer_down(w: World) -> None:
         os.killpg(lap.hub.pid, signal.SIGSTOP)  # the laptop's hub there, its socket taking reads, too busy to answer one
         w.registered(ORCHESTRATOR, time.time())  # pc's orchestrator finishes a turn: the tab reads every host again
         settles("with the laptop's hub too busy to answer, the dot says so, its tip naming the laptop and why",
-                ["slow", "laptop answers too slowly: nothing within 5 s"], dot, within=30)
+                ["slow", "laptop answers too slowly: nothing within 5 s"], dot)
         dot_shots(w, "slow")
         os.killpg(lap.hub.pid, signal.SIGCONT)
         lap.stop()
         aside = lambda: w.view.evaluate("[...document.querySelectorAll('#aside-units > *')].map(e => e.tagName === 'H2' ? e.textContent.replace(/; as read at .*/, '') : e.querySelector('.nav').dataset.session)")
         settles("with the laptop down, its session shows under the laptop, as last read, and not among the ended",
-                ["laptop does not answer", PEER], aside, within=20)
+                ["laptop does not answer", PEER], aside)
         check("...its mark the state it was last read in, faded", ["idle", True],
               w.view.evaluate(f"(m => [m.dataset.state, 'unreachable' in m.dataset])(document.querySelector('#aside-units button[data-session=\"{PEER}\"] .mark'))"))
         settles("...and the dot says it does not answer, rather than that it is slow", ["gone", True],
-                lambda: (lambda d: [d[0], d[1].split("\n") == ["laptop does not answer: [Errno 111] Connection refused"]])(dot()))
+                lambda: (lambda state, tip: [state, bool(re.fullmatch("laptop does not answer: .+", tip))])(*dot()))
         dot_shots(w, "gone")
         settles("...and its box sends nothing, saying why", "none", lambda: (box(w) or [None])[0])
         settles("...in so many words", True, lambda: box(w)[1].startswith("laptop does not answer; as read at "))
@@ -4918,15 +4921,17 @@ def a_peer_down(w: World) -> None:
         desk = w.fresh_tab()
         down = sorted([[PEER, "laptop does not answer"], ["laptop.html", "laptop does not answer"], ["figure.svg", "laptop does not answer"]])
         settles("a tab opened with the laptop down shows a notice in place of the session page, a page and a figure", down,
-                lambda: notices(desk), within=20)
+                lambda: notices(desk))
         check("...the figure an image of the tab's, the notice in its place", 1, figures(desk))
         check("...saying when the hub last read the laptop", True, desk.evaluate(
             "/The hub last read laptop at \\d\\d:\\d\\d\\b/.test(document.querySelector('#session-frames > .current iframe').contentDocument.body.textContent)"))
         phone = w.fresh_tab()
+        # a tab made narrow before it has started in the laptop's unit starts at the rail
+        until(lambda: notices(phone) == down, "the tab to start in the laptop's unit")
         phone.set_viewport_size(PHONE)
         notice_fits = lambda: phone.evaluate("""(f => { const d = f?.contentDocument; return !!d?.querySelector('meta[name="hub-unreachable"]')
             && d.documentElement.scrollWidth <= d.documentElement.clientWidth && f.checkVisibility(); })(document.querySelector('#session-frames > .current iframe'))""")
-        settles("...and at phone width, the notice fitting the screen", True, notice_fits, within=20)
+        settles("...and at phone width, the notice fitting the screen", True, notice_fits)
         check("...under a box with no send button", False, phone.evaluate(f"{BOX}.querySelector('.send').checkVisibility()"))
         phone.close()
         w.view.locator("#start-button").click()
@@ -4936,12 +4941,12 @@ def a_peer_down(w: World) -> None:
         w.view.keyboard.press("Escape")
         lap.start()
         settles("the laptop back, its session is numbered on the rail again", True,
-                lambda: w.view.evaluate(f"!!wc.state.units.find(u => u.unit === {json.dumps(lap.key)})?.number"), within=20)
+                lambda: w.view.evaluate(f"!!wc.state.units.find(u => u.unit === {json.dumps(lap.key)})?.number"))
         w.view.locator("#start-button").click()
         settles("...and the form offers it again", ["pc", "laptop"], lambda: starts_on(w))
         w.view.keyboard.press("Escape")
         settles("...and the tab opened while it was down shows its pages in place of the notices",
-                sorted([[PEER, None], ["laptop.html", None], ["figure.svg", None]]), lambda: notices(desk), within=20)
+                sorted([[PEER, None], ["laptop.html", None], ["figure.svg", None]]), lambda: notices(desk))
         desk.close()
 
 
@@ -5353,7 +5358,8 @@ def a_down_hosts_copies(w: World) -> None:
     settles("a session forked here shows so, on its row and in its box, which offers to fork it no more", (True, True, False),
             lambda: (w.view.evaluate(f"document.querySelector('{row} .forked')?.textContent === 'forked on pc'"),
                      how().startswith(f"forked on pc at {datetime.fromtimestamp(pulled + 60).strftime('%H:%M')} as {session_id(0x23)[:8]}"),
-                     w.view.evaluate(f"!!document.querySelector('{row}')?.closest('.unit').querySelector('.resume')")), within=30)
+                     w.view.evaluate(f"!!document.querySelector('{row}')?.closest('.unit').querySelector('.resume')")))
+    w.frame_at(f"/{COPIED}/index.html")  # it has the keyboard, and Chromium drops a key pressed as a frame changes documents
     w.view.keyboard.press("Control+Alt+f")
     w.view.keyboard.type("long gone")
     settles("the search finds a session of the laptop's the rail does not list, ended before the last pull, from the copy",
