@@ -20,7 +20,7 @@ Where work goes is max's word first: the model he named for it is the one you pa
 
 An orchestrator's workers need not run where it does, so its prompt says which account they run on.
 
-To introduce two orchestrators, tell_session one of them why it should talk to the other, and the other's name as look lists it: a Claude Code session's messages address another Claude Code session by that name, not by its tmux window. look also names the base harness of each session. An agy session has no name, and no message reaches it while it runs, yours or an orchestrator's: it learns of the other one from its first prompt, or from max in its window. It can itself message a Claude Code session, with `mx/adapters/sessions tell` of the agents repo, which takes the pid that `sessions list` gives.
+To introduce two orchestrators, tell_session one of them why it should talk to the other, and the other's name, which look lists after its short form: a Claude Code session's messages address another Claude Code session by that name, not by its tmux window. look also names the base harness of each session. An agy session has no name, and no message reaches it while it runs, yours or an orchestrator's: it learns of the other one from its first prompt, or from max in its window. It can itself message a Claude Code session, with `mx/adapters/sessions tell --to` and its short form, of the agents repo.
 
 Keep each turn short: where something slow is coming, wait on it or delegate in the background, and end the turn once it is handed off, never while work you can do now remains; its report starts the next. For a schedule that repeats, have a session or a delegated task set up a systemd user timer that runs `hv tell --ping "<note>"`.
 

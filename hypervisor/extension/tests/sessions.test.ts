@@ -296,7 +296,7 @@ test("delegate has a model run answer the task in auto mode, marked as spawned, 
 	await assert.rejects((await delegation({ home: at, store }, { task: "2 + 2?", purpose: "understand", kind: "light" })).run(), /model-runs run: /);
 });
 
-const session = (pid: number, name: string, window?: string): Session => ({ harness: "claude", id: `id-${pid}`, pid, name, cwd: "/r", state: "idle", pane: null, background: false, ...(window ? { window } : {}) });
+const session = (pid: number, name: string, window?: string): Session => ({ session: null, short: null, names: [], harness: "claude", id: `id-${pid}`, pid, name, cwd: "/r", state: "idle", pane: null, background: false, ...(window ? { window } : {}) });
 const live = [session(11, "agents-31", "agents:hypervisor-orchestrators"), session(12, "agents-46", "agents:board"), session(13, "dotfiles-c1", "dotfiles:board"), session(14, "bg-run"), { ...session(15, ""), harness: "agy" }];
 
 test("a session is found by its window, the window alone, its name, its id, or its pid; an ambiguous or unknown name is refused", () => {
@@ -309,6 +309,14 @@ test("a session is found by its window, the window alone, its name, its id, or i
 	assert.throws(() => find(live, ""), /live: .*, bg-run, id-15$/, "a session with no name is not called by an empty one");
 	assert.throws(() => find(live, "board"), /names several sessions: agents:board \(agents-46\), dotfiles:board \(dotfiles-c1\)/);
 	assert.throws(() => find(live, "nope"), /no live session is called "nope"/);
+});
+
+test("a session is found by what mx calls it, its id and every name its work has had, the one it has now before one another had", () => {
+	const known = [{ ...session(1, "agents-31"), session: "k7m4xffffffffff2", short: "k7m4x", names: ["Two banks", "Ledger import"] }, session(12, "agents-46")];
+	for (const wanted of ["k7m4x", "k7m4xffffffffff2", "Two banks", "Ledger import"]) assert.equal(find(known, wanted).pid, 1);
+	const other = { ...session(13, ""), session: "w2f9mffffffffff2", short: "w2f9m", names: ["Ledger import"] };
+	assert.equal(find([...known, other], "Ledger import").pid, 13);
+	assert.throws(() => find([...known, other], "null"), /live: k7m4x agents-31, agents-46, w2f9m$/);
 });
 
 test("the report-back line runs hv tell on the store this hypervisor watches, quoted for a shell, and --ping when the orchestrator needs max", () => {
