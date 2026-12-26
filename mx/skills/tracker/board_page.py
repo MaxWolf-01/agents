@@ -7,12 +7,16 @@ a criterion's checkbox included (board.ticked).
 """
 
 import html
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING, Literal
 
 import markdown
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "show"))
+from house_css import house_css  # noqa: E402
 
 if TYPE_CHECKING:
     from board import Ticket
@@ -470,11 +474,10 @@ VIEW_JS = r"""
 """
 
 
-# The page's stylesheet: the house tokens as tokens.css has them, then the board's own rules, which
+# The page's stylesheet: the house CSS, fonts and tokens, then the board's own rules, which
 # sit outside its layers and so win over its base rules. `${columns}` is where PAGE puts the widths
 # of a row's fixed columns (board.columns).
-TOKENS = Path(__file__).resolve().parent.parent / "show" / "house-style" / "tokens.css"
-STYLE = TOKENS.read_text() + r"""
+STYLE = house_css() + r"""
   /* The type roles in tokens.css are for a page of prose; a board sets its own below, on a smaller
      body. --muted goes darker than the house value, which is a day-scheme readability fix: the
      board's small text is read on parchment at 100% zoom. */
@@ -810,9 +813,6 @@ PAGE = Template(r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>board — ${project}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <script>
   // The scheme before first paint: ?theme= pins it, for a screenshot or a layout check; else the
   // switch's last answer, else the system's.
@@ -930,6 +930,7 @@ ${groups}
       const s = Object.assign(document.createElement("script"), { src, integrity, crossOrigin: "anonymous" });
       s.onload = loaded;
       s.onerror = () => failed(new Error("refused or missing: " + src));
+      setTimeout(() => failed(new Error("no answer in 15 s: " + src)), 15000);  // a connection that hangs fires neither
       document.head.append(s);
     }).then(() => document.fonts.ready);  // a label is measured as it is drawn, so in the board's own font
     loading.catch((e) => console.error("the graph engine did not load:", e));
@@ -1132,10 +1133,7 @@ ${viewjs}
     if (gwin && !gwin.closed) { gwin.focus(); return; }
     const win = open("", "board-graph", "popup,width=980,height=800");
     if (!win) { say("the browser blocked the graph window"); return; }
-    // the fonts are linked rather than in the stylesheet, and the window renders the same labels
-    const head = [...document.querySelectorAll('link[rel="stylesheet"], link[rel="preconnect"]')]
-      .map((l) => l.outerHTML).join("")
-      + "<style>" + [...document.querySelectorAll("style")].map((s) => s.textContent).join("\n") + "</style>";
+    const head = "<style>" + [...document.querySelectorAll("style")].map((s) => s.textContent).join("\n") + "</style>";
     try {
       win.document.write(
         '<!doctype html><html data-theme="' + document.documentElement.dataset.theme + '">' +

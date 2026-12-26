@@ -64,7 +64,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `critic-report`: whether the user rejects fewer of the design questions a critic read first.
 - `shown`: every page, prototype and build you were shown, with what made and read it, your words on each round, and what became of it; `--by model` compares them, and `--by page-reader` the two page readers a coin decides between.
-- `render-lint`, `cold-read`, `browsers`, `blind-test`: lint a rendered page, have a model that did not make it name what a person would stop at, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
+- `render-lint`, `house-css`, `cold-read`, `browsers`, `blind-test`: lint a rendered page, put the house's fonts and tokens into one, have a model that did not make it name what a person would stop at, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
 - `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.

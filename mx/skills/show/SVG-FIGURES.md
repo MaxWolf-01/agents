@@ -1,6 +1,6 @@
 # Hand-authored SVG figures
 
-A figure whose coordinates you place yourself: one self-contained HTML file, inline SVG and CSS with the house's `tokens.css` inlined, no build step, and JS only for the scheme toggle. Reach for it when the picture *is* the artifact.
+A figure whose coordinates you place yourself: one self-contained HTML file, inline SVG and CSS with the house's fonts and tokens put in by `house-css`, no build step, and JS only for the scheme toggle. Reach for it when the picture *is* the artifact.
 
 **A chart**, anything where the reader compares quantities (bar, line, scatter, heatmap, stat tile, dashboard), **is `dataviz`'s, painted as [`house-style/PARTS.md`](house-style/PARTS.md) says**. **Mermaid, drawn by Pele (see [`mermaid/SKILL.md`](mermaid/SKILL.md)), solves layout for you**; here you solve it yourself, buying control with effort, a trade worth it under ~9 nodes and usually not above.
 

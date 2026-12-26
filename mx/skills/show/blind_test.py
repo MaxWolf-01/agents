@@ -40,13 +40,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import tyro
+from house_css import house_css
 from markdown_it import MarkdownIt
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "adapters"))
 from base_harness import origin_session, resume_command  # noqa: E402
 
-TOKENS = HERE / "house-style" / "tokens.css"
 FIELDS = ("question", "title", "options", "pairs")
 MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
 
@@ -101,7 +101,7 @@ def page(data: dict, session: str) -> str:
         data = data | {"pairs": [p | {side: MARKDOWN.render(p[side]) for side in ("a", "b")} for p in data["pairs"]]}
     # JSON inside a <script>: a `</` in a sample would otherwise close the element early.
     embedded = json.dumps(data).replace("</", "<\\/")
-    return (TEMPLATE.replace("{{TOKENS}}", TOKENS.read_text()).replace("{{TITLE}}", title)
+    return (TEMPLATE.replace("{{HOUSE}}", house_css()).replace("{{TITLE}}", title)
             .replace("{{META}}", meta).replace("{{DATA}}", embedded))
 
 
@@ -111,9 +111,6 @@ TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{TITLE}}, blind test</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <script>
   (() => {
     const t = new URLSearchParams(location.search).get("theme")
@@ -122,7 +119,7 @@ TEMPLATE = r"""<!doctype html>
   })()
 </script>
 <style>
-{{TOKENS}}
+{{HOUSE}}
   [hidden] { display: none !important; }
   .page { max-width: var(--page); margin: 0 auto; padding: 0 2rem 5rem; }
   .bar { display: flex; align-items: center; padding: 1rem 0; border-bottom: 1px solid var(--edge); }
@@ -159,7 +156,7 @@ TEMPLATE = r"""<!doctype html>
   .revealed .cell:hover { border-color: transparent; }
   .revealed .cell.chosen:hover { border-color: var(--accent); }
 
-  .button { font: 500 0.95rem / 1 var(--font-body); padding: 0.6rem 1.1rem; border-radius: var(--radius); cursor: pointer; transition: color 150ms, background-color 150ms, border-color 150ms; }
+  .button { font: 400 0.95rem / 1 var(--font-body); padding: 0.6rem 1.1rem; border-radius: var(--radius); cursor: pointer; transition: color 150ms, background-color 150ms, border-color 150ms; }
   .solid { background: var(--accent); color: var(--ground); border: 1px solid var(--accent); }
   .solid:hover { background: color-mix(in srgb, var(--accent) 85%, var(--strong)); }
   .quiet { background: none; color: var(--body); border: 1px solid var(--edge); }

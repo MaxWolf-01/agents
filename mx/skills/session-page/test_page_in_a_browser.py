@@ -1661,7 +1661,7 @@ def test_the_page_is_whole_with_every_outside_request_unanswered(rendered: tuple
     seen = probe(page, "unanswered", width=width, tasks=QUESTIONS,
                  faces=["400 17px Newsreader", "600 17px Newsreader", "italic 400 17px Newsreader", "400 12px IBM Plex Mono", "500 12px IBM Plex Mono"])
     assert seen["tasks"] and seen["timeline"] == 4
-    serif, mono = "200 800", ("400", "500")
+    serif, mono = "400 600", ("400", "500")
     assert seen["faces"] == [[["normal", serif, "loaded"]], [["normal", serif, "loaded"]], [["italic", serif, "loaded"]],
                              *([["normal", weight, "loaded"]] for weight in mono)]
 

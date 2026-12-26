@@ -96,7 +96,7 @@ check("an unknown sha serves nothing", 404, status(base, "/file/" + "0" * 16))
 with urllib.request.urlopen(base + "/") as r:
     page = r.read().decode()
 check("the page carries the items and the scale", True, '"name":"clip.webm"' in page and '"scale":"digits"' in page)
-check("...and the house tokens", (True, False), ("--ground:" in page, "/*TOKENS*/" in page))
+check("...and the house tokens", (True, False), ("--ground:" in page, "/*HOUSE*/" in page))
 check("a request naming some other host is refused", 403, status(base, "/", headers={"Host": "rebound.example"}))
 server.shutdown()
 

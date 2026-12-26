@@ -1,6 +1,6 @@
 # Explainer pages
 
-An HTML page as the artifact: side-by-side panels, an interactive figure, prose interleaved with figures the reader can poke at. One self-contained file, inline CSS with the house style's [`tokens.css`](house-style/tokens.css) and [`keys.js`](house-style/keys.js) inlined, other JS only where the reader interacts. The register in `SKILL.md` binds; the look is the house's, a figure on the page included, and a page the reader pokes at behaves as the house style's How a UI behaves says.
+An HTML page as the artifact: side-by-side panels, an interactive figure, prose interleaved with figures the reader can poke at. One self-contained file, the house's fonts, tokens and [`keys.js`](house-style/keys.js) put in by `house-css`, other JS only where the reader interacts. The register in `SKILL.md` binds; the look is the house's, a figure on the page included, and a page the reader pokes at behaves as the house style's How a UI behaves says.
 
 ## Every page
 

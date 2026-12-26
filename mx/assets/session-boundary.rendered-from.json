@@ -1,8 +1,13 @@
 {
   "renderer": "docs/figures/render.py",
   "sources": {
-    "docs/figures/render.py": "81eb0a4e0ee8750cb04b80b4c45a36d81ca7ef10392d0fe535fd60b6c9a29231",
-    "docs/figures/session-boundary.html": "2a545516ea24cfbf2f26c3d5f8f970f8a9fe8e7ae06f412263bef78ad99bcb27",
-    "mx/skills/show/house-style/tokens.css": "0663c855055bae72235736a2f0ba5a451a9d900cbcd975de4fc9163f9db7c487"
+    "docs/figures/render.py": "9446b96c60b0de64b36c88999d1a0101cdce8c44770cfd26adaba3f1d8ce36b9",
+    "docs/figures/session-boundary.html": "abbb649e856b263ec00fabbf7dfd60f9e8ed6fad238717342abe3ab6df719695",
+    "mx/skills/show/house-style/tokens.css": "cd3047e4158d609785c60350e4db32b85138fa1f579b37508f493775e97c169c",
+    "mx/skills/show/fonts/fonts.css": "e3b0348a813ac494fdac84a783133aff8a8de66d5e2373e03971d38746b9c244",
+    "mx/skills/show/fonts/ibm-plex-mono-latin-400-normal.woff2": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7",
+    "mx/skills/show/fonts/ibm-plex-mono-latin-500-normal.woff2": "01d285447409c8a588692162439a038b8cbd7871309ee20267b0d2d91c6e8e22",
+    "mx/skills/show/fonts/newsreader-latin-opsz-italic.woff2": "5dfcd10d24af8c82927ba57f7983dd997f7b200594c09c35a1b1ed9fc4597506",
+    "mx/skills/show/fonts/newsreader-latin-opsz-normal.woff2": "6e4f2958c3a7c4a80acde4e5a679abe7e01bc1e30b92be3c7a8b696ef401d101"
   }
 }

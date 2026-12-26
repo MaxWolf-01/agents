@@ -1301,6 +1301,13 @@ def pages_and_the_server() -> None:
     check("the house tokens every hub page links are the house style's own, as a stylesheet",
           (200, "text/css; charset=utf-8", (READER.parents[1] / "show/house-style/tokens.css").read_bytes()),
           (tokens_served.status, tokens_served.headers["Content-Type"], tokens_served.read()))
+    fonts_served = {name: urllib.request.urlopen(f"{ORIGIN}/static/fonts/{name}", timeout=10) for name in ("fonts.css", "newsreader-latin-opsz-normal.woff2")}
+    check("...and so are the house fonts",
+          {name: (kind, (READER.parents[1] / "show/fonts" / name).read_bytes())
+           for name, kind in (("fonts.css", "text/css; charset=utf-8"), ("newsreader-latin-opsz-normal.woff2", "font/woff2"))},
+          {name: (r.headers["Content-Type"], r.read()) for name, r in fonts_served.items()})
+    check("nothing else beside them is served there", [404, 404],
+          [request("GET", f"/static/fonts/{path}")[0] for path in ("OFL-Newsreader.txt", "../house-style/tokens.css")])
     settles("a unit is read at its address, as the module left it, once the tracker and git have answered the hub's first read",
             (200, "map-columns"), lambda: (lambda r: (r[0], r[1].get("tree")))(http_view(WORKER)))
     check("a unit there is none of is not found", 404, http_view("no-such-unit")[0])
