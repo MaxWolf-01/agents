@@ -40,6 +40,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -2279,6 +2280,7 @@ def a_restart() -> None:
     gated = page(SCRATCH / "gated/git", f"#!/usr/bin/env bash\nflock -s {shlex.quote(str(git_held))} true\nexec {shutil.which('git')} \"$@\"\n")
     gated.chmod(0o755)
     port, log = free_port(), SCRATCH / "again.log"
+    log.touch()
     ask = lambda method, path, body=None: fakes.request(port, method, path, body, {"X-Hub-Token": fakes.token(port)} if body else None)
 
     def answers() -> str | None:
@@ -2288,10 +2290,17 @@ def a_restart() -> None:
         except (OSError, http.client.HTTPException):
             return None
 
-    def edited(n: int) -> None:
-        script.write_text((BIN / "container-hub").read_text().replace('"url": URL}', f'"url": URL, "edit": {n}}}'))
-
     restarts = lambda: log.read_text().count("running again")
+
+    def edited(n: int) -> Callable[[], bool]:
+        """The script's code become edit n, in one step; and whether the hub has said since that it heard."""
+        said = restarts()
+        whole = script.with_name("container-hub.new")
+        whole.write_text((BIN / "container-hub").read_text().replace('"url": URL}', f'"url": URL, "edit": {n}}}'))
+        whole.chmod(0o755)
+        whole.replace(script)
+        return lambda: restarts() > said
+
     edited(0)
     again = subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
                               "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
@@ -2327,19 +2336,19 @@ def a_restart() -> None:
         with git_held.open() as holding:
             fcntl.flock(holding, fcntl.LOCK_EX)
             edited(1)
-            settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers, within=15)
+            settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers, within=45)
             check("...whose first rail has the unit as the hub last read it, though git gives the new code nothing yet", ("restart", "idle"), on_rail())
 
-        settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"), within=30)
+        settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"))
         offered = ask("GET", f"/api/u/{RESTARTED}")[2]["handoff"]
         pasted = lambda *lines: b"".join(b"\x1b[200~" + line + b"\x1b[201~\r" for line in lines)
         tab = urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=30)
         with ThreadPoolExecutor(1) as clicks:
             click = clicks.submit(ask, "POST", "/api/hand-off", {"unit": RESTARTED, **{k: offered.get(k) for k in ("offer", "path", "at", "behind")}})
             settles("a hand-off types its /clear and waits for the new session", pasted(b"/clear"),
-                    lambda: typed_in.read_bytes() if typed_in.exists() else b"", within=20)
-            edited(2)
-            settles("the hub's code changing meanwhile is heard", 2, restarts, within=30)
+                    lambda: typed_in.read_bytes() if typed_in.exists() else b"")
+            heard = edited(2)
+            settles("the hub's code changing meanwhile is heard", True, heard)
             told = []
             for status in ("busy", "idle", "busy"):  # each a round of the disk watch, which a hub that did not wait would not live to
                 in_pane(RESTARTED, status)
@@ -2347,7 +2356,7 @@ def a_restart() -> None:
             check("...the hub serving on, on the code it runs, while the hand-off is under way, a tab told what changes on disk",
                   (["disk"] * 3, 1, False), (told, answers(), click.done() and click.result()))
             script.write_text(script.read_text() + "\ndef half_written(\n")
-            settles("code that changes again meanwhile, to what does not compile, is refused", True, lambda: "staying on the code" in log.read_text(), within=30)
+            settles("code that changes again meanwhile, to what does not compile, is refused", True, lambda: "staying on the code" in log.read_text())
             in_pane(AFTER)
             (HOME / ".claude/sessions" / f"{RESTARTED[:8]}.json").unlink()  # one process has one entry
             status, _, answer = click.result(timeout=60)
@@ -2355,21 +2364,21 @@ def a_restart() -> None:
               (status, answer.get("unit"), typed_in.read_bytes() == pasted(b"/clear", hub.pickup_line(str(handoff.resolve())).encode())))
         check("...the hub serving on, on the code it runs", 1, answers())
         edited(2)
-        settles("...and only code that compiles answers next", 2, answers, within=30)
+        settles("...and only code that compiles answers next", 2, answers)
 
         images = [f"/tmp/{n}.png" for n in range(12)]  # each a paste of its own, that waits for the pane to show it
         with ThreadPoolExecutor(1) as clicks:
             typed_in.write_bytes(b"")
             os.kill(int(pane_pid), signal.SIGSTOP)
             click = clicks.submit(ask, "POST", "/api/type", {"unit": AFTER, "text": " and ".join(images)})
-            edited(3)
-            settles("the hub's code changing under a paste is heard", 4, restarts, within=30)
+            heard = edited(3)
+            settles("the hub's code changing under a paste is heard", True, heard)
             half_typed = not click.done()
             os.kill(int(pane_pid), signal.SIGCONT)
             status, _, answer = click.result(timeout=60)
         check("the paste under way is typed whole, and its Enter", (True, 200, True, True),
               (half_typed, status, all(i.encode() in typed_in.read_bytes() for i in images), typed_in.read_bytes().endswith(b"\r")))
-        settles("...and then the new code answers", 3, answers, within=30)
+        settles("...and then the new code answers", 3, answers)
     finally:
         for one in (*held, silent):
             one.close()

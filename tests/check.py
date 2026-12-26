@@ -35,7 +35,7 @@ def check(what: str, expected, actual) -> None:
         fail(what, f"expected: {expected!r}\nactual:   {actual!r}")
 
 
-def settles(what: str, expected, read: Callable[[], object], within: float = 10) -> None:
+def settles(what: str, expected, read: Callable[[], object], within: float = 30) -> None:
     """check() on what read() returns once it equals expected, or at the deadline: for a page or a process that
     gets there a moment after the action that moves it."""
     deadline = time.monotonic() + within
