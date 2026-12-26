@@ -227,7 +227,7 @@ try:
     w.clock.now = (w.clock.now // 3600 + 1) * 3600 - 1
     check("the agent hours are not counted again within the hour", [], idle(watched)[1])
     w.clock.now += 1
-    check("the next hour's count tells the tab the numbers, the agent hours among them", [("numbers", counted)],
+    check("the next hour's count tells the tab the numbers, the agent hours among them", [("numbers", counted | {"purposes": None})],
           [(e["type"], e.get("agent_hours")) for e in watched.until_told()])
 
     # a sorting of those hours by purpose (the-hub-shows-what-agents-time-goes-on)

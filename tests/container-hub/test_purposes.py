@@ -69,10 +69,23 @@ def test_a_sorting_that_does_not_start_says_why(w: InProcess, run: Callable, why
     assert w.hub.sort_purposes(run) == (502, {"error": f"the sorting did not start: {why}"})
 
 
-def test_the_rail_has_the_agent_hours_with_what_they_were_for(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub before kept a sorting under way with its hours, which this one, on a host that sorts none now, no longer shows."""
-    counted = {"at": 1, "purposes": {"running": RUNS}}
-    monkeypatch.setattr(w.hub, "agent_hours", lambda: counted)
-    assert w.hub.hub_view()["agent_hours"] == {"at": 1, "purposes": None}
+def test_a_hub_started_anew_shows_the_sorting_of_now_beside_the_hours_the_one_before_kept(w: InProcess) -> None:
+    """Until it has counted itself."""
+    w.hub.read_agent_hours = lambda: {"at": 1}
+    kept(w, json.dumps({"running": RUNS}))
+    assert w.hub.hub_view()["agent_hours"]["purposes"]["running"] == RUNS
+    w.hub.keep_read(None)
+
+    def counting() -> None:
+        raise RuntimeError("not counted yet")
+
+    def shown() -> dict:
+        hub = w.loaded(w.hub.STATE)
+        hub.take_up()
+        hub.read_agent_hours = counting
+        return hub.read_changed(None)[0]["agent_hours"]
+
     kept(w, json.dumps({"result": SORTED}))
-    assert w.hub.read_changed(None)[0]["agent_hours"]["purposes"]["result"] == SORTED
+    assert shown() == {"at": 1, "purposes": {"result": SORTED, "failed": None, "running": None, "can_sort": False}}
+    (w.home / ".local/state/sort-purposes/state.json").unlink()
+    assert shown() == {"at": 1, "purposes": None}

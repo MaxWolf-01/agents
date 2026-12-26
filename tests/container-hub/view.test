@@ -1012,6 +1012,40 @@ def agent_hours_that_say_not_what_they_went_on(w: World) -> None:
 
 
 @scenario
+def a_sorting_asked_for_again(w: World) -> None:
+    """the-hub-shows-what-agents-time-goes-on: each press holds the button for its own time, whatever becomes of the one before."""
+    v, held = w.view, []
+    noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    w.kill_hub()
+    w.hub_args += ["--sort-purposes", "true", "--agent-hours", f"cat {fakes.page(w.scratch / 'hours.json', json.dumps(hours(noon, read=['laptop/max'])))}"]
+    w.start_hub()
+    v.clock.install()
+    v.route("**/api/sort-purposes", lambda route: held.append(route))
+    v.reload()
+    v.locator("#home .went .views button", has_text="what they were for").click()
+    button = v.locator("#home .went .start")
+    refused = lambda route, why: route.fulfill(status=502, content_type="application/json", body=json.dumps({"error": why}))
+
+    def press(n: int) -> None:
+        button.click()
+        until(lambda: len(held) == n, f"press {n} asks the hub")
+
+    press(1)
+    refused(held[0], "refused at once")
+    settles("a press that is refused gives the button back", True, button.is_enabled)
+    v.clock.run_for(15000)
+    press(2)
+    v.clock.run_for(8000)
+    check("...and the next one holds it past the first's 20 seconds", True, button.is_disabled())
+    v.clock.run_for(13000)
+    check("...to the end of its own", True, button.is_enabled())
+    press(3)
+    refused(held[1], "refused late")
+    settles("a refusal that comes late is told", True, lambda: "refused late" in v.evaluate("document.getElementById('log').textContent"))
+    check("...and leaves the button to the press since", True, button.is_disabled())
+
+
+@scenario
 def keys_with_the_hub_frozen(w: World) -> None:
     """The keys answer with the hub frozen: it gets the change once it runs again."""
     w.enter()
