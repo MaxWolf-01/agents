@@ -160,6 +160,11 @@ def run_cases(work: Path) -> None:
     check("a source named after its host in the list lands under that name, as the user ssh logs in as",
           (0, expected), (done.returncode, tree(root / "laptop/max")))
 
+    write(root / "blocked/max", "a file where the copy goes")
+    done = pull("blocked=peer", "laptop=peer")
+    check("one login under two names is two pulls, and the failure of the first is told", (1, "fail", 1, 1),
+          (done.returncode, last_run()["outcome"], last_run()["stats"]["pulled"], last_run()["stats"]["failed"]))
+
     # --- a copy follows its source
 
     with (worker / "projects/-home-x-repo/aaaa.jsonl").open("a") as f:

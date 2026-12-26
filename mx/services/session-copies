@@ -111,7 +111,7 @@ def main(args: Args) -> int:
             sources = peers(args.sources + (worker_targets() if args.worker_hosts else []))
         except Exception as e:
             return report(args.run_log, "fail", str(e), {})
-        results = {dest: pull_one(name, dest, root, front_end) for name, dest in sources}
+        results = {(name, dest): pull_one(name, dest, root, front_end) for name, dest in sources}
     return summarise(results, args.run_log)
 
 
@@ -247,7 +247,7 @@ def rsync(source: str, into: Path, stdin: str, *options: str) -> subprocess.Comp
     return run
 
 
-def summarise(results: dict[str, tuple[str, str]], run_log: Path | None) -> int:
+def summarise(results: dict[tuple[str, str], tuple[str, str]], run_log: Path | None) -> int:
     outcomes = [outcome for outcome, _ in results.values()]
     stats = {"pulled": outcomes.count("ok"), "skipped": outcomes.count("skip"), "failed": outcomes.count("fail")}
     reason = "; ".join(why for outcome, why in results.values() if outcome != "ok")
@@ -255,7 +255,7 @@ def summarise(results: dict[str, tuple[str, str]], run_log: Path | None) -> int:
         outcome = "fail"
     elif "ok" in outcomes:
         outcome = "ok"
-        print(f"{UNIT}: pulled {', '.join(s for s, (o, _) in results.items() if o == 'ok')}")
+        print(f"{UNIT}: pulled {', '.join(dest for (_, dest), (o, _) in results.items() if o == 'ok')}")
     else:
         outcome, reason = "skip", reason or "no source to pull"
     return report(run_log, outcome, reason, stats)
