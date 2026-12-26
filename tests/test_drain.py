@@ -841,6 +841,23 @@ def test_failures_whose_item_is_null_name_no_item_and_set_the_job_aside(desktop:
     assert json.loads(desktop.own.says("status", "--json"))["jobs"]["stand-in"]["aside"] == "signed out"
 
 
+@pytest.mark.parametrize("times", [1, 100])
+def test_a_runner_that_cannot_start_is_a_failure_and_the_loop_goes_on(desktop: Desktop, times: int) -> None:
+    start, refused = drain.subprocess.Popen, iter(range(times))
+
+    def popen(command: list[str], **given):
+        if "_item" in command and next(refused, None) is not None:
+            raise BlockingIOError(11, "Resource temporarily unavailable")
+        return start(command, **given)
+
+    desktop.own.monkeypatch.setattr(drain.subprocess, "Popen", popen)
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_010_000)
+    failed = [e["error"] for e in desktop.log("end") if e["outcome"] == "failed"]
+    assert len(failed) == min(times, 3) and "Resource temporarily unavailable" in failed[0]
+    assert len(desktop.paid) == (8 if times == 1 else 0) and list((drain.DIR / "runs").iterdir()) == []
+
+
 def test_a_title_with_a_line_separator_in_it_is_a_title(desktop: Desktop) -> None:
     said = json.dumps({"item": "8", "title": "one\u2028two\x85"}, ensure_ascii=False)
     desktop.answers["one"] = lambda command: (0, f"at work\n{said}\n", "")

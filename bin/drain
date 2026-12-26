@@ -946,8 +946,13 @@ class Loop:
                     return found.until
                 run = f"{time.strftime('%Y%m%dT%H%M%S', time.localtime(now))}-{uuid.uuid4().hex[:6]}"
                 log.append("start", "loop", run=run, budget=budget, job=found.job, entry=found.entry)
-                launch(run, jobs[found.job], budget, log.state.set_aside(found.job))
-                self.watch(run)
+                try:
+                    launch(run, jobs[found.job], budget, log.state.set_aside(found.job))
+                except OSError as e:  # no process or memory to spare, or this Python gone from uv's cache
+                    log.append("end", "loop", run=run, outcome="failed", item=None, title=None, error=f"its runner did not start: {e}")
+                    forget(run)
+                else:
+                    self.watch(run)
 
     # - items
 
