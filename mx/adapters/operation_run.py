@@ -49,6 +49,7 @@ class Reading:
     """What `model-runs` cannot tell from a run's events and exit status."""
 
     exit: int = 0  # the status of a run the base harness ended with 0
+    refused: str = ""  # why a hook kept its prompt from the model
     says: tuple[str, ...] = ()  # what the caller is told
     logged: dict = field(default_factory=dict)  # merged into the run's log line
     events: str | None = None  # what it printed as the stream-json events `model-runs` reads; as it was unless given

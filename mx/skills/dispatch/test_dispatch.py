@@ -1225,6 +1225,20 @@ def logged_runs(home: Path) -> list[dict]:
 
 
 @pytest.mark.starts_process
+@pytest.mark.parametrize("harness, ending", [
+    ("claude", '{"type": "result", "subtype": "success", "is_error": false, "prompt_ending": {"kind": "blocked_by_hook"}}'),
+    ("agy", '{"event": "result", "result": {"status": "ERROR", "finished_reason": "error", "error": "Not answered: session k7m4x is open in process 7"}}'),
+])
+def test_a_worker_whose_session_another_process_has_open_is_not_run_again(tmp_path: Path, runner: Path, harness: str, ending: str) -> None:
+    """A second attempt would be refused as the first was, and taken for a crash it would hide why."""
+    done = run_worker(runner, "conv-1", claude=f"#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho '{ending}'\nexit 3\n", harness=harness)
+    assert done.returncode == 0, done.stderr
+    status = (runner / "run-1.status").read_text()
+    assert status.startswith("attempts=1 exit=5 report=no") and "session=conv-1" in status, status
+    assert "attempt 1 was refused before its model ran" in (runner / "run-1.log").read_text()
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("taken_over, writes, says", [
     (False, "handoff", "attempts=1 exit=0 report=no handoff=yes"),
     (True, "report", "attempts=1 exit=0 report=yes handoff=no"),

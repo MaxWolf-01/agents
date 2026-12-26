@@ -112,6 +112,16 @@ class Real:
     command: tuple[str, ...] = ()
     resuming = ""  # the flag that resumes a context
     forking: tuple[str, ...] = ()  # the flags that begin a fork of the context named after them
+    refuses = 5  # the status of a script's run that was refused
+
+    @classmethod
+    def runs(cls, home: Path, context: str, prompt: str) -> subprocess.CompletedProcess:
+        """A script's run of the model on the context, started as mx's own scripts start one."""
+        (home / "HOST.md").write_text("---\nisolated: true\n---\n")
+        return subprocess.run([str(ROOT / "mx/skills/model-runs/model-runs"), "run", "--site", "check", *cls.scripted, "--resume", context, "--inherit",
+                               "project", "--permissions", "skip"], input=prompt, capture_output=True, text=True, cwd=home / "work", timeout=60)
+
+    scripted: tuple[str, ...] = ()  # what its run needs beside that
 
     def ready(self) -> bool: ...
 
@@ -130,7 +140,7 @@ class Real:
 
     def says(self, text: str) -> bool:
         """Whether the model ran on the prompt, or else it was refused."""
-        refused = lambda: len(re.findall(r"Session \w{5} (?:\(|is open|went on)", self.shown()))
+        refused = lambda: len(re.findall(r"Not answered: session \w{5} ", self.shown()))
         refusals = refused()
         heard = len(Model.heard)
         self.types(text)
@@ -164,6 +174,7 @@ class Claude(Real):
     command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", str(ROOT / "mx"))
     resuming = "--resume"
     forking = ("--fork-session", "--resume")
+    scripted = ("--model", "claude-opus-5-5", "--effort", "low", "--plugin", str(ROOT / "mx"))
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -184,6 +195,7 @@ class Agy(Real):
     back = ("Up",)
     command = ("agy", "--no-server", "--dangerously-skip-permissions")
     resuming = "--conversation"
+    scripted = ("--model", "gemini-3.1-pro-low",)
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -208,6 +220,11 @@ class Pi(Real):
     command = ("node", str(PI), "--offline", "--model", "stand-in/claude-opus-5-5")
     resuming = "--session"
     forking = ("--fork",)
+    refuses = 1
+
+    @classmethod
+    def runs(cls, home: Path, context: str, prompt: str) -> subprocess.CompletedProcess:
+        return subprocess.run([*cls.command, "-p", cls.resuming, context, prompt], capture_output=True, text=True, cwd=home / "work", timeout=60)
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -275,7 +292,7 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
 
     second = start(context)
     assert not second.says("said in the second")
-    assert f"Session {base_harness.short(session)}" in second.shown()
+    assert f"session {base_harness.short(session)}" in second.shown()
     assert f"is open in process {first.pid} in tmux pane {first.pane}" in second.shown()
     assert not any("said in the second" in said for said in Model.heard), "the model ran on it"
     if second.back:
@@ -302,6 +319,23 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
     assert (second.record()["id"] != session, second.record()["origin"]) == (True, {"session": session, "context": left})
     second.closes()
     assert {r["state"] for r in base_harness.every_session(time.time())[1]} == {"ended"}
+
+
+@pytest.mark.starts_process
+def test_a_scripts_run_on_a_session_that_is_open_fails_and_says_why(start: Callable[..., Real], kind: type[Real], own_home: Path) -> None:
+    first = start()
+    assert first.says("said first")
+    session, context = first.record()["id"], first.context()
+    refused = kind.runs(own_home, context, "said by a script")
+    assert (refused.returncode, refused.stdout.strip()) == (kind.refuses, ""), refused
+    assert f"Not answered: session {base_harness.short(session)}" in refused.stderr and "input box" not in refused.stderr
+    assert not any("said by a script" in said for said in Model.heard), "the model ran on it"
+    assert first.says("said first again")
+    first.closes()
+    ran = kind.runs(own_home, context, "said by a script")
+    assert (ran.returncode, ran.stdout) == (0, "noted\n"), ran
+    record = base_harness.by_context(context)
+    assert (record["id"], base_harness.short(session)) == (session, record["id"][:5])
 
 
 @pytest.mark.starts_process

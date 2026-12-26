@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+import base_harness
 from base_harness import Ask, Launch, Refused, launch
 from model_runs import Conclusion, concluded, lacking, repo_of, report
 
@@ -846,6 +847,29 @@ def test_an_agy_run_that_exits_0_without_a_whole_answer_is_no_success(result: di
     assert run.shown(as_json=False).strip() == result.get("response", "The answer.")
     assert (run.line["exit"], run.line["end"], run.line.get("denied")) == (0, end, ["command"] if "denied_actions" in result else None)
     assert run.line["session"] == (init["conversation_id"] or None)
+
+
+WHY = "session k7m4x is open in process 7, and one process at a time goes on with it."
+
+
+@pytest.mark.parametrize("cut_off", ["", "timeout"])
+@pytest.mark.parametrize(("model", "status", "events"), [
+    # As Claude Code 2.1.358 ends a run whose prompt a hook blocked: with 0, and as a success.
+    ("opus", 0, [INIT,
+                 {"type": "system", "subtype": "informational", "prompt_submit_outcome": {"kind": "blocked_by_hook", "prompt_kept": False, "reason": WHY}},
+                 RESULT | {"num_turns": 0, "result": f"UserPromptSubmit operation blocked by hook:\n{WHY}\n\nOriginal prompt: go on",
+                           "prompt_ending": {"kind": "blocked_by_hook"}}]),
+    # As agy 1.6.2 does, which says no more of who ended it.
+    ("gemini-4-neon", 3, [AGY_INIT, agy_result(response="", status="ERROR", finished_reason="error", error=f"{base_harness.NOT_ANSWERED}{WHY}")]),
+], ids=["claude", "agy"])
+def test_a_run_whose_prompt_a_hook_refused_is_no_answer(model: str, status: int, events: list[dict], cut_off: str) -> None:
+    run = ended(*events, model=model, status=status, cut_off=cut_off)
+    assert run.status == (124 if cut_off else 5)
+    assert WHY in "\n".join(run.says) and "Original prompt" not in "\n".join(run.says)
+    assert run.shown(as_json=False).strip() == ""
+    answer = json.loads(run.shown(as_json=True))
+    assert (answer["is_error"], answer["subtype"], answer["result"], WHY in answer["error"]) == (True, "refused", "", True)
+    assert run.line["end"] == "refused"
 
 
 @pytest.mark.starts_process

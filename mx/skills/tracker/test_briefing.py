@@ -199,6 +199,9 @@ def test_a_ping_the_session_answers_with_a_rewrite_replaces_the_briefing(
 @pytest.mark.parametrize("answer, words", [
     ("echo '{\"type\": \"result\", \"is_error\": true}'", None),  # an error that gives no words of its own
     ("echo 'Invalid API key · Please run /login' >&2; exit 1", "Invalid API key"),  # a login that lapsed prints no JSON at all
+    ("""echo '{"type": "system", "prompt_submit_outcome": {"kind": "blocked_by_hook", "reason": "session k7m4x is open"}}'
+        echo '{"type": "result", "session_id": "abc-123", "is_error": false, "result": "blocked by hook", "prompt_ending": {"kind": "blocked_by_hook"}}'""",
+     "session k7m4x is open"),  # its prompt was refused, which claude ends as a success
 ])
 def test_a_ping_the_session_does_not_answer_leaves_the_cache_where_it_is(
     tmp_path: Path, path_with: Callable[..., Path], answer: str, words: str | None

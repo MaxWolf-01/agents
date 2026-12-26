@@ -209,6 +209,11 @@ for attempt in $(seq 1 $max_attempts); do
     reported && break
     handed_off && break
     [ "$rc" -eq 0 ] && [ -z "$has_agent_repo" ] && break
+    if [ "$rc" -eq 5 ]; then # as `model-runs` says a refused prompt, which another attempt would meet as well
+        printf '%s runner: attempt %s was refused before its model ran, and the pane says why\n' \
+            "$(date -u +%FT%TZ)" "$attempt" >> "$DISPATCH_WORKLOG"
+        break
+    fi
     if [ "$rc" -eq 0 ] && [ -n "$early_stopped" ]; then
         printf '%s runner: attempt %s exited 0 with no report again, taken as the worker'"'"'s own stop\n' \
             "$(date -u +%FT%TZ)" "$attempt" >> "$DISPATCH_WORKLOG"

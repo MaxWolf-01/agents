@@ -47,6 +47,7 @@ ADAPTER_DEFINES = ("came_from", "open_in", "is_it", "titled", "runs_on", "regist
 
 IN_A_HOME = Path(".local", "state", "mx", "sessions")  # where another machine's copy of a home holds the records
 COPIES = Path(".local", "share", "session-copies")  # mx/services/session-copies pulls them there every two minutes
+NOT_ANSWERED = "Not answered: "  # how each refusal opens, which is all that tells one in what agy prints of a run
 ANSWERS_WITHIN = 300  # seconds since a machine's last pull, past which it is said not to answer
 DEFAULTS = {"names": [], "origin": None, "held": None, "machine": {"host": "", "moves": 0},
             "cwd": "", "runs_on": {"model": "", "effort": ""}, "context": None}
@@ -259,12 +260,12 @@ def prompted(adapter, event, pid: int, now: float) -> Prompted:
         else:
             record = new_session(adapter, event, pid, now)
         if holds_another(record, pid, context):
-            return Prompted(record if before else save(record), refused=refusal(adapter, record))
+            return Prompted(record if before else save(record), refused=NOT_ANSWERED + refusal(adapter, record))
         missed, record = missing(record, context, pid), taken(record, adapter, context, pid, now)
         save(record | {"cwd": str(event.cwd), **said_of(adapter, event)})
     if missed:
-        return Prompted(record, refused=f"Session {called(record)} went on in another process since this one opened it, and what was said "
-                                        f"there is missing here. Resume it to have all of it: `{adapter.resume(context)}`. "
+        return Prompted(record, refused=f"{NOT_ANSWERED}session {called(record)} went on in another process since this one opened it, and what "
+                                        f"was said there is missing here. Resume it to have all of it: `{adapter.resume(context)}`. "
                                         "Send the message again to go on here without.")
     return Prompted(record, told=told, new=bool(away) or not before or before["contexts"] != record["contexts"])
 
@@ -284,8 +285,9 @@ def missing(record: dict, context: str, pid: int) -> bool:
 def refusal(adapter, record: dict) -> str:
     held = record["held"]
     pane = f" in tmux pane {held['pane']}" if held["pane"] else ""
-    return (f"Session {called(record)} is open in process {held['pid']}{pane}, and one process at a time goes on with it. Go on there; or "
-            f"close it there and resume it here, `{adapter.resume(held['context'])}`. {adapter.KEPT} Where this is wrong, "
+    kept = "" if adapter.print_mode() else f"{adapter.KEPT} "
+    return (f"session {called(record)} is open in process {held['pid']}{pane}, and one process at a time goes on with it. Go on there; or "
+            f"close it there and resume it here, `{adapter.resume(held['context'])}`. {kept}Where this is wrong, "
             f"`{COMMAND} free {short(record['id'])}` lets go of it.")
 
 

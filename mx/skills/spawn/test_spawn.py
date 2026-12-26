@@ -42,7 +42,7 @@ n=$(ls "$STUB/claude" 2>/dev/null | wc -l); d="$STUB/claude/$n"; mkdir -p "$d"
 printf '%s\\n' "$@" > "$d/argv"; env > "$d/env"; cat > "$d/message"
 report=$(sed -n 's/^Your report goes to \\(.*\\)\\.$/\\1/p' "$d/message")
 [ -e "$STUB/silent" ] || echo "found it" > "$report"
-echo '{"type":"result","subtype":"success","session_id":"s","result":"done"}'
+cat "$STUB/refused" 2>/dev/null || echo '{"type":"result","subtype":"success","session_id":"s","result":"done"}'
 exit $(cat "$STUB/fails" 2>/dev/null || echo 0)
 """
 
@@ -202,6 +202,16 @@ def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Pa
     assert (stub / "jobs" / "broke" / "exit").read_text().strip() == "3"
     last = (stub / "jobs" / "broke" / "log").read_text().splitlines()[-1]
     assert last.startswith("no report at " if silent else "report: ")
+
+
+@pytest.mark.starts_process
+def test_a_subagent_whose_session_another_process_has_open_ends_on_why_it_was_refused(stub: Path) -> None:
+    (stub / "silent").touch()
+    (stub / "refused").write_text('{"type":"system","prompt_submit_outcome":{"kind":"blocked_by_hook","reason":"session k7m4x is open"}}\n'
+                                  '{"type":"result","subtype":"success","prompt_ending":{"kind":"blocked_by_hook"}}\n')
+    launched(stub, "survey", "Go on.", "--model", "opus", "--effort", "low")
+    assert (stub / "jobs" / "survey" / "exit").read_text().strip() == "5"
+    assert "session k7m4x is open" in (stub / "jobs" / "survey" / "log").read_text().splitlines()[-1]
 
 
 @pytest.mark.starts_process

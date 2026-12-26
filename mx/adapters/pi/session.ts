@@ -70,8 +70,11 @@ export default function (pi: ExtensionAPI) {
 		const { context, shown, refuse } = await hook(ctx, "input", { prompt: event.text, ...came });
 		if (refuse) {
 			show(ctx, event.images?.length ? `${refuse} Its images have to be pasted again.` : refuse);
-			if (ctx.hasUI) ctx.ui.setEditorText([event.text, ctx.ui.getEditorText()].filter(Boolean).join("\n"));
-			else process.exitCode = 1;
+			if (!ctx.hasUI) {
+				unlist();
+				process.exit(1); // pi would print the session's last answer, as if it were this prompt's
+			}
+			ctx.ui.setEditorText([event.text, ctx.ui.getEditorText()].filter(Boolean).join("\n"));
 			return { action: "handled" };
 		}
 		came = {};
@@ -97,7 +100,7 @@ export default function (pi: ExtensionAPI) {
 		tell = (await hook(ctx, "session_compact")).context ?? tell;
 	});
 	pi.on("session_shutdown", ({ reason }) => {
-		if (reason === "quit") rmSync(path.join(RUNNING, `${process.pid}.json`), { force: true });
+		if (reason === "quit") unlist();
 	});
 }
 
@@ -122,6 +125,8 @@ function list(ctx: ExtensionContext, state: "idle" | "busy" | "waiting") {
 		renameSync(partial, path.join(RUNNING, `${process.pid}.json`));
 	} catch {} // an unlisted pi works as before
 }
+
+const unlist = () => rmSync(path.join(RUNNING, `${process.pid}.json`), { force: true });
 
 /** When a process started, as `base_harness.began` has it; undefined once it has ended. */
 function began(pid: number | string): string | undefined {

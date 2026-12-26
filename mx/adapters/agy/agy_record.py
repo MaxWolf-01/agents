@@ -9,7 +9,7 @@ from transcripts import loaded
 
 HOLDS = ("agy-running",)
 REGISTRY = ".local/state/mx/agy-running/*.json"
-KEPT = "Your message was not answered: Up brings it back into the input box."
+KEPT = "Up brings your message back into the input box."
 
 runs_on = kept_status
 

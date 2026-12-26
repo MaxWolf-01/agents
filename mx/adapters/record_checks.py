@@ -74,10 +74,10 @@ class Machine:
         self.patch.setattr(operation_hook, "PROC", self.table)
         self.patch.setattr(os, "uname", lambda: SimpleNamespace(nodename=self.host))
 
-    def start(self, kind: "type[Harness]", context: str = "", ago: float = 60) -> "Harness":
-        """The base harness started `ago` seconds ago, on a new context, or resumed on one."""
+    def start(self, kind: "type[Harness]", context: str = "", ago: float = 60, prints: bool = False) -> "Harness":
+        """The base harness started `ago` seconds ago, on a new context, or resumed on one; in print mode where it `prints`."""
         self.sits()
-        return kind(self, next(self.pids), context or f"{next(self.contexts):08d}-{self.host}", ago)
+        return kind(self, next(self.pids), context or f"{next(self.contexts):08d}-{self.host}", ago, prints)
 
     def pulls(self, other: "Machine", at: float | None = None) -> None:
         """This machine's copy of the other's sessions, as `session-copies` leaves it."""
@@ -93,14 +93,14 @@ class Harness:
     name = ""
     env: dict[str, str] = {}
 
-    def __init__(self, machine: Machine, pid: int, context: str, ago: float) -> None:
-        self.machine, self.pid, self.context = machine, pid, context
+    def __init__(self, machine: Machine, pid: int, context: str, ago: float, prints: bool) -> None:
+        self.machine, self.pid, self.context, self.prints = machine, pid, context, prints
         self.proc = machine.table / str(pid)
         (self.proc / "fd").mkdir(parents=True)
         ticks = int((time.clock_gettime(time.CLOCK_BOOTTIME) - ago) * os.sysconf("SC_CLK_TCK"))
         self.began = str(ticks + pid % 100)
         self.listed(pid, 1, self.began)
-        (self.proc / "cmdline").write_text(f"{self.name}\0")
+        (self.proc / "cmdline").write_text(f"{self.name}\0" + "-p\0" * prints)
         self.opens(context)
 
     def listed(self, pid: int, parent: int, began: str = "0") -> None:
@@ -170,7 +170,7 @@ class Claude(Harness):
     name = "claude"
 
     def variables(self) -> dict[str, str]:
-        return {"CLAUDE_PID": str(self.pid), "CLAUDE_CODE_SESSION_ID": self.context}
+        return {"CLAUDE_PID": str(self.pid), "CLAUDE_CODE_SESSION_ID": self.context, "CLAUDE_CODE_SESSION_ATTENDED": "01"[not self.prints]}
 
     def pages(self) -> Path:
         return self.machine.home / ".claude"
@@ -319,7 +319,7 @@ class Pi(Harness):
         super().__init__(*args)
 
     def variables(self) -> dict[str, str]:
-        return {"MX_PI_PID": str(self.pid), "PI_SESSION_ID": self.context, "MX_PI_MODE": "tui", "MX_PI_PANE": " %7", "TMUX": ""}
+        return {"MX_PI_PID": str(self.pid), "PI_SESSION_ID": self.context, "MX_PI_MODE": "print" if self.prints else "tui", "MX_PI_PANE": " %7", "TMUX": ""}
 
     def pages(self) -> Path:
         return base_harness.state() / "pi"

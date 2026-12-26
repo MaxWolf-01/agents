@@ -109,6 +109,14 @@ def test_a_second_process_is_refused_told_where_the_session_is_open_and_goes_on_
     assert f"process {second.pid}" in first.say().refused
 
 
+def test_a_refusal_says_the_message_is_back_in_the_input_box_only_where_there_is_one(here: Machine, kind: type[Harness]) -> None:
+    first = here.start(kind)
+    first.turn()
+    typed, scripted = (here.start(kind, first.context, prints=prints).say().refused for prints in (False, True))
+    assert ("into the input box" in typed or "in the input box" in typed, "input box" in scripted) == (True, False)
+    assert typed.startswith(base_harness.NOT_ANSWERED) and scripted.startswith(base_harness.NOT_ANSWERED)
+
+
 def test_what_a_process_says_of_a_session_another_has_open_changes_nothing(here: Machine, kind: type[Harness]) -> None:
     first = here.start(kind)
     first.turn()

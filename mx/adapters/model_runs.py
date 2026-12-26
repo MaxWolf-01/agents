@@ -27,6 +27,7 @@ from pathlib import Path
 import base_harness
 from installed import mx_at
 
+REFUSED = 5  # the status of a run whose prompt a hook refused
 KEPT = 2048  # bytes of each output a line without a result holds
 # The values `report` uses for the fields a line lacks.
 BLANK = {"at": "", "site": "", "repo": "", "ticket": "", "axis": "", "model": "", "effort": "", "session": None, "duration_s": 0, "end": ""}
@@ -51,7 +52,7 @@ class Conclusion:
             return self.printed
         if as_json:
             return compact(self.result) + "\n"
-        return (self.result.get("result") or "").removesuffix("\n") + "\n"
+        return "" if self.status == REFUSED else (self.result.get("result") or "").removesuffix("\n") + "\n"
 
 
 def concluded(known: dict, status: int, ended: str, stdout: str, stderr: str, log: Iterable[str]) -> Conclusion:
@@ -64,9 +65,13 @@ def concluded(known: dict, status: int, ended: str, stdout: str, stderr: str, lo
         says.append(traceback.format_exc().rstrip())
         reading = base_harness.Reading()
     says += reading.says
+    if reading.refused:
+        says.append(reading.refused)
     stdout = stdout if reading.events is None else reading.events
     events = list(objects(stdout.split("\n")))
     result = next((event for event in reversed(events) if event.get("type") == "result"), None)
+    if result and reading.refused:
+        result |= {"subtype": "refused", "is_error": True, "result": "", "error": reading.refused}
     printed = "".join(f"{text}\n" for text in stdout.removesuffix("\n").split("\n") if stdout and not text.startswith('{"type":'))
     try:
         line = share_of(line_of(known, status, ended, events, result or {}, reading.logged), log)
@@ -75,7 +80,7 @@ def concluded(known: dict, status: int, ended: str, stdout: str, stderr: str, lo
     except Exception as why:
         says.append(f"no line written for this run of {known['site']}: {type(why).__name__}: {why}")
         line = None
-    return Conclusion(line, tuple(says), result, printed, status_of(status, ended, result is not None, reading.exit))
+    return Conclusion(line, tuple(says), result, printed, status_of(status, ended, result is not None, reading))
 
 
 def line_of(known: dict, status: int, ended: str, events: list[dict], result: dict, logged: dict) -> dict:
@@ -129,11 +134,10 @@ def total_of(line: dict) -> tuple[float | None, float | None]:
     return (line["session_cost_usd"], line.get("session_api_s")) if "session_cost_usd" in line else (line.get("cost_usd"), line.get("api_s"))
 
 
-def status_of(status: int, ended: str, answered: bool, read: int) -> int:
-    """`read` is the status its adapter gives a run the base harness ended with 0."""
+def status_of(status: int, ended: str, answered: bool, reading: base_harness.Reading) -> int:
     if ended:
         return {"stopped": 143, "timeout": 124}[ended]
-    return status or (read if answered else 1)
+    return REFUSED if reading.refused else status or (reading.exit if answered else 1)
 
 
 def repo_of(git_dir: str) -> str:
