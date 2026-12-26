@@ -28,13 +28,11 @@ CLOSING = 10.0  # seconds a session that closes has to end its process, once its
 STOPS = {signal.SIGTERM, signal.SIGHUP}
 
 
-def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: float,
-          entries: Iterable[Path] = ()) -> tuple[int, str]:
+def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: float) -> tuple[int, str]:
     """Type the message into the pane `find` says the session is in, and say how that went, as `deliver` does. Nothing is
     typed while the input box holds anything, a draft or a dialog. For that to clear, and for a closed session to be
-    resumed, it waits, `deadline` seconds in all. `entries` are directories beside the registries whose changes may say
-    where the session is."""
-    with Wake(terminal.tmux, deadline, entries) as wake:
+    resumed, it waits, `deadline` seconds in all."""
+    with Wake(terminal.tmux, deadline) as wake:
         while True:
             at = find()
             if not at.pane and not at.closed:
@@ -88,10 +86,10 @@ def watching(directories: Iterable[Path], changes: int | None = None) -> int:
 
 class Wake:
     """What ends a wait for a clear input box, or for a closed session: output in the session's pane, which tmux copies
-    to a FIFO here (`pipe-pane`), the end of that pane, and a change in a directory of sessions' entries, which the kernel tells of (inotify(7))."""
+    to a FIFO here (`pipe-pane`), the end of that pane, and a change in a registry, which the kernel tells of (inotify(7))."""
 
-    def __init__(self, tmux: Tmux, deadline: float, entries: Iterable[Path] = ()) -> None:
-        self.tmux, self.ends, self.directories = tmux, time.monotonic() + deadline, (*registries(), *entries)
+    def __init__(self, tmux: Tmux, deadline: float) -> None:
+        self.tmux, self.ends = tmux, time.monotonic() + deadline
 
     def __enter__(self):
         import tempfile
@@ -99,7 +97,7 @@ class Wake:
         self.fifo = self.dir / "output"
         os.mkfifo(self.fifo)
         self.output = os.open(self.fifo, os.O_RDONLY | os.O_NONBLOCK)
-        self.changes = watching(self.directories)
+        self.changes = watching(registries())
         self.piped = ""
         return self
 
