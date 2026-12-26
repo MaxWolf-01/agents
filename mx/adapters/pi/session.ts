@@ -27,7 +27,7 @@ type Answer = { context?: string; shown?: string; refuse?: string; called?: stri
 export default function (pi: ExtensionAPI) {
 	Object.assign(process.env, { MX_PI_PID: String(process.pid), MX_PI_PANE: `${process.env.TMUX ?? ""} ${process.env.TMUX_PANE ?? ""}`, PATH: `${path.join(MX, "bin")}:${process.env.PATH}` });
 	/** How the session began, until its first prompt has said so. */
-	let came: { reason?: string; previous?: string } = {};
+	let came: { reason?: string | undefined; previous?: string | undefined } = {};
 	let tell = "";
 	let failed = false;
 
