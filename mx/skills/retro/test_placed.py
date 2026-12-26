@@ -17,14 +17,13 @@ import shutil
 import signal
 import subprocess
 import sys
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 import on_host
 import placed
-import prompting
 import retro_decisions
 import retro_run
 from retro_checks import FIRST, SINCE, SLOW_SUITE, Transcript, git, last_logged
@@ -269,6 +268,7 @@ def test_a_placed_runs_stages_get_what_they_read_and_no_more_and_its_report_is_c
     (agent / "retro/report.html.state.json").write_text(json.dumps({"comments": [comment]}))
     monkeypatch.setenv("STUB_BEFORE_SYNTHESIS", f"ls -A {mine.parent} {mine} > $STUB_LOG/there; "
                                                 f"git -C {mine} cat-file -e {taken_back} && echo taken-back >> $STUB_LOG/there")
+    Transcript(mine.parent / ".claude/projects", "/home/u/elsewhere", datetime.now(UTC) - timedelta(days=2)).says("make the suite quicker").answers("Done.")
     done = ran(mine, "--place", "personal", "--since", SINCE.isoformat(), "--seed", str(seed), "--model", "claude-sonnet-5-5")
     assert done.returncode == 0, done.stderr
 
@@ -282,7 +282,8 @@ def test_a_placed_runs_stages_get_what_they_read_and_no_more_and_its_report_is_c
     assert "claude-sonnet-5-5" in (stub / "lens pass.argv").read_text().split()
     assert git(agent, "show", "HEAD:retro/report.md") == (run / "report.md").read_text()
     assert list((run / "sessions").glob("*.md")), "the digests were collected here"
-    assert (run / prompting.READINGS).read_text(), "what the models made there of max's messages is here for the next run"
+    said = 1 if kind == "workflow retro" else 0  # the one session of the month, which was in no repo of the other kind
+    assert (run / "read-messages.log").read_text().startswith(f"read {said} messages, 0 left unread")
     log = (run.parents[1] / "runs.log").read_text()
     assert [log.count(line) for line in ("synthesize done", " started: ", "committed ")] == [1, 1, 1]
     assert list((worker / ".cache/mx-runs").iterdir()) == [], "nothing of the run stays on the host"

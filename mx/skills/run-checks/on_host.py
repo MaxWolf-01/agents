@@ -54,9 +54,11 @@ LIST = fr"""cd && shopt -s dotglob && for copy in {KEPT}/*.git repos/dispatch/*.
       git --git-dir="$copy" rev-list --all | awk 'NR >= next_shown {{ print; next_shown = NR * 1.1 }}'; }} 2> /dev/null | sort -u | tr '\n' ' '
     echo
 done"""
-NO_UPKEEP = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false"
+# git keeps no copy up behind the script's back, and says nothing of a clone at a commit no branch holds.
+GIT_THERE = """export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
+export GIT_CONFIG_KEY_1=advice.detachedHead GIT_CONFIG_VALUE_1=false"""
 # First in a script that writes in the tree, so that REMOVE can end it.
-WRITES = f"""{NO_UPKEEP}
+WRITES = f"""{GIT_THERE}
 cd ~/{RUNS}/"$1" && exec 7> writing && flock 7 && echo $$ > writing || exit"""
 # Reads lines of a bare repo, a copy and the objects to take from it, both paths in the home; prints lines of a bare repo
 # and an object it then holds, with everything it reaches: git refuses a ref whose history is cut off in a shallow copy.
@@ -72,7 +74,7 @@ BARE = """git init --quiet --bare "$bare" && git --git-dir="$bare" config receiv
 EMPTY_REPOS = f"""{WRITES}
 for number in $(seq 0 $(($2 - 1))); do bare=repos/$number.git; {BARE} || exit; done"""
 # Prints `empty` for a bare repo no push has reached.
-BARE_REPO = f"""{NO_UPKEEP}
+BARE_REPO = f"""{GIT_THERE}
 cd && bare=$1 && {{ [ -d "$bare" ] || {{ mkdir -p "$(dirname "$bare")" && {BARE}; }}; }} || exit
 [ -n "$(git --git-dir="$bare" for-each-ref --count=1 refs/heads)" ] || {{ echo empty; exit 0; }}
 git --git-dir="$bare" for-each-ref --format='delete %(refname)' refs/held | git --git-dir="$bare" update-ref --stdin"""
@@ -89,7 +91,7 @@ while IFS=$'\t' read -r at origin name head; do
     if [ -n "$head" ]; then git --git-dir="$copy" symbolic-ref HEAD "$head"
     else git --git-dir="$copy" update-ref --no-deref HEAD refs/sent/head; fi
     # not --local, which would carry objects no branch or tag reaches
-    git -c advice.detachedHead=false clone --quiet --no-local "$copy" "./$at" < /dev/null
+    git clone --quiet --no-local "$copy" "./$at" < /dev/null
     git -C "./$at" fetch --quiet --update-head-ok origin '+refs/heads/*:refs/heads/*' < /dev/null
     git -C "./$at" remote set-url origin "$origin"
     kept=~/{KEPT}/$name.git

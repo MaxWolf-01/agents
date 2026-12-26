@@ -56,6 +56,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = tmp_path / "repo"
     said("git", "init", "-q", "-b", "main", str(repo))
     commit(repo, "kept.txt", "committed\n")
+    commit(repo, "pytest.ini", "[pytest]\n")  # its root, wherever another project's setup.py sits above it
     return repo
 
 
