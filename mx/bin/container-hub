@@ -1653,9 +1653,9 @@ def markdown_page(path: Path, body: bytes) -> bytes:
 
 def file_links(self, tokens, idx, options, env) -> str:
     """A link to an absolute or ~ path would resolve against the hub's address; as a file:// URL the hub tab routes it."""
-    href = tokens[idx].attrGet("href") or ""
-    if href.startswith(("/", "~/")):
-        tokens[idx].attrSet("href", Path(href).expanduser().as_uri())
+    path, rest = re.fullmatch(r"([^?#]*)(.*)", tokens[idx].attrGet("href") or "", re.DOTALL).groups()
+    if path.startswith(("/", "~/")):  # percent-encoded already, as every link's address is once parsed
+        tokens[idx].attrSet("href", Path(urllib.parse.unquote(path)).expanduser().as_uri() + rest)
     return self.renderToken(tokens, idx, options, env)
 
 

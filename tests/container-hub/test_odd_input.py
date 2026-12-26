@@ -49,6 +49,13 @@ def test_one_unit_that_cannot_be_read_leaves_every_other_on_the_rail(w: InProces
     assert titles(w).keys() == ({ORCHESTRATOR} if breaks.startswith("a state") else {ORCHESTRATOR, STRANGER})
 
 
+def test_a_markdown_files_link_keeps_its_fragment_and_its_spaces(w: InProcess) -> None:
+    text = b"[a](/home/x/notes.md#plan) [b](</home/x/a b.md>) [c](~/n%C3%BC.md) [d](/x/c%23.md)"
+    html = w.hub.markdown_page(Path("n.md"), text).decode()
+    links = [part.split('"')[0] for part in html.split('<a href="')[1:]]
+    assert links == ["file:///home/x/notes.md#plan", "file:///home/x/a%20b.md", f"file://{w.home}/n%C3%BC.md", "file:///x/c%23.md"]
+
+
 # --- links
 
 def test_one_link_the_hub_cannot_read_leaves_a_pages_others_their_answer(w: InProcess) -> None:
