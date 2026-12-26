@@ -16,6 +16,7 @@ import io
 import itertools
 import json
 import os
+import resource
 import select
 import shutil
 import socket
@@ -459,6 +460,23 @@ def test_an_artefact_that_became_a_directory_or_was_one_is_committed_as_it_is(
     (show / before).write_text("refused\n")
     assert "failed" in end_hook.commit_records(worked_example)
     assert (kept / after).read_text() == f"{after}\n" and in_status(agent) == [], "a refused commit puts the copy back"
+
+
+@pytest.mark.starts_process
+def test_more_artefacts_than_a_command_line_takes_are_committed(agent: Path, worked_example: Path, request: pytest.FixtureRequest) -> None:
+    """Linux takes a quarter of the stack's limit, which is lowered here so that few files pass it."""
+    stack = resource.getrlimit(resource.RLIMIT_STACK)
+    request.addfinalizer(lambda: resource.setrlimit(resource.RLIMIT_STACK, stack))
+    resource.setrlimit(resource.RLIMIT_STACK, (1 << 19, stack[1]))
+    deep = worked_example / "show" / ("a" * 240) / ("b" * 240) / ("c" * 240)
+    deep.mkdir(parents=True)
+    many = os.sysconf("SC_ARG_MAX") // len(str(deep.relative_to(worked_example))) + 1
+    for number in range(many):
+        (deep / f"{number}.svg").touch()
+    said = end_hook.commit_records(worked_example)
+    assert said.startswith("committed "), said[:300]
+    assert len(committed(agent)) == len(RECORDS) + many
+    assert end_hook.commit_records(worked_example).startswith("nothing changed")
 
 
 if __name__ == "__main__":
