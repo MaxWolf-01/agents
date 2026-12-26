@@ -4,6 +4,7 @@ No session here runs in a tmux pane: what the hub does in tmux, and what only it
 """
 
 import hashlib
+import json
 import os
 import shutil
 import urllib.parse
@@ -426,6 +427,37 @@ def test_a_cleared_session_waits_on_the_jobs_its_process_started_and_on_those_of
     assert waits(waiting, cleared) == [RUNNING[0], RUNNING[3]]
     waiting.job("backend-wait", NOVICE, tty=False, ended=True)
     assert waits(waiting, cleared) == [RUNNING[3]], "with no job of its own running"
+
+
+def releasable(w: InProcess, session: str) -> Path:
+    """The session with a transcript of this host's own; where a release of it is written."""
+    written(path := transcript_of(w, session), line(type="user", sessionId=session))
+    return path.with_name(f"{session}.release.json")
+
+
+def test_a_session_moves_to_another_host_only_once_its_jobs_have_ended(waiting: InProcess) -> None:
+    hub, release = waiting.hub, releasable(waiting, NOVICE)
+    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, answer["error"], release.exists()) == (409, "jobs of its own still run on this host: backend-wait, make-1a2b3c, "
+                                                           "review-watch (runs until it is stopped), docs-survey", False)
+    waiting.ended(NOVICE)
+    for name in ("backend-wait", "make-1a2b3c", "docs-survey"):
+        waiting.job(name, NOVICE, tty=False, ended=True)
+    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, answer["error"], release.exists()) == (
+        409, "a job of its own still runs on this host: review-watch (runs until it is stopped)", False), "one that ended too"
+    waiting.job("review-watch", NOVICE, tty=False, ended=True)
+    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
+
+
+def test_a_session_whose_jobs_cannot_be_read_moves_nowhere(waiting: InProcess) -> None:
+    def refused() -> list[dict]:
+        raise ChildProcessError("job: broken")
+
+    release, waiting.hub.listed_jobs = releasable(waiting, NOVICE), refused
+    status, answer = waiting.hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, answer["error"], release.exists()) == (409, "whether a job of its own still runs could not be read: job: broken", False)
 
 
 # --- a file pasted or dropped into a unit's box

@@ -300,9 +300,10 @@ transcripts hold it. The hub tab asks the receiving host's hub, which asks the o
 panes where it is idle, waits for its process to exit, and writes the release beside its transcript, naming the
 receiving host and carrying the session's unit as the owner kept it. One session at work, blocked in its terminal, with
 something its base harness left running in the background, or running where the hub cannot close it, is refused, saying
-why. A job of its own is no reason to refuse: it runs on, on the owner. Asked for no session in
-particular, the owner releases every one of its units' sessions that is idle or ended, and refuses each other one, for
-a host about to shut down. The receiving hub then pulls the owner's copy once more (--pull) and takes over each session
+why. So is one, idle or ended, with a job of its own still running, a watcher too, each named, since a job stays on the
+owner and could not tell the session its end on another host; and one whose jobs could not be read. Asked for no session in
+particular, the owner releases every one of its units' sessions that is idle or ended with no job running, and refuses
+each other one, for a host about to shut down. The receiving hub then pulls the owner's copy once more (--pull) and takes over each session
 whose release the copy now holds: the transcript among its own, the page directory into its own
 `session-pages/`, the unit as it was. A release whose pull did not bring it is taken over at the session's resume, from
 whichever pull brought it, while the owner answers or not. The owner shows the session released, and types nothing
@@ -4739,8 +4740,8 @@ def owner_refusal(session: str) -> str | None:
 def release(body: dict) -> tuple[int, dict]:
     """Release sessions of this host's to another host (`to`): the unit's (`unit`), or, without one, every session the
     hub shows that is idle or ended. An idle one's panes are closed and its process waited out first; one at work,
-    blocked in its terminal, or with a run left in the background is refused, and so is one whose process runs where
-    the hub cannot close it. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
+    blocked in its terminal, or with a job still running (`jobs_refusal`) is refused, and so is one whose process runs
+    where the hub cannot close it. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
     for one unit, 409 {"error"} where it is refused."""
     to = str(body["to"])
     if not re.fullmatch(r"[A-Za-z0-9.-]+", to) or to == HOST:
@@ -4804,7 +4805,10 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
         return f"it runs under ~/{name}, an account {to} does not have", 0.0
     if pane := still_starting(session):
         return f"the hub started it in tmux pane {pane}, where it has not registered", 0.0
-    if entry := registry().get(session):
+    live = registry()
+    if why := jobs_refusal(session, live):
+        return why, 0.0
+    if entry := live.get(session):
         if why := closed(session, entry):
             return why, 0.0
     at = time.time()
@@ -4812,6 +4816,17 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
     for path in written:
         write_json(path.with_name(session + RELEASE), record)
     return "", at
+
+
+def jobs_refusal(session: str, live: dict[str, dict]) -> str | None:
+    """Why a session may not leave this host while a job of its own runs, naming each; None where none does."""
+    own = session_jobs(running_jobs(wait=True), live).get(session, [])
+    if unread := jobs_unread():
+        return f"whether a job of its own still runs could not be read: {unread}"
+    if not own:
+        return None
+    named = ", ".join(f"{j['job']} (runs until it is stopped)" if j["until_stopped"] else j["job"] for j in own)
+    return f"{'jobs' if len(own) > 1 else 'a job'} of its own still {'run' if len(own) > 1 else 'runs'} on this host: {named}"
 
 
 def closed(session: str, entry: dict) -> str:
@@ -5612,7 +5627,7 @@ ROUTES = (
     Route("POST", "/api/release", lambda h: release(h.json()), token=True,
           doc="""{"to", "unit"?, "accounts"?}, with the hub tab's token, which a peer's hub asks for as a
           local tool does: release the unit's session to the host `to`, or every idle or ended one
-          without a unit, refusing one whose account is none of `accounts`, the account directories
+          without a unit, refusing one with a job of its own still running, and one whose account is none of `accounts`, the account directories
           `to` has, where it names them. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title",
           "error"}]}; 409 {"error"} where the one unit asked for is refused."""),
     Route("POST", "/api/receive", lambda h: receive(h.json()), token=True,
