@@ -5,15 +5,25 @@ description: "House style for max's own sites and tools: parchment over brown in
 
 # House style
 
-The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring `tokens.css` and the font link from the head of `demo.html` into the project, linked where the project can reach this file and copied where it cannot, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
+The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring the house's CSS in, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
 
 The fit goes after the house, as the page's own declarations: a token redeclared in `:root` wins over the house's, and a rule of the page's own wins over the house's rules, which sit in layers. So the house is a baseline the page links and overrides, never one it copies and edits:
 
 ```html
+<link rel="stylesheet" href="../fonts/fonts.css">
 <link rel="stylesheet" href="tokens.css">
 <style>:root { --size-body: 17px; --page: 70rem; }</style>
 <style>.board { /* the page's own rules */ }</style>
 ```
+
+How the CSS reaches the page, by what the page is:
+
+- **A page that stands alone as one file** (an explainer, a report, a figure, anything under `agent/show/`): write its head with the two links above, as `demo.html` has them, then run `house-css <page>` once it is written, before you lint it and have it read cold, since any edit voids that read's mark. It puts the fonts, the tokens and `keys.js` where the page links them, and a second run brings them up to date.
+- **A page a program writes**: the program puts in what `house-css` prints, or in Python what `house_css()` of [`house_css.py`](../house_css.py) returns.
+- **A project that serves its own files**: copy `tokens.css` and the [`fonts/`](../fonts) directory in and link both.
+
+A page asks no other host for a font or a stylesheet: on a connection that hangs, the browser holds back the scripts after such a link until it answers.
+A project that swaps the serif ships that font's files the same way.
 
 ## Colour
 
@@ -92,7 +102,7 @@ The default-page kit: a middle dot between facts, a hero with a big number and a
 
 - `PARTS.md`: how each part looks (button, icon, tooltip, keys, input, table, note, overlay, chart, motion), and the Tailwind v4 mapping. Read it before building anything the user clicks or types into.
 - `FIGURES.md`: the house worn by a figure whose coordinates are placed by hand, and by one GitHub renders. Read it before drawing one.
-- `keys.js`: a page's keys, bound, shown on a held Ctrl and listed behind `?`, whose button it adds; its head comment is the interface. Linked, or inlined where the page is one file.
+- `keys.js`: a page's keys, bound, shown on a held Ctrl and listed behind `?`, whose button it adds; its head comment is the interface. Linked, or put in by `house-css` where the page is one file.
 - `demo.html`: every token, role and part rendered, with the toggle and the `?theme=` reading to copy.
 
 Before presenting anything built on this, lint it, have it read cold, look at both schemes and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present. Then go through Habits and How a UI behaves rule by rule on the render, and fix what breaks: most of what max sends back was already written here.

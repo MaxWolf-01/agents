@@ -1,3 +1,9 @@
+## 1.2.9
+
+- Pages load without Google's fonts
+- fix(session-page): the Stop hook runs again outside pytest
+  The Stop hook puts skills/show on its own sys.path, so it finds cold_stamp when Claude Code starts it. In mx 1.2.8 that import failed at the end of every turn, and no session page was rendered. make check now loads every Python hook in hooks.json outside pytest, whose pythonpath had hidden the missing directory.
+
 ## 1.2.8
 
 - Pages show instead of narrating

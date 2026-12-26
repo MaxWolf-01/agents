@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "mx",
-  "version": "1.2.8",
+  "version": "1.2.9",
   "description": "Agent workflow for multi-session work. File-based tickets, domain glossary and ADRs, research artefacts, session continuity.",
   "author": {
     "name": "MaxWolf-01"

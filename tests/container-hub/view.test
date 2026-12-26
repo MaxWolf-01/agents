@@ -1463,6 +1463,21 @@ def theme_switch(w: World) -> None:
 
 
 @scenario
+def every_outside_request_unanswered(w: World) -> None:
+    """On a connection that hangs, the hub tab completes, in its own fonts, and a unit is entered."""
+    tab = w.context.new_page()
+    tab.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda route: None)
+    tab.goto(w.origin + "/", wait_until="commit")
+    tab.wait_for_function("document.readyState === 'complete' && window.wc", timeout=30000)
+    check("the hub tab's fonts are the hub's own", ["loaded"] * 5, tab.evaluate("""async () => (await Promise.all(["400 17px Newsreader",
+        "600 17px Newsreader", "italic 400 17px Newsreader", "400 12px IBM Plex Mono", "500 12px IBM Plex Mono"]
+        .map((f) => document.fonts.load(f)))).map(([f]) => f?.status)"""))
+    tab.goto(f"{w.origin}/u/{ORCHESTRATOR}", wait_until="commit")
+    settles("a unit is entered", ORCHESTRATOR, reading(lambda: w.current(tab)))
+    tab.close()
+
+
+@scenario
 def the_users_arrangement(w: World) -> None:
     """A pane resized and a page put beside another survive a reload of the hub tab, and an agent opening another page."""
     v = w.view
