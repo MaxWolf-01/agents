@@ -270,9 +270,10 @@ def reply(minute: int, id: str, output: int, **more: object) -> dict:
 def test_a_sessions_replies_are_its_own_and_its_subagents_each_once_with_the_tokens_of_its_last_line(account: Path) -> None:
     path = wrote(account, ONE, said(1, "go"), reply(2, "m1", 1), reply(2, "m1", 90),
                  {"type": "assistant", "timestamp": at(3), "message": {"id": "m2", "model": "<synthetic>", "usage": {"input_tokens": 0, "output_tokens": 0}}})
-    beside = path.with_suffix("") / "subagents" / "agent-1.jsonl"
+    beside = path.with_suffix("") / "subagents" / "of-a-run" / "agent-1.jsonl"
     beside.parent.mkdir(parents=True)
-    beside.write_text(json.dumps(reply(4, "m3", 7, cache_creation=None, speed="fast"), separators=(",", ":")) + "\n")
+    beside.write_text("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in (
+        reply(2, "m1", 90), reply(4, "m3", 7, cache_creation=None, speed="fast"))))
     assert front_end.of(path).replies(path) == [
         base_harness.Reply("m1", epoch(2), "claude-opus-5-6", input=3, cache_read=700, write_5m=10, write_1h=40, output=90),
         base_harness.Reply("m3", epoch(4), "claude-opus-5-6", input=3, cache_read=700, write_5m=50, write_1h=0, output=7, fast=True)]
