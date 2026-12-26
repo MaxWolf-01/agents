@@ -46,6 +46,7 @@ Each check is in `mx/adapters/test_record.py`, and those of a second process, of
 | A process dies with the session open | It no longer runs, so the next one goes on | `a_session_keeps_its_id_through_…_a_crash_…` |
 | A process dies between two writes of the record | The next prompt finishes what was begun | `a_process_that_dies_between_any_two_writes_…` |
 | A second process comes, or two come at once | The first to prompt goes on; the other is refused before its model runs, told where the session is open, and has its message back | `a_second_process_is_refused_…`, `of_two_processes_that_resume_…` |
+| A script resumes a session that is open | No model runs, and the script gets no answer, the reason on stderr and a status that is not 0: 5 from `model-runs`, 1 from pi | `a_scripts_run_on_a_session_that_is_open_…`, `a_run_whose_prompt_a_hook_refused_…` |
 | The first closes, and the second, opened before its last turns, goes on | It is refused once and told that those turns are missing in it | `a_process_that_went_on_without_the_newest_turns_…` |
 | Two contexts pick up one handoff | The first joins the session, the second is a session of its own that names it | `only_the_first_to_pick_a_handoff_up_…` |
 | Two machines go on with a session while apart | The one it was moved to last has it; the other goes on as a fork once it hears of the move | `of_two_machines_that_went_on_apart_…` |
@@ -55,6 +56,12 @@ Each check is in `mx/adapters/test_record.py`, and those of a second process, of
 | An older mx and a newer one share the directory | Each fills in the fields it misses and keeps those it does not know. A field keeps its shape for good, and what needs another is a new field | `an_older_and_a_newer_mx_…` |
 | An older mx, which kept no record, has the session open | The base harness's own list of its processes says so, and the second is refused | `a_session_an_older_mx_has_open_…` |
 | The record cannot be read or written, or a lock hangs | After 4 seconds at most the session goes on without it, and the user is told once | `where_the_record_fails_…` |
+
+Two limits are Antigravity's (measured with 1.6.2):
+
+- It tells no hook of a `/resume`, so a window that opened the session that way after those turns is refused once as well.
+- A refused message is not answered but stays in the conversation of that process.
+  No answer of a hook takes a step out; the process reads the conversation's file only as it opens it, so an edit there changes nothing until then; and `/rewind` in that window writes the file anew without the turns the other process has added since.
 
 A refusal that is wrong is stepped past with `sessions free <short form>`, which the refusal itself names.
 A file `off` in `~/.local/state/mx/sessions/` stops the records altogether, and removing it starts them again.
