@@ -5641,6 +5641,19 @@ def a_failed_starts_prompt_joins_the_box(w: World) -> None:
     v.unroute("**/api/start", hold)
 
 
+@scenario
+def one_file_of_several_refused(w: World) -> None:
+    """Of several files dropped at once, those saved go into the box though the hub refused one, which the box names."""
+    p = w.pane()
+    v = w.view
+    v.route("**/api/drop?*", lambda route: route.fulfill(status=413, json={"error": "over 50 MB; give the session its path instead"})
+            if "name=big.bin" in route.request.url else route.continue_())
+    v.locator("#session-box input[type=file]").set_input_files(
+        [{"name": n, "mimeType": "text/plain", "buffer": b"x"} for n in ("first.txt", "big.bin", "last.txt")])
+    settles("the box holds the paths of the two saved", True, lambda: "first.txt" in p.text() and "last.txt" in p.text() and "big.bin" not in p.text())
+    settles("...and says which was not", True, lambda: "big.bin not saved: over 50 MB" in p.how())
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:

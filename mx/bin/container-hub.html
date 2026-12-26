@@ -5326,17 +5326,15 @@ async function saveInto(area, host, key, files, say) {
   };
   area.addEventListener("input", edited);
   say(`saving ${files.map((f) => f.name || "a pasted file").join(", ")}`);
-  const paths = [];
+  const paths = [], failed = [];
   for (const f of files) {
     const answer = await post(host, `/api/drop?${key ? `unit=${encodeURIComponent(key)}&` : ""}name=${encodeURIComponent(f.name)}`, f, "application/octet-stream");
-    if (!answer.ok) {
-      area.removeEventListener("input", edited);
-      return say(`${f.name || "the pasted file"} not saved: ${answer.error}`, true);
-    }
-    paths.push(answer.path);
+    if (answer.ok) paths.push(answer.path);
+    else failed.push(`${f.name || "the pasted file"} not saved: ${answer.error}`);
   }
   edited(); // a draft read from the hub, or a message sent, changes the text with no event
   area.removeEventListener("input", edited);
+  if (!paths.length) return say(failed.join("; "), true);
   // a path set apart from the words around it, which the session reads as one
   const before = from > 0 && !/\s/.test(was[from - 1]) ? " " : "";
   const after = to < was.length && !/\s/.test(was[to]) ? " " : "";
@@ -5352,7 +5350,7 @@ async function saveInto(area, host, key, files, say) {
   }
   putting = 0;
   area.setSelectionRange(...cursor);
-  say(`saved: ${paths.join(" ")}`);
+  say([...failed, `saved: ${paths.join(" ")}`].join("; "), failed.length > 0);
 }
 
 // Going to a session's tmux pane and closing it there; the hub does each, and refuses, saying why, where it cannot.
