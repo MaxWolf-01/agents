@@ -1,6 +1,6 @@
 """A message for an agy session, sent through agy's own `agentapi`: which conversation it goes to, and what is said
 where there is none. A stand-in for agy holds its conversation's lock as agy 1.6.2 does and starts the commands; what
-the real one does with a message is in agent/research/25-agy-takes-messages-measured.md. Run: make test, or pytest on
+the real one does with a message is in agent/research/38-agy-queues-a-message-it-accepted.md. Run: make test, or pytest on
 this file."""
 
 import contextlib
