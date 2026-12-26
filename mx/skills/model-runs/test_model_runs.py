@@ -86,7 +86,7 @@ def lines(where: Path) -> list[dict]:
 def ended(*events: dict, text: str = "", stderr: str = "", status: int = 0, cut_off: str = "", log: str = "", **known: object) -> Conclusion:
     """What model-runs makes of a run that printed `events` and then `text`."""
     asked = {"id": "1", "at": "2026-10-01T10:00:00Z", "duration_s": 4, "host": "far", "site": "worker", "model": "opus"}
-    return concluded(asked | dict.fromkeys(("repo", "ticket", "axis", "attempt", "range", "effort", "mx", "about"), "") | known,
+    return concluded(asked | dict.fromkeys(("repo", "ticket", "axis", "attempt", "range", "effort", "mx", "about", "tried"), "") | known,
                      status, cut_off, stream(*events) + text, stderr, log.splitlines(keepends=True))
 
 
@@ -112,7 +112,7 @@ def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(t
     (mx / ".claude-plugin" / "plugin.json").write_text('{"version": "9.8.7"}')
     (tmp_path / "runs.jsonl").write_text(stream({"session": "sess-1", "session_cost_usd": 0.1, "session_api_s": 1}))
     fake_claude(tmp_path, stream(INIT, TURN_A, TURN_B, TURN_C, RESULT))
-    done = model_runs(tmp_path, "run", "--site", "review", "--about", "page.html", "--mx", str(mx), "--axis", "tests", "--range", "a1b2c3d..e4f5a6b",
+    done = model_runs(tmp_path, "run", "--site", "review", "--about", "page.html", "--tried", "page-reader=strike-test", "--mx", str(mx), "--axis", "tests", "--range", "a1b2c3d..e4f5a6b",
                       "--timeout", "30", "--attempt", "2", *ON_CLAUDE, "--effort=medium", stdin="the prompt", cwd=tmp_path / "lamp-warm-preset")
     assert done.returncode == 0, done.stderr
     assert done.stdout == "The answer.\n", "the caller sees what the model answered"
@@ -123,7 +123,7 @@ def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(t
     assert {k: line[k] for k in ("site", "repo", "ticket", "axis", "attempt", "range", "model", "effort", "session", "ran", "exit", "end")} == {
         "site": "review", "repo": "lamp", "ticket": "warm-preset", "axis": "tests", "attempt": 2, "range": "a1b2c3d..e4f5a6b", "model": "opus",
         "effort": "medium", "session": "sess-1", "ran": ["claude-opus-5-5", "claude-sonnet-5"], "exit": 0, "end": "success"}
-    assert (line["about"], line["mx"]["version"]) == ("page.html", "9.8.7")
+    assert (line["about"], line["tried"], line["mx"]["version"]) == ("page.html", {"page-reader": "strike-test"}, "9.8.7")
     model_runs(tmp_path, "run", "--site", "review", "--ticket", "dusk-preset", *ON_CLAUDE, stdin="the prompt", cwd=tmp_path / "lamp-warm-preset")
     named, own = lines(tmp_path)[-1], json.loads((SCRIPT.parents[2] / ".claude-plugin" / "plugin.json").read_text())["version"]
     assert (named["ticket"], named["mx"]["version"]) == ("dusk-preset", own), "a ticket named wins over the branch's, and the mx is this one"

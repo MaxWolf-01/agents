@@ -6,6 +6,7 @@ second and a half.
 """
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -27,6 +28,14 @@ SESSIONS = Path("agent/sessions")  # where the SessionEnd hook commits its recor
 # Where in a session's directory its own work's artefacts go (the artefact table in base-harness/AGENTS.md's workflow block). A record's path under it
 # is from that directory, which the SessionEnd hook copies `show/` into the agent repo beside.
 ARTEFACTS = "show"
+# Where an agent's own pages go: its projects' agent repos, a session's `show/`, and the throwaways'.
+MADE_IN = re.compile(rf"/(agent/(show|prototypes)|({PAGES}|{SESSIONS.name})/[^/]+/{ARTEFACTS}|Downloads/show)/")
+
+
+def page_name(path: Path) -> str:
+    """What a page of an agent's goes by, whichever worktree or account holds it: its path from the directory such pages go in.
+    Empty for a file in none."""
+    return str(path)[made.start() + 1:] if (made := MADE_IN.search(str(path))) else ""
 
 
 def session_directory(cwd: Path, session: str) -> Path | None:

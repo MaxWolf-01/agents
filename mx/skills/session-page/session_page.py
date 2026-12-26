@@ -70,7 +70,7 @@ from base_harness import (  # noqa: E402  whose the session's directory is, and 
 from transcripts import WRITES, flat  # noqa: E402
 from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
-from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
+from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, MADE_IN, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
 from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
 PAGE = "index.html"  # the rendered page, in the session's own directory
@@ -913,7 +913,7 @@ def check_linked(session: "Session", turn: "Turn") -> None:
             why = (f"{file} holds a secret by its place, so the container hub is not given it and a link to it opens nothing there. "
                    "Name it in plain text, with no link and no backticks")
         elif made_page(file) and read_as(file.read_text(errors="replace")) is None:
-            why = f"nobody read {file} cold as it stands. Run `cold-read {file}` and act on each word it names"
+            why = f"nobody read {file} cold as it stands. Run `cold-read {file}` and act on what it names"
         else:
             continue
         n = next((n for n, line in enumerate(text.split("\n"), start=1) if file.name in line), None)
@@ -944,8 +944,6 @@ def check_links(root: Path, directory: Path, turn: "Turn") -> None:
                                         "or an absolute one")
 
 
-# Where an agent's own pages go: its projects' agent repos, a session's `show/`, and the throwaways'.
-MADE_IN = re.compile(rf"/(agent/(show|prototypes)|({PAGES}|{SESSIONS.name})/[^/]+/{ARTEFACTS}|Downloads/show)/")
 TOOL_MADE = ('<meta name="diffview-code"', ", blind test</title>")  # in the head of a page `diffview` or `blind-test` renders
 
 

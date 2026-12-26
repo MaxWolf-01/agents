@@ -160,7 +160,8 @@ def beside_critics(session: Session, notes: Path, prompt: str, asked_before: boo
                 entry = {"critic": "ran", "said": found[tag].answers}
             except model_call.FAILED as e:
                 entry = {"critic": "failed", "why": str(e)}
-        session_log.log(session.id, **entry, question=tag, notes=str(notes), asked=card.text)
+        side = critic.on(tag in calls) if why[tag] in ("", "coin") else {}
+        session_log.log(session.id, **entry, **side, question=tag, notes=str(notes), asked=card.text)
     if narrating:
         try:
             early = narrating.result()

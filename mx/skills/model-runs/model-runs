@@ -2,8 +2,8 @@
 # One line per model run the workflow starts, and what those lines add up to.
 #
 # Usage: model-runs run --site <site> --model <model> [--ticket <slug>] [--axis <axis>] [--attempt <n>]
-#                    [--range <a..b>] [--about <file>] [--mx <dir>] [--timeout <secs>] [--json]
-#                    <what the run needs...> < <prompt>
+#                    [--range <a..b>] [--about <file>] [--tried <trial>=<side>] [--mx <dir>] [--timeout <secs>]
+#                    [--json] <what the run needs...> < <prompt>
 #        model-runs bare
 #        model-runs pull <user@host>
 #        model-runs report [--since <YYYY-MM-DD>] [--repo <name>] [--site <site>] [--json]
@@ -15,7 +15,8 @@
 #           appends one line to the log. --site names the call site, such as
 #           review or narrator; the repo is read off the working directory's
 #           git dir. --range is the commit range a review ran over, --about
-#           the file a run read or judged. Without --ticket, the ticket is the
+#           the file a run read or judged, --tried the side of a trial that
+#           file is on (trial.py). Without --ticket, the ticket is the
 #           one whose branch, ticket/<slug>, the working directory has out.
 #           --mx is the mx install the run works by, where that is not the one
 #           this script is in.
@@ -116,6 +117,7 @@
 #   mx        {version, skills} of the mx it worked by, `skills` a hash of its
 #             skills' text; null where the host holds this script alone
 #   about     the file --about named
+#   tried     {<trial>: <side>} as --tried named them, null without
 #   session   the Claude Code session id, or agy's conversation id, which
 #             names the transcript
 #   ran       the models that answered, canonical names
@@ -168,7 +170,7 @@ help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
 needs() { sed -n 's/^# Needs: //p' "${BASH_SOURCE[0]}" | tr ' ' '\n'; }
 
 run() {
-    local site= ticket= axis= attempt= range= about= mx= timeout= json= model= effort= needs=()
+    local site= ticket= axis= attempt= range= about= tried= mx= timeout= json= model= effort= needs=()
     while [ $# -gt 0 ]; do
         case $1 in --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;; esac
         case $1 in
@@ -178,6 +180,7 @@ run() {
             --attempt) attempt=${2:-}; shift 2 ;;
             --range)   range=${2:-};   shift 2 ;;
             --about)   about=${2:-};   shift 2 ;;
+            --tried)   tried=${2:-}; [[ $tried == ?*=?* ]] || die "--tried takes <trial>=<side>"; shift 2 ;;
             --mx)      mx=${2:-};      shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
@@ -236,7 +239,7 @@ run() {
     [ -e "$scratch/run/started" ] || [ -n "$ended" ] || return "$rc"
 
     "$python" "$adapters/model_runs.py" finish "$log" "$raw" "$err" "$rc" "$ended" "$t0" "$gitdir" "$json" \
-        "site=$site" "ticket=$ticket" "axis=$axis" "attempt=$attempt" "range=$range" "model=$model" "effort=$effort" "about=$about" "mx=${mx:-$here/../..}"
+        "site=$site" "ticket=$ticket" "axis=$axis" "attempt=$attempt" "range=$range" "model=$model" "effort=$effort" "about=$about" "tried=$tried" "mx=${mx:-$here/../..}"
 }
 
 pull() {
