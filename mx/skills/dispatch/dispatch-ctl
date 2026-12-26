@@ -113,7 +113,7 @@ current_run() {
 runner_pid() { # <run> <runner>
     local run runner
     { read -r runner; read -r run; } < <(printf '%s\n' "$2" "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
-    pgrep -f "^bash $runner .* $run( |$)"
+    pgrep -of "^bash $runner .* $run( |$)"
 }
 
 # The status file is the runner's last write, so it alone marks a finished run; the pane's

@@ -220,6 +220,24 @@ def test_a_runner_that_ends_while_probe_looks_reads_as_exited(tmp_path: Path, tm
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_stop_reaches_a_runner_that_has_forked_a_subshell(tmp_path: Path, tmux: dict[str, str]):
+    """The subshell has the runner's command line, as every `$(...)` of run-worker.sh does while it runs."""
+    d = scratch(tmp_path, "agents", "master")
+    run = spawned(d, "light")
+    (d / "run-worker.sh").write_text(
+        "trap 'echo exit=stopped session=ccc > \"${0%/*}/$4.status\"; exit' TERM\n( touch \"$0.forked\"; sleep 50; : ) &\nwait\n")
+    worker = Runner(["bash", str(d / "run-worker.sh"), "prompt", "light", "opus", run], process_group=0)
+    try:
+        while not (d / "run-worker.sh.forked").exists():
+            time.sleep(0.05)
+        assert "stopped dispatch-agents-light  exit=stopped" in ctl(d, tmux, "stop", "light")
+    finally:
+        worker.kill()
+        worker.wait()
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("worklog", "said"), [("", "(nothing written yet)"), (None, "(no worklog)")])
 def test_an_empty_worklog_reads_apart_from_an_absent_one(tmp_path: Path, tmux: dict[str, str], worklog, said):
     """P4: beside an idle time of hours, a worker that has said nothing is the whole story."""
