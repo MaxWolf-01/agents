@@ -390,8 +390,9 @@ def going_to_a_pane_and_closing_it() -> None:
         for harness, later, pid, pane in (("claude", DOUBLED, under_shell, shell_pane), ("agy", "later-in-agy", int(own_pid), own_pane), ("pi", "later-in-pi", under_shell, shell_pane)):
             fakes.recorded(HOME, "k7m4xffffffffff2", STRANGER, later, harness=harness, pid=pid, pane=pane)
             status_code, answer = hub.resume({"unit": STRANGER})
+            went = (200, {"host": hub.HOST, "unit": later})
             check(f"a resume of a session that went on in another context puts the client on its window, {harness} running there, and starts nothing",
-                  (["working", pane], all_panes, True), (on_client(latest), panes(), pane in (answer.get("open") or answer.get("error", ""))))
+                  (["working", pane], all_panes, went, True), (on_client(latest), panes(), (status_code, answer.get("went")), f"tmux pane {pane}" in answer["open"]))
 
         for first, second in (("busy", "idle"), ("idle", "shell"), ("waiting", "idle")):
             doubled(first, second)

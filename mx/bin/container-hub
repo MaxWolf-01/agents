@@ -5041,7 +5041,7 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
     if pane := still_starting(session):
         return f"the hub started it in tmux pane {pane}, where it has not registered", 0.0
     if (window := window_of(session)) and window[0] != session:
-        return f"its session is open in a later context, {window[0][:8]}, and moves with that one", 0.0
+        return f"its session is open in a later context, {window[0][:8]}", 0.0
     if entry := registry().get(session):
         if why := closed(session, entry):
             return why, 0.0

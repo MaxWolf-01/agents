@@ -3997,6 +3997,13 @@ def a_session_moved_to_another_profile(w: World) -> None:
         v.emulate_media(color_scheme="dark")
         v.wait_for_timeout(400)
         shoot("chip-night")
+        said = "the session is open in tmux pane %7, where tmux client /dev/pts/1 is now"
+        v.route("**/h/pc/api/receive", answering(409, {"error": said, "open": said, "went": {"host": "pc", "unit": at_work}}))
+        v.evaluate(MENU)
+        v.evaluate(row_of("host:pc", "click()"))
+        v.evaluate(row_of("host:pc", "click()"))
+        settles("a move of a session that a window of another host has shows the unit of that one, and says where it is", (f"pc/{at_work}", True),
+                lambda: (w.current(), said in v.evaluate("document.getElementById('log').textContent")))
     finally:
         for process in processes:
             process.kill()

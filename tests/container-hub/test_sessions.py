@@ -72,7 +72,9 @@ def test_a_session_that_a_window_has_in_a_later_context_is_gone_to_whatever_prog
     for way, (_, answer) in opens(w, NOVICE).items():
         assert answer.get("went") == {"host": w.hub.HOST, "unit": WORKER} and "tmux pane %7" in answer["open"], (way, answer)
     assert windows == ["%7"] * 3
-    assert "moves with that one" in w.hub.release_one(NOVICE, "pc", None)[0], "as where every session of the host is moved"
+    w.opened(page(w.home / "show/old/index.html", "<h1>old</h1>"), NOVICE)
+    every = w.hub.release({"to": "pc"})[1]["refused"]
+    assert [r["error"] for r in every if r["unit"] == NOVICE] == [f"its session is open in a later context, {WORKER[:8]}"], every
 
 
 def test_a_session_open_outside_tmux_is_shown_by_its_unit_or_said_to_be_there(w: InProcess, windows: list[str]) -> None:
@@ -86,7 +88,7 @@ def test_a_session_open_outside_tmux_is_shown_by_its_unit_or_said_to_be_there(w:
     assert windows == []
 
 
-def test_a_session_that_went_on_on_another_host_is_shown_there_where_that_host_answers(w: InProcess, windows: list[str]) -> None:
+def test_a_session_that_went_on_on_another_host_is_shown_there_where_that_host_answers(w: InProcess, windows: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     copy = w.home / ".local/share/session-copies/pc" / w.hub.USER
     recorded(w.home, "k7m4xffffffffff2", NOVICE)
     recorded(copy, "k7m4xffffffffff2", NOVICE, WORKER, moved_to="pc")
@@ -95,7 +97,8 @@ def test_a_session_that_went_on_on_another_host_is_shown_there_where_that_host_a
     for way, (_, answer) in opens(w, NOVICE).items():
         assert answer.get("went") == {"host": "pc", "unit": WORKER}, (way, answer)
     page(pulled, json.dumps({"at": w.clock.now - 3600, "home": "/home/max"}))
-    assert w.hub.gone_to(NOVICE) is None, "it can be gone on with here"
+    monkeypatch.setattr(w.hub, "launch", lambda session, *_: (200, {"pane": f"a new one, on {session}"}))
+    assert w.hub.resume({"unit": NOVICE})[1]["pane"] == f"a new one, on {NOVICE}", "it goes on here"
     assert windows == []
 
 
