@@ -25,6 +25,20 @@ def tilde(path: Path) -> str:
     return f"~/{path.relative_to(Path.home())}" if path.is_relative_to(Path.home()) else str(path)
 
 
+def there(files: tuple[Path, ...], is_kind=Path.is_file) -> list[Path]:
+    """The paths a user gave, made absolute. One that is not there stops the install before it changes anything."""
+    paths = [path.expanduser().absolute() for path in files]
+    if missing := [path for path in paths if not is_kind(path)]:
+        raise Failed(f"{', '.join(map(tilde, missing))}: not there")
+    return paths
+
+
+def with_lines(text: str, wanted: list[str]) -> str:
+    """The text with each line it lacks added at its end."""
+    lines = text.splitlines()
+    return "".join(f"{line}\n" for line in [*lines, *(line for line in wanted if line not in lines)])
+
+
 def link(at: Path, to: Path) -> None:
     """Make `at` a link to `to`. A file or directory of the user's own there is moved out of the base harness's reach."""
     import tempfile  # here, since the live hook never needs it

@@ -4,6 +4,7 @@ plugins they are told to install and a repo that stands in for GitHub. Run: pyte
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -132,8 +133,8 @@ def test_what_is_in_place_is_not_written_again(home: Path) -> None:
     def place() -> dict[str, tuple]:
         Claude(also=(Path("~/private.md"),), skills=(Path("~/skills"),)).place()
         Claude(profile="work").place()
-        Agy().place()
-        Pi().run()
+        Agy(also=(Path("~/private.md"),)).place()
+        Pi(also=(Path("~/private.md"),)).run()
         return files(home)
 
     assert place() == place()
@@ -155,6 +156,45 @@ def test_a_profile_imports_what_it_imported_before_and_files_of_its_own(home: Pa
     assert not (home / ".claude-work/mcp.json").exists()
 
 
+def hooked(home: Path) -> dict:
+    return json.loads((home / ".gemini/config/hooks.json").read_text())
+
+
+def test_agy_runs_a_hook_for_each_file_given_beside_the_users_own(home: Path) -> None:
+    own = {"mine": {"Stop": [{"command": "true"}]}}
+    (home / ".gemini/config").mkdir(parents=True)
+    (home / ".gemini/config/hooks.json").write_text(json.dumps(own))
+    for name in ("one.md", "a second.md"):
+        (home / name).touch()
+        Agy(also=(home / name,)).place()
+    Agy().place()
+    assert hooked(home).keys() == {"mine", "also ~/one.md", "also ~/a second.md"} and hooked(home)["mine"] == own["mine"]
+    for event in ("SessionStart", "PreInvocation"):  # the second for a compaction
+        [run] = hooked(home)["also ~/a second.md"][event]
+        *_, when, which, script, file = shlex.split(run["command"])
+        assert (leads_to(Path(when)), which, leads_to(Path(script))) == (Path("mx/adapters/agy/agy_when.py"), "context-new", Path("mx/adapters/agy/agy_also.py"))
+        assert file == str(home / "a second.md")
+
+
+def test_agy_hooks_that_are_not_json_are_left_as_they_are(home: Path) -> None:
+    (home / "private.md").touch()
+    at = home / ".gemini/config/hooks.json"
+    at.parent.mkdir(parents=True)
+    at.write_text("{broken")
+    with pytest.raises(Failed, match="hooks.json is not JSON"):
+        Agy(also=(home / "private.md",)).place()
+    assert at.read_text() == "{broken"
+
+
+def test_pi_lists_each_file_given_for_its_extension(home: Path) -> None:
+    for name in ("one.md", "two.md"):
+        (home / name).touch()
+        Pi(also=(home / name,)).run()
+    Pi().run()
+    assert (home / ".pi/agent/mx-also.txt").read_text() == "~/one.md\n~/two.md\n"
+    assert leads_to(home / ".pi/agent/extensions/mx-also.ts") == Path("mx/adapters/pi/pi_also.ts")
+
+
 def test_each_skill_of_a_directory_is_linked_into_the_profile(home: Path) -> None:
     (home / "skills/mine").mkdir(parents=True)
     (home / "skills/README.md").touch()
@@ -164,11 +204,12 @@ def test_each_skill_of_a_directory_is_linked_into_the_profile(home: Path) -> Non
     assert (linked / "mine").readlink() == home / "skills/mine"
 
 
-@pytest.mark.parametrize("option", ["also", "skills"])
-def test_a_path_that_is_not_there_changes_nothing(home: Path, option: str) -> None:
+@pytest.mark.parametrize("install, option", [(Claude, "also"), (Claude, "skills"), (Agy, "also"), (Pi, "also")])
+def test_a_path_that_is_not_there_changes_nothing(home: Path, install: type, option: str) -> None:
+    before = files(home)
     with pytest.raises(Failed, match="~/typo"):
-        Claude(**{option: (Path("~/typo"),)}).run()
-    assert not (home / ".claude").exists()
+        install(**{option: (Path("~/typo"),)}).run()
+    assert files(home) == before
 
 
 def test_a_file_of_the_users_own_is_kept_where_a_link_takes_its_place(home: Path) -> None:
