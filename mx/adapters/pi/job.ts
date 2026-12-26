@@ -1,17 +1,17 @@
 // The extension pi's install links: every bash call of a pi session runs under `job call`, and says in its environment
-// which pi it is of, for `pi_hook.py` to read. The commands beside the adapters come first on a call's PATH, since pi
-// takes no plugin that would put them there.
+// which pi it is of, for `pi_hook.py` to read; and the session is given the messages that wait for it (`inbox.ts`).
+// The commands beside the adapters come first on a call's PATH, since pi takes no plugin that would put them there.
 //
 // pi resolves its own package for an extension wherever the file lies
 // (https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md).
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BashOperations, createBashToolDefinition, type ExtensionAPI, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { readsInbox } from "./inbox.ts";
 
 const BIN = path.resolve(realpathSync(fileURLToPath(import.meta.url)), "../../../bin");
 
@@ -23,8 +23,8 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool(createBashToolDefinition(process.cwd(), { operations: { exec } }));
 	pi.on("session_start", (_event, ctx) => {
 		mode = ctx.mode;
-		if (mode === "tui") register(ctx.sessionManager.getSessionId());
 	});
+	readsInbox(pi);
 }
 
 /** Says that a call is of a Claude Code or an Antigravity session, which a pi started from one inherits. */
@@ -76,18 +76,4 @@ function jobName(command: string): string {
 	const words = command.replace(/^cd [^]*? && /, "").trim().split(/\s+/);
 	const first = words.find((word) => !word.includes("=")) ?? "";
 	return `${first.split("/").at(-1)!.toLowerCase().replace(/[^a-z0-9]/g, "") || "call"}-${randomBytes(3).toString("hex")}`;
-}
-
-/**
- * Says which session this process holds, for a message to one that was resumed in another process (`pi_send.py`). The
- * entries of processes that have ended go here, since a pi whose pane is closed gets to run nothing more.
- */
-function register(session: string) {
-	const entries = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-running");
-	mkdirSync(entries, { recursive: true });
-	for (const entry of readdirSync(entries)) if (!existsSync(`/proc/${parseInt(entry)}`)) rmSync(path.join(entries, entry), { force: true });
-	const own = path.join(entries, `${process.pid}.json`);
-	const began = readFileSync("/proc/self/stat", "utf8").split(")").at(-1)!.trim().split(" ")[19];
-	writeFileSync(`${own}.new`, JSON.stringify({ session, began }));
-	renameSync(`${own}.new`, own);
 }

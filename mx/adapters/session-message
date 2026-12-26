@@ -12,11 +12,13 @@ by. Outside a session it prints nothing.
 tell the way in to its own commands alone. A message is no draft of the user's: it never joins what they have typed,
 and waits, --deadline at most, where that is in its way, or while its base harness has the message queued and the
 agent has not been given it. A session that was closed is waited for as long: resumed in a tmux pane, it takes the
-message there. One that ran unattended ends with its turn, and is not waited for.
+message there. One that ran unattended ends with its turn, and is not waited for. Where the session has an
+inbox, the message is left there at once, and the session has it as soon as it is open, however long after --deadline
+that is.
 
 Exit codes of `send`:
 
-    0  the session took it; stdout names where
+    0  the session took it, or has it in its inbox; stdout names where
     3  there is no way to the session, or it was closed and --deadline passed before it was back; stderr says why
     5  --deadline passed while something was in the way
     6  handed over, but not taken: it waits in the session's input box, or in its base harness's queue
@@ -42,10 +44,10 @@ def address() -> int:
     return 0
 
 
-def send(text: str, to: str, deadline: float) -> int:
+def send(text: str, to: str, deadline: float, sender: str, subject: str) -> int:
     for stop in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(stop, stopped)
-    code, said = base_harness.deliver(text, to, deadline)
+    code, said = base_harness.deliver(text, to, deadline, sender, subject)
     print(said, file=sys.stderr if code else sys.stdout)
     return code
 
@@ -78,9 +80,13 @@ def command():
         """The address, as `address` printed it."""
         deadline: float = 3600.0
         """Seconds to wait while something is in the message's way, the message is queued, or the session is closed."""
+        sender: str = ""
+        """Who the message is from. An inbox keeps it with the message; a session that is typed to is given the text alone."""
+        subject: str = ""
+        """What the message is about, in a few words. Kept as --sender is."""
 
         def run(self) -> int:
-            return send(self.text, self.to, self.deadline)
+            return send(self.text, self.to, self.deadline, self.sender, self.subject)
 
     return tyro.extras.subcommand_cli_from_dict({"address": Address, "send": Send}, description=__doc__)
 

@@ -43,7 +43,8 @@ def address() -> dict:
             "alone": bool(pid) and open_in(pid) == [session]}
 
 
-def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, returns: bool = True) -> tuple[int, str]:
+def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, sender: str = "", subject: str = "",
+            returns: bool = True) -> tuple[int, str]:
     pid, by, terminal = address["pid"], time.monotonic() + deadline, Terminal(tmux)
     if not pid:
         return NO_WAY, f"no agy process was found that runs session {address['session']}"

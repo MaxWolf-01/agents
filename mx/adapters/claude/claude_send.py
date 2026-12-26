@@ -56,7 +56,8 @@ def address() -> dict:
     return {"pid": pid, "started": began(pid), "session": session_id(), "pane": os.environ.get("TMUX_PANE", "")}
 
 
-def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, returns: bool = True) -> tuple[int, str]:
+def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, sender: str = "", subject: str = "",
+            returns: bool = True) -> tuple[int, str]:
     """Type the message into the session's pane, as its user would: the one it is resumed in, where it was closed."""
     terminal, by = Terminal(tmux), time.monotonic() + deadline
     return typed(terminal.quoted(text), lambda: place(terminal, address, returns, by), terminal, deadline)
