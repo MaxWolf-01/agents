@@ -422,5 +422,16 @@ def test_a_clone_under_show_keeps_no_record_from_history(agent: Path, worked_exa
     assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in sorted([*RECORDS, "show/demo/index.html"])]
 
 
+@pytest.mark.starts_process
+def test_an_artefact_whose_name_is_no_utf_8_is_committed_with_the_rest(agent: Path, worked_example: Path) -> None:
+    (worked_example / "show").mkdir()
+    (worked_example / "show" / os.fsdecode(b"caf\xe9.html")).write_text("latin 1\n")
+    for _ in range(2):  # the second time git names the file back
+        said = end_hook.commit_records(worked_example)
+        assert said.startswith(("committed ", "nothing changed")), said
+    assert "show/caf\\351.html" in git(agent, "show", "--name-only", "--format=", "HEAD")
+    assert in_status(agent) == []
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

@@ -161,7 +161,7 @@ def artefacts(directory: Path, agent: Path) -> list[str]:
     # -z on both ends: without it git quotes a path holding a non-ASCII character
     asked = subprocess.run(["git", "-C", str(agent), "check-ignore", "--no-index", "--stdin", "-z"],
                            input="".join(f"{ARTEFACTS}/{directory.name}/{path}\0" for path in files),
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, errors="surrogateescape")
     if asked.returncode not in (0, 1):  # 1 is "none of them ignored"
         raise RuntimeError(f"git check-ignore failed: {asked.stderr.strip()}")
     ignored = set(asked.stdout.split("\0"))
@@ -169,7 +169,8 @@ def artefacts(directory: Path, agent: Path) -> list[str]:
 
 
 def git(where: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True)
+    """Its output as text, a file name that is no UTF-8 as Python has one, so it names the file again."""
+    return subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, errors="surrogateescape")
 
 
 if __name__ == "__main__":
