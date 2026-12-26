@@ -145,6 +145,26 @@ def test_a_page_that_names_no_encoding_goes_out_naming_the_one_it_is_in(w: InPro
     assert w.hub.html_type(body if isinstance(body, bytes) else body.encode()) == kind
 
 
+# --- what only the process itself shows
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_session_starts_in_a_directory_whose_name_tmux_would_expand(tmp_path: Path) -> None:
+    with fakes.process_kept():
+        w = fakes.World(tmux=True, scratch=tmp_path)
+        tmux = lambda *args: subprocess.run(["tmux", "-S", str(w.tmux_socket), *args], env=w.env, capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run(["tmux", "-S", str(w.tmux_socket), "-f", "/dev/null", "new-session", "-d", "-s", "base"], env=w.env, check=True)
+        try:
+            tmux("set-option", "-g", "default-shell", "/bin/sh")
+            (project := w.home / "C#Sharp #(date)").mkdir()
+            w.hub.START_WAIT = 0
+            with w.hub.starting:
+                _, said = w.hub.launch(ORCHESTRATOR, project, w.hub.front_end.running(""), "sleep 60", "")
+            assert tmux("display-message", "-p", "-t", said["pane"], "#{pane_current_path} #{window_name}") == f"{project} {project.name}"
+        finally:
+            tmux("kill-server")
+
+
 @pytest.mark.full_path
 @pytest.mark.starts_process
 @pytest.mark.parametrize(("query", "header"), [("?filter[name]=x", "X-A: b"), ("", "X-Titel: f\xfcr")])

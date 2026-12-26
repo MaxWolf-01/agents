@@ -3464,6 +3464,12 @@ def tmux(command: str, *args: str, given: str | None = None, env: dict[str, str]
                           capture_output=True, text=True, check=False, timeout=10)
 
 
+def unformatted(text: str) -> str:
+    """Text for an argument tmux expands as a format, to come out as it is: `#S` in it would be the session's name, and
+    `#(...)` a command to run."""
+    return text.replace("#", "##")
+
+
 def tmux_env(env: dict[str, str] | None = None) -> dict[str, str]:
     """`env`, else the hub's own, without the $TMUX that would name another server."""
     return {k: v for k, v in (os.environ if env is None else env).items() if k not in ("TMUX", "TMUX_PANE")}
@@ -4395,7 +4401,7 @@ def launch(session: str, cwd: Path, adapter, command: str, prompt: str, ask: str
         loaded = f"hub-loaded-{session}"
         command = f"type _direnv_hook >/dev/null 2>&1 && _direnv_hook; {shlex.join(tmux_server_command())} wait-for -S {loaded}; {command}"
         shell = tmux("show-options", "-gv", "default-shell").stdout.strip() or "/bin/sh"
-        made = ["-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-c", str(cwd), "-n", cwd.name or "/"]
+        made = ["-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-c", unformatted(str(cwd)), "-n", unformatted(cwd.name or "/")]
         run_in = ["--", shell, "-ic", f"{command}; exec {shlex.quote(shell)} -i"]
         # A window opened by a client attached to no session takes that client's environment, which would be the
         # hub's own: run from the server's, it gets what a window opened in tmux gets.
