@@ -16,11 +16,8 @@ JOB_STATE_DIR=$(mktemp -d)
 scratch=$(mktemp -d)
 # A tmux server of its own: on the user's, every job.test on the host shares the names job-jt-*, and a run that finds
 # its session taken by another leaves a job with no runner, which a wait then waits on for good.
-# Its panes run the login shell, as the user's server's do, not the dev shell's bash: the pane checks read the
-# output on lines of its own, where bash puts the first one after the prompt of a line typed before it showed.
 unset TMUX TMUX_PANE JOB_TMUX_SOCKET
-export TMUX_TMPDIR="$scratch/tmux" SHELL
-SHELL=$(getent passwd "$(id -un)" | cut -d: -f7)
+export TMUX_TMPDIR="$scratch/tmux"
 mkdir -p "$TMUX_TMPDIR"
 # A session of its own keeps the server up: tmux ends one whose last session closes, and a job started as it ends fails.
 tmux new-session -d -s keeps-server
@@ -242,6 +239,12 @@ check "a command that takes Ctrl-C's default dies of it" \
     "130" "$(sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$JOB_STATE_DIR/jt-ctrlc-plain/status")"
 check "and leaves nothing running" "" "$(pgrep -fx "sleep 6131.$$")"
 
+"$job" run jt-ctrlz -- bash -c 'until [ -e "$0" ]; do sleep 0.1; done' "$scratch/stopped" >/dev/null
+tmux send-keys -t "=job-jt-ctrlz:" C-z
+touch "$scratch/stopped"
+"$job" wait jt-ctrlz --deadline 10 >/dev/null
+check "Ctrl-Z in the pane leaves the job running to its end" 0 $?
+
 # --- the output is in the pane as well as the log
 
 pane() { tmux capture-pane -p -J -S - -t "=job-$1:"; }  # its history too: what scrolled out of a small pane is still in it
@@ -375,6 +378,11 @@ check "a command whose child reads from the terminal is caught as well" tty=1 "$
 "$job" stop jt-asks-deep >/dev/null
 check "and job stop ends the job that asked, and what it started" "done|" \
     "$("$job" probe | awk '$1 == "jt-asks-deep" { print $2 }')|$(pgrep -f 'sleep 6138'; pgrep -fx 'bash -c read -r a < /dev/tty')"
+
+"$job" call jt-asks-rm --within 20 -- bash -c "set -m; sleep 6149.$$ & read -r a < /dev/tty" >/dev/null
+removed=$(pgrep -fx "sleep 6149.$$")
+"$job" rm jt-asks-rm >/dev/null
+check "and rm ends all of one, a command in a process group of its own too" ended "$(ended $removed)"
 
 kh=$scratch/known_hosts
 # An ssh server answers on localhost where ssh, told to add any key, adds the one it is shown.
