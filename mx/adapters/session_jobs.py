@@ -4,10 +4,7 @@ A job names the session that started it by the id it had then, which a clear rep
 So a job is had by the session its starter's process holds now, where a message of its end goes too, and by the session of that id where the process has ended.
 """
 
-import re
-import shlex
 from collections.abc import Collection
-from itertools import dropwhile, groupby, pairwise
 from typing import NamedTuple
 
 
@@ -41,39 +38,3 @@ def starter(job: dict, by_pid: dict[int, Held]) -> Held | None:
     agent = job["agent"] or {}
     held = by_pid.get(agent.get("pid"))
     return held if held and held.began in (None, agent.get("started")) else None
-
-
-OPERATORS = "();<>|&\n"
-WAITS = {("job", "wait"), ("dispatch", "wait")}
-"""The commands that end by themselves, whatever a `--watch` of theirs waits for."""
-SHELL = re.compile(r"(?:.*/)?(?:ba|da|z|k)?sh")
-
-
-def watches(job: dict) -> bool:
-    """Whether the job runs until it is stopped, as a command with `--watch` does unless it is a wait (WAITS): by its command, or by
-    the text it was started from, which a base harness wraps into its command."""
-    return any(stays(words) for text in (job["command"], job["as"]) if text for words in simple_commands(text))
-
-
-def stays(words: list[str]) -> bool:
-    names = [word.rpartition("/")[2] for word in words]
-    return any(word.split("=")[0] == "--watch" for word in words) and not WAITS & set(zip(names, names[1:]))
-
-
-def simple_commands(text: str) -> list[list[str]]:
-    """The words of each command in a shell's text, cut at its unquoted operators and line ends, and of each in a text it hands
-    another shell with `-c`; a text whose quotes do not close is cut at every space alone."""
-    cut = shlex.shlex(text, posix=True, punctuation_chars=OPERATORS)
-    cut.whitespace, cut.whitespace_split, cut.commenters = " \t\r", True, ""
-    try:
-        words = list(cut)
-    except ValueError:
-        return [text.split()]
-    commands = [list(of) for operator, of in groupby(words, lambda word: bool(word) and set(word) <= set(OPERATORS)) if not operator]
-    return commands + [inner for command in commands for given in handed_on(command) for inner in simple_commands(given)]
-
-
-def handed_on(words: list[str]) -> list[str]:
-    """The text a command hands a shell with `-c`, if it does."""
-    shell = dropwhile(lambda word: not SHELL.fullmatch(word), words)
-    return [text for option, text in pairwise(shell) if re.fullmatch("-[a-z]*c", option)][:1]

@@ -466,7 +466,7 @@ def change(hub: Hub, placed: Placed, registry: list[Path], what: str, rng: rando
     elif what == "title":
         titled(placed.home, session, rng)
     elif what == "job":
-        fakes.job(placed.home, f"job-{rng.randrange(4)}", session, tty=rng.random() < 0.3, command=rng.choice(["make test", "diffview --watch"]),
+        fakes.job(placed.home, f"job-{rng.randrange(4)}", session, tty=rng.random() < 0.3, until_stopped=rng.random() < 0.3,
                   ended=rng.random() < 0.3, call=rng.random() < 0.3, returned=rng.random() < 0.5)
     elif what == "cwd":
         transcribed(placed.home, session, {"type": "user", "cwd": str(rng.choice([worktree, placed.root])), "message": {"content": "go on"}})

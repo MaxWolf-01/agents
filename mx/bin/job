@@ -7,7 +7,7 @@
 # where the bugs live. `pgrep -f <pattern>` matches the waiting shell's own
 # command line and loops forever. `job wait` is that predicate, written once.
 #
-# Usage: job run  <name> [--cwd DIR] [--awake] [--tty] [--as TEXT] -- <command> [args...]
+# Usage: job run  <name> [--cwd DIR] [--awake] [--tty] [--until-stopped] [--as TEXT] -- <command> [args...]
 #        job call <name> [--within SECS | --no-window] [--as TEXT] -- <command> [args...]
 #        job wait <name> [wait-flags]
 #        job wait --status FILE --log FILE [--pid PID] [wait-flags]
@@ -51,6 +51,9 @@
 #          max, naming it and its command, with a button that switches his
 #          tmux client to its session (`notify`, where it is on PATH and a
 #          notification service answers).
+#          --until-stopped says the command never ends by itself, as a server
+#          or a watcher does not: `running` lists it as such, and no reminder
+#          (Messages, below) says that it still runs.
 #          --as TEXT stands for the command in the job's messages (below) and in
 #          `job log`, on one line, uncut and with nothing in it redacted.
 #   call   starts <command> as `run` does and waits up to --within SECS
@@ -92,8 +95,8 @@
 #          spawned for it ($MX_ORIGIN_SESSION). --json prints an array, the
 #          empty one where none runs:
 #            [{"job": str, "pid": int, "started": ISO 8601 str, "tty": bool,
-#              "session": str|null, "origin": str|null, "agent": object|null,
-#              "as": str|null, "command": str}]
+#              "until_stopped": bool, "session": str|null, "origin": str|null,
+#              "agent": object|null, "as": str|null, "command": str}]
 #          each key but "job" and "command" as meta (below) has it, null for
 #          empty. "command", and a call's "as", have their secret-shaped tokens
 #          redacted
@@ -138,7 +141,7 @@
 # Messages. A job started by an agent tells that agent how it goes, through
 # mx's `session-message`, found on the caller's PATH: once when it ends, and
 # while it runs, once at each of $JOB_REMIND_AT, seconds after its start
-# (default 1 h, 4 h, 12 h and 24 h). A message names the job, its command
+# (default 1 h, 4 h, 12 h and 24 h), but for a `run --until-stopped`. A message names the job, its command
 # shortened (or `run`'s --as text) and its exit or its age, and never holds
 # anything of its log. One that does not reach the agent, the end's within $JOB_MESSAGE_WAIT seconds
 # (default a day) and a reminder's before the next one is due, is kept in the
@@ -170,7 +173,8 @@
 #            born (the boot and the clock tick the runner started at, which
 #            tell it from a later process with its pid), started, cwd,
 #            awake, tty (1 for --tty or a command that asked for the
-#            terminal, else 0), session (the id of the agent's session that
+#            terminal, else 0), until_stopped (1 for --until-stopped, else 0),
+#            session (the id of the agent's session that
 #            started it) and agent (the address a message reaches that
 #            session by, as `session-message` prints it), both empty when no
 #            agent did, unknown (why that could not be told, else empty),
@@ -278,12 +282,13 @@ born_of() { # <pid>
 cmd_run() {
     [ $# -ge 1 ] || die "run needs a name"
     paths "$1"; shift
-    cwd=$PWD awake=0 tty=0 call=0 as=
+    cwd=$PWD awake=0 tty=0 until_stopped=0 call=0 as=
     while [ $# -gt 0 ]; do
         case $1 in
             --cwd)       cwd=${2:-} ; shift 2 || die "--cwd needs a directory" ;;
             --awake)     awake=1; shift ;;
             --tty)       tty=1; shift ;;
+            --until-stopped) until_stopped=1; shift ;;
             --as)        as=${2:-}; shift 2 || die "--as needs a text" ;;
             --)          shift; break ;;
             *)           die "run: unexpected argument '$1' (the command goes after --)" ;;
@@ -314,7 +319,7 @@ cmd_run() {
 cmd_call() {
     [ $# -ge 1 ] || die "call needs a name"
     paths "$1"; shift
-    cwd=$PWD awake=0 tty=0 call=1 as= within=30 window=1
+    cwd=$PWD awake=0 tty=0 until_stopped=0 call=1 as= within=30 window=1
     while [ $# -gt 0 ]; do
         case $1 in
             --within)    within=${2:-}; shift 2 || die "--within needs seconds" ;;
@@ -409,7 +414,7 @@ start() {
     exec {said}<>"$dir/agent"
     ( told=$(started_by); printf '%s\n\n\n' "$told" >&"$said" ) >/dev/null 2>&1 &
     asked=$!
-    line=$(printf 'JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_CALL=%q %q __exec %q' "$state_root" "$awake" "$tty" "$call" "$self" "$name")
+    line=$(printf 'JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_CALL=%q %q __exec %q' "$state_root" "$awake" "$tty" "$until_stopped" "$call" "$self" "$name")
     own_tmux send-keys -t "$pane_id" -l "$line"
     own_tmux send-keys -t "$pane_id" Enter
 
@@ -496,7 +501,7 @@ as_caller() { PERL_BADLANG=0 perl -e "$in_env" <(printf '%s\0' "${caller_env[@]}
 # state, and must mean something really did go wrong.
 cmd_exec() {
     paths "$1"; shift
-    awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} call=${JOB_CALL:-0}
+    awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} until_stopped=${JOB_UNTIL_STOPPED:-0} call=${JOB_CALL:-0}
     # Before anything can take the name: from then on the file is another run's.
     own_session
     load_caller_env
@@ -512,8 +517,8 @@ cmd_exec() {
         unknown="session-message address gave no answer in 5 s"
     rm -f "$dir/agent"
     message_wait=$(caller_var JOB_MESSAGE_WAIT) remind_at=$(caller_var JOB_REMIND_AT)
-    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nsession=%s\nagent=%s\nunknown=%s\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
-        "$$" "$(born_of $$)" "$(iso)" "$PWD" "$awake" "$tty" "$agent_session" "$agent" "$unknown" \
+    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nuntil_stopped=%s\nsession=%s\nagent=%s\nunknown=%s\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
+        "$$" "$(born_of $$)" "$(iso)" "$PWD" "$awake" "$tty" "$until_stopped" "$agent_session" "$agent" "$unknown" \
         "$(caller_var MX_ORIGIN_SESSION)" "$call" "$label" "$*" > "$meta"
     started=$(now)
     notifies=0
@@ -523,7 +528,7 @@ cmd_exec() {
     # a child of a shell gets back the default action of every signal it traps.
     trap : INT TERM
     reminder=
-    if [ -n "$agent" ]; then
+    if [ -n "$agent" ] && [ "$until_stopped" = 0 ]; then
         remind >/dev/null 2>&1 &
         reminder=$!
     fi
@@ -1001,7 +1006,7 @@ cmd_running() {
             my %given = map { $_ => length($m{$_} // "") ? $m{$_} : undef } qw(session origin as);
             $given{as} = redact($given{as}) if $m{call} && defined $given{as};
             push @jobs, {%given, job => $name, pid => 0 + $m{pid}, started => $m{started}, command => redact($command),
-                         tty => $m{tty} ? JSON::PP::true : JSON::PP::false, agent => ref $agent eq "HASH" ? $agent : undef};
+                         (map { $_ => $m{$_} ? JSON::PP::true : JSON::PP::false } qw(tty until_stopped)), agent => ref $agent eq "HASH" ? $agent : undef};
         }
         @jobs = sort { epoch($a->{started}) <=> epoch($b->{started}) } @jobs;
         if ($json) { print JSON::PP->new->canonical->latin1->encode(\@jobs), "\n"; exit }

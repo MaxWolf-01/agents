@@ -781,6 +781,18 @@ check "a job still running at each mark reminds the agent, then tells it the end
 Job jt-reminded is still running, 4 s after it started: `…`. `job log jt-reminded` shows its output.
 Job jt-reminded ended with exit 0 after … s: `…`. `job log jt-reminded` shows its output.' "$(heard | sed 's/: `[^`]*`/: `…`/')"
 check "and the reminders of marks after its end go with it" "" "$(pgrep -f "__exec jt-reminded")"
+# jt-marked-beside, started after it, has had its own reminder by the time jt-until-stopped is stopped.
+JOB_REMIND_AT="1 30" as_agent "$job" run jt-until-stopped --until-stopped -- sleep 600 >/dev/null
+printf '#!/bin/sh\nfor _ in $(seq 200); do [ -s "$1" ] && exit; sleep 0.1; done\n' > "$scratch/until-told"
+chmod +x "$scratch/until-told"
+JOB_REMIND_AT="2 30" as_agent "$job" run jt-marked-beside -- "$scratch/until-told" "$received" >/dev/null
+told jt-marked-beside
+"$job" stop jt-until-stopped >/dev/null
+told jt-until-stopped
+check "a job started as one that runs until it is stopped reminds of nothing, and tells its end" \
+    'Job jt-marked-beside is still running, 2 s after it started
+Job jt-marked-beside ended with exit 0 after … s
+Job jt-until-stopped ended with exit 143 after … s' "$(heard | sed 's/: `.*//')"
 
 # Typed text reaches the agent as its user's own words, so a draft in the box,
 # or a dialog open in the terminal, holds the message back until it clears.
@@ -953,7 +965,7 @@ session_job() {
 session_job s-mine "" run jt-r-run -- bash -c 'sleep 6201' sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe >/dev/null
 session_job s-mine "" call jt-r-call --within 1 --as $'nap sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe\nwake \\\n up' -- sleep 6202 >/dev/null
 session_job s-sub s-mine run jt-r-spawned --as "$as_text" -- sleep 6203 >/dev/null
-session_job s-other "" run jt-r-other -- sleep 6204 >/dev/null
+session_job s-other "" run jt-r-other --until-stopped -- sleep 6204 >/dev/null
 session_job s-mine "" run jt-r-ended -- true >/dev/null
 session_job s-mine "" call jt-r-window --no-window -- sleep 6205 >/dev/null 2>&1 &
 window=$!
@@ -966,6 +978,8 @@ check "a session's running jobs: a run, a call that returned without its job, an
     "$(listed --session s-mine)"
 check "and without a session, every session's" "jt-r-call jt-r-other jt-r-run jt-r-spawned" \
     "$("$job" running --json | jq -r 'map(.job) | sort | join(" ")')"
+check "the one started as running until it is stopped is listed so" "jt-r-other" \
+    "$("$job" running --json | jq -r '.[] | select(.until_stopped).job')"
 check "and for a person one line each, the oldest first, named as --as says" \
     "jt-r-run  since $(sed -n 's/^started=//p' "$JOB_STATE_DIR/jt-r-run/meta")  bash -c sleep 6201 [redacted]|jt-r-spawned|$as_text" \
     "$("$job" running --session s-mine | sed -n '1p;3{s/  since [^ ]*  /|/;p}' | paste -sd'|')"

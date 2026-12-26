@@ -35,7 +35,7 @@ def asked(w: fakes.World) -> dict:
         return w.hub.is_diffview(found), status
 
     own = os.getpid(), fakes.SELF_STARTED
-    w.job("a-wait", one, agent=own, command="job wait b\n --deadline 5", started="2026-11-01T09:00:00+00:00")
+    w.job("a-wait", one, agent=own, until_stopped=True, command="job wait b\n --deadline 5", started="2026-11-01T09:00:00+00:00")
     w.job("b-call", one, tty=False, call=True, returned=True, as_="make test", origin=other, started="2026-11-01T09:01:00+00:00")
     w.job("c-call-in-its-window", one, call=True)
     w.job("d-ended", one, ended=True)

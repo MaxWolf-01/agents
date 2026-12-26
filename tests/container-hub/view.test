@@ -2170,7 +2170,7 @@ def a_session_waiting_on_its_jobs(w: World) -> None:
     v = w.view
     w.enter()
     ago = lambda seconds: datetime.fromtimestamp(time.time() - seconds).astimezone().isoformat(timespec="seconds")
-    fakes.job(w.home, "review-watch", ORCHESTRATOR, tty=False, command="diffview main.. --watch --open", started=ago(1800))
+    fakes.job(w.home, "review-watch", ORCHESTRATOR, tty=False, command="diffview main.. --watch --open", until_stopped=True, started=ago(1800))
     fakes.job(w.home, "backend-wait", ORCHESTRATOR, tty=False, command="dispatch wait backend", started=ago(720))
     fakes.job(w.home, "make-3f9a1c", ORCHESTRATOR, tty=False, command="bash -c 'eval make test-full-path'",
               as_="make test-full-path", call=True, returned=True, started=ago(95))

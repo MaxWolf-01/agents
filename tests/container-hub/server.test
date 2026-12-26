@@ -472,8 +472,8 @@ def going_to_a_pane_and_closing_it() -> None:
             tmux("new-window", "-d", "-t", "working:", "sleep 600")
             pane, pid = tmux("display-message", "-p", "-t", "working:{end}", "#{pane_id} #{pane_pid}").split()
             registered(SHELVED, "busy", pid=int(pid), started=start_of(pid), tmux=f"working:@9.{pane}")
-            w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch")
-            w.job("doubled-watch", DOUBLED, tty=False, command="diffview c..d --watch")  # another session's, never named
+            w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch", until_stopped=True)
+            w.job("doubled-watch", DOUBLED, tty=False, command="diffview c..d --watch", until_stopped=True)  # another session's, never named
             return pane
 
         busy = at_work()
@@ -489,7 +489,7 @@ def going_to_a_pane_and_closing_it() -> None:
         hub.mark("recall", {"unit": SHELVED})
         hub.running_jobs(wait=True)
         busy = at_work()
-        w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch --open")  # which `job running` is asked about again
+        w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch --open", until_stopped=True)  # which `job running` is asked about again
         here, asked = hub.HERE, fakes.Job(SCRATCH / "failing/job")
         hub.HERE = asked.calls.parent
         asked.refuses("job: broken")

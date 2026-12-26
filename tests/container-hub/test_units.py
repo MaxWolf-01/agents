@@ -378,8 +378,8 @@ def waiting(w: InProcess) -> InProcess:
     """NOVICE's session, idle, with three jobs of its own that run, and one of an agent spawned for it."""
     w.opened(page(w.home / "notes/scratch.html"), NOVICE)
     w.registered(NOVICE)
-    w.job("backend-wait", NOVICE, tty=False, command="dispatch wait backend", agent=(os.getpid(), SELF_STARTED), started="2026-10-12T15:25:00+02:00")
-    w.job("review-watch", NOVICE, tty=False, command="diffview a..b --watch --open", started="2026-10-12T13:27:00+00:00")
+    w.job("backend-wait", NOVICE, tty=False, command="gh pr checks --watch", agent=(os.getpid(), SELF_STARTED), started="2026-10-12T15:25:00+02:00")
+    w.job("review-watch", NOVICE, tty=False, command="diffview a..b --watch --open", until_stopped=True, started="2026-10-12T13:27:00+00:00")
     w.job("make-1a2b3c", NOVICE, tty=False, command="bash -c 'eval make test'", as_="make test", call=True, returned=True,
           started="2026-10-12T13:26:00+00:00")
     w.job("docs-survey", "5ba5ba5b-0000-4000-8000-00000000000a", tty=False, origin=NOVICE, command="make docs", as_="subagent docs",
@@ -387,7 +387,7 @@ def waiting(w: InProcess) -> InProcess:
     return w
 
 
-RUNNING = [("backend-wait", "dispatch wait backend", False), ("make-1a2b3c", "make test", False),
+RUNNING = [("backend-wait", "gh pr checks --watch", False), ("make-1a2b3c", "make test", False),
            ("review-watch", "diffview a..b --watch --open", True), ("docs-survey", "subagent docs", False)]
 """The oldest first, each as --as names it."""
 
