@@ -495,6 +495,15 @@ def test_a_record_whose_content_is_wrong_anywhere_is_begun_anew_as_a_damaged_one
     assert {way[0] for way in every_place} == whole.keys()
 
 
+def test_what_no_record_holds_is_never_written(here: Machine) -> None:
+    claude = here.start(Claude)
+    claude.turn()
+    record = one(claude.context)
+    with pytest.raises(ValueError, match="no record has this content"):
+        base_harness.save(record | {"held": {"pid": claude.pid}})
+    assert one(claude.context) == record
+
+
 def fails(here: Machine, how: str) -> Callable[[], None]:
     """Has every write of a record fail, and returns what mends it."""
     records = base_harness.records()
