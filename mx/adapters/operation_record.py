@@ -367,12 +367,13 @@ def said_of(adapter, event) -> dict:
     return {field: said for field, said in adapter.runs_on(event).items() if said}
 
 
-def resumed(adapter, event, pid: int, now: float) -> None:
-    """A process opened the session again: it goes on with it, where no other has it open."""
+def resumed(adapter, event, pid: int, now: float) -> dict | None:
+    """The record of the session a process opened again. It goes on with it, where no other has it open."""
     with locked():
         record = by_context(event.session)
         if record and not holds_another(record, pid, event.session) and not moved_away(record, event.session):
             save(taken(record, adapter, event.session, pid, now))
+        return record
 
 
 def went_over(adapter, event, pid: int, now: float) -> dict | None:

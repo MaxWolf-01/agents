@@ -81,7 +81,7 @@ class Event:
         failed = self.hook.get("error") or ""
         return (Call(call["id"], *from_agy_tool(call["name"], call["args"]), failed or self.hook.get("result"), bool(failed)),)
 
-    def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
+    def answer(self, context: str = "", shown: str = "", refuse: str = "", called: str = "") -> None:
         """Nothing on PreToolUse, where any answer decides the call's permission, so a refused call is never said."""
         if self.name == "PostToolUse" and context:
             print(json.dumps({"overwriteResult": f"{self.hook.get('result') or ''}\n\n{context}"}))

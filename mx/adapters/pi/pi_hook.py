@@ -29,8 +29,8 @@ class Event:
     subagent, from_session, reply, again = "", False, "", False
     calls: tuple[Call, ...] = ()
 
-    def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
-        if said := {key: text for key, text in (("context", context), ("shown", shown), ("refuse", refuse)) if text}:
+    def answer(self, context: str = "", shown: str = "", refuse: str = "", called: str = "") -> None:
+        if said := {key: text for key, text in (("context", context), ("shown", shown), ("refuse", refuse), ("called", called)) if text}:
             print(json.dumps(said))
 
 

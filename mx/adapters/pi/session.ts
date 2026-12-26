@@ -15,7 +15,7 @@ const RUNNING = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".l
 /** Milliseconds a prompt waits for the hook, which gives up sooner by itself. */
 const DEADLINE = 10_000;
 
-type Answer = { context?: string; shown?: string; refuse?: string };
+type Answer = { context?: string; shown?: string; refuse?: string; called?: string };
 
 export default function (pi: ExtensionAPI) {
 	Object.assign(process.env, { MX_PI_PID: String(process.pid), MX_PI_PANE: `${process.env.TMUX ?? ""} ${process.env.TMUX_PANE ?? ""}`, PATH: `${path.join(MX, "bin")}:${process.env.PATH}` });
@@ -23,9 +23,6 @@ export default function (pi: ExtensionAPI) {
 	let came: { reason?: string; previous?: string } = {};
 	let tell = "";
 	let failed = false;
-	/** What mx does as a session opens. pi empties its input box once every `session_start` of a `/clone` has returned, and
-	 * with it what was typed meanwhile, so none waits for this; the first prompt does. */
-	let opening: Promise<void> = Promise.resolve();
 
 	const said = (ctx: ExtensionContext, event: string, more: object = {}) => {
 		const usage = ctx.getContextUsage();
@@ -39,34 +36,28 @@ export default function (pi: ExtensionAPI) {
 	/** What the hook answers; nothing where it fails, which keeps no session from going on. */
 	const hook = async (ctx: ExtensionContext, event: string, more?: object): Promise<Answer> => {
 		try {
-			const printed = await run(ctx, "hooks/record_hook.py", [], said(ctx, event, more));
-			return printed.trim() ? JSON.parse(printed) : {};
+			const printed = await run(ctx, said(ctx, event, more));
+			const answer: Answer = printed.trim() ? JSON.parse(printed) : {};
+			if (answer.called && ctx.hasUI) ctx.ui.setStatus("mx", answer.called);
+			return answer;
 		} catch (error) {
 			if (!failed) show(ctx, `mx keeps no record of this session for now, and it goes on without: ${error}`);
 			failed = true;
 			return {};
 		}
 	};
-	const called = async (ctx: ExtensionContext) => {
-		if (ctx.hasUI) ctx.ui.setStatus("mx", await run(ctx, "bin/sessions", ["id", "--short"]).then((id) => id.trim(), () => undefined));
-	};
 
-	pi.on("session_start", (event, ctx) => {
+	pi.on("session_start", async (event, ctx) => {
 		process.env.MX_PI_MODE = ctx.mode;
 		const parent = event.reason === "startup" ? ctx.sessionManager.getHeader()?.parentSession : undefined; // as `--fork` leaves it
 		const previous = event.previousSessionFile ?? parent;
 		came = { reason: parent ? "fork" : event.reason, previous: previous && idOf(previous) };
 		list(ctx, "idle");
 		const resumed = event.reason === "startup" && ctx.sessionManager.getEntries().some((entry) => entry.type === "message"); // as `--session` leaves it
-		const open = async () => {
-			const { shown } = resumed || event.reason === "resume" ? await hook(ctx, "session_start", { reason: "resume" }) : {};
-			if (shown) show(ctx, shown);
-			if (resumed || event.reason !== "startup") await called(ctx);
-		};
-		opening = open().catch(() => {}); // where another session was opened meanwhile, this one's screen is gone
+		if (ctx.hasUI) ctx.ui.setStatus("mx", undefined);
+		if (resumed || event.reason === "resume") await hook(ctx, "session_start", { reason: "resume" });
 	});
 	pi.on("input", async (event, ctx) => {
-		await opening;
 		const { context, shown, refuse } = await hook(ctx, "input", { prompt: event.text, ...came });
 		if (refuse) {
 			show(ctx, event.images?.length ? `${refuse} Its images have to be pasted again.` : refuse);
@@ -79,10 +70,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		came = {};
 		if (shown) show(ctx, shown);
-		if (context) {
-			tell = context;
-			await called(ctx);
-		}
+		tell = context ?? tell;
 	});
 	pi.on("before_agent_start", () => {
 		const content = tell;
@@ -104,11 +92,11 @@ export default function (pi: ExtensionAPI) {
 	});
 }
 
-/** What an mx command prints, told of the session as one of its calls is. */
-function run(ctx: ExtensionContext, command: string, args: string[], input = ""): Promise<string> {
+/** What mx's hook prints, told of the session as one of its calls is. */
+function run(ctx: ExtensionContext, input: string): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const env = { ...process.env, PI_SESSION_ID: ctx.sessionManager.getSessionId() };
-		const child = execFile(path.join(MX, command), args, { env, cwd: MX, timeout: DEADLINE }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+		const child = execFile(path.join(MX, "hooks/record_hook.py"), { env, cwd: MX, timeout: DEADLINE }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
 		child.stdin?.on("error", () => {}); // it may end without reading all of it
 		child.stdin?.end(input);
 	});

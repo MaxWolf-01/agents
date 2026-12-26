@@ -289,6 +289,7 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
     assert first.says("said first")
     session, context = first.record()["id"], first.context()
     assert any(f"mx knows this session as {base_harness.short(session)}" in said for said in Model.heard), "the agent is told"
+    until(lambda: base_harness.short(session) in " ".join(first.screen().split("\n")[-5:]), lambda: f"its last lines do not name it:\n{first.screen()}")
     assert first.says("run: sessions id")
     assert any(re.search(rf"(tool_result|functionResponse).*{session}", said) for said in Model.heard), "a shell of the session prints its id"
 

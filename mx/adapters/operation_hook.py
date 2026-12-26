@@ -58,9 +58,10 @@ class Event(Protocol):
     again: bool  # on a turn's end: a hook already sent this turn back
     calls: tuple[Call, ...]
 
-    def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
+    def answer(self, context: str = "", shown: str = "", refuse: str = "", called: str = "") -> None:
         """Print the hook's decision: `context` for the agent, which on a turn's end sends the turn back, `shown` for
-        the user alone, or why a call or a prompt is refused. Prints nothing where there is nothing to say."""
+        the user alone, or why a call or a prompt is refused; and `called`, what the session is called by, for a base
+        harness whose own footer has room for it. Prints nothing where there is nothing to say."""
 
 
 def read(hook: dict) -> Event:

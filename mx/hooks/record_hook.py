@@ -49,22 +49,23 @@ def kept(event) -> dict[str, str]:
         return {}
     if event.kind != "session start" and (shown := adapter.open_in(pid)) and event.session not in shown:
         return {}  # a conversation the process left still takes a turn when a command it left running ends
-    now, told, session = time.time(), "", None
+    now, told, called, session = time.time(), "", "", None
     if event.kind == "prompt":
         done = prompted(adapter, event, pid, now)
+        called = short(done.record["id"])
         if done.refused:
-            return {"refuse": done.refused}
+            return {"refuse": done.refused, "called": called}
         told, session = done.told, done.record if done.new else None
     elif event.kind == "turn end":
         turn_ended(adapter, event, pid, now)
     elif event.why == "resume":
-        resumed(adapter, event, pid, now)
+        called = short(record["id"]) if (record := resumed(adapter, event, pid, now)) else ""
     elif event.why in ("clear", "fork"):
         session = went_over(adapter, event, pid, now)
     if event.why == "compact":  # after the prompt, which agy sends as the same event and which may be refused
         session = compacted(adapter, event, pid, now) or session
     known = TOLD.format(short=short(session["id"]), id=session["id"]) if session else ""
-    return {"context": " ".join(filter(None, (told, known))), "shown": told}
+    return {"context": " ".join(filter(None, (told, known))), "shown": told, "called": called}
 
 
 def first_time(session: str) -> bool:

@@ -44,7 +44,7 @@ class Event:
         return tuple(Call(c.get("tool_use_id", ""), c.get("tool_name", ""), c.get("tool_input") or {},
                           str(c.get("error", "")) if failed else c.get("tool_response"), failed) for c in named)
 
-    def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
+    def answer(self, context: str = "", shown: str = "", refuse: str = "", called: str = "") -> None:
         own = {"additionalContext": context} if context else {}
         if refuse and self.kind == "prompt":
             print(json.dumps({"decision": "block", "reason": refuse}))
