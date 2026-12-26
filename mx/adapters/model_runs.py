@@ -52,7 +52,7 @@ class Conclusion:
             return self.printed
         if as_json:
             return compact(self.result) + "\n"
-        return "" if self.status == REFUSED else (self.result.get("result") or "").removesuffix("\n") + "\n"
+        return "" if self.result.get("subtype") == "refused" else (self.result.get("result") or "").removesuffix("\n") + "\n"
 
 
 def concluded(known: dict, status: int, ended: str, stdout: str, stderr: str, log: Iterable[str]) -> Conclusion:
