@@ -2264,7 +2264,9 @@ def admits_hub(source: str, tab: str) -> bool:
         return False
     source_port = found["port"] or DEFAULT_PORTS.get(found["scheme"] or parts.scheme)
     tab_port = str(parts.port or DEFAULT_PORTS[parts.scheme])
-    return found["host"] == parts.hostname and source_port in ("*", tab_port)
+    host = found["host"]
+    named = parts.hostname.endswith(host[1:]) if host.startswith("*.") else parts.hostname == host  # *.a.b: any name under a.b
+    return named and source_port in ("*", tab_port)
 
 
 def open_board(page: Page, key: str, by: str) -> dict:

@@ -100,3 +100,10 @@ def test_the_hubs_own_root_is_no_page_of_a_unit(w: InProcess, monkeypatch: pytes
         with pytest.raises(ValueError):
             w.hub.open_page({"target": root, "session": ORCHESTRATOR, "cwd": str(cwd)}, w.origins, from_page=False)
     assert w.hub.load(ORCHESTRATOR) is None and not w.hub.OPENED
+
+
+def test_a_frame_ancestors_wildcard_admits_the_hub_tab_under_it(w: InProcess) -> None:
+    tab = "https://pc.example.ts.net:8377"
+    admitted = {"https://*.example.ts.net:8377": True, "*.ts.net:*": True, "https://*.example.ts.net": False, "https://*.pc.example.ts.net:8377": False,
+                "https://*.other.net:8377": False}
+    assert {source: w.hub.admits_hub(source, tab) for source in admitted} == admitted
