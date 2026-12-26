@@ -26,7 +26,7 @@ import critic
 import model_call
 import session_log
 from session_page import (
-    BLIND, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_linked, check_links,
+    BLIND, FRONTMATTER, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_linked, check_links,
     check_ticket_questions, check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session,
     read_transcript, said, sent, settle, settled_in, tracker, turn_of, turn_starts,
 )
@@ -266,7 +266,7 @@ def settled_by(notes: Path) -> str:
     if not text.startswith("---\n"):
         return ""
     read_frontmatter(notes, required=set(), allowed={"answered", "superseded"})
-    return text[4:text.index("---\n", 4)]
+    return FRONTMATTER.match(text)[1] or ""
 
 
 def framed(front: str, text: str) -> str:

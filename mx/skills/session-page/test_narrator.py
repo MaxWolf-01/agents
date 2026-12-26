@@ -641,5 +641,16 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     assert n.how == "written", n.why
 
 
+@pytest.mark.parametrize("words", ["keep both ---", "|-\n    this\n    ---\n    or that"])
+def test_an_answer_that_holds_three_dashes_reaches_the_record_whole(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], words: str,
+) -> None:
+    notes.write_text(NOTES.replace("Q7: a", f"Q7: {words}", 1))
+    model(RECORD, RECORD)
+    n = narrate(worked_example, unrecorded)
+    assert n.how == "written", n.why
+    assert session_page.read_turn(n.record).answered["Q7"] == ("keep both ---" if words[0] == "k" else "this\n---\nor that")
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", "-m", "not full_path", *sys.argv[1:]]))
