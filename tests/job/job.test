@@ -277,6 +277,8 @@ check "a --tty job shows its prompt" 3 $?
 check "its meta says it is a --tty job of the session that started it" \
     "tty=1 session=2feeb721-0000-4000-8000-000000000001" \
     "$(grep -E '^(tty|session)=' "$JOB_STATE_DIR/jt-tty/meta" | paste -sd' ')"
+check "its pane says which session asks, above the prompt" "Asked by session 2feeb721-0000-4000-8000-000000000001" \
+    "$(pane jt-tty | grep -B 9 passphrase: | grep '^Asked by')"
 check "a notification says it waits for max" "job jt-tty waits for you" "$(shown | jq -r .summary)"
 check "naming its command" yes "$(shown | jq -r .body | grep -qF 'read -r -s -p' && echo yes)"
 check "with a button that goes to its tmux session" '{"go":"Go to job-jt-tty"}' "$(shown | jq -c .actions)"
