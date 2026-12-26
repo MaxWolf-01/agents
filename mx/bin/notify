@@ -112,7 +112,8 @@ cmd_hold() {
         exit 0
     }
     trap take_down TERM INT HUP
-    printf '%s %s %s\n' "$$" "$id" "$tmux" >"$file.new" && mv "$file.new" "$file"
+    # Written under a name no key has, so it is never the file of another key, nor one that `go` looks at.
+    printf '%s %s %s\n' "$$" "$id" "$tmux" >"$dir/.$key.new" && mv "$dir/.$key.new" "$file"
     # The file is in place, so a withdraw right after raise finds it. A service
     # that answered after raise gave up leaves nobody to read this: the
     # notification goes at once, as raise already said it did not come.

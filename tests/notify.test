@@ -65,6 +65,12 @@ check "raising a key that is up replaces its notification" "second" "$(shown | j
 "$notify" withdraw nt-twice
 await_shown 0 5 || fail "the replaced key's notification goes on withdraw"
 
+"$notify" raise nt-key.new "the key that is another with .new"
+"$notify" raise nt-key "the other"
+"$notify" withdraw nt-key
+"$notify" withdraw nt-key.new
+await_shown 0 5 && passed "a key keeps its notification beside any other key's" || fail "a key keeps its notification beside any other key's" "$(shown)"
+
 # --- the notification goes when what raised it goes
 
 # The caller raises, then holds until the test lets it go.
