@@ -233,7 +233,7 @@ class Stop(Changed):
         with ThreadPoolExecutor(len(BUDGETS) * AT_ONCE) as each:
             list(each.map(end, runs))
         for run in runs:
-            released(run)
+            over(run)
         print(f"paused, and {len(runs)} running items ended; `drain resume` starts them again")
 
 
@@ -1358,6 +1358,17 @@ def released(run: str) -> None:
             fcntl.flock(held, fcntl.LOCK_EX)
     except FileNotFoundError:
         pass
+
+
+def over(run: str) -> None:
+    """Waits until a run's end is written, after which its runner takes its files away, or nothing of the run is left. What
+    its command left in a session of its own may hold the run for as long as it likes."""
+    with suppress(FileNotFoundError), lock_of(run).open() as held:
+        while lock_of(run).exists():
+            try:
+                return fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                select.select([], [], [], 0.05)
 
 
 # --- inotify, which the stdlib does not reach

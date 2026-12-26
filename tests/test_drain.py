@@ -904,14 +904,14 @@ def test_a_stop_ends_what_runs_and_a_resume_starts_it_again(desktop: Desktop) ->
     stand.work = lambda pid: None
     stand.run(lambda: bool(stand.runners))
     desktop.answers["one"] = None  # it never ends by itself
-    released, runs = drain.released, []
-    desktop.own.monkeypatch.setattr(drain, "released", lambda run: (runs.append(run), [work(pid) for pid in list(stand.runners)], released(run)))
+    over, runs = drain.over, []
+    desktop.own.monkeypatch.setattr(drain, "over", lambda run: (runs.append(run), [work(pid) for pid in list(stand.runners)], over(run)))
     assert "1 running items ended" in desktop.own.says("stop", "--why", "a game")
     assert [e["outcome"] for e in desktop.log("end")] == ["stopped"]
     assert desktop.own.says("stop") == "paused, and 0 running items ended; `drain resume` starts them again\n"
     del desktop.answers["one"]
     stand.work = work
-    desktop.own.monkeypatch.setattr(drain, "released", released)
+    desktop.own.monkeypatch.setattr(drain, "over", over)
     desktop.own.says("resume")
     stand.run(lambda: len(desktop.paid) == 1)
 
@@ -938,6 +938,17 @@ def test_a_stop_ends_the_command_of_a_runner_that_was_killed_and_passes_over_wha
     desktop.own.monkeypatch.setattr(os, "pidfd_open", pidfd)
     desktop.own.says("stop")
     assert killed[-1] == (6, signal.SIGKILL) and {pid for pid, _ in killed} == {6}
+
+
+def test_a_stop_waits_for_the_end_of_an_item_and_not_for_what_it_left_running(own) -> None:
+    drain.Log()
+    (drain.DIR / "runs").mkdir()
+    with (drain.DIR / "runs/a").open("w") as left:  # what the command put in a session of its own holds this on
+        fcntl.flock(left, fcntl.LOCK_EX)
+        waited = []
+        own.monkeypatch.setattr(drain.select, "select", lambda *_: (waited.append(1), len(waited) == 2 and drain.forget("a")))
+        drain.over("a")
+        assert waited == [1, 1]
 
 
 def test_an_item_stopped_before_its_command_started_never_starts_it(desktop: Desktop) -> None:
