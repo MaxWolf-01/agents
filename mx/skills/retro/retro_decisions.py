@@ -291,6 +291,13 @@ def went_wrong(stage: Stage, status: int, read: Read) -> str:
     return ""
 
 
+def why_started(stage: Stage, ran: bool, read: Read) -> str:
+    """Why a stage's model run is started, as `model-runs run --because` takes it; `ran`, whether it ran before."""
+    if not ran:
+        return "first"
+    return "cut-off" if missing(stage, read) else "checks"
+
+
 def held(stage: Stage, run: Path, within: Reach) -> list[str]:
     """What a stage and each of its readers may do, as `model-runs run`'s flags. It reads the run
     directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, and runs git
@@ -307,14 +314,14 @@ def held(stage: Stage, run: Path, within: Reach) -> list[str]:
     return [f"--{need}={value}" for need, value in needs]
 
 
-def launch(stage: Stage, run: Path, held: list[str], place: Path) -> list[str]:
+def launch(stage: Stage, run: Path, held: list[str], place: Path, because: str) -> list[str]:
     """The command line of a stage's model run, which starts from none of the host's settings and does what it is
     `held` to, and starts its readers in `place`, waits on them and reads their reports.
     A stage that is a script is that script, whose models have no tools."""
     if stage.script:
         return [str(stage.script), str(run)]
-    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
-            "--model", stage.model, "--effort", stage.effort, "--inherit", "nothing", *held,
+    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--kind", "understand", "--because", because,
+            "--timeout", str(STAGE_TIMEOUT), "--model", stage.model, "--effort", stage.effort, "--inherit", "nothing", *held,
             f"--reads={place / 'readers'}", *(f"--{need}={value}" for need, value in READERS)]
 
 

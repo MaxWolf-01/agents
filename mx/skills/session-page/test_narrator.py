@@ -344,9 +344,11 @@ def test_a_turn_takes_at_most_20_seconds_more_for_its_critic(
     monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
     together = threading.Barrier(2, timeout=30)
     limits: list[tuple[str, int]] = []
+    reasons: list[str] = []
 
-    def answer(system: str, prompt: str, *, site: str, timeout_s: int, **call: object) -> str:
+    def answer(system: str, prompt: str, *, site: str, timeout_s: int, because: str = "first", **call: object) -> str:
         limits.append((site, timeout_s + model_call.GRACE_S))
+        reasons.append(because)
         if len(limits) <= 2:
             together.wait()
             raise RuntimeError(f"ran past {timeout_s}s")
@@ -357,6 +359,20 @@ def test_a_turn_takes_at_most_20_seconds_more_for_its_critic(
     assert sorted(limits[:2]) == [("critic", 20), ("narrator", 20)]
     [(site, limit)] = limits[2:]
     assert site == "narrator" and limit > 20
+    assert reasons == ["first", "first", "cut-off"]
+
+
+def test_a_draft_asked_for_again_says_that_the_one_before_it_failed_its_check(
+    notes: Path, worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reasons: list[str] = []
+
+    def answer(system: str, prompt: str, *, because: str = "first", **call: object) -> str:
+        reasons.append(because)
+        return RECORD if len(reasons) == 2 else RECORD.replace("## Details", "## Summary")
+
+    monkeypatch.setattr(model_call, "answer", answer)
+    assert narrate(worked_example, unrecorded).how == "written" and reasons == ["first", "checks"]
 
 
 def test_the_coin_is_fair() -> None:
@@ -538,7 +554,8 @@ def test_the_command_says_why_no_model_wrote_the_record(
     code, out, err = command()
     assert (code, "overloaded" in err, str(narrator.INSTRUCTIONS) in out) == (1, True, True)
     assert not (worked_example / "turns" / "05.md").exists()
-    assert {json.loads(line)["site"] for line in (where / "runs.jsonl").read_text().splitlines()} == {"narrator"}
+    logged = [json.loads(line) for line in (where / "runs.jsonl").read_text().splitlines()]
+    assert {(line["site"], line["kind"], line["because"]) for line in logged} == {("narrator", "pass-on", "first")}
     assert f"{NOTES.strip()}\n</notes>" in (where / "stdin").read_text()
     argv = (where / "argv").read_text().split("\0")
     assert narrator.INSTRUCTIONS.read_text() in argv and argv[argv.index("--effort") + 1] == "low"
@@ -566,7 +583,9 @@ def test_a_sites_model_is_the_one_line_that_names_it(
                         "XDG_STATE_HOME": str(where / "state")}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(model_call, "MODELS", {"critic": model_named})
-    assert ANSWER("You narrate.", "the page", site="critic", effort="medium", timeout_s=60).strip() == RECORD
+    assert ANSWER("You narrate.", "the page", site="critic", effort="medium", timeout_s=60, because="checks").strip() == RECORD
+    logged = json.loads((where / "runs.jsonl").read_text())
+    assert (logged["kind"], logged["because"]) == ("check", "checks")
     argv = (where / "argv").read_text().split("\0")
     assert argv[argv.index("--model") + 1] == model_named and argv[argv.index("--effort") + 1] == "medium"
     assert "the page" in (where / "stdin").read_text()

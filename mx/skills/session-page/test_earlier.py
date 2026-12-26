@@ -641,6 +641,8 @@ def test_a_model_is_asked_and_answers_with_an_object_and_its_cost(claude, tmp_pa
     assert argv[argv.index("--model") + 1] == "claude-haiku-5-5" and argv[argv.index("--system-prompt") + 1] == "the system"
     assert "--no-session-persistence" in argv, "a look leaves no session behind"
     assert argv[argv.index("--effort") + 1] == "medium" and (tmp_path / "stdin").read_text() == "the prompt"
+    logged = json.loads((tmp_path / "runs.jsonl").read_text())
+    assert (logged["site"], logged["kind"], logged["because"]) == ("earlier-sessions", "understand", "first")
 
 
 @pytest.mark.starts_process

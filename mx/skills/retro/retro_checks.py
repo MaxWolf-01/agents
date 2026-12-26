@@ -123,9 +123,9 @@ echo "$stage" >> "$STUB_LOG/order"
 find . -path ./prompts -prune -o -type f -print | sort > "$STUB_LOG/$stage.seen"
 if [ -n "${STUB_HANG:-}" ]; then trap "sleep 1; exit 143" TERM; sleep 300 & echo "$$ $!" > "$STUB_LOG/$stage.pids.tmp" && mv "$STUB_LOG/$stage.pids.tmp" "$STUB_LOG/$stage.pids"; wait; fi
 if [ "$stage" = "read fresh" ] && [ "${STUB_READER:-}" = looks ]; then
-    spawn looks "look: read" --model opus --effort low && job wait looks --deadline 60 || exit
+    spawn looks "look: read" --kind understand --model opus --effort low && job wait looks --deadline 60 || exit
 elif [ "$stage" = "read fresh" ] && [ -n "${STUB_READER:-}" ]; then
-    spawn left "hang: read" --model opus --effort low || exit
+    spawn left "hang: read" --kind understand --model opus --effort low || exit
     until [ -e "$STUB_LOG/reader.pids" ]; do sleep 0.05; done
     [ "$STUB_READER" = left ] || job wait left
 fi

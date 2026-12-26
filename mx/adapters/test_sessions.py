@@ -72,14 +72,15 @@ def test_a_one_shot_is_a_model_run_with_the_users_own_setup_judged_by_the_classi
 printf '%s\\n' "$@" "$CLAUDE_CONFIG_DIR" > {host}/argv
 printf '{{"type": "result", "subtype": "success", "session_id": "s", "result": "%s"}}\\n' "$(cat)"
 """)
-    answer = json.loads(run("one-shot", "--model", "opus", "--effort", "low", "--account", "work").stdout)
+    answer = json.loads(run("one-shot", "--model", "opus", "--effort", "low", "--account", "work", "--kind", "check").stdout)
     env = {k: v for k, v in (os.environ | answer["env"]).items() if v is not None} | {"MODEL_RUNS_LOG": str(host / "runs.jsonl")}
     ran = subprocess.run(answer["argv"], input="2 + 2?", env=env, cwd=host, capture_output=True, text=True)
     assert (answer["held"], ran.stdout, ran.stderr) == ("classifier", "2 + 2?\n", "")
     assert (host / "argv").read_text().splitlines() == [
         "-p", "--model", "opus", "--effort", "low", "--setting-sources", "user,project,local", "--permission-mode", "auto",
         "--verbose", "--output-format", "stream-json", str(host / ".claude-work")]
-    assert json.loads((host / "runs.jsonl").read_text())["site"] == "one-shot"
+    logged = json.loads((host / "runs.jsonl").read_text())
+    assert (logged["site"], logged["kind"], logged["because"]) == ("one-shot", "check", "first")
 
 
 def test_an_agy_one_shot_is_gated_or_on_an_isolated_host_or_refused(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
@@ -91,10 +92,10 @@ def test_an_agy_one_shot_is_gated_or_on_an_isolated_host_or_refused(host: Path, 
         assert "a gated one-shot takes" in run("one-shot", *gemini, *half).stderr
     gated = ("--writes", str(host), "--command", "git log *", "--command", "date")
     answer = json.loads(run("one-shot", *gemini, *gated).stdout)
-    assert (answer["held"], answer["argv"][1:]) == ("gate", ["run", "--site", "one-shot", *gemini, "--inherit", "nothing", *gated])
+    assert (answer["held"], answer["argv"][1:]) == ("gate", ["run", "--site", "one-shot", "--because", "first", *gemini, "--inherit", "nothing", *gated])
     (host / "HOST.md").write_text("---\nisolated: true\n---\n")
     answer = json.loads(run("one-shot", *gemini).stdout)
-    assert (answer["held"], answer["argv"][1:]) == ("isolated host", ["run", "--site", "one-shot", *gemini, "--inherit", "user", "--permissions", "skip"])
+    assert (answer["held"], answer["argv"][1:]) == ("isolated host", ["run", "--site", "one-shot", "--because", "first", *gemini, "--inherit", "user", "--permissions", "skip"])
 
 
 def test_an_account_the_base_harness_lacks_is_refused_by_name(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:

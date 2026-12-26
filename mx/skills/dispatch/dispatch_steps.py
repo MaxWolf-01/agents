@@ -300,6 +300,11 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
     if args[:1] in ([], ["-h"], ["--help"]):
         yield Become(("bash", str(caller.skill / "dispatch-ctl"), "--help"))
     asked = ctl_args(args, caller.env.get("DISPATCH_ACCOUNT") or "personal")
+    if asked.sub == "resume":
+        # The host refuses a wrong option too, but only once the ticket is claimed and the host staged.
+        options = yield Run(("bash", str(caller.skill / "dispatch-ctl"), "resume-options", *asked.args[1:]), "both")
+        if options.code:
+            raise Died(options.out.strip().removeprefix("dispatch-ctl: "))
     here = yield from locate(caller)
     name = asked.name
     if asked.sub in ("spawn", "resume"):

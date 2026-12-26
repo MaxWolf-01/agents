@@ -162,7 +162,7 @@ def asked(stage: decide.Stage, within: Reach, need: str, reader: bool = False) -
     held = decide.held(stage, RUN, within)
     if reader:
         held = json.loads(decide.environment(held, PLACE, "/bin")["SPAWN_NEEDS"])
-    return [arg.split("=", 1)[1] for arg in (held if reader else decide.launch(stage, RUN, held, PLACE)) if arg.startswith(f"--{need}=")]
+    return [arg.split("=", 1)[1] for arg in (held if reader else decide.launch(stage, RUN, held, PLACE, "first")) if arg.startswith(f"--{need}=")]
 
 
 def refused(command: str, stage: decide.Stage, within: Reach, reader: bool = False) -> bool:
@@ -189,11 +189,11 @@ def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_
             assert refused(f"git -C {d} {command}", stage, within), command
         assert refused(f"git -C {d} log -p -- a", stage, within) == stage.fresh
     assert refused(f"rm -rf {RUN}", stage, within) and refused("git -C /elsewhere log", stage, within)
-    assert not refused("spawn batch-01 'Read it.' --model opus --effort medium", stage, within)
+    assert not refused("spawn batch-01 'Read it.' --kind understand --model opus --effort medium", stage, within)
     assert not refused("job wait batch-01 --deadline 100", stage, within)
     for command in ("job run x -- rm -rf /data", "job wait batch-01 --log /etc/passwd", "job wait --status /etc/passwd"):
         assert refused(command, stage, within), command
-    line = decide.launch(stage, RUN, decide.held(stage, RUN, within), PLACE)
+    line = decide.launch(stage, RUN, decide.held(stage, RUN, within), PLACE, "first")
     assert line[line.index("--inherit") + 1] == "nothing"
 
 
@@ -226,7 +226,7 @@ def test_a_stages_prompt_says_how_its_readers_start_and_on_what(kind: decide.Kin
     template, readers = ((decide.HERE / "stages" / f"{name}.md").read_text() for name in (stage.name, "readers"))
     prompt = decide.stage_prompt(replace(stage, model="opus", effort="low"), template, readers,
                                  decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS]))
-    assert "spawn <reader> '<task>' --model opus --effort " in prompt and f"{RUN}/prompts/{stage.name}.md" in prompt
+    assert "spawn <reader> '<task>' --kind understand --model opus --effort " in prompt and f"{RUN}/prompts/{stage.name}.md" in prompt
     assert "--effort <effort> --short-cache\n" in prompt
     assert "subagent" not in prompt.lower() and "Agent tool" not in prompt and "{{" not in prompt
     assert ("medium effort" if stage.fresh or stage.name == "prompting" else "at low effort") in prompt
@@ -293,7 +293,7 @@ def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
     own, named = (decide.stages_to_run(WORKFLOW, False, {}.get, *given) for given in (("", ""), ("claude-sonnet-5-5", "medium")))
     assert [(s.model, s.effort) for s in own] == [(s.model, s.effort) for s in WORKFLOW.stages]
     assert {(s.model, s.effort) for s in named} == {("claude-sonnet-5-5", "medium")}
-    line = decide.launch(named[1], RUN, [], PLACE)
+    line = decide.launch(named[1], RUN, [], PLACE, "first")
     assert [line[line.index(flag) + 1] for flag in ("--model", "--effort")] == ["claude-sonnet-5-5", "medium"]
 
 
@@ -319,6 +319,13 @@ def test_a_resumed_run_runs_the_stages_that_left_out_a_file(lost: list[str], run
 
 def test_a_resumed_run_runs_synthesis_again_where_its_output_failed_its_check() -> None:
     assert names(decide.stages_to_run(WORKFLOW, True, (WRITTEN | synthesis("live", [FAST])).get, "", "")) == ["synthesize"]
+
+
+def test_a_stage_run_again_says_whether_the_one_before_it_was_cut_off_or_failed_its_check() -> None:
+    synthesis = WORKFLOW.stages[-1]
+    cut_off = {name: text for name, text in WRITTEN.items() if name != "report.md"}
+    assert [decide.why_started(synthesis, ran, read.get) for ran, read in ((False, cut_off), (True, cut_off), (True, WRITTEN | {"take-ups.json": "{"}))] == \
+        ["first", "cut-off", "checks"]
 
 
 def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_whose_output_fails_its_check() -> None:

@@ -116,7 +116,7 @@ from retro_decisions import (  # noqa: E402
     BACKSTOP, CAPS, FIRST_WEEKS, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
     batches, code_of, commit_message, delegation, dirname, earlier_reports, environment, failure, filing, gate, held, kept_repos, launch, pack, period_start,
     picked_up, prompt_values, reach, resumed, stage_prompt, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted,
-    went_wrong)
+    went_wrong, why_started)
 
 SKIPPED = 3  # the exit status of an --after-merges run that was not due, or was held
 UNTOLD = 4  # the exit status of a run that committed and filed take-ups the hypervisor could not be told of
@@ -379,11 +379,13 @@ def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) ->
         (run / "prompts").mkdir(exist_ok=True)
         (run / "prompts" / f"{stage.name}.md").write_text(prompt)
     limits = held(stage, run, within)
-    with (run / f"{stage.name}.log").open("w") as out, readers_place() as place:
+    log = run / f"{stage.name}.log"  # there already where the stage ran before
+    because = why_started(stage, log.exists(), reads(run))
+    with log.open("w") as out, readers_place() as place:
         env = {**os.environ, **environment(limits, place, os.environ["PATH"])}
         # A session of its own, so a signal meant for the run (a closed terminal's HUP, a Ctrl-C) reaches
         # the stage only through `end`, which `model-runs` turns into the model run's end.
-        process = subprocess.Popen(launch(stage, run, limits, place), cwd=run, stdin=subprocess.PIPE, stdout=out,
+        process = subprocess.Popen(launch(stage, run, limits, place, because), cwd=run, stdin=subprocess.PIPE, stdout=out,
                                    stderr=subprocess.STDOUT, text=True, start_new_session=True,
                                    preexec_fn=dies_with(os.getpid()), env=env)
         try:
