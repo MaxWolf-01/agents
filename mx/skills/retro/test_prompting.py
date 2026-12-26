@@ -141,7 +141,7 @@ def section(title: str) -> str:
 @pytest.mark.parametrize(("title", "holds"), [
     ("What set him off", ["Of 3 messages sorted twice, both readers marked 1 so, and one alone 1.", "|  | all | 2026-12-14 | 2026-12-21 |", "| messages read | 44 | 19 | 25 |",
                           "| annoyed or angry | 2 | 0 | 2 |", "| it was slow | 1 | 0 | 1 |", 'it was slow:\n\n- "why is it slow again" (95b46b42, 2026-12-21)']),
-    ("What he had to bring", ["| a face, his alone (his alone to bring) | 1 | 0 | 1 |", "| a log, fetchable (an agent could have fetched it) | 1 | 0 | 1 |", '- "here is the log you wanted" (']),
+    ("What he had to bring", ["| a face, his alone | 1 | 0 | 1 |", "| a log, fetchable | 1 | 0 | 1 |", '- "here is the log you wanted" (']),
     ("What he had to say again", ["| said before, or a rule the agent had | 1 | 0 | 1 |", 'that it is slow:\n\n- "why is it slow again" (']),
     ("What became of his steering", ["the same of it in 100 % of 3 messages", "| steering messages | 3 | 0 | 3 |", "| nothing changed | 1 | 0 | 1 |", '- "the shape should be flat" (']),
     ("Whether an agent could have guessed it", ["| no, something else | 1 | 0 | 1 |", '(95b46b42, 2026-12-21); an agent guessed: "Make it round."']),

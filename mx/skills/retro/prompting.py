@@ -212,8 +212,7 @@ def evidence(drawn: dict) -> str:
 
     def groups(title: str, key: str, mark: str) -> str:
         whole, found = drawn["marked"][key], drawn["groups"].get(key, [])
-        fetch = {True: " (an agent could have fetched it)", False: " (his alone to bring)"} if key == "supplies" else {True: "", False: ""}
-        named = [(g["name"] + fetch[g["fetchable"]], g) for g in found]
+        named = [(g["name"], g) for g in found]  # the reader was told to say in a name whether an agent could have fetched it
         sure = f"Of {agree['of']} messages sorted twice, both readers marked {whole['both']} so, and one alone {whole['one']}." if agree else "No message was sorted twice."
         return (f"## {title}\n\n{sure} One model made the groups, and left out what on reading was no case.\n\n"
                 + table([("messages read", drawn["messages"], weeks), (mark, whole["n"], whole["weeks"]), *((name, g["n"], g["weeks"]) for name, g in named)])
