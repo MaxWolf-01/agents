@@ -123,8 +123,10 @@ def test_a_few_unread_messages_are_said_on_the_page_and_the_rest_are_kept(run: P
     ({"groups": [{"name": "a", "ids": [0, 1], "best": 1}], "no_case": []}, False),
     ({"groups": [{"name": "a", "ids": [0, 1, 2, 3], "best": 1}], "no_case": []}, False),
     ({"groups": [{"name": " ", "ids": [0, 1, 2], "best": 1}], "no_case": []}, False),
+    ({"groups": [{"name": "This is what you heard", "ids": [0, 1, 2], "best": 1}], "no_case": []}, True),
+    *(({"groups": [{"name": name, "ids": [0, 1, 2], "best": 1}], "no_case": []}, False) for name in ("A file on his laptop", "It misread him", "What he saw", "His plans")),
     (None, False)])
-def test_a_grouping_has_each_message_in_one_place(got: object, right: bool) -> None:
+def test_a_grouping_has_each_message_in_one_place_and_names_that_speak_to_him(got: object, right: bool) -> None:
     assert rm.groups_right(got, 3) == right
 
 

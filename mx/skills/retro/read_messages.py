@@ -104,18 +104,22 @@ ASKED = {
 
 def grouping(key: str, held: int) -> Step:
     """The step that sorts `held` messages, asked about as one thing."""
-    return Step("claude-opus-5-6", "medium", ASKED[key] + """ Plain words, a group's name at most 9 words, few groups where there are few messages.
+    return Step("claude-opus-5-6", "medium", ASKED[key] + """ Plain words, a group's name at most 9 words, few groups where there are few messages. max reads the names, so a name calls him "you": "your laptop", "misread you", "what you saw", and never he, him or his.
 A message that on reading is no case of this goes to `no_case`: never make a group of such messages, whatever they share.
 Answer with JSON: {"sorted": [{"groups": [{"name": "...", "ids": [...], "best": <the id of the clearest short example>, "fetchable": false}], "no_case": [...]}]}. Every message is once in one group or in `no_case`.""",
                 "sorted", 1, lambda got: groups_right(got, held), timeout=600)
 
 
+ABOUT_HIM = re.compile(r"\b(he|him|his)\b", re.I)  # the page speaks to him
+
+
 def groups_right(got: object, held: int) -> bool:
-    """Whether no message is in two places and next to none of the `held` in no place, and each group has a name and an example of its own."""
+    """Whether no message is in two places and next to none of the `held` in no place, and each group has a name
+    that does not speak of him to himself, and an example of its own."""
     try:
         placed = [i for g in got["groups"] for i in g["ids"]] + got["no_case"]  # type: ignore[index]
         return (len(placed) == len(set(placed)) and set(placed) <= set(range(held)) and (held - len(placed)) * 100 <= MOST_UNREAD * held
-                and all(g["name"].strip() and g["best"] in g["ids"] for g in got["groups"]))  # type: ignore[index]
+                and all(g["name"].strip() and not ABOUT_HIM.search(g["name"]) and g["best"] in g["ids"] for g in got["groups"]))  # type: ignore[index]
     except (KeyError, TypeError, AttributeError):
         return False
 

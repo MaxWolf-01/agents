@@ -171,7 +171,7 @@ def evidence(drawn: dict) -> str:
             for g in groups) or "none\n")
 
     groups = drawn["groups"]
-    return ((f"# From his {drawn['messages']} messages of {drawn['from']} to {drawn['to']}" if drawn["messages"] else "# He wrote no message in the month") + "\n\n" + listed("What set him off", groups.get("annoyed", [])) + "\n"
+    return ((f"# From his {drawn['messages']} messages of {drawn['from']} to {drawn['to']}" if drawn["messages"] else "# He wrote no message in the month") + "\n\nThe groups' names speak to him, as the page does.\n\n" + listed("What set him off", groups.get("annoyed", [])) + "\n"
             + listed("What he had to bring and an agent could have fetched", (g for g in groups.get("supplies", []) if g["fetchable"])))
 
 
