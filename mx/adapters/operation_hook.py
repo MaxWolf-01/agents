@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from base_harness import claimed, holding, implementing
-from transcripts import SHELLS, WRITES
+from transcripts import SHELLS, WRITES, whole
 
 ADAPTER_DEFINES = (
     "owns", "Event", "present", "is_it", "session_id", "print_mode", "home", "homes", "account_of", "named_account",
@@ -63,7 +63,7 @@ class Event(Protocol):
 
 def read(hook: dict) -> Event:
     """The event of the payload a hook was handed."""
-    return claimed("hook", lambda adapter: adapter.owns(hook)).Event(hook)
+    return claimed("hook", lambda adapter: adapter.owns(hook)).Event(whole(hook))
 
 
 def current():

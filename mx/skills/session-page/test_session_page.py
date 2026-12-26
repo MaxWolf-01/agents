@@ -1335,5 +1335,20 @@ def test_a_message_that_holds_a_line_separator_of_unicodes_is_read(worked_exampl
     assert read_session(worked_example, longer).settled["Q7"].value == "a"
 
 
+def test_a_transcript_that_holds_half_an_emoji_renders(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
+    """A tool's output cut by its length in JavaScript can end between the two halves of one, which the transcript keeps as
+    an escape of the first."""
+    cut = json.loads(json.dumps("the suite passed \U0001f389").replace("\\udf89", ""))
+    call = {"type": "assistant", "timestamp": "2026-09-23T01:36:00.000Z",
+            "message": {"content": [{"type": "tool_use", "id": "cut", "name": "Bash", "input": {"command": "make test"}}]}}
+    result = {"type": "user", "timestamp": "2026-09-23T01:36:01.000Z",
+              "message": {"content": [{"type": "tool_result", "tool_use_id": "cut", "content": cut}]}}
+    longer = appended(transcript, tmp_path / "cut.jsonl", call, result)
+    record_5 = worked_example / "turns" / "05.md"
+    record_5.write_text("---\ndate: 2026-09-23\nwritten: 2026-09-23T01:37:00+00:00\n---\n\n# Round 4\n")
+    write_page(read_session(worked_example, longer), NOW)
+    assert "the suite passed \ufffd" in (worked_example / LOG).read_text()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

@@ -1579,5 +1579,11 @@ def test_a_predecessor_with_no_transcript_is_said_and_links_forward_at_its_next_
     assert links_to(before / PAGE) == [FRESH]
 
 
+def test_a_reply_that_holds_half_an_emoji_is_recorded(worked_example: Path, unrecorded: Path, run: Callable[[dict], None]) -> None:
+    run(payload(worked_example, unrecorded, reply="Cut here: \ud83d"))
+    [chat] = (worked_example / "turns").glob("chat-*.md")
+    assert chat.read_text().endswith("Cut here: \ufffd\n")
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", "-m", "not full_path", *sys.argv[1:]]))
