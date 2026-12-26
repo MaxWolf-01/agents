@@ -27,7 +27,6 @@ Examples:
 """
 
 import json
-import math
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -35,10 +34,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / "model-runs")]
 
+import critic  # noqa: E402
 import model_call  # noqa: E402
 import session_log  # noqa: E402
+import trial  # noqa: E402
 from session_page import ANSWER_LINE, Question, RecordError, Session, Turn, read_session, read_transcript, said, transcript_of  # noqa: E402
 
 # The study's `label` and its card, word for word, so these shares stand beside its 82 of 259 for December:
@@ -67,16 +68,6 @@ class Answer:
     picked: str  # an option's letter, or `other`
 
 
-@dataclass(frozen=True)
-class Side:
-    answered: int
-    none_taken: int
-
-    @property
-    def share(self) -> float | None:
-        return self.none_taken / self.answered if self.answered else None
-
-
 def main() -> None:
     import tyro
 
@@ -93,7 +84,7 @@ def main() -> None:
 def compared() -> dict:
     """The report, as the JSON schema has it."""
     lines = session_log.entries()
-    tosses = {(e["session_id"], e["question"]): e for e in lines if e.get("critic") in ("ran", "failed") or e.get("why") == "coin"}
+    tosses = {(e["session_id"], e["question"]): e for e in lines if side(e)}
     now = {(e["session_id"], e["question"]): e["now"] for e in lines if e.get("critic") == "weighed"}
     left = dict.fromkeys(("withdrawn", "asked_again", "unanswered", "unread"), 0)
     answers: list[tuple[dict, Session, Turn, Question, str]] = []
@@ -117,14 +108,29 @@ def compared() -> dict:
             left["unanswered"] += 1
     with ThreadPoolExecutor(8) as pool:
         picks = list(pool.map(lambda a: picked(*a[1:]), answers))
-    read = [Answer(toss["session_id"], toss["question"], toss["critic"] != "not run", typed, pick)
+    read = [Answer(toss["session_id"], toss["question"], side(toss) == critic.WITH, typed, pick)
             for (toss, _, _, _, typed), pick in zip(answers, picks, strict=True) if pick]
     left["unread"] += len(answers) - len(read)
-    sides = {critic: Side(len(took := [a.picked for a in read if a.critic == critic]), took.count("other")) for critic in (True, False)}
-    difference, interval = apart(sides[True], sides[False])
-    return {"with": asdict(sides[True]) | {"share": sides[True].share}, "without": asdict(sides[False]) | {"share": sides[False].share},
+    had, had_none = none_taken(read)
+    difference, interval = trial.apart(had, had_none)
+    return {"with": counted(had), "without": counted(had_none),
             "difference": difference, "interval": interval,
             "critic_failed": sum(toss["critic"] == "failed" for toss in tosses.values()), **left, "questions": [asdict(a) for a in read]}
+
+
+def side(line: dict) -> str:
+    """The side the coin put a question on; empty for a line on none. The lines of the trial's first days name it by what became of the critic."""
+    ran = line.get("critic") in ("ran", "failed")
+    return trial.side_of(line, critic.TRIAL) or (critic.WITH if ran else critic.WITHOUT if line.get("why") == "coin" else "")
+
+
+def none_taken(read: list[Answer]) -> tuple[list[bool], list[bool]]:
+    """Of each answer whether it took none of the options, to the questions that had a critic and to those that had none."""
+    return [a.picked == "other" for a in read if a.critic], [a.picked == "other" for a in read if not a.critic]
+
+
+def counted(answers: list[bool]) -> dict:
+    return {"answered": len(answers), "none_taken": sum(answers), "share": sum(answers) / len(answers) if answers else None}
 
 
 def session_at(directory: Path) -> Session | None:
@@ -165,23 +171,14 @@ def card(session: Session, turn: Turn, q: Question) -> str:
     return "\n".join([*lines, *([f"Recap: {q.recap[:3000]}"] if q.recap else [])])
 
 
-def apart(a: Side, b: Side) -> tuple[float | None, tuple[float, float] | None]:
-    """How far the first share lies above the second, with the 95% interval of a difference of two proportions."""
-    if a.share is None or b.share is None:
-        return None, None
-    margin = 1.96 * math.sqrt(sum(s.share * (1 - s.share) / s.answered for s in (a, b)))
-    return a.share - b.share, (a.share - b.share - margin, a.share - b.share + margin)
-
-
 def told(report: dict) -> str:
     def row(name: str, side: dict) -> str:
         share = "-" if side["share"] is None else f"{side['share']:.0%}"
         return f"{name:16}{side['answered']:>9}{side['none_taken']:>12}{share:>7}"
 
     lines = [f"{'':16}{'answered':>9}{'none taken':>12}{'share':>7}", row("with a critic", report["with"]), row("without", report["without"])]
-    if report["interval"]:
-        low, high = report["interval"]
-        lines.append(f"\ndifference {report['difference'] * 100:+.0f} points, 95% interval {low * 100:+.0f} to {high * 100:+.0f}")
+    if difference := trial.told(*none_taken([Answer(**answer) for answer in report["questions"]]), points=True):
+        lines.append(f"\ndifference {difference}")
     return "\n".join([*lines, f"\nnot counted: {report['withdrawn']} withdrawn after the critic, {report['asked_again']} asked again, {report['unanswered']} unanswered, "
                               f"{report['unread']} unread · the critic failed on {report['critic_failed']}"])
 

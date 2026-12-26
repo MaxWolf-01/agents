@@ -242,7 +242,7 @@ def test_a_critic_reads_the_question_and_its_artefacts_alone_and_the_session_wei
     held = notes.read_text()
     assert held.startswith(DESIGN) and "  - Merge the banks into one file.\n  - Do not ask: nothing imports it.\n" in held
     [ran] = criticism(attended)
-    assert (ran["critic"], ran["question"], len(ran["said"])) == ("ran", "Q8", 5) and "(b) keep it" in ran["asked"]
+    assert (ran["critic"], ran["question"], len(ran["said"]), ran["tried"]) == ("ran", "Q8", 5, {"critic": "with"}) and "(b) keep it" in ran["asked"]
 
     with pytest.raises(Refused, match="Q8 has nothing after `Weighed:`"):
         narrate(worked_example, unrecorded)
@@ -293,6 +293,7 @@ def test_a_question_that_gets_no_critic_is_narrated_at_once_and_the_log_says_why
     prompts = models(blind if why == "blind" else RECORD, tossed=tossed)
     assert narrate(worked_example, unrecorded).how == "written" and prompts["critic"] == []
     assert [(e["critic"], e["question"], e["why"]) for e in criticism(attended)[-1:]] == [("not run", "Q8", why)]
+    assert criticism(attended)[-1].get("tried") == ({"critic": "without"} if why == "coin" else None), "only what the coin decided is on a side"
 
 
 @pytest.mark.parametrize("failure", [*DOWN.values(), "I have no answers."], ids=[*DOWN, "names none"])
@@ -303,7 +304,7 @@ def test_a_critic_that_fails_leaves_the_turn_to_the_narrator(
     prompts = models(criticises=failure)
     assert narrate(worked_example, unrecorded).how == "written" and notes.read_text() == DESIGN
     [entry] = criticism(attended)
-    assert entry["critic"] == "failed" and entry["why"]
+    assert entry["critic"] == "failed" and entry["why"] and entry["tried"] == {"critic": "with"}
     narrate(worked_example, unrecorded)
     assert len(prompts["critic"]) == 1, "a question already on the page is past its critic"
 

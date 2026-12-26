@@ -3,17 +3,20 @@ answers missing from it. CRITIC.md is its system prompt.
 
 It sees the question, what it rests on and the text of its artefacts, and nothing of the session. Its answers go into
 the notes under HEADING (`section`), where the session weighs them before the record is written.
-Whether a question gets a critic is the toss of a coin its session and tag fix (`tossed`), so that the answers to
-questions that had one can be held against the answers to those that had none (critic_report.py).
+Whether a question gets a critic is a trial (model-runs/trial.py) whose coin its session and tag fix (`tossed`), so that
+the answers to questions that had one can be held against the answers to those that had none (critic_report.py).
 """
 
-import hashlib
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-import model_call
-from session_page import strip_tags
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "model-runs"))
+
+import model_call  # noqa: E402
+import trial  # noqa: E402
+from session_page import strip_tags  # noqa: E402
 
 INSTRUCTIONS = Path(__file__).resolve().parent / "CRITIC.md"
 EFFORT = "medium"  # what the study ran at: agent/prototypes/which-of-maxs-answers-are-predictable/ANSWER.md, in the agent repo
@@ -21,6 +24,7 @@ TIMEOUT_S = 15  # with model_call.GRACE_S, the 20 seconds more a turn may take f
 ANSWERS = 5
 ARTEFACT_CHARS = 20_000  # of one artefact
 
+TRIAL, WITH, WITHOUT = "critic", "with", "without"
 KINDS = ("design", "permission", "fact")  # of a question, which RULES.md tells apart
 HEADING = "## Answers a critic found missing"
 ITEM = re.compile(r"- (Q\d+), asked with ((?:\([a-z]\) ?)+)$")
@@ -51,7 +55,12 @@ class Weighed:
 
 def tossed(session: str, tag: str) -> bool:
     """Whether the coin gives this question a critic."""
-    return hashlib.sha256(f"{session} {tag}".encode()).digest()[0] % 2 == 0
+    return trial.heads(f"{session} {tag}")
+
+
+def on(read: bool) -> dict:
+    """What the log's line on a question the coin decided says of its side."""
+    return trial.on(TRIAL, WITH if read else WITHOUT)
 
 
 def missing(question: str, artefacts: dict[str, Path]) -> list[str]:
