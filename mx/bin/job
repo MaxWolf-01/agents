@@ -156,7 +156,12 @@
 # why: a session closed and resumed within that time still gets it, while one
 # that ran unattended is not waited for once it has ended. A session with an
 # inbox finds it there whenever it is resumed. A reminder still waiting as the
-# job ends goes with it, unless it is in an inbox. Which agent started
+# job ends goes with it, unless it is in an inbox. No message tells an end that
+# the agent has been shown: what `wait`, `log`, `probe`, `stop` or `run` printed
+# of it, the job's name and status line whole, in what a call of that agent
+# returned or, where its base harness runs no `call`, on that command's own
+# stdout. For that, the end's message waits up to 30 s for an agent amid a turn
+# to end it, or is taken back from its inbox. Which agent started
 # the job is asked of `session-message` beside the command, and an answer counts
 # however long it takes, up to $JOB_MESSAGE_WAIT. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
@@ -204,6 +209,7 @@
 #            A job waits on max while its meta says tty=1, it has no
 #            status file, and its runner lives
 #   kept     the messages that did not reach the agent, each under the line saying when and why
+#   told     there once the agent was shown the job's end, so that no message tells it
 #   tmux     the tmux session the run created, the only one job changes or
 #            closes for it: the pid of its server, its id, its pane's id and
 #            the server's socket
@@ -336,9 +342,11 @@ cmd_run() {
         if [ "$(exit_of "$status")" != 0 ]; then
             echo "job: $name failed at once  $(cat "$status")" >&2
             echo "-- log, last line: $(tail -n 1 "$log" | redact)" >&2
+            shown "$name"
             exit 1
         fi
         echo "done $name  $(cat "$status")"
+        shown "$name"
         return
     fi
     echo "started $name  pid=$(metaval pid "$meta")  (tmux attach -t $session)"
@@ -425,10 +433,13 @@ cmd_call() {
 # output <before> <after>: the job's log as a call returns it, whole up to 10000 characters, and past that a line
 # naming its size and a file under .outputs/ holding it, between <before> and <after>.
 output() {
-    local chars lines saved outputs=$state_root/.outputs
+    local chars lines saved ends outputs=$state_root/.outputs
     chars=$(LC_ALL=C.UTF-8 wc -m < "$log")
     if [ "$chars" -le 10000 ]; then
+        # Looked for first: all that is found is then in what is printed.
+        { ends=$(grep -a -B 1 -E "$STATUS_LINE" "$log"); } 2>/dev/null
         cat "$log"
+        [ -z "$ends" ] || ends_shown "$ends"
         return
     fi
     lines=$(awk 'END { print NR }' "$log")
@@ -439,6 +450,44 @@ output() {
     cat "$log" > "$saved" 2>/dev/null || ln -f "$log" "$saved"
     echo "$1$lines line$([ "$lines" = 1 ] || echo s) and $chars characters of output$2, the whole of it in $saved"
 }
+
+# --- an end the agent has been shown
+
+STATUS_LINE='exit=[0-9]+ ended='
+
+# ends_shown <lines>: `shown` for the jobs whose end stands in these lines of a call's output, as `run`, `wait`, `probe`,
+# `log` and `stop` print it: the job's name before its status line, in `log` on the line above.
+ends_shown() {
+    local line above= word words
+    while IFS= read -r line; do
+        if [[ $line =~ ^(.*)($STATUS_LINE.*)$ ]]; then
+            read -ra words <<<"${BASH_REMATCH[1]:-$above}"
+            for word in "${words[@]}"; do
+                [[ $word == .* || $word == *[!A-Za-z0-9._-]* ]] || [ "$(cat "$state_root/$word/status" 2>/dev/null)" != "${BASH_REMATCH[2]}" ] ||
+                    shown "$word" by_call
+            done
+        fi
+        above=$line
+    done <<<"$1"
+}
+
+# shown <job> [by_call]: the job's end has been printed. Where that was to the agent that started it, takes back the
+# message that would tell the same, and returns once it cannot be sent any more. What a command under a call prints
+# reaches the agent as the call returns it, which the call sees to.
+shown() (
+    exec 3>&1 >/dev/null 2>&1
+    paths "$1"
+    runner=$(metaval pid "$meta")
+    # The runner lives until the message is sent.
+    [ -f "$status" ] && [ -d "/proc/$runner" ] && [ "$(born_of "$runner")" = "$(metaval born "$meta")" ] || return 0
+    ends_in "$ANSWER_WAIT"
+    await_answer "$ends" "$runner"
+    agent=$(metaval agent "$meta")
+    [ -n "$agent" ] && session-message is "$agent" $([ -n "${2-}" ] || echo --reads-stdout) >&3 || return 0
+    echo told > "$dir/told"
+    ends_in "$ANSWER_WAIT"
+    until_event pid "$runner" ends "$ends"
+)
 
 # The half of run and call that starts <command> under $name, returning once
 # its runner has written meta.
@@ -558,7 +607,7 @@ retire() {
     [ -e "$meta" ] || return 0
     rm -rf "$dir/prev"
     mkdir "$dir/prev" || die "cannot create $dir/prev"
-    for f in "$log" "$meta" "$status" "$kept" "$dir/agent" "$dir/above"; do
+    for f in "$log" "$meta" "$status" "$kept" "$dir/agent" "$dir/above" "$dir/told"; do
         [ -e "$f" ] && mv "$f" "$dir/prev/"
     done
 }
@@ -710,8 +759,16 @@ cmd_exec() {
         if answered; then agent=$(metaval agent "$meta"); else learn_as_caller; fi
     fi
     if [ -n "$agent" ]; then
-        message "Job $name ended with exit $rc" " after $(span "$secs")${lost:+,$lost}: \`$(said_command)\`. \`job log $name\` shows its output." \
-            "$message_wait"
+        {
+            trap : HUP TERM  # which end the sender in it, whose message is then kept
+            message "Job $name ended with exit $rc" " after $(span "$secs")${lost:+,$lost}: \`$(said_command)\`. \`job log $name\` shows its output." \
+                "$message_wait" "$SHOWN_WAIT"
+        } &
+        local sending=$!
+        until_event file "$dir/told" pid "$sending"
+        # Told, or removed: neither has more to tell.
+        [ "$event" = gone ] || kill_tree "$sending"
+        wait "$sending"
     fi
     # tmux closes a session with this option as soon as no client is on it,
     # which takes this runner with it, and a message still waiting to be sent:
@@ -937,12 +994,16 @@ until_runner_ends() {
     done
 }
 
-# message <subject> <rest> <secs>: gives the agent the message that <subject> begins within <secs>, or keeps it under why
-# it did not reach the agent.
+# Seconds for which `shown` can take the end's message back from an agent amid a turn. A call it waited in returns within
+# 30, and half the waits on a call left running begin within 9.
+SHOWN_WAIT=30
+
+# message <subject> <rest> <secs> [<hold>]: gives the agent the message that <subject> begins within <secs>, or keeps it
+# under why it did not reach the agent; for <hold> seconds, `shown` can take it back.
 message() {
     local why at
-    why=$(as_caller session-message send "$1$2" --to "$agent" --deadline "$3" --sender "job $name" --subject "$1" 2>&1 >/dev/null) && return
-    at=$(run_dir) &&
+    why=$(as_caller session-message send "$1$2" --to "$agent" --deadline "$3" --sender "job $name" --subject "$1" --hold "${4:-0}" 2>&1 >/dev/null) && return
+    [ ! -e "$dir/told" ] && at=$(run_dir) &&
         printf '%s  not sent: %s\n%s\n' "$(iso)" "$(tail -n 1 <<<"$why")" "$1$2" >> "$at/${kept##*/}"
 }
 
@@ -1024,7 +1085,8 @@ cmd_wait() {
     if [ -n "$name" ]; then what=(job "$dir"); else what=(file "$status" pid "$pid"); fi
     until_event "${what[@]}" log "$log" watch "$watch" stall "$stall" ends "$ends"
     case $event in
-        done)     verdict "done" "$detail" "$log"
+        done)     verdict "done${name:+ $name}" "$detail" "$log"
+                  [ -z "$name" ] || shown "$name"
                   [ "$(exit_of <<<"$detail")" = 0 ] && exit 0 || exit 1 ;;
         watch)    verdict "watch" "pattern matched: $watch" "$log"
                   exit 3 ;;
@@ -1247,7 +1309,7 @@ cmd_probe() {
         n=$(basename "$d")
         paths "$n"
         case $(job_state "$status" "$meta") in
-            done)    echo "$n done  $(cat "$status")" ;;
+            done)    echo "$n done  $(cat "$status")"; shown "$n" ;;
             running) echo "$n running  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
             gone)    echo "$n gone  (runner died without a status line)" ;;
         esac
@@ -1319,6 +1381,7 @@ cmd_log() {
     [ "$(metaval call "$meta")" != 1 ] || label=$(redact <<<"$label")
     echo "$name $(job_state "$status" "$meta")  ${label:-$(metaval cmd "$meta" | redact)}"
     [ -f "$status" ] && cat "$status"
+    local ended=$?
     if [ -f "$log" ]; then
         total=$(awk 'END { print NR }' "$log")
         [ "$lines" = all ] && lines=$total
@@ -1334,6 +1397,7 @@ cmd_log() {
     [ -s "$kept" ] && { echo "-- messages not delivered"; cat "$kept"; }
     unknown=$(metaval unknown "$meta")
     [ -z "$unknown" ] || echo "-- whether an agent started this job is unknown, so none was messaged: $unknown"
+    [ "$ended" != 0 ] || [ -n "$prev" ] || shown "$name"
     return 0
 }
 
@@ -1354,7 +1418,7 @@ cmd_stop() {
     ends_in 30
     until_event job "$dir" ends "$ends"
     case $event in
-        done)         echo "stopped $name  $detail"; return ;;
+        done)         echo "stopped $name  $detail"; shown "$name"; return ;;
         gone|removed) die "$name's runner ended without writing a status line" ;;
     esac
     die "$name wrote no status line 30s after TERM; \`tmux attach -t $session\` shows what it is doing"

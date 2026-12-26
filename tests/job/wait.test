@@ -138,7 +138,7 @@ done
 for i in 1 2 3 4 5 6; do
     wait "${at[call-race-$i]}" "${at[wait-race-$i]}"
     read -r rc _ < "$scratch/call-race-$i.end"; [ "$rc" = "$i" ] || wrong+=" call $i:$rc"
-    [[ $(said "wait-race-$i") == "done  exit=$i "* ]] || wrong+=" wait $i:$(said "wait-race-$i")"
+    [[ $(said "wait-race-$i") == "done call-race-$i  exit=$i "* ]] || wrong+=" wait $i:$(said "wait-race-$i")"
 done
 check "a call says its command's exit, and a wait beside it from the job's first moment on the same, though the call removes the job" "" "$wrong"
 

@@ -843,6 +843,7 @@ case $1 in
              [ -z "$UNTIL" ] || { echo asked > "$HEARD.asked"; until [ -e "$UNTIL" ]; do sleep 0.1; done; }
              printf '%s\n' s-any '{"base": "any", "to": "it'"'"'s \"here\""}' ;;
     send) shift; printf '%s|' "$WAY_IN" "$@" >> "$HEARD" ;;
+    is) exit 1 ;;
 esac
 END
 chmod +x "$scratch/stand-in/session-message"
@@ -850,7 +851,7 @@ stood_in() { PATH=$scratch/stand-in:$PATH HEARD=$scratch/heard "$@"; }
 WAY_IN=token JOB_MESSAGE_WAIT=7 stood_in "$job" run jt-any -- true >/dev/null
 told jt-any
 check "a job tells the agent that started it, on any base harness, by the address that one gave" \
-    'session=s-any|token|Job jt-any ended with exit 0 after … s: `true`. `job log jt-any` shows its output.|--to|{"base": "any", "to": "it'"'"'s \"here\""}|--deadline|7|--sender|job jt-any|--subject|Job jt-any ended with exit 0|' \
+    'session=s-any|token|Job jt-any ended with exit 0 after … s: `true`. `job log jt-any` shows its output.|--to|{"base": "any", "to": "it'"'"'s \"here\""}|--deadline|7|--sender|job jt-any|--subject|Job jt-any ended with exit 0|--hold|30|' \
     "$(grep '^session=' "$JOB_STATE_DIR/jt-any/meta")|$(heard "$scratch/heard")"
 above_told() { tail -n 1 "$scratch/heard.asks" | cut -d' ' -f2- | grep -qw "$$" && echo yes || echo no; }
 check "and that one is asked with the processes that the job was started by" yes "$(above_told)"
@@ -1313,6 +1314,56 @@ asked=$(as_agent timeout 20 "$job" call jt-call-asks-spawned --no-window -- bash
 check "a call with no window whose command waits for input returns at once, and promises no message" \
     "$(asks_line jt-call-asks-spawned)" "$asked"
 "$job" rm jt-call-asks-spawned >/dev/null
+
+# --- an end the agent has been shown
+
+# The agent is amid a turn, in which its message is held back, and each job but jt-s-before ends before it is looked at.
+"$fake" registry "$home" "$apane" s-1 busy
+looks() { as_agent "$job" call "jt-look-$RANDOM$RANDOM" --within 20 -- "$@"; } # as a call of the agent's
+elsewhere() { HOME=$home CLAUDE_PID=$$ TMUX_PANE=%99 CLAUDE_CODE_SESSION_ID=s-9 "$@"; }
+shown_ones="before wait log probe stop bare"
+others="deadline elsewhere cut file killed-call bare-piped long"
+for each in $shown_ones $others; do
+    ends=$scratch/ends
+    case $each in before|deadline|stop) ends=$scratch/ends-$each ;; esac
+    as_agent "$job" run "jt-s-$each" -- "$scratch/until-there" "$ends" >/dev/null &
+done
+wait $(jobs -p | tail -n 13)
+looks "$job" wait jt-s-before > "$scratch/saw-before" &
+looking=$!
+touch "$scratch/ends"
+for each in $shown_ones $others; do
+    case $each in before|deadline|stop) continue ;; esac
+    "$job" wait "jt-s-$each" --deadline 20 >/dev/null
+done
+exec 7> "$scratch/saw-bare"
+looks "$job" wait jt-s-wait > "$scratch/saw-wait" &
+looks "$job" log jt-s-log > "$scratch/saw-log" &
+looks bash -c '"$0" probe | grep jt-s-probe' "$job" > "$scratch/saw-probe" &
+looks "$job" stop jt-s-stop > "$scratch/saw-stop" &
+# With no call around it, as in a base harness whose shell calls are none: this shell stands for the agent's process.
+CLAUDE_PID=$$ HOME=$home TMUX_PANE=$apane CLAUDE_CODE_SESSION_ID=s-1 "$job" wait jt-s-bare >&7 &
+looks "$job" wait jt-s-deadline --deadline 0 >/dev/null &
+elsewhere "$job" call jt-look-elsewhere --within 20 -- "$job" wait jt-s-elsewhere >/dev/null &
+looks bash -c '"$0" wait jt-s-cut | tail -c 5' "$job" >/dev/null &
+looks bash -c '"$0" wait jt-s-file > "$1"' "$job" "$scratch/saw-file" >/dev/null &
+looks bash -c '"$0" wait jt-s-long; seq 3000' "$job" >/dev/null &
+as_agent "$job" wait jt-s-bare-piped | cat >/dev/null &
+as_agent "$job" call jt-look-killed --within 60 -- bash -c '"$0" wait jt-s-killed-call; echo > "$1"; sleep 6160' "$job" "$scratch/look-prints" >/dev/null 2>&1 &
+until_there "$scratch/look-prints"
+pkill -9 -f "job call jt-look-killed"
+touch "$scratch/ends-before"
+wait "$looking"
+check "a wait of the agent's prints the end" "done jt-s-before  exit=0" "$(sed 's/ ended=.*//;q' "$scratch/saw-before")"
+"$job" rm jt-look-killed >/dev/null
+for each in wait log probe stop bare; do told "jt-s-$each"; done
+check "no message of an end that the agent was shown is sent, or kept, while it is amid its turn" "|" \
+    "$(heard)|$(for each in $shown_ones; do kept_in "jt-s-$each"; done)"
+touch "$scratch/ends-deadline"
+"$fake" registry "$home" "$apane" s-1 idle
+for each in $others; do told "jt-s-$each"; done
+check "one is once the turn is over where the wait ended before the job, was another session's or was killed, and where its output went elsewhere, was cut or was too long to print" \
+    "$(for each in $others; do echo "Job jt-s-$each ended with exit 0"; done | sort)" "$(heard | grep '^Job' | sed 's/ after .*//' | sort)"
 
 # --- the jobs a session started that still run
 

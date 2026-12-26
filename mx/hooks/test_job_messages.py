@@ -95,6 +95,26 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_resumed_in_ano
 
 
 @pytest.mark.starts_process
+def test_a_session_that_saw_a_jobs_end_gets_no_message_of_it(tmp_path: Path, jobs: Path) -> None:
+    s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash")
+    try:
+        s.turn("Run exactly these Bash commands, one per response, each after the one before has returned, and no other "
+               "command: `job run waited-before -- sh -c 'until [ -e go ]; do sleep 1; done'`, then "
+               "`(sleep 3; touch go) & job wait waited-before`, then `for n in waited-after logged probed unseen; do job "
+               "run $n -- sleep 2; done; sleep 3`, then `job wait waited-after`, then `job log logged`, then `job probe | "
+               "grep probed`, then `job wait unseen --deadline 0 | tail -c 9`. Then reply with one line.")
+        s.until(lambda: notice_in(s.lines(), "unseen") is not None, 120, "end notice of the job whose end was not shown", "unseen")
+        for name in ("waited-before", "waited-after", "logged", "probed"):
+            assert any(f"{name} done  " in result or f"done {name}  exit=0" in result for result in results(s.lines())), name
+            runner = re.search(r"^pid=(\d+)", (jobs / name / "meta").read_text())[1]
+            s.until(lambda: not Path("/proc", runner).exists(), 60, f"end of {name}'s runner")
+            assert notice_in(s.lines(), name) is None, f"the session saw {name} end"
+            assert not (jobs / name / "kept").exists()
+    finally:
+        s.close()
+
+
+@pytest.mark.starts_process
 def test_a_session_whose_every_line_moves_to_job_starts_as_in_place(tmp_path: Path, jobs: Path) -> None:
     """Claude Code's own lines run under `job call` too: its shell snapshot is built, its environment reads give the
     session its own pane, and a `cd` carries to the next call."""
