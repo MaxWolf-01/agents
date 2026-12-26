@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
-from base_harness import compacted, harness_process, prompted, read, records, resumed, short, turn_ended, went_over, within  # noqa: E402
+from base_harness import compacted, harness_process, off, prompted, read, resumed, short, turn_ended, went_over, within  # noqa: E402
 
 DEADLINE = 4  # seconds a prompt waits for the record, as for a lock whose holder hangs
 TOLD = ("mx knows this session as {short}, the start of its id {id}. It keeps the id through every handoff, /clear, compaction, rename, "
@@ -45,7 +45,7 @@ def main(deadline: float = DEADLINE) -> None:
 def kept(event) -> dict[str, str]:
     """Keep the record by an event, and say what to answer it."""
     adapter, pid = harness_process()
-    if event.subagent or not pid or (records() / "off").exists():
+    if event.subagent or not pid or off():
         return {}
     if event.kind != "session start" and (shown := adapter.open_in(pid)) and event.session not in shown:
         return {}  # a conversation the process left still takes a turn when a command it left running ends

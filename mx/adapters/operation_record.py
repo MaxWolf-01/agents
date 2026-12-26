@@ -91,6 +91,11 @@ def records() -> Path:
     return state() / "sessions"
 
 
+def off() -> bool:
+    """Whether the user has stopped the records of this machine."""
+    return (records() / "off").exists()
+
+
 def roots() -> list[Path]:
     """This machine's records, then the copies of every other's."""
     return [records(), *(home / IN_A_HOME for home in copied_homes())]
@@ -443,9 +448,9 @@ def picked_up(context: str, before: str, fork: bool, now: float) -> dict | None:
     """The record of the session that goes on in `context`, which picked up a handoff written in the context `before`: a
     continuation joins the session that wrote it, whose id its own then leads to. One handoff is all a context goes on
     from, and only the first to pick one up goes on as its session; any other, and a fork, names it as where it came from.
-    None outside a base harness."""
+    None outside a base harness, and where the records are off."""
     adapter, pid = harness_process()
-    if not (context and pid):
+    if not (context and pid) or off():
         return None
     with locked():
         wrote = by_context(before)
@@ -473,8 +478,8 @@ def picked_up(context: str, before: str, fork: bool, now: float) -> dict | None:
 
 def arrived(context: str, copied: Path) -> dict | None:
     """The record of the session a context is of, moved here from the machine whose records are copied in `copied`; None
-    where that one has none."""
-    if not (record := by_context(context, copied)):
+    where that one has none, and where the records here are off."""
+    if off() or not (record := by_context(context, copied)):
         return None
     with locked():
         here = record_in(records(), record["id"]) or record

@@ -355,7 +355,7 @@ def test_a_handoff_of_a_session_with_no_record_is_named_and_one_of_its_own_chang
     assert session in claude.picks_up(claude.context)
     assert one(session)["origin"] is None
     assert "comes from c-unknown" in claude.picks_up("c-unknown")
-    assert claude.picks_up("no id") == "nothing: the handoff names no session or no purpose, or this runs in no session"
+    assert claude.picks_up("no id") == "nothing: the handoff names no session or no purpose, this runs in no session, or mx's records are off"
 
 
 # ---- what a session is found by -----------------------------------------------------
@@ -522,12 +522,24 @@ def test_where_the_record_fails_the_session_goes_on_and_is_told_once(here: Machi
     assert one(process.context)["id"] in told
 
 
-def test_a_file_off_beside_the_records_stops_them(here: Machine) -> None:
-    claude = here.start(Claude)
-    claude.turn()
-    second = here.start(Claude, claude.context)
+def test_a_file_off_beside_the_records_stops_all_that_writes_them(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
+    lamp, desk = machine("lamp"), machine("desk")
+    elsewhere = desk.start(kind)
+    elsewhere.turn()
+    lamp.sits()
+    lamp.pulls(desk)
+    first, reader = lamp.start(kind), lamp.start(kind)
+    first.turn()
+    second = lamp.start(kind, first.context)
     (base_harness.records() / "off").touch()
+    held = lambda: {path: path.read_bytes() for path in base_harness.records().rglob("*") if path.is_file()}
+    before = held()
     assert second.turn().refused == ""
+    assert "records are off" in reader.picks_up(first.context)
+    assert base_harness.arrived(elsewhere.context, base_harness.roots()[1]) is None
+    assert held() == before
+    (base_harness.records() / "off").unlink()
+    assert one(first.context)["id"] in reader.picks_up(first.context)
 
 
 def test_an_older_and_a_newer_mx_leave_each_others_fields_of_a_record_alone(here: Machine) -> None:
