@@ -68,15 +68,19 @@ def test_a_transcript_that_comes_reads_the_unit_of_its_session_alone(w: InProces
     assert units_read(w) == {ONE}
 
 
-def test_a_round_opens_the_statusline_file_that_changed_and_no_other_sessions(w: InProcess, agent: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    kept = w.home / ".local/state/mx/status" / f"{ONE}.json"
-    w.statusline(ONE, w.clock.now, context=(43, 86000))
+@pytest.mark.parametrize("change", ["statusline", "state"])
+def test_a_round_opens_the_file_that_changed_and_no_other_sessions(w: InProcess, agent: Path, change: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept = {"statusline": w.home / ".local/state/mx/status" / f"{ONE}.json", "state": w.home / ".claude/sessions" / f"{ONE[:8]}.json"}[change]
+    if change == "statusline":
+        w.statusline(ONE, w.clock.now, context=(43, 86000))
+    else:
+        w.registered(ONE, "busy", cwd=agent.parent)
     opened, read_text = [], Path.read_text
     monkeypatch.setattr(Path, "read_text", lambda path, *a, **k: (opened.append(path), read_text(path, *a, **k))[1])
     assert units_read(w) == {ONE}
     monkeypatch.undo()
     assert [p for p in opened if p.parent == kept.parent] == [kept]
-    assert w.view(ONE)["context"]["used_percentage"] == 43
+    assert (w.view(ONE)["context"]["used_percentage"] == 43) if change == "statusline" else (w.view(ONE)["state"] == "busy")
 
 
 def test_what_a_write_leaves_as_it_was_reads_no_unit(w: InProcess, agent: Path) -> None:

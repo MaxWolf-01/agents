@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from base_harness import BackgroundSession, LiveSession, Session, State
-from looks import globbed, looked
+from looks import globbed, looked, once
 
 HOLDS = ("custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart", "statusUpdatedAt", "waitingFor", "claude --resume", "claude agents")
 
@@ -40,14 +40,19 @@ def registered(home: Path) -> Iterator[LiveSession]:
 
 def registry_entries(home: Path) -> Iterator[dict]:
     """The registry's entries as Claude Code writes them."""
-    for path in sorted(globbed(registry(home), "*.json")):
-        looked(path)
-        try:
-            entry = json.loads(path.read_text())
-            _ = entry["sessionId"], int(entry["pid"])
-        except (OSError, ValueError, KeyError, TypeError):
-            continue  # half written, or gone since the glob
-        yield entry
+    for path in once((home, "registry"), lambda: sorted(globbed(registry(home), "*.json"))):
+        if entry := once((path, "registry entry"), lambda path=path: registry_entry(path)):
+            yield entry
+
+
+def registry_entry(path: Path) -> dict | None:
+    looked(path)
+    try:
+        entry = json.loads(path.read_text())
+        _ = entry["sessionId"], int(entry["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None  # half written, or gone since the glob
+    return entry
 
 
 def seconds(milliseconds: object) -> float | None:

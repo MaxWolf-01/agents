@@ -650,7 +650,8 @@ class Looks:
 looking = threading.local()
 """Of the read under way in this thread: its Looks (`current`) and its reader (`reader`), where the disk watch records
 them (WATCH.reading), and whether it went without an answer of a child process that is still to come (`unanswered`), or
-rests on one that may be another at the next read (`passing`), for whoever clears that before the read."""
+rests on one that may be another at the next read (`passing`), for whoever clears that before the read. `memo` is
+KEPT_SHARED while the thread reads for the disk watch, for the reads the adapters make (looks.once)."""
 
 
 def looked(path: Path | str, names: str | None = None) -> None:
@@ -661,6 +662,7 @@ def looked(path: Path | str, names: str | None = None) -> None:
 
 if front_end:
     front_end.looks.heard = looked
+    front_end.looks.kept = lambda key, read: once(getattr(looking, "memo", {}), key, read)
     stamp, globbed, WILDCARD = front_end.looks.stamp, front_end.looks.globbed, front_end.looks.WILDCARD
     STATUSLINE = front_end.base_harness.statuses()
 elif sys.argv[1:2] == ["open"]:  # which hands a page to xdg-open all the same
@@ -3033,13 +3035,17 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     KEPT_SHARED.pop("stamps", None)
     memo, again, moved = KEPT_SHARED, set(), set()
     if heard is None or REGISTRY in heard or UNITS in heard or "live" not in COMMON:
-        live, before = WATCH.read(REGISTRY, registry), COMMON.get("live", {})
+        looking.memo = memo
+        try:
+            live, before = WATCH.read(REGISTRY, registry), COMMON.get("live", {})
+        finally:
+            del looking.memo
         WATCH.processes(REGISTRY, {int(p["pid"]) for e in live.values() for p in e["processes"]})
         moved = {s for s in live.keys() | before.keys() if live.get(s) != before.get(s)}
         again |= moved
         COMMON["live"] = live
         # a unit it makes is one of this read's, though the watch hears of its state file only by the next read
-        if adopt_running(live):
+        if adopt_running(live if heard is None or UNITS in heard else {s: live[s] for s in moved if s in live}):
             COMMON.pop("names", None)
     live = COMMON["live"]
     if heard is None or STATUSLINES in heard or "inputs" not in COMMON:

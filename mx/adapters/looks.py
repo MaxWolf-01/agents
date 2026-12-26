@@ -16,12 +16,21 @@ heard: Callable[[Path | str, str | None], None] | None = None
 directory whose names matching the pattern were listed; a pattern ending in `/` lists directories alone, and
 `<names>/<next>` those holding `next`."""
 
+kept: Callable[[object, Callable[[], object]], object] | None = None
+"""Answers a read of what one file says, (key, read): with what it last read under that key while it hears of no change to
+what `read` looked at, else with read()."""
+
 WILDCARD = re.compile(r"[*?[]")
 
 
 def looked(path: Path | str, names: str | None = None) -> None:
     if heard:
         heard(path, names)
+
+
+def once(key: object, read: Callable[[], object]) -> object:
+    """read(), or what it last gave where whoever listens knows that it would give the same; a caller changes nothing in it."""
+    return kept(key, read) if kept else read()
 
 
 def stamp(path: Path | str) -> tuple | None:
