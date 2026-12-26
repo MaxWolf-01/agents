@@ -317,12 +317,13 @@ def rendered(pw: Playwright, page: str, shots: Path) -> list[dict]:  # pragma: n
     return screens
 
 
-def reader(prompt: str, shots: Path, page: str, run: Callable = subprocess.run, kind: str = PAGE) -> list[dict]:
-    """What the reader of such a file answers to `prompt`, the pictures in `shots` open to it, as findings that name their entry by number."""
+def reader(prompt: str, shots: Path, because: str, page: str, run: Callable = subprocess.run, kind: str = PAGE) -> list[dict]:
+    """What the reader of such a file answers to `prompt`, the pictures in `shots` open to it, as findings that name their entry by number;
+    `because`, why it is asked, as `model-runs run --because` takes it."""
     side = side_of(page) if kind == PAGE else ""
     how = READERS[side or (TEN_QUESTIONS if kind == PAGE else kind)]
     done = run(
-        [str(MODEL_RUNS), "run", "--site", "cold-read", "--about", page if is_app(page) else str(Path(page).resolve()),
+        [str(MODEL_RUNS), "run", "--site", "cold-read", "--kind", "check", "--because", because, "--about", page if is_app(page) else str(Path(page).resolve()),
          *(["--tried", f"{TRIAL}={side}"] if side else []), "--model", MODEL, "--effort", EFFORT, "--timeout", str(TIMEOUT_S),
          "--system-prompt", instructions(how), "--inherit", "nothing", "--reads", str(shots), "--no-subagents", "--short-cache",
          "--schema", json.dumps(how.answers), "--json"],
@@ -346,7 +347,7 @@ def section(file: str, heading: str) -> str:
 
 
 def main(args: Args, browse: Callable[[str, Path], list[dict]] = chromium,
-         read: Callable[[str, Path], list[dict]] | None = None) -> int:
+         read: Callable[[str, Path, str], list[dict]] | None = None) -> int:
     file = None if is_app(args.page) else Path(args.page)
     stood = file.read_bytes() if file and not file.is_dir() else b""
     kind = ""
@@ -363,7 +364,7 @@ def main(args: Args, browse: Callable[[str, Path], list[dict]] = chromium,
                 screens = [lines_of(stood.decode())]
             if not args.words:
                 read = read or partial(reader, page=args.page, kind=kind)
-                said = answered(screens, shots, read) if kind == PAGE else read(asked_of_text(screens[0], file.name), shots)
+                said = answered(screens, shots, read) if kind == PAGE else read(asked_of_text(screens[0], file.name), shots, "first")
                 findings = placed(said, screens)
         except Unread as e:
             unread = str(e)
@@ -426,15 +427,15 @@ def lines_of(text: str) -> dict:
     return {"after": "", "words": words, "more": len(lines) - len(words)}
 
 
-def answered(screens: list[dict], shots: Path, read: Callable[[str, Path], list[dict]]) -> list[dict]:
+def answered(screens: list[dict], shots: Path, read: Callable[[str, Path, str], list[dict]]) -> list[dict]:
     """What the reader says of the page: with its pictures, or, where that brings no answer, of the words alone, which a slow line carries."""
     pictures = sorted(shots.glob("*.jpg"), key=lambda p: int(p.stem))
     try:
-        return read(asked(screens, pictures), shots)
+        return read(asked(screens, pictures), shots, "first")
     except Unread:
         for picture in pictures:
             picture.unlink()
-        return read(asked(screens, []), shots)
+        return read(asked(screens, []), shots, "cut-off")
 
 
 def struck(answer: dict) -> list[dict]:

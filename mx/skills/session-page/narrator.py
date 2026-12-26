@@ -88,7 +88,7 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     draft = why = ""
     for _ in range(ATTEMPTS):
         try:
-            text = early or drafted(prompt + (again(draft, why) if why else ""), TIMEOUT_S)
+            text = early or drafted(prompt + (again(draft, why) if why else ""), TIMEOUT_S, "checks" if why else "cut-off" if why_none else "first")
         except model_call.FAILED as e:
             why = str(e)
             break
@@ -111,9 +111,9 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     return logged(session, Narration("failed", notes, record, draft, why))
 
 
-def drafted(prompt: str, timeout_s: int) -> str:
+def drafted(prompt: str, timeout_s: int, because: str = "first") -> str:
     """What the narrating model answers to `prompt`."""
-    return unfenced(model_call.answer(INSTRUCTIONS.read_text(), prompt, site="narrator", effort=EFFORT, timeout_s=timeout_s))
+    return unfenced(model_call.answer(INSTRUCTIONS.read_text(), prompt, site="narrator", effort=EFFORT, timeout_s=timeout_s, because=because))
 
 
 def asked(session: Session, notes: Path, record: Path, missing: str, questions: str, why: str = "") -> Narration:

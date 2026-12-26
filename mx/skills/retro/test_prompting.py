@@ -303,8 +303,10 @@ def test_a_malformed_replay_is_refused_by_name_before_any_model_is_asked(run: Pa
 
 @pytest.mark.parametrize(("status", "answer"), [(0, "YES"), (1, "")])
 def test_a_model_run_that_failed_is_no_answer(monkeypatch: pytest.MonkeyPatch, status: int, answer: str) -> None:
-    monkeypatch.setattr(subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, status, " YES\n", "overloaded"))
+    ran = []
+    monkeypatch.setattr(subprocess, "run", lambda command, **_: ran.append(command) or subprocess.CompletedProcess(command, status, " YES\n", "overloaded"))
     assert replay.ask_model("system", "prompt") == answer
+    assert "--kind understand --because first" in " ".join(ran[0])
 
 
 @pytest.mark.starts_process
