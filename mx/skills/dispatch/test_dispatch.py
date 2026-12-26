@@ -1215,6 +1215,25 @@ def test_a_worker_that_stops_early_is_resumed_until_it_reports(tmp_path: Path, r
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_worker_that_deletes_the_handoff_it_took_over_has_left_none(tmp_path: Path, runner: Path) -> None:
+    """Retired as `/mx:pickup` retires one, then the turn ended early: a run to resume, which `handoff=yes` would end."""
+    worktree = tmp_path / "lamp-warm-preset"
+    (worktree / "agent" / "show" / "warm-preset").mkdir(parents=True)
+    git(worktree / "agent", "init", "-q", "-b", "ticket/warm-preset", ".")
+    (worktree / "agent" / "show" / "warm-preset" / "handoff.md").write_text("# the worker before\n")
+    git(worktree / "agent", "add", "-A")
+    git(worktree / "agent", "commit", "-q", "-m", "the worker before's handoff")
+    claude = ('#!/bin/sh\n[ "$1" = --version ] && exit 0\n'
+              'git -C agent rm -q show/warm-preset/handoff.md 2>/dev/null || exit 0\n'
+              'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m "picked up"\n')
+
+    run_worker(runner, claude=claude, cwd=worktree)
+    status = (runner / "run-1.status").read_text()
+    assert status.startswith("attempts=2 exit=0 report=no handoff=no"), status
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("taken_over, writes, says", [
     (False, "handoff", "attempts=1 exit=0 report=no handoff=yes"),
     (True, "report", "attempts=1 exit=0 report=yes handoff=no"),

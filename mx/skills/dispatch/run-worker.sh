@@ -116,13 +116,16 @@ export MX_SPAWNED=1
 # This round's, not any: a resumed round starts with the round before it already committed there,
 # so what the run is measured against is the blob that was there when it started. A crash before
 # the worker writes anything then reads as the unfinished run it is.
-was_reported=$(git -C agent rev-parse -q --verify "HEAD:show/$slug/report.md" 2> /dev/null)
-reported() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/report.md" 2> /dev/null)" != "$was_reported" ]; }
+committed() { git -C agent rev-parse -q --verify "HEAD:show/$slug/$1" 2> /dev/null; }
+# Whether <file> is there and another than <blob>: a worker may delete the one it started with.
+rewritten() { local now; now=$(committed "$1") && [ "$now" != "$2" ]; } # <file> <blob>
+was_reported=$(committed report.md)
+reported() { rewritten report.md "$was_reported"; }
 # A worker past its context mark commits a handoff instead of a report and stops: finished for this
 # round as much as a reported one, and for the orchestrator to resume or hand to a fresh worker.
 # This round's, as with the report: a worker that took over from a handoff starts with it there.
-was_handed_off=$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.md" 2> /dev/null)
-handed_off() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.md" 2> /dev/null)" != "$was_handed_off" ]; }
+was_handed_off=$(committed handoff.md)
+handed_off() { rewritten handoff.md "$was_handed_off"; }
 # Opened with one line from the runner, so a log holding only that line says the worker wrote
 # nothing after starting, where a missing file would say it was never told about the log.
 version=$(harness_version)
