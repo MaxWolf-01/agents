@@ -92,12 +92,18 @@ def drop_ended(home: Path, runs: Callable[[int, str], bool]) -> None:
 
 def bring(transcript: Path, home: Path) -> Path:
     """Under the name of the directory its own host kept it in: Claude Code's, which shortens a long path. Its agents'
-    transcripts and kept tool results are beside it."""
+    transcripts and kept tool results are beside it. The transcript comes last and whole: one cut off, by a full disk or
+    a crash, would be the session's newest, which its resume goes on from."""
     local = home / "projects" / transcript.parent.name / transcript.name
     local.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(transcript, local)
     if (beside := transcript.with_suffix("")).is_dir():
         shutil.copytree(beside, local.with_suffix(""), dirs_exist_ok=True)
+    copying = local.with_name(f".{local.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copy2(transcript, copying)
+        os.replace(copying, local)
+    finally:
+        copying.unlink(missing_ok=True)
     return local
 
 

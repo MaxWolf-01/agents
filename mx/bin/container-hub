@@ -5165,9 +5165,9 @@ def take_over(session: str) -> str | None:
     if not (account := own_account(found["account"])):
         print(f"not taking over {session}: it ran under ~/{found['account']}, which is no account of this host's", file=sys.stderr, flush=True)
         return None
-    local = front_end.of(found["transcript"]).bring(found["transcript"], account)
     if (pages := found["copy"].root / found["account"] / PAGES / session).is_dir():
         shutil.copytree(pages, account / PAGES / session, dirs_exist_ok=True)
+    local = front_end.of(found["transcript"]).bring(found["transcript"], account)  # after the pages: with it here, none is taken again
     if said["unit"] and said["unit"].get("key") == session:
         with lock:
             save(said["unit"])

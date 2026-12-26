@@ -2,7 +2,9 @@
 them costs its own page or unit at most, never the rail of every other."""
 
 import http.server
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -143,6 +145,41 @@ def test_text_goes_out_naming_the_encoding_it_is_in(w: InProcess, name: str, bod
 ])
 def test_a_page_that_names_no_encoding_goes_out_naming_the_one_it_is_in(w: InProcess, body: str | bytes, kind: str) -> None:
     assert w.hub.html_type(body if isinstance(body, bytes) else body.encode()) == kind
+
+
+# --- a copy that stops halfway
+
+def released_to_here(w: InProcess, session: str) -> tuple[bytes, Path]:
+    """A session pc released to this host, in this host's copy of pc: its transcript, and the copy of its account."""
+    w.hub.HOST, w.hub.COPIES = "here", w.home / "copies"
+    root = w.hub.COPIES / "pc" / w.hub.USER
+    page(root.with_name(f"{w.hub.USER}.pulled.json"), json.dumps({"home": "/home/x", "at": w.clock.now}))
+    said = fakes.transcript(session, w.home, *({"type": "user", "n": n} for n in range(50)), branch="HEAD").encode()
+    held = page(root / ".claude" / "projects" / "-x" / f"{session}.jsonl", said.decode())
+    page(held.with_name(session + w.hub.RELEASE), json.dumps({"to": "here", "at": w.clock.now, "from": "pc", "unit": None}))
+    page(root / ".claude" / "session-pages" / session / "session.md", "# From pc\n")
+    (w.home / ".claude" / "projects").mkdir(parents=True, exist_ok=True)
+    return said, root / ".claude"
+
+
+@pytest.mark.parametrize("stops", ["copy2", "copytree"])
+def test_a_session_whose_copy_here_stopped_halfway_is_taken_over_whole_at_the_next_try(w: InProcess, monkeypatch: pytest.MonkeyPatch, stops: str) -> None:
+    said, _ = released_to_here(w, STRANGER)
+
+    def full(source, to, **how):
+        Path(to).parent.mkdir(parents=True, exist_ok=True)
+        if stops == "copy2":
+            Path(to).write_bytes(Path(source).read_bytes()[:100])
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as disk:
+        disk.setattr(shutil, stops, full)
+        with pytest.raises(OSError):
+            w.hub.take_over(STRANGER)
+    assert w.hub.own_transcripts(STRANGER) == [], "half a transcript is no session of this host's"
+    assert w.hub.take_over(STRANGER) == "pc"
+    assert [path.read_bytes() for path in w.hub.own_transcripts(STRANGER)] == [said]
+    assert (pages_of(w, STRANGER) / "session.md").read_text() == "# From pc\n"
 
 
 # --- what only the process itself shows
