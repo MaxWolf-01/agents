@@ -1821,7 +1821,8 @@ def report_pages() -> dict[Path, tuple[str, list[dict]]]:
     for log in sorted(RUN_LOGS.glob("*.jsonl")):
         lines = jsonl(log, naming='"page"')
         named = [line for line in lines if isinstance(line.get("page"), str)]
-        if named and (page := Path(named[-1]["page"])).suffix == ".html" and page.is_file():
+        # resolved, as /f/ resolves what it is asked for: a job names the page by a link in its path as often as not
+        if named and (named_page := Path(named[-1]["page"])).is_file() and (page := named_page.resolve()).suffix == ".html":
             found[page] = (log.stem, lines)
     return found
 
