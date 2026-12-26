@@ -908,11 +908,7 @@ def check_linked(session: "Session", turn: "Turn") -> None:
     which the Stop hook keeps from the container hub, or a page an agent made that nobody read cold as it stands
     (`cold-read`). A page whose read failed says so, and passes."""
     text = turn.path.read_text()
-    front = FRONTMATTER.match(text)  # the user's own words, which the page links nothing in
-    bare = [*(link.path for link in turn.links), *(q.blind for q in turn.questions if isinstance(q, Question) and q.blind)]
-    with rendering(session):
-        linked = linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in bare))
-    for file in linked:
+    for file in linked_by(session, turn):
         if holds_secret(file):
             why = (f"{file} holds a secret by its place, so the container hub is not given it and a link to it opens nothing there. "
                    "Name it in plain text, with no link and no backticks")
@@ -922,6 +918,16 @@ def check_linked(session: "Session", turn: "Turn") -> None:
             continue
         n = next((n for n, line in enumerate(text.split("\n"), start=1) if file.name in line), None)
         raise RecordError(turn.path, n, why)
+
+
+def linked_by(session: "Session", turn: "Turn", there: bool = True) -> list[Path]:
+    """Every file on this machine the turn's record links, or its notes where `turn` is read from them; without `there`,
+    those that are gone by now too."""
+    text = turn.path.read_text()
+    front = FRONTMATTER.match(text)  # the user's own words, which the page links nothing in
+    bare = [*(link.path for link in turn.links), *(q.blind for q in turn.questions if isinstance(q, Question) and q.blind)]
+    with rendering(session):
+        return linked_files(block(text[front.end() if front else 0:]) + "".join(f'<a href="{esc(href(path))}">' for path in bare), there)
 
 
 def check_links(root: Path, directory: Path, turn: "Turn") -> None:
@@ -947,8 +953,11 @@ def made_page(file: Path) -> bool:
     """Whether a file is a page an agent wrote for the user to read, rather than one a command of mx's rendered."""
     if file.suffix != ".html" or not MADE_IN.search(str(file)):
         return False
-    with file.open(errors="replace") as page:
-        head = page.read(4096)
+    try:
+        with file.open(errors="replace") as page:
+            head = page.read(4096)
+    except FileNotFoundError:  # its path is all that is left to go by
+        return True
     return not any(mark in head for mark in TOOL_MADE)
 
 
@@ -2906,11 +2915,12 @@ def local_file(path: str, root: Path, directory: Path | None = None) -> Path:
     return (directory if directory is not None and local.parts[:1] == (ARTEFACTS,) else root) / local
 
 
-def linked_files(rendered: str) -> list[Path]:
-    """Every file on this machine that HTML rendered here links, once each, in its order; a directory is none."""
+def linked_files(rendered: str, there: bool = True) -> list[Path]:
+    """Every file on this machine that HTML rendered here links, once each, in its order; a directory is none. Without
+    `there`, every path it links, whatever is at it now."""
     urls = (html.unescape(url) for url in re.findall(r'<a [^>]*?href="(file:[^"]*)"', rendered))
     paths = dict.fromkeys(Path(urllib.parse.unquote(urllib.parse.urlsplit(url).path)) for url in urls)
-    return [path for path in paths if os.path.isfile(path)]
+    return [path for path in paths if not there or os.path.isfile(path)]
 
 
 SECRET_PLACES = ("~/.ssh", "~/.dotfiles/secrets")

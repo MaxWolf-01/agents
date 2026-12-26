@@ -33,7 +33,8 @@ record's headline, a line linking the hub's tab at the session's unit, or the pa
 hub answers, and under it a line for each question and to-do waiting on them (`waiting`).
 
 Every decision is one JSON line in `session_log.LOG`: the verb, why the
-hook took that path, and the session directory it resolved.
+hook took that path, and the session directory it resolved. A record that links pages an agent made leaves one more,
+which says what the user was shown and by what it was made (`pages_shown`), for `shown` to join with what became of it.
 """
 
 import http.client
@@ -54,11 +55,13 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 
 import session_log  # noqa: E402
 from base_harness import on_the_hub, read  # noqa: E402
+from cold_stamp import digest  # noqa: E402
+from installed import mx_at  # noqa: E402
 from live_hook import locked, no_turn  # noqa: E402
 from session_dir import left_alone, session_directory  # noqa: E402
 from session_page import (  # noqa: E402
     EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, holds_secret, inline,
-    linked_files, make_session_directory, note_account, numbered, open_questions, open_todos, read_session, read_stamped,
+    linked_by, linked_files, made_page, make_session_directory, note_account, numbered, open_questions, open_todos, read_session, read_stamped,
     strip_tags, write_page, written_this_turn,
 )
 
@@ -255,6 +258,19 @@ def file_links(session_id: str, cwd: Path, page: str) -> dict[str, list[str]]:
     return came
 
 
+def pages_shown(session: Session, turn: Turn) -> dict | None:
+    """The log's fields for the pages an agent made that the turn's record links, None where it links none: each page's
+    path and its content (`cold_stamp.digest`), so that one shown again unchanged is no new round; and the mx the session
+    runs."""
+    pages = []
+    for file in linked_by(session, turn):
+        if made_page(file):
+            pages.append({"path": str(file), "digest": digest(file.read_text(errors="replace"))})
+    if not pages:
+        return None
+    return {"shown": pages, "turn": turn.number, "mx": mx_at()}
+
+
 def open_in_browser(target: str) -> str:
     """Open a page, file or URL in the browser, without waiting on it, and say what came of that. A
     host with no `xdg-open`, or one that fails to start, leaves the turn as it was."""
@@ -309,6 +325,8 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
         if decision.shown:
             line = f"{decision.shown} · {unit or (directory / PAGE).as_uri()}"
             event.answer(shown="\n".join((decision.headline, line, *decision.waiting)))
+            if pages := pages_shown(session, written_this_turn(session)):
+                session_log.log(event.session, **pages)
     elif decision.verb == "send back":
         event.answer(context=decision.reason)
     # the turn is over, and the page just rendered holds its calls where it holds the turn

@@ -25,6 +25,7 @@ from itertools import groupby
 from pathlib import Path
 
 import base_harness
+from installed import mx_at
 
 KEPT = 2048  # bytes of each output a line without a result holds
 # The values `report` uses for the fields a line lacks.
@@ -90,7 +91,7 @@ def line_of(known: dict, status: int, ended: str, events: list[dict], result: di
     line = {
         **{field: known[field] for field in ("id", "at", "site", "repo", "ticket", "axis")},
         "attempt": int(known["attempt"]) if known["attempt"] else None,
-        **{field: known[field] for field in ("range", "host", "model", "effort")},
+        **{field: known[field] for field in ("range", "host", "model", "effort", "mx", "about")},
         "session": result.get("session_id") or init.get("session_id"),
         "ran": sorted(ran, key=lambda name: name or ""),
         "cost_usd": result.get("total_cost_usd"),
@@ -229,6 +230,7 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
     known = dict(field.split("=", 1) for field in fields) | {
         "id": str(uuid.uuid4()), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(started))),
         "duration_s": int(time.time()) - int(started), "host": os.uname().nodename.split(".")[0], "repo": repo_of(git_dir)}
+    known["mx"] = mx_at(Path(known["mx"]))
     outputs = [Path(output).read_text(errors="replace") for output in (stdout, stderr)]
     says = []
     try:

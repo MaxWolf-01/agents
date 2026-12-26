@@ -36,6 +36,7 @@ import pickup
 import session_page
 import stop_hook
 import session_log
+from cold_stamp import marked
 from live_hook import LIVE
 from session_checks import (
     ACCOUNT_VARIABLE, BEFORE_IT, DRAWN, RECORD_05, LEFT_ALONE, LISTS_A_QUESTION, LONG, SPOKEN_AFTER, TASK_DONE, TURN_ANCHOR, TURN_ENDED, TURN_STARTS,
@@ -369,7 +370,27 @@ def test_a_render_opens_no_artefact_the_turns_record_links(
     run(payload(worked_example, unrecorded))
     assert shown(capsys)
     assert opened == [str(worked_example / PAGE)]
-    assert logged(attended, "artefact") == []
+    assert logged(attended, "artefact") == logged(attended, "shown") == [], "neither link is a page that is there"
+
+
+def test_a_page_the_record_shows_is_logged_with_its_content_and_the_mx_it_was_made_by(
+    worked_example: Path, unrecorded: Path, tmp_path: Path, run: Callable[[dict], None], attended: Path,
+) -> None:
+    """what-became-of-a-page-is-on-record: written where it happens, by the tool that does it."""
+    page = tmp_path / "agent" / "show" / "x" / "spec.html"
+    page.parent.mkdir(parents=True)
+    page.write_text(marked("<p>The spec</p>", "read"))
+    (page.parent / "numbers.json").write_text("{}")
+    record = worked_example / "turns" / "05.md"
+    record.write_text(RECORD_05 + "\n## Links\n\n- [The spec](agent/show/x/spec.html)\n- [Its numbers](agent/show/x/numbers.json)\n")
+    with_write(unrecorded, "Write", record)
+    run(payload(worked_example, unrecorded))
+    page.write_text(marked("<p>The spec, shorter</p>", "read"))
+    run(payload(worked_example, unrecorded))
+    first, second = logged(attended, "shown")
+    assert (first["turn"], first["mx"].keys()) == (5, {"version", "skills"})
+    assert [p["path"] for p in first["shown"]] == [str(page)]
+    assert first["shown"][0]["digest"] != second["shown"][0]["digest"], "a page shown again changed is another round"
 
 
 def test_a_page_already_there_is_rendered_and_not_reopened_where_no_hub_answers(
