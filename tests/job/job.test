@@ -592,6 +592,13 @@ JOB_STATE_DIR="$scratch/100%H#S" "$job" run jt-percent --tty -- echo shown >/dev
 JOB_STATE_DIR="$scratch/100%H#S" "$job" wait jt-percent --deadline 20 >/dev/null
 check "a --tty job's output is in its log, whatever its directory's name" shown "$(tr -d '\r' < "$scratch/100%H#S/jt-percent/log")"
 
+# --- a name with a dot in it
+
+target=$("$job" run jt-dot.ted -- sleep 60 | sed -n 's/.*(tmux attach -t \(.*\))$/\1/p')
+# As attach reads its target, which a pane lookup does too.
+check "the target run names for attach finds the job's session" job-jt-dot.ted "$(tmux list-panes -t "$target" -F '#{session_name}' 2>&1)"
+"$job" rm jt-dot.ted >/dev/null
+
 # --- one name started twice at once
 
 for i in 1 2 3 4; do

@@ -205,6 +205,9 @@ paths() {
     kept=$dir/kept
     session_file=$dir/tmux
     session=job-$name
+    # What `tmux attach -t` takes: it reads a dot in a bare name as the start of a pane's.
+    attaches=$session
+    [[ $name != *.* ]] || attaches=$session:
 }
 
 # Reads which tmux session the run in $dir created.
@@ -291,7 +294,7 @@ cmd_run() {
         echo "done $name  $(cat "$status")"
         return
     fi
-    echo "started $name  pid=$(metaval pid "$meta")  (tmux attach -t $session)"
+    echo "started $name  pid=$(metaval pid "$meta")  (tmux attach -t $attaches)"
 }
 
 cmd_call() {
@@ -342,7 +345,7 @@ cmd_call() {
     # The line starts a line of its own, after a prompt left without a newline.
     output "" " so far" | sed '$a\'
     state="is still running after ${within}s"
-    [ "$(metaval tty "$meta")" = 1 ] && state="waits for input in its pane, which \`tmux attach -t $session\` reaches"
+    [ "$(metaval tty "$meta")" = 1 ] && state="waits for input in its pane, which \`tmux attach -t $attaches\` reaches"
     told=
     [ "$window" = 1 ] && [ -n "$(metaval agent "$meta")" ] && told=", and a message will say when it ends"
     echo "job $name $state: \`job wait $name\` waits for its end, \`job log $name\` reads its output, \`job stop $name\` ends it$told"
@@ -723,7 +726,7 @@ waits_on_max() {
     # The notification goes first and the mark last: a call returns on the mark, and by then max has been told.
     if command -v notify >/dev/null; then
         notifies=1
-        as_caller env TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --tmux "$session" "job $name waits for you" "$(printf '%s' "$*" | redact)" 2>/dev/null
+        as_caller env TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --tmux "$attaches" "job $name waits for you" "$(printf '%s' "$*" | redact)" 2>/dev/null
     fi
     sed -i '0,/^tty=0$/s//tty=1/' "$meta"
 }
@@ -1090,7 +1093,7 @@ cmd_stop() {
         done)         echo "stopped $name  $detail"; return ;;
         gone|removed) die "$name's runner ended without writing a status line" ;;
     esac
-    die "$name wrote no status line 30s after TERM; \`tmux attach -t $session\` shows what it is doing"
+    die "$name wrote no status line 30s after TERM; \`tmux attach -t $attaches\` shows what it is doing"
 }
 
 cmd_rm() {
