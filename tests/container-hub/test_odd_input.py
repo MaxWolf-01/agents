@@ -92,3 +92,11 @@ def test_one_link_the_hub_cannot_read_leaves_a_pages_others_their_answer(w: InPr
     (directory := w.home / "work").mkdir()
     odd = ["http://[host]:8377/", "~nobody-here/x", f"/{'x' * 300}/y"]
     assert w.hub.copying({"targets": [*odd, str(directory)]}, w.origins) == (200, {"copies": [str(directory)]})
+
+
+def test_the_hubs_own_root_is_no_page_of_a_unit(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    (cwd := w.home / "work").mkdir()
+    for root in (w.origins[0], w.origins[0] + "/"):
+        with pytest.raises(ValueError):
+            w.hub.open_page({"target": root, "session": ORCHESTRATOR, "cwd": str(cwd)}, w.origins, from_page=False)
+    assert w.hub.load(ORCHESTRATOR) is None and not w.hub.OPENED

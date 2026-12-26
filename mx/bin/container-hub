@@ -1375,6 +1375,8 @@ def read_target(target: str, cwd: str | None, origins: tuple[str, ...]) -> Page:
     """A path, a file:// URL, one of this hub's URLs (at one of its origins) or any other URL, as the page it names."""
     parts = urllib.parse.urlsplit(target)
     if parts.scheme in ("http", "https") and f"{parts.scheme}://{parts.netloc}" in origins:
+        if parts.path in ("", "/"):  # read on as a path, it would name the opener's directory, or the root of the disk
+            raise ValueError(f"{target} is the hub tab, which is no page of a unit")
         return read_target(urllib.parse.urlunsplit(("", "", parts.path, parts.query, "")), cwd, origins)
     if parts.scheme == "file":
         return page_of_path(Path(urllib.parse.unquote(parts.path)), parts.query)
@@ -7313,7 +7315,7 @@ def open_pages(args: Open) -> int:
             say(f"no file at {path.resolve()}, so nothing opens")
             missing = 1
             continue
-        own = bool(hub) and (target == f"{hub}/" or target.startswith(f"{hub}/u/"))
+        own = bool(hub) and (target.rstrip("/") == hub or target.startswith(f"{hub}/u/"))
         if status and not own:
             asked, answer = hub_ask("POST", "/api/open", {"target": target, "cwd": os.getcwd()}
                                     | ({"session": session} if session else {}) | ({"lane": args.lane} if args.lane else {}))
