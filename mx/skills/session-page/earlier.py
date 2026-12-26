@@ -60,7 +60,7 @@ from live_hook import locked  # noqa: E402
 from narrator import cards_of  # noqa: E402
 from session_dir import left_alone, pages_directory  # noqa: E402
 from session_page import (  # noqa: E402
-    EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, local_commands, located, message_text, numbered,
+    CARRIED, EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, local_commands, located, message_text, numbered, own_records,
     predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, write_page,
 )
 from session_plan import read_plan  # noqa: E402
@@ -187,7 +187,7 @@ def main() -> None:
     except FileExistsError:
         return
     # a message sent as the turn ended is the next turn's
-    ended = datetime.fromtimestamp(min(path.stat().st_mtime for path in (directory / "turns").glob("*.md")), UTC)
+    ended = datetime.fromtimestamp(min(path.stat().st_mtime for path in own_records(directory)), UTC)
     entries = [e for e in read_transcript(transcript) if "timestamp" not in e or datetime.fromisoformat(e["timestamp"]) <= ended]
     cwd, _ = opening_of(transcript) or ("", "")
     if why := no_look(entries, cwd):
@@ -223,7 +223,7 @@ def no_look(entries: list[dict], cwd: str) -> str:
 def list_earlier(directory: Path, transcript: Path, entries: list[dict], cwd: str) -> list[EarlierNote] | None:
     """WRITER's note on each earlier session that matters to this one, the most relevant first, as `EARLIER` holds it."""
     message = "\n\n".join(text for _, text in said(entries) if not OWN.match(text))
-    answer = "\n\n".join(FRONTMATTER.sub("", path.read_text(), count=1).strip() for path in sorted((directory / "turns").glob("*.md")))
+    answer = "\n\n".join(FRONTMATTER.sub("", path.read_text(), count=1).strip() for path in own_records(directory))
     top = f"# His message, typed in {place(cwd)}\n\n{message[:3000]}\n\n# The agent's first answer\n\n{answer[:6000]}"
 
     def search(about: dict) -> list[EarlierNote]:
@@ -292,14 +292,18 @@ class Earlier:
         title, name = self.title.lower(), names.get(self.id, "")
         return len(title.split()) > 2 and title in message.lower() or bool(name) and re.search(rf"\b{re.escape(name)}\b", message) is not None
 
+    @functools.cached_property
+    def records(self) -> list[Path]:
+        """The numbered records of its own turns."""
+        return [path for path in numbered(self.directory / "turns") if path.name != CARRIED]
+
     @property
     def headlines(self) -> list[str]:
-        return [heading(path) for path in numbered(self.directory / "turns")]
+        return [heading(path) for path in self.records]
 
     @property
     def newest(self) -> str:
-        records = numbered(self.directory / "turns")
-        return heading(records[-1]) if records else ""
+        return heading(self.records[-1]) if self.records else ""
 
     @property
     def thing(self) -> Thing:
@@ -325,7 +329,7 @@ class Earlier:
             "plan": " // ".join(line(step.text, 120) for step in read_plan(self.directory)[:14]),
             "its last answer ends": line(replies[-1][-600:], 400) if replies else "",
         }
-        records = [FRONTMATTER.sub("", path.read_text(), count=1).strip()[:RECORD] for path in numbered(self.directory / "turns")[-RECORDS:]]
+        records = [FRONTMATTER.sub("", path.read_text(), count=1).strip()[:RECORD] for path in self.records[-RECORDS:]]
         return "\n".join([f"{typed[0][0].astimezone():%Y-%m-%d %H:%M} to {self.last:%Y-%m-%d %H:%M}, in {place(self.cwd)}",
                           *(f"{name}: {text}" for name, text in parts.items() if text),
                           *(f"<turn>\n{text}\n</turn>" for text in records)])
@@ -453,12 +457,16 @@ class Asked(Thing):
 
 def asked_elsewhere(directory: Path) -> list[Asked]:
     """The questions other sessions put to the user within WINDOW, the latest session's first. Those of the sessions
-    this one continues are its own to ask again."""
+    this one continues are its own to ask again, and one a later context took over is that context's, whose page has
+    the answer."""
     own = line_before(directory)
-    return [thing for s in recent_sessions(directory.name) if s.id not in own for thing in questions_of(s)]
+    asked = [(s, record, tag, thing) for s in recent_sessions(directory.name) for record, tag, thing in questions_of(s)]
+    taken_over = {(predecessor(s.directory), tag) for s, record, tag, _ in asked if record.name == CARRIED}
+    return [thing for s, _, tag, thing in asked if s.id not in own and (s.id, tag) not in taken_over]
 
 
-def questions_of(s: Earlier) -> Iterator[Asked]:
+def questions_of(s: Earlier) -> Iterator[tuple[Path, str, Asked]]:
+    """Each question a record of the session's page holds, by that record and its tag."""
     for record in numbered(s.directory / "turns"):
         if "\n## Questions" not in record.read_text():
             continue
@@ -469,8 +477,8 @@ def questions_of(s: Earlier) -> Iterator[Asked]:
         for q in turn.questions:
             if isinstance(q, Question):
                 options = " / ".join(line(o.text, 45) for o in q.options)
-                yield Asked(f"{s.id} {q.tag}", f"{turn.date} {line(s.title, 60)} | {line(q.headline, 170)} | {options}",
-                            functools.partial(question_whole, s, q, turn.date), functools.partial(question_told, s, q, turn.date))
+                yield record, q.tag, Asked(f"{s.id} {q.tag}", f"{turn.date} {line(s.title, 60)} | {line(q.headline, 170)} | {options}",
+                                         functools.partial(question_whole, s, q, turn.date), functools.partial(question_told, s, q, turn.date))
 
 
 def question_whole(s: Earlier, q: Question, date: str) -> str:

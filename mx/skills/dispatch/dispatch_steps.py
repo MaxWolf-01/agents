@@ -141,6 +141,11 @@ class Wait:
 
 
 @dataclass(frozen=True)
+class Now:
+    """The time, in UTC, as ISO 8601 to the second."""
+
+
+@dataclass(frozen=True)
 class HistoryOf:
     top: Path  # the `history.Repo` there
 
@@ -331,7 +336,7 @@ def ctl(args: list[str], caller: Caller) -> Steps[int]:
         yield from pull_runs(here, host)
         yield from forget_run(here, name)
         return 0
-    return (yield from forward(here, host, asked.args))
+    return (yield from registered(here, host, asked.sub, name, forward(here, host, asked.args)))
 
 
 def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
@@ -354,7 +359,7 @@ def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
             raise Died(f"{name} is not spawned: {candidate} did not take its ticket branches, as the lines above say")
         # Written before the spawn runs, so a failed one still says where to look.
         yield Edit(here.runs, lambda record: f"{record}{here.base}\t{name}\t{candidate}\n")
-        rc = yield from carried(here, candidate, "spawn", name, listed_prompt, [*asked.args, *repos])
+        rc = yield from registered(here, candidate, "spawn", name, carried(here, candidate, "spawn", name, listed_prompt, [*asked.args, *repos]))
         if rc == FULL and not host:  # nothing started there, so the run's record must not send a later command to it
             yield from forget_run(here, name)
         return rc
@@ -377,7 +382,8 @@ def resume(here: Here, host: str, asked: Ctl) -> Steps[int]:
     # Before anything below can fail, so the ticket never reads as waiting in `review`.
     if one_ticket((yield from tracked(name)), name)["status"] == "review":
         yield from tracker_wrote("set", name, "status=claimed", "--message", f"claim {name}")
-    return (yield from in_a_slot(host, asked, lambda candidate: carried(here, candidate, "resume", name, "", asked.args)))
+    return (yield from in_a_slot(host, asked, lambda candidate: registered(
+        here, candidate, "resume", name, carried(here, candidate, "resume", name, "", asked.args))))
 
 
 def in_a_slot(host: str, asked: Ctl, attempt: Callable[[str], Steps[int]]) -> Steps[int]:
@@ -455,6 +461,10 @@ def place_spawn(name: str, asked: Ctl) -> Steps[list[str]]:
 def wait(args: list[str], caller: Caller) -> Steps[int]:
     here = yield from locate(caller)
     host = yield from ticket_host(here, args[0])
+    return (yield from registered(here, host, "wait", args[0], waited(here, host, args)))
+
+
+def waited(here: Here, host: str, args: Sequence[str]) -> Steps[int]:
     for attempt in range(1, 9):
         rc = (yield on_host(here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "wait", *args)).code
         if rc != SSH_LOST:  # a lost connection is retried for two minutes
@@ -545,6 +555,7 @@ class Caller:
     home: Path
     env: Mapping[str, str]
     skill: Path  # where dispatch's scripts are
+    session: str = ""  # the id of the agent's session that runs it, empty for a person's shell
     pid: int = 0
     runner: str = ""  # DISPATCH_RUNNER's file, absolute
 
@@ -816,10 +827,57 @@ def forget_run(here: Here, name: str) -> Steps[None]:
     """Drops <name>'s lines for this branch, once its run is cleaned up."""
     if (yield Read(here.runs)) is not None:
         yield Edit(here.runs, lambda record: forgotten(record, here.base, name))
+    register = here.caller.home / REGISTER
+    if (yield Read(register)) is not None:
+        yield Edit(register, lambda text: "".join(f"{line}\n" for line in text.splitlines() if not of_run(line, here, name)))
 
 
 def forgotten(record: str, base: str, name: str) -> str:
     return "".join(f"{line}\n" for line in record.splitlines() if line.split("\t")[:2] != [base, name])
+
+
+# ---- the register of sessions ------------------------------------------------
+# session TAB last TAB at TAB host TAB dispatch state dir TAB base TAB slug, a line for each session that started, resumed
+# or waited on a run from this machine, the newest last. `last` is what it did last, or `ended` once it saw the run end;
+# the session is `-` for a person's shell. One file for every repo here, so a session is found from anywhere.
+
+REGISTER = f"{STATE_ROOT}/sessions"
+LAST = {"spawn": "started", "resume": "resumed", "wait": "waited"}
+
+
+def registered(here: Here, host: str, sub: str, name: str, command: Steps[int]) -> Steps[int]:
+    """<command>, which runs dispatch-ctl's <sub> on <host>, with what it makes known of <name>'s run on the register: a
+    start once it took, a wait as it begins, and the end that a wait or a stop saw."""
+    def note(last: str) -> Steps[None]:
+        at = yield Now()
+
+        def noted(text: str) -> str:
+            theirs = here.caller.session or "-"
+            kept = [line for line in text.splitlines() if not (of_run(line, here, name) and line.startswith(f"{theirs}\t"))]
+            return "".join(f"{line}\n" for line in [*kept, "\t".join((theirs, last, at, host, str(here.state), here.base, name))])
+        yield Edit(here.caller.home / REGISTER, noted)
+
+    if sub == "wait":
+        yield from note(LAST[sub])
+    rc = yield from command
+    if rc == 0 and sub in ("spawn", "resume"):
+        yield from note(LAST[sub])
+    if (sub, rc) in (("wait", 0), ("wait", 1), ("stop", 0)):  # a wait's 1 is a run that is gone
+        yield from note("ended")
+    return rc
+
+
+def of_run(line: str, here: Here, name: str) -> bool:
+    return line.split("\t")[4:] == [str(here.state), here.base, name]
+
+
+def runs_of(register: str, sessions: Sequence[str]) -> list[list[str]]:
+    """The host, base, slug, last and at of each run one of <sessions> is on the register for, the newest first; what any
+    session did last to a run says how it stands."""
+    lines = [line.split("\t") for line in register.splitlines()]
+    theirs = {tuple(run) for session, _, _, _, *run in lines if session in sessions}
+    newest = {tuple(run): (at, last, host) for _, last, at, host, *run in lines}  # the file's order is that of time
+    return [[host, *run[1:], last, at] for run, (at, last, host) in sorted(newest.items(), key=lambda one: one[1], reverse=True) if run in theirs]
 
 
 def ticket_host(here: Here, slug: str) -> Steps[str]:
@@ -1400,9 +1458,16 @@ def retirable(here: Here, slug: str, host: str, probe: str, listed: Listed) -> S
 
 def ps(args: list[str], caller: Caller) -> Steps[int]:
     """A row per worker, then a count per state; what went unread is an `unreachable`,
-    `unreadable` or `incomplete` row. In color on a terminal or with --color, unless NO_COLOR."""
+    `unreadable` or `incomplete` row. In color on a terminal or with --color, unless NO_COLOR.
+    With --session, what the register here says, which no host is asked for."""
+    if args[:1] == ["--session"]:
+        if not args[1:]:
+            raise Died("--session takes the ids of one or more sessions")
+        for row in [["HOST", "BASE", "TICKET", "LAST", "AT"], *runs_of((yield Read(caller.home / REGISTER)) or "", args[1:])]:
+            yield Print("\t".join(row))
+        return 0
     if set(args) - {"--color", "--follow"}:
-        raise Died("ps takes --color and --follow and nothing else")
+        raise Died("ps takes --color and --follow, or --session and ids, and nothing else")
     terminal = yield Terminal()
     color = (terminal is not None or "--color" in args) and not caller.env.get("NO_COLOR")
     if "--follow" in args:
