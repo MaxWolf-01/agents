@@ -354,18 +354,26 @@ cmd_call() {
     # The stopping trap goes in before the held signal is looked at, so no signal lands between the two.
     trap '( cmd_stop "$name" ) >/dev/null 2>&1; exit 130' INT TERM HUP
     [ -n "$interrupted" ] && { ( cmd_stop "$name" ) >/dev/null 2>&1; exit 130; }
-    ends=
-    [ "$window" = 0 ] || ends_in "$within"
-    until_event job "$dir" asks 1 ends "$ends"
+    asked=
+    if [ "$window" = 1 ]; then
+        ends_in "$within"
+        local window_ends=$ends
+        until_event job "$dir" asks 1 ends "$(( window_ends - 100 * ANSWER_WAIT ))"
+        [ "$event" != deadline ] || { ask_for_agent; until_event job "$dir" asks 1 ends "$window_ends"; }
+    else
+        until_event job "$dir" asks 1
+    fi
     # Whichever of the call and the runner takes `claim` first says how the end is told: the runner, as its command has
     # ended, so the call returns the output; the call, once its window is over or the command waits for input, so a
     # message tells it.
     local moved=
     case $event in asks|deadline)
-        read_agent < <(started_by 2>/dev/null)
-        set_meta session "$agent_session" agent "$agent" unknown "$unknown" as "$(commands_on_one_line "$as")"
+        [ -n "$asked" ] || ask_for_agent
+        read_agent "$answer_by" <&"$answer"
+        write_agent "$as"
         if mkdir "$dir/claim" 2>/dev/null; then moved=1; rm -f "$dir/argv"; else until_event job "$dir"; fi ;;
     esac
+    [ -z "$asked" ] || kill_tree "$asked"
     case $event in
         gone)    output "exit 4, " ""
                  echo "job: $name's runner $detail died without a status line" >&2
@@ -437,7 +445,7 @@ start() {
     }
     own_session
     # A run's agent is asked for here, since a session is known by the processes above this one, and the runner reads the
-    # answer. A call asks once it returns without its job.
+    # answer. A call asks as its window nears its end.
     # Open for reading too, so neither end waits for the other to come.
     local asked= said
     if [ "$call" = 0 ]; then
@@ -461,25 +469,45 @@ start() {
     [ -z "$asked" ] || exec {said}>&-
 }
 
-# The session this is run in, on three lines: its id and the address of its messages, both empty outside one, and why
-# that could not be told, else empty.
+ANSWER_WAIT=5  # seconds `session-message address` has to answer
+
+# started_by [<command>...]: the session this is run in, on three lines: its id and the address of its messages, both empty
+# outside one, and why that could not be told, else empty. `session-message` is run by <command> where one is given.
 started_by() {
     local told
     if ! command -v session-message >/dev/null; then
         told=$'\n\n'"no session-message on PATH, which mx has in its bin/"
-    elif ! told=$(session-message address 2>"$dir/.why-agent"); then
+    elif ! told=$("$@" session-message address 2>"$dir/.why-agent"); then
         told=$'\n\n'"session-message address: $(tail -n 1 "$dir/.why-agent")"
     fi
     rm -f "$dir/.why-agent"
     printf '%s\n\n\n' "$told"
 }
 
-# Reads what started_by says, on stdin, into agent_session, agent and unknown.
-read_agent() {
-    agent_session= agent= unknown=
-    IFS= read -r -t 5 agent_session && IFS= read -r agent && IFS= read -r unknown ||
-        unknown="session-message address gave no answer in 5 s"
+# ask_for_agent [<command>...]: starts started_by, as `asked`, whose answer is to be read from the descriptor `answer` by
+# `answer_by`, as `ends_in` counts.
+ask_for_agent() {
+    local ends
+    exec {answer}< <(started_by "$@" 2>/dev/null)
+    asked=$!
+    ends_in "$ANSWER_WAIT"
+    answer_by=$ends
 }
+
+# read_agent <by>: reads what started_by says, on stdin, into agent_session, agent and unknown.
+read_agent() {
+    local up left
+    read -r up _ < /proc/uptime
+    left=$(( $1 - 10#${up/./} ))
+    [ "$left" -gt 0 ] || left=1  # what has been said is read all the same
+    printf -v left '%d.%02d' "$(( left / 100 ))" "$(( left % 100 ))"
+    agent_session= agent= unknown=
+    IFS= read -r -t "$left" agent_session && IFS= read -r agent && IFS= read -r unknown ||
+        unknown="session-message address gave no answer in $ANSWER_WAIT s"
+}
+
+# write_agent <as>: gives a call's meta what read_agent read, and the text the call was given with --as.
+write_agent() { set_meta session "$agent_session" agent "$agent" unknown "$unknown" as "$(commands_on_one_line "$1")"; }
 
 # Moves the ended run under <name> to prev/, over the one there before. A
 # running job is refused: its log is still being written, and its reader is
@@ -549,7 +577,9 @@ cmd_exec() {
     label= agent_session= agent= unknown=
     if [ "$call" = 0 ]; then
         [ -z "${argv[0]}" ] || label=$(printf '%s' "${argv[0]}" | one_line)
-        read_agent <> "$dir/agent"
+        local ends
+        ends_in "$ANSWER_WAIT"
+        read_agent "$ends" <> "$dir/agent"
         rm -f "$dir/argv" "$dir/agent"
     fi
     caller_var JOB_MESSAGE_WAIT message_wait

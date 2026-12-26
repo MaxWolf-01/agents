@@ -773,6 +773,13 @@ late=$(UNTIL=$JOB_STATE_DIR/jt-call-late/status stood_in "$job" call jt-call-lat
     bash -c 'until [ -e "$0" ]; do sleep 0.1; done; echo late; exit 3' "$scratch/heard.asked")
 check "a command that ends as its call is about to leave it running is told by the call alone" "3|late||gone" \
     "$?|$late|$(heard "$scratch/heard")|$([ -e "$JOB_STATE_DIR/jt-call-late" ] && echo kept || echo gone)"
+since=$EPOCHSECONDS
+SLOW=60 stood_in "$job" call jt-call-in-time --within 5 -- sleep 6158 >/dev/null
+check "a call whose agent's address does not come returns as its window ends all the same" "0 in time" \
+    "$? $([ $(( EPOCHSECONDS - since )) -lt 9 ] && echo in time)"
+check "and has no answer waited for behind it" "gone session-message address gave no answer in 5 s" \
+    "$(kill -0 "$(cat "$scratch/heard.pid")" 2>/dev/null || echo gone) $(unknown_in jt-call-in-time)"
+"$job" rm jt-call-in-time >/dev/null
 # The call, its window over, and the runner, its command asking for input, each write the job's meta: held at its lock, both
 # wait, and once it is free neither has undone the other's.
 both=$JOB_STATE_DIR/jt-both-write
