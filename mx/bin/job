@@ -484,6 +484,7 @@ read_agent() {
 retire() {
     [ "$(job_state "$status" "$meta")" = running ] &&
         die "job '$name' is running (pid $(metaval pid "$meta"), since $(metaval started "$meta")); \`job wait $name\` for it, or \`job stop $name\`"
+    end_reminder
     # The runner may have a message on its way, which it keeps with its run as it ends: the files move after that.
     if own_session && own_tmux kill-session -t "$session_id" 2>/dev/null; then
         local ends event detail
@@ -580,6 +581,8 @@ cmd_exec() {
         # In the foreground, in the runner's process group, so Ctrl-C in the
         # pane and `job stop` reach it and the runner alike.
         own_tmux pipe-pane -t "$pane_id" "cat >> $(printf %q "$log")"
+        # So does the hangup of a pane that is closed, which the runner outlives to tell the end.
+        trap : HUP
         "${wrap[@]}" env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@"
         rc=$?
         own_tmux pipe-pane -t "$pane_id"
@@ -704,6 +707,7 @@ waits_on_max() {
 # killed, since nothing else would tell of the job again.
 remind() {
     local marks=() i due ends event= detail
+    trap '' TERM  # `job stop` sends it to the runner's whole group, and the command may live on
     if [ "$until_stopped" = 0 ]; then
         read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
         [ "$call" = 0 ] || mapfile -t marks < <(printf '%s\n' "${remind_call_at:-300}" "${marks[@]}" | sort -nu)
@@ -714,15 +718,19 @@ remind() {
         until_event pid $$ ends "$ends"
         [ "$event" = deadline ] || break
         # A call that has not returned holds its agent, and tells it of the job itself.
-        [ "$call" = 0 ] || [ -d "$dir/claim" ] || continue
-        [ "$call" = 0 ] || agent=$(metaval agent "$meta")
+        if [ "$call" = 1 ]; then
+            [ -d "$dir/claim" ] || continue
+            agent=$(metaval agent "$meta")
+        fi
         [ -n "$agent" ] || return
         message "Job $name is still running" ", $(span "${marks[i]}") after it started: \`$(said_command)\`. \`job log $name\` shows its output." \
             "$(( ${marks[i+1]:-$(( marks[i] + ${message_wait:-86400} ))} - marks[i] ))"
     done
     [ "$event" = gone ] || until_event pid $$
-    [ "$call" = 0 ] || ! mkdir "$dir/claim" 2>/dev/null || return
-    [ "$call" = 0 ] || agent=$(metaval agent "$meta")
+    if [ "$call" = 1 ]; then
+        if mkdir "$dir/claim" 2>/dev/null; then return; fi
+        agent=$(metaval agent "$meta")
+    fi
     [ -z "$agent" ] || message "Job $name lost its runner" \
         " after $(span "$(( EPOCHSECONDS - started ))"), so nothing will tell how it ends: \`$(said_command)\`. \`job log $name\` shows its output." \
         "${message_wait:-86400}"
@@ -769,9 +777,17 @@ kill_tree() {
         { read -ra of < "$thread/children"; } 2>/dev/null
         kids+=("${of[@]}")
     done
-    kill "$1" 2>/dev/null
+    kill -HUP "$1" 2>/dev/null
     kill -CONT "$1" 2>/dev/null
     for kid in "${kids[@]}"; do kill_tree "$kid"; done
+}
+
+# Ends the reminder a killed runner left, in the process group that runner led, where the hangup of its session does not
+# reach. A runner that lives ends its own.
+end_reminder() {
+    local pid
+    [ "$(job_state "$status" "$meta")" = gone ] && [ -s "$meta" ] || return 0
+    for pid in $(pgrep -g "$(metaval pid "$meta")" -f "__exec $name\$"); do kill_tree "$pid"; done
 }
 
 # --- wait
@@ -1152,6 +1168,7 @@ forget() {
         [ "$(job_state "$status" "$meta")" = running ]; then
         die "$name is running, and no tmux session is known to be its own; \`job stop $name\` ends it"
     fi
+    end_reminder
     rm -rf "$dir"
 }
 
