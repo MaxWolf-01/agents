@@ -41,8 +41,6 @@ printf '%s\\n' "$as" > "$STUB/jobs/$name/as"
 (cd "$cwd" && "$@") > "$STUB/jobs/$name/log" 2>&1
 echo $? > "$STUB/jobs/$name/exit"
 echo "started $name"
-cat "$STUB/untold" 2>/dev/null
-exit 0
 """
 # A stand-in `claude`: notes its argv, environment and message, writes the report the message names unless told not
 # to, and answers as `claude -p --output-format stream-json` does, which model-runs reads.
@@ -187,12 +185,6 @@ def test_continue_with_no_run_of_that_name_starts_nothing(stub: Path) -> None:
 
 
 @pytest.mark.starts_process
-def test_a_spawn_whose_end_no_message_will_tell_says_so(stub: Path) -> None:
-    (stub / "untold").write_text("no message will say when it ends: no adapter answers\n")
-    assert launched(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low").stdout.splitlines()[-1] == "no message will say when it ends: no adapter answers"
-
-
-@pytest.mark.starts_process
 def test_a_run_that_wrote_no_report_ends_non_zero_and_says_so(stub: Path) -> None:
     (stub / "silent").touch()
     launched(stub, "quiet", "x", "--model", "opus", "--effort", "low")
@@ -273,6 +265,16 @@ def test_a_start_is_held_as_its_environment_says_and_caches_as_it_was_asked(
         assert after(asked, "--inherit") == ("nothing" if held else "project")
         assert ("--permissions" in asked, "--plugin" in asked) == (not held, not held) and set(held or []) <= set(asked)
         assert ((tmp_path / name / "1/prompt.md").read_text() == (SPAWN.parent / "prompt.md").read_text()) == bool(held)
+
+
+def test_a_spawn_whose_end_no_message_will_tell_says_so(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    untold = "no message will say when it ends: no adapter answers\n"
+    monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, f"started survey\n{untold}", ""))
+    assert script.main(script.Args("survey", "x", "opus", "low", json=True)) == 0
+    told = capsys.readouterr()
+    assert (json.loads(told.out)["name"], told.err) == ("survey", untold)
 
 
 @pytest.mark.starts_process

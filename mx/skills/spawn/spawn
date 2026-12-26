@@ -140,12 +140,13 @@ def main(args: Args) -> int:
     if started.returncode != 0:
         shutil.rmtree(run)
         return refuse(started.stderr.strip() or f"job run {args.name} exited {started.returncode}")
+    for line in started.stdout.splitlines()[1:]:  # that no message will come
+        print(line, file=sys.stderr)
     told = {"name": args.name, "run": str(run), "report": str(report), "session": session}
     if args.json:
         print(json.dumps(told))
     else:
         print(f"spawned {args.name}: job {args.name}, session {session}\nrun     {run}\nreport  {report}")
-        print("".join(f"{line}\n" for line in started.stdout.splitlines()[1:]), end="")  # that no message will come
     return 0
 
 

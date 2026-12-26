@@ -84,11 +84,7 @@ def nearest(present: list, processes: Iterable[tuple[int, list[str]]]) -> object
 
 
 def above(pid: int | None = None) -> Iterator[tuple[int, list[str]]]:
-    """Each process above this one, or above `pid`, nearest first, with its command line. `MX_ABOVE` names those above
-    a command that has ended, for one that asks in its place."""
-    if pid is None and "MX_ABOVE" in os.environ:
-        yield from ((int(named), argv) for named in os.environ["MX_ABOVE"].split() if (argv := command_line(named)))
-        return
+    """Each process above this one, or above `pid`, nearest first, with its command line."""
     pid = pid or os.getpid()
     while True:
         try:
@@ -98,13 +94,6 @@ def above(pid: int | None = None) -> Iterator[tuple[int, list[str]]]:
             yield pid, Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
         except OSError:  # it has ended
             return
-
-
-def command_line(pid: str) -> list[str]:
-    try:
-        return Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
-    except OSError:  # it has ended
-        return []
 
 
 def state() -> Path:

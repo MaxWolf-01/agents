@@ -91,12 +91,6 @@ def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: A
     assert agy.received.read_text() == "".join(f"agentapi|send-message|{to}|Job build ended.|" for to in (FIRST, SECOND))
 
 
-@pytest.mark.starts_process
-def test_one_who_asks_for_a_command_that_ended_names_the_processes_that_were_above_it(agy: Agy) -> None:
-    asked = subprocess.run([MESSAGE, "address"], env=agy.env | {"MX_ABOVE": f"{2**22 + 1} {agy.process.pid}"}, capture_output=True, text=True, check=True)
-    assert json.loads(asked.stdout.splitlines()[1])["pid"] == agy.process.pid
-
-
 ALONE = {"pid": 7, "started": "100", "session": FIRST, "alone": True}
 # Each is an address, the conversations its process has open, and where a message to it goes, or why nowhere.
 REACHED = {
