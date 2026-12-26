@@ -124,8 +124,12 @@ def main(args: Args) -> int:
     (run / "run").write_text(launch(run, needs, origin))
     (run / "run").chmod(0o755)
 
-    started = subprocess.run(["job", "run", args.name, "--cwd", str(args.cwd.resolve()), "--", str(run / "run")],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        started = subprocess.run(["job", "run", args.name, "--cwd", str(args.cwd.resolve()), "--", str(run / "run")],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    except FileNotFoundError:
+        shutil.rmtree(run)  # else --continue takes its session, which never began, for NAME's latest
+        return refuse("no `job` on PATH, which mx has in its bin/")
     if started.returncode != 0:
         shutil.rmtree(run)
         return refuse(started.stderr.strip() or f"job run {args.name} exited {started.returncode}")

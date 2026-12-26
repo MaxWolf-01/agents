@@ -77,6 +77,21 @@ def started(stub: Path, run: int = 0) -> tuple[list[str], dict, str]:
     return (d / "argv").read_text().splitlines(), env, (d / "message").read_text()
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_spawn_that_finds_no_job_says_so_and_leaves_no_run_to_continue(stub: Path) -> None:
+    launched(stub, "survey", "Look.", "--model", "opus", "--effort", "low")
+    session = (stub / "state/survey/1/session").read_text()
+    (stub / "bin/job").rename(stub / "job")
+    bare = f"{stub / 'bin'}:" + os.pathsep.join(at for at in os.environ["PATH"].split(os.pathsep) if not Path(at, "job").exists())
+    refused = spawn(stub, "--continue", "survey", "Go on.", "--model", "opus", "--effort", "low", PATH=bare)
+    assert (refused.returncode, refused.stderr) == (1, "spawn: no `job` on PATH, which mx has in its bin/\n")
+    assert [run.name for run in (stub / "state/survey").iterdir()] == ["1"]
+    (stub / "job").rename(stub / "bin/job")
+    launched(stub, "--continue", "survey", "Go on.", "--model", "opus", "--effort", "low")
+    assert (stub / "state/survey/2/session").read_text() == session
+
+
 def after(argv: list[str], flag: str) -> str:
     return argv[argv.index(flag) + 1]
 
