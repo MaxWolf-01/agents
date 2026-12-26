@@ -1229,14 +1229,14 @@ def written_with(text: str, changes: dict[str, str | None]) -> str:
     opening = re.match(r"\A---\n(.*?\n)---\n", text, re.DOTALL)
     if not opening:
         raise Refused(["no frontmatter to write into"])
-    lines, left = [], dict(changes)
+    lines, left, replaced = [], dict(changes), False
     for line in opening.group(1).splitlines():
-        key = re.match(r"([\w-]+):", line)
-        if key and key.group(1) in left:
-            value = left.pop(key.group(1))
-            if value is not None:
+        if key := re.match(r"([\w-]+):", line):
+            replaced = key.group(1) in changes
+            if replaced and (value := left.pop(key.group(1), None)) is not None:
                 lines.append(f"{key.group(1)}: {value}")
-        else:
+        # the lines under a replaced key are its old value's, a list written one item per line
+        if not replaced or line.startswith("#"):
             lines.append(line)
     lines += [f"{key}: {value}" for key, value in left.items() if value is not None]
     return "---\n" + "\n".join(lines) + "\n---\n" + text[opening.end():]

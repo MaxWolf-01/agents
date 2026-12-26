@@ -328,6 +328,17 @@ def test_a_refused_field_is_named_on_its_line_past_a_list_written_as_one_item_pe
     assert f"{path}:7: `parent: map-columns` names no ticket" in lamp.check(path)
 
 
+def test_a_write_replaces_a_list_written_as_one_item_per_line_whole(lamp: Project) -> None:
+    lamp.ticket("map-columns")
+    lamp.ticket("parse-rows")
+    path = lamp.ticket("one-flow")
+    lamp.texts[path] = lamp.texts[path].replace("priority: 1\n", "blocked-by:\n  - map-columns\n  - parse-rows\n# as triaged\npriority: 1\n")
+    (unblocked,) = tr.dropped(lamp.tracker.ticket("map-columns"), lamp.tracker)
+    assert unblocked.refusals == [] and unblocked.blocked_by == ["parse-rows"]
+    assert lamp.set("one-flow", "blocked-by=") == "" and lamp.tracker.ticket("one-flow").blocked_by == []
+    assert "# as triaged\npriority: 1\n" in lamp.text("one-flow")
+
+
 def test_a_parent_that_closes_a_cycle_is_refused(lamp: Project) -> None:
     lamp.ticket("one-flow", parent="map-columns")
     lamp.ticket("map-columns", parent="one-flow")
