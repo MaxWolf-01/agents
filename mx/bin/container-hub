@@ -2692,8 +2692,9 @@ unit the disk watch heard nothing of since."""
 LAST: tuple[dict, dict[str, str]] | None = None
 """What the last read of the hub gave, which a hub running again hands on (hand_on), and any other start finds in
 --state (keep_reads)."""
-LAST_AT = 0.0
-"""When that read began, by time.time()."""
+LAST_FROM: tuple[float, dict] = 0.0, {}
+"""When that read began, by time.time(), and the running sessions it read; while units are in STALE, those of the read
+that hub gave."""
 UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
 STALE: dict[str, str] = {}
 """The units whose row is still the one the hub before this one handed on or kept, in the order they are read anew (read_anew),
@@ -2711,7 +2712,8 @@ NEWS = threading.Event()
 
 
 def last_read() -> dict:
-    return {"at": LAST_AT, "read": LAST, "life": LIFE}  # the time first: a read that ends in between is no older than it
+    at, live = LAST_FROM  # before LAST: a read that ends in between is no older than they are
+    return {"at": at, "live": live, "read": LAST, "life": LIFE}
 
 
 def hand_on() -> int:
@@ -2739,22 +2741,19 @@ def keep_reads() -> None:
             kept = now
         except OSError as e:
             print(f"keeping what the hub last read: {e}", file=sys.stderr, flush=True)
+            NEWS.set()  # tried again, whether or not anything changes
         time.sleep(KEEP_EVERY)  # what changes meanwhile goes in one write
 
 
 def keep_read(kept: tuple | None) -> tuple | None:
     """Write the last read where it differs from the one `kept`, and return the one kept now. None is written while part
     of it is itself what was kept (STALE)."""
-    now = LAST, LIFE["items"], LIFE["failed"]
-    if STALE or not LAST or now == kept:
-        return kept
-    write_whole(kept_read_file(), gzip.compress(json.dumps({"version": READ_VERSION, **last_read()}).encode(), 6, mtime=0))
+    with reading:  # a read under way takes its last unit from STALE before LAST is its own
+        said, now = last_read(), (LAST, LIFE["items"], LIFE["failed"])
+        if STALE or not LAST or now == kept:
+            return kept
+    write_whole(kept_read_file(), gzip.compress(json.dumps({"version": READ_VERSION, **said}).encode(), 6, mtime=0))
     return now
-
-
-def handed_on(fd: int) -> dict:
-    with os.fdopen(fd) as f:
-        return json.load(f)
 
 
 def last_kept() -> dict | None:
@@ -2768,40 +2767,49 @@ def last_kept() -> dict | None:
     return kept
 
 
-def take_up(handed: Callable[[], dict | None]) -> None:
-    """Start from what a hub before this one last read (handed_on, last_kept), each session's unit as the registry has
-    it now. What this one cannot make a rail of, a torn file or other code's, is let go, and everything read before the
-    first answer."""
-    global LAST, LAST_AT
+def take_up(fd: int | None = None) -> None:
+    """Start from what a hub before this one last read, handed on in `fd` (hand_on) or else kept, each session's unit as
+    the registry has it now. What this one cannot make a rail of, a torn file or other code's, is let go, and
+    everything read before the first answer."""
+    global LAST, LAST_FROM
     try:
-        if (last := handed()) is None:
+        if fd is None:
+            last = last_kept()
+        else:
+            with os.fdopen(fd) as f:
+                last = json.load(f)
+        if last is None:
             return
         view, details = last["read"]
-        live, at, rows, stale = registry(), last.get("at", time.time()), {}, {}  # a hub from before "at" hands on what it just read
+        live, rows, moved, marked = registry(), {}, set(), set()
+        at, before = last.get("at", time.time()), last.get("live", live)  # a hub from before these hands on what it just read
         for unit in view["units"]:
-            if (marked := stamp(state_file(unit["unit"]))) is None:  # gone since
+            key, session = unit["unit"], unit["session"]
+            if (state := stamp(state_file(key))) is None:  # gone since
                 continue
-            row = as_registered(unit, live.get(unit["session"]), at)
-            rows[unit["unit"]] = {**row, "number": None}, details[unit["unit"]]
-            stale[unit["unit"]] = AHEAD if marked[1] > at * 1e9 else UNHEARD, row is unit, unit["session"] not in live
+            if state[1] > at * 1e9:
+                marked.add(key)
+            if live.get(session) != before.get(session):
+                moved.add(key)
+                unit = as_registered(unit, live.get(session))
+            rows[key] = {**unit, "number": None}, details[key]
         view = {**view, "units": rail_order([dict(row) for row, _ in rows.values()])}
         details = {key: details[key] for key in rows}
         view_digest_of(view, details)
         LIFE.update({k: last["life"][k] for k in LIFE})
     except Exception as e:  # any shape another version's code may give it
         return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
-    LAST, LAST_AT = (view, details), at
+    LAST, LAST_FROM = (view, details), (at, live)
     COMMON["live"] = live
     ROWS.update(rows)
-    # first the units the registry has changed, then those of the other running sessions
-    STALE.update((key, how) for key, (how, *_) in sorted(stale.items(), key=lambda s: s[1][1:]))
+    running = {key for key, (row, _) in rows.items() if row["session"] in live}
+    for key in (*moved, *running, *rows):  # the order they are read anew in
+        STALE.setdefault(key, AHEAD if key in marked else UNHEARD)
 
 
-def as_registered(row: dict, entry: dict | None, at: float) -> dict:
-    """A unit's row as last read `at`, with what its session's registry entry says since: the row itself where that is
-    nothing new. Whether a `busy` session's turn is over only its transcript says, which its read anew reads."""
-    if not row["session"] or (row["state"] == "ended" if not entry else row["state"] != "ended" and 0 < (entry["changed"] or 0) <= at):
-        return row
+def as_registered(row: dict, entry: dict | None) -> dict:
+    """A unit's row with what its session's registry entry says since the row was read. Whether a `busy` session's turn is
+    over only its transcript says, which its read anew reads."""
     status = entry["status"] if entry else "ended"
     state = "idle" if status in ("background", "starting") else status
     same, quiet = state == row["state"], status not in RUNNING  # quiet: no run of its own is left, which no transcript need say
@@ -2833,13 +2841,15 @@ def read_anew() -> None:
 def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
     """What a read of the hub gives (LAST), ROWS brought up to what the disk watch heard since the last one;
     `unless_quiet`, the last read's where it heard nothing."""
-    global LAST, LAST_AT
+    global LAST, LAST_FROM
     heard = WATCH.heard()
     if unless_quiet and heard == set():
         return LAST
     try:
         began = time.time()
-        LAST, LAST_AT = read_changed(heard), began
+        LAST = read_changed(heard)
+        if not STALE:
+            LAST_FROM = began, COMMON["live"]
         NEWS.set()
         return LAST
     except BaseException:  # what it took is read again, with everything else
@@ -4859,14 +4869,14 @@ def release(body: dict) -> tuple[int, dict]:
     if not starting.acquire(blocking=False):
         return 409, {"error": BUSY}
     try:
-        with reading:  # one read at least, where the rail is still the one a hub before this one left (STALE)
-            units = read_hub()[0]["units"]
+        if one is None:
+            read_anew()  # it goes by each unit's own state, never by what a hub before this one read
+        units = hub_view()["units"]
         titles = {u["session"]: u["title"] for u in units if u["session"]}
         if one is not None:
             sessions = [str(one)]
         else:
-            memo: dict = {}
-            sessions = [s for u in units if (s := u["session"]) and not own_release(s, memo) and (HOST, s) not in forks(memo)]
+            sessions = [u["session"] for u in units if u["session"] and not u.get("released") and not u.get("forked")]
         released, refused = [], []
         for session in sessions:
             why, at = release_one(session, to, takes)
@@ -7124,8 +7134,7 @@ def main(args: Args) -> None:
         RELOADS_UNREAD = True
         print(f"reloading mx in no session: {reloads_file()} could not be read ({e})", file=sys.stderr, flush=True)
     servers, held = listen(args)
-    last = held.pop(LAST_READ, None)
-    take_up(last_kept if last is None else lambda: handed_on(last))
+    take_up(held.pop(LAST_READ, None))
     with reading:
         WATCH.start()
     if STALE:

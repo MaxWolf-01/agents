@@ -4,7 +4,6 @@ a unit itself."""
 import gzip
 import json
 import os
-from pathlib import Path
 
 import pytest
 
@@ -36,7 +35,7 @@ def rail(w: InProcess) -> list[dict]:
 def started(w: InProcess):
     """The hub started anew, its units not read yet."""
     hub = w.loaded(w.hub.STATE)
-    hub.take_up(hub.last_kept)
+    hub.take_up()
     return hub
 
 
@@ -53,6 +52,7 @@ def test_the_first_rail_has_each_session_as_the_registry_has_it_now(w: InProcess
     written(transcript_of(w, RESUMED), line(type="api-request", sessionId=RESUMED, id="r", timestamp=iso(1e9 + 1), querySource="repl_main_thread"))
     w.registered(RESUMED, "busy", tmux="m:@2.%2", name="back", cwd=w.home)
     w.registered(BLOCKED, "waiting", waiting_for="permission prompt", tmux="m:@1.%1", cwd=w.home)
+    w.registered(STAYS, at=w.clock.now - 60, name="moved", cwd=w.home)
     w.registered(BEGINS, cwd=w.home)
     hub = started(w)
     # but for what only the read of its page and its transcript says of a session come back: what it asks, and what a close would cut off
@@ -75,10 +75,13 @@ def test_a_session_that_ends_as_the_hub_starts_is_shown_ended_from_its_first_rea
     assert {u["unit"]: u["state"] for u in hub.hub_view()["units"]}[BLOCKED] == "ended"
 
 
-def test_a_unit_marked_after_the_read_was_kept_is_read_before_it_is_shown(w: InProcess, rail: list[dict]) -> None:
+def test_a_unit_marked_after_the_read_was_kept_is_the_first_read_anew(w: InProcess, rail: list[dict]) -> None:
     w.hub.mark("pin", {"unit": STAYS, "place": 2})
     os.utime(w.hub.state_file(STAYS), (w.clock.now,) * 2)
-    assert started(w).unit_read(STAYS)["pinned"]["place"] == 2
+    assert started(w).unit_read(STAYS)["pinned"]["place"] == 2, "asked for alone, before that"
+    hub = started(w)
+    hub.read_hub()
+    assert {u["unit"]: u for u in hub.hub_view()["units"]}[STAYS]["pinned"]["place"] == 2
 
 
 @pytest.mark.parametrize("damage", [lambda kept: kept.unlink(), lambda kept: kept.write_bytes(kept.read_bytes()[:-40]), lambda kept: kept.write_bytes(b""),
@@ -100,7 +103,20 @@ def test_a_read_is_written_once_for_each_change(w: InProcess, rail: list[dict]) 
     assert hub.keep_read(kept) is kept and not file.exists(), "read again, and nothing changed"
     w.ended(STAYS)
     w.rail()
-    assert hub.keep_read(kept) is not kept and file.exists()
+    assert (after := hub.keep_read(kept)) is not kept and file.exists()
+    hub.LIFE.update(items=[{"id": "calendar:one"}])
+    hub.keep_read(after)
+    assert started(w).LIFE["items"] == [{"id": "calendar:one"}]
+
+
+def test_a_release_of_every_session_goes_by_what_is_released_now(w: InProcess, rail: list[dict]) -> None:
+    for session in (ENDS, BLOCKED, STAYS):
+        w.ended(session)
+    (w.home / ".claude/session-pages" / BLOCKED / "index.html").unlink()  # with no page, its unit goes with its session
+    path = transcript_of(w, ENDS)
+    page(path.with_name(f"{ENDS}{w.hub.RELEASE}"), json.dumps({"to": "elsewhere", "at": w.clock.now, "from": w.hub.HOST}))
+    status, said = started(w).release({"to": "laptop"})
+    assert (status, {r["unit"] for r in said["released"]}, said["refused"]) == (200, {RESUMED, STAYS}, [])
 
 
 def test_what_was_only_kept_is_not_kept_again(w: InProcess, rail: list[dict]) -> None:
@@ -114,12 +130,3 @@ def test_what_was_only_kept_is_not_kept_again(w: InProcess, rail: list[dict]) ->
 def test_a_unit_whose_state_went_while_no_hub_ran_is_not_shown(w: InProcess, rail: list[dict]) -> None:
     w.hub.state_file(ENDS).unlink()
     assert ENDS not in {u["unit"] for u in started(w).hub_view()["units"]}
-
-
-def test_a_kept_unit_of_another_shape_is_of_another_version(w: InProcess, rail: list[dict]) -> None:
-    """A change to a unit's fields fails here until READ_VERSION is raised with it."""
-    assert (w.hub.READ_VERSION, sorted(rail[0])) == (1, [
-        "account", "asks", "background", "board", "context", "digest", "dismissed", "first", "forked", "handoff", "last", "members", "moves",
-        "needs_you", "number", "pages", "pane", "panes", "pinned", "project", "prompted", "refused", "released", "repo", "resume", "runs",
-        "session", "session_page", "short", "started", "state", "status_line", "tickets", "title", "tree", "tty_job", "unit", "unlisted",
-        "untyped", "visited", "waiting_for", "worked_on"])

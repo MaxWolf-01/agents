@@ -2373,9 +2373,10 @@ def a_restart() -> None:
         settles("...and then the new code answers", 3, answers, within=30)
 
         # --- a-hub-started-anew-answers-at-once: killed, and started as its service starts it, while git answers nothing
+        ask("POST", "/api/open", {"target": str(page(theta / "agent/show/restart/after.html")), "session": AFTER})  # or its unit goes with it
         kept = SCRATCH / "again-state/last-read.json.gz"
         states = lambda units: {u["unit"]: (u["tree"], u["state"]) for u in units if u["unit"] in (RESTARTED, AFTER)}
-        left = {RESTARTED: ("restart", "ended"), AFTER: (None, "idle")}
+        left = {RESTARTED: ("restart", "ended"), AFTER: ("restart", "idle")}
         settles("the hub keeps what it reads", left, lambda: kept.exists() and states(json.loads(gzip.decompress(kept.read_bytes()))["read"][0]["units"]),
                 within=hub.KEEP_EVERY + 30)
         os.killpg(again.pid, signal.SIGKILL)
@@ -2388,7 +2389,7 @@ def a_restart() -> None:
             again = started()
             settles("killed, and started anew, it answers", 3, answers, within=60)
             check("...with each unit as it was last read, and a session that ended meanwhile as ended",
-                  {RESTARTED: ("restart", "ended"), AFTER: (None, "ended")}, states(ask("GET", "/api/hub")[2]["units"]))
+                  {RESTARTED: ("restart", "ended"), AFTER: ("restart", "ended")}, states(ask("GET", "/api/hub")[2]["units"]))
     finally:
         for one in (*held, silent):
             one.close()
