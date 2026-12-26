@@ -1,3 +1,11 @@
+## 1.2.6
+
+- Two fast tests hold on any host
+- Private instructions reach every base harness
+- Coverage gate green on master
+- The hub restarts without a hang
+- Local hub actions never wait on another host
+
 ## 1.2.5
 
 - The testing skill says what the suite refuses
