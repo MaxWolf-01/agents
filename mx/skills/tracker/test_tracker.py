@@ -1620,6 +1620,19 @@ def test_a_done_child_stays_under_a_parent_that_closes_out(lamp: Project) -> Non
                                   "saved-views": "csv-import is being built on its branch csv-import, and its close-out reads every child"})
 
 
+def test_an_edge_reads_a_ticket_the_other_machine_filed_and_retired_before_a_sync_merged_it_in(lamp: Project) -> None:
+    """Neither side of that merge holds the file, so the side this checkout was on tells nothing of it."""
+    lamp.committed()
+    lamp.agent.tips["refs/heads/laptop"] = lamp.agent.tips["refs/heads/main"]
+    path = lamp.ticket("map-columns", status="done")
+    commit(lamp.agent, "file map-columns", {"tickets/map-columns.md": lamp.texts.pop(path)}, "laptop")
+    commit(lamp.agent, "retire map-columns", {"tickets/map-columns.md": None}, "laptop")
+    lamp.ticket("one-flow")
+    lamp.committed("this machine's own")
+    merged(lamp.agent, "laptop")
+    assert lamp.check(lamp.ticket("export-rows", **{"blocked-by": "[map-columns]"})) == ""
+
+
 def test_an_edge_reads_a_retired_ticket_only_where_it_was_done_and_only_as_a_blocker(lamp: Project) -> None:
     """A ticket deleted by hand while still open is no retired one, and a parent or a citation never
     names a retired ticket, since retire takes a ticket's tree and every citing tree with it."""

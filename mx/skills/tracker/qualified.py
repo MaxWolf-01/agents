@@ -232,7 +232,7 @@ def findings(span: str) -> dict[str, tuple[str, str]]:
 def ever_tracked(agent: Path) -> set[str]:
     """Every slug git's history of the tracker ever added a file for, retired tickets among them;
     none where the agent repo has no history, whose tracker then never retired a ticket."""
-    done = tracker.tried(agent, "log", "--format=", "--name-only", "--diff-filter=A", "--", str(TICKETS))
+    done = tracker.tried(agent, "log", "--format=", "--name-only", "--full-history", "--diff-filter=A", "--", str(TICKETS))
     return {Path(name).stem for name in done.stdout.split()} if done.returncode == 0 else set()
 
 
