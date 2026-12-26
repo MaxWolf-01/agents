@@ -1266,7 +1266,7 @@ as_agent "$job" call jt-call-told --within 10 -- true >/dev/null
 check "a call that ends in its window sends no message: it returned the output" "" "$(heard)"
 slow=$(as_agent "$job" call jt-call-left --within 1 --as 'nap 2 # and a comment long enough that the message cuts it short' -- sleep 2)
 check "a call left running says a message will tell its end" \
-    'job jt-call-left is still running after 1s: `job wait jt-call-left` waits for its end, `job log jt-call-left` reads its output, `job stop jt-call-left` ends it, and a message will say when it ends' \
+    'job jt-call-left is still running after 1s: `job wait jt-call-left` waits for its end, `job log jt-call-left` reads its output, `job stop jt-call-left` ends it, and a message will say when it ends, and before that if it runs long, first after 5 min' \
     "$(tail -n 1 <<<"$slow")"
 told jt-call-left
 check "and one does, naming the command as --as says, cut at 60 characters" 'Job jt-call-left ended with exit 0 after … s: `nap 2 # and a comment long enough that the message cuts it s…`. `job log jt-call-left` shows its output.' "$(heard)"
@@ -1304,7 +1304,7 @@ Job jt-held-beside ended with exit 0 after … s' "$(heard | sed 's/: `.*//')"
 asked=$(as_agent "$job" call jt-call-asks --within 20 --as 'ask' -- bash -c 'read -r -p "answer: " a < /dev/tty; exit 4')
 check "a call that waits for input says a message will tell its end" \
     "answer: 
-$(asks_line jt-call-asks), and a message will say when it ends" "$asked"
+$(asks_line jt-call-asks), and a message will say when it ends, and before that if it runs long, first after 5 min" "$asked"
 check "and its pane says which session asks, on a line of its own" "Asked by session s-1" "$(pane jt-call-asks | grep 'Asked by')"
 tmux send-keys -t "=job-jt-call-asks:" Enter
 told jt-call-asks
@@ -1314,6 +1314,16 @@ asked=$(as_agent timeout 20 "$job" call jt-call-asks-spawned --no-window -- bash
 check "a call with no window whose command waits for input returns at once, and promises no message" \
     "$(asks_line jt-call-asks-spawned)" "$asked"
 "$job" rm jt-call-asks-spawned >/dev/null
+
+promised() { sed 1d; } # what a run says under its first line
+check "a run says the same, by its own first mark" "a message will say when it ends, and before that if it runs long, first after 1 h" \
+    "$(as_agent "$job" run jt-promised -- sleep 6158 | promised)"
+check "one that runs until it is stopped says that its end will be told" "a message will say when it ends" \
+    "$(as_agent "$job" run jt-promised-server --until-stopped -- sleep 6158 | promised)"
+check "and one of a session that ran unattended promises none" "" "$(MX_SPAWNED=1 as_agent "$job" run jt-promised-spawned -- sleep 6158 | promised)"
+"$job" rm jt-promised-spawned >/dev/null
+"$job" rm jt-promised >/dev/null
+"$job" rm jt-promised-server >/dev/null
 
 # --- an end the agent has been shown
 

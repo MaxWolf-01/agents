@@ -165,8 +165,8 @@
 # the job is asked of `session-message` beside the command, and an answer counts
 # however long it takes, up to $JOB_MESSAGE_WAIT. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
-# sent, and `job log` says so, as `run` does where it has failed by the time
-# `run` returns.
+# sent, and `job log` says so. `run` and a call that leaves its job running say
+# in their last line which messages will come, where that is known by then.
 #
 # Sessions start on the caller's tmux server. JOB_TMUX_SOCKET names another by
 # its socket, for a caller whose own tmux commands are kept off it, as a
@@ -354,8 +354,19 @@ cmd_run() {
     # is said.
     ends_in "$ANSWER_WAIT"
     await_answer "$ends"
-    local unknown=$(metaval unknown "$meta")
-    [[ $unknown != "session-message "* ]] || echo "no message will say when it ends: $unknown"
+    remind_at=${JOB_REMIND_AT-}
+    promise
+}
+
+# promise [<before>]: says, after <before>, which messages the agent will get of the job, where that is known: nothing for one that gets none.
+promise() {
+    local marks agent=$(metaval agent "$meta") unknown=$(metaval unknown "$meta")
+    if [[ $unknown == "session-message "* ]]; then
+        echo "${1-}no message will say when it ends: $unknown"
+    elif [ -n "$agent" ] && [[ $agent != *'"unattended": true'* ]]; then
+        read -ra marks <<<"$(reminder_marks | xargs)"
+        echo "${1-}a message will say when it ends${marks:+, and before that if it runs long, first after $(span "$marks")}"
+    fi
 }
 
 cmd_call() {
@@ -421,13 +432,8 @@ cmd_call() {
     output "" " so far" | sed '$a\'
     state="is still running after ${within}s"
     [ "$(metaval tty "$meta")" = 1 ] && state="waits for input in its pane, which \`tmux attach -t $session\` reaches"
-    told=
-    if [ "$window" = 1 ]; then
-        [ -z "$(metaval agent "$meta")" ] || told=", and a message will say when it ends"
-        unknown=$(metaval unknown "$meta")
-        [[ $unknown != "session-message "* ]] || told=", and no message will say when it ends: $unknown"
-    fi
-    echo "job $name $state: \`job wait $name\` waits for its end, \`job log $name\` reads its output, \`job stop $name\` ends it$told"
+    remind_at=${JOB_REMIND_AT-} remind_call_at=${JOB_REMIND_CALL_AT-}
+    echo "job $name $state: \`job wait $name\` waits for its end, \`job log $name\` reads its output, \`job stop $name\` ends it$([ "$window" = 0 ] || promise ", and ")"
 }
 
 # output <before> <after>: the job's log as a call returns it, whole up to 10000 characters, and past that a line
@@ -960,10 +966,7 @@ remind() {
         learn_whose
         [ -n "$agent" ] || return
     fi
-    if [ "$until_stopped" = 0 ]; then
-        read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
-        [ "$call" = 0 ] || mapfile -t marks < <(printf '%s\n' "${remind_call_at:-300}" "${marks[@]}" | sort -nu)
-    fi
+    mapfile -t marks < <(reminder_marks)
     for i in "${!marks[@]}"; do
         due=$(( started + marks[i] - EPOCHSECONDS ))
         ends_in "$(( due > 0 ? due : 0 ))"
@@ -984,6 +987,14 @@ remind() {
     [ -z "$agent" ] || message "Job $name lost its runner" \
         " after $(span "$(( EPOCHSECONDS - started ))"), so nothing will tell how it ends: \`$(said_command)\`. \`job log $name\` shows its output." \
         "$message_wait"
+}
+
+# The seconds after the job's start at which its agent is told that it still runs, one a line.
+reminder_marks() {
+    [ "$until_stopped" = 0 ] || return
+    local of_call=
+    [ "$call" = 0 ] || of_call=${remind_call_at:-300}
+    printf '%s\n' $of_call ${remind_at:-3600 14400 43200 86400} | sort -nu
 }
 
 # until_runner_ends [<ends>]: until_event for the runner's end, which sees to a call that is killed before.

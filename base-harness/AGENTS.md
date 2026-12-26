@@ -126,7 +126,7 @@ Miscl hygiene:
 
 Installed here, each with a `--help` to read before guessing at flags: `tre` (gitignore-aware tree, for a codebase overview), `ast-grep` (syntax-aware search and rewrite that never matches inside strings or comments), `memex` (alias `mx`), `diffview`, `container-hub open`, `gh-asset`, `job` (`/mx:tmux`), `browsers` (kills only the stuck browsers this checkout launched).
 
-A shell call still running after 30 s comes back as a `job`, and the job messages you when it ends.
+A shell call still running after 30 s comes back as a `job`, and the job messages you when it ends, and before that if it runs long, first after 5 minutes.
 Do the next thing while it runs, since even a minute or two almost always has other work in it, and end your turn once nothing is left.
 Each event gets one wait: a job's message is the whole wait on it, and a session whose run ends with its turn waits as `/mx:tmux` says.
 Wait on the event itself, a job's end or a process's exit, and never in a loop you wrote around a process you started.
