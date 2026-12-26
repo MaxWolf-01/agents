@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import InProcess, page
+from fakes import InProcess, World, page, process_kept
 from hub_checks import ORCHESTRATOR
 
 PAGES = ["chart.png", "clip.mp4", "diagram.svg", "notes.md", "other.html", "pages", "talk.ogg"]
@@ -31,6 +31,16 @@ def test_what_diffview_keeps_beside_an_opened_page_is_served_whole(w: InProcess)
     beside = w.home / "notes"
     w.opened(page(beside / "other.html"), ORCHESTRATOR)
     assert [w.hub.serving(beside / f"{name}.state.json") for name in ("other.html", "nopage.html")] == ["whole", "rendered"]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_repos_own_git_config_runs_nothing_when_one_of_its_files_is_asked_for(tmp_path: Path) -> None:
+    with process_kept():
+        w = World(tmp_path)
+        repo, ran = w.repo("cloned", []), tmp_path / "ran"
+        w.git(repo, "config", "core.fsmonitor", f"touch {ran};:")
+        assert (w.hub.serving(repo / "README.md"), ran.exists()) == ("whole", False)
 
 
 def test_a_frame_ancestors_source_admits_the_hub_tab_where_csp_says_it_would(w: InProcess) -> None:
