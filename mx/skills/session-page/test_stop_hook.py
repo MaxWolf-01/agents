@@ -36,6 +36,7 @@ import pickup
 import session_page
 import stop_hook
 import session_log
+from cold_stamp import marked
 from live_hook import LIVE
 from session_checks import (
     ACCOUNT_VARIABLE, BEFORE_IT, DRAWN, RECORD_05, LEFT_ALONE, LISTS_A_QUESTION, LONG, SPOKEN_AFTER, TASK_DONE, TURN_ANCHOR, TURN_ENDED, TURN_STARTS,
@@ -370,6 +371,30 @@ def test_a_render_opens_no_artefact_the_turns_record_links(
     assert shown(capsys)
     assert opened == [str(worked_example / PAGE)]
     assert logged(attended, "artefact") == []
+
+
+def test_a_page_the_record_shows_is_logged_with_its_content_and_what_made_it(
+    worked_example: Path, unrecorded: Path, tmp_path: Path, run: Callable[[dict], None], attended: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """what-became-of-a-page-is-on-record: written where it happens, by the tool that does it."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    status = tmp_path / "state" / "mx" / "status" / f"{worked_example.name}.json"
+    status.parent.mkdir(parents=True)
+    status.write_text('{"model": "Opus 5.6", "effort": "medium"}')
+    page = tmp_path / "agent" / "show" / "x" / "spec.html"
+    page.parent.mkdir(parents=True)
+    page.write_text(marked("<p>The spec</p>", "read"))
+    (page.parent / "numbers.json").write_text("{}")
+    record = worked_example / "turns" / "05.md"
+    record.write_text(RECORD_05 + "\n## Links\n\n- [The spec](agent/show/x/spec.html)\n- [Its numbers](agent/show/x/numbers.json)\n")
+    with_write(unrecorded, "Write", record)
+    run(payload(worked_example, unrecorded))
+    page.write_text(marked("<p>The spec, shorter</p>", "read"))
+    run(payload(worked_example, unrecorded))
+    first, second = logged(attended, "shown")
+    assert (first["turn"], first["model"], first["effort"], first["mx"].keys()) == (5, "Opus 5.6", "medium", {"version", "skills"})
+    assert [(p["path"], p["cold_read"]) for p in first["shown"]] == [(str(page), "read")]
+    assert first["shown"][0]["digest"] != second["shown"][0]["digest"], "a page shown again changed is another round"
 
 
 def test_a_page_already_there_is_rendered_and_not_reopened_where_no_hub_answers(
