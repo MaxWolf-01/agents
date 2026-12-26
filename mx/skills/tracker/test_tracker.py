@@ -447,6 +447,16 @@ def test_the_check_reads_the_staged_text_and_not_the_worktrees(tickets: Path, re
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_the_check_answers_for_a_staged_ticket_whose_name_is_not_ascii(tickets: Path, repo: Path) -> None:
+    """Every reader refuses the whole tracker for such a file, so the commit that brings it is refused."""
+    ticket(tickets, "größe")
+    git(repo, "add", "-A")
+    said = run(repo, "check")
+    assert said.code == 1 and "`größe.md` is no slug" in said.out, said.said
+
+
+@pytest.mark.starts_process
 def test_the_commit_hook_blocks_a_commit_that_stages_a_ticket_no_reader_can_read(tickets: Path, repo: Path) -> None:
     assert run(repo, "hook").code == 0
     hook = repo / ".git" / "hooks" / "pre-commit"

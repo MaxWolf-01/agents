@@ -2742,7 +2742,7 @@ def staged(root: Path) -> Tracker:
     """The tracker as the commit being made will leave it: every ticket file the index holds, read
     from the index, since the commit is made of that and not of the worktree."""
     top = toplevel(root)
-    listed = git(top, "ls-files", "--", str(root.relative_to(top))).splitlines()
+    listed = named(git(top, "ls-files", "-z", "--", str(root.relative_to(top))))
     return tracker_of(root, {top / name: git(top, "show", f":{name}") for name in listed if name.endswith(".md")})
 
 
@@ -2751,16 +2751,16 @@ def staged_reports(root: Path) -> list[tuple[Path, str]]:
     text the index holds."""
     top = toplevel(root)
     show = (root.parent / "show").relative_to(top)
-    listed = git(top, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--", str(show))
-    return [(top / name, git(top, "show", f":{name}")) for name in listed.splitlines()
+    listed = named(git(top, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", str(show)))
+    return [(top / name, git(top, "show", f":{name}")) for name in listed
             if Path(name).parent.parent == show and Path(name).name == "report.md"]
 
 
 def staged_paths(root: Path) -> list[Path]:
     """The ticket files this commit writes: what the hook has to answer for."""
     top = toplevel(root)
-    listed = git(top, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--", str(root.relative_to(top)))
-    return [top / name for name in listed.splitlines() if name.endswith(".md")]
+    listed = named(git(top, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", str(root.relative_to(top))))
+    return [top / name for name in listed if name.endswith(".md")]
 
 
 # ---- the command line ------------------------------------------------------
