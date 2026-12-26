@@ -62,7 +62,7 @@ def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *,
     turn, Claude Code queues what is typed, and nothing takes it out of there."""
     terminal, by = Terminal(tmux), time.monotonic() + deadline
     turn_ends(address, min(hold, deadline))
-    return typed(terminal.quoted(text), lambda: place(terminal, address, returns, by), terminal, max(by - time.monotonic(), 0))
+    return typed(terminal.quoted(text), lambda: place(terminal, address, returns, by), terminal, deadline, by)
 
 
 def place(terminal: Terminal, address: dict, returns: bool, by: float) -> Place:

@@ -4,13 +4,12 @@ once where the session is open and as it is resumed where it is closed."""
 import json
 import os
 import secrets
-import select
 import time
 from pathlib import Path
 
 from base_harness import NO_WAY, SENT, LiveSession, Unreachable, began, state
 from pi_hook import print_mode, session_id
-from typed_message import watching
+from typed_message import wait_while
 
 HOLDS = ("pi-inbox",)
 
@@ -40,20 +39,9 @@ def deliver(text: str, address: dict, deadline: float, *, sender: str = "", subj
     whole.write_text(json.dumps(message))
     try:
         whole.rename(inbox / f"{session}@{pid}@{started}@{message['id']}.json")
-        taken(inbox, message["id"], hold)
+        wait_while(lambda: any(inbox.glob(f"*@{message['id']}.json")), [inbox], hold)
     except SystemExit:
         for file in inbox.glob(f"*@{message['id']}.json"):
             file.unlink(missing_ok=True)
         raise
     return SENT, f"the inbox of pi session {session}"
-
-
-def taken(inbox: Path, message: str, hold: float) -> None:
-    """Wait until the message's file is gone from the inbox, for `hold` seconds at most."""
-    until, changes = time.monotonic() + hold, watching([inbox])
-    try:
-        while any(inbox.glob(f"*@{message}.json")) and (left := until - time.monotonic()) > 0:
-            if select.select([changes], [], [], left)[0]:
-                os.read(changes, 65536)
-    finally:
-        os.close(changes)

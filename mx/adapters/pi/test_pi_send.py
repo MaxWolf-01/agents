@@ -10,6 +10,7 @@ import pytest
 
 import base_harness
 import pi_send
+import typed_message
 from base_harness import NO_WAY, SENT
 
 ENDED = 2**22 + 1  # past the highest pid Linux gives
@@ -37,7 +38,7 @@ def test_a_message_taken_back_leaves_the_inbox_whoever_has_it_by_then(own_home: 
         [file] = inbox.iterdir()
         file.rename(inbox / file.name.replace("s@", "after-a-clear@", 1))
         raise SystemExit
-    monkeypatch.setattr(pi_send.select, "select", another_session_takes_it_and_a_stop_comes)
+    monkeypatch.setattr(typed_message.select, "select", another_session_takes_it_and_a_stop_comes)
     with pytest.raises(SystemExit):
         base_harness.deliver(MESSAGE, to(os.getpid()), 60, hold=20)
     assert list(inbox.iterdir()) == []
@@ -45,13 +46,13 @@ def test_a_message_taken_back_leaves_the_inbox_whoever_has_it_by_then(own_home: 
 
 def test_a_message_can_be_taken_back_until_the_session_has_it_or_its_time_is_over(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert base_harness.deliver(MESSAGE, to(os.getpid()), 60, hold=0.05)[0] == SENT
-    inbox, wait = base_harness.state() / "pi-inbox", pi_send.select.select
+    inbox, wait = base_harness.state() / "pi-inbox", typed_message.select.select
 
     def taken(*waits: object) -> tuple:
         for file in inbox.iterdir():
             file.unlink()
         return wait(*waits)
-    monkeypatch.setattr(pi_send.select, "select", taken)
+    monkeypatch.setattr(typed_message.select, "select", taken)
     began = time.monotonic()
     assert base_harness.deliver(MESSAGE, to(os.getpid()), 60, hold=20)[0] == SENT
     assert time.monotonic() - began < 20

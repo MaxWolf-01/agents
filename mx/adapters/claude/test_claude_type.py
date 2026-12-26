@@ -171,17 +171,19 @@ def held(pane: Pane, hold: float, deadline: float = 30) -> tuple[int, str]:
 
 
 def test_a_message_that_can_be_taken_back_waits_for_the_turn_to_end(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    register(tmp_path, status="busy")
-    wait = select.select
+    register(tmp_path, status="waiting")
+    wait, turn = select.select, ["busy", "idle"]  # once its dialog is answered
 
     def turn_ends(reads: list, writes: list, others: list, seconds: float) -> tuple:
         assert not pane.sent, "nothing is typed amid the turn"
-        monkeypatch.setattr(typed_message.select, "select", wait)
-        register(tmp_path, status="idle")
+        register(tmp_path, status=turn.pop(0))
+        if not turn:
+            monkeypatch.setattr(typed_message.select, "select", wait)
         return wait(reads, writes, others, seconds)
     monkeypatch.setattr(typed_message.select, "select", turn_ends)
     began = time.monotonic()
     assert held(pane, 20) == (SENT, "%7")
+    assert not turn, "it was typed once the turn was over"
     assert time.monotonic() - began < 20, "the registry woke it"
 
 
@@ -400,5 +402,6 @@ def test_the_address_a_command_of_the_session_prints_finds_it(tmp_path: Path) ->
     address = json.loads(printed)
     assert (session, address["pid"], address["session"], address["pane"]) == (SESSION, os.getpid(), SESSION, "%7")
     assert address["started"] == base_harness.began(os.getpid())
+    assert [run("is", at).returncode for at in (printed, json.dumps(address | {"pid": 1, "session": "other"}))] == [0, 1]
     sent = run("send", "Job build ended.", "--to", printed, "--deadline", "0")
     assert (sent.returncode, sent.stderr) == (NO_WAY, f"no tmux pane holds the session's process {os.getpid()}\n")

@@ -66,7 +66,7 @@ def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *,
             return code, why
         if to:
             address, terminal = address | {"session": to}, Resumed(tmux, queued(text, to))
-    return typed(terminal.quoted(text), lambda: place(address, tmux, returns), terminal, max(by - time.monotonic(), 0))
+    return typed(terminal.quoted(text), lambda: place(address, tmux, returns), terminal, deadline, by)
 
 
 def refused(text: str, to: str, deadline: float) -> str:

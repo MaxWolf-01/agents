@@ -36,16 +36,16 @@ def test_a_session_is_the_one_at_its_address_cleared_or_resumed(monkeypatch: pyt
 @pytest.fixture
 def fds(tmp_path: Path) -> Iterator[dict[str, int]]:
     """What a command can have for its stdout, this process standing for the session's."""
-    ours, terminal = os.openpty()
-    given = {"terminal": terminal, "file": os.open(tmp_path / "output", os.O_CREAT | os.O_WRONLY), "nowhere": os.open(os.devnull, os.O_WRONLY)}
+    (ours, terminal), (read, pipe) = os.openpty(), os.pipe()
+    given = {"terminal": terminal, "pipe": pipe, "file": os.open(tmp_path / "output", os.O_CREAT | os.O_WRONLY), "nowhere": os.open(os.devnull, os.O_WRONLY)}
     yield given
-    for fd in (ours, *given.values()):
+    for fd in (ours, read, *given.values()):
         os.close(fd)
 
 
-def test_a_session_is_given_what_goes_to_a_file_or_terminal_its_process_has_open(monkeypatch: pytest.MonkeyPatch, fds: dict[str, int]) -> None:
+def test_a_session_is_given_what_goes_to_a_file_a_pipe_or_a_terminal_its_process_has_open(monkeypatch: pytest.MonkeyPatch, fds: dict[str, int]) -> None:
     def read_by(pid: int) -> set[str]:
         monkeypatch.setattr(operation_send, "address", lambda: json.dumps(HERE | {"pid": pid}))
         return {name for name, fd in fds.items() if base_harness.reads(fd)}
-    assert read_by(os.getpid()) == {"terminal", "file"}
+    assert read_by(os.getpid()) == {"terminal", "pipe", "file"}
     assert read_by(os.getppid()) == set()
