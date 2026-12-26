@@ -1070,7 +1070,8 @@ sub look {
     my $ended = defined $pid && ended($pid);
     if (defined $file) {
         return ('removed', 0) if !-d $dir || $job && defined $pid && $runner != $pid;
-        if (-e $file) { my ($line) = text($file) =~ /^(.*)/; return ("done $line", $line ne '') }
+        my ($line) = text($file) =~ /^(.+)/;   # empty, it is still to be written
+        return ("done $line", 1) if defined $line;
     }
     return ('asks', 1) if $o{asks} && $meta =~ /^tty=(.*)/m && $1 eq '1';
     my $over = defined $o{ends} && up() * 100 >= $o{ends};

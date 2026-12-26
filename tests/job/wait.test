@@ -142,6 +142,14 @@ for i in 1 2 3 4 5 6; do
 done
 check "a call says its command's exit, and a wait beside it from the job's first moment on the same, though the call removes the job" "" "$wrong"
 
+# A writer without a processor for a moment leaves its file empty that long.
+: > "$scratch/files/unwritten.status"
+begin unwritten on_files unwritten --deadline 20
+waiter_of unwritten >/dev/null
+sleep 0.5
+finished 0 > "$scratch/files/unwritten.status"; since=$(now)
+ends unwritten 0 "$since" "a status file is read once its line is in it"
+
 # --- within a second of what it waits for
 
 run ended -- bash -c "until [ -e '$scratch/end' ]; do sleep 0.05; done; exit 4"
