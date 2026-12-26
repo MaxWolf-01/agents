@@ -99,6 +99,17 @@ def test_a_binary_rename_and_a_git_binary_patch_are_named_and_marked():
     assert [(f["path"], f["oldPath"], f["binary"]) for f in read] == [("new one.png", "old one.png", True), ("x.bin", None, True)]
 
 
+def test_a_rename_between_directories_called_a_and_b_keeps_them():
+    (f,) = diffview.parse_patch("diff --git a/a/x b/b/y\nsimilarity index 100%\nrename from a/x\nrename to b/y\n")
+    assert (f["oldPath"], f["path"]) == ("a/x", "b/y")
+
+
+def test_a_files_own_lines_read_as_its_diffs_lines_do():
+    stored = b"one\r\ntwo\rhalf\r\n"
+    (f,) = diffview.parse_patch(diffview.decoded(b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +0,0 @@\n-one\r\n-two\rhalf\r\n"))
+    assert [words for *_, words in f["hunks"][0]["lines"]] == diffview.lines_of(stored) == ["one", "two\rhalf"]
+
+
 @pytest.mark.parametrize(("roots", "path"), [((), "tmp/w/new/dir/x.py"), (("/tmp/w/new",), "dir/x.py"), (("/tmp/w/new/dir/x.py",), "x.py")])
 def test_a_compare_of_two_paths_names_its_files_from_the_roots_it_was_given(roots: tuple, path: str):
     (f,) = diffview.parse_patch("diff --git a/tmp/w/old/dir/x.py b/tmp/w/new/dir/x.py\n--- a/tmp/w/old/dir/x.py\n+++ b/tmp/w/new/dir/x.py\n@@ -1 +1 @@\n-a\n+b\n", roots)
