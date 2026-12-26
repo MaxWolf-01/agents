@@ -472,10 +472,7 @@ def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
     (agent / qualified.RETRO).mkdir(parents=True, exist_ok=True)
     try:
         shutil.copy(run / "report.md", agent / REPORT_PATH)
-        if (run / prompting.CHARTS).is_file():
-            shutil.copy(run / prompting.CHARTS, agent / CHARTS_PATH)
-        else:  # a run collected before there were charts
-            paths.remove(CHARTS_PATH)
+        shutil.copy(run / prompting.CHARTS, agent / CHARTS_PATH)
         # the page reads the report's history beside it, so it is built where the report is committed
         report_page.render(agent / REPORT_PATH, agent / PAGE_PATH)
         link_tags(agent)

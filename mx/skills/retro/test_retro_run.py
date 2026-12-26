@@ -43,7 +43,7 @@ def reported(agent: Path, state: str = "live", runs: int = 1) -> None:
     for back in reversed(range(runs)):
         until = FIRST - back * WEEK
         tip = (held.commit(f"retro: a run\n\nRetro-since: {retro_run.stamp(until - WEEK)}\nRetro-until: {retro_run.stamp(until)}", *tip,
-                           files={**files, "retro/report.md": f"# Workflow retro: agents\n\nRun {until.date()}\n", "retro/report.html": "a page"},
+                           files={**files, "retro/report.md": f"# Workflow retro: agents\n\nRun {until.date()}\n", "retro/report.html": "a page", "retro/prompting.json": "{}"},
                            at=at(until)),)
     held.tips["refs/heads/main"] = held.commit("verdict", *tip, files={
         "retro/report.md": f"# Workflow retro: agents\n\nRun {FIRST.date()}\n\n" + SLOW_SUITE.format(state=state, history="; answered C2 2026-10-12: kept")},

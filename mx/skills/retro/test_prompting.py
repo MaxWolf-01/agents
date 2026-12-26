@@ -5,6 +5,7 @@ Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[link
 """
 
 import json
+import runpy
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -210,7 +211,7 @@ def test_a_replay_that_got_no_answers_fails_and_is_run_again_and_one_with_a_verd
     capsys.readouterr()
     monkeypatch.setattr(sys, "argv", ["replay.py", str(run)])
     with pytest.raises(SystemExit) as ended:  # the real model would be asked here
-        replay.main()
+        runpy.run_path(replay.__file__, run_name="__main__")
     assert ended.value.code == 0 and capsys.readouterr().out == "R1: no difference; as typed 0 of 5, the other way 0 of 5\n"
 
 
