@@ -92,6 +92,11 @@ def test_a_process_that_runs_on_is_no_session_that_closes(monkeypatch: pytest.Mo
     assert not ends(os.getpid(), by=math.inf)
 
 
+def test_a_session_that_takes_a_minute_to_close_has_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(typed_message.select, "select", lambda reads, _writes, _others, seconds: (reads if seconds >= 60 else [], [], []))
+    assert ends(os.getpid(), by=math.inf)
+
+
 def test_a_second_stop_leaves_the_first_to_say_why(capsys: pytest.CaptureFixture) -> None:
     """tmux hangs up a closing session's processes as `job` ends them."""
     stopped = runpy.run_path(str(Path(__file__).with_name("session-message")))["stopped"]

@@ -33,6 +33,8 @@ class Pane:
         self.copy_mode = False
         self.refuses = ""  # the tmux command that fails
         self.reading = 0  # screens an image is still being read for
+        self.lags = 0  # screens it takes to draw what was typed or sent, and loses an Enter until then
+        self.behind, self.drew = 0, ""
         self.buffer, self.pid = "", os.getpid()
         self.typed: list[str] = []  # what the user makes of the box next, each once the one before was looked at
         self.dies = False  # once its output is listened to
@@ -53,7 +55,9 @@ class Pane:
     def capture_pane(self, args, given) -> str:
         if self.dialog:
             return " Run this command?\n\n ❯ 1. Yes\n   2. No\n"
-        held = f"\x1b[2m{self.placeholder}\x1b[0m" if "-e" in args and not self.box else self.box or self.placeholder
+        box = self.drew if self.behind else self.box
+        self.behind = max(self.behind - 1, 0)
+        held = f"\x1b[2m{self.placeholder}\x1b[0m" if "-e" in args and not box else box or self.placeholder
         if self.piped and self.typed:
             self.box = self.typed.pop(0)
             with open(self.fifo, "w") as output:  # the pane's output, as tmux copies it to who listens
@@ -69,6 +73,7 @@ class Pane:
 
     def paste_buffer(self, args, given) -> None:
         assert not self.copy_mode and "-p" in args  # without it a newline sends what is before it
+        self.behind, self.drew = self.lags, self.box
         self.box += self.buffer.replace("\n", "\n  ")
         self.reading = 20 if self.buffer.endswith("slow.png") else 0
 
@@ -84,9 +89,10 @@ class Pane:
     def send_keys(self, args, given) -> None:
         if args[-1] == "cancel":
             self.copy_mode = False
-        elif self.loses or self.reading:
+        elif self.loses or self.reading or self.behind:
             self.loses -= 1
         else:
+            self.behind, self.drew = self.lags, self.box
             self.sent.append(self.box)
             self.box = ""
 
@@ -94,6 +100,7 @@ class Pane:
 @pytest.fixture
 def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
+    monkeypatch.setattr(operation_type, "LATE_WAIT", 0.12)
     monkeypatch.setattr(claude_type, "SETTLED", 0.06)
     monkeypatch.setattr(typed_message, "COALESCE", 0)
     monkeypatch.setattr(operation_type, "LOCK", own_home / "lock")
@@ -264,6 +271,20 @@ def test_an_enter_the_session_loses_goes_once_more_and_no_third_time(pane: Pane,
     pane.box, pane.loses = "", 9
     register(tmp_path, status="busy")  # a turn can open a permission prompt, which would take the Enter
     assert "after Enter was pressed 1 time(s)" in send(pane)[1]
+
+
+def test_a_session_slow_to_draw_is_waited_for(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(operation_type, "LATE_WAIT", 30)
+    register(tmp_path, status="busy")
+    pane.lags = 6
+    assert send(pane) == (SENT, "%7")
+    assert pane.sent == ["Job build ended."]
+
+
+def test_a_box_that_never_shows_the_words_gets_no_enter_and_that_is_said(pane: Pane) -> None:
+    pane.lags = 1000
+    assert send(pane) == (NOT_TAKEN, "typed into tmux pane %7, but its input box does not show it")
+    assert pane.sent == [] and pane.loses == 0
 
 
 @pytest.mark.parametrize("refuses, code, waits", [("paste-buffer", NO_WAY, ""), ("send-keys", NOT_TAKEN, "Job build ended.")])

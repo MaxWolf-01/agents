@@ -22,7 +22,8 @@ ADAPTER_DEFINES = ("terminal",)
 Tmux = Callable[..., subprocess.CompletedProcess]
 LOCK = Path("/tmp") / f"mx-type-{os.getuid()}.lock"  # one path, whatever the caller's environment and its version of mx
 STYLE = re.compile(r"\x1b\[[0-9;]*m")  # in a screen tmux captured with `-e`
-TAKEN_WAIT = 2.0  # seconds a session has to show what was typed into it, and that it took it once Enter is pressed
+TAKEN_WAIT = 2.0  # seconds after which an idle session that shows no sign of an Enter is taken to have lost it
+LATE_WAIT = 30.0  # seconds a session, on a machine without a free moment, has to show what was typed into it or that it took it
 
 
 class NotTaken(str):
@@ -94,10 +95,10 @@ class Typist:
         run = self.tmux("send-keys", "-t", pane, "Enter")
         return "" if run.returncode == 0 else NotTaken(f"tmux send-keys into {pane}: {run.stderr.strip()}")
 
-    def until(self, done: Callable[[], bool]) -> bool:
-        """Whether `done` came to hold within TAKEN_WAIT seconds. Asked every 50 ms: the wait is short, and a pipe that
+    def until(self, done: Callable[[], bool], late: bool = False) -> bool:
+        """Whether `done` came to hold within TAKEN_WAIT seconds, or LATE_WAIT where a `late` answer counts too. Asked every 50 ms: the wait is short, and a pipe that
         would tell of each change of the pane may be another's."""
-        deadline = time.monotonic() + TAKEN_WAIT
+        deadline = time.monotonic() + (LATE_WAIT if late else TAKEN_WAIT)
         while not done():
             if time.monotonic() > deadline:
                 return False

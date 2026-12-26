@@ -41,7 +41,7 @@ class Terminal(Typist):
             # a file name being completed would take the Enter; the space ends it
             if failed := self.insert(pane, f"{text} " if LAST_IS_FILE.search(text) else text):
                 return failed
-            if not self.until(lambda: self.box(pane) not in (None, EMPTY)):
+            if not self.until(lambda: self.box(pane) not in (None, EMPTY), late=True):
                 return NotTaken(f"typed into tmux pane {pane}, but its input box does not show it")
             return self.entered(pane, None, 2)
 
@@ -54,7 +54,7 @@ class Terminal(Typist):
             idle = self.idle_in(pane)
             if failed := self.press_enter(pane):
                 return failed
-            if self.until(lambda: self.box(pane) in (None, EMPTY)):
+            if self.until(lambda: self.box(pane) in (None, EMPTY), late=pressed == presses or not idle):
                 if idle or self.box(pane) is not None:
                     return ""
                 return NotTaken(f"typed into tmux pane {pane}, but a dialog opened as Enter was pressed and may have taken it; look at the pane")
