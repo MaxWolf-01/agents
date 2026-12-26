@@ -13,7 +13,7 @@ one started in a terminal included, but a dispatched worker's and one nobody typ
 it opens a page, its unit holds the stand-in for its session page (below), and it goes once its session ends. A unit is
 labelled by its session's title (its session page's heading, else the title its base harness keeps for it,
 the user's from /rename over its own, else its name in the session registry)
-with what the session is called under it, the short form of the id mx gave it (`decisions/0005`), which outlives its
+with what the session is called under it, the code mx gave it (`decisions/0005`), which outlives its
 contexts, and its name in the registry while it runs. One mx keeps no record of has the first 8 characters of its session
 id instead.
 Its detail, beside the rail on hover, adds its tree: the tree of the ticket the session last committed on (its
@@ -3051,9 +3051,9 @@ def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs
 
 
 def called(session: str | None, records: Path | None = None) -> str:
-    """The short form of the session a context is of, in this host's records or the given ones; "" where they have none."""
+    """The code of the session a context is of, in this host's records or the given ones; "" where they have none."""
     record = session and front_end.base_harness.by_context(session, records)
-    return front_end.base_harness.short(record["id"]) if record else ""
+    return record["code"] if record else ""
 
 
 KEPT: dict[str, tuple[tuple, dict | None, str]] = {}
@@ -3261,10 +3261,11 @@ def copied_sessions(c: "Copy") -> dict:
 
 
 def with_records(listing: dict, root: Path) -> dict:
-    """The listing with "records": by the id of each session in it that mx keeps a record of, the short form, the names
+    """The listing with "records": by the id of each session in it that mx keeps a record of, its code, the names
     and the ids the record gives it."""
     was = front_end.base_harness.given_up(root)
-    return {**listing, "records": {s[0]: {"called": front_end.base_harness.short(r["id"]), "names": r["names"], "ids": front_end.base_harness.ids_of(r, was)}
+    return {**listing, "records": {s[0]: {"called": r["code"], "names": r["names"],
+                                          "ids": front_end.base_harness.ids_of(r, front_end.base_harness.once_called(root, was.get(r["id"], [])))}
                                    for s in listing["sessions"] if (r := front_end.base_harness.by_context(s[0], root))}}
 
 
@@ -5880,7 +5881,7 @@ ROUTES = (
           copy's; anything else is 502, {"error", "unreachable"} for the API."""),
     Route("GET", "/api/u/<key>", lambda h: unit_answer(urllib.parse.unquote(h.rest)),
           doc="""one unit, its "number" null (the rail's index has it), or, for a session the search lists
-          that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "called" (the short form of the id mx gave it, "" where it
+          that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "called" (the code mx gave it, "" where it
           has none), "tree", "repo", "state", "waiting_for",
           "untyped" (why the hub cannot type into its session, where its base harness gives no way to), "moves" (whether
           its base harness's sessions move to another host or profile),

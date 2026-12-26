@@ -20,12 +20,12 @@ export function fromEnvironment(): SessionConfig {
 
 /** A session as mx's adapters list it, and the tmux window its pane is in. */
 export interface Session {
-	/** The id mx gave it, which outlives its contexts, and the start of it that it is called by; null where mx keeps no record of it. */
+	/** The id mx gave it, which outlives its contexts, and the code, the start of it, that it is called by; null where mx keeps no record of it. */
 	session: string | null;
-	short: string | null;
+	code: string | null;
 	/** What its work has been called, the newest first. */
 	names: string[];
-	/** Every id that names it: its own, those it was given up from and its contexts'. */
+	/** Its code and every id that names it: its own, those it was given up from and its contexts'. */
 	ids: string[];
 	/** The base harness that runs it, by its adapter's name. */
 	harness: string;
@@ -176,7 +176,7 @@ export function spawnedWindows(store: string): Promise<Spawned[]> {
 }
 
 /**
- * The one session `wanted` names: its tmux window as `session:window`, the window alone, its name, an id or its
+ * The one session `wanted` names: its tmux window as `session:window`, the window alone, its name, its code, an id or its
  * pid; else a name its work has now, one it had, or the start of an id. Upper and lower case are one. What fits none, or
  * several, is refused with the candidates.
  */
@@ -200,9 +200,9 @@ export function label(s: Session): string {
 	return s.window ? `${s.window} (${called(s)})` : called(s);
 }
 
-/** Its short form, where it has one, and its name; the id of its context where it has neither. */
+/** Its code, where it has one, and its name; the id of its context where it has neither. */
 function called(s: Session): string {
-	return [s.short, s.name].filter(Boolean).join(" ") || s.id;
+	return [s.code, s.name].filter(Boolean).join(" ") || s.id;
 }
 
 /** `text` as a tmux name: runs of anything but letters, digits, `_` and `-` become one `-`, with none at its ends. */

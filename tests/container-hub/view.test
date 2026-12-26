@@ -2373,9 +2373,9 @@ def the_session_id_on_the_rail(w: World) -> None:
     v.locator("#peek .session").click()
     settles("...which a click copies", ORCHESTRATOR, clipboard)
     fakes.recorded(w.home, "k7m4xffffffffff2", ORCHESTRATOR)
-    settles("what mx calls a session is on its row", "k7m4x", row.locator(".called").text_content)
+    settles("what mx calls a session is on its row", "k7m4", row.locator(".called").text_content)
     row.locator(".called").click()
-    settles("...which a click copies", "k7m4x", clipboard)
+    settles("...which a click copies", "k7m4", clipboard)
     check("...and enters no orchestrator either", None, w.current())
 
 
@@ -4744,12 +4744,17 @@ def finding_a_session_no_unit_holds(w: World) -> None:
     until(rail_names, "the rail")
     check("an ended session that never opened a page is not on the rail", False, "Quiet refactor of the parser" in rail_names())
     fakes.recorded(w.home, "k7m4xffffffffff2", quiet, names=("Quiet refactor of the parser", "Mend the lamp"), given_up="w2f9mffffffffff2")
+    fakes.recorded(w.home, "k7m4ttttttttttt2", ORCHESTRATOR, code="k7m4t")
     shown = lambda: v.evaluate("['.name', '.called'].map(c => [...document.querySelectorAll(`#units ${c}`)].map(e => e.textContent))")
-    for query, what in (("K7m4x", "what mx calls it"), ("mend the LAMP", "a name it had"), ("w2f9m", "an id it gave up"), ("quiet parser", "its title")):
+    for query, what in (("K7m4x", "more of its id than its code"), ("mend the LAMP", "a name it had"), ("w2f9", "a code it gave up"), ("quiet parser", "its title")):
         v.keyboard.press("Escape")
         v.keyboard.press("Control+Alt+f")
         v.keyboard.type(query)
-        settles(f"ctrl+alt+f finds it all the same, by {what}", [["Quiet refactor of the parser"], ["k7m4x"]], shown)
+        settles(f"ctrl+alt+f finds it all the same, by {what}", [["Quiet refactor of the parser"], ["k7m4"]], shown)
+    v.keyboard.press("Escape")
+    v.keyboard.press("Control+Alt+f")
+    v.keyboard.type("k7m4")
+    settles("a code typed whole puts its session first, though a longer one begins the same", ["k7m4", "k7m4t"], lambda: shown()[1])
     v.keyboard.press("Enter")
     stand_in = lambda: v.evaluate("document.querySelector('#session-frames > .current iframe')?.contentDocument?.body?.textContent ?? ''")
     settles("...and enter goes to it as its unit: its session page the hub's stand-in, the session listed among the ended",

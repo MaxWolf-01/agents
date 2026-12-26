@@ -167,16 +167,16 @@ def test_the_search_lists_every_session_a_person_started_titled_as_its_unit_woul
 def test_a_session_is_called_by_the_start_of_its_id_in_every_context_and_found_by_what_it_was(search: Search) -> None:
     paged, renamed = search.ids["paged"], search.ids["renamed"]
     recorded(search.w.home, "k7m4xffffffffff2", paged, renamed, names=("Two banks", "Ledger import"), given_up="w2f9mffffffffff2")
-    of_it = {"called": "k7m4x", "names": ["Two banks", "Ledger import"], "ids": ["k7m4xffffffffff2", "w2f9mffffffffff2", paged, renamed]}
+    of_it = {"called": "k7m4", "names": ["Two banks", "Ledger import"], "ids": ["k7m4xffffffffff2", "k7m4", "w2f9mffffffffff2", "w2f9", paged, renamed]}
     assert search.w.hub.own_sessions()["records"] == {paged: of_it, renamed: of_it}
-    assert [search.w.hub.unit_read(search.ids[name])["called"] for name in ("paged", "renamed", "growing")] == ["k7m4x", "k7m4x", ""]
+    assert [search.w.hub.unit_read(search.ids[name])["called"] for name in ("paged", "renamed", "growing")] == ["k7m4", "k7m4", ""]
 
 
 def test_a_context_that_a_fork_shares_with_its_session_is_called_alike_on_the_rail_and_in_the_search(search: Search) -> None:
     context = search.ids["paged"]
     recorded(search.w.home, "w2f9mffffffffff2", context)  # the fork made here while the session was away
     recorded(search.w.home, "k7m4xffffffffff2", context)  # the session, moved back
-    assert (search.w.hub.unit_read(context)["called"], search.w.hub.own_sessions()["records"][context]["called"]) == ("k7m4x", "k7m4x")
+    assert (search.w.hub.unit_read(context)["called"], search.w.hub.own_sessions()["records"][context]["called"]) == ("k7m4", "k7m4")
 
 
 def test_a_read_of_the_index_that_runs_out_of_time_says_how_many_it_did_not_read(search: Search) -> None:
@@ -230,7 +230,7 @@ def test_a_session_the_search_lists_is_shown_as_the_unit_it_would_be_and_kept_no
 
 @pytest.fixture
 def moving(w: InProcess) -> str:
-    """A session pc released to this host, as this host's copy of pc has it, which mx calls k7m4x."""
+    """A session pc released to this host, as this host's copy of pc has it, which mx calls k7m4."""
     copy, session = w.hub.COPIES / "pc" / w.hub.USER, "77777777-0000-4000-8000-000000000077"
     beside = copy / ".claude/projects/-ledger"
     page(beside / f"{session}.jsonl", Search.first_line(session, w.home) + titled("ai", "the moving one", session))
@@ -243,8 +243,8 @@ def moving(w: InProcess) -> str:
 
 def test_a_session_of_a_host_that_does_not_answer_is_called_what_it_is_called_there(w: InProcess, moving: str) -> None:
     (w.hub.COPIES / "pc" / w.hub.USER / f".claude/projects/-ledger/{moving}.release.json").unlink()
-    assert w.hub.copied_sessions(w.hub.copy_of("pc"))["records"][moving]["called"] == "k7m4x"
-    assert w.hub.with_copies("pc", None, f"/api/u/{moving}")["called"] == "k7m4x"
+    assert w.hub.copied_sessions(w.hub.copy_of("pc"))["records"][moving]["called"] == "k7m4"
+    assert w.hub.with_copies("pc", None, f"/api/u/{moving}")["called"] == "k7m4"
 
 
 def test_a_session_moved_here_is_called_what_it_was_and_is_moved_without_its_record_where_that_fails(w: InProcess, moving: str) -> None:
@@ -253,4 +253,4 @@ def test_a_session_moved_here_is_called_what_it_was_and_is_moved_without_its_rec
     records.unlink()
     transcript_of(w, moving, project="-ledger").unlink()
     w.hub.transcripts.clear()
-    assert (w.hub.take_over(moving), w.hub.unit_read(moving)["called"]) == ("pc", "k7m4x")
+    assert (w.hub.take_over(moving), w.hub.unit_read(moving)["called"]) == ("pc", "k7m4")

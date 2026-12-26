@@ -128,7 +128,7 @@ try:
           (status, sorted(m["id"] for m in json.loads((SCRATCH / "laptop/state/units" / f"{MOVED}.json").read_text())["members"]),
            unit.get("session_page", {}).get("url")))
     record = json.loads((laptop.home / ".local/state/mx/sessions/k7m4xffffffffff2.json").read_text())
-    check("...and the session mx knows it as, which counts the move", ("k7m4x", ["the moved one"], 1),
+    check("...and the session mx knows it as, which counts the move", ("k7m4", ["the moved one"], 1),
           (unit.get("called"), record["names"], record["machine"]["moves"]))
     status, unit = request("GET", f"/h/{PC}/api/u/{MOVED}")
     check("pc shows the session released to the laptop", (200, "laptop"), (status, (unit.get("released") or {}).get("to")))

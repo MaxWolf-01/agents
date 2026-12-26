@@ -24,11 +24,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
-from base_harness import compacted, harness_process, off, prompted, read, resumed, short, turn_ended, went_over, within  # noqa: E402
+from base_harness import compacted, harness_process, off, prompted, read, resumed, turn_ended, went_over, within  # noqa: E402
 
 DEADLINE = 4  # seconds a prompt waits for the record, as for a lock whose holder hangs
-TOLD = ("mx knows this session as {short}, the start of its id {id}. It keeps the id through every handoff, /clear, compaction, rename, "
-        "move and resume, and the user may name the session by either. `sessions records {short}` prints its record.")
+TOLD = ("mx knows this session as {code}, the start of its id {id}. It keeps the id through every handoff, /clear, compaction, rename, "
+        "move and resume, and the user may name the session by either. `sessions records {code}` prints its record.")
 
 
 def main(deadline: float = DEADLINE) -> None:
@@ -52,19 +52,19 @@ def kept(event) -> dict[str, str]:
     now, told, called, session = time.time(), "", "", None
     if event.kind == "prompt":
         done = prompted(adapter, event, pid, now)
-        called = short(done.record["id"])
+        called = done.record["code"]
         if done.refused:
             return {"refuse": done.refused, "called": called}
         told, session = done.told, done.record if done.new else None
     elif event.kind == "turn end":
         turn_ended(adapter, event, pid, now)
     elif event.why == "resume":
-        called = short(record["id"]) if (record := resumed(adapter, event, pid, now)) else ""
+        called = record["code"] if (record := resumed(adapter, event, pid, now)) else ""
     elif event.why in ("clear", "fork"):
         session = went_over(adapter, event, pid, now)
     if event.why == "compact":  # after the prompt, which agy sends as the same event and which may be refused
         session = compacted(adapter, event, pid, now) or session
-    known = TOLD.format(short=short(session["id"]), id=session["id"]) if session else ""
+    known = TOLD.format(**session) if session else ""
     return {"context": " ".join(filter(None, (told, known))), "shown": told, "called": called}
 
 

@@ -3,7 +3,7 @@
 A session outlasts its contexts: a handoff, a `/clear`, a compaction and a resume go on with it, and a fork starts one
 of its own. Every session a base harness runs mx's hooks in has a record, `<id>.json` under `records()`:
 
-    {"id": str, "names": [str],
+    {"id": str, "code": str, "names": [str],
      "contexts": [{"id": str, "harness": str, "since": float, "why": "new|clear|handoff|compact|resume|fork"}],
      "origin": {"session": str, "context": str}|null,
      "held": {"pid": int, "began": str, "pane": str, "context": str, "last": float}|null,
@@ -11,13 +11,14 @@ of its own. Every session a base harness runs mx's hooks in has a record, `<id>.
      "cwd": str, "runs_on": {"model": str, "effort": str},
      "context": {"used": float, "tokens": int}|null}
 
+`code` is the start of the id that the session is called by, settled as it is made (`code_of`).
 `names` has the newest first, `contexts` the newest last, each by its base harness's own id, which a compaction keeps.
 `origin` is the session a fork came from, whose id is empty where that one has no record.
 `held` is the process that last went on with the session, in which context, and when it was last heard of.
 `moves` counts the moves from machine to machine, so the higher of two machines' records of one session is the newer.
 
 Beside the records, `ids/<an id>` holds the id that one leads to: a context's its session's, and that of a session a
-pickup joined to another the other's.
+pickup joined to another the other's, whose own record stays as it was.
 It is written before the record it leads to, so what a process that dies in between leaves is finished at the next prompt.
 A reader fills in the fields a record lacks, and a writer keeps those it does not know, since sessions that run an older
 mx and a newer one share the directory. So a field keeps its shape for good, and what needs another is a new field.
@@ -52,7 +53,7 @@ NOT_ANSWERED = "Not answered: "  # how each refusal opens, which is all that tel
 ANSWERS_WITHIN = 300  # seconds since a machine's last pull, past which it is said not to answer
 NUMBER = (int, float)
 SHAPE = {  # a tuple holds what a value may be, a list what each of its values is
-    "id": str, "names": [str], "contexts": [{"id": str, "harness": str, "since": NUMBER, "why": str}], "origin": (None, {"session": str, "context": str}),
+    "id": str, "code": str, "names": [str], "contexts": [{"id": str, "harness": str, "since": NUMBER, "why": str}], "origin": (None, {"session": str, "context": str}),
     "held": (None, {"pid": int, "began": str, "pane": str, "context": str, "last": NUMBER}), "machine": {"host": str, "moves": int},
     "cwd": str, "runs_on": {"model": str, "effort": str}, "context": (None, {"used": NUMBER, "tokens": int})}
 DEFAULTS = {"names": [], "origin": None, "held": None, "machine": {"host": "", "moves": 0},
@@ -63,21 +64,20 @@ DEFAULTS = {"names": [], "origin": None, "held": None, "machine": {"host": "", "
 
 LETTERS, DIGITS = "fkmrtwxy", "24679"  # no two of them look alike, or sound alike read out in English or German
 ID = re.compile(f"[{LETTERS}][{LETTERS}{DIGITS}]{{15}}")
-DRAWS = 100  # more never fail but where nearly every short form is taken, which ends the drawing
-
-
-def short(id: str) -> str:
-    """What a session is called by. A longer start of the id names it as well."""
-    return id[:5]
+CODE = 4  # signs a code has at least
 
 
 def new_id() -> str:
     """A letter first, so that none reads as a number."""
-    for _ in range(DRAWS):
-        drawn = secrets.choice(LETTERS) + "".join(secrets.choice(LETTERS + DIGITS) for _ in range(15))
-        if not any(next(directory.glob(f"{short(drawn)}*"), None) for root in roots() for directory in (root, root / "ids")):
-            break
-    return drawn
+    return secrets.choice(LETTERS) + "".join(secrets.choice(LETTERS + DIGITS) for _ in range(15))
+
+
+def code_of(id: str) -> str:
+    """What a new session is called by: the shortest start of its id that is no other's code here, nor in the copies of
+    other machines, one given up at a pickup included."""
+    alike = {path.stem: root for root in roots() for path in root.glob(f"{id[:CODE]}*.json") if path.stem != id}
+    taken = {record["code"] for other, root in alike.items() if (record := record_in(root, other))}
+    return next((start for length in range(CODE, len(id)) if (start := id[:length]) not in taken), id)
 
 
 # ---- the files -----------------------------------------------------------------
@@ -161,10 +161,11 @@ def record_in(root: Path, id: str) -> dict | None:
     """None where there is none, or a damaged one, as one is whose content no record has."""
     looked(path := root / f"{id}.json")
     try:
-        record = DEFAULTS | json.loads(path.read_text())
+        record = DEFAULTS | {"code": id[:CODE]} | json.loads(path.read_text())
     except (OSError, ValueError, TypeError):
         return None
-    sound = fits(record, SHAPE) and record["id"] == id and record["contexts"] and all(c["id"] for c in record["contexts"])
+    sound = (fits(record, SHAPE) and record["id"] == id and record["code"] and id.startswith(record["code"])
+             and record["contexts"] and all(c["id"] for c in record["contexts"]))
     return record if sound else None
 
 
@@ -262,12 +263,12 @@ def prompted(adapter, event, pid: int, now: float) -> Prompted:
         if away := moved_away(before, context):
             record = fresh(new_id(), adapter, context, now, "fork") | {"origin": origin(away, context)}
             told = (f"The newest of session {called(away)} is on {away['machine']['host']}, so this goes on from the copy here as a session "
-                    f"of its own, {short(record['id'])}.")
+                    f"of its own, {record['code']}.")
         elif before:
             record = before
         elif (known := led(records(), context)) != context:
             record = fresh(known, adapter, context, now, "new")
-            told = f"The record of session {short(known)} could not be read and is begun anew."
+            told = f"The record of session {record['code']} could not be read and is begun anew."
         else:
             record = new_session(adapter, event, pid, now)
         if holds_another(record, pid, context):
@@ -299,27 +300,34 @@ def refusal(adapter, record: dict) -> str:
     kept = "" if adapter.print_mode() else f"{adapter.KEPT} "
     return (f"session {called(record)} is open in process {held['pid']}{pane}, and one process at a time goes on with it. Go on there; or "
             f"close it there and resume it here, `{adapter.resume(held['context'])}`. {kept}Where this is wrong, "
-            f"`{COMMAND} free {short(record['id'])}` lets go of it.")
+            f"`{COMMAND} free {record['code']}` lets go of it.")
 
 
 COMMAND = Path(__file__).resolve().parents[1] / "bin" / "sessions"
 
 
 def called(record: dict) -> str:
-    return short(record["id"]) + (f" ({record['names'][0]})" if record["names"] else "")
+    return record["code"] + (f" ({record['names'][0]})" if record["names"] else "")
 
 
 def anywhere(context: str) -> dict | None:
     """The newest record of the session a context is of, on whichever machine."""
-    return max((found for root in roots() if (found := by_context(context, root))), key=lambda r: r["machine"]["moves"], default=None)
+    return max((found for root in roots() if (found := by_context(context, root))), key=newness, default=None)
+
+
+def newness(record: dict) -> tuple[int, str]:
+    """By which of two machines' records of one session is the newer. Two that took it over at once have moved it as often,
+    and every machine then has to call the same one newer."""
+    return record["machine"]["moves"], record["machine"]["host"]
 
 
 def moved_away(record: dict | None, context: str) -> dict | None:
-    """Another machine's record of the session, where that is the newer or the only one. A session forked from it here
-    shares the context and no more."""
-    copies = [found for root in roots()[1:] if (found := by_context(context, root)) and (not record or led(root, record["id"]) == found["id"])]
-    newest = max(copies, key=lambda r: r["machine"]["moves"], default=None)
-    return newest if newest and (not record or newest["machine"]["moves"] > record["machine"]["moves"]) else None
+    """Another machine's record of the session, where that is the newer or the only one. One known here is looked for by
+    its own id, since a session forked from it shares its context, and since it may have gone on here in contexts the
+    other never heard of."""
+    copies = [found for root in roots()[1:] if (found := by_context(record["id"] if record else context, root))]
+    newest = max(copies, key=newness, default=None)
+    return newest if newest and (not record or newness(newest) > newness(record)) else None
 
 
 def new_session(adapter, event, pid: int, now: float) -> dict:
@@ -336,7 +344,7 @@ def new_session(adapter, event, pid: int, now: float) -> dict:
 
 
 def fresh(id: str, adapter, context: str, now: float, why: str) -> dict:
-    return DEFAULTS | {"id": id, "contexts": [context_of(adapter, context, now, why)], "machine": {"host": host(), "moves": 0}}
+    return DEFAULTS | {"id": id, "code": code_of(id), "contexts": [context_of(adapter, context, now, why)], "machine": {"host": host(), "moves": 0}}
 
 
 def left_by(pid: int) -> str:
@@ -456,14 +464,13 @@ def picked_up(context: str, before: str, fork: bool, now: float) -> dict | None:
         if mine and rest:  # cleared from a session that has nothing to do with the handoff, which goes on without this context
             save(own | {"contexts": rest, "held": None})
         if not joins:
-            id = new_id() if rest else own["id"]
-            lead(context, id)
-            return save(own | went_on | {"id": id, "names": own["names"][:0 if rest else None], "origin": origin(away or wrote, before)})
+            itself = {"id": (id := new_id()), "code": code_of(id), "names": []} if rest else {}
+            lead(context, (own | itself)["id"])
+            return save(own | went_on | itself | {"origin": origin(away or wrote, before)})
         lead(context if rest else own["id"], wrote["id"])
-        record = save(wrote | {"cwd": own["cwd"]} | went_on | {"contexts": [*wrote["contexts"], *went_on["contexts"]]})
-        if not rest:
-            (records() / f"{own['id']}.json").unlink(missing_ok=True)
-        return record
+        # as often moved as the one it gives up, so that a machine that one came from finds this newer
+        machine = {"host": host(), "moves": max(r["machine"]["moves"] for r in (wrote, own))}
+        return save(wrote | {"cwd": own["cwd"], "machine": machine} | went_on | {"contexts": [*wrote["contexts"], *went_on["contexts"]]})
 
 
 def arrived(context: str, copied: Path) -> dict | None:
@@ -472,12 +479,18 @@ def arrived(context: str, copied: Path) -> dict | None:
     if off() or not (record := by_context(context, copied)):
         return None
     with locked():
-        here = record_in(records(), record["id"]) or record
-        moves = max(record["machine"]["moves"], here["machine"]["moves"]) + 1
-        (records() / "ids" / record["id"]).unlink(missing_ok=True)  # it may have been joined to another here, and that one to it there
-        for id in given_up(copied).get(record["id"], []):
-            lead(id, record["id"])
-        return save(record | {"held": None, "machine": {"host": host(), "moves": moves}})
+        return brought(record, copied)
+
+
+def brought(record: dict, copied: Path) -> dict:
+    here = record_in(records(), record["id"]) or record
+    moves = max(record["machine"]["moves"], here["machine"]["moves"]) + 1
+    (records() / "ids" / record["id"]).unlink(missing_ok=True)  # it may have been joined to another here, and that one to it there
+    for id in given_up(copied).get(record["id"], []):
+        lead(id, record["id"])
+        if once := record_in(copied, id):
+            written(records() / f"{id}.json", json.dumps(once))
+    return save(record | {"held": None, "machine": {"host": host(), "moves": moves}})
 
 
 def let_go(id: str) -> dict | None:
@@ -507,15 +520,21 @@ def given_up(root: Path) -> dict[str, list[str]]:
     return found
 
 
-def ids_of(record: dict, was: dict[str, list[str]]) -> list[str]:
-    """Every id that names a session: its own, those it was given up from, as `given_up` has them, and its contexts'."""
-    return list(dict.fromkeys([record["id"], *was.get(record["id"], []), *(c["id"] for c in record["contexts"])]))
+def once_called(root: Path, ids: list[str]) -> list[str]:
+    """The ids that sessions were given up from, and their codes."""
+    return [*ids, *(record["code"] for id in ids if (record := record_in(root, id)))]
+
+
+def ids_of(record: dict, was: list[str]) -> list[str]:
+    """Everything but a name that names a session: its id and code, what it `was`, as `once_called` has it, and its
+    contexts' ids."""
+    return list(dict.fromkeys([record["id"], record["code"], *was, *(c["id"] for c in record["contexts"])]))
 
 
 def every_session(now: float) -> tuple[list[dict], list[dict]]:
     """Every place whose sessions can be read here, this machine first, each {"host", "user", "at", "answered"}, `at` being
     when it was read; and the record of every session, the newest where two places hold one, with its `state` and
-    `was`, the ids it was given up from."""
+    `was`, the ids it was given up from and their codes."""
     places = [{"host": host(), "user": Path.home().name, "at": now, "answered": True}]
     places += [{"host": home.parent.name, "user": home.name, "at": pulled_at(home), "answered": now - pulled_at(home) < ANSWERS_WITHIN}
                for home in copied_homes()]
@@ -525,8 +544,8 @@ def every_session(now: float) -> tuple[list[dict], list[dict]]:
         was = given_up(root)
         for record in recorded_under(root):
             known = sessions.get(record["id"])
-            if not known or record["machine"]["moves"] > known["machine"]["moves"]:
-                sessions[record["id"]] = record | {"state": state_of(record, processes), "was": was.get(record["id"], [])}
+            if not known or newness(record) > newness(known):
+                sessions[record["id"]] = record | {"state": state_of(record, processes), "was": once_called(root, was.get(record["id"], []))}
     return places, list(sessions.values())
 
 
@@ -553,13 +572,10 @@ def drop_ended(copied: Path, runs: Callable[[int, str], bool]) -> None:
 
 
 def meant(which: str, sessions: list[dict]) -> list[dict]:
-    """The sessions `which` names: by an id, theirs, one given up or a context's; by the name; by a name one had before; or
-    by the start of an id."""
+    """The sessions `which` names: by a code or an id, theirs, one given up or a context's; by the name; by a name one had
+    before; or by the start of an id."""
     wanted = which.strip().casefold()
-
-    def ids(r: dict) -> list[str]:
-        return [r["id"], *r["was"], *(c["id"].casefold() for c in r["contexts"])]
-
+    ids = lambda r: map(str.casefold, ids_of(r, r["was"]))
     ways = (lambda r: wanted in ids(r), lambda r: wanted in map(str.casefold, r["names"][:1]), lambda r: wanted in map(str.casefold, r["names"]),
             lambda r: any(id.startswith(wanted) for id in ids(r)))
     return next((found for way in ways if wanted and (found := [r for r in sessions if way(r)])), [])

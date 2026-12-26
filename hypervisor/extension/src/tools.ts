@@ -139,7 +139,7 @@ export function queueTools(config: HubConfig, store: string, clock = Date.now): 
  * also run in the background on `running`, its answer arriving as a ping.
  */
 export function sessionTools(config: SessionConfig, running: Background): ToolDefinition[] {
-	const session = Type.String({ description: "A session as look lists it: its tmux window (repo:window, or the window alone), its short form (k7m4x), its name, or its pid." });
+	const session = Type.String({ description: "A session as look lists it: its tmux window (repo:window, or the window alone), its code (k7m4), its name, or its pid." });
 	const dir = (what: string) => Type.String({ description: `${what}, absolute, under ~/, or relative to max's home.` });
 	/** What decides where the work goes, the same for a session and a delegated task. */
 	const work = {

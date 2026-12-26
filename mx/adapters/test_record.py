@@ -69,8 +69,8 @@ def contexts(record: dict) -> list[tuple[str, str]]:
 def test_a_session_keeps_its_id_through_a_clear_a_compaction_a_crash_a_resume_and_a_handoff(here: Machine, kind: type[Harness]) -> None:
     first = here.start(kind)
     said, began = first.turn(), first.context
-    session = one(began)["id"]
-    assert base_harness.short(session) in said.told
+    session, code = one(began)["id"], one(began)["code"]
+    assert f"as {code}, the start of its id {session}" in said.told
     assert first.turn().told == ""  # told once
     told = first.clear().told
     cleared = first.context
@@ -83,15 +83,15 @@ def test_a_session_keeps_its_id_through_a_clear_a_compaction_a_crash_a_resume_an
     assert resumed.turn().refused == ""
     fresh = here.start(kind, ago=-1)
     fresh.turn()
-    given_up = one(fresh.context)["id"]
-    assert given_up != session
+    given_up = one(fresh.context)
+    assert given_up["id"] != session
     assert session in fresh.picks_up(cleared)
     assert fresh.turn().refused == ""
 
     [record] = every()
     assert contexts(record) == [(began, "new"), (cleared, "clear"), (cleared, "compact"), (fresh.context, "handoff")]
-    for which in (session, base_harness.short(session), given_up, base_harness.short(given_up), began, cleared[:8], fresh.context):
-        assert one(which)["id"] == session
+    for which in (session, code, given_up["id"], given_up["code"], given_up["id"][:9], began, cleared[:8], fresh.context):
+        assert (one(which)["id"], one(which)["code"]) == (session, code)
 
 
 def test_a_second_process_is_refused_told_where_the_session_is_open_and_goes_on_once_that_lets_go(here: Machine, kind: type[Harness]) -> None:
@@ -338,6 +338,29 @@ def test_only_the_first_to_pick_a_handoff_up_goes_on_as_its_session(here: Machin
     assert f"process {first.pid}" in wrote.say().refused
 
 
+@pytest.mark.parametrize(("first", "then"), [(a, b) for a in HARNESSES for b in HARNESSES if a is not b], ids=lambda kind: kind.name)
+def test_a_session_handed_to_another_program_and_back_stays_itself(here: Machine, first: type[Harness], then: type[Harness]) -> None:
+    wrote = here.start(first)
+    wrote.titles(wrote.context, "Ledger import")
+    wrote.turn()
+    began = one(wrote.context)
+    other = here.start(then)
+    other.turn()
+    given_up = one(other.context)["id"]
+    assert began["id"] in other.picks_up(wrote.context)
+    assert f"process {other.pid}" in wrote.say().refused
+    other.titles(other.context, "Two banks")
+    other.turn()
+    back = here.start(first)
+    back.turn()
+    assert began["id"] in back.picks_up(other.context)
+    [record] = every()
+    assert contexts(record) == [(wrote.context, "new"), (other.context, "handoff"), (back.context, "handoff")]
+    assert [c["harness"] for c in record["contexts"]] == [first.name, then.name, first.name]
+    assert (record["id"], record["code"], record["names"]) == (began["id"], began["code"], ["Two banks", "Ledger import"])
+    assert one(given_up)["id"] == one("ledger import")["id"] == began["id"]
+
+
 def test_a_handoff_picked_up_after_a_clear_leaves_the_session_cleared_from_as_it_was(here: Machine) -> None:
     wrote, other = here.start(Claude), here.start(Claude)
     wrote.turn()
@@ -348,6 +371,18 @@ def test_a_handoff_picked_up_after_a_clear_leaves_the_session_cleared_from_as_it
     other.picks_up(wrote.context)
     assert contexts(one(left)) == [(left, "new")]
     assert contexts(one(wrote.context)) == [(wrote.context, "new"), (other.context, "handoff")]
+
+
+def test_a_context_cleared_from_a_session_that_picks_up_a_handoff_it_cannot_join_is_a_session_with_a_code_of_its_own(here: Machine) -> None:
+    claude = here.start(Claude)
+    claude.turn()
+    left = one(claude.context)
+    claude.clear()
+    claude.turn()
+    claude.picks_up("c-unknown")
+    own = one(claude.context)
+    assert own["id"] != left["id"] and own["id"].startswith(own["code"])
+    assert contexts(one(left["id"])) == contexts(left)
 
 
 def test_a_handoff_of_a_session_with_no_record_is_named_and_one_of_its_own_changes_nothing(here: Machine) -> None:
@@ -370,27 +405,61 @@ def test_an_id_holds_no_two_signs_that_look_or_sound_alike_and_starts_with_a_let
     assert all(base_harness.new_id()[0].isalpha() for _ in range(50))
 
 
-def test_a_short_form_is_drawn_anew_while_a_session_known_here_begins_the_same(here: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
-    drawn = iter("k7m4x" + "2" * 11 + "k7m4x" + "4" * 11 + "k7m4y" + "2" * 11)
-    monkeypatch.setattr(operation_record.secrets, "choice", lambda signs: next(drawn))
-    claude, other = here.start(Claude), here.start(Claude)
-    claude.turn()
-    other.turn()
-    assert [base_harness.short(one(c.context)["id"]) for c in (claude, other)] == ["k7m4x", "k7m4y"]
-    assert len(base_harness.meant("k7m4", every())) == 2
-    monkeypatch.setattr(operation_record.secrets, "choice", lambda signs: signs[0])
-    only = base_harness.save(one(claude.context) | {"id": base_harness.new_id()})["id"]
-    assert base_harness.new_id() == only  # where every short form is taken, the drawing ends all the same
+def ids_drawn(monkeypatch: pytest.MonkeyPatch, *starts: str) -> None:
+    """The next sessions get ids that start so."""
+    drawn = iter(starts)
+    monkeypatch.setattr(operation_record, "new_id", lambda: next(drawn).ljust(16, "2"))
+
+
+def test_a_session_is_called_by_the_shortest_start_of_its_id_that_no_other_is_called_by(here: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    ids_drawn(monkeypatch, "k7m4x", "k7m4yf", "k7m4yk", "k7m4xf")
+    first, second, third, fourth = (here.start(Claude) for _ in range(4))
+    for process in (first, second, third):
+        process.turn()
+    assert [one(process.context)["code"] for process in (first, second, third)] == ["k7m4", "k7m4y", "k7m4yk"]
+    assert [one(code)["contexts"][0]["id"] for code in ("K7M4", "k7m4y", "k7m4yk", "k7m4x")] == [first.context, second.context, third.context, first.context]
+    second.picks_up(first.context)
+    fourth.turn()
+    assert one(fourth.context)["code"] == "k7m4x", "the code given up at the pickup is not given again"
+    assert one("k7m4y")["id"] == one(first.context)["id"]
 
 
 ID = st.text("km47", min_size=16, max_size=16).filter(lambda id: id[0] in "km")
 
 
-@given(st.lists(ID, min_size=1, max_size=8, unique=True), st.integers(1, 16), st.data())
-def test_a_start_of_an_id_names_every_session_it_fits(ids: list[str], length: int, data: st.DataObject) -> None:
-    known = [{"id": id, "was": [], "names": [], "contexts": []} for id in ids]
+@given(st.lists(ID, min_size=1, max_size=12, unique=True), st.integers(1, 16), st.data())
+def test_a_code_names_its_session_alone_and_any_other_start_of_an_id_every_session_it_fits(ids: list[str], length: int, data: st.DataObject) -> None:
+    with tempfile.TemporaryDirectory() as state, pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HOME", state)
+        patch.delenv("XDG_STATE_HOME", raising=False)
+        for id in ids:
+            base_harness.save(base_harness.DEFAULTS | {"id": id, "code": base_harness.code_of(id), "contexts": [{"id": f"0-{id}", "harness": "pi", "since": 0, "why": "new"}]})
+        known = [record | {"was": []} for record in base_harness.recorded_under(base_harness.records())]
+    codes = {r["code"]: r["id"] for r in known}
+    assert len(codes) == len(ids)
+    for code, id in codes.items():
+        assert id.startswith(code) and len(code) >= 4
+        assert all(id[:shorter] in codes for shorter in range(4, len(code))), "a shorter one was free"
     wanted = data.draw(st.sampled_from(ids))[:length]
-    assert {r["id"] for r in base_harness.meant(wanted.upper(), known)} == {id for id in ids if id.startswith(wanted)}
+    assert {r["id"] for r in base_harness.meant(wanted.upper(), known)} == ({codes[wanted]} if wanted in codes else {id for id in ids if id.startswith(wanted)})
+
+
+def test_two_sessions_two_machines_gave_one_code_are_both_named_and_one_more_sign_decides(
+        machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch, run: Callable[..., subprocess.CompletedProcess]) -> None:
+    ids_drawn(monkeypatch, "k7m4x", "k7m4y", "k7m4yf")
+    lamp, desk = machine("lamp"), machine("desk")
+    there = lamp.start(Claude)
+    there.turn()
+    here = desk.start(Claude)
+    here.turn()
+    desk.pulls(lamp)
+    later = desk.start(Claude)
+    later.turn()
+    base_harness.arrived(there.context, base_harness.roots()[1])
+    assert [one(process.context)["code"] for process in (there, here, later)] == ["k7m4", "k7m4", "k7m4y"]
+    assert {r["contexts"][0]["id"] for r in base_harness.meant("k7m4", every())} == {there.context, here.context}
+    assert "names 2 sessions, say which by more of its id" in run("records", "k7m4").stderr
+    assert one("k7m4x")["contexts"][0]["id"] == there.context
 
 
 # ---- the table of failures: decisions/0005 -------------------------------------------
@@ -454,11 +523,11 @@ def test_a_process_that_dies_between_any_two_writes_leaves_what_the_next_prompt_
 def test_a_damaged_record_is_begun_anew_with_its_id(here: Machine, kind: type[Harness]) -> None:
     process = here.start(kind)
     process.turn()
-    session = one(process.context)["id"]
+    session, code = one(process.context)["id"], one(process.context)["code"]
     (base_harness.records() / f"{session}.json").write_text('{"id": "k7')
     said = process.turn()
     assert (said.refused, "is begun anew" in said.shown) == ("", True)
-    assert one(process.context)["id"] == session
+    assert (one(process.context)["id"], one(process.context)["code"]) == (session, code)
     (base_harness.records() / "ids" / process.context).write_bytes(b"\0\xff\0")
     assert process.turn().refused == ""
     assert one(process.context)["id"] == session
@@ -486,7 +555,7 @@ def test_a_record_whose_content_is_wrong_anywhere_is_begun_anew_as_a_damaged_one
             holds = record
             for key in way[:-1]:
                 holds = holds[key]
-            if isinstance(wrong, int | str) and type(holds[way[-1]]) is type(wrong) and not (wrong == "" and way[-1] == "id"):
+            if isinstance(wrong, int | str) and type(holds[way[-1]]) is type(wrong) and not (way[-1] == "id" and wrong == "" or way[-1] == "code"):
                 continue  # another value of the right kind
             holds[way[-1]] = wrong
             path.write_text(json.dumps(record))
@@ -581,14 +650,30 @@ def test_an_id_given_up_at_a_pickup_finds_its_session_through_every_move(machine
     wrote, reader = lamp.start(kind), lamp.start(kind)
     wrote.turn()
     reader.turn()
-    session, given_up = one(wrote.context)["id"], one(reader.context)["id"]
+    session, given_up = one(wrote.context)["id"], one(reader.context)
     reader.picks_up(wrote.context)
     for before, after in ((lamp, desk), (desk, tower)):
         after.sits()
         after.pulls(before)
         base_harness.arrived(session, base_harness.roots()[1])
         assert base_harness.arrived("a session an older mx kept no record of", base_harness.roots()[1]) is None
-        assert (one(given_up)["id"], one(given_up)["machine"]["host"]) == (session, after.host)
+        for which in (given_up["id"], given_up["code"]):
+            assert (one(which)["id"], one(which)["machine"]["host"]) == (session, after.host)
+
+
+def test_a_code_given_up_on_another_machine_is_not_given_here_and_names_its_session_once_moved(machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch) -> None:
+    ids_drawn(monkeypatch, "w2f9", "k7m4x", "k7m4y")
+    lamp, desk = machine("lamp"), machine("desk")
+    wrote, reader = lamp.start(Claude), lamp.start(Claude)
+    wrote.turn()
+    reader.turn()
+    reader.picks_up(wrote.context)
+    desk.pulls(lamp)
+    here = desk.start(Claude)
+    here.turn()
+    assert one(here.context)["code"] == "k7m4y"
+    base_harness.arrived(wrote.context, base_harness.roots()[1])
+    assert one("k7m4")["code"] == "w2f9"
 
 
 def test_two_sessions_joined_to_each_other_on_two_machines_apart_lead_to_one(machine: Callable[[str], Machine]) -> None:
@@ -644,6 +729,20 @@ def test_a_handoff_written_on_another_machine_is_gone_on_from_as_a_fork(machine:
     reader = desk.start(kind)
     reader.turn()
     assert f"comes from {session}" in reader.picks_up(wrote.context)
+
+
+def test_a_session_moved_and_then_joined_to_another_is_not_gone_on_with_where_it_came_from(machine: Callable[[str], Machine]) -> None:
+    desk, tower = machine("desk"), machine("tower")
+    process = tower.start(Claude)
+    process.turn()
+    desk.pulls(tower)
+    other = desk.start(Claude)
+    other.turn()
+    base_harness.arrived(process.context, base_harness.roots()[1])
+    desk.start(Claude, process.context, ago=-1).picks_up(other.context)
+    tower.pulls(desk)
+    tower.sits()
+    assert "is on desk" in process.turn().shown
 
 
 def test_a_reader_on_any_machine_has_the_same_answer_or_is_told_which_did_not_answer(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
@@ -705,7 +804,7 @@ def test_a_shell_of_a_session_prints_its_id(here: Machine, kind: type[Harness]) 
     process.turn()
     session = one(process.context)["id"]
     assert process.calls(sessions.id) == f"{session}\n"
-    assert process.calls(lambda: sessions.id(short=True)) == f"{base_harness.short(session)}\n"
+    assert process.calls(lambda: sessions.id(code=True)) == f"{one(session)['code']}\n"
     unknown = here.start(kind)
     with pytest.raises(SystemExit, match=f"mx keeps no record of the context {unknown.context}"):
         unknown.calls(sessions.id)
@@ -741,32 +840,32 @@ def test_a_pi_is_in_no_front_end_and_takes_no_message(here: Machine, run: Callab
     assert pi.calls(lambda: print(base_harness.address())) == "\n"
 
 
-def test_the_status_line_opens_on_the_short_form(here: Machine) -> None:
+def test_the_status_line_opens_on_the_code(here: Machine) -> None:
     claude = here.start(Claude)
     assert claude.uses("a-model", "high", 1, 100)["drawn"].startswith(claude.context)
     claude.turn()
-    assert claude.uses("a-model", "high", 1, 100)["drawn"].startswith(f"{base_harness.short(one(claude.context)['id'])} │ {claude.context}")
+    assert claude.uses("a-model", "high", 1, 100)["drawn"].startswith(f"{one(claude.context)['code']} │ {claude.context}")
 
 
 def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Callable[[str], Machine], run: Callable[..., subprocess.CompletedProcess]) -> None:
     lamp, desk = machine("lamp"), machine("desk")
     claude = lamp.start(Claude)
     claude.turn()
-    short = base_harness.short(one(claude.context)["id"])
-    [found] = json.loads(run("records", short).stdout)["sessions"]
-    assert (found["short"], found["state"], len(json.loads(run("records").stdout)["sessions"])) == (short, "idle", 1)
-    assert run("free", short).stdout == f"{short} is free: send the message again\n"
-    assert one(short)["held"] is None
+    code = one(claude.context)["code"]
+    [found] = json.loads(run("records", code).stdout)["sessions"]
+    assert (found["code"], found["state"], len(json.loads(run("records").stdout)["sessions"])) == (code, "idle", 1)
+    assert run("free", code).stdout == f"{code} is free: send the message again\n"
+    assert one(code)["held"] is None
     claude.turn()
-    assert "cannot be messaged" in run("tell", "--to", short, "--sender", "hypervisor", stdin="merged").stderr  # it is no Claude Code
+    assert "cannot be messaged" in run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stderr  # it is no Claude Code
     [listed] = json.loads(run("list").stdout)
-    assert (listed["short"], listed["names"], listed["ids"]) == (short, [], [listed["session"], claude.context])
+    assert (listed["code"], listed["names"], listed["ids"]) == (code, [], [listed["session"], code, claude.context])
     claude.killed()
-    assert run("tell", "--to", short, "--sender", "hypervisor", stdin="merged").stderr == f"{short} has ended\n"
+    assert run("tell", "--to", code, "--sender", "hypervisor", stdin="merged").stderr == f"{code} has ended\n"
     assert run("tell", "--sender", "hypervisor", stdin="merged").stderr == "say which session, by --to or by --pid\n"
     desk.sits()
     desk.pulls(lamp, at=1)
-    assert "is on lamp, and this reaches the sessions of this host alone" in run("free", short).stderr
+    assert "is on lamp, and this reaches the sessions of this host alone" in run("free", code).stderr
     assert run("records", "nobody").stderr == "no session is nobody; not answering, so read from an old copy: lamp\n"
     other = desk.start(Claude)
     other.turn()

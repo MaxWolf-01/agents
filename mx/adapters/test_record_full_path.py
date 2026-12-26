@@ -19,7 +19,9 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -37,7 +39,7 @@ class Model(BaseHTTPRequestHandler):
     """Runs the command that a prompt "run: COMMAND" names, and answers anything else with a word. The path says whose API
     is meant: https://docs.claude.com/en/api/messages-streaming, else https://ai.google.dev/api/generate-content."""
 
-    heard: list[str] = []  # each call's whole conversation
+    heard: list[str] = []  # the whole conversation at each call of a session's
 
     def do_GET(self) -> None:
         self.answer("application/json", "{}")
@@ -48,10 +50,11 @@ class Model(BaseHTTPRequestHandler):
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         anthropic = "/v1/messages" in self.path
         turns = asked.get("messages" if anthropic else "contents") or [{}]
-        self.heard.append(json.dumps(turns))
+        if asked.get("tools"):  # a session's own call, where the one that titles it is offered none
+            self.heard.append(json.dumps(turns))
         last = json.dumps(turns[-1])
         ran = "tool_result" in last or "functionResponse" in last
-        command = m[1] if (m := re.search(r"run: ([\w ./-]+)", last)) and not ran else ""
+        command = m[1] if (m := re.search(r"run: ((?:\./|sessions )[\w ./-]+)", last)) and not ran else ""
         if not anthropic:
             part = {"functionCall": {"name": "run_command", "args": {"CommandLine": command, "WaitMsBeforeAsync": 5000, "toolSummary": "Run it"}}} if command else {"text": "noted"}
             said = {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP", "index": 0}],
@@ -141,7 +144,7 @@ class Real:
 
     def says(self, text: str) -> bool:
         """Whether the model ran on the prompt, or else it was refused."""
-        refused = lambda: len(re.findall(r"Not answered: session \w{5} ", self.shown()))
+        refused = lambda: len(re.findall(r"Not answered: session \w{4,16} ", self.shown()))
         refusals = refused()
         heard = len(Model.heard)
         self.types(text)
@@ -244,8 +247,8 @@ class Pi(Real):
         return "claude-opus-5-5" in self.screen() and self.state() == "idle"
 
 
-HARNESSES = [pytest.param(kind, id=kind.name, marks=pytest.mark.skipif(not there, reason=f"needs {kind.name}"))
-             for kind, there in ((Claude, shutil.which("claude")), (Agy, shutil.which("agy")), (Pi, PI.exists() and shutil.which("node")))]
+THERE = {Claude: shutil.which("claude"), Agy: shutil.which("agy"), Pi: PI.exists() and shutil.which("node")}
+HARNESSES = [pytest.param(kind, id=kind.name, marks=pytest.mark.skipif(not there, reason=f"needs {kind.name}")) for kind, there in THERE.items()]
 
 
 @pytest.fixture(params=HARNESSES)
@@ -254,20 +257,27 @@ def kind(request: pytest.FixtureRequest) -> type[Real]:
 
 
 @pytest.fixture
-def start(own_home: Path, kind: type[Real], monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> Iterator[Callable[..., Real]]:
+def host(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> Iterator[Callable[..., Real]]:
+    """Starts a base harness on a host that has each one installed here set up."""
     Model.heard.clear()
     model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()
     (own_home / "work").mkdir()
     # tmp_path is too long for a socket's path, and pi reads the state directory's place from the environment as mx does
     sockets = tempfile.mkdtemp(prefix="record-")
-    for name in [name for name in os.environ if name.startswith(("CLAUDE", "ANTIGRAVITY", "ANTHROPIC", "PI_", "MX_", "TMUX"))]:
+    for name in [name for name in os.environ if name.startswith(("CLAUDE", "ANTIGRAVITY", "ANTHROPIC", "PI_", "MX_", "TMUX", "DISPATCH"))]:
         monkeypatch.delenv(name)
-    for name, value in ({"TMUX_TMPDIR": sockets} | kind.sets_up(own_home, f"http://127.0.0.1:{model.server_port}")).items():
+    (opener := own_home / "bin/xdg-open").parent.mkdir()  # which a session's first page would open in the user's browser
+    opener.write_text("#!/bin/sh\n")
+    opener.chmod(0o755)
+    env = {"TMUX_TMPDIR": sockets, "PATH": f"{opener.parent}:{os.environ['PATH']}"}
+    for kind in (kind for kind, there in THERE.items() if there):
+        env |= kind.sets_up(own_home, f"http://127.0.0.1:{model.server_port}")
+    for name, value in env.items():
         monkeypatch.setenv(name, value)
     started: list[Real] = []
 
-    def begin(context: str = "", fork: bool = False) -> Real:
+    def begin(kind: type[Real], context: str = "", fork: bool = False) -> Real:
         started.append(kind(own_home, *(kind.forking if fork else (kind.resuming,)), context) if context else kind(own_home))
         return started[-1]
 
@@ -283,19 +293,42 @@ def start(own_home: Path, kind: type[Real], monkeypatch: pytest.MonkeyPatch, awa
         shutil.rmtree(sockets)
 
 
+@pytest.fixture
+def start(host: Callable[..., Real], kind: type[Real]) -> Callable[..., Real]:
+    return partial(host, kind)
+
+
+@pytest.fixture
+def agent_repo(own_home: Path) -> Path:
+    """The agent repo of the project the sessions work in, with what a session runs there to write a handoff and to pick one up."""
+    work = own_home / "work"
+    (work / "agent/tickets").mkdir(parents=True)
+    (own_home / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@b.c\n")
+    subprocess.run(["git", "init", "-q", str(work / "agent")], check=True)
+    (work / "pickup").symlink_to(ROOT / "mx/skills/handoff/pickup.py")
+    (work / "hand-off").write_text("""#!/bin/sh -e
+mkdir -p agent/handoffs
+printf -- '---\\nsession: %s\\npurpose: continuation\\n---\\n\\n# Next\\n\\nGo on.\\n' "$(session-page --id)" > "agent/handoffs/$1.md"
+git -C agent add handoffs
+git -C agent commit -qm "hand off $1"
+""")
+    (work / "hand-off").chmod(0o755)
+    return work / "agent"
+
+
 @pytest.mark.starts_process
 def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps_its_id(start: Callable[..., Real]) -> None:
     first = start()
     assert first.says("said first")
-    session, context = first.record()["id"], first.context()
-    assert any(f"mx knows this session as {base_harness.short(session)}" in said for said in Model.heard), "the agent is told"
-    until(lambda: base_harness.short(session) in " ".join(first.screen().split("\n")[-5:]), lambda: f"its last lines do not name it:\n{first.screen()}")
+    session, code, context = first.record()["id"], first.record()["code"], first.context()
+    assert any(f"mx knows this session as {code}" in said for said in Model.heard), "the agent is told"
+    until(lambda: code in " ".join(first.screen().split("\n")[-5:]), lambda: f"its last lines do not name it:\n{first.screen()}")
     assert first.says("run: sessions id")
     assert any(re.search(rf"(tool_result|functionResponse).*{session}", said) for said in Model.heard), "a shell of the session prints its id"
 
     second = start(context)
     assert not second.says("said in the second")
-    assert f"session {base_harness.short(session)}" in second.shown()
+    assert f"session {code}" in second.shown()
     assert f"is open in process {first.pid} in tmux pane {first.pane}" in second.shown()
     assert not any("said in the second" in said for said in Model.heard), "the model ran on it"
     if second.back:
@@ -331,7 +364,7 @@ def test_a_scripts_run_on_a_session_that_is_open_fails_and_says_why(start: Calla
     session, context = first.record()["id"], first.context()
     refused = kind.runs(own_home, context, "said by a script")
     assert (refused.returncode, refused.stdout.strip()) == (kind.refuses, ""), refused
-    assert f"Not answered: session {base_harness.short(session)}" in refused.stderr and "input box" not in refused.stderr
+    assert f"Not answered: session {first.record()['code']}" in refused.stderr and "input box" not in refused.stderr
     assert not any("said by a script" in said for said in Model.heard), "the model ran on it"
     assert first.says("said first again")
     first.closes()
@@ -361,7 +394,7 @@ def test_of_two_processes_that_resume_a_session_at_once_one_goes_on(start: Calla
 
 
 @pytest.mark.starts_process
-def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_fork_names_it(start: Callable[..., Real], own_home: Path) -> None:
+def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_fork_names_it(start: Callable[..., Real], agent_repo: Path) -> None:
     first = start()
     assert first.says("said first")
     assert first.says("said next")
@@ -374,12 +407,8 @@ def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_for
         assert second.says("said after")
     until(compacted, lambda: f"the compaction is not recorded:\n{second.screen()}")
 
-    (handoff := own_home / "work/agent/handoffs/next.md").parent.mkdir(parents=True)
-    handoff.write_text(f"---\nsession: {context}\npurpose: continuation\n---\n\n# Next\n\nGo on.\n")
-    (own_home / "work/pickup").symlink_to(ROOT / "mx/skills/handoff/pickup.py")
-    (own_home / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@b.c\n")
-    for does in (("init", "-q"), ("add", "handoffs"), ("commit", "-qm", "a handoff")):
-        subprocess.run(["git", "-C", str(handoff.parents[1]), *does], check=True)
+    assert second.says("said with what a new context is told")  # which the model hears after it
+    assert second.says("run: ./hand-off next")
     third = start()
     assert third.says("said before the pickup")
     assert third.says("run: ./pickup agent/handoffs/next.md")
@@ -390,6 +419,37 @@ def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_for
         fork = start(context, fork=True)
         assert fork.says("said in the fork")
         assert (fork.record()["id"] != session, fork.record()["origin"]) == (True, {"session": session, "context": context})
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("then", HARNESSES[1:])
+@pytest.mark.skipif(not THERE[Claude], reason="needs claude")
+def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real], agent_repo: Path, own_home: Path, then: type[Real]) -> None:
+    first = host(Claude)
+    assert first.says("said first")
+    page = lambda context: next(iter(own_home.glob(f"**/session-pages/{context}/index.html")), None)
+    began = first.record()
+    until(lambda: page(first.context()), lambda: "it has no page")
+    page(first.context()).with_name("session.md").write_text("# Ledger import\n")
+    ran: list[Real] = [first]
+    for kind in (then, Claude):
+        assert ran[-1].says(f"run: ./hand-off to-{kind.name}")
+        ran.append(host(kind))
+        assert ran[-1].says("said before the pickup")
+        assert ran[-1].says(f"run: ./pickup agent/handoffs/to-{kind.name}.md")
+        until(lambda: ran[-1].record()["id"] == began["id"], lambda: f"it is another session:\n{ran[-1].screen()}")
+        assert not ran[-2].says("said after the handoff"), "the one that wrote it goes on too"
+        assert f"is open in process {ran[-1].pid}" in ran[-2].shown()
+    record = ran[-1].record()
+    assert [(c["harness"], c["id"]) for c in record["contexts"]] == [(one.name, one.context()) for one in ran]
+    assert (record["code"], record["names"]) == (began["code"], ["Ledger import"])
+    [listed] = base_harness.every_session(time.time())[1]
+    assert (listed["id"], listed["state"]) == (began["id"], "idle")
+    paged = [context for one in ran if page(context := one.context())]
+    assert paged == [one.context() for one in ran if one.name != "pi"], "pi draws none"
+    for earlier, later in pairwise(paged):
+        until(lambda: page(earlier).as_uri() in page(later).read_text(), lambda: f"{later} does not link {earlier}")
+        until(lambda: page(later).as_uri() in page(earlier).read_text(), lambda: f"{earlier} does not link {later}")
 
 
 @pytest.mark.starts_process

@@ -140,7 +140,7 @@ try:
 
     fakes.recorded(w.home, "k7m4xffffffffff2", READER)
     told = watched.until_told()
-    check("a record mx begins of a session is heard, and its unit shows what it is called", (True, "k7m4x"), (bool(told), w.hub.unit_read(READER)["called"]))
+    check("a record mx begins of a session is heard, and its unit shows what it is called", (True, "k7m4"), (bool(told), w.hub.unit_read(READER)["called"]))
     watched.settled()
 
     page(w.home / ".claude/projects/-alpha/notes.txt", "a file no unit is read from, beside the transcripts")

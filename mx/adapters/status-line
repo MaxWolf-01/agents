@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from base_harness import Limit, Status, by_context, keep_status, read_status, short  # noqa: E402
+from base_harness import Limit, Status, by_context, keep_status, read_status  # noqa: E402
 
 DIM, RED, GREEN, YELLOW, MAGENTA, CYAN, WHITE = (f"\033[{code}m" for code in (90, 31, 32, 33, 35, 36, 37))
 END = "\033[0m"
@@ -50,7 +50,7 @@ def who(status: Status, repo: str) -> str:
     record = None
     with suppress(OSError):
         record = by_context(status.session) if status.session else None
-    row = f"{YELLOW}{short(record['id'])}{END} {DIM}│{END} " if record else ""
+    row = f"{YELLOW}{record['code']}{END} {DIM}│{END} " if record else ""
     row += f"{DIM}{status.session} │{END} " if status.session else ""
     row += f"{CYAN}[{WHITE}{host}{CYAN}]{END} {WHITE}{user}{END} {GREEN}in{END} \033[33;1m{status.cwd.name}{END}"
     if status.model:

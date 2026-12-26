@@ -189,14 +189,16 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
         "limits_at": limits_at}))
 
 
-def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = (), given_up: str = "") -> None:
+def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = (), given_up: str = "", code: str = "") -> None:
     """mx's record of a session under `home`: of these contexts, the newest last, and joined at a pickup by a session of
-    the id `given_up`."""
+    the id `given_up`; called by the start of its id that is `code`, or by the first four signs."""
     with patch.object(operation_record, "records", lambda: home / base_harness.IN_A_HOME):
-        base_harness.save(base_harness.DEFAULTS | {"id": session, "names": [*names], "contexts": [
+        base_harness.save(base_harness.DEFAULTS | {"id": session, "code": code or session[:4], "names": [*names], "contexts": [
             {"id": context, "harness": "claude", "since": 0, "why": "new"} for context in contexts]})
         if given_up:
             base_harness.lead(given_up, session)
+            base_harness.written(base_harness.records() / f"{given_up}.json", json.dumps({"id": given_up, "contexts": [
+                {"id": "given-up", "harness": "claude", "since": 0, "why": "new"}]}))
 
 
 def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,
