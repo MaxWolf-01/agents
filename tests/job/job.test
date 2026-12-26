@@ -1319,9 +1319,9 @@ tmux send-keys -t "=job-jt-call-asks:" Enter
 told jt-call-asks
 check "and one does once it is answered" 'Job jt-call-asks ended with exit 4 after … s: `ask`. `job log jt-call-asks` shows its output.' "$(heard)"
 # ctrlc_at_prompt <job> <run or call> [<flag>...]: Ctrl-C at the job's prompt, and the exit in its status line with what its agent hears.
+# `stty` returns once the command has the terminal, so with the prompt there the key goes to the command and not to the runner.
 ctrlc_at_prompt() {
-    as_agent "$job" "$2" "$1" "${@:3}" -- bash -c 'read -r -p "answer: " a < /dev/tty; exit 4' >/dev/null
-    marked "$1" >/dev/null
+    as_agent "$job" "$2" "$1" "${@:3}" -- bash -c 'stty echo < /dev/tty; read -r -p "answer: " a < /dev/tty; exit 4' >/dev/null
     await "$1" "answer:"
     tmux send-keys -t "=job-$1:" C-c
     "$job" wait "$1" --deadline 10 >/dev/null
