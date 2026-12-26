@@ -241,18 +241,20 @@ check "a command that takes Ctrl-C's default dies of it" \
 check "and leaves nothing running" "" "$(pgrep -fx "sleep 6131.$$")"
 
 # Ctrl-Z, pressed again and again, leaves the job running and the pane's keys its own.
-# Each press waits until the last has stopped the runner and it runs again: one that comes in between counts for nothing.
 switches() { awk '/ctxt_switches/ { n += $2 } END { print n }' "/proc/$1/status"; }
-"$job" run jt-ctrlz -- sleep "6150.$$" >/dev/null
-runner=$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-ctrlz/meta")
-for _ in 1 2 3; do
-    before=$(switches "$runner")
-    tmux send-keys -t "=job-jt-ctrlz:" C-z
+# press_ctrlz <job> <its runner's pid>: returns once the runner has seen it and sleeps again, as a press before that counts for nothing.
+press_ctrlz() {
+    local before
+    before=$(switches "$2")
+    tmux send-keys -t "=job-$1:" C-z
     for _ in $(seq 100); do
-        [ "$(switches "$runner")" -gt "$before" ] && [ "$(ps -o state= -p "$runner")" = S ] && break
+        [ "$(switches "$2")" -gt "$before" ] && [ "$(ps -o state= -p "$2")" = S ] && break
         sleep 0.05
     done
-done
+}
+"$job" run jt-ctrlz -- sleep "6150.$$" >/dev/null
+runner=$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-ctrlz/meta")
+for _ in 1 2 3; do press_ctrlz jt-ctrlz "$runner"; done
 check "Ctrl-Z in the pane, pressed again and again, leaves the job running" "S" "$(ps -o state= -p "$runner")"
 tmux send-keys -t "=job-jt-ctrlz:" C-c
 "$job" wait jt-ctrlz --deadline 10 >/dev/null
@@ -914,6 +916,27 @@ touch "$scratch/late-ends"
 told jt-late-run
 check "and is told of the job as of any" "Job jt-late-run is still running
 Job jt-late-run ended with exit 0" "$(subjects)"
+# asked_then_removed <job> <in between> <run or call> [<flag>...] -- <command>...: whether the job's runner and all that asked for
+# its agent have ended once it is removed, <in between> having been done to it before.
+asked_then_removed() {
+    local asked=$scratch/$1.heard asks
+    PATH=$scratch/stand-in:$PATH HEARD=$asked SLOW=60 "$job" "$3" "$1" "${@:4}" >/dev/null
+    until_there "$asked.pid"
+    asks="$(runner "$1") $(cut -d' ' -f1 "$asked.asks" | xargs)"
+    "$2" "$1" >/dev/null
+    "$job" rm "$1" >/dev/null
+    [ "$(ended $asks)" = "$(sed 's/[0-9]\+/ended/g' <<<"$asks")" ] && echo gone || echo left
+}
+run_anew() { "$job" run "$1" -- sleep 60; }
+kill_runner() { kill -9 "$(runner "$1")"; }
+removing=()
+asked_then_removed jt-rm-tty : run --tty -- sleep 60 > "$scratch/rm-tty" & removing+=($!)
+asked_then_removed jt-rm-ended : run -- true > "$scratch/rm-ended" & removing+=($!)
+asked_then_removed jt-rm-prev run_anew run -- true > "$scratch/rm-prev" & removing+=($!)
+asked_then_removed jt-rm-killed kill_runner call -- bash -c 'read -r a < /dev/tty' > "$scratch/rm-killed" & removing+=($!)
+wait "${removing[@]}"
+check "rm ends what still asks which agent started the job: a --tty job, one that has ended, a previous run, a call at its prompt whose runner was killed" \
+    "gone gone gone gone" "$(cat "$scratch"/rm-{tty,ended,prev,killed} | xargs)"
 UNTIL=$scratch/answers-ended stood_in "$job" run jt-late-ended -- true >/dev/null
 touch "$scratch/answers-ended"
 told jt-late-ended
@@ -1333,6 +1356,20 @@ check "Ctrl-C at a run's prompt ends the command alone: the job ends with its ex
     "130|Job jt-ctrlc-asks ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-asks run)"
 check "so does it at a call's" "130|Job jt-ctrlc-call ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-call call --within 20)"
 check "and at a --tty job's" "130|Job jt-ctrlc-tty ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-tty run --tty)"
+# Stopped twice, as `job` waits for a command in another way once it was stopped before.
+as_agent "$job" run jt-ctrlz-asks -- bash -c 'echo $$ > "$0"; stty echo < /dev/tty; read -r -p "answer: " a < /dev/tty; exit 4' "$scratch/at-prompt" >/dev/null
+await jt-ctrlz-asks "answer:"
+at_prompt=$(cat "$scratch/at-prompt")
+for time in once "a second time"; do
+    press_ctrlz jt-ctrlz-asks "$(runner jt-ctrlz-asks)"
+    check "Ctrl-Z at a prompt, pressed $time, leaves the job running, with its command stopped" "running T" \
+        "$("$job" probe | awk '$1 == "jt-ctrlz-asks" { print $2 }') $(ps -o state= -p "$at_prompt")"
+    kill -CONT "$at_prompt"
+done
+tmux send-keys -t "=job-jt-ctrlz-asks:" Enter
+told jt-ctrlz-asks
+check "and once the command was continued and has ended, the agent hears of that end alone, with its exit" \
+    "4|Job jt-ctrlz-asks ended with exit 4 after … s" "$(exit_in jt-ctrlz-asks)|$(heard | sed 's/: `.*//')"
 # A call with no window is a spawned session's, which no message reaches.
 asked=$(as_agent timeout 20 "$job" call jt-call-asks-spawned --no-window -- bash -c 'read -r a < /dev/tty')
 check "a call with no window whose command waits for input returns at once, and promises no message" \
