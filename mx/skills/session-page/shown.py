@@ -12,7 +12,8 @@ repo's `prototypes/` is a prototype; a build is a ticket that reached review.
 
 A page's round ends when it is shown again after a change, a build's when its ticket goes back to be worked on. His words
 on a page are what he said in its session until the next turn's record, whichever of that turn's pages they are about; a
-model reads which, and what they come to, once per page and wording. On a build they are what its ticket records as his.
+model reads which, and what they come to, once per page and wording, and only a run under the account a session ran under
+has its words read. On a build they are what its ticket records as his.
 
 `became`: `took`; `dropped`; `sent back`, where his last word asks for a change nobody has shown him yet; `landed`, a
 build merged with no word of his on record; `waiting`, a build still in review; `lay`, a page he said nothing about.
@@ -60,7 +61,7 @@ from base_harness import home, homes, read_transcript, recorded_sessions, transc
 from session_page import (  # noqa: E402
     AGENT_REPO, MADE_IN, PAGES, TOOL_MADE, RecordError, Session, linked_by, message_text, prompts, read_session,
 )
-from transcripts import SHELLS, WRITES  # noqa: E402
+from transcripts import SHELLS, WRITES, loaded  # noqa: E402
 
 RUNS = Path.home() / "logs" / "agent" / "runs.jsonl"  # the run log
 WORKLOGS = Path.home() / ".local" / "state" / "dispatch"  # each worker's, by its orchestrator's checkout
@@ -101,29 +102,40 @@ class Thing:
 
 
 @dataclass(frozen=True)
+class Call:
+    """A tool call of a session or of a subagent of its."""
+
+    at: datetime
+    model: str
+    effort: str
+    tool: str
+    given: dict
+
+
+@dataclass(frozen=True)
 class Showing:
     """One turn's record that links a page, with what its session's transcript and the log say of it."""
 
     page: str  # its path from the directory an agent's pages go in, the same from every worktree
     checkout: str  # the name of the directory whose agent repo holds it; empty for a page in none
     session: str
+    account: Path  # the home its session ran under
     turn: int
     at: datetime
     headline: str
     words: tuple[str, ...]
-    model: str
-    effort: str
     mx: str
     skills: str
     digest: str  # of its content; empty where the log has none
-    written: tuple[datetime, ...]  # when a call of its session wrote it, up to `at`
+    written: tuple[Call, ...]  # the calls that wrote it, up to `at`, oldest first
 
 
-NO_MAKER = "no model: no call of the session that showed it wrote it"
+NO_MAKER = "no model: no call of the session that showed it, or of its subagents, wrote it"
 NO_WORKER = "no model: no worker run of its ticket is in the run log"
 NO_MX = "no mx version: neither a log nor its transcript names one"
 NO_READER = "no reader: no line of the run log names it"
 NO_READING = "no outcome: the model gave no reading of his words"
+OTHERS_WORDS = "no outcome: his words are of another account's session, which only a run under that account has read"
 
 
 # ---- names ------------------------------------------------------------------
@@ -131,7 +143,7 @@ NO_READING = "no outcome: the model gave no reading of his words"
 
 def named(model: str, ran: Iterable[str] = ()) -> str:
     """One name for a model, whether a status line, an alias or an id gives it: `opus 5.6`."""
-    full = next((one for one in ran if one and model in one), model)
+    full = model if re.search(r"\d", model) else next((one for one in ran if one and model in one), model)
     words = re.sub(r"\[.*?\]", "", full.lower()).removeprefix("claude-").replace("-", " ").strip()
     return re.sub(r"(?<=\d) (?=\d+\b)", ".", words)
 
@@ -185,14 +197,11 @@ JOB_SAYS = re.compile(r"Job \S+ (ended with exit|is still running)")  # `mx/bin/
 AT = re.compile(r'"timestamp": ?"([^"]+)"')
 
 
-def showings(session: Session, entries: list[dict], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:
-    """Each page each turn of the session showed. `versions` is each mx version its transcript names and when, `logged`
+def showings(session: Session, home: Path, entries: list[dict], calls: list[Call], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:
+    """Each page each turn of the session showed. `calls` are its and its subagents', oldest first, `versions` is each mx version its transcript names and when, `logged`
     the log's shown pages by session, turn and path."""
     said = [(at, text) for at, origin, content in prompts(entries) if origin == "human" and (text := message_text(content)) and not JOB_SAYS.match(text)]
     ends = sorted(item.written for item in (*session.turns, *session.chats) if item.written)
-    calls = list(calls_in(entries))
-    models = [(moment(e["timestamp"]), e["message"].get("model") or "", e.get("effort") or "") for e in entries
-              if e.get("type") == "assistant" and "timestamp" in e and e["message"].get("model") != "<synthetic>"]
     out = []
     for turn in session.turns:
         if turn.written is None:
@@ -200,38 +209,36 @@ def showings(session: Session, entries: list[dict], versions: list[tuple[datetim
         at = turn.written.astimezone(UTC)
         until = next((end for end in ends if end > turn.written), datetime.max.replace(tzinfo=UTC))
         words = tuple(text for when, text in said if at < when <= until)
-        ran = last([(when, (model, effort)) for when, model, effort in models], at) or ("", "")
         for page, path in {page: str(path) for path in linked_by(session, turn, there=False) if (page := page_of(path))}.items():
             line = logged.get((session.id, turn.number, path), {})
             mx = line.get("mx") or {}
             out.append(Showing(
-                page, checkout_of(path, page), session.id, turn.number, at, turn.headline, words,
-                named(ran[0] or line.get("model", "")), ran[1] or line.get("effort", ""),
+                page, checkout_of(path, page), session.id, home, turn.number, at, turn.headline, words,
                 mx.get("version") or last(versions, at) or "", mx.get("skills", ""), line.get("digest", ""),
-                tuple(when for when, call in calls if when <= at and wrote(call, page))))
+                tuple(call for call in calls if call.at <= at and wrote(call, page))))
     return out
 
 
-def last(dated: list[tuple[datetime, object]], at: datetime) -> object | None:
+def last(dated: list[tuple[datetime, str]], at: datetime) -> str | None:
     """The newest of what is dated up to `at`."""
     return next((value for when, value in reversed(dated) if when <= at), None)
 
 
-def calls_in(entries: list[dict]) -> Iterable[tuple[datetime, dict]]:
+def calls_in(entries: list[dict]) -> Iterable[Call]:
     for entry in entries:
         if entry.get("type") == "assistant" and "timestamp" in entry:
             for block in entry["message"].get("content") or []:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
-                    yield moment(entry["timestamp"]), block
+                    yield Call(moment(entry["timestamp"]), entry["message"].get("model") or "", entry.get("effort") or "", block["name"], block.get("input") or {})
 
 
-def wrote(call: dict, page: str) -> bool:
-    """Whether a tool call wrote the page: with a tool that writes, or in a shell by a redirect into it, an edit in place,
+def wrote(call: Call, page: str) -> bool:
+    """Whether a tool call wrote the page: with a tool that writes, it or a script that writes it, or in a shell by a redirect into it, an edit in place,
     a copy onto it, a script given it, or code in the command that writes a file and names it."""
-    given = call.get("input") or {}
-    if call["name"] in WRITES:
-        return str(given.get(WRITES[call["name"]], "")).endswith(f"/{page}")
-    command = str(given.get(SHELLS.get(call["name"], ""), ""))
+    if call.tool in WRITES:
+        file, text = str(call.given.get(WRITES[call.tool], "")), str(call.given.get("content", ""))
+        return file.endswith(f"/{page}") or bool(RUNS_CODE.search(file) and WRITES_FILE.search(text)) and names(text, page)
+    command = str(call.given.get(SHELLS.get(call.tool, ""), ""))
     code = [f"{m[1]}\n{m[5]}" for m in HEREDOC.finditer(command) if RUNS_CODE.search(m[1])]
     typed = HEREDOC.sub(r"\1 <<\3 \4", command)  # what a heredoc holds is text, and may only mention the page
     if re.search(r"\s-[ce]\s", typed) and RUNS_CODE.search(typed):
@@ -282,12 +289,12 @@ def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], r
     missing, rounds, before = [], [], datetime.min.replace(tzinfo=UTC)
     read = reading(page, merged) if any(one.words for one in merged) else {"became": "lay", "sent_back": []}
     if read is None:
-        missing.append(NO_READING)
+        missing.append(NO_READING if all(one.account == home() for one in merged) else OTHERS_WORDS)
     for n, one in enumerate(merged):
         worker = next((run for run in reversed(works) if before < moment(run["at"]) <= one.at), None)
-        own = max((when for when in one.written if before < when), default=None)
-        if own and (worker is None or moment(worker["at"]) < own) or one.written and worker is None:  # the session's, whoever began it
-            made = one.model, one.effort, one.mx, one.skills
+        own = one.written[-1] if one.written else None
+        if own and (worker is None or moment(worker["at"]) < own.at):  # whoever began it
+            made = named(own.model), own.effort, one.mx, one.skills
         elif worker:
             mx = worker.get("mx") or {}
             made = named(worker["model"], worker["ran"]), worker["effort"], mx.get("version", ""), mx.get("skills", "")
@@ -312,7 +319,7 @@ def changed(before: Showing, now: Showing, works: list[dict]) -> bool:
     worker's run between them."""
     if before.digest and now.digest:
         return before.digest != now.digest
-    return any(before.at < when for when in now.written) or any(before.at < moment(run["at"]) <= now.at for run in works)
+    return any(before.at < call.at for call in now.written) or any(before.at < moment(run["at"]) <= now.at for run in works)
 
 
 def readers_of(runs: list[dict]) -> tuple[Reader, ...]:
@@ -334,12 +341,14 @@ OUTCOMES = ("took", "dropped", "sent back", "lay")
 
 def read_by_model(page: str, told: list[Showing]) -> dict | None:
     """What the model reads in his words on the page, `sent_back` counted from 0; None where it gave no reading. A reading
-    is kept, so the same words under the same prompt are read once."""
+    is kept, so the same words under the same prompt are read once. An account's words go to no other's model."""
     rounds = "\n\n".join(f"Round {n}, {stamp(one.at)}\nThe turn: {one.headline}\nHe said:\n" + ("\n---\n".join(one.words)[:4000] or "(nothing)")
                          for n, one in enumerate(told, 1))
     prompt = f"The page: {page}\n\n{rounds}"
     key = hashlib.sha256(f"{model_call.MODELS['shown']}\0{READ}\0{prompt}".encode()).hexdigest()[:16]
     if (kept := kept_readings().get(key)) is None:
+        if any(one.account != home() for one in told):
+            return None
         try:
             said = model_call.answer(READ, prompt, site="shown", effort="low", timeout_s=90)
             kept = json.loads(said[said.index("{"):said.rindex("}") + 1])
@@ -385,7 +394,8 @@ def steps(log: str) -> list[Step]:
             if not (path := re.match(r"a/tickets/([\w.-]+)\.md ", part)):
                 continue
             added = [line[1:] for line in part.split("\n") if line.startswith("+") and not line.startswith("+++")]
-            status = next((line.removeprefix("status: ").strip() for line in added if line.startswith("status: ")), "")
+            top = re.search(r"^@@ -\S+ \+\d(?:,\d+)? @@.*\n(?:[-+].*\n)*?\+status: (.*)", part, re.M)  # a body may quote a status
+            status = top[1].strip() if top else ""
             words = tuple(line.strip() for line in added if HIS.match(line) or RULED.match(line))
             out.append(Step(datetime.fromtimestamp(int(at), UTC), path[1], status, "\ndeleted file mode" in part, words))
     return out
@@ -482,7 +492,7 @@ def by(things: list[Thing], what: By) -> dict[str, list[Thing]]:
 
     groups: dict[str, list[Thing]] = defaultdict(list)
     for thing in things:
-        if thing.became not in ("", "lay", "waiting") or any(r.sent_back for r in thing.rounds):
+        if thing.became in ("took", "landed", "dropped") or back(thing):
             groups[of(thing) or "not on record"].append(thing)
     return dict(sorted(groups.items(), key=lambda g: -len(g[1])))
 
@@ -546,7 +556,7 @@ def lines_of(path: Path) -> list[dict]:
     """The JSON objects of a log; none where there is no log."""
     try:
         with path.open(errors="replace") as lines:
-            return [json.loads(line) for line in lines if line.startswith("{") and line.endswith("}\n")]
+            return [line for line in loaded(lines) if isinstance(line, dict)]
     except OSError:
         return []
 
@@ -559,8 +569,14 @@ def shown_in(directory: Path, logged: dict[tuple[str, int, str], dict]) -> list[
         session = read_session(directory, transcript)
     except RecordError:
         return "a record of it does not parse"
+    entries = read_transcript(transcript)
+    pages = {page.rpartition("/")[2] for turn in session.turns for path in linked_by(session, turn, there=False) if (page := page_of(path))}
+    calls = list(calls_in(entries))
+    for subagent in transcript.with_suffix("").glob("subagents/**/*.jsonl"):
+        if any(name in subagent.read_text(errors="replace") for name in pages):
+            calls += calls_in(read_transcript(subagent))
     with transcript.open(errors="replace") as lines:
-        return showings(session, read_transcript(transcript), versions_in(lines), logged)
+        return showings(session, directory.parent.parent, entries, sorted(calls, key=lambda call: call.at), versions_in(lines), logged)
 
 
 def logged_pages(log: list[dict]) -> dict[tuple[str, int, str], dict]:
@@ -569,7 +585,7 @@ def logged_pages(log: list[dict]) -> dict[tuple[str, int, str], dict]:
 
 def recent(since: datetime) -> list[Path]:
     """The directory of each session with a turn's record written since."""
-    return sorted(d for d in (home() / PAGES).glob("*") if any(r.stat().st_mtime >= since.timestamp() for r in d.glob("turns/[0-9]*.md")))
+    return sorted(d for one in dict.fromkeys(homes()) for d in (one / PAGES).glob("*") if any(r.stat().st_mtime >= since.timestamp() for r in d.glob("turns/[0-9]*.md")))
 
 
 def ticket_log(agent: Path) -> str:  # pragma: no cover: starts git, which test_the_command_reads_a_trackers_history_as_git_prints_it holds

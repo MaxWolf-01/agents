@@ -94,7 +94,7 @@ def test_a_pages_rounds_carry_what_made_each_and_his_words_on_it(machine: Path, 
         says(1, "draw the plan"), {"type": "user", "isMeta": True, "timestamp": at(1), "message": {"content": "Base directory: /p/mx/1.2.5/skills/show"}},
         call(1.5, "Write", "claude-opus-5-5", "medium", file_path=page), says(3, "too crammed"), says(3.1, "Job lint ended with exit 0 after 20 s: `x`."),
         says(5, "and the colours?"), call(5.5, "Bash", command=f"sed -i s/a/b/ {page} && cold-read {page}"), says(7, "yes, that one"))
-    (tmp_path / "runs.jsonl").write_text(json.dumps(run("cold-read", 5.51, about=page)) + "\nnot json\n")
+    (tmp_path / "runs.jsonl").write_text(json.dumps(run("cold-read", 5.51, about=page)) + "\nnot json\n{\"id\"{}\n")
     record = shown.joined(DAY)
     (thing,) = the("page", record)
     assert (thing.name, thing.where, thing.became, thing.missing) == (f"session-pages/{DRAWN}/show/plan.html", DRAWN, "took", ())
@@ -111,8 +111,7 @@ def test_the_log_says_whether_a_page_shown_again_had_changed_and_by_what_it_was_
     page, link = str(machine / "show" / "plan.html"), "[The plan](show/plan.html)"
     write_session(machine, {1: (2, link), 2: (4, link), 3: (6, link)}, call(1, "Write", file_path=page), call(3, "Edit", file_path=page), says(7, "fine"))
     for turn, digest in ((1, "a"), (2, "a"), (3, "b")):
-        session_log.log(DRAWN, shown=[{"path": page, "digest": digest, "cold_read": "read"}], turn=turn, model="Opus 5.6", effort="high",
-                        mx={"version": "1.2.7", "skills": "abc"})
+        session_log.log(DRAWN, shown=[{"path": page, "digest": digest, "cold_read": "read"}], turn=turn, mx={"version": "1.2.7", "skills": "abc"})
     (thing,) = the("page", shown.joined(DAY))
     assert [(r.at, r.mx, r.skills) for r in thing.rounds] == [(at(2), "1.2.7", "abc"), (at(6), "1.2.7", "abc")]
 
@@ -152,8 +151,33 @@ def test_each_round_is_its_last_makers(machine: Path, tmp_path: Path, monkeypatc
     assert [r.effort for r in thing.rounds] == ["high", "low", "high"]
 
 
+def test_a_page_a_subagent_drew_is_its_models(machine: Path) -> None:
+    page = str(machine / "show" / "plan.html")
+    write_session(machine, {1: (4, "[The plan](show/plan.html)")}, call(1, "Agent", prompt=f"draw {page}"), call(3, "Bash", command=f"render-lint {page}"))
+    for name, drew in (("a", page), ("b", "/w/notes.md")):
+        transcript = machine.parents[1] / "projects" / "-lamp" / DRAWN / "subagents" / f"agent-{name}.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text(json.dumps(call(2, "Write", "claude-sonnet-5-6", "low", file_path=drew)) + "\n")
+    (thing,) = the("page", shown.joined(DAY))
+    assert (thing.rounds[0].model, thing.rounds[0].effort) == ("sonnet 5.6", "low")
+
+
+def test_an_accounts_words_are_read_by_a_run_under_it_alone(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another account's session is joined all the same, and what a run under that account read is there for every other."""
+    asked = answering(monkeypatch, '{"sent_back": [], "became": "took"}')
+    write_session(machine, {1: (2, "[A](show/a.html)")}, says(3, "good"))
+    own = machine.parents[1]
+    monkeypatch.setattr(shown, "home", lambda: own.parent / "another")
+    (thing,) = the("page", shown.joined(DAY))
+    assert (thing.became, thing.rounds[0].words, asked) == ("", ("good",), []) and shown.OTHERS_WORDS in thing.missing
+    monkeypatch.setattr(shown, "home", lambda: own)
+    shown.joined(DAY)
+    monkeypatch.setattr(shown, "home", lambda: own.parent / "another")
+    assert the("page", shown.joined(DAY))[0].became == "took" and len(asked) == 1
+
+
 def test_what_cannot_be_joined_is_said_with_why(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A page of a subagent's, which no call of the session wrote; and a session whose transcript or records cannot be read."""
+    """A page no call of the session wrote; and a session whose transcript or records cannot be read."""
     asked = answering(monkeypatch, "no idea")
     write_session(machine, {1: (2, "[A](show/a.html)"), 2: (4, "[B](show/b.html)"), 3: (5, "Nothing more.")}, says(3, "hm"), call(3.5, "Bash", command="cold-read show/b.html"))
     (machine / "turns" / "04.md").write_text("---\ndate: 2026-12-20\n---\n\n# Undated\n\n[C](show/c.html)\n")
@@ -191,7 +215,13 @@ def test_a_page_a_command_of_mxs_rendered_is_none(tmp_path: Path) -> None:
     ("python3 - $D/a.html <<'E'\nPath(sys.argv[1]).write_text(s)\nE", True), ("python3 - $D/a.html <<'E'\nprint(1)\nE", False),
     ("python3 -c \"open('show/a.html', 'w')\"", True), ("uv run --with playwright python shot.py file:///w/show/a.html", False), ("render-lint b-a.html", False)])
 def test_a_shell_command_wrote_a_page_only_where_it_writes_that_one(command: str, did: bool) -> None:
-    assert wrote({"name": "Bash", "input": {"command": command}}, "agent/show/a.html") == did
+    assert wrote(shown.Call(DAY, "", "", "Bash", {"command": command}), "agent/show/a.html") == did
+
+
+def test_a_script_that_writes_a_page_is_its_maker() -> None:
+    script = {"file_path": "/w/show/build.py", "content": 'Path("a.html").write_text(page)'}
+    assert wrote(shown.Call(DAY, "", "", "Write", script), "agent/show/a.html")
+    assert not wrote(shown.Call(DAY, "", "", "Write", script | {"file_path": "/w/turns/01.md"}), "agent/show/a.html")
 
 
 # ---- builds -----------------------------------------------------------------
@@ -215,6 +245,7 @@ HISTORY = "".join([
     commit(6, "again", "+status: review"), commit(7, "again", "-status: review", "+status: open"),
     commit(6, "reopened", "+status: review"), commit(7, "reopened", "-status: review", "+status: done"),
     commit(8, "reopened", "-status: done", "+status: open", "+**2026-12-20 12:00, max**: it still sticks"), commit(9, "reopened", "-status: open", "+status: review"),
+    commit(6, "quoting", "+status: open"), commit(7, "quoting", "+status: done").replace("@@ -1 +1 @@", "@@ -40,0 +41 @@"),
     "\x011\n\ndiff --git a/README.md b/README.md\n+status: done\n",
 ])
 
@@ -262,7 +293,7 @@ def test_a_machines_trackers_and_worker_transcripts_are_found(machine: Path, tmp
 
 
 @pytest.mark.parametrize("given, ran, name", [
-    ("opus", ["claude-haiku-5-5", "claude-opus-5-6"], "opus 5.6"), ("Opus 5.6", [], "opus 5.6"), ("claude-opus-5-6[1m]", [], "opus 5.6"),
+    ("opus", ["claude-haiku-5-5", "claude-opus-5-6"], "opus 5.6"), ("Opus 5.6", [], "opus 5.6"), ("claude-opus-5-6[1m]", [], "opus 5.6"), ("gemini-4-neon", ["gemini-4-neon-low"], "gemini 4 neon"),
     ("gemini-4-neon", ["gemini-4-neon"], "gemini 4 neon"), ("opus", [None], "opus"), ("", [], "")])
 def test_a_model_has_one_name(given: str, ran: list[str], name: str) -> None:
     assert named(given, ran) == name
@@ -281,7 +312,8 @@ def thing(became: str = "took", rounds: int = 1, kind: str = "page", model: str 
 
 
 def test_only_what_his_word_or_a_landing_settled_is_compared() -> None:
-    held = [thing(rounds=3), thing("landed", rounds=2, model="opus 5.5", words=()), thing("lay"), thing("waiting"), thing("waiting", rounds=2), thing("dropped", model="")]
+    held = [thing(rounds=3), thing("landed", rounds=2, model="opus 5.5", words=()), thing("lay"), thing("waiting"), thing("waiting", rounds=2), thing("dropped", model=""),
+            thing("waiting", rounds=2, words=(), kind="build")]
     assert {name: len(of) for name, of in by(held, "model").items()} == {"opus 5.6": 2, "opus 5.5": 1, "not on record": 1}
     readers = [thing(readers=(Reader("review", "opus 5.6", "high"),)), thing(kind="build")]
     assert list(by(readers, "reader")) == ["opus 5.6 high", "nobody"] and list(by(readers, "kind")) == ["page", "build"]

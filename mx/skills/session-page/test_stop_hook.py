@@ -373,14 +373,10 @@ def test_a_render_opens_no_artefact_the_turns_record_links(
     assert logged(attended, "artefact") == []
 
 
-def test_a_page_the_record_shows_is_logged_with_its_content_and_what_made_it(
-    worked_example: Path, unrecorded: Path, tmp_path: Path, run: Callable[[dict], None], attended: Path, monkeypatch: pytest.MonkeyPatch,
+def test_a_page_the_record_shows_is_logged_with_its_content_and_the_mx_it_was_made_by(
+    worked_example: Path, unrecorded: Path, tmp_path: Path, run: Callable[[dict], None], attended: Path,
 ) -> None:
     """what-became-of-a-page-is-on-record: written where it happens, by the tool that does it."""
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    status = tmp_path / "state" / "mx" / "status" / f"{worked_example.name}.json"
-    status.parent.mkdir(parents=True)
-    status.write_text('{"model": "Opus 5.6", "effort": "medium"}')
     page = tmp_path / "agent" / "show" / "x" / "spec.html"
     page.parent.mkdir(parents=True)
     page.write_text(marked("<p>The spec</p>", "read"))
@@ -392,7 +388,7 @@ def test_a_page_the_record_shows_is_logged_with_its_content_and_what_made_it(
     page.write_text(marked("<p>The spec, shorter</p>", "read"))
     run(payload(worked_example, unrecorded))
     first, second = logged(attended, "shown")
-    assert (first["turn"], first["model"], first["effort"], first["mx"].keys()) == (5, "Opus 5.6", "medium", {"version", "skills"})
+    assert (first["turn"], first["mx"].keys()) == (5, {"version", "skills"})
     assert [(p["path"], p["cold_read"]) for p in first["shown"]] == [(str(page), "read")]
     assert first["shown"][0]["digest"] != second["shown"][0]["digest"], "a page shown again changed is another round"
 

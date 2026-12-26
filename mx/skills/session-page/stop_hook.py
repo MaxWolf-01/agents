@@ -54,7 +54,7 @@ from typing import Literal
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
 import session_log  # noqa: E402
-from base_harness import loaded_json, on_the_hub, read, statuses  # noqa: E402
+from base_harness import on_the_hub, read  # noqa: E402
 from cold_stamp import digest, read_as  # noqa: E402
 from installed import mx_at  # noqa: E402
 from live_hook import locked, no_turn  # noqa: E402
@@ -261,7 +261,7 @@ def file_links(session_id: str, cwd: Path, page: str) -> dict[str, list[str]]:
 def pages_shown(session: Session, turn: Turn) -> dict | None:
     """The log's fields for the pages an agent made that the turn's record links, None where it links none: each page's
     path, its content (`cold_stamp.digest`), so that one shown again unchanged is no new round, and what its cold read
-    said; the session's model and effort, as its status line last had them; and the mx it runs."""
+    said; and the mx the session runs."""
     pages = []
     for file in linked_by(session, turn):
         if made_page(file):
@@ -269,8 +269,7 @@ def pages_shown(session: Session, turn: Turn) -> dict | None:
             pages.append({"path": str(file), "digest": digest(text), "cold_read": read_as(text)})
     if not pages:
         return None
-    status = loaded_json(statuses() / f"{session.id}.json")
-    return {"shown": pages, "turn": turn.number, "model": status.get("model", ""), "effort": status.get("effort", ""), "mx": mx_at()}
+    return {"shown": pages, "turn": turn.number, "mx": mx_at()}
 
 
 def open_in_browser(target: str) -> str:
