@@ -168,7 +168,8 @@
 #            2 s. Its presence is what makes a finished job knowable without
 #            asking the process table anything
 # and beside them, in .outputs/, the output of each call past 10000 characters,
-# kept a week after it was written: a call that writes one removes the older.
+# kept a week after it was written: a call that writes one removes the older;
+# and in .starting/ an empty file per name, locked while a job of it starts.
 set -uo pipefail
 # The environment run and call hand their command, taken before this script's own variables can change one the caller
 # exported, and with SHLVL as the caller had it before this script's bash counted itself. The subshell's own SHLVL is
@@ -372,6 +373,12 @@ start() {
     case $cwd in /*) ;; *) cwd=$PWD/$cwd ;; esac
     type -P tmux >/dev/null || die "tmux is not installed"
     type -P perl >/dev/null || die "perl is not installed"
+    # One start of a name at a time, until its runner has written meta: a second would find a session and no meta yet,
+    # take that for a run that never started, and replace it, with both callers told that theirs had started.
+    mkdir -p "$state_root/.starting" || die "cannot create $state_root/.starting"
+    local starting
+    exec {starting}>> "$state_root/.starting/$name"
+    flock "$starting"
     [ -e "$dir" ] && retire
 
     mkdir -p "$dir" || die "cannot create $dir"
@@ -386,7 +393,7 @@ start() {
     tmux has-session -t "=$session" 2>/dev/null && die "a tmux session $session exists that this job has no record of creating; close it or pick another name"
     # Without -c: tmux reads a format in the directory it is given, so it takes `C#Sharp` for another name, and starts
     # the pane in the home directory, without a word, where it finds none. The runner enters the directory itself.
-    tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" > "$session_file" ||
+    tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" > "$session_file" {starting}>&- ||
         die "could not create tmux session $session"
     own_session
     # Asked here, since a session is known by the processes above this one, and beside the pane's shell as that starts,
@@ -395,7 +402,7 @@ start() {
     local asked said
     mkfifo "$dir/agent"
     exec {said}<>"$dir/agent"
-    ( told=$(started_by); printf '%s\n\n\n' "$told" >&"$said" ) >/dev/null 2>&1 &
+    ( told=$(started_by); printf '%s\n\n\n' "$told" >&"$said" ) >/dev/null 2>&1 {starting}>&- &
     asked=$!
     line=$(printf 'JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_CALL=%q JOB_CWD=%q %q __exec %q' \
         "$state_root" "$awake" "$tty" "$call" "$cwd" "$self" "$name")
@@ -414,7 +421,7 @@ start() {
         rmdir "$dir" 2>/dev/null
         die "$name wrote no meta in 10s; the pane's last lines are above"
     fi
-    exec {said}>&-
+    exec {said}>&- {starting}>&-
 }
 
 # The session this is run in, on two lines, its id and the address of its messages, both empty outside one; and on a

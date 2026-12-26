@@ -586,6 +586,16 @@ check "spaces, quotes, globs and newlines survive the pane" \
 two
 lines' "$(cat "$JOB_STATE_DIR/jt-args/log")"
 
+# --- one name started twice at once
+
+for i in 1 2 3 4; do
+    ( "$job" run jt-twice -- bash -c "echo $i; sleep 60" >/dev/null 2>&1 && echo "$i" >> "$scratch/told-started" ) &
+done
+wait $(jobs -p | tail -n 4)
+check "of callers starting one name at once, one is told its job started, and that one runs" \
+    "$(cat "$JOB_STATE_DIR/jt-twice/log")" "$(cat "$scratch/told-started")"
+"$job" rm jt-twice >/dev/null
+
 # --- the command runs in the directory asked for, whatever its name
 
 # tmux reads a format in the directory a session is given, and a `;` ending a word as the end of a command.
