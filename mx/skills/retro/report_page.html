@@ -141,6 +141,35 @@ body.open #sheet{opacity:1;pointer-events:auto}
 .crow .tt code{font-size:.82em;background:var(--ground-2);padding:0 .25em;border-radius:3px}
 .crow .mv{font-family:var(--font-mono);font-size:.72rem;color:var(--muted);white-space:nowrap}
 
+/* How max prompts */
+.hp{margin:1.8rem 0 1.4rem;container-type:inline-size}
+.hp h3{font-weight:400;font-size:.95rem;line-height:1.35;color:var(--muted);margin:.2rem 0 .9rem}
+.hp-two{display:grid;grid-template-columns:1.35fr 1fr;gap:3rem;align-items:start}
+.hp button{font:400 .75rem/1 var(--font-mono);color:var(--body);border:0;background:none;padding:0;cursor:pointer}
+.hp button:disabled{cursor:default}
+.hp-bars{display:flex;gap:2px;align-items:end}
+.hp .hp-bar{flex:1;max-width:3.4rem;display:grid;justify-items:center;gap:.3rem;padding-top:1rem}
+.hp-bar b{font-weight:400}
+.hp-bar i{width:70%;max-width:24px;min-height:1px;background:var(--accent);opacity:.45;border-radius:4px 4px 0 0;transition:opacity 150ms}
+.hp-bar:last-child i,.hp-bar.sel i,.hp-bar:hover:enabled i{opacity:1}
+.hp-bar span{white-space:nowrap;font-size:.68rem;color:var(--muted)}
+.hp-row{display:grid;grid-template-columns:3.6rem 1fr;gap:.6rem;align-items:center;margin:.3rem 0;font:400 .75rem var(--font-mono);color:var(--muted)}
+.hp-stack{display:flex;gap:2px}
+.hp .hp-seg{flex-basis:0;min-width:1.4rem;padding:.3rem 0;border-radius:2px;color:var(--strong)}
+.hp-seg:hover,.hp-seg.sel{outline:2px solid var(--accent);outline-offset:1px}
+.hp .k0{background:color-mix(in srgb,var(--muted) 16%,var(--ground))}
+.hp .k1{background:color-mix(in srgb,var(--muted) 42%,var(--ground))}
+.hp .k2{background:var(--accent)}
+.hp .hp-seg.k2{color:var(--ground)}
+.hp-key{display:flex;flex-wrap:wrap;gap:.2rem 1.1rem;font-size:.85rem;color:var(--muted);margin:.7rem 0 0}
+.hp-key span{display:inline-flex;align-items:center;gap:.4rem}
+.hp-key i{width:.7rem;height:.7rem;border-radius:2px}
+.hp-none{margin:1.2rem 0 0}
+.said{margin-top:1.1rem}
+.said .txt{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:.1rem}
+.said .q{color:var(--muted);margin-top:.1rem}
+@container (max-width:44rem){.hp-two{grid-template-columns:minmax(0,1fr);gap:1.8rem}}
+
 /* Comments */
 .row .cc{font-family:var(--font-mono);font-size:.68rem;color:var(--muted);margin-left:.5em;white-space:nowrap}
 .cm{margin:.2rem 0 1rem;padding-bottom:.8rem;border-bottom:1px solid var(--edge)}
@@ -173,6 +202,7 @@ body.open #sheet{opacity:1;pointer-events:auto}
 <body>
 <div class="wrap">
 __HEADER__
+__PROMPTING__
 <div class="line stick">
   <input id="q" type="search" placeholder="Filter by id or title" autocomplete="off">
     <button class="pill" id="view" title="Group by lens, or list every entry in the report's order">grouped by lens</button>
@@ -265,7 +295,7 @@ for (const b of document.querySelectorAll('.cgb')) {
 }
 
 function mark(a) {
-  for (const r of document.querySelectorAll('.row.sel, .crow.sel')) r.classList.remove('sel');
+  for (const r of document.querySelectorAll('.row.sel, .crow.sel, .hp .sel')) r.classList.remove('sel');
   for (const r of document.querySelectorAll(`.row[data-a="${a}"]`)) r.classList.add('sel');
   const r = views[view].querySelector(`.row[data-a="${a}"]`);
   if (r && !r.hidden) r.scrollIntoView({block: 'nearest'});
@@ -314,9 +344,27 @@ function artefact(x) {
   return `<p class="art v-meta"><a href="${href}">${name}</a></p>`;
 }
 
+/* the messages a bar of the charts counts */
+function openBar(b) {
+  const w = DATA.weeks[b.dataset.week], of = b.dataset.of;
+  const listed = of === 'off' ? w.off : w.answers[of];
+  current = null;
+  if (ENTRIES[location.hash.slice(1)]) history.replaceState(null, '', location.pathname + location.search);
+  mark('');
+  b.classList.add('sel');
+  $('pos').textContent = `week of ${w.name}`;
+  sheetBody.innerHTML = `<h3>${of === 'off' ? `${listed.length} of ${w.said} messages` : `${esc(DATA.took[of])}: ${listed.length}`}</h3>`
+    + listed.map(m => `<div class="said"><div class="v-meta">${when(m.at)} ${esc(m.session)}</div>`
+      + (m.question ? `<div class="q">${esc(m.question)}</div>` : '') + `<div class="txt">${esc(m.text)}</div></div>`).join('');
+  sheetBody.scrollTop = 0;
+  body.classList.add('open');
+}
+const bars = [...document.querySelectorAll('.hp button:enabled')];
+for (const b of bars) b.onclick = () => openBar(b);
+
 function close() {
   body.classList.remove('open'); current = null;
-  for (const r of document.querySelectorAll('.row.sel')) r.classList.remove('sel');
+  for (const r of document.querySelectorAll('.row.sel, .hp .sel')) r.classList.remove('sel');
   if (ENTRIES[location.hash.slice(1)]) history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -346,6 +394,8 @@ const above = () => (current ? $('prev') : row());
 const outsideSheet = at => () => (focused().closest('#sheet') ? null : at());
 const filter = () => focused().closest('.line .pill');
 const nextFilter = n => () => { const ps = [...filter().parentElement.querySelectorAll('.pill')]; ps[ps.indexOf(filter()) + n]?.focus(); };
+const bar = () => focused().closest('.hp button');
+const nextBar = n => () => bars[bars.indexOf(bar()) + n]?.focus();
 const typing = () => focused().closest('input, textarea');
 const editing = () => focused().closest('.ed');
 const newest = which => () => (current ? $('cm')?.querySelector(`.cmt:last-child .${which}`) : null);
@@ -354,11 +404,14 @@ pageKeys([
   {key: 'k', does: 'previous entry', at: above, run: () => step(-1)},
   {key: 'ArrowDown', does: 'next entry, from outside the sheet', at: outsideSheet(row), run: () => step(1)},
   {key: 'ArrowUp', does: 'previous entry, from outside the sheet', at: outsideSheet(above), run: () => step(-1)},
-  {key: 'Escape', does: 'close the sheet, or leave a field', at: () => typing() || (current ? $('close') : null),
+  {key: 'Escape', does: 'close the sheet, or leave a field', at: () => typing() || (body.classList.contains('open') ? $('close') : null),
     run: () => { if (editing()) editing().querySelector('.cancel').click(); else if (typing()) typing().blur(); else close(); }},
   {key: '/', does: 'filter by id or title', at: '#q'},
   {key: 'a', does: 'to the area filters', at: '#areas .lbl', run: () => $('areas').querySelector('.pill').focus()},
   {key: 's', does: 'to the state filters', at: '#states .lbl', run: () => $('states').querySelector('.pill').focus()},
+  ...(bars.length ? [{key: 'p', does: 'to the charts of how you prompt', at: () => bars[0], run: () => bars[0].focus()},
+    {key: 'ArrowRight', does: 'next bar of the charts', at: bar, run: nextBar(1)},
+    {key: 'ArrowLeft', does: 'previous bar of the charts', at: bar, run: nextBar(-1)}] : []),
   {key: 'ArrowRight', does: 'next filter in the row', at: filter, run: nextFilter(1)},
   {key: 'ArrowLeft', does: 'previous filter in the row', at: filter, run: nextFilter(-1)},
   ...[...document.querySelectorAll('.cgb')].map((b, i) => ({key: String(i + 1), does: `what changed: ${b.firstChild.textContent.trim()}`, at: () => b})),

@@ -103,6 +103,7 @@ class Report:
     text: str = SECOND
     committed: list[Version] = field(default_factory=lambda: [Version("2026-10-12", "retro: the first run", FIRST)])
     saved: dict | None = None
+    charts: dict | None = None
 
     def commit(self, message: str = "retro: the second run", date: str = "2026-10-19") -> None:
         self.committed.append(Version(date, message, self.text))
@@ -115,7 +116,7 @@ def report() -> Report:
 
 def rendered(report: Report) -> tuple[str, dict]:
     root = Path("/project/agent")
-    text = report_page.page_of(report.text, report.committed, report.saved, root, root / "retro/report.html")
+    text = report_page.page_of(report.text, report.committed, report.saved, root, root / "retro/report.html", report.charts)
     data = re.search(r'<script type="application/json" id="data">(.*?)</script>', text, re.S).group(1)
     return text, json.loads(data.replace("<\\/", "</"))
 
@@ -309,6 +310,42 @@ def test_an_entry_opens_on_its_plain_top_with_its_evidence_and_references_folded
     assert re.search(r'never arrives.*<details class="rec">.*taken up as jarvis-retries', data["entries"]["f3"]["prev"], re.S)
 
 
+def week(monday: str, said: int, off: int, **answers: int) -> dict:
+    """A week as `prompting.charts` counts it, each message and answer numbered."""
+    def held(n: int, **more: str) -> list[dict]:
+        return [{"at": f"{monday}T09:00:00Z", "session": "95b46b42", "text": f"wait what {i}", **more} for i in range(n)]
+    return {"week": monday, "said": said, "off": held(off),
+            "answers": {kind: held(answers.get(kind.split()[0], 0), question="Ship it?") for kind in report_page.TOOK}}
+
+
+CHARTS = {"weeks": [week("2026-10-05", 19, 5), week("2026-10-12", 100, 0, none=4), week("2026-10-19", 50, 5, added=2, none=3)]}
+
+
+def test_the_page_opens_on_the_charts_of_how_he_prompts_and_leaves_out_a_week_too_thin_to_read(report: Report) -> None:
+    report.charts = CHARTS
+    page, data = rendered(report)
+    part = page[page.index('id="prompting"'):page.index("</section>", page.index('id="prompting"'))]
+    assert page.index('id="prompting"') < page.index('id="v-grouped"')
+    assert re.findall(r'data-week="(\d)" data-of="off"( disabled)? title="([^"]*)"><b>(\d+%)', part) == [
+        ("1", " disabled", "Week of 12 Oct: 0 of 100 messages", "0%"), ("2", "", "Week of 19 Oct: 5 of 50 messages", "10%")]
+    assert re.findall(r'data-week="(\d)" data-of="(added to|none|as it stood)"[^>]*>(\d+)<', part) == [("2", "added to", "2"), ("2", "none", "3")]
+    assert len(data["weeks"][2]["off"]) == 5, "what a bar opens"
+    assert "found nothing worth changing" in part
+
+
+def test_the_patterns_lead_the_findings_as_a_lens_of_their_own_and_a_report_with_no_counts_has_no_part(report: Report) -> None:
+    report.text = SECOND.replace("### F3 Jarvis loses messages\n\n- **Lens**: max", "### F3 Name the word that lost you\n\n- **Lens**: prompting")
+    report.charts = CHARTS
+    page, _ = rendered(report)
+    assert "found nothing worth changing" not in page
+    assert page.index("lens <b>prompting</b>") < page.index('<a class="row" id="f3"') < page.index("lens <b>agents</b>")
+    for none in (None, {"weeks": []}, {"weeks": [week("2026-10-05", 19, 5)]}):
+        report.charts = none
+        assert 'id="prompting"' not in rendered(report)[0]
+    report.charts = {"weeks": [week("2026-10-05", 0, 0, none=5)]}
+    assert "What you did with" in rendered(report)[0] and 'class="hp-bars"' not in rendered(report)[0]
+
+
 # A report in the shapes a run writes besides one `###` per entry: a top recommendation, a finding with no
 # area field, grouped bullets under a heading with no single id, and Dismissed lines that carry an id.
 GROUPED_FIRST = """# Workflow retro: agents
@@ -461,12 +498,13 @@ def test_the_script_prints_what_changed_or_given_a_page_writes_it(agent: Path) -
     """The page's own comments and artefacts are read from beside it and from the repo's root."""
     (agent / "retro/page.html.state.json").write_text('{"comments": [{"id": "C7", "entry": "F3", "text": "SAVED"}]}')
     (agent / "retro/report.md").write_text(SECOND.replace("- **Area**: jarvis\n", "- **Area**: jarvis\n- **Artefacts**: `show/a.svg`\n"))
+    (agent / "retro/prompting.json").write_text(json.dumps(CHARTS))
     script = Path(report_page.__file__)
     printed = subprocess.run([str(script), str(agent / "retro/report.md")], capture_output=True, text=True, timeout=120)
     assert printed.returncode == 0 and printed.stdout.startswith("Since 2026-10-12:\n- New: F3")
     page = agent / "retro/page.html"
     wrote = subprocess.run([str(script), str(agent / "retro/report.md"), str(page)], capture_output=True, text=True, timeout=120)
-    assert wrote.returncode == 0 and '<a class="row" id="f3"' in page.read_text()
+    assert wrote.returncode == 0 and '<a class="row" id="f3"' in page.read_text() and 'id="prompting"' in page.read_text()
     assert "SAVED" in page.read_text() and '"../show/a.svg"' in page.read_text()
 
 
@@ -538,6 +576,14 @@ with sync_playwright() as pw:
     seen["title for the hub"] = json.loads(page.locator("#page-keys").text_content())["title"]
     page.keyboard.press("?")
     page.wait_for_selector(".page-card[open]")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    page.keyboard.press("p")
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("Enter")
+    seen["bar"] = [page.inner_text("#pos"), page.inner_text("#sh-body h3"), page.locator("#sh-body .said").count()]
+    page.keyboard.press("Escape")
+    seen["bar closed"] = page.locator("body.open").count()
     seen["rulings"] = page.locator(".page-card details").count()
     seen["errors"] = errors
     browser.close()
@@ -560,6 +606,7 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     (agent / "show/hub/before-after.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
     (agent / "retro/report.md").write_text(SECOND.replace(
         "- **Code lens**: architecture\n", "- **Code lens**: architecture\n- **Artefacts**: `show/hub/before-after.svg`\n", 1))
+    (agent / "retro/prompting.json").write_text(json.dumps(CHARTS))
     report_page.render(agent / "retro/report.md", agent / "retro/report.html")
     done = browsing.run(["probe", agent, "retro/report.html"], code=PROBE)
     assert done.returncode == 0, done.stderr[-2000:]
@@ -576,6 +623,7 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     assert {"j", "k", "/", "g", "c", "y", "f", "?", "1", "a", "s", "i", "m", "e", "d", "esc"} <= set(seen["held"]), seen["held"]
     assert seen["let go"] == 0
     assert seen["rulings"] == 1
+    assert seen["bar"] == ["week of 19 Oct", "took one and said more: 2", 2] and seen["bar closed"] == 0
     assert seen["errors"] == []
 
 

@@ -11,7 +11,8 @@ it cites through the tables at the top of this script; and, from the git history
 changed in each entry since the newest committed version that differs from it, and each entry's State
 across every committed version. Comments typed on the page are kept beside it, in
 `<page>.state.json`, which the container hub writes; a state file found there is baked in, so the page
-shows its comments read-only anywhere.
+shows its comments read-only anywhere. Where `prompting.json` stands beside the report, as a run leaves it, its two
+charts of how max prompts open the page, each bar opening the messages behind it.
 
 Example:
 
@@ -26,6 +27,7 @@ import re
 import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 import tyro
@@ -461,7 +463,7 @@ def overview(entries: list[Entry]) -> tuple[str, str]:
             for e in es:
                 first = re.split(r",|\s+and\s+", e.lens)[0].strip() or "no lens"
                 groups.setdefault("\0" + e.group if e.group else first, []).append(e)
-            for name, ges in groups.items():
+            for name, ges in sorted(groups.items(), key=lambda group: group[0].lower() != PROMPTING):  # under its charts
                 label = (
                     md.renderInline(name[1:]) if name.startswith("\0") else f"{by} <b>{html.escape(name)}</b>"
                 )
@@ -695,6 +697,49 @@ def repo_root(report: Path) -> Path:
 
 
 # ---------------------------------------------------------------------------------------------------
+# How max prompts: two charts by week, from what `prompting.charts` counted. The patterns are findings of their own lens.
+
+CHARTS = "prompting.json"  # beside the report
+FEWEST_MESSAGES = 20  # a week with fewer draws no bar: one message would move it by more than five points
+FEWEST_ANSWERS = 5
+PROMPTING = "prompting"
+TOOK = {"as it stood": "took an option as it stood", "added to": "took one and said more", "none": "took none"}
+
+
+def of_prompting(e: Entry) -> bool:
+    return e.kind == "finding" and e.lens.lower().startswith(PROMPTING)
+
+
+def day_of(iso: str) -> str:
+    day = date.fromisoformat(iso[:10])
+    return f"{day.day} {day:%b}"
+
+
+def prompting_block(charts: dict | None, entries: list[Entry]) -> str:
+    """The part on how max prompts; empty where nothing was counted, so a report from before it has none."""
+    weeks = (charts or {}).get("weeks", [])
+    said = [(i, w, len(w["off"]) / w["said"]) for i, w in enumerate(weeks) if w["said"] >= FEWEST_MESSAGES]
+    asked = [(i, w) for i, w in enumerate(weeks) if sum(map(len, w["answers"].values())) >= FEWEST_ANSWERS]
+    if not said and not asked:
+        return ""
+    top = max((share for *_, share in said), default=0) or 1
+    bars = "".join(
+        f'<button class="hp-bar" data-week="{i}" data-of="off"{"" if w["off"] else " disabled"} '
+        f'title="Week of {day_of(w["week"])}: {len(w["off"])} of {w["said"]} messages"><b>{share:.0%}</b>'
+        f'<i style="height:{share / top * 7:.2f}rem"></i><span>{day_of(w["week"])}</span></button>' for i, w, share in said)
+    rows = "".join(
+        f'<div class="hp-row"><span>{day_of(w["week"])}</span><span class="hp-stack">' + "".join(
+            f'<button class="hp-seg k{k}" data-week="{i}" data-of="{kind}" style="flex-grow:{len(w["answers"][kind])}" '
+            f'title="Week of {day_of(w["week"])}: {label}, {len(w["answers"][kind])}">{len(w["answers"][kind])}</button>'
+            for k, (kind, label) in enumerate(TOOK.items()) if w["answers"][kind]) + "</span></div>" for i, w in asked)
+    key = "".join(f'<span><i class="k{k}"></i>{label}</span>' for k, label in enumerate(TOOK.values()))
+    off = f'<div><h3>Messages with “wait what”, “what do you mean” or “tldr”</h3><div class="hp-bars">{bars}</div></div>' if said else ""
+    took = f'<div><h3>What you did with the questions you got</h3>{rows}<p class="hp-key">{key}</p></div>' if asked else ""
+    none = "" if any(map(of_prompting, entries)) else '<p class="hp-none">This run found nothing worth changing in how you prompt.</p>'
+    return f'<section class="hp" id="prompting"><h2 class="sec">How you prompt</h2><div class="hp-two">{off}{took}</div>{none}</section>'
+
+
+# ---------------------------------------------------------------------------------------------------
 # Comments: the page's state file, and the ones a run has yet to answer.
 
 ANSWERED = re.compile(r"\banswered (C\d+)\b")
@@ -737,14 +782,15 @@ def open_comments(text: str, committed: list[Version], state: dict | None) -> st
 
 def render(report: Path, page: Path) -> None:
     """Write the page of `report` to `page`."""
-    saved_at = state_file(page)
+    saved_at, charts = state_file(page), report.with_name(CHARTS)
     page.write_text(page_of(report.read_text(), versions(report), json.loads(saved_at.read_text()) if saved_at.is_file() else None,
-                            repo_root(report), page.resolve()))
+                            repo_root(report), page.resolve(), json.loads(charts.read_text()) if charts.is_file() else None))
 
 
-def page_of(text: str, committed: list[Version], saved: dict | None, root: Path, page: Path) -> str:
+def page_of(text: str, committed: list[Version], saved: dict | None, root: Path, page: Path,
+            charts: dict | None = None) -> str:
     """The page at `page` of a report with this `text`, given its committed versions, the comments
-    saved on the page and the root of the repo its artefacts' paths start from."""
+    saved on the page, the root of the repo its artefacts' paths start from and what a run counted of how max prompts."""
     title, run_line, intro, sections, entries = load(text)
     by_id = {e.id: e for e in entries if e.id}
     ids = set(by_id)
@@ -800,10 +846,12 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
         data[a] = {"id": e.id, "title": plain(e.title), "kind": "dropped", "rank": 0, "group": "",
                    "prev": prev_html(e, ids), "prevRun": prev_run, "line": lines.get(e.id, []), "art": []}
     page_data = {"entries": data, "run": run_date(run_line), "title": title, "key": str(page),
+                 "weeks": [{**w, "name": day_of(w["week"])} for w in (charts or {}).get("weeks", [])], "took": TOOK,
                  "saved": saved, "answered": sorted(answered_in([t for v in committed for t in (v.text, v.message)] + [text]))}
     return (
         TEMPLATE.replace("__TITLE__", html.escape(f"{title}, {run_date(run_line)}"))
         .replace("__HEADER__", header)
+        .replace("__PROMPTING__", prompting_block(charts, entries))
         .replace("__AREAS__", area_pills)
         .replace("__STATES__", state_pills)
         .replace("__GROUPED__", grouped)

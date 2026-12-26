@@ -221,7 +221,9 @@ def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, project
     rows = [json.loads(line) for line in (run / "sessions.jsonl").read_text().splitlines()]
     assert {(r["id"], r["set"]) for r in rows} == {(mine.sid, "sessions"), (older.sid, "sample")}
     assert "UNTIMED" not in everything(run)
-    assert not any(s in everything(run) for s in ("WORKER", worker.sid, before.sid))
+    assert not any(s in everything(run) for s in ("WORKER", worker.sid))
+    assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, before.sid, older.sid}, "the month's conversations, the period's or not"
+    assert [w["said"] for w in json.loads((run / "prompting.json").read_text())["weeks"]] == [1, 1, 1]
 
 
 def test_a_session_that_started_before_the_period_holds_only_the_periods_days() -> None:

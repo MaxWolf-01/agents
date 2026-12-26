@@ -1,0 +1,151 @@
+"""Checks for how a retro reads max's prompting (retro-reads-how-max-prompts), each rule called with values: what its two
+charts count, what the prompting stage is given, what keeps a prompting finding from the report, and when a replay's
+verdict lets advice through. The oracles are the ticket's decisions and sessions written by hand.
+Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[linkify].
+"""
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+import prompting
+import retro_collect
+from retro_checks import Transcript
+
+UNTIL = datetime(2026, 12, 23, 12, tzinfo=UTC)  # a Wednesday
+SID = "95b46b42-1111-2222-3333-444455556666"
+
+
+# ── the charts ───────────────────────────────────────────────────────────────
+
+
+def test_a_week_counts_his_messages_and_holds_those_in_which_something_was_off() -> None:
+    talk = [("2026-12-20T23:59:00Z", "MAX", "Q7: Wait, what"), ("2026-12-21T00:01:00Z", "MAX", "build it"),
+            ("2026-12-21T09:00:00Z", "A", "wait what do you mean, I asked"), ("2026-12-21T09:01:00Z", "MAX (queued while the agent worked)", "tldr?"),
+            ("2026-12-21T09:02:00Z", "MAX INTERRUPTED", ""), ("2026-12-21T09:03:00Z", "MAX", "/clear"),
+            ("2026-12-21T09:04:00Z", "MAX", "Job suite ended with exit 0 after 3m: `make test`."), ("2026-12-22T09:00:00Z", "MAX", "wait for what he says")]
+    weeks = prompting.charts([(SID, talk)], [], UNTIL)["weeks"]
+    assert [(w["week"], w["said"], [m["text"] for m in w["off"]]) for w in weeks] == [
+        ("2026-12-14", 1, ["Q7: Wait, what"]), ("2026-12-21", 3, ["tldr?"])]
+    assert weeks[1]["off"] == [{"at": "2026-12-21T09:01:00Z", "session": "95b46b42", "text": "tldr?"}]
+
+
+def test_the_charts_reach_twelve_weeks_back_and_no_further_than_the_period() -> None:
+    talk = [(f"{day}T09:00:00Z", "MAX", "x" * 700) for day in ("2026-09-27", "2026-09-28", "2026-12-24")]
+    assert [w["week"] for w in prompting.charts([(SID, talk)], [], UNTIL)["weeks"]] == ["2026-09-28"]
+
+
+@pytest.mark.parametrize(("typed", "recorded", "kind"), [
+    ("a", "", "as it stood"), ("(b).", "", "as it stood"), ("a, but keep the old path", "", "added to"),
+    ("a better way?", "", "none"), ("wait what", "a", "added to"), ("the first one", "a, with 8 batches", "added to"),
+    ("", "a", "as it stood"), ("c", "", "none"), ("", "none of the four", "none"),
+])
+def test_an_answer_took_an_option_as_it_stood_took_one_and_said_more_or_took_none(typed: str, recorded: str, kind: str) -> None:
+    assert prompting.took(typed, recorded, ["a", "b"]) == kind
+
+
+def record(directory: Path, number: int, front: str, body: str) -> Path:
+    path = directory / f"turns/{number:02d}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\ndate: 2026-12-21\n{front}---\n\n# A turn\n\n{body}")
+    return path
+
+
+def test_each_answered_question_with_options_is_read_from_his_line_or_else_from_the_record(tmp_path: Path) -> None:
+    """Q1 is typed and Q2 dictated; Q3 is blind, its options on a page of its own, Q4 waits, the agent withdrew Q5, and a record that does not parse is passed over."""
+    options = "  - (a) Yes\n  - (b) No\n"
+    records = [record(tmp_path, 1, "written: 2026-12-21T09:00:00Z\n", "## Questions\n\n" + "".join(
+                   f"- [Q{n}] **Question {n}?**\n{options if n != 3 else '  - Blind: show/test.html' + chr(10)}" for n in (1, 2, 3, 4, 5))),
+               record(tmp_path, 2, "written: 2026-12-21T11:00:00Z\nanswered:\n  Q2: b\n  Q3: later\n  Q5: withdrawn; it was the agent's to settle\n", "Done.\n"),
+               record(tmp_path, 3, "nonsense: 1\n", "Done.\n")]
+    t = Transcript(None, "/repo", datetime(2026, 12, 21, 8, tzinfo=UTC)).says("Q1: b")  # before it was asked
+    t.at = datetime(2026, 12, 21, 10, tzinfo=UTC)
+    t.says("Q1: a, and quickly")
+    assert retro_collect.answered(t.entries, records) == [
+        {"at": "2026-12-21T10:01:00Z", "question": "Question 1?", "text": "a, and quickly", "took": "added to"},
+        {"at": "2026-12-21T11:00:00Z", "question": "Question 2?", "text": "b", "took": "as it stood"}]
+    assert retro_collect.answered(t.entries, records[2:]) == []
+    week = prompting.charts([], [(SID, a) for a in retro_collect.answered(t.entries, records)], UNTIL)["weeks"][0]
+    assert {kind: [a["text"] for a in held] for kind, held in week["answers"].items()} == {
+        "as it stood": ["b"], "added to": ["a, and quickly"], "none": []}
+
+
+# ── what the stage reads ─────────────────────────────────────────────────────
+
+
+def test_a_conversation_keeps_his_messages_and_the_agents_first_and_last_text_between_them() -> None:
+    t = (Transcript(None, "/repo", datetime(2026, 12, 21, 9, tzinfo=UTC)).says("why?").answers("Looking.").answers("Still.")
+         .calls("Bash", {"command": "ls"}, "x").answers("Because.").says("[Request interrupted by user]").says("ok"))
+    t.add({"type": "assistant", "message": {"model": "m", "content": [{"type": "text", "text": "undated"}]}})
+    del t.entries[-1]["timestamp"]
+    d = retro_collect.digest_of(t.sid, ".claude", "", t.entries, {})
+    assert d and [(who, text) for _, who, text in d.talk] == [
+        ("MAX", "why?"), ("A", "Looking."), ("A", "Because."), ("MAX INTERRUPTED", ""), ("MAX", "ok")]
+    text = prompting.conversation(SID, "/repo", d.talk, UNTIL - prompting.READ)
+    assert text.startswith(f"# session {SID}\nproject: /repo\n\n## 2026-12-21\n\n[09:01] MAX: why?\n[09:02] A: Looking.\n")
+    assert prompting.conversation(SID, "/repo", d.talk, UNTIL) == "", "nothing of his in it"
+
+
+# ── what a prompting finding has to hold ─────────────────────────────────────
+
+CONVERSATION = ("# session x\n\n## 2026-12-20\n\n[09:00] MAX: Q7: wait what\n\n## 2026-12-21\n\n"
+                "[09:00] MAX: What do you mean with\nwrite the step out?\n")
+FINDING = """### F{n} One word after "wait what" gets you out
+
+**Took longer**
+
+> Q7: wait what
+
+**Went straight**
+
+> What do you mean with write the step out?
+
+#### Evidence and references
+
+- **Lens**: prompting
+- **State**: live
+- **Evidence**:
+  - "Q7: wait what" (95b46b42, 2026-12-20)
+  - "What do you mean with write the step out?" (95b46b42, 2026-12-21)
+- **Replay**: R1, 0 of 5 as typed, 5 of 5 the other way
+"""
+
+
+def found(*entries: str, verdict: str = "changed") -> list[str]:
+    files = {"report.md": "# R\n\nRun x\n\n## Findings and candidates\n\n" + "\n".join(entries),
+             f"prompting/{SID}.md": CONVERSATION, prompting.REPLAYED: json.dumps({"R1": {"verdict": verdict}}),
+             prompting.BATCHES: json.dumps([{"name": "month-01", "digests": [f"prompting/{SID}.md"]}])}
+    return prompting.problems(files.get, "report.md")
+
+
+ONE = FINDING.format(n=1)
+
+
+def test_a_finding_whose_quotes_stand_in_their_sessions_and_whose_replay_changed_something_passes() -> None:
+    assert found(ONE) == []
+    assert found(ONE.replace("R1, 0 of 5 as typed, 5 of 5 the other way", "a reading, no reply shows whether he understood")) == []
+    assert found("### F2 Slow\n\n- **Lens**: max\n- **Evidence**: \"made up\" (00000000, 2026-12-20)\n") == [], "another lens's is not its own"
+    assert prompting.problems({}.get, "report.md") == []
+
+
+@pytest.mark.parametrize(("change", "says"), [
+    (("write the step out?\" (95b46b42", "write the step down?\" (95b46b42"), 'F1 quotes "What do you mean with write the step down?", which session 95b46b42 does not hold'),
+    (("(95b46b42, 2026-12-20)", "(95b46b42, 2026-12-21)"), 'F1 quotes "Q7: wait what", which session 95b46b42 does not hold on 2026-12-21'),
+    (("(95b46b42, 2026-12-20)", "(00000000, 2026-12-20)"), 'F1 quotes "Q7: wait what", which session 00000000 does not hold'),
+    (("> Q7: wait what", "> Q7: wait, what"), 'F1 quotes "Q7: wait, what" above its evidence'),
+    (("One word after \"wait what\"", "One word after “wdym”"), 'F1 quotes "wdym" above its evidence'),
+    (("  - \"Q7: wait what\" (95b46b42, 2026-12-20)\n", ""), "F1 has fewer than two evidence lines"),
+    (("R1, 0", "R2, 0"), "F1 rests on R2, whose verdict is: no result"),
+    (("R1, 0", "sure, 0"), "F1's Replay names neither"),
+])
+def test_a_finding_that_quotes_or_rests_on_what_is_not_there_is_named(change: tuple[str, str], says: str) -> None:
+    assert ONE.count(change[0]) == 1
+    assert any(p.startswith(says) for p in found(ONE.replace(*change))), found(ONE.replace(*change))
+
+
+def test_advice_whose_replay_changed_nothing_and_a_fifth_finding_are_held_back() -> None:
+    assert found(ONE, verdict="no difference") == ["F1 rests on R1, whose verdict is: no difference"]
+    assert found(*(FINDING.format(n=n) for n in range(1, 5))) == []
+    assert found(*(FINDING.format(n=n) for n in range(1, 6))) == ["5 prompting findings, and a report holds 4 at most"]
