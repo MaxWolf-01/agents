@@ -1,3 +1,5 @@
 #!/usr/bin/env bash
 # On PATH in every session with the plugin enabled; the script beside its skill is the reference.
-exec "$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../skills/code-review/review.py")" "$@"
+review=$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../skills/code-review/review.py")
+type -P python3 > /dev/null || exec "$(uv python find '>=3.11')" "$review" "$@"
+exec "$review" "$@"

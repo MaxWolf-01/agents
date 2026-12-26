@@ -154,9 +154,11 @@ log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
 here=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 adapters=$here/../../adapters
 # By its own path: python finds its library from the path it is started by, and PATH may lose it during a run.
-python=$(realpath "$(type -P python3)" 2> /dev/null)
+# Without one, the one uv runs mx's other scripts on.
+python=$(realpath "$(type -P python3 || uv python find '>=3.11' 2> /dev/null)" 2> /dev/null)
 
 die() { echo "model-runs: $1" >&2; exit 1; }
+[ -n "$python" ] || case ${1:-} in run|bare|pull|report) die "no python3 on PATH, and none that uv has installed" ;; esac
 # A directory of this command's own, gone when it ends. `dispatch` stages the adapters on a host as an archive beside
 # this script. A run reads its output, hours later, by the version it started on, whatever was staged since.
 unpack() {
