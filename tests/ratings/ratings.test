@@ -112,6 +112,17 @@ check("but a page on another origin may not", 403, status(base, "/rate", {"sha":
       {"Host": f"myhost:{port}", "Origin": f"http://127.0.0.1:{port}"}))
 server.shutdown()
 
+tailnet = {*ratings.LOOPBACK, "pc", "100.64.0.1", "fd7a::1"}
+for bind, reached in {"127.0.0.1": (["127.0.0.1"], "127.0.0.1"), "::1": (["[::1]"], "[::1]"),
+                      "0.0.0.0": (["100.64.0.1", "pc"], "127.0.0.1"), "100.64.0.1": (["100.64.0.1", "pc"], "100.64.0.1"),
+                      "fd7a::1": (["100.64.0.1", "[fd7a::1]", "pc"], "[fd7a::1]")}.items():
+    check(f"a server on {bind} names what reaches it, and opens where it listens",
+          reached, ratings.reached_by(bind, set(ratings.LOOPBACK) if bind in ratings.LOOPBACK else tailnet))
+server = ratings.make_server(root, items, log, "digits", "::1", 0)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+check("the page is served on IPv6", 200, status(f"http://[::1]:{server.server_address[1]}", "/"))
+server.shutdown()
+
 server, base = serve("swipe")
 check("swipe takes right, 1", 204, status(base, "/rate", {"sha": cat, "rating": 1}))
 check("and refuses 2, which a two-way scale does not have", 400, status(base, "/rate", {"sha": cat, "rating": 2}))

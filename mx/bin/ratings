@@ -295,11 +295,11 @@ def serve_cmd(args: ServeArgs) -> None:
     hosts = allowed_hosts(args.host)
     server = make_server(src.root, src.items, src.log, src.scale, args.host, args.port, hosts, src.labels, args.ask)
     port = server.server_address[1]
-    names = sorted(h for h in hosts if h not in LOOPBACK) or ["127.0.0.1"]
+    names, here = reached_by(args.host, hosts)
     print(f"ratings: {len(src.items)} items on the {src.scale} scale at "
           + "  ".join(f"http://{h}:{port}/" for h in names) + "  (Ctrl-C stops)", file=sys.stderr)
     if args.open:
-        subprocess.Popen(["xdg-open", f"http://127.0.0.1:{port}/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(["xdg-open", f"http://{here}:{port}/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -328,6 +328,16 @@ def allowed_hosts(bind: str) -> set[str]:
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         pass   # no tailscale here: the hostname and the bind address still work
     return hosts
+
+
+def reached_by(bind: str, hosts: set[str]) -> tuple[list[str], str]:
+    """The names to print, and the one to open here, as a URL writes them, of a server listening on `bind`: no IPv6 address
+    of a server on IPv4, and this machine's loopback only where it listens there."""
+    written = lambda h: f"[{h}]" if ":" in h else h  # noqa: E731
+    everywhere = {"0.0.0.0": "127.0.0.1", "::": "::1"}
+    here = written(everywhere.get(bind, bind))
+    names = sorted(h for h in hosts if h not in LOOPBACK and h not in everywhere and (":" not in h or ":" in bind))
+    return [written(h) for h in names] or [here], here
 
 
 def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str, port: int,
@@ -417,7 +427,10 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
         def log_message(self, *_):
             pass
 
-    return ThreadingHTTPServer((host, port), Handler)
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
+    return Server((host, port), Handler)
 
 
 def inline(data) -> str:
