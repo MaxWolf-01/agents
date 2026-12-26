@@ -46,6 +46,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import takewhile
 from multiprocessing import get_context
 from pathlib import Path
 from statistics import mean
@@ -104,6 +105,7 @@ class Showing:
     """One turn's record that links a page, with what its session's transcript and the log say of it."""
 
     page: str  # its path from the directory an agent's pages go in, the same from every worktree
+    checkout: str  # the name of the directory whose agent repo holds it; empty for a page in none
     session: str
     turn: int
     at: datetime
@@ -147,6 +149,16 @@ def page_of(path: Path) -> str:
     return "" if any(mark in head for mark in TOOL_MADE) else str(path)[m.start() + 1:]
 
 
+def checkout_of(path: str, page: str) -> str:
+    """The name of the directory whose agent repo holds the page at the path; empty for a page in none."""
+    return Path(path.removesuffix(page)).name if page.startswith("agent/") else ""
+
+
+def project_of(checkout: str, projects: Iterable[str]) -> str:
+    """The project a checkout is of, a worktree's directory being named after its project and its ticket."""
+    return max((one for one in projects if one and f"{checkout}-".startswith(f"{one}-")), key=len, default=checkout)
+
+
 def ticket_of(page: str) -> str:
     """The ticket whose directory the page is in; empty for a session's own page."""
     m = re.match(r"agent/(?:show|prototypes)/([^/]+)/", page)
@@ -164,8 +176,10 @@ def stamp(at: datetime) -> str:
 # ---- pages ------------------------------------------------------------------
 
 
-# What a shell segment that names a page and starts with one of these does not do: write it.
-READS = ("cold-read", "render-lint", "cat", "ls", "head", "tail", "grep", "rg", "wc", "git", "cd", "echo", "open", "xdg-open", "container-hub", "stat")
+HEREDOC = re.compile(r"^(.*)<<-?\s*(['\"]?)(\w+)\2(.*)\n([\s\S]*?)^\s*\3$", re.M)
+RUNS_CODE = re.compile(r"\b(python3?|uv|node|bun)\b|[\w-]\.(py|ts|js|sh)\b")
+WRITES_FILE = re.compile(r"write_text|writeFile|\.write\(|open\([^)\n]*,\s*['\"][wa]")
+ONLY_LOOKS = re.compile(r"cold.read|render.lint|playwright|chromium|file://")
 MX_NAMED = re.compile(r"/mx/(\d+\.\d+\.\d+)/")
 JOB_SAYS = re.compile(r"Job \S+ (ended with exit|is still running)")  # `mx/bin/job`, whose messages a transcript holds as his
 AT = re.compile(r'"timestamp": ?"([^"]+)"')
@@ -173,7 +187,7 @@ AT = re.compile(r'"timestamp": ?"([^"]+)"')
 
 def showings(session: Session, entries: list[dict], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:
     """Each page each turn of the session showed. `versions` is each mx version its transcript names and when, `logged`
-    the log's shown pages by session, turn and page."""
+    the log's shown pages by session, turn and path."""
     said = [(at, text) for at, origin, content in prompts(entries) if origin == "human" and (text := message_text(content)) and not JOB_SAYS.match(text)]
     ends = sorted(item.written for item in (*session.turns, *session.chats) if item.written)
     calls = list(calls_in(entries))
@@ -187,11 +201,11 @@ def showings(session: Session, entries: list[dict], versions: list[tuple[datetim
         until = next((end for end in ends if end > turn.written), datetime.max.replace(tzinfo=UTC))
         words = tuple(text for when, text in said if at < when <= until)
         ran = last([(when, (model, effort)) for when, model, effort in models], at) or ("", "")
-        for page in dict.fromkeys(filter(None, map(page_of, linked_by(session, turn, there=False)))):
-            line = logged.get((session.id, turn.number, page), {})
+        for page, path in {page: str(path) for path in linked_by(session, turn, there=False) if (page := page_of(path))}.items():
+            line = logged.get((session.id, turn.number, path), {})
             mx = line.get("mx") or {}
             out.append(Showing(
-                page, session.id, turn.number, at, turn.headline, words,
+                page, checkout_of(path, page), session.id, turn.number, at, turn.headline, words,
                 named(ran[0] or line.get("model", "")), ran[1] or line.get("effort", ""),
                 mx.get("version") or last(versions, at) or "", mx.get("skills", ""), line.get("digest", ""),
                 tuple(when for when, call in calls if when <= at and wrote(call, page))))
@@ -212,13 +226,41 @@ def calls_in(entries: list[dict]) -> Iterable[tuple[datetime, dict]]:
 
 
 def wrote(call: dict, page: str) -> bool:
-    """Whether a tool call wrote the page, or ran a command that names it and is none that only reads."""
-    name, given = page.rpartition("/")[2], call.get("input") or {}
+    """Whether a tool call wrote the page: with a tool that writes, or in a shell by a redirect into it, an edit in place,
+    a copy onto it, a script given it, or code in the command that writes a file and names it."""
+    given = call.get("input") or {}
     if call["name"] in WRITES:
-        return str(given.get(WRITES[call["name"]], "")).endswith(page)
+        return str(given.get(WRITES[call["name"]], "")).endswith(f"/{page}")
     command = str(given.get(SHELLS.get(call["name"], ""), ""))
-    segments = [s.strip() for s in re.split(r"&&|\|\||[;|\n]", command) if name in s]
-    return any(s.split()[0].rpartition("/")[2] not in READS or re.search(rf">\s*\S*{re.escape(name)}", s) for s in segments)
+    code = [f"{m[1]}\n{m[5]}" for m in HEREDOC.finditer(command) if RUNS_CODE.search(m[1])]
+    typed = HEREDOC.sub(r"\1 <<\3 \4", command)  # what a heredoc holds is text, and may only mention the page
+    if re.search(r"\s-[ce]\s", typed) and RUNS_CODE.search(typed):
+        code.append(typed)
+    return any(WRITES_FILE.search(one) and names(one, page) for one in code) or any(
+        segment_writes(segment.strip(), page) for segment in re.split(r"&&|\|\||[;|\n]", typed))
+
+
+def segment_writes(segment: str, page: str) -> bool:
+    if any(names(into, page) for into in re.findall(r">\s*(\S+)", segment)):
+        return True
+    words = re.sub(r"\d?>>?\s*\S+", "", segment).split()
+    match [word.rpartition("/")[2] for word in words[:1]]:
+        case ["cp" | "mv" | "tee"]:
+            into = words[-1].strip("\"'")
+            return names(into, page) or into.endswith("/") and any(names(into + word.strip("\"'").rpartition("/")[2], page) for word in words[1:-1])
+        case ["sed" | "perl"]:
+            return names(segment, page) and any(re.match(r"-\w*i|--in-place", word) for word in words)
+    return names(" ".join(words), page) and "<<" not in segment and bool(RUNS_CODE.search(segment)) and not ONLY_LOOKS.search(segment)
+
+
+def names(text: str, page: str) -> bool:
+    """Whether the text has a path to the page, as far as the path says: a bare name could be any directory's."""
+    parts = page.split("/")
+    for path in re.findall(rf"[^\s\"'`=<>()]*{re.escape(parts[-1])}(?![\w-])", text):
+        pairs = zip(reversed(path.split("/")), reversed(parts))
+        if all(given == part for given, part in takewhile(lambda pair: pair[0] not in ("", ".", "..", "~") and "$" not in pair[0], pairs)):
+            return path.rpartition("/")[2] == parts[-1]
+    return False
 
 
 def versions_in(lines: Iterable[str]) -> list[tuple[datetime, str]]:
@@ -226,11 +268,11 @@ def versions_in(lines: Iterable[str]) -> list[tuple[datetime, str]]:
     return [(moment(at[1]), found[1]) for line in lines if (found := MX_NAMED.search(line)) and (at := AT.search(line))]
 
 
-def page_thing(page: str, told: list[Showing], runs: list[dict], reading: Callable[[str, list[Showing]], dict | None]) -> Thing:
-    """The page as one thing, its showings over every session, oldest first, put into rounds. `reading` says what his
-    words come to."""
+def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], reading: Callable[[str, list[Showing]], dict | None]) -> Thing:
+    """The page as one thing, its showings over every session, oldest first, put into rounds. `reading`
+    says what his words come to."""
     slug = ticket_of(page)
-    works = [run for run in runs if slug and run["site"] == "worker" and run["ticket"] == slug]
+    works = [run for run in runs if slug and run["site"] == "worker" and run["ticket"] == slug and run["repo"] == project]
     merged: list[Showing] = []
     for one in told:
         if merged and not changed(merged[-1], one, works):
@@ -243,7 +285,8 @@ def page_thing(page: str, told: list[Showing], runs: list[dict], reading: Callab
         missing.append(NO_READING)
     for n, one in enumerate(merged):
         worker = next((run for run in reversed(works) if before < moment(run["at"]) <= one.at), None)
-        if one.written:  # by the session itself, whoever began it
+        own = max((when for when in one.written if before < when), default=None)
+        if own and (worker is None or moment(worker["at"]) < own) or one.written and worker is None:  # the session's, whoever began it
             made = one.model, one.effort, one.mx, one.skills
         elif worker:
             mx = worker.get("mx") or {}
@@ -254,10 +297,14 @@ def page_thing(page: str, told: list[Showing], runs: list[dict], reading: Callab
         missing += [NO_MX] * (not made[2])
         rounds.append(Round(stamp(one.at), *made, one.words, bool(read) and n in read["sent_back"]))
         before = one.at
-    readers = readers_of([run for run in runs if run["site"] == "cold-read" and run.get("about", "").endswith(page)])
+    readers = readers_of([run for run in runs if run["site"] == "cold-read" and is_of(run.get("about", ""), project, page)])
     missing += [NO_READER] * (not readers)
     return Thing("prototype" if page.startswith("agent/prototypes/") else "page", page, told[0].session, read["became"] if read else "",
                  tuple(rounds), readers, tuple(dict.fromkeys(missing)))
+
+
+def is_of(path: str, project: str, page: str) -> bool:
+    return path.endswith(f"/{page}") and (not project or project_of(checkout_of(path, page), [project]) == project)
 
 
 def changed(before: Showing, now: Showing, works: list[dict]) -> bool:
@@ -359,7 +406,7 @@ def build(project: str, slug: str, told: list[Step], runs: list[dict], worklogs:
             ends.append(step.at)
             words.append([])
             sent.append(False)
-        elif step.status in ("claimed", "open") and status == "review":
+        elif step.status in ("claimed", "open") and status in ("review", "done"):
             sent[-1] = True
         if ends:
             words[-1] += step.words
@@ -517,7 +564,7 @@ def shown_in(directory: Path, logged: dict[tuple[str, int, str], dict]) -> list[
 
 
 def logged_pages(log: list[dict]) -> dict[tuple[str, int, str], dict]:
-    return {(line["session_id"], line["turn"], page_of(Path(one["path"]))): line | one for line in log for one in line.get("shown", ())}
+    return {(line["session_id"], line["turn"], one["path"]): line | one for line in log for one in line.get("shown", ())}
 
 
 def recent(since: datetime) -> list[Path]:
@@ -559,12 +606,14 @@ def joined(since: datetime, each: Callable = map) -> dict:
         run["mx"] = {"version": version}
     worklogs = sorted((one for log in WORKLOGS.glob("*/*.log") for one in started_in(log.read_text(errors="replace"))), key=lambda one: one["at"])
     sessions = list(each(shown_in, directories, [logged] * len(directories)))
-    by_page: dict[str, list[Showing]] = defaultdict(list)
+    agents = trackers(directories)
+    projects = {run["repo"] for run in runs} | {agent.parent.name for agent in agents}
+    by_page: dict[tuple[str, str], list[Showing]] = defaultdict(list)
     for one in sorted((one for found in sessions if not isinstance(found, str) for one in found), key=lambda one: one.at):
-        by_page[one.page].append(one)
+        by_page[project_of(one.checkout, projects), one.page].append(one)
     with ThreadPoolExecutor(8) as beside:  # each waits on the model
-        things = list(beside.map(lambda page: page_thing(page, by_page[page], runs, read_by_model), by_page))
-    for agent in trackers(directories):
+        things = list(beside.map(lambda of: page_thing(*of, by_page[of], runs, read_by_model), by_page))
+    for agent in agents:
         things += builds(agent.parent.name, steps(ticket_log(agent)), runs, worklogs)
     things = sorted((t for t in things if t.rounds[0].at >= stamp(since)), key=lambda t: t.rounds[0].at)
     return {"since": stamp(since), "unread_sessions": Counter(found for found in sessions if isinstance(found, str)), "things": things}

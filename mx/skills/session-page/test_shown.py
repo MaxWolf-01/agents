@@ -117,16 +117,39 @@ def test_the_log_says_whether_a_page_shown_again_had_changed_and_by_what_it_was_
     assert [(r.at, r.mx, r.skills) for r in thing.rounds] == [(at(2), "1.2.7", "abc"), (at(6), "1.2.7", "abc")]
 
 
+def test_pages_of_two_projects_at_one_path_are_two(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One is linked from its project's own checkout, then from a worktree of it; the other project's is another page."""
+    answering(monkeypatch, '{"sent_back": [], "became": "took"}')
+    other = machine.parent / "0b0b0b0b-0000-4000-8000-000000000000"
+    (other / "turns").mkdir(parents=True)
+    (tmp_path / "desk" / "agent" / "tickets").mkdir(parents=True)
+    (other / AGENT_REPO).write_text(f"{tmp_path / 'desk' / 'agent'}\n")
+    made = [call(hour, "Write", file_path=str(tmp_path / where / "agent/show/x/index.html")) for hour, where in ((1, "lamp"), (3, "lamp-x"), (5, "desk"))]
+    write_session(machine, {1: (2, "[S](agent/show/x/index.html)"), 2: (4, f"[S]({tmp_path}/lamp-x/agent/show/x/index.html)")}, *made[:2], says(4.5, "yes"))
+    write_session(other, {1: (6, "[S](agent/show/x/index.html)")}, made[2], says(7, "good"))
+    (tmp_path / "runs.jsonl").write_text(json.dumps(run("cold-read", 5, about=f"{tmp_path}/desk/agent/show/x/index.html")) + "\n")
+    assert [([r.words for r in t.rounds], len(t.readers)) for t in the("page", shown.joined(DAY))] == [([(), ("yes",)], 0), ([("good",)], 1)]
+
+
 def test_a_page_in_a_tickets_directory_is_its_workers(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The session that links it did not make it; the last worker that ran before it was shown did."""
     answering(monkeypatch, '{"sent_back": [], "became": "lay"}')
     write_session(machine, {1: (4, "[Shapes](agent/prototypes/shapes/index.html)"), 2: (8, "[Shapes](agent/prototypes/shapes/index.html)")}, says(9, "next"))
     lines = [run("worker", 1, "shapes", effort="low"), run("worker", 3, "shapes", mx={"version": "1.2.7", "skills": "abc"}), run("worker", 6, "shapes"),
-             run("worker", 9, "shapes"), run("cold-read", 3, "shapes", about="/w/lamp-shapes/agent/prototypes/shapes/index.html")]
+             run("worker", 3.5, "shapes", repo="other", effort="max"), run("worker", 9, "shapes"), run("cold-read", 3, "shapes", about="/w/lamp-shapes/agent/prototypes/shapes/index.html")]
     (tmp_path / "runs.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
     (thing,) = the("prototype", shown.joined(DAY))
     assert [(r.model, r.effort, r.mx) for r in thing.rounds] == [("opus 5.6", "medium", "1.2.7"), ("opus 5.6", "medium", "")]
     assert thing.missing == (shown.NO_MX,) and thing.readers == (Reader("cold-read", "opus 5.6", "medium"),)
+
+
+def test_each_round_is_its_last_makers(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page its session drew, a worker redid, and the session then put right."""
+    link, page = "[S](agent/prototypes/shapes/index.html)", str(tmp_path / "lamp/agent/prototypes/shapes/index.html")
+    write_session(machine, {1: (2, link), 2: (6, link), 3: (9, link)}, call(1, "Write", file_path=page), call(8, "Edit", file_path=page))
+    (tmp_path / "runs.jsonl").write_text("".join(json.dumps(run("worker", hour, "shapes", effort="low")) + "\n" for hour in (4, 7)))
+    (thing,) = the("prototype", shown.joined(DAY))
+    assert [r.effort for r in thing.rounds] == ["high", "low", "high"]
 
 
 def test_what_cannot_be_joined_is_said_with_why(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,8 +185,12 @@ def test_a_page_a_command_of_mxs_rendered_is_none(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("command, did", [
     ("cat > show/a.html <<'E'", True), ("cat show/a.html", False), ("python3 build.py show/a.html", True), ("render-lint show/a.html", False),
-    ("cd x && sed -i s/a/b/ show/a.html && cold-read show/a.html | head", True), ("ls show", False)])
-def test_a_shell_command_wrote_a_page_unless_it_only_reads_it(command: str, did: bool) -> None:
+    ("cd x && sed -i s/a/b/ show/a.html && cold-read show/a.html | head", True), ("ls show", False),
+    ("sed -n 1,40p show/a.html", False), ("cp show/a.html /tmp/x.html", False), ("cp /tmp/x.html $D/a.html", True), ("cp /tmp/a.html agent/show/", True),
+    ("cat > show/b/a.html <<'E'\n<p>\nE", False), ("cat > turns/02.md <<'E'\n- see [it](show/a.html)\nE", False), ("git show x:a.html > show/a.html", True),
+    ("python3 - $D/a.html <<'E'\nPath(sys.argv[1]).write_text(s)\nE", True), ("python3 - $D/a.html <<'E'\nprint(1)\nE", False),
+    ("python3 -c \"open('show/a.html', 'w')\"", True), ("uv run --with playwright python shot.py file:///w/show/a.html", False), ("render-lint b-a.html", False)])
+def test_a_shell_command_wrote_a_page_only_where_it_writes_that_one(command: str, did: bool) -> None:
     assert wrote({"name": "Bash", "input": {"command": command}}, "agent/show/a.html") == did
 
 
@@ -186,6 +213,8 @@ HISTORY = "".join([
     commit(6, "in-line", "+status: review"), commit(6, "idle", "+status: open"),
     commit(6, "bad-idea", "+status: review"), commit(7, "bad-idea", "-status: review", gone=True),
     commit(6, "again", "+status: review"), commit(7, "again", "-status: review", "+status: open"),
+    commit(6, "reopened", "+status: review"), commit(7, "reopened", "-status: review", "+status: done"),
+    commit(8, "reopened", "-status: done", "+status: open", "+**2026-12-20 12:00, max**: it still sticks"), commit(9, "reopened", "-status: open", "+status: review"),
     "\x011\n\ndiff --git a/README.md b/README.md\n+status: done\n",
 ])
 
@@ -197,7 +226,8 @@ def test_a_builds_rounds_are_its_reviews_and_its_outcome_its_tickets() -> None:
                                 f"{at(5)} runner: started quiet on claude-opus-5-5 at low effort with claude 2.1 and mx 1.2.5 (dispatch-2)\n")
     things = {t.name: t for t in builds("lamp", steps(HISTORY), runs, worklogs)}
     assert {name: t.became for name, t in things.items()} == {
-        "warm-preset": "took", "quiet": "landed", "in-line": "waiting", "bad-idea": "dropped", "again": "sent back"}
+        "warm-preset": "took", "quiet": "landed", "in-line": "waiting", "bad-idea": "dropped", "again": "sent back", "reopened": "waiting"}
+    assert [r.sent_back for r in things["reopened"].rounds] == [True, False]
     warm = things["warm-preset"]
     assert warm.rounds == (
         Round(at(3), "opus 5.6", "medium", "1.2.6", "abc", ("**2026-12-20 12:00, max**: the knob sticks",), True),
