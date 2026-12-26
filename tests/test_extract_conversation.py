@@ -16,7 +16,7 @@ from check import bin_module, checked
 
 xc = bin_module("extract-conversation.py", "extract_conversation")
 
-said = st.text(string.ascii_letters + " .,?é\"<>&\n", min_size=1, max_size=40).map(str.strip).filter(bool)
+said = st.text(string.ascii_letters + " .,?é\"<>&\n\u2028\x85", min_size=1, max_size=40).map(str.strip).filter(bool)
 
 
 def text(words: str) -> dict:
@@ -60,8 +60,9 @@ def turn(draw) -> tuple[list, list[tuple[str, str]]]:
 
 
 def session(tmp_path: Path, entries: list) -> Path:
+    """Written as Claude Code's JSON.stringify writes it, which leaves U+2028 and U+0085 as they are."""
     path = tmp_path / "s.jsonl"
-    path.write_text("".join((e if isinstance(e, str) else json.dumps(e)) + "\n" for e in entries))
+    path.write_text("".join((e if isinstance(e, str) else json.dumps(e, ensure_ascii=False)) + "\n" for e in entries))
     return path
 
 
