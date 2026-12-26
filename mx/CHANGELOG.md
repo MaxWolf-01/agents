@@ -1,3 +1,9 @@
+## 1.2.7
+
+- A folded rail leaves no strip at the window's edge
+  With the rail folded away, 29 px of it stayed in sight at the left edge until the hub tab had drawn its workspace over it, on every reload. A folded sidebar now clips what it holds. A browser scenario holds the hub's first answer and compares the window's edge with its empty middle.
+- A tab draws before every detail is read
+
 ## 1.2.6
 
 - Two fast tests hold on any host
