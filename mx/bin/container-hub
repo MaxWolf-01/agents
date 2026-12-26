@@ -7365,6 +7365,8 @@ def open_pages(args: Open) -> int:
             elif asked:
                 why = taken.get("error") or ""
                 say(f"the container hub at {SOCKET} refused it ({asked}{': ' + why if why else ''}), so xdg-open opens it")
+            else:
+                say(f"the container hub at {SOCKET} took it and has not answered yet, so xdg-open opens it")
         subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return missing
 

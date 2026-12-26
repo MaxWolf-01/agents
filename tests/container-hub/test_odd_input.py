@@ -182,6 +182,16 @@ def test_a_session_whose_copy_here_stopped_halfway_is_taken_over_whole_at_the_ne
     assert (pages_of(w, STRANGER) / "session.md").read_text() == "# From pc\n"
 
 
+# --- a hub too slow for `container-hub open`
+
+def test_a_page_the_hub_takes_too_long_over_says_so_before_xdg_open(w: InProcess, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    given, opened = page(w.home / "a.html"), []
+    monkeypatch.setattr(w.hub, "hub_ask", lambda method, *_, **how: (200, b'{"url": "http://127.0.0.1:18377"}') if method == "GET" else (0, b""))
+    monkeypatch.setattr(w.hub.subprocess, "Popen", lambda argv, **how: opened.append(argv))
+    assert w.hub.open_pages(w.hub.Open((str(given),))) == 0
+    assert opened == [["xdg-open", str(given.resolve())]] and "has not answered yet" in capsys.readouterr().err
+
+
 # --- what only the process itself shows
 
 @pytest.mark.full_path
