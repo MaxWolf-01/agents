@@ -144,9 +144,6 @@ def name_of(statement: ast.stmt) -> str:
 
 def checked(repo: Path, branch: str) -> int:
     fork = git(repo, "merge-base", "HEAD", branch).strip()
-    if not git(repo, "ls-tree", "--name-only", fork, "--", str(Path(__file__).relative_to(ROOT))):
-        print(f"process starts: nothing compared, since {branch} was without this rule where this branch left it")
-        return 0
     new = gained(at(repo, fork), now(repo))
     for test in new:
         print(f"{test}: newly marked {MARK}, and no fast test gains that mark: write a decision so that a call tests it, "
